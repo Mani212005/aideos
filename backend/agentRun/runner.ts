@@ -7,7 +7,7 @@
  * tool calls and refused requests) goes to the trace bus and the activity the Agent sheet shows.
  * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent runs, task queue
  * transitions (which the task queue reports on the trace bus), trace steps, and the status the Agent sheet shows.
- * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts,
+ * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts, backend/server/routes/agent.ts,
  * backend/agentRun/agentRun.test.ts.
  */
 

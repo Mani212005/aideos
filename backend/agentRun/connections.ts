@@ -4,7 +4,7 @@
  * "key", never any key or email), drives the maker's own sign-in command with clean stop/re-check, and updates connection state
  * when a real run fails for sign-in or allowance reasons or later succeeds.
  * Inputs and outputs: AgentId, authMode choice, run outcomes -> Connection objects (JSON-ready for the Studio routes).
- * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/agentRun/connections.test.ts.
+ * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/server/routes/agent.ts, backend/agentRun/connections.test.ts.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";

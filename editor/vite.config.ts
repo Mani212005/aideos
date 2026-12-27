@@ -52,12 +52,11 @@ import { listChannelProfiles } from '../backend/channels/store.ts';
 import { settleFilm } from '../backend/filmSettings.ts';
 import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
-import { isRunAgent } from '../backend/agentRun/agents.ts';
-import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
 import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
+import { handleAgentRoute, handleTraceRoute } from '../backend/server/routes/agent.ts'
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
@@ -350,43 +349,6 @@ function filmApiPlugin(): Plugin {
   };
 }
 
-// Serves the studio-run agent (backend/agentRun/): which agent runs the studio's tasks, its live status, cancelling a run,
-// and the aideos MCP endpoint that agent works through.
-async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url: string): Promise<void> {
-  const runner = agentRunner();
-
-  if (url === '/api/mcp') {
-    const { handleMcpRequest } = await import('../backend/agentRun/mcpRoute.ts');
-    return handleMcpRequest(req, res, runner);
-  }
-  if (url === '/api/agent' && req.method === 'GET') {
-    return sendJson(res, 200, { ...runner.status(), local: isLocalStudioPage(req) });
-  }
-  if (url === '/api/agent' && req.method === 'PUT') {
-    const body = (await readBody(req).catch(() => ({}))) as { agent?: unknown; model?: unknown; effort?: unknown };
-    const model = typeof body?.model === 'string' ? body.model.trim() || undefined : undefined;
-    const effort = typeof body?.effort === 'string' ? body.effort.trim() || undefined : undefined;
-    if (isRunAgent(body?.agent) && (model || effort)) {
-      const problem = await connectionManager().validateChoice(body.agent, model, effort);
-      if (problem) return sendJson(res, 400, { error: problem });
-    }
-    try {
-      runner.choose(body?.agent, model, effort);
-    } catch (err) {
-      return sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
-    }
-    return sendJson(res, 200, { ...runner.status(), local: true });
-  }
-  if (url === '/api/agent' && req.method === 'DELETE') {
-    runner.clear();
-    return sendJson(res, 200, { ...runner.status(), local: true });
-  }
-  if (url === '/api/agent/cancel' && req.method === 'POST') {
-    return sendJson(res, 200, { cancelled: runner.cancel() });
-  }
-  sendJson(res, 404, { error: `${req.method} ${url} is not an agent route` });
-}
-
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
 function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(): unknown } | null }): void {
   closeLeftWork();
@@ -538,12 +500,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
     if (handleChatRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (handleConnectionRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (handleTeamRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
-    if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp') {
-      void handleAgentRoutes(req, res, url).catch((err) => {
-        if (!res.headersSent) sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
-      });
-      return;
-    }
+    if (handleAgentRoute(req, res, url)) return;
 
         // Enable byte-range streaming and caching for audio media to prevent playback stutter
         if (url.endsWith('.wav')) {
@@ -982,70 +939,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // Handle /api/agent/trace (SSE stream for live Agent Trace telemetry)
-        if (url === '/api/agent/trace' && req.method === 'GET') {
-          const parsedUrl = new URL(req.url ?? '', 'http://localhost');
-          const filmId = parsedUrl.searchParams.get('filmId') || undefined;
-
-          res.writeHead(200, {
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache, no-transform',
-            'Connection': 'keep-alive',
-          });
-
-          // End a broken stream so its close handler releases subscriptions and the heartbeat.
-          const writeEvent = (text: string) => {
-            if (res.destroyed || res.writableEnded) return;
-            try {
-              res.write(text);
-            } catch (error) {
-              console.warn('[Studio] Trace stream write failed', error);
-              res.destroy();
-            }
-          };
-
-          // Handshake connected event
-          writeEvent(`event: connected\ndata: ${JSON.stringify({ ok: true, timestamp: new Date().toISOString() })}\n\n`);
-
-          // Send recent steps history so the subscriber has recent context immediately
-          const history = traceBus.getRecentSteps({ filmId });
-          for (const step of history) {
-            writeEvent(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
-          }
-
-          // Subscribe to live steps on the trace bus
-          const unsubscribe = traceBus.subscribe((step) => {
-            if (!filmId || !step.filmId || step.filmId === filmId) {
-              writeEvent(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
-            }
-          });
-
-          // Subscribe to live film updates on the trace bus
-          const unsubscribeFilm = traceBus.onFilmUpdate((update) => {
-            if (!filmId || update.filmId === filmId) {
-              writeEvent(`event: film_updated\ndata: ${JSON.stringify(update)}\n\n`);
-            }
-          });
-
-          // Keep connection alive with periodic heartbeat
-          const heartbeat = setInterval(() => {
-            writeEvent(': heartbeat\n\n');
-          }, 15000);
-
-          res.once('close', () => {
-            clearInterval(heartbeat);
-            unsubscribe();
-            unsubscribeFilm();
-          });
-          return;
-        }
-
-        // Handle DELETE /api/agent/trace (Reset trace history)
-        if (url === '/api/agent/trace' && req.method === 'DELETE') {
-          traceBus.clear();
-          sendJson(res, 200, { ok: true, message: 'Trace history cleared' });
-          return;
-        }
+        // The live agent trace stream and its reset (backend/server/routes/agent.ts).
+        if (handleTraceRoute(req, res, url)) return;
 
         if (handleAssetsRoute(req, res, url)) return;
 
