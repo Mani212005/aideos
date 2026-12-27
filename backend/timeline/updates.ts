@@ -3,7 +3,7 @@
  * Implements Pattern 2 (OpenShot / Canva architecture):
  * - Granular UpdateAction records recording JSON paths, old/new values, and transaction UUIDs.
  * - Single user gestures produce multiple actions grouped under one atomic transaction ID.
- * - Universal undo/redo pops and reverses transactions atomically.
+ * - Universal undo pops and reverses transactions atomically.
  * Inputs and outputs: granular UpdateAction mutations -> recorded transaction batch.
  * Used by: backend/timeline/layer_engine.ts, backend/timeline/layer_manager.ts, backend/timeline/voiceover_engine.ts.
  */
@@ -53,7 +53,6 @@ export function uniqueSuffixedId(base: string, taken: Iterable<string>): string 
 
 export class TimelineTransactionManager<T = any> {
   private undoStack: TimelineTransaction<T>[] = [];
-  private redoStack: TimelineTransaction<T>[] = [];
   private readonly maxDepth: number;
 
   constructor(maxDepth = 60) {
@@ -90,7 +89,6 @@ export class TimelineTransactionManager<T = any> {
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift();
     }
-    this.redoStack = []; // New commit clears redo stack
 
     return transaction;
   }
@@ -98,31 +96,11 @@ export class TimelineTransactionManager<T = any> {
   /**
    * Undo the latest transaction in the history stack.
    */
-  undo(currentFilm: T): { film: T; transaction: TimelineTransaction<T> } | null {
+  undo(): { film: T; transaction: TimelineTransaction<T> } | null {
     if (this.undoStack.length === 0) return null;
     const tx = this.undoStack.pop()!;
-    this.redoStack.push({
-      ...tx,
-      filmSnapshotAfter: JSON.parse(JSON.stringify(currentFilm)),
-    });
     return {
       film: JSON.parse(JSON.stringify(tx.filmSnapshotBefore)),
-      transaction: tx,
-    };
-  }
-
-  /**
-   * Redo the most recently undone transaction.
-   */
-  redo(currentFilm: T): { film: T; transaction: TimelineTransaction<T> } | null {
-    if (this.redoStack.length === 0) return null;
-    const tx = this.redoStack.pop()!;
-    this.undoStack.push({
-      ...tx,
-      filmSnapshotBefore: JSON.parse(JSON.stringify(currentFilm)),
-    });
-    return {
-      film: JSON.parse(JSON.stringify(tx.filmSnapshotAfter)),
       transaction: tx,
     };
   }
@@ -131,16 +109,11 @@ export class TimelineTransactionManager<T = any> {
     return this.undoStack.length > 0;
   }
 
-  canRedo(): boolean {
-    return this.redoStack.length > 0;
-  }
-
   get depth(): number {
     return this.undoStack.length;
   }
 
   clear(): void {
     this.undoStack = [];
-    this.redoStack = [];
   }
 }

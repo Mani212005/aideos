@@ -220,7 +220,7 @@ test("L4-7: Undo reverses close-gap transaction and restores all dependent track
   txManager.commit(withGap, closedFilm, actions, "Close 3s gap", transactionId);
 
   // Undo transaction
-  const undone = txManager.undo(closedFilm);
+  const undone = txManager.undo();
   assert.ok(undone);
   assert.deepEqual(undone.film, withGap);
 

@@ -16,11 +16,11 @@ import { buildSvgSources } from "../scene/buildSvgSources";
 import { resolvePackageDir } from "../videoPackageLoader";
 
 /** Everything a change can touch besides film.json: the design with its build records, the drawings and the generated pictures. A copy names the parts it holds, and Undo leaves every other part alone. */
-const DESIGN_FILES = ["design/design.json", "design/look.json", "design/base-film.json", "design/unedited-film.json", "design/status.json"];
+const DESIGN_FILES = ["design/design.json", "design/look.json", "design/LOOK.md", "design/base-film.json", "design/unedited-film.json", "design/status.json"];
 const DRAWINGS = "visuals/*.svg", GENERATED = "visuals/generated";
 const COPIED = [...DESIGN_FILES, DRAWINGS, GENERATED];
 /** What a copy holds that was made before copies said so. */
-const COPIED_BEFORE = [...DESIGN_FILES.slice(0, 3), DRAWINGS];
+const COPIED_BEFORE = ["design/design.json", "design/look.json", "design/base-film.json", DRAWINGS];
 
 /** The package folder of a film the owner can change; example films have none. */
 export function filmFolder(filmId: string): string {

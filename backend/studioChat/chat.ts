@@ -17,15 +17,16 @@ import { RespeakError } from "../filmRespeak";
 import { teamRunner } from "../team/studioTeam";
 import { AgentWrites } from "../filmWatch/agentWrites";
 import { changedDrawings, putFilmBack } from "../filmWatch/filmCopy";
-import { readFilm, readStoredFilm } from "../pipeline/filmStore";
+import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
 import { getVideosDir } from "../videoPackageLoader";
+import { dropLegacyFilmBlocks, parseFilm, type Film } from "../../src/dl/schema";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, chatRulesHash, clock } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
-import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
+import { forgetChat, noteAfter, readAfter, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
@@ -110,7 +111,9 @@ function findChange(filmId: string, messageId: string): ChatMessage["change"] {
   if (!before || !now) return undefined;
   // A drawing the film uses is in the film as soon as its file changes, also when film.json stays the same.
   const change = describeChange(before.film, now.film, changedDrawings(filmId, before));
-  return change ? { ...change, afterRev: now.rev } : undefined;
+  if (!change) return undefined;
+  if (now.text) noteAfter(filmId, messageId, now.text);
+  return { ...change, afterRev: now.rev };
 }
 
 // What the agent's own tool calls changed, as one change that a plain Undo can no longer take back; undefined when they changed nothing.
@@ -472,6 +475,12 @@ function changedByTeam(filmId: string, since = ""): boolean {
   return teamRunner().list(filmId).some(({ change, endedAt }) => change && !change.undone && (!endedAt || endedAt > since));
 }
 
+// Whether the film holds what a message left in it. An edit made after it and taken back again leaves the same film in other bytes.
+function holdsAsLeft(filmId: string, messageId: string, now: Film): boolean {
+  const after = readAfter(filmId, messageId);
+  return after !== null && changedParts(parseFilm(dropLegacyFilmBlocks(after)), parseFilm(now)).length === 0;
+}
+
 /** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
 export function undoMessage(filmId: string, messageId: string): void {
   const { messages } = readConversation(filmId);
@@ -486,7 +495,9 @@ export function undoMessage(filmId: string, messageId: string): void {
   if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
   const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
-  if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
+  if (changedLater) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
+  if (!message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this began, by you, and undoing it here would lose that. Say in the chat what should go back.");
+  if (now.rev !== message.change.afterRev && !holdsAsLeft(filmId, messageId, now.film)) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
   putFilmBack(filmId, before, now.rev);
   update(filmId, messageId, { change: { ...message.change, undone: true } });
 }

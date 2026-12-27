@@ -299,7 +299,7 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
   const current = readStoredFilm(slug);
   if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
-  // Undo and Redo in the Studio save an earlier film: its own narration comes back with it, before the film is measured against it.
+  // Undo in the Studio saves an earlier film: its own narration comes back with it, before the film is measured against it.
   const takeVoiceBack = options.owner && current ? followVoiceVersion(packageDir(slug), current.film, film) : null;
   try {
     return writeChecked(slug, film, options, current);

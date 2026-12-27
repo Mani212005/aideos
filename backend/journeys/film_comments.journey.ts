@@ -107,6 +107,7 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
     assert.doesNotMatch(await list(), /Look here/);
 
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
+    await page.confirmUndo();
     await page.waitFor(`document.querySelector('[data-testid="comment-list"]').innerText.includes("Send 2 to Claude")`, "both comments to be open after Undo");
     assert.equal(fs.readFileSync(path.join(packageDir(), "film.json"), "utf8"), before);
 

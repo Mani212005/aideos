@@ -36,6 +36,7 @@ const FILE_WORDS: Record<string, string> = {
   [SCRIPT]: "the script",
   "design/design.json": "the design",
   "design/look.json": "the look",
+  "design/LOOK.md": "the look in words",
   "design/base-film.json": "the film the design starts from",
   "design/unedited-film.json": "the last build of the film",
 };

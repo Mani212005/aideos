@@ -4,9 +4,10 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { ChevronDown, Download, Loader2, MessageSquare, Redo2, Save, Undo2 } from "lucide-react";
+import { ChevronDown, Download, Loader2, MessageSquare, Save, Undo2 } from "lucide-react";
 import type { ExportJobSnapshot } from "../../../../backend/exportJobTypes";
 import type { FilmProject } from "../../state/useFilmProject";
+import type { Undo } from "../../state/useUndo";
 import { FORMATS, type Format } from "../../formats";
 import { onArrows, usePopover } from "../team/usePopover";
 import { Button, SegmentedTabs, Spinner, ThemeToggle, cn } from "../ui";
@@ -27,6 +28,7 @@ const PAGES: ReadonlyArray<{ id: Stage; label: string; note: string }> = [
 
 export interface StudioHeaderProps {
   project: FilmProject;
+  undo: Undo;
   stage: Stage | "films";
   readOnly: boolean;
   format: Format;
@@ -68,7 +70,7 @@ function FilmMenu({ project, stage, onOpen }: Pick<StudioHeaderProps, "project" 
 }
 
 /** The header. */
-export function StudioHeader({ project, stage, readOnly, format, hasShape, onFormat, talk, exportJob, exporting, onOpen, onFrontPage }: StudioHeaderProps) {
+export function StudioHeader({ project, undo, stage, readOnly, format, hasShape, onFormat, talk, exportJob, exporting, onOpen, onFrontPage }: StudioHeaderProps) {
   const home = stage === "films";
   return (
     <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
@@ -84,7 +86,7 @@ export function StudioHeader({ project, stage, readOnly, format, hasShape, onFor
           items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))} />
       ) : null}
 
-      <div className="flex flex-1 items-center justify-end gap-0.5 sm:gap-1">
+      <div tabIndex={-1} className="flex flex-1 items-center justify-end gap-0.5 outline-none sm:gap-1">
         {talk ? (
           <Button size="md" tone="ghost" className="px-2.5" onClick={talk.onOpen} title={talk.title}>
             <MessageSquare aria-hidden className="h-4 w-4 max-sm:hidden" />
@@ -92,8 +94,7 @@ export function StudioHeader({ project, stage, readOnly, format, hasShape, onFor
             <span aria-hidden className={cn("h-2 w-2 rounded-full", talk.tone)} />
           </Button>
         ) : null}
-        <Button tone="ghost" size="md" iconOnly onClick={project.undo} disabled={readOnly || !project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
-        <Button tone="ghost" size="md" iconOnly className="max-sm:hidden" onClick={project.redo} disabled={readOnly || !project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo"><Redo2 className="h-4 w-4" /></Button>
+        <Button tone="ghost" size="md" iconOnly onClick={undo.ask} disabled={!undo.next} title={undo.next?.name ? `Undo "${undo.next.name}"` : "Undo"} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
         <Button size="md" tone="ghost" className="px-2.5 font-medium max-lg:px-2 max-sm:hidden" onClick={() => void project.save()} disabled={readOnly || project.saving} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
           {project.saving ? <Spinner /> : <Save className={cn("h-4 w-4", !project.isDirty && "text-success")} />}
           <span className="max-lg:hidden">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>

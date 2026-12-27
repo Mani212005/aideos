@@ -1,12 +1,22 @@
 /**
  * File Description: Says where in a film something is, the way its owner would: scenes by number, clips by what they show or say.
  * Inputs and outputs: a film with a frame or selected clips -> a scene number, or short descriptions an agent can match to the film.
- * Used by: editor/src/App.tsx.
+ * Used by: editor/src/App.tsx, editor/src/state/useUndo.ts.
  */
 
 import { buildTimeline } from "../../../../src/dl/camera";
 import type { Clip } from "../../../../src/dl/layeredSchema";
 import type { Film } from "../../../../src/dl/schema";
+import type { ChatMessage } from "../../../../backend/studioChat/types";
+
+/** The longest name of a change, in letters. */
+const NAME_LENGTH = 60;
+
+/** What a message asked for, short enough to name its change. */
+export function messageName({ text, words, comments }: Pick<ChatMessage, "text" | "words" | "comments">): string {
+  const asked = (words ?? (comments?.length === 1 ? comments[0].text : comments ? `${comments.length} comments` : text)).replace(/\s+/g, " ").trim();
+  return asked.length > NAME_LENGTH ? `${asked.slice(0, NAME_LENGTH).trimEnd()}...` : asked;
+}
 
 /** The number of the scene a frame is in, counted from 1; null before the film has a timeline or after its last scene. */
 export function sceneAt(film: Film, frame: number): number | null {

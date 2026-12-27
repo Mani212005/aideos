@@ -446,6 +446,14 @@ export class StudioPage {
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x + dx, y: box.y + dy, button: "left", buttons: 0, clickCount: 1 });
   }
 
+  /** Answers the window that every Undo opens with yes, and waits until it is gone. */
+  async confirmUndo(): Promise<void> {
+    const inWindow = `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Undo")`;
+    await this.waitFor(inWindow, "the window that asks before an Undo");
+    await this.eval(`${inWindow}.click()`);
+    await this.waitFor(`!document.querySelector('[role="dialog"]')`, "the Undo to be done");
+  }
+
   /** Types text into the focused field the way a user's keyboard would (a real input event per insertion, so controlled React fields update). */
   async typeText(text: string): Promise<void> {
     await this.send("Input.insertText", { text });

@@ -1,5 +1,5 @@
 /**
- * File Description: Keeps the narration of a film together with the film. When a line is spoken again, the narration before it and after it are kept under the voice version their films name. A film that goes back to an earlier version (Undo in the chat, the Undo arrow of the Studio, Redo) takes the narration of that version with it, so the picture never plays to another voice than its own.
+ * File Description: Keeps the narration of a film together with the film. When a line is spoken again, the narration before it and after it are kept under the voice version their films name. A film that goes back to an earlier version (Undo in the chat or with the arrow of the Studio) takes the narration of that version with it, so the picture never plays to another voice than its own.
  * Inputs and outputs: a package folder and the film's voice version -> copies in voiceover_versions/, and the narration files, the script line and the films beside the design put back from them.
  * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts, editor/vite.config.ts (api/generate-voiceover).
  */
