@@ -104,9 +104,6 @@ function agreed(id: string, messageId: string, after: string) {
 
 test("a line the owner recorded and the pictures cannot follow: the recording stays, the film is as it was, and other words work", async (t) => {
   const { id, pkg, read, stored } = keeper(t);
-  // A film whose scenes were never moved in the Studio: they are placed by their lengths alone.
-  const { film: moved, rev } = stored();
-  writeFilm(id, { ...moved, shots: moved.shots.map(({ start: _start, end: _end, position: _position, startSec: _startSec, ...shot }) => shot) }, { owner: true, baseRev: rev });
   const whole = record(pkg, (JSON.parse(read("voiceover_words.json")) as { words: TimedWord[] }).words, 1);
   assert.equal((await attachVoiceBoothTake({ filmId: id, takeId: whole.takeId, align: () => whole.words })).captions.status, "retimed");
   const status = buildDesign(id);

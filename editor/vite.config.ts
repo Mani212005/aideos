@@ -34,7 +34,7 @@ import { filmSchema } from '../src/dl/schema.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave } from '../backend/filmRevision.ts';
-import { StaleFilmError, readFilm, readStoredFilm, readUneditedFilm } from '../backend/pipeline/filmStore.ts';
+import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
@@ -42,7 +42,7 @@ import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute, keepOwnRecording } from '../backend/preview/voiceBoothRoutes.ts';
-import { assertFilmTakes, retimeFilm, VoiceNotUsedError } from '../backend/filmRetime.ts';
+import { assertFilmTakes, giveVoice, VoiceNotUsedError } from '../backend/filmRetime.ts';
 import { holdVoice } from '../backend/voiceVersions.ts';
 import { ownVoiceState } from '../backend/ownVoice.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
@@ -993,7 +993,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               const lines = assembled.segments.map((segment) => segment.text);
               const filmNow = readStoredFilm(projectId);
               if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
-              putVoiceBack = holdVoice(pkgDir);
+              putVoiceBack = holdVoice(pkgDir, filmNow?.film);
               const normalized = normalizePeak(assembled.samples);
               const stagedPath = path.join(pkgDir, 'voiceover.pending.wav');
               fs.writeFileSync(stagedPath, encodeWav(normalized, rate));
@@ -1064,17 +1064,13 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               let updatedShots: any[] | undefined = undefined;
 
               try {
-                // The authoritative film.json, never the generated shadow (which can lag behind it).
-                const stored = readStoredFilm(projectId);
-                if (stored) {
-                  const retimed = retimeFilm(
-                    stored.film,
-                    { lines: narrated!.segments.map((segment) => segment.text), startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
-                    { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
-                    readUneditedFilm(projectId),
-                  );
-                  // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
-                  const written = writeFilm(projectId, retimed.film, { owner: false, baseRev: stored.rev, uneditedFilm: retimed.uneditedFilm });
+                // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
+                const written = giveVoice(
+                  projectId,
+                  { lines: narrated!.segments.map((segment) => segment.text), startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
+                  { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+                );
+                if (written) {
                   updatedFilm = written.film;
                   updatedShots = written.film.shots;
                   updatedRev = written.rev;

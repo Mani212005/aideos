@@ -1,5 +1,5 @@
 /**
- * File Description: Moves a film onto a narration that was recorded again: the scenes last as long as their lines are spoken, they say the new words, and the film names the new voice file. The one place this is worked out, for a voice generated in the Studio and for the owner's own recording, and the one place that says why a film cannot take a voice.
+ * File Description: Moves a film onto a narration that was recorded again: the scenes last as long as their lines are spoken, they say the new words, and the film names the new voice file. The one place this is worked out and written, for a voice generated in the Studio and for the owner's own recording, and the one place that says why a film cannot take a voice.
  * Inputs and outputs: a film, the film without anybody's edits, the narration's lines, scene lengths and total length, and the voice settings -> the film timed to that narration, or the reason why it stays as it is.
  * Used by: editor/vite.config.ts (api/generate-voiceover), backend/preview/voiceBoothRoutes.ts.
  */
@@ -8,6 +8,9 @@ import { filmSchema, type Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { withoutBeatTiming } from "./beatTiming/record";
 import { shotDurationsOnMillisecondGrid } from "./pcm";
+import { packageDir, readStoredFilm, readUneditedFilm } from "./pipeline/filmStore";
+import { writeFilm } from "./server/studioFilms";
+import { keepVoiceVersion } from "./voiceVersions";
 
 /** A narration's timing: what every segment says, where it starts, how long its scene lasts, and the length of the whole. */
 export interface NarrationSpine {
@@ -40,7 +43,7 @@ function spokenWords(film: Film, lines: readonly string[], unedited: Film | null
 }
 
 /**
- * Times a film to a narration and gives its scenes the words that are spoken now. Cuts that were moved onto the music's beat are put back first: they were placed between the words of the old narration.
+ * Times a film to a narration and gives its scenes the words that are spoken now. Where a scene was put or cut to by hand belongs to the old voice, so the scenes follow each other again. Cuts that were moved onto the music's beat are put back first: they were placed between the words of the old narration.
  * A film with other scenes than the narration has segments keeps their proportions and their words. `unedited` is the film as AIDeos made it, which tells a line changed by hand.
  */
 export function retimeFilm(current: Film, spine: NarrationSpine, voiceover: Omit<NonNullable<Film["voiceover"]>, "durationSec" | "version">, unedited: Film | null = null): RetimedFilm {
@@ -61,7 +64,7 @@ export function retimeFilm(current: Film, spine: NarrationSpine, voiceover: Omit
   const words = film.shots.length === spine.lines.length ? spokenWords(film, spine.lines, unedited) : film.shots.map((shot) => shot.scriptText);
   const retimed: Film = {
     ...film,
-    shots: film.shots.map((shot, i) => ({ ...shot, dur: durations[i], ...(words[i] === undefined ? {} : { scriptText: words[i] }) })),
+    shots: film.shots.map(({ position: _position, startSec: _startSec, end: _end, ...shot }, i) => ({ ...shot, dur: durations[i], ...(words[i] === undefined ? {} : { scriptText: words[i] }) })),
     voiceover: { ...voiceover, version: Date.now().toString(), durationSec: totalSec },
     audioClips: undefined,
   };
@@ -69,6 +72,16 @@ export function retimeFilm(current: Film, spine: NarrationSpine, voiceover: Omit
   const spoken = new Map(film.shots.flatMap((shot, i) => (words[i] === shot.scriptText ? [] : [[shot.id, words[i]] as const])));
   if (!unedited || spoken.size === 0) return { film: retimed };
   return { film: retimed, uneditedFilm: { ...unedited, shots: unedited.shots.map((shot) => (spoken.has(shot.id) ? { ...shot, scriptText: spoken.get(shot.id) } : shot)) } };
+}
+
+/** Writes a film timed to the narration that was just put into its package, and keeps that narration with it, so an Undo knows both. Null when there is no film yet. */
+export function giveVoice(filmId: string, spine: NarrationSpine, voiceover: Parameters<typeof retimeFilm>[2]): { film: Film; rev: string } | null {
+  const stored = readStoredFilm(filmId);
+  if (!stored) return null;
+  const { film, uneditedFilm } = retimeFilm(stored.film, spine, voiceover, readUneditedFilm(filmId));
+  const written = writeFilm(filmId, film, { owner: false, baseRev: stored.rev, uneditedFilm });
+  keepVoiceVersion(packageDir(filmId), written.film);
+  return written;
 }
 
 /** Refuses a narration that a film cannot be timed to. Asked before the old voice is replaced, so film and voice stay together as they were. */
