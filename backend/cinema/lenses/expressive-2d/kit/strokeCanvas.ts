@@ -141,27 +141,17 @@ export class StrokeCanvas {
       const segLen = segLengths[i];
       const a = points[i];
       const b = points[i + 1];
-      if (remaining >= segLen) {
-        this.drawSegment(a, b, {
-          color: opts.color,
-          width: opts.width,
-          boilStep: opts.boilStep,
-          boilAmp: opts.boilAmp,
-          seed: (opts.seed ?? 1) + i * 3,
-        });
-        remaining -= segLen;
-      } else {
-        const frac = segLen > 0 ? remaining / segLen : 0;
-        const mid: Point2 = [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac];
-        this.drawSegment(a, mid, {
-          color: opts.color,
-          width: opts.width,
-          boilStep: opts.boilStep,
-          boilAmp: opts.boilAmp,
-          seed: (opts.seed ?? 1) + i * 3,
-        });
-        remaining = 0;
-      }
+      // A whole segment ends exactly on its point; the last, partial one where the progress runs out.
+      const frac = remaining / segLen;
+      const end: Point2 = remaining >= segLen ? b : [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac];
+      this.drawSegment(a, end, {
+        color: opts.color,
+        width: opts.width,
+        boilStep: opts.boilStep,
+        boilAmp: opts.boilAmp,
+        seed: (opts.seed ?? 1) + i * 3,
+      });
+      remaining -= segLen;
     }
   }
 

@@ -8,11 +8,11 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { trackAgentStop } from "../agentRun/processGroup";
+import { signalTree, trackAgentStop } from "../agentRun/processGroup";
 import { evaluateRecord } from "../allCheck/round";
 import { allCheckDir, type CheckFormat } from "../allCheck/types";
 import { exportRuns, whenExportsAreOver, whenExportStarts } from "../exportJobs";
-import { readDrawings } from "../filmWatch/filmCopy";
+import { drawingsIn, filmFolder } from "../filmWatch/filmCopy";
 import { REPO_ROOT } from "../paths";
 import { formatInputs } from "../reelCut/store";
 import { MARK, MOMENTS, SHEET, type WorkerLine } from "./lines";
@@ -50,7 +50,7 @@ let running: Promise<void> | null = null;
 /** The mark of a film as it is now, with its drawings: another mark means that a check did not see this film. */
 export function filmMark(film: string, format: CheckFormat): string {
   const hash = crypto.createHash("sha256").update(fs.readFileSync(formatInputs(film, format).film));
-  for (const [name, drawing] of [...readDrawings(film)].sort(([a], [b]) => a.localeCompare(b))) hash.update(`\n${name}\n`).update(drawing);
+  for (const [name, drawing] of [...drawingsIn(filmFolder(film))].sort(([a], [b]) => a.localeCompare(b))) hash.update(`\n${name}\n`).update(drawing);
   return hash.digest("hex").slice(0, 16);
 }
 
@@ -118,18 +118,10 @@ function runWorker(args: string[], signal: AbortSignal, onPercent: (percent: num
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", path.join(REPO_ROOT, "backend/filmCheck/worker.ts"), ...args], { cwd: REPO_ROOT, stdio: ["pipe", "pipe", "ignore"], detached: process.platform !== "win32" });
     let last: WorkerLine | undefined, text = "", timer: ReturnType<typeof setTimeout> | undefined;
-    // Ends the program and everything it started.
-    const kill = (): void => {
-      try {
-        if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        // It is over already.
-      }
-    };
     const stop = (): void => {
       child.stdin.destroy();
-      timer ??= setTimeout(kill, END_MS);
+      // Ends the program and everything it started.
+      timer ??= setTimeout(() => signalTree(child, "SIGKILL"), END_MS);
     };
     const untrack = trackAgentStop(stop);
     signal.addEventListener("abort", stop, { once: true });

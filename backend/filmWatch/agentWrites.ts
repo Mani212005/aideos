@@ -10,10 +10,11 @@ import { writeJsonAtomic } from "../fsAtomic";
 import { isDrawingInFilm } from "../mcp/designTools";
 import { showPinnedTakes } from "../pictures/cli";
 import { readStoredFilm, type StoredFilm } from "../pipeline/filmStore";
+import { processAlive } from "../proc";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { describeChange } from "../studioChat/changes";
 import type { ChatChange } from "../studioChat/types";
-import { readDesignState, readDrawings, restoreAgentDesignWrites } from "./filmCopy";
+import { drawingsIn, filmFolder, readDesignState, restoreAgentDesignWrites } from "./filmCopy";
 
 /** What the build leaves behind when it passes: once this changed, the design on disk is in the film. */
 const LAST_BUILD = "design/unedited-film.json";
@@ -67,7 +68,7 @@ export class AgentWrites {
       if (now) this.goodDesign.set(rel, now);
       else this.goodDesign.delete(rel);
     }
-    this.present = stored ? { stored, drawings: readDrawings(this.filmId), design } : undefined;
+    this.present = stored ? { stored, drawings: drawingsIn(filmFolder(this.filmId)), design } : undefined;
     this.agentRev = stored?.rev ?? null;
   }
 
@@ -77,7 +78,7 @@ export class AgentWrites {
     const stored = readStoredFilm(this.filmId);
     const before = this.present;
     if (stored && before) {
-      const now = readDrawings(this.filmId);
+      const now = drawingsIn(filmFolder(this.filmId));
       const nowDesign = readDesignState(this.filmId);
       const touchedFiles = [...new Set([...before.design.keys(), ...nowDesign.keys()])].filter((rel) => {
         const a = before.design.get(rel);
@@ -107,8 +108,7 @@ export class AgentWrites {
           }
         }
       }
-      const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
-      const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
+      const step = describeChange(before.stored.film, stored.film, [before.drawings, now]);
       if (step) this.steps.push(step);
     }
     this.agentRev = stored?.rev ?? null;
@@ -161,7 +161,7 @@ export function takeBackAfterKill(filmId: string, keptIn: string): boolean {
   if (!fs.existsSync(keptIn)) return false;
   const kept = unbuiltSchema.parse(JSON.parse(fs.readFileSync(keptIn, "utf8")));
   // Another Studio on the same films may still be at it.
-  if (kept.pid !== process.pid && isRunning(kept.pid)) return false;
+  if (kept.pid !== process.pid && processAlive(kept.pid)) return false;
   const now = readDesignState(filmId);
   const files = Object.entries(kept.files).filter(([rel, { wrote }]) => inText(now.get(rel)) === wrote);
   const back = inText(now.get(LAST_BUILD)) === kept.lastBuild && (files.length > 0 || kept.take);
@@ -180,12 +180,3 @@ function inText(contents: Buffer | null | undefined): string | null {
   return contents?.toString("base64") ?? null;
 }
 
-// Whether a program with this number runs now.
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}

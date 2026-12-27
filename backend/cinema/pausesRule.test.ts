@@ -13,8 +13,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
+import { answersFor as answers } from "../testSupport/visionAnswers";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
 import { initChannelProfile, updateChannelRules } from "../channels/store";
@@ -51,10 +51,6 @@ const WORDS: TimedWord[] = [
 // The silences after the first and the second clause, in seconds.
 function rests(words: readonly TimedWord[]): [number, number] {
   return [words[4].start - words[3].end, words[7].start - words[6].end];
-}
-
-function answers(channel: string): VisionAnswers {
-  return { channel, voice: "cloned-voice", feeling: YOU_DECIDE, audience: YOU_DECIDE, style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE };
 }
 
 test("owner decision 2026-12-27: a channel sets narration pauses only through a rule, and the rule wins over a run", () => {

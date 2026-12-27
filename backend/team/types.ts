@@ -59,6 +59,16 @@ export interface FilmCheck {
   mark: string;
 }
 
+/** A recording of the owner that the film does not use yet. */
+export interface RecordedTake {
+  id: string;
+  /** When it was recorded. */
+  at: string;
+  sec: number;
+  /** How it begins, once its words were heard. */
+  heard?: string;
+}
+
 /** What stands between a new script and the rest of the work. */
 export interface ScriptStop {
   /** The mark of the words the owner reads. Their yes carries it back, so it never counts for other words. */
@@ -71,6 +81,8 @@ export interface ScriptStop {
   spoken: boolean;
   /** The lines the voice of the film, or the owner's own recording, does not say yet. */
   lines?: string[];
+  /** The owner's recordings that wait to be used for it, newest first; only while a voice is missing. */
+  takes?: RecordedTake[];
 }
 
 /** One piece of work somebody of the team has. */
@@ -89,6 +101,10 @@ export interface Work {
   alternatives?: AgentAlternative[];
   /** What it asks the owner, while it needs them. */
   question?: string;
+  /** Ready answers to that question, shown as buttons; the owner can also write something else. */
+  choices?: string[];
+  /** What the owner answered in their own words, or with a ready answer, oldest first. */
+  said?: Array<{ at: string; text: string }>;
   /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
   script?: ScriptStop;
   sceneId?: string;
@@ -105,7 +121,7 @@ export interface Work {
 }
 
 /** What the owner calls each job. */
-export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Idea and script", pictures: "Pictures", flow: "Flow", review: "Final review" };
+export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Words", pictures: "Pictures", flow: "Movement", review: "Check" };
 
 /** The jobs in the order a film needs them. */
 export const JOBS = ["orchestrator", "script", "pictures", "flow", "review"] as const satisfies readonly Job[];

@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { parseFilm } from "../../src/dl/schema";
+import { whyNotShown } from "../../src/dl/whyNotShown";
 import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
 import { createPreviewEngine, PreviewRequestError, PreviewSessionGone, type PreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal } from "./previewWorker";
@@ -36,7 +37,6 @@ const sessionRequest = z.object({
   film: z.unknown(),
   format: z.enum(["long", "reel"]),
   refresh: z.string().max(64).optional(),
-  visibility: z.object({ prop: z.string().max(200).optional() }).strict().optional(),
 });
 const widthsRequest = z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), texts: z.array(z.string().max(500)).max(MAX_WIDTH_TEXTS) });
 const SESSION_ID = /^[0-9a-f]{32}$/;
@@ -100,7 +100,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
         try {
           film = parseFilm(parsed.data.film);
         } catch (error) {
-          deps.sendJson(res, 400, { error: `The film is not valid: ${error instanceof Error ? error.message : String(error)}` });
+          deps.sendJson(res, 400, { error: whyNotShown(parsed.data.film) ?? (error instanceof Error ? error.message : String(error)) });
           return;
         }
         const cinemaApi = cinema();
@@ -108,7 +108,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
           deps.sendJson(res, 200, await cinemaApi.openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
           return;
         }
-        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { visibility: parsed.data.visibility, refresh: parsed.data.refresh }));
+        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
       })
       .catch((error) => sendFailure(res, deps, error));
     return true;

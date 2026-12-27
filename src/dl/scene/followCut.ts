@@ -1,7 +1,7 @@
 /**
  * File Description: The one rule for what a cut does to the artwork: a drawing stays with the words it was timed to, and so do captions with times of their own. Words taken out take their time with them, a pause lets the artwork wait, and a scene border that moves while the words stay moves nothing. Works on the uncut artwork every time, so many cuts never add up to drift and a cut that is put back gives the first artwork again.
  * Inputs and outputs: a film before and after an edit of its timeline -> the film with its artwork, camera and treatments at the new times, and the uncut artwork beside it.
- * Used by: src/dl/convertFilm.ts, backend/filmEdits.ts.
+ * Used by: src/dl/convertFilm.ts, backend/filmEdits.ts, backend/studioChat/changes.ts, backend/studioChat/pictureChange.ts.
  */
 
 import { buildTimeline } from "../camera";
@@ -32,12 +32,15 @@ const ACCENT_SEC = 0.6;
 /** Room above the camera limits of the design check, for a move that has to be made faster. */
 const CAMERA_MARGIN = 1.1;
 
+/** The scene a scene was split from: the halves keep its name with an ending of their own. */
+export const splitFrom = (id: string): string => id.replace(/(?:-[ab][a-z0-9]{4})+$/, "");
+
 /** Reads the clock of a film: where its voice plays, and where its scenes play for the time without a voice. */
 export function clockOf(film: Film): Clock {
   const starts = computeShotStartTimes(film.shots);
   const scenes = film.shots.map((shot, i): Piece => ({
     // The halves of a split scene keep their place inside the scene they were split from.
-    line: "scene", key: shot.id.replace(/(?:-[ab][a-z0-9]{4})+$/, ""), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
+    line: "scene", key: splitFrom(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
   }));
   if (film.production?.voice === "off") return scenes;
   const clips = (film.audioClips ?? []).filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
@@ -247,12 +250,13 @@ function placeScene(scene: Scene, map: TimeMap, end: number): Scene {
   };
 }
 
-/** Compares two values as a file holds them, whatever the order of their fields. */
-export function sameValue(a: unknown, b: unknown): boolean {
+/** Compares two values as a file holds them, whatever the order of their fields. `room` says how far apart the numbers of a field may be. */
+export function sameValue(a: unknown, b: unknown, room?: (field: string) => number, field = ""): boolean {
   if (Object.is(a, b)) return true;
+  if (room && typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= room(field);
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
   const [x, y] = [a, b] as Array<Record<string, unknown>>;
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => sameValue(x[key], y[key]));
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => sameValue(x[key], y[key], room, key));
 }
 
 /** Moves the moments a design left without a sound; one that was cut out goes with its picture. */

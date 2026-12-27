@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { getVideosDir } from "../videoPackageLoader";
+import { dropPackage, makePackage } from "../testSupport/allCheckPackage";
 import { generationCaller, generationCallerOrNull, loadAideosConfig, NoGenerationModelError } from "../aideosConfig";
 import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import {
@@ -32,24 +32,6 @@ import { startAllCheck, type StartDeps } from "./index";
 import { readLock } from "./lock";
 import { parseAllCheckOptions } from "./options";
 import { allCheckDir, type FormatRoundRecord } from "./types";
-
-// Makes a throwaway video package in the test videos folder.
-function makePackage(slug: string): void {
-  const dir = path.join(getVideosDir(), slug);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify({
-    id: slug, title: slug, fps: 30, chapters: ["Chapter"],
-    canvas: { nodes: [{ id: "a", label: "A", x: 0, y: 0 }, { id: "b", label: "B", x: 200, y: 0 }], edges: [{ from: "a", to: "b" }] },
-    shots: [{ id: "a", dur: 10, stage: "none", look: "a", move: "cut" }],
-    voiceover: { src: `videos/${slug}/voiceover.wav` },
-  }));
-  fs.writeFileSync(path.join(dir, "voiceover.wav"), "RIFF");
-}
-
-// Removes a throwaway package.
-function dropPackage(slug: string): void {
-  fs.rmSync(path.join(getVideosDir(), slug), { recursive: true, force: true });
-}
 
 const PANE: HerdrLocation = { socketPath: "/fake/herdr.sock", workspaceId: "w1", paneId: "w1:p1", agentName: null };
 

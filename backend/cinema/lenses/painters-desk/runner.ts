@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { applyDarkroomPass } from "../../darkroom";
+import { finishLensMp4, rawLensMp4Name } from "../../darkroom";
 import { streamRgbaFramesToMp4 } from "../ffmpegPipe";
 import type { LensAdapter, LensAvailability, LensRenderRequest, LensRenderResult } from "../types";
 import {
@@ -60,21 +60,7 @@ const cameraSchema = z.object({
   focusZStart: z.number().default(0),
   focusZEnd: z.number().default(0),
   blurStrength: z.number().min(0).max(12).default(3),
-}).default({
-  zoomStart: 1.0,
-  zoomEnd: 1.08,
-  panXStart: -20,
-  panXEnd: 20,
-  panYStart: 0,
-  panYEnd: 0,
-  tiltDegStart: 0,
-  tiltDegEnd: 0,
-  driftAmp: 4,
-  parallaxStrength: 0.55,
-  focusZStart: 0,
-  focusZEnd: 0,
-  blurStrength: 3,
-});
+}).prefault({});
 
 /** Validated specification for one Lens 04 (painters-desk) shot. */
 export const paintersDeskSpecSchema = z.object({
@@ -109,67 +95,39 @@ async function renderPaintersDesk(request: LensRenderRequest<PaintersDeskSpec>):
   const workDir = path.join(request.outDir, ".plates-work");
   fs.mkdirSync(workDir, { recursive: true });
 
+  const loadPlate = async (plateId: string, filePath: string | undefined, prompt?: string): Promise<PlateImage> => {
+    const resolved = await resolvePlatePath({
+      plateId,
+      filePath,
+      prompt,
+      assetBaseDir: request.assetBaseDir,
+      width: parsed.width,
+      height: parsed.height,
+      workDir,
+      plateProvider: request.plateProvider,
+    });
+    return loadPlateImage(resolved, parsed.width, parsed.height);
+  };
+
   const loadedPlates: LoadedParallaxPlate[] = [];
   for (const layer of parsed.plates) {
     const frameImages: PlateImage[] = [];
     if (layer.frames && layer.frames.length > 0) {
       for (let i = 0; i < layer.frames.length; i++) {
-        const resolved = await resolvePlatePath({
-          plateId: `${layer.id}#${i}`,
-          filePath: layer.frames[i],
-          assetBaseDir: request.assetBaseDir,
-          width: parsed.width,
-          height: parsed.height,
-          workDir,
-          plateProvider: request.plateProvider,
-        });
-        frameImages.push(loadPlateImage(resolved, parsed.width, parsed.height));
+        frameImages.push(await loadPlate(`${layer.id}#${i}`, layer.frames[i]));
       }
     } else {
-      const resolved = await resolvePlatePath({
-        plateId: layer.id,
-        filePath: layer.path,
-        prompt: layer.prompt,
-        assetBaseDir: request.assetBaseDir,
-        width: parsed.width,
-        height: parsed.height,
-        workDir,
-        plateProvider: request.plateProvider,
-      });
-      frameImages.push(loadPlateImage(resolved, parsed.width, parsed.height));
+      frameImages.push(await loadPlate(layer.id, layer.path, layer.prompt));
     }
 
-    let mask: PlateImage | undefined;
-    if (layer.maskPath) {
-      const maskResolved = await resolvePlatePath({
-        plateId: `${layer.id}:mask`,
-        filePath: layer.maskPath,
-        assetBaseDir: request.assetBaseDir,
-        width: parsed.width,
-        height: parsed.height,
-        workDir,
-        plateProvider: request.plateProvider,
-      });
-      mask = loadPlateImage(maskResolved, parsed.width, parsed.height);
-    }
+    const mask = layer.maskPath ? await loadPlate(`${layer.id}:mask`, layer.maskPath) : undefined;
 
-    loadedPlates.push({
-      id: layer.id,
-      frames: frameImages,
-      mask,
-      z: layer.z,
-      opacity: layer.opacity,
-      blendMode: layer.blendMode,
-      cadence: layer.cadence,
-      boilPx: layer.boilPx,
-      shadow: layer.shadow,
-      reveal: layer.reveal,
-    });
+    loadedPlates.push({ ...layer, frames: frameImages, mask });
   }
 
   const frameCount = Math.max(1, Math.round(parsed.durationSec * parsed.fps));
-  const rawName = request.darkroomPreset ? `${parsed.id}-raw.mp4` : (request.mp4Name ?? `${parsed.id}.mp4`);
-  const rawMp4 = path.join(request.outDir, rawName);
+  const defaultName = `${parsed.id}.mp4`;
+  const rawMp4 = path.join(request.outDir, rawLensMp4Name(request, defaultName));
   const blurCache = new Map<string, PlateImage>();
 
   const streamMetrics = await streamRgbaFramesToMp4({
@@ -195,16 +153,7 @@ async function renderPaintersDesk(request: LensRenderRequest<PaintersDeskSpec>):
     },
   });
 
-  let finalMp4 = rawMp4;
-  if (request.darkroomPreset) {
-    const outPath = path.join(request.outDir, request.mp4Name ?? `${parsed.id}.mp4`);
-    const graded = await applyDarkroomPass({
-      inputMp4: rawMp4,
-      outputMp4: outPath,
-      preset: request.darkroomPreset,
-    });
-    finalMp4 = graded.outputMp4;
-  }
+  const finalMp4 = await finishLensMp4(request, rawMp4, defaultName);
 
   return {
     lensId: "painters-desk",

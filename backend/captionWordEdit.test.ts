@@ -37,7 +37,7 @@ test("Caption word edit: a text edit keeps number words and all times after a re
   assert.deepEqual(after, before.map((w, i) => (i === 2 ? { ...w, text: "us" } : w)));
 });
 
-test("Caption word edit: a timing edit keeps number words and the new times after a reload", () => {
+test("Caption word edit: a timing edit keeps number words and the new times after a reload, also an End past the next word start", () => {
   const film = makeFilm();
   const before = generateWordsFromFilm(film);
   const result = editCaptionWord(film, 3, { endFrame: 28 });
@@ -88,10 +88,3 @@ test("Caption word edit: a film with captions off is never given a caption track
   assert.equal(editCaptionWord(hidden, 0, { text: "At" }).ok, false);
 });
 
-test("Caption word edit: an End past the next word start is kept as written after a reload", () => {
-  const film = makeFilm();
-  const result = editCaptionWord(film, 3, { endFrame: 28 });
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.equal(generateWordsFromFilm(reload(result.film))[3].endFrame, 28);
-});

@@ -282,6 +282,24 @@ test("bug 1: retained-plan resolution handles long, identity, dropped-shot, miss
   }
 });
 
+test("a reel/status.json that cannot be read makes the cut stale, it is not taken as 'no build recorded'", () => {
+  const { pkg } = createFourShotPackage("bug1-unreadable-status", { longDurEach: 60, dropIds: ["beat-02", "beat-03"] });
+  try {
+    assert.equal(resolvePackageLookPlan({ packageDir: pkg, format: "reel" }).kind, "kept-from-cut");
+
+    fs.writeFileSync(path.join(pkg, "reel", "status.json"), '{"state": "passed", "finger');
+    const damaged = resolvePackageLookPlan({ packageDir: pkg, format: "reel" });
+    assert.equal(damaged.kind, "stale-cut");
+    assert.equal(damaged.plan, null);
+    assert.match(damaged.reason ?? "", /reel\/status\.json is unreadable/);
+
+    fs.writeFileSync(path.join(pkg, "reel", "status.json"), JSON.stringify({ state: "failed" }));
+    assert.match(resolvePackageLookPlan({ packageDir: pkg, format: "reel" }).reason ?? "", /records a failed reel build/);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
 test("bug 2: declared edits separate authored transitions from pixel-diff noise and sidecar SHA-256 rejects stale evidence", async () => {
   // Pure reconciliation unit check
   const classified = classifyPixelSpikes([2.8, 3.4, 3.5, 5.0, 7.2, 8.9], [2.78, 5.02, 10.0], 0.15);

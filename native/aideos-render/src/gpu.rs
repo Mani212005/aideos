@@ -1,38 +1,15 @@
 //! File Description: The optional GPU path (cargo feature `gpu`): draws the same frame as the CPU reference through Skia's Ganesh OpenGL backend on a headless, surfaceless EGL context (Mesa's EGL_PLATFORM_SURFACELESS_MESA, so no window or X server), then reads the pixels back. libEGL is loaded at run time, so a build with this feature still links and runs CPU renders on a host without a GPU driver. GPU output is for speed only and is not byte-compared: gates and goldens use the CPU raster.
-//! Inputs and outputs: a `Renderer`, a format and a frame number -> a `RenderedFrame` read back from a GPU surface, or a `GpuError` naming the EGL or Skia step that failed.
+//! Inputs and outputs: a `Renderer`, a format and a frame number -> a `RenderedFrame` read back from a GPU surface, or an error message naming the EGL or Skia step that failed (`gpu setup: ...`) or the frame request that did.
 //! Used by: the `aideos-render --gpu` CLI path and tests/gpu.rs.
-
-use std::fmt;
 
 use khronos_egl as egl;
 use skia_safe::{gpu, AlphaType, ColorType, ImageInfo};
 
 use crate::renderer::{frame_surface_props, read_rgba, RenderedFrame};
-use crate::{Format, RenderError, Renderer};
+use crate::{Format, Renderer};
 
 /// Mesa's surfaceless EGL platform.
 const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
-
-/// Why the GPU path could not render.
-#[derive(Debug)]
-pub enum GpuError {
-    /// An EGL or Skia GPU setup step failed.
-    Setup(String),
-    /// The frame request itself failed (format, frame range, surface).
-    Render(RenderError),
-}
-
-impl fmt::Display for GpuError {
-    /// Writes a one-line description.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GpuError::Setup(m) => write!(f, "gpu setup: {m}"),
-            GpuError::Render(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for GpuError {}
 
 /// A current OpenGL context with a Skia GPU context on it.
 pub struct GpuContext {
@@ -43,8 +20,8 @@ pub struct GpuContext {
 
 impl GpuContext {
     /// Loads libEGL, creates a surfaceless desktop GL context, makes it current and wraps it for Skia.
-    pub fn new() -> Result<GpuContext, GpuError> {
-        let setup = |m: String| GpuError::Setup(m);
+    pub fn new() -> Result<GpuContext, String> {
+        let setup = |m: String| format!("gpu setup: {m}");
         // SAFETY: loads the system libEGL by its standard name; every call below goes through its checked API.
         let e = unsafe { egl::DynamicInstance::<egl::EGL1_5>::load_required() }
             .map_err(|err| setup(format!("cannot load libEGL: {err}")))?;
@@ -95,8 +72,8 @@ impl GpuContext {
         renderer: &Renderer,
         format: Format,
         frame: u32,
-    ) -> Result<RenderedFrame, GpuError> {
-        let (w, h) = renderer.frame_size(format).map_err(GpuError::Render)?;
+    ) -> Result<RenderedFrame, String> {
+        let (w, h) = renderer.frame_size(format).map_err(|e| e.to_string())?;
         let info = ImageInfo::new(
             (w as i32, h as i32),
             ColorType::RGBA8888,
@@ -113,12 +90,12 @@ impl GpuContext {
             false,
             None,
         )
-        .ok_or_else(|| GpuError::Setup(format!("cannot create a {w}x{h} GPU surface")))?;
+        .ok_or_else(|| format!("gpu setup: cannot create a {w}x{h} GPU surface"))?;
         renderer
             .draw(surface.canvas(), format, frame)
-            .map_err(GpuError::Render)?;
+            .map_err(|e| e.to_string())?;
         // Reading the pixels back waits for the GPU, so the submit result needs no separate check.
         let _ = self.direct.flush_and_submit();
-        read_rgba(&mut surface, w, h).map_err(GpuError::Render)
+        read_rgba(&mut surface, w, h).map_err(|e| e.to_string())
     }
 }

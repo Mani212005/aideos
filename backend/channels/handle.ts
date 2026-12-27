@@ -31,7 +31,6 @@ export function endCardHandleForDir(packageDir: string): string {
   return handles.length === 1 ? handles[0] : DELIVERY_CONFIG.endCard.handle;
 }
 
-// The end card handle of a film by its slug.
 export function endCardHandle(filmId: string): string {
   return endCardHandleForDir(resolvePackageDir(filmId));
 }

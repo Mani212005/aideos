@@ -12,6 +12,10 @@ import type { ToneReport } from "./voiceTone";
 import { pauseCuts } from "./speechPauses";
 import type { ContinuityReport } from "./voiceContinuity";
 
+/** What a clean-up does, in this order; the Booth shows it while the owner waits. */
+export const CLEANUP_STEPS = ["words", "cuts", "sound", "check"] as const;
+export type CleanupStep = (typeof CLEANUP_STEPS)[number];
+
 export const RATE = 48000;
 const FADE = 1200;
 const span = z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() });

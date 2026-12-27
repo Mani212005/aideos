@@ -11,6 +11,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -1067,6 +1068,31 @@ test("runProduction: server failures return needs input; agent mode fails instea
     fs.rmSync(path.join(VIDEOS_DIR, slug, "design/look.json"));
     await assert.rejects(() => runProduction({ ...request, design: "agent" }), /agent mode requires a delivered coding agent/);
   } finally { removeFilmPackage(slug); }
+});
+
+test("CLI: produce leaves a package that already has a film or a recording byte for byte as it was", () => {
+  const root = path.resolve(__dirname, "../..");
+  const slug = `probe-produce-${Date.now().toString(36)}`;
+  try {
+    approveFixtureFilm(slug);
+    const film = path.join(VIDEOS_DIR, slug, "film.json");
+    const recording = path.join(VIDEOS_DIR, slug, "voiceover.wav");
+    fs.writeFileSync(film, '{"owner":"edit"}');
+    fs.writeFileSync(recording, "the owner's own recording");
+    const hashes = () => [film, recording].map((file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
+    const before = hashes();
+    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
+    const run = () => spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "produce", "--script", "One line of narration.", "--slug", slug, "--format", "none"], { cwd: root, env, encoding: "utf8" });
+    const withBoth = run();
+    assert.equal(withBoth.status, 1, withBoth.stdout + withBoth.stderr);
+    assert.match(withBoth.stderr, /already has a film or a recording, so produce changes nothing/);
+    assert.deepEqual(hashes(), before);
+    fs.rmSync(film);
+    const recordingOnly = run();
+    assert.equal(recordingOnly.status, 1, recordingOnly.stdout + recordingOnly.stderr);
+    assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
+    assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
+  } finally { cleanProbe(slug); }
 });
 
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {

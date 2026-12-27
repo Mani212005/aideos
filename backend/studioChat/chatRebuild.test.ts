@@ -15,6 +15,7 @@ import { soundtrackMixDefault, type Film } from "../../src/dl/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { buildDesign } from "../designSpec/build";
+import { designInputHash } from "../designSpec/buildRecord";
 import { rebuildStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
@@ -190,9 +191,10 @@ test("a drawing of the film shows at once with either tool, and one that would b
 });
 
 test("only a film whose own design no longer passes is called old", async (t) => {
-  const { pkg, use, write, build, designWith } = await rebuildDesk(t);
+  const { film, pkg, read, use, write, build, designWith } = await rebuildDesk(t);
   // What an older version accepted, today's check refuses.
   fs.writeFileSync(path.join(pkg, "design/design.json"), designWith((design) => { design.camera[1].at = "no-such-beat"; }));
+  fs.writeFileSync(path.join(pkg, "design/status.json"), JSON.stringify({ ...JSON.parse(read("design/status.json")), inputHash: designInputHash(film) }));
   const message = await use(write("design/design.json", designWith(closer)), build);
   assert.match(message.answer ?? "", /FAIL[^]*older version/);
 });
@@ -349,12 +351,12 @@ test("the card names the sounds only when something is heard differently", async
     ...was.soundtrack!, speech: spoken, sfx: [{ item, timeSec: 2, gainDb: 0, event }], mix: { ...was.soundtrack!.mix, ...mix },
   } });
   const written = { transitionDuckDb: 0 };
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written), []), null, "no sound of the film uses the setting");
-  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, []), []), null, "nobody speaks over the transition");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 }), []), null, "the default written out");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change"), []), null, "a label is not heard");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written), [])?.title, "The music and sounds", "a transition under the voice is louder now");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }), [])?.title, "The music and sounds");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written)), null, "no sound of the film uses the setting");
+  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, [])), null, "nobody speaks over the transition");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 })), null, "the default written out");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change")), null, "a label is not heard");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written))?.title, "The music and sounds", "a transition under the voice is louder now");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }))?.title, "The music and sounds");
 });
 
 test("a comment can ask for a camera change: it is done when the film shows it there, and open again after Undo", async (t) => {

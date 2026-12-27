@@ -1,8 +1,10 @@
 /**
- * File Description: Pure script-to-teleprompter deck splitter for the Guided Long-to-Short Voice Booth.
+ * File Description: Splits what a script says into the lines the Voice Booth shows for reading, for the film and for a Short of it. Drawing notes and on-screen words are never among them.
  * Inputs and outputs: Raw or tagged screenplay text -> Long and Short single-breath teleprompter decks with plain-English delivery cues.
- * Used by: editor/src/components/VoiceBoothModal.tsx, editor/server/voiceBoothRoutes.ts, and backend/voiceBoothRoutes.test.ts.
+ * Used by: editor/src/components/VoiceBoothModal.tsx, backend/preview/voiceBoothRoutes.ts, and backend/voiceBoothRoutes.test.ts.
  */
+
+import { extractSpokenBlocks } from "../../scriptIntake";
 
 /** Plain-English delivery cue displayed above each teleprompter line. */
 export type DeliveryCue =
@@ -37,24 +39,6 @@ export interface VoiceBoothDecks {
 
 const SPEAKING_WPM = 165;
 const MAX_WORDS_PER_BREATH = 16;
-
-// Strips screenplay bracket tags and non-spoken visual/heading lines so only narration remains.
-function extractSpokenLines(rawScript: string): string[] {
-  const out: string[] = [];
-  for (const rawLine of rawScript.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) continue;
-    if (trimmed.startsWith("#")) continue;
-    if (/^\[(VISUAL|ON SCREEN|SFX|MUSIC|SHOT|CAMERA|NOTE)\b/i.test(trimmed)) continue;
-    const cleaned = trimmed
-      .replace(/^\[NARRATION\]\s*/i, "")
-      .replace(/^\[VOICEOVER\]\s*/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (cleaned.length > 0) out.push(cleaned);
-  }
-  return out;
-}
 
 // Breaks a spoken paragraph into natural single-breath chunks of up to MAX_WORDS_PER_BREATH words.
 function splitIntoBreathChunks(paragraph: string): string[] {
@@ -160,9 +144,9 @@ function condenseToShortDeck(longChunks: string[]): string[] {
   return [...pickedIndices].sort((a, b) => a - b).map((idx) => longChunks[idx]);
 }
 
-// Splits a raw or tagged screenplay into Long and Short cue-tagged single-breath teleprompter decks.
+// Splits what a raw or tagged screenplay says, never its drawing notes or on-screen words, into Long and Short cue-tagged single-breath teleprompter decks.
 export function splitScriptIntoDecks(rawScript: string): VoiceBoothDecks {
-  const spokenParagraphs = extractSpokenLines(rawScript);
+  const spokenParagraphs = extractSpokenBlocks(rawScript);
   const longChunks = spokenParagraphs.flatMap(splitIntoBreathChunks);
   const shortChunks = condenseToShortDeck(longChunks);
 

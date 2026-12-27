@@ -5,8 +5,7 @@
  * Used by: backend/cli.ts, bin/aideos.
  */
 
-import { environment } from "../env";
-import { callerWorkingDirectory } from "../paths";
+import { callerDirectory } from "../paths";
 
 import type { Command } from "commander";
 import { IP_BOUNDARY, type Metric } from "./types";
@@ -39,7 +38,7 @@ export function registerStudyCommands(program: Command): void {
           outRoot: options.out,
           wordsFile: options.words,
           into: options.into,
-          cwd: environment.AIDEOS_CALLER_CWD || callerWorkingDirectory(),
+          cwd: callerDirectory(),
           deps: { onProgress: (m) => console.error(`[study] ${m}`) },
         });
         if (options.json) {

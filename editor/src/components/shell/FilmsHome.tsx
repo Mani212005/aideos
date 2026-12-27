@@ -7,19 +7,22 @@
 import { useState } from "react";
 import { ChevronRight, Film as FilmIcon } from "lucide-react";
 import { useStudioReadOnly } from "../../state/studioAccess";
-import type { Film } from "../../../../src/dl/schema";
 import { useFilmStates } from "../../state/useFilmStates";
 import { Goldfish } from "../Goldfish";
 import { Card, Panel, Skeleton, cn } from "../ui";
 import { FilmPicture } from "../FilmPicture";
 import { StateChip } from "../StateChip";
-import { StartBox } from "./StartBox";
+import { StartBox, type StartBoxProps } from "./StartBox";
 
 export interface FilmsHomeProps {
   filmIds: readonly string[];
   openId: string;
   onOpen: (id: string) => void;
-  onStarted: (film: Film) => Promise<boolean>;
+  onStarted: StartBoxProps["onStarted"];
+  /** The one agent by name, or null when nobody is connected. */
+  agent: string | null;
+  one: StartBoxProps["one"];
+  onTeam: () => void;
 }
 
 const PICTURE_BOX = "aspect-video w-20 shrink-0 overflow-hidden rounded-md";
@@ -28,7 +31,7 @@ const PICTURE_BOX = "aspect-video w-20 shrink-0 overflow-hidden rounded-md";
 const IDEAS = ["Why do cats land on their feet?", "How does a rainbow get its colours?", "Why is the sea salty, but rivers are not?", "What happens to a letter after you post it?", "Why do we yawn when others yawn?", "How do planes stay in the air?"];
 
 /** The field for a new film over the list of the real film packages. */
-export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps) {
+export function FilmsHome({ filmIds, openId, onOpen, onStarted, agent, one, onTeam }: FilmsHomeProps) {
   const readOnly = useStudioReadOnly();
   const states = useFilmStates(filmIds, true);
   const [idea, setIdea] = useState<number | null>(null);
@@ -40,8 +43,8 @@ export function FilmsHome({ filmIds, openId, onOpen, onStarted }: FilmsHomeProps
         {!readOnly ? (
           <section className="pb-12 pt-[clamp(104px,8vh,120px)] lg:pt-[clamp(24px,8vh,88px)]">
             <h1 className="text-balance text-center font-brand text-[clamp(36px,4.4vw,56px)] font-normal leading-[1.05] tracking-[-0.03em]">From an idea to a film</h1>
-            <Panel className="mt-8 p-4 shadow-float focus-within:border-select">
-              <StartBox filmIds={filmIds} onStarted={onStarted} />
+            <Panel className="mt-8 overflow-visible p-4 shadow-float focus-within:border-select">
+              <StartBox filmIds={filmIds} agent={agent} one={one} onStarted={onStarted} onTeam={onTeam} />
             </Panel>
           </section>
         ) : <div className="h-8" />}

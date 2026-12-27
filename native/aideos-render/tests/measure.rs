@@ -12,14 +12,9 @@ use aideos_render::{Format, Renderer};
 use aideos_render_ir::types::{Node, RailNode};
 use common::{close, pixel};
 
-/// The repository's vendored fonts directory.
-fn fonts_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts")
-}
-
 /// A measure request over the vendored Geist at two weights and JetBrains Mono.
 fn request(runs: &str, metrics: &str) -> MeasureRequest {
-    let fonts = fonts_dir();
+    let fonts = common::fonts_dir();
     let json = format!(
         r#"{{"fonts":[
             {{"id":"g400","path":"{0}/Geist-latin.ttf","family":"Geist","weight":400}},
@@ -36,7 +31,7 @@ fn request(runs: &str, metrics: &str) -> MeasureRequest {
 fn letter_spacing_follows_every_glyph() {
     let report = measure(
         &request(r#"[{"text":"AB","font":"g400","size":100},{"text":"AB","font":"g400","size":100,"letterSpacing":10}]"#, "[]"),
-        &fonts_dir(),
+        &common::fonts_dir(),
     )
     .expect("measure");
     assert!(
@@ -51,7 +46,7 @@ fn letter_spacing_follows_every_glyph() {
 fn a_variable_font_takes_the_asset_weight() {
     let report = measure(
         &request(r#"[{"text":"Still Talking","font":"g400","size":96},{"text":"Still Talking","font":"g700","size":96}]"#, "[]"),
-        &fonts_dir(),
+        &common::fonts_dir(),
     )
     .expect("measure");
     assert!(
@@ -69,7 +64,7 @@ fn line_metrics_scale_with_the_size() {
             "[]",
             r#"[{"font":"m400","size":10},{"font":"m400","size":100}]"#,
         ),
-        &fonts_dir(),
+        &common::fonts_dir(),
     )
     .expect("measure");
     let (small, large) = (report.metrics[0], report.metrics[1]);
@@ -88,7 +83,7 @@ fn line_metrics_scale_with_the_size() {
 fn an_unknown_font_is_refused() {
     let err = measure(
         &request(r#"[{"text":"x","font":"nope","size":10}]"#, "[]"),
-        &fonts_dir(),
+        &common::fonts_dir(),
     )
     .expect_err("refused");
     assert!(err.contains("\"nope\""), "{err}");

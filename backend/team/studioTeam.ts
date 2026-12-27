@@ -1,13 +1,13 @@
 /**
  * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
  * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
- * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts, editor/vite.config.ts.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts, backend/server/routes/voiceover.ts, editor/vite.config.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { connectionManager } from "../agentRun/connections";
-import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
+import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
@@ -21,13 +21,21 @@ import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
 import type { Seat } from "./types";
 
+/** Who checks a film somebody else made, the first ticked one of these. */
+const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
+
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
 
-/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job. */
+/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job, and another ticked one checks the film. */
 export function teamStore(): TeamStore {
   store ??= new TeamStore({
     everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    // Only the owner's ticks count, never how a maker stands now: a job moves to nobody else by itself.
+    checker: ({ agent }) => {
+      const ticked = connectionManager().snapshot().filter(({ id, enabled }) => enabled && id !== agent);
+      return CHECKERS.filter((id) => ticked.some((one) => one.id === id)).map((id) => ({ agent: id }))[0];
+    },
     refuseChoice: (seat) => connectionManager().validateChoice(seat.agent, seat.model, seat.effort),
   });
   return store;

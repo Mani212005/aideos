@@ -1,7 +1,7 @@
 /**
  * File Description: Studio soundtrack edits through the shared authoring resolver and design rules.
  * Inputs and outputs: Film and swap or level edit -> checked, rebuilt film and synchronized design data.
- * Used by: editor/vite.config.ts, backend/server/studioFilms.ts and editor/src/components/SoundtrackPanel.tsx.
+ * Used by: backend/server/routes/design.ts, backend/server/studioFilms.ts and editor/src/components/SoundtrackPanel.tsx.
  */
 
 import fs from "node:fs";

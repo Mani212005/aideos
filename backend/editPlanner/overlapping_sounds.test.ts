@@ -209,7 +209,7 @@ test("set_accent on a film with close sfx and unrounded shot durations keeps dur
   const after = convertLayeredFilmToFilm(applied.film, film);
   assert.equal(after.shots[0].dur, unroundedDur, "untouched shot must keep its exact original floating-point dur");
 
-  const change = describeChange(film, after, []);
+  const change = describeChange(film, after);
   assert.ok(change);
   assert.equal(change.title, "The colours");
   assert.equal(change.fromSec, 0);
@@ -223,7 +223,7 @@ test("moving a scene later or changing a trim start at the same length is still 
     ...base,
     shots: base.shots.map((shot, i) => (i === 1 ? { ...shot, position: (shot.position ?? base.shots[0].dur) + 1 } : shot)),
   });
-  const movedChange = describeChange(base, moved, []);
+  const movedChange = describeChange(base, moved);
   assert.ok(movedChange);
   assert.match(movedChange.title, /Scene 2/);
 
@@ -231,7 +231,7 @@ test("moving a scene later or changing a trim start at the same length is still 
     ...base,
     shots: base.shots.map((shot, i) => (i === 1 ? { ...shot, start: 1, end: 1 + shot.dur } : shot)),
   });
-  const retrimmedChange = describeChange(base, retrimmed, []);
+  const retrimmedChange = describeChange(base, retrimmed);
   assert.ok(retrimmedChange);
   assert.match(retrimmedChange.title, /Scene 2/);
 });

@@ -24,9 +24,6 @@ installVoiceOfChoiceForTests();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the point of this type is to be indexable at any depth
 export type Loose = Record<string, any>;
 
-/** Shot id map used by retargetShotIds when mapping named beats onto intake beat ids. */
-const BEAT_IDS: Record<string, string> = { approach: "beat-01", arrival: "beat-02", receipt: "beat-03" };
-
 /**
  * Three narration beats padded so the fake owner voice (~0.4 s/word) clears the film minimum
  * the schema asks for (10 s at narration rate 1, 8.3 s at the house pace). "travels", "arrives"
@@ -43,14 +40,6 @@ export function sceneScript(beats: string[] = SCENE_BEATS): string {
   return beats
     .map((text, i) => `## 0:0${i} - beat ${i + 1}\n[NARRATION] ${text}\n[VISUAL] A continuous drawn stage showing a packet moving into a receiver dock.`)
     .join("\n\n");
-}
-
-/** Replaces every named beat id, as a whole string or as a cue's shot prefix ('arrival:"arrives"+15'), with the matching intake beat id, at any depth. */
-export function retargetShotIds<T>(value: T): T {
-  if (typeof value === "string") return value.replace(/^([a-z0-9-]+)(?=$|[:@+-])/, (shot) => BEAT_IDS[shot] ?? shot) as T;
-  if (Array.isArray(value)) return value.map(retargetShotIds) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, retargetShotIds(v)])) as T;
-  return value;
 }
 
 /** Static SVG artwork for the animated packet and receiver dock (on-palette neutrals + film accent). */
@@ -204,12 +193,12 @@ export interface SceneProduction {
  */
 export async function produceSceneFilm(
   slug: string,
-  options: { request?: Partial<ProductionRequest>; windowFrames?: number; design?: (d: Loose) => void; look?: (l: Loose) => void } = {},
+  options: { request?: Partial<ProductionRequest>; windowFrames?: number } = {},
 ): Promise<SceneProduction> {
   const request = journeyRequest(slug, options.request);
   const first = await runProduction({ ...request, stopAfter: "look" });
   if (first.status !== "needs_look") throw new Error(`expected the first run to stop at needs_look, got ${first.status}`);
-  writeSceneDesign(slug, options.design, options.look);
+  writeSceneDesign(slug);
   const built = buildDesign(slug, "hand-built");
   if (built.state !== "passed") throw new Error(`the fixture design did not pass its own checks: ${JSON.stringify(built)}`);
   const arriveClip = readFilm(slug)!.scene!.props.flatMap((p) => p.animation?.clips ?? []).find((c) => c.clipId === "packet-arrive");

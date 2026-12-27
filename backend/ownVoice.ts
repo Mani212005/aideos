@@ -1,14 +1,15 @@
 /**
  * File Description: The owner's own recording as the voice of a film. Finds each written line in a Voice Booth take, remembers which part of which take speaks it, and puts the narration together from those parts, so a changed line needs only that line recorded again and the rest stays exactly as it was spoken.
  * Inputs and outputs: a package folder, the script's lines, a take and the words recognised in it -> voice-booth/own-voice.json, the lines still to record, and the joined samples with the timing of every line and word.
- * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, editor/vite.config.ts.
+ * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, backend/server/routes/voiceover.ts.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha256File, wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
-import { hearLines, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
+import { writeJsonAtomic } from "./fsAtomic";
+import { hearLines, saidInstead, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
 import { DEFAULT_PRONUNCIATION_LEXICON, type NarrationLineReport } from "./narrationPronunciation";
 import { decodeWav, distributeWordTimings, encodeWav, type PunctuatedWord, type SegmentAudioInfo, type TimedWord } from "./pcm";
 import { OWN_RECORDING } from "./voiceOfChoice";
@@ -34,6 +35,14 @@ export interface LineToRecord {
   why: string;
   /** Set when it is a line of the Short's own cut, not of the film's script. */
   short?: true;
+}
+
+/** A line the owner said in other words than the written ones. */
+export interface SaidLine {
+  line: number;
+  written: string;
+  /** What they said; empty when they left the line out. */
+  said: string;
 }
 
 /** Which narration of a film is meant: the film's own, or that of its Short when the Short is cut from it. */
@@ -77,6 +86,8 @@ const SPOKEN_SHARE = 0.4;
 const LEAD_SEC = 0.3;
 /** Fade at a join between two takes, inside the pause. */
 const JOIN_FADE_SEC = 0.01;
+/** This many words said in the place of a line that was not heard are another way to say it; fewer are stray sounds. */
+const REPHRASED_WORDS = 3;
 /** Shortest line that may be a scene of its own; a shorter one joins its neighbour. */
 const MIN_SCENE_SEC = 0.5;
 
@@ -106,10 +117,7 @@ function readOwnLines(pkgDir: string): OwnLine[] {
 
 // Remembers lines; the file is replaced in one step.
 function writeOwnLines(pkgDir: string, lines: OwnLine[]): void {
-  const file = path.join(boothDir(pkgDir), "own-voice.json");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ lines }, null, 1));
-  fs.renameSync(`${file}.${process.pid}.tmp`, file);
+  writeJsonAtomic(path.join(boothDir(pkgDir), "own-voice.json"), { lines });
 }
 
 // Cuts whole sentences out of a longer recorded line, so leaving a sentence out needs no new recording.
@@ -146,6 +154,11 @@ function partsFor(pkgDir: string, texts: readonly string[]): Array<OwnLine | und
     }
     return undefined;
   });
+}
+
+/** The takes that speak lines of the film's own voice already. */
+export function usedTakes(pkgDir: string): Set<string> {
+  return new Set(readOwnLines(pkgDir).map(({ takeId }) => takeId));
 }
 
 /** The lines of the script that no recording of the owner speaks yet. */
@@ -253,7 +266,9 @@ function shareOut(lines: readonly string[], samples: Float32Array, rate: number,
 /**
  * Finds the lines a take speaks and remembers them. `readFrom` is the script the take was read from, when it is known: then
  * only its lines are looked for. A line that sounds missing, cut off or repeated is heard once more on its own, and is only
- * refused when both listens agree.
+ * refused when both listens agree. With `asSpoken` such a line is no fault: the owner said it that way, so it is remembered with
+ * the words they said, and `said` names it. That needs most of the lines in the take; a take of a few lines is judged as written.
+ * With `keep: false` nothing is remembered: the answer only tells what would be.
  */
 export async function learnTake(options: {
   pkgDir: string;
@@ -262,7 +277,9 @@ export async function learnTake(options: {
   words: readonly TimedWord[];
   readFrom?: readonly string[];
   hearAgain: HearAgain;
-}): Promise<{ learned: number; refused: LineToRecord[] }> {
+  asSpoken?: boolean;
+  keep?: boolean;
+}): Promise<{ learned: number; refused: LineToRecord[]; said: SaidLine[] }> {
   const { pkgDir, takeId, texts, words, hearAgain } = options;
   const read = options.readFrom && new Set(options.readFrom.map(spoken));
   const wanted = texts.map((text, i) => ({ text: spoken(text), line: i + 1 }));
@@ -275,7 +292,13 @@ export async function learnTake(options: {
   const tokens = words.flatMap((word) => transcriptWords(word.word).map(() => word));
   const hearings = hearLines(lines.map(({ text }) => text), words.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON);
   const reasons = lines.map(({ text }) => whyLineIsNotJudged(text));
-  const spans = hearings.map(({ span }, i) => (span && !reasons[i] && hearings[i].fault?.kind !== "missing" ? { from: tokens[span.from].start, to: tokens[span.to - 1].end } : undefined));
+  const asSpoken = options.asSpoken === true && hearings.filter(({ fault }) => fault?.kind !== "missing").length * 2 >= lines.length;
+  // A line said in other words holds everything said in its place.
+  const spans = hearings.map(({ span: written, reach, fault }, i) => {
+    const instead = reach && reach.to - reach.from >= (fault?.kind === "missing" ? REPHRASED_WORDS : 1) ? reach : null;
+    const span = asSpoken && fault ? instead : fault?.kind === "missing" ? null : written;
+    return span && !reasons[i] ? { from: tokens[span.from].start, to: tokens[span.to - 1].end } : undefined;
+  });
   // Lines that cannot be judged lie between the ones that can.
   for (let i = 0; i < lines.length; i += 1) {
     if (!reasons[i]) continue;
@@ -291,12 +314,17 @@ export async function learnTake(options: {
 
   const found = lines.map((_, i) => spans[i]).map((span, i) => ({ span, i })).filter((entry) => entry.span !== undefined);
   const cuts = found.map(({ span }, k) => (k === 0 ? 0 : quietest(wav.samples, rate, Math.max(found[k - 1].span!.to - 0.05, span!.from - LEAD_SEC), span!.from)));
-  const learned: OwnLine[] = [], refused: LineToRecord[] = [];
+  const learned: OwnLine[] = [], refused: LineToRecord[] = [], said: SaidLine[] = [];
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "own-voice-"));
   try {
-    for (const [i, { text, line }] of lines.entries()) {
+    for (const [i, { text: written, line }] of lines.entries()) {
+      let text = written;
       const k = found.findIndex((entry) => entry.i === i);
       const span = spans[i];
+      if (!span && !reasons[i] && asSpoken) {
+        said.push({ line, written, said: "" });
+        continue;
+      }
       const enough = span && span.to - span.from >= SPOKEN_SHARE * (text.length / LETTERS_PER_SEC) * (reasons[i] ? 1 : 0.5);
       if (!span || (reasons[i] && !enough)) {
         refused.push({ line, text, why: "was not heard in this recording" });
@@ -304,16 +332,21 @@ export async function learnTake(options: {
       }
       const from = cuts[k], to = cuts[k + 1] ?? wav.samples.length;
       const fault = reasons[i] ? null : hearings[i].fault;
+      const mine = words.filter((word) => word.start >= span.from - 0.001 && word.end <= span.to + 0.001);
       if (fault) {
         const file = path.join(scratch, `line-${line}.wav`);
         fs.writeFileSync(file, encodeWav(wav.samples.slice(from, to), rate));
         const again = await hearAgain(file, (to - from) / rate);
         if (!again || hearLines([text], again.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON)[0].fault) {
-          refused.push({ line, text, why: `is ${fault.kind} in this recording` });
-          continue;
+          if (!asSpoken) {
+            refused.push({ line, text, why: `is ${fault.kind} in this recording` });
+            continue;
+          }
+          text = saidInstead(written, mine.map((word) => word.punctuated_word ?? word.word));
+          if (text !== written) said.push({ line, written, said: text });
+          if (!text) continue;
         }
       }
-      const mine = words.filter((word) => word.start >= span.from - 0.001 && word.end <= span.to + 0.001);
       const start = from / rate;
       learned.push({
         text, takeId, sampleRate: rate, from, to,
@@ -325,12 +358,12 @@ export async function learnTake(options: {
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-  if (learned.length > 0) {
+  if (learned.length > 0 && options.keep !== false) {
     // The newest recording of a line replaces the earlier one.
     const now = new Set(learned.map(({ text }) => text));
     writeOwnLines(pkgDir, [...readOwnLines(pkgDir).filter(({ text }) => !now.has(text)), ...learned]);
   }
-  return { learned: learned.length, refused };
+  return { learned: learned.length, refused, said };
 }
 
 /** Moves the remembered lines onto a cleaned copy of the joined narration, which has the same timing. */

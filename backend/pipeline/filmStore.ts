@@ -10,7 +10,7 @@
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
  * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
  * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json and src/dl/films shadow, or StaleFilmError; slug -> Film and its revision.
- * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, editor/vite.config.ts.
+ * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
  *
  * Neither location is committed: videos/ (or AIDEOS_VIDEOS_DIR) holds the owner's personal videos
  * and src/dl/films/ plus src/dl/activeFilm.ts are generated, so a fresh clone starts with only
@@ -89,6 +89,11 @@ export function hasFilm(slug: string): boolean {
 /** True when a file name ends in film.json: a package's film, or its reel film or a copy beside its design. The Studio's film watcher reacts to these. */
 export function isFilmFileName(fileName: string): boolean {
   return fileName.endsWith("film.json");
+}
+
+/** Where the reel film of a package is, in the package folder given (the long film's own folder, in videos/ or examples/). */
+export function reelFilmFilePath(packageDir: string): string {
+  return path.join(packageDir, "reel/film.json");
 }
 
 /** Where a package's film is written in the videos folder, whether it exists or not. Unlike filmFilePath it never falls back to examples/. */

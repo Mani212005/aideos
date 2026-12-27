@@ -37,7 +37,7 @@ const change = (file: string, was: string, now: string) => ["aideos_change_file"
 const NEW_DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><g id="lamp"><circle id="bulb" cx="0" cy="0" r="40" fill="#635BFF"/></g></svg>`;
 const newLamp = (scale: string) => [
   ["aideos_write_file", { path: "visuals/lamp.svg", content: NEW_DRAWING }],
-  change("design/design.json", '"scale": 1.4,\n      "layer": 2\n    }', `"scale": 1.4,\n      "layer": 2\n    },\n    { "id": "lamp", "file": "visuals/lamp.svg", "position": [400, 300], "scale": ${scale}, "layer": 3 }`),
+  change("design/design.json", '"layer": 2,\n      "rotation": 0,\n      "opacity": 1\n    }', `"layer": 2,\n      "rotation": 0,\n      "opacity": 1\n    },\n    { "id": "lamp", "file": "visuals/lamp.svg", "position": [400, 300], "scale": ${scale}, "layer": 3 }`),
   ["aideos_design_build", {}],
 ];
 
@@ -76,6 +76,7 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     asked += 1;
     await page.waitFor(`document.querySelectorAll('[data-chat-state="answered"]').length === ${asked}`, name, 60_000);
     const answer = await page.eval<string>(`[...document.querySelectorAll('[data-chat-state="answered"]')].pop().innerText`);
+    assert.doesNotMatch(answer, /Nothing was changed/, `${name}: a change was refused`);
     assert.equal(await page.eval(`document.querySelectorAll('[data-testid="chat-change"]').length`), asked, `${name}: the film did not change. ${answer}`);
     return answer;
   };
@@ -152,7 +153,7 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     // The owner's own step has its name, and after it there is nothing left, neither back nor forward.
     await page.eval(`${ARROW}.click()`);
     await page.waitFor(WINDOW, "the window for the cut");
-    assert.match(await windowText(), /^Undo "[^"]*split[^"]*"\?/i);
+    assert.match(await windowText(), /^Undo "Split at \d:\d\d"\?/);
     await page.confirmUndo();
     assert.deepEqual(readFilm(SLUG), untouched);
     assert.equal(await page.eval(`${ARROW}.disabled`), true);

@@ -21,7 +21,6 @@ export interface AgentStatus {
   effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
   chatAgent?: Agent;
-  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
   queued: number;
   lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };
@@ -78,6 +77,12 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
     }
   }, []);
   return { status, refresh, choose };
+}
+
+/** Who answers in the chat, with the model and the thinking level; those belong to the maker they were chosen for. */
+export function chatSeat(status: AgentStatus | null): Seat | null {
+  if (!status?.chatAgent) return null;
+  return { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) };
 }
 
 /** The name of who answers in the chat, as the owner knows it: "Claude" rather than "Claude Code". */

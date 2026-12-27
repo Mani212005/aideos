@@ -19,7 +19,7 @@ import { addComment, closeComment, deleteComment, editComment, reopenComment } f
 
 test("a message reaches Claude without a choice or a key, changes the film, and is reported from the film", async (t) => {
   const { say, accent, calls, runner } = await desk(t);
-  assert.equal(runner.status().chatAgentLabel, "Claude Code", "Claude Code answers by default when it is installed");
+  assert.equal(runner.status().chatAgent, "claude", "Claude Code answers by default when it is installed");
   assert.equal(runner.enqueue({ id: "design-1", eventType: "design_film", filmId: "any", prompt: "" }), false, "nothing but the chat starts it without the owner's choice");
   const message = await say("Please make it orange.\nThe second line stays too.");
   assert.equal(accent(), "#ff5500");
@@ -207,14 +207,16 @@ test("a question comes back with answers to choose from", async (t) => {
 });
 
 test("a failed message says what to do, keeps the words, and can be sent again; a stopped one stops", async (t) => {
-  const { film, runner, say, last } = await desk(t);
+  const { film, runner, say, last, calls } = await desk(t);
   const failed = await say("sign in problem");
+  assert.equal(calls().length, 1);
   assert.equal(failed.state, "failed");
   assert.match(failed.error ?? "", /logged in/);
   assert.equal(failed.text, "sign in problem");
   resendMessage(film, failed.id, runner);
   await runner.whenIdle();
   assert.equal(viewChat(film, runner).messages.length, 1, "sending again does not double the message");
+  assert.equal(calls().length, 2, "the agent got the message a second time");
 
   sendMessage(film, { id: "m-test-wait-1", text: "wait", pictures: [] }, runner);
   sendMessage(film, { id: "m-test-wait-2", text: "make it orange", pictures: [] }, runner);
@@ -262,9 +264,9 @@ test("a comment between two changed scenes stays open, and one change without a 
   const { film, runner } = await desk(t);
   const stored = readStoredFilm(film)!.film;
   const ends = { ...stored, shots: stored.shots.map((shot, i) => (i === 1 ? shot : { ...shot, scriptText: `${shot.scriptText ?? ""} now` })) };
-  assert.deepEqual(describeChange(stored, ends, [])?.stretches, [{ fromSec: 0, toSec: 3 }, { fromSec: 6.5, toSec: 10 }]);
+  assert.deepEqual(describeChange(stored, ends)?.stretches, [{ fromSec: 0, toSec: 3 }, { fromSec: 6.5, toSec: 10 }]);
   const longer = { ...stored, shots: stored.shots.map((shot, i) => (i === 0 ? { ...shot, dur: shot.dur + 1 } : shot)) };
-  assert.deepEqual(describeChange(stored, longer, [])?.stretches, [{ fromSec: 0, toSec: 3 }], "scenes that only moved along did not change");
+  assert.deepEqual(describeChange(stored, longer)?.stretches, [{ fromSec: 0, toSec: 3 }], "scenes that only moved along did not change");
   for (const [id, atSec] of [["c-orange1", 1], ["c-orange2", 4]] as const) addComment(film, { id, text: "make it orange", atSec, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
   sendComments(film, "m-orange-both", ["c-orange1", "c-orange2"], runner);
   await runner.whenIdle();

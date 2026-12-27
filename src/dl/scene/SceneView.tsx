@@ -12,7 +12,6 @@ import React from "react";
 import type { CompiledFrame, CompiledEntity } from "./compile";
 import { PALETTE } from "../tokens";
 import { useTokens } from "../theme";
-import { useAccent } from "../accent";
 import { parseSvgDocument, type SvgDocument } from "./svgDocument";
 import { createDocumentCache } from "./documentCache";
 import { renderSvgNodes } from "./svgReact";
@@ -83,8 +82,6 @@ export const SceneView: React.FC<SceneViewProps> = ({
   rasterUrls,
 }) => {
   const palette = useTokens();
-  const ctxAccent = useAccent();
-  const accentColor = ctxAccent || PALETTE.accent;
 
   // Renders one environment asset from its own SVG document, or the placeholder when it has none.
   const renderEnvironmentAsset = (entity: CompiledEntity) => {
@@ -135,7 +132,7 @@ export const SceneView: React.FC<SceneViewProps> = ({
       >
         <rect x="-4" y="-180" width="8" height="180" fill={palette.muted} />
         <circle cx="0" cy="0" r="35" fill={palette.surface} stroke={palette.ink} strokeWidth="4" />
-        <circle cx="0" cy="0" r="14" fill={accentColor} />
+        <circle cx="0" cy="0" r="14" fill={PALETTE.accent} />
       </g>
     );
   };

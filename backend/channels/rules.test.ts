@@ -12,8 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { Command } from "commander";
-import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
+import { answersFor as answers } from "../testSupport/visionAnswers";
 import { evaluateExportGate, type GateFacts } from "../exportGate/gate";
 import { settleFilm, startedBefore } from "../filmSettings";
 import { packageDir } from "../pipeline/filmStore";
@@ -51,11 +51,6 @@ test("channel rule changes only rules, including when another tool saved extra s
   await program.parseAsync(["channel", "rule", "custom", "--explainer"], { from: "user" });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ...original, rules: EXPLAINER_RULES });
 });
-
-// Answers for a film on one channel.
-function answers(channel: string): VisionAnswers {
-  return { channel, voice: "cloned-voice", feeling: YOU_DECIDE, audience: YOU_DECIDE, style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE };
-}
 
 test("only a channel that asks for them gets the closing request, 1.2x speech and the quick tempo", () => {
   const quick = settleFilm(answers("explainers"), { cta: "off" });
