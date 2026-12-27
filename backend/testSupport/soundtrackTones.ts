@@ -1,7 +1,7 @@
 /**
  * File Description: Synthetic ffmpeg tone generator and narrow-bandpass RMS measurement helpers for soundtrack mix tests.
  * Inputs and outputs: tone parameters or WAV path + time window + frequency -> synthesized WAV file or measured RMS level in dB.
- * Used by: backend/soundtrack.golden.test.ts and backend/soundtrackEffectDuck.test.ts.
+ * Used by: backend/soundtrack.test.ts, backend/soundtrack.golden.test.ts and backend/soundtrackEffectDuck.test.ts.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";

@@ -20,7 +20,7 @@ const FENCE = /^\s*```/;
 const MARKED = /`([^`\n]+)`|\*{2,3}(?=\S)([\s\S]*?\S)\*{2,3}|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])|(?<!\w)_(?=[^\s_])([^_\n]*[^\s_])_(?!\w)|!?\[([^\]\n]*)\]\([^)\n]*\)/g;
 
 /** The words of a stretch of text. A bold mark whose end has not arrived yet is left out. */
-export function markedWords(text: string): Words[] {
+function markedWords(text: string): Words[] {
   const words: Words[] = [];
   const plain = (part: string) => {
     const clean = part.replace(/\*\*(?=\S)/g, "");

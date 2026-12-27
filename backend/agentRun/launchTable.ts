@@ -29,6 +29,8 @@ export interface AcpLaunch {
   isolatedGeminiDir?: boolean;
   /** The session mode to run in; the driver switches a session that opened in another mode to it and never to a more permissive one. */
   sessionMode: string;
+  /** Matches the line an agent ends a turn with when its account has run out (Antigravity says it as a normal answer): the maker's own sign and sentence at the start of the line, never a word somewhere in an answer. */
+  quotaNotice?: RegExp;
   /** True when a chat message continues the agent's own session with `session/resume` (which replays nothing), and a session the agent no longer has starts the conversation anew. */
   resumesSession?: boolean;
   /** Matches the models the agent offers only inside its own app; a run that would use one is refused before anything is asked of it. */
@@ -52,6 +54,8 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     authMethodId: "oauth-personal",
     isolatedGeminiDir: true,
     sessionMode: "default",
+    // "\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 8m57s."
+    quotaNotice: /^\u26a0\ufe0f?\s*Individual quota reached\./,
   },
   opencode: {
     command: "opencode",
