@@ -68,6 +68,25 @@ test("a film started with a chosen colour can be recoloured and still take a new
   assert.deepEqual(readStoredFilm(id)!.film.theme!.drawnWith, [first]);
 });
 
+test("a film whose colour came from its design, not from the owner, can be recoloured and still take a new design", (t) => {
+  const { film: id, pkg } = designedFilm(t), design = path.join(pkg, "design/design.json"), drawing = path.join(pkg, "visuals/accent-test.svg"), amber = "#F2A93B";
+  const build = () => { const status = buildDesign(id, "agent"); assert.equal(status.state, "passed", [...status.errors, ...status.findings.map((one) => one.message)].join("\n")); };
+  fs.writeFileSync(design, JSON.stringify({ ...JSON.parse(fs.readFileSync(design, "utf8")), accent: amber }, null, 2));
+  for (const name of fs.readdirSync(path.join(pkg, "visuals")).filter((one) => one.endsWith(".svg"))) {
+    const file = path.join(pkg, "visuals", name);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/#635BFF/gi, amber));
+  }
+  fs.writeFileSync(drawing, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect id="r" width="10" height="10" fill="${amber}"/></svg>`);
+  build();
+  const { film, rev } = readStoredFilm(id)!;
+  assert.deepEqual([film.accent, film.theme?.accentChosen], [amber, undefined]);
+  writeFilm(id, withAccent(film, "#10B981"), { owner: true, baseRev: rev });
+  build();
+  const now = readStoredFilm(id)!.film;
+  assert.equal(now.accent, "#10B981");
+  assert.match(inFilmAccent(fs.readFileSync(drawing, "utf8"), now), /fill="#10B981"/);
+});
+
 test("a colour that was only tried is never drawn over: white and a red cross stay what they are", () => {
   const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
   const drawing = 'fill="#FF6B00" stroke="#FFFFFF" color="#D62828"';
