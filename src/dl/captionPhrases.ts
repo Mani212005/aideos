@@ -1,7 +1,7 @@
 /**
  * File Description: Deterministic phrase splitting with placement fixed at the first spoken word.
  * Inputs and outputs: caption words, placement lookup and measured word widths -> timed two-line phrases.
- * Used by: KineticSubtitles and caption placement tests.
+ * Used by: KineticSubtitles, caption placement tests, and src/dl/delivery.ts, src/dl/endCardLayout.ts and backend/renderIr/emit.ts (the CaptionWord type of the end card line).
  */
 export interface CaptionWord { text: string; startFrame: number; endFrame: number }
 import type { CaptionPlacement } from "./schema";

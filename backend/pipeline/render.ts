@@ -15,12 +15,6 @@ import path from "path";
 import type { ProductionFormat, RenderedOutput } from "./types";
 import { execFileSyncBounded, spawnSyncBounded } from "../proc";
 
-/** The frame size of each deliverable format, which the verify stage holds every rendered file to. */
-export const FORMAT_SIZES: Record<ProductionFormat, { width: number; height: number }> = {
-  long: { width: 1920, height: 1080 },
-  reel: { width: 1080, height: 1920 },
-};
-
 /** Reads the real container and stream facts of a rendered file. */
 export function describeVideo(format: ProductionFormat, filePath: string): RenderedOutput {
   const raw = execFileSyncBounded("ffprobe", [

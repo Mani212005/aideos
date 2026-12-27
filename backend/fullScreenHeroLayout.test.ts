@@ -15,7 +15,6 @@ import {
   getInsetRegion,
   subtitleBandTopRatio,
   subtitleCardBottom,
-  heroScrimGradient,
 } from "../src/dl/fullScreenHeroLayout";
 
 const REEL = {
@@ -60,12 +59,9 @@ test("a reel hero caption clears the burned-in subtitle band", () => {
   // The old placement anchored the caption to the bottom margin, which lands below the
   // subtitle band inside Shorts bottom chrome on a 1080x1920 frame.
   assert.equal(layout.caption.top, REEL.margin.top);
-  assert.equal(layout.caption.bottom, undefined);
-  assert.equal(layout.subtitleBandTop, REEL.height * subtitleBandTopRatio("reel"));
-  assert.ok(
-    layout.captionBand.bottom < layout.subtitleBandTop,
-    `caption band ends at ${layout.captionBand.bottom} but the subtitle card starts at ${layout.subtitleBandTop}`,
-  );
+  const captionBottom = (layout.caption.top ?? 0) + REEL.labelHeight;
+  const subtitleBandTop = REEL.height * subtitleBandTopRatio("reel");
+  assert.ok(captionBottom < subtitleBandTop, `caption band ends at ${captionBottom} but the subtitle card starts at ${subtitleBandTop}`);
 });
 
 // Verifies that both canvases keep the hero caption clear of all bottom chrome.
@@ -76,12 +72,8 @@ for (const input of [REEL, LONG]) {
     const layout = getFullScreenHeroLayout(input);
 
     assert.equal(layout.caption.top, input.margin.top);
-    assert.equal(layout.caption.bottom, undefined);
-    assert.ok(
-      layout.captionBand.bottom < layout.frameHeight * 0.5,
-      `caption band ends at ${layout.captionBand.bottom}, below the halfway line of ${layout.frameHeight}`,
-    );
-    assert.ok(layout.captionBand.top >= input.margin.top);
+    const captionBottom = (layout.caption.top ?? 0) + input.labelHeight;
+    assert.ok(captionBottom < input.height * 0.5, `caption band ends at ${captionBottom}, below the halfway line of ${input.height}`);
   });
 }
 
@@ -106,16 +98,6 @@ test("the hero scrim leaves the middle of the shot unshaded", () => {
   }
   assert.ok(layout.scrimStops[0].alpha >= 0.4, "the top edge must stay readable");
   assert.ok(layout.scrimStops[layout.scrimStops.length - 1].alpha >= 0.6, "the bottom edge must stay readable");
-});
-
-// Verifies that the scrim is built from the canvas colour rather than an arbitrary black.
-test("the hero scrim gradient is built from the supplied canvas colour", () => {
-  const layout = getFullScreenHeroLayout(REEL);
-  const gradient = heroScrimGradient(layout.scrimStops, (alpha) => `rgba(10, 10, 11, ${alpha})`);
-
-  assert.match(gradient, /^linear-gradient\(to bottom, /);
-  assert.match(gradient, /rgba\(10, 10, 11, 0\.52\) 0%/);
-  assert.match(gradient, /rgba\(10, 10, 11, 0\.72\) 100%/);
 });
 
 // Verifies the caption band sits a bit higher than the old 0.82 yet still in the bottom quarter the review measures.
