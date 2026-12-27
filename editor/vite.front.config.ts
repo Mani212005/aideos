@@ -1,7 +1,7 @@
 /**
  * File Description: Vite configuration of the front page (editor/front), and the step that puts it and the built Studio into one folder for hosting.
  * Inputs and outputs: editor/front, and editor/dist from the Studio build -> editor/front/dist with the front page at / and the Studio at /studio/.
- * Used by: npm run front and npm run build:front in editor/, scripts/ci.ts and .github/workflows/hosting.yml.
+ * Used by: editor/vite.config.ts (studioAddress), npm run front and npm run build:front in editor/, scripts/ci.ts and .github/workflows/hosting.yml.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,8 +11,8 @@ import { defineConfig, type Plugin } from 'vite'
 const EDITOR = path.dirname(fileURLToPath(import.meta.url))
 const STUDIO_BUILD = path.join(EDITOR, 'dist')
 
-/** Writes the address of the Studio into the page: the local Studio while working on the page, /studio/ when hosted. #films opens the list of films instead of the Studio's own title page. */
-function studioAddress(address: string): Plugin {
+/** Writes the address of the Studio into the page: the local Studio while working on the page, /studio/ when hosted. #films opens the list of films instead of leading back here. */
+export function studioAddress(address: string): Plugin {
   return { name: 'front-studio-address', transformIndexHtml: (html) => html.replaceAll('%STUDIO%', address) }
 }
 

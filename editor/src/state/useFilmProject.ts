@@ -96,6 +96,8 @@ export interface FilmProject {
   redo: () => void;
   jumpTo: (index: number) => void;
   save: () => Promise<void>;
+  /** Saves open edits before the film is left; false, with a message on screen, when it cannot. */
+  settleBeforeLeaving: () => Promise<boolean>;
   /** Opens another film and answers with it, or null when the open film could not be left or the other not read. */
   selectFilm: (id: string) => Promise<Film | null>;
   registerFilm: (film: Film) => Promise<boolean>;
@@ -805,6 +807,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     redo,
     jumpTo: moveCursor,
     save,
+    settleBeforeLeaving,
     selectFilm,
     registerFilm,
     keepMine,
