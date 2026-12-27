@@ -20,8 +20,10 @@ import { buildFilmPartsFromScript, isDesigned, plainTextToTaggedScript, withBuil
 import { scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
+import { falseStarts } from "../audio/voiceBooth/falseStarts";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
+import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
@@ -345,6 +347,43 @@ async function restoreRestart(filmId: string, takeKind: "long" | "short", takeId
     useWhisper: false, keepTiming: false, extra: { restoredFrom: takeId } });
 }
 
+/** Takes that are being cleaned again, so two questions about one take clean it once. */
+const cleaningAgain = new Map<string, Promise<string>>();
+
+// The take to go on with. One that was cleaned by other lines than the script has now, and still holds false starts, is cleaned once more from its raw recording with the right lines; the new take stands in its place and the earlier one stays on the disk. A take the owner restored something in stays as they made it.
+function takeWithoutFalseStarts(filmId: string, takeId: string, words: ReadonlyArray<{ word: string }> | undefined): Promise<string> {
+  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes"), source = path.join(root, takeId), lines = filmLines(resolvePackageDir(filmId));
+  const running = cleaningAgain.get(source);
+  if (running) return running;
+  const again = async (): Promise<string> => {
+    const file = path.join(source, "edits.json");
+    if (!takeId.startsWith("long-") || !words?.length || !fs.existsSync(file) || !fs.existsSync(path.join(source, "raw.wav"))) return takeId;
+    const { expectedLines, restoredStarts } = JSON.parse(await fs.promises.readFile(file, "utf8")) as { expectedLines: string[]; restoredStarts: number[] };
+    const take: VoiceBoothProcessResult & { createdAt: string } = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
+    const flat = (all: string[]) => all.join(" ").replace(/\s+/g, " ").trim();
+    if (take.source !== "recording" || restoredStarts.length > 0 || flat(expectedLines) === flat(lines) || falseStarts(words, lines).length === 0) return takeId;
+    const done = recordedTakes(resolvePackageDir(filmId)).find(({ cleanedFrom }) => cleanedFrom === takeId);
+    if (done) return done.id;
+    const next = createTakeDir(root, "long");
+    try {
+      await fs.promises.copyFile(path.join(source, "raw.wav"), path.join(next.takeDir, "raw.wav"), fs.constants.COPYFILE_FICLONE);
+      await fs.promises.writeFile(path.join(next.takeDir, "edits.json"), JSON.stringify({ expectedLines: lines, restoredStarts: [] }));
+      await cleanTake({ ...next, filmId, takeKind: "long", source: "recording", roomNoiseMode: take.metrics.roomNoiseMode, useWhisper: true, keepTiming: false,
+        extra: { createdAt: take.createdAt, cleanedFrom: takeId } });
+    } catch (err) {
+      // The take as it is can still be used.
+      console.warn(`[voice-booth] Could not clean ${takeId} again: ${err instanceof Error ? err.message : String(err)}`);
+      await fs.promises.rm(next.takeDir, { recursive: true, force: true });
+      return takeId;
+    }
+    teamRunner().reconsider(filmId);
+    return next.takeId;
+  };
+  const mine = again().finally(() => cleaningAgain.delete(source));
+  cleaningAgain.set(source, mine);
+  return mine;
+}
+
 // Converts an uploaded audio buffer to 48 kHz mono WAV and runs the shared voice cleanup in a child process, keeping the upload and raw.wav as they were, writing the master under its own name and never touching the film's narration.
 export async function processVoiceBoothTake(opts: {
   filmId: string;
@@ -652,14 +691,20 @@ function scenesOf(film: Film, script: string, changed: boolean): Film {
   return withBuiltScenes(film, buildFilmPartsFromScript(plainTextToTaggedScript(script)));
 }
 
-/** What a take would change in the script: the lines the owner said in other words, and the ones it does not say at all. Nothing is written. */
+// The words heard in the finished recording of a take.
+async function wordsHeard({ filmId, align, recogniser }: Pick<AttachRequest, "filmId" | "align" | "recogniser">, takeId: string): Promise<TranscribedWord[] | undefined> {
+  const takeDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId), master = path.join(takeDir, "master.wav");
+  if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${takeId} was not found for ${filmId}.`);
+  return align ? align(master, await probeAudioDurationSecAsync(master)) : (await wordsOfTake(takeDir, recogniser))?.words;
+}
+
+/** What a take would change in the script: the lines the owner said in other words, and the ones it does not say at all. The film and its script stay as they are; a take with false starts is cleaned again first. */
 export async function whatWasSaid(opts: Pick<AttachRequest, "filmId" | "takeId" | "align" | "recogniser">): Promise<{ said: SaidLine[]; linesToRecord: LineToRecord[] }> {
-  const pkgDir = resolvePackageDir(opts.filmId), takeDir = path.join(pkgDir, "voice-booth", "takes", opts.takeId), master = path.join(takeDir, "master.wav");
-  if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
-  const { align } = opts, texts = filmLines(pkgDir);
-  const words = align ? await align(master, await probeAudioDurationSecAsync(master)) : (await wordsOfTake(takeDir, opts.recogniser))?.words;
+  const pkgDir = resolvePackageDir(opts.filmId), { align } = opts, texts = filmLines(pkgDir);
+  const first = await wordsHeard(opts, opts.takeId), takeId = await takeWithoutFalseStarts(opts.filmId, opts.takeId, first);
+  const words = takeId === opts.takeId ? first : await wordsHeard(opts, takeId);
   if (!words?.length || texts.length === 0) return { said: [], linesToRecord: [] };
-  const { said, refused } = await learnTake({ pkgDir, takeId: opts.takeId, texts, words, hearAgain: align ? (file, sec) => align(file, sec) : hearWithBooth(opts.recogniser), asSpoken: true, keep: false });
+  const { said, refused } = await learnTake({ pkgDir, takeId, texts, words, hearAgain: align ? (file, sec) => align(file, sec) : hearWithBooth(opts.recogniser), asSpoken: true, keep: false });
   return { said, linesToRecord: refused };
 }
 
@@ -830,7 +875,8 @@ const attaching = new Map<string, Promise<VoiceBoothAttachResult>>();
 export async function attachVoiceBoothTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
   if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
   if (typeof opts.takeId !== "string" || !TAKE_ID.test(opts.takeId)) throw new Error("Invalid takeId");
-  const run = (): Promise<VoiceBoothAttachResult> => attachTake(opts);
+  const run = async (): Promise<VoiceBoothAttachResult> => attachTake(opts.asSpoken
+    ? { ...opts, takeId: await takeWithoutFalseStarts(opts.filmId, opts.takeId, await wordsHeard(opts, opts.takeId).catch(() => undefined)) } : opts);
   const mine = attaching.get(opts.filmId)?.then(run, run) ?? run();
   attaching.set(opts.filmId, mine);
   try {

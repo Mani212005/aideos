@@ -53,7 +53,7 @@ export function CleaningSteps({ filmId }: { filmId: string }) {
           </li>
         ))}
       </ol>
-      <p className="text-xs text-ink-soft">This takes about 10 seconds for each minute you spoke.</p>
+      <p className="text-xs text-ink-soft">This takes about 15 seconds for each minute you spoke.</p>
     </section>
   );
 }
