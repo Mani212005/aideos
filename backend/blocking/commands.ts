@@ -7,18 +7,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Command } from "commander";
-import { environment } from "../env";
-import { callerWorkingDirectory } from "../paths";
+import { callerDirectory } from "../paths";
 import { getVideosDir } from "../videoPackageLoader";
-
-/** The directory relative file arguments resolve against: the shell directory bin/aideos was started from (AIDEOS_CALLER_CWD), else the process directory. */
-function argumentBase(): string {
-  return environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
-}
 
 /** Reads a scene file as JSON, or throws naming the file and what is wrong with it. */
 function readSceneFile(file: string): unknown {
-  const absolute = path.resolve(argumentBase(), file);
+  const absolute = path.resolve(callerDirectory(), file);
   if (!fs.existsSync(absolute)) throw new Error(`there is no scene file at ${absolute}`);
   try {
     return JSON.parse(fs.readFileSync(absolute, "utf8"));
@@ -29,7 +23,7 @@ function readSceneFile(file: string): unknown {
 
 /** The film a scene file belongs to when it lives at videos/<film>/..., else undefined. */
 export function filmOfSceneFile(file: string): string | undefined {
-  const relative = path.relative(getVideosDir(), path.resolve(argumentBase(), file));
+  const relative = path.relative(getVideosDir(), path.resolve(callerDirectory(), file));
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
   return relative.split(path.sep)[0];
 }

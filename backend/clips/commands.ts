@@ -6,7 +6,7 @@
 
 import path from "node:path";
 import type { Command } from "commander";
-import { callerDirectory } from "../assets/cli";
+import { callerDirectory } from "../paths";
 
 /** Runs one command body and turns a refusal (take list or asset store) into a printed reason and exit code 1; anything else is rethrown. */
 async function refusing(body: () => Promise<void>): Promise<void> {

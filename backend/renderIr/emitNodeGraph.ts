@@ -11,22 +11,7 @@ import type { Film, Shot } from "../../src/dl/schema";
 import { accentAt } from "../../src/dl/tokens";
 import { cssColor, linearKeyframes } from "./irValues";
 import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
-
-/** One measured run on one line: its text, font id, size and letter spacing in pixels. */
-export interface CanvasRun {
-  text: string;
-  font: string;
-  size: number;
-  letterSpacing: number;
-}
-
-/** A face's `line-height: normal` metrics at one size, in pixels (as `aideos-render measure` reports them). */
-export interface CanvasLineMetrics {
-  baseline: number;
-  height: number;
-  ascent: number;
-  descent: number;
-}
+import type { LineMetrics, MeasureRun } from "./emitTypes";
 
 /** What the canvas lowering needs from the emitter. */
 export interface NodeGraphInput {
@@ -47,8 +32,8 @@ export interface NodeGraphInput {
   frameScale: (f: number) => number;
   /** The last frame of the film. */
   last: number;
-  measure: (run: CanvasRun) => number;
-  metrics: (font: string, size: number) => CanvasLineMetrics;
+  measure: (run: MeasureRun) => number;
+  metrics: (font: string, size: number) => LineMetrics;
   /** The IR font id of a family at a weight. */
   fontId: (family: "sans" | "mono", weight: number) => string;
 }
@@ -191,7 +176,7 @@ function wrap(text: string, width: number, measure: (s: string) => number): stri
 }
 
 /** The baseline of a line box of height `lineHeight` below its top, placed as Blink places it (rounded ascent and descent, half the leading above, rounded down). */
-function baselineIn(m: CanvasLineMetrics, lineHeight: number): number {
+function baselineIn(m: LineMetrics, lineHeight: number): number {
   const ascent = Math.round(m.ascent);
   const descent = Math.round(m.descent);
   return ascent + Math.floor((lineHeight - (ascent + descent)) / 2);

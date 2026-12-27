@@ -9,10 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
-import { spawnSyncBounded } from "../proc";
-import { makeClip } from "../testSupport/assetFixtures";
+import { makeClip, runCli } from "../testSupport/assetFixtures";
 
-const ROOT = path.resolve(__dirname, "../..");
 let work: string;
 
 before(() => {
@@ -25,16 +23,8 @@ after(() => {
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-// Runs the backend CLI from another directory (so relative file arguments resolve against the caller) and returns its exit code and output.
-function cli(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSyncBounded("npx", ["tsx", path.join(ROOT, "backend/cli.ts"), ...args], {
-    cwd: work,
-    encoding: "utf8",
-    env: { ...process.env, AIDEOS_VIDEOS_DIR: path.join(work, "videos"), AIDEOS_CALLER_CWD: work },
-    timeout: 5 * 60_000,
-  });
-  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
-}
+// Runs the backend CLI from the work folder.
+const cli = (args: string[]) => runCli(work, args);
 
 // Captain's decision, user-assets slice 1: the CLI is `aideos assets add|list|retire`; a refusal names its reason and exits 1; retire deletes nothing.
 test("aideos assets add, list and retire work end to end and refuse with a reason", () => {

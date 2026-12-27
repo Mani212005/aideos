@@ -8,7 +8,7 @@
  * endpoint of one job of a film's team, as long as that work runs.
  * Inputs and outputs: an HTTP request with an MCP JSON-RPC body -> the MCP response, and one activity line per tool call
  * for the running task.
- * Used by: editor/vite.config.ts, backend/agentRun/agentRun.test.ts.
+ * Used by: backend/server/routes/agent.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -19,6 +19,7 @@ import { createMcpServer } from "../mcp/server";
 import { createJobMcpServer, type RunningTeam } from "../team/jobTools";
 import { teamRunner } from "../team/studioTeam";
 import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
+import { readJsonBody } from "../studioRequest";
 import type { AgentRunner } from "./runner";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -60,31 +61,6 @@ function refuse(res: ServerResponse, status: number, error: string): void {
   res.end(JSON.stringify({ error }));
 }
 
-// Reads and parses the JSON request body, refusing one that is too large or not JSON.
-function readJson(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error("request body too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      } catch {
-        reject(new Error("the request body is not JSON"));
-      }
-    });
-    req.on("error", reject);
-  });
-}
-
 /** Serves one MCP request from an agent on this machine. */
 export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse, runner: AgentRunner, team: () => RunningTeam = teamRunner): Promise<void> {
   if (!isSameMachineAgentRequest(req)) {
@@ -93,7 +69,7 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (req.method !== "POST") return refuse(res, 405, "the aideos MCP endpoint is stateless; use POST");
   let body: unknown;
   try {
-    body = await readJson(req);
+    body = await readJsonBody(req, MAX_BODY_BYTES);
   } catch (err) {
     return refuse(res, 400, err instanceof Error ? err.message : String(err));
   }

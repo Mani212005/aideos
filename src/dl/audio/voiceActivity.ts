@@ -4,6 +4,8 @@
  * Used by: src/dl/audio/ducking.ts, src/dl/audio/sectionMixer.ts, backend/soundtrack.ts, backend/review/music.ts.
  */
 
+import type { SpeechInterval } from "../schema";
+
 // Narration level at or below which a 10 ms frame is silent; the single speech floor for the mixer and the checker.
 const SPEECH_FLOOR_DB = -40;
 // Length of one narration activity frame in seconds.
@@ -13,12 +15,7 @@ export const HOLD_SEC = 0.6;
 export type VoiceState = "speech" | "pause" | "gap";
 export type VoiceEvent = "active" | "quiet" | "hold-expired";
 
-export interface VoiceInterval {
-  startSec: number;
-  endSec: number;
-}
-
-export interface VoiceSegment extends VoiceInterval {
+export interface VoiceSegment extends SpeechInterval {
   state: "speech" | "pause";
 }
 
@@ -26,7 +23,7 @@ export interface VoiceTimeline {
   /** Speech and pause segments in time order; everything outside them is a gap. */
   segments: VoiceSegment[];
   /** Phrases: runs of speech joined across pauses, with the gaps between them. */
-  phrases: VoiceInterval[];
+  phrases: SpeechInterval[];
 }
 
 export interface VoiceContext {
@@ -71,8 +68,8 @@ export function isActiveLevel(levelDb: number): boolean {
 }
 
 // Sorts active runs, drops empty ones and joins runs that overlap or touch.
-function normalizeRuns(runs: VoiceInterval[]): VoiceInterval[] {
-  const merged: VoiceInterval[] = [];
+function normalizeRuns(runs: SpeechInterval[]): SpeechInterval[] {
+  const merged: SpeechInterval[] = [];
   for (const run of [...runs].sort((a, b) => a.startSec - b.startSec)) {
     if (!(run.endSec > run.startSec)) continue;
     const previous = merged[merged.length - 1];
@@ -83,10 +80,10 @@ function normalizeRuns(runs: VoiceInterval[]): VoiceInterval[] {
 }
 
 // Runs the state machine over active speech runs and records the speech, pause and phrase spans it visits.
-export function buildVoiceTimeline(runs: VoiceInterval[], holdSec: number = HOLD_SEC): VoiceTimeline {
+export function buildVoiceTimeline(runs: SpeechInterval[], holdSec: number = HOLD_SEC): VoiceTimeline {
   const active = normalizeRuns(runs);
   const segments: VoiceSegment[] = [];
-  const phrases: VoiceInterval[] = [];
+  const phrases: SpeechInterval[] = [];
   let state: VoiceState = "gap";
   active.forEach((run, index) => {
     const previous = active[index - 1];
@@ -110,12 +107,12 @@ export function buildVoiceTimeline(runs: VoiceInterval[], holdSec: number = HOLD
 }
 
 // Joins active runs into phrases: silence under the hold stays inside a phrase, longer silence ends it.
-export function mergeVoicePhrases(runs: VoiceInterval[], holdSec: number = HOLD_SEC): VoiceInterval[] {
+export function mergeVoicePhrases(runs: SpeechInterval[], holdSec: number = HOLD_SEC): SpeechInterval[] {
   return buildVoiceTimeline(runs, holdSec).phrases;
 }
 
 // Finds the index of the last interval that starts at or before a time, or -1.
-function lastStartingAtOrBefore(intervals: VoiceInterval[], timeSec: number): number {
+function lastStartingAtOrBefore(intervals: SpeechInterval[], timeSec: number): number {
   let low = 0;
   let high = intervals.length - 1;
   let found = -1;
@@ -155,8 +152,8 @@ export function voiceContextAt(timeline: VoiceTimeline, timeSec: number): VoiceC
 }
 
 // Turns per-frame narration levels into the active speech runs the machine consumes.
-export function activeRunsFromLevels(levelsDb: number[], frameSec: number = ACTIVITY_FRAME_SEC): VoiceInterval[] {
-  const runs: VoiceInterval[] = [];
+export function activeRunsFromLevels(levelsDb: number[], frameSec: number = ACTIVITY_FRAME_SEC): SpeechInterval[] {
+  const runs: SpeechInterval[] = [];
   levelsDb.forEach((level, index) => {
     if (!isActiveLevel(level)) return;
     const startSec = index * frameSec;
