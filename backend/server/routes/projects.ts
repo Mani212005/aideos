@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's project routes: the channels the Start box offers, a new project, the active film pointer, and the films list with reading and saving one film.
  * Inputs and outputs: Incoming HTTP requests -> JSON replies, or false when the request is not one of these (an /api/active-film request that is neither GET nor POST, and any request outside /api/films, goes on).
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
