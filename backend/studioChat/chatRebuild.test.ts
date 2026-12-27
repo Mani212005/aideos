@@ -19,11 +19,12 @@ import { rebuildStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
 import { encodePng } from "../pictures/png";
+import { REPO_ROOT } from "../paths";
 import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
 import { filmFrom } from "../testSupport/fixtureFilms";
-import { PICTURES_STAGE, picturesFilm, pngFile, writeFixturePictures } from "../testSupport/pictureFixtures";
+import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
 import { addComment } from "./comments";
 import { readConversation, writeConversation } from "./store";
 import { sendComments, sendMessage, undoMessage, viewChat } from "./chat";
@@ -280,7 +281,8 @@ async function pictureDesk(t: test.TestContext) {
     const { id, pkg } = picturesFilm(t, "chat-takes");
     const file = path.join(pkg, "film.json");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("pictures-stage").join(id));
-    writeFixturePictures(pkg, PICTURES_STAGE);
+    // The stored files and not newly drawn ones: another JavaScript engine packs a PNG into other bytes, and the design names the hash.
+    fs.cpSync(path.join(REPO_ROOT, "test_fixtures/packages/pictures-stage/visuals/generated"), path.join(pkg, "visuals/generated"), { recursive: true });
     addPicture(id, "orb", pngFile(t, "chip").file, { seconds: 1, replace: true });
     pinPictureTake(id, "orb", 1);
     const built = buildDesign(id, "agent");
