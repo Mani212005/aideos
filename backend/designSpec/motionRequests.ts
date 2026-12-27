@@ -6,7 +6,7 @@
  * videos/<id>/design/motion-requests.json with a snapshot of the design it replaced, so the studio
  * can show what came of it and revert it.
  * Inputs and outputs: film id, shot id, and owner motion prompt -> dispatched design task and recorded motion request snapshot.
- * Used by: editor/vite.config.ts, backend/designSpec/motionRequests.test.ts.
+ * Used by: backend/server/routes/design.ts, backend/designSpec/motionRequests.test.ts.
  */
 
 import fs from "node:fs";

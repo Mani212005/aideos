@@ -4,7 +4,7 @@
  * Look stage. `approveLookPlan` records the owner's approval. `requestFilmDesign` sends the
  * connected agent a whole-film design task.
  * Inputs and outputs: shot tool command and parameters -> tool execution result.
- * Used by: editor/vite.config.ts (designOverview, approveLookPlan, requestFilmDesign), backend/designSpec/shotTools.test.ts.
+ * Used by: backend/server/routes/design.ts (designOverview, approveLookPlan, requestFilmDesign), backend/designSpec/shotTools.test.ts.
  */
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";
