@@ -46,7 +46,7 @@ export interface ScriptStop {
   needs: "voice" | "recording" | "nothing";
   /** The film has a design: only its voice may be made anew, never its scenes, because that would replace the design. */
   hasDesign: boolean;
-  /** The voice of the film says these words already. */
+  /** The voice of the film said these words already when the owner was asked. */
   spoken: boolean;
   /** The lines the voice of the film, or the owner's own recording, does not say yet. */
   lines?: string[];

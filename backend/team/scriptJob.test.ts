@@ -119,7 +119,7 @@ test("once the voice says the new words, the script stays with them; a drawing o
   await runner.whenIdle();
 
   const { rev } = readStoredFilm(filmId)!, spoken = fs.readFileSync(script, "utf8");
-  for (const work of [words.id, lead.work.id]) assert.match((await post(`work/${work}/undo`)).body.error, /voice already says the new words/);
+  for (const work of [words.id, lead.work.id]) assert.match((await post(`work/${work}/undo`)).body.error, /^Nothing was taken back: the voice already says the new words of the script\.$/);
   assert.deepEqual([fs.readFileSync(script, "utf8"), readStoredFilm(filmId)!.rev], [spoken, rev]);
   assert.match(fs.readFileSync(drawing, "utf8"), /new/);
   assert.equal((await post(`work/${id}/undo`)).status, 200);
@@ -155,7 +155,7 @@ test("a film with a voice: its words are only offered in the chat, and the film 
 });
 
 test("after the script the yes belongs to the words the owner read, and counts only when the voice says them", async (t) => {
-  const filmId = "words-yes", { folder, give, giveScript, until, post, turns } = await desk(t, filmId);
+  const filmId = "words-yes", { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId);
   const stored = readStoredFilm(filmId)!, lines = stored.film.shots.map((shot) => shot.scriptText!);
   const lead = await give(undefined, "write it"), job = await giveScript(lead);
   await job.call("aideos_write_script", { filmId, content: scriptOf(...lines) });
@@ -173,8 +173,13 @@ test("after the script the yes belongs to the words the owner read, and counts o
   turns[2].end("Because it is a short film.");
   assert.deepEqual([(await asked()).script, (await asked()).result], [first, "Because it is a short film."]);
 
-  // The page made the voice, but the words are other ones now.
+  // The page made the voice for these words: only the yes is asked for now.
   speak(filmId, folder);
+  runner.reconsider(filmId);
+  const [voiced] = await until((all) => all[0].script?.needs === "nothing");
+  assert.deepEqual([voiced.script?.rev, voiced.question], [first.rev, "The script is ready. Shall the team go on with it, or what should change?"]);
+
+  // But the words are other ones by the time of the yes.
   const file = path.join(folder, "script.md");
   fs.writeFileSync(file, scriptOf("Other words.", ...lines.slice(1)));
   const refused = await yes(first.rev);

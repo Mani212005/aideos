@@ -13,11 +13,11 @@ import { takeProgramSlot } from "../agentRun/programSlots";
 import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
-import { WorkRecord } from "../filmWatch/workRecord";
+import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
 import { TeamRefusal, type TeamStore } from "./teamStore";
-import { JOB_LABEL, type Seat, type Work } from "./types";
+import { JOB_LABEL, type ScriptStop, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next. */
@@ -242,6 +242,16 @@ export class TeamRunner {
     this.needOwner(lead, scriptQuestion(lead.work.script));
   }
 
+  // Asks for the yes alone once the voice says the words the owner was asked about. Other words are asked about again only at the yes.
+  private seeVoice(lead: Task, asked: ScriptStop): void {
+    const { rev, needs } = scriptStop(lead.film);
+    if (rev !== asked.rev || needs !== "nothing" || asked.needs === "nothing") return;
+    // `spoken` stays as it was: the voice was made for these words, so nothing was offered in the chat.
+    lead.work.script = { rev, needs, hasDesign: asked.hasDesign, spoken: asked.spoken };
+    lead.work.question = scriptQuestion(lead.work.script);
+    this.changed(lead.film);
+  }
+
   /** The film, the job, the folder and the files last seen of work that runs now, for its tools; null once it is over. */
   running(id: string): { film: string; work: Work; folder: string; seen: Map<string, string> } | null {
     const task = this.find(id);
@@ -321,6 +331,8 @@ export class TeamRunner {
     const whole = lead?.work.change && !lead.work.change.undone ? lead.record ?? this.recordOf(lead) : undefined;
     if (whole?.isWhole()) whole.before();
     const inTheWay = this.recordOf(task).undo();
+    // No later change is in the way here: the words go with the voice, for this job and for the whole wish.
+    if (inTheWay.includes(VOICED)) throw new TeamRefusal(409, `Nothing was taken back: ${VOICED}.`);
     if (inTheWay.length > 0) {
       throw new TeamRefusal(409, `Nothing was taken back, because this was changed by somebody else too, and that change would be lost: ${inTheWay.join("; ")}. ${work.by ? "Take the later change back first, or take back the whole wish of the Lead." : "Take the later change back first."}`);
     }
@@ -339,9 +351,12 @@ export class TeamRunner {
     return at.length > 0 ? `The team is working on this film now: ${[...new Set(at)].join(", ")}.` : null;
   }
 
-  /** Looks again at work that waits for its maker: the owner changed the team, or time went by. */
+  /** Looks again at work that waits for its maker or for a voice: the owner changed the team, a film was spoken, or time went by. */
   reconsider(film?: string): void {
-    for (const task of this.all()) if (task.held && (!film || task.film === film)) task.held = false;
+    for (const task of this.all().filter((one) => !film || one.film === film)) {
+      task.held = false;
+      if (task.work.state === "needs_you" && task.work.script) this.seeVoice(task, task.work.script);
+    }
     this.pump();
   }
 

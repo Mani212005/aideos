@@ -30,6 +30,8 @@ interface FilmState {
 /** The build's own report. It is written again by every build and says nothing the owner made. */
 const REPORT = "design/status.json";
 const SCRIPT = "script.md";
+/** Stands in the way of taking a script back once the film speaks it. */
+export const VOICED = "the voice already says the new words of the script";
 const FILE_WORDS: Record<string, string> = {
   [SCRIPT]: "the script",
   "design/design.json": "the design",
@@ -90,7 +92,7 @@ export class WorkRecord {
     const now = stateNow(this.filmId);
     const { clashes, state } = withOthers(left, now, without);
     // Work writes a script only while the film has no voice, so a voice that is there now was made for the new words.
-    if (!equal(state.design.get(SCRIPT), now.design.get(SCRIPT)) && hasVoice(this.filmId)) clashes.push("the script, because the voice already says the new words");
+    if (!equal(state.design.get(SCRIPT), now.design.get(SCRIPT)) && hasVoice(this.filmId)) clashes.push(VOICED);
     if (clashes.length > 0) return clashes;
     if (state.text !== now.text) undoFilm(this.filmId, state, now.rev);
     const script = state.design.get(SCRIPT), folder = filmFolder(this.filmId);

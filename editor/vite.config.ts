@@ -56,7 +56,7 @@ import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
-import { closeLeftWork } from '../backend/team/studioTeam.ts';
+import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
@@ -1408,6 +1408,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 console.warn('[TTS] Automatic shot duration scaling error:', syncErr);
               }
 
+              teamRunner().reconsider(projectId);
               sendJson(res, 200, {
                 ok: true,
                 filename: outFilename,
