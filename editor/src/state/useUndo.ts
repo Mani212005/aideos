@@ -14,7 +14,7 @@ import type { FilmProject } from "./useFilmProject";
 type UndoTarget = { name: string | null } & ({ messageId: string } | { at: number });
 
 /** The question on screen. */
-export interface UndoQuestion {
+interface UndoQuestion {
   target: UndoTarget;
   working: boolean;
   /** Why nothing was undone, once that is so. */
