@@ -72,9 +72,9 @@ function commentPath(filmId: string, ...rest: string[]): string {
 const storedComments = z.object({
   version: z.literal(1),
   comments: z.array(z.looseObject({
-    id: z.string(), number: z.number(), at: z.string(), text: z.string(), atSec: z.number(), timing: z.string(),
+    id: z.string(), number: z.number(), at: z.string(), text: z.string(), atSec: z.number(), toSec: z.number().optional(), timing: z.string(),
     format: z.enum(["long", "reel"]), state: z.enum(["open", "sent", "done"]),
-    spot: z.looseObject({ kind: z.literal("point"), x: z.number(), y: z.number() }),
+    spot: z.discriminatedUnion("kind", [z.looseObject({ kind: z.literal("point"), x: z.number(), y: z.number() }), z.looseObject({ kind: z.literal("whole") })]),
     scene: z.looseObject({ id: z.string(), number: z.number(), atSec: z.number() }).optional(),
     picture: z.string().optional(), messageId: z.string().optional(),
   })),

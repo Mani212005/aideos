@@ -1,24 +1,25 @@
 /**
- * File Description: The one place in the Studio where the owner talks to the agent: a panel docked beside the film, never over it. It shows who is there and whether they are ready, the conversation with what each message changed in the film (See it, Undo), what the agent does right now with a Stop, its questions with ready answers, new spoken lines to agree to, the comments on the film, and the field to write in.
+ * File Description: The conversation about the film, beside it and never over it. It shows who is there and whether they are ready, what the owner asked for with every comment ticked off as it is done, what each message changed (See it, Undo), the goldfish while somebody works with a Stop, questions with ready answers, new spoken lines to agree to, and the field where words and comments go out.
  * Inputs and outputs: the film's chat, the agent status and the film in view -> messages, stops and undos, and jumps to the changed moment.
  * Used by: editor/src/App.tsx.
  */
 
 import { useEffect, useState } from "react";
-import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
+import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
 import { SeatPicker, type Seat } from "../team/SeatPicker";
 import { inSentence, whyNot } from "../team/teamWords";
 import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
+import { Goldfish } from "../Goldfish";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
 import { clock } from "./filmWords";
-import { CommentList } from "../comments/CommentList";
 import { AnswerText } from "./AnswerText";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer, type FilmInView } from "./Composer";
+import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
 
 /** Requests that need no typing. */
@@ -76,6 +77,7 @@ interface MessageProps {
   /** The name of who answers from here on, when somebody else answered before. */
   takesOver: string | null;
   message: ChatMessage;
+  comments: FilmComments;
   filmId: string;
   name: string;
   /** True for the newest message, whose question can still be answered. */
@@ -84,6 +86,8 @@ interface MessageProps {
   onStop: () => void;
   onUndo: () => void;
   onSee: (atSec: number) => void;
+  /** Plays the film from where it changed. */
+  onWatch: (atSec: number) => void;
   onAnswer: (text: string) => void;
   onAgain: () => void;
   /** Gives the work to another maker and sends the message to it. */
@@ -103,7 +107,7 @@ function takesOver(messages: ChatMessage[], index: number): string | null {
 }
 
 // What the owner wrote, and what came of it.
-function Message({ takesOver: newcomer, message, filmId, name, last, busy, onStop, onUndo, onSee, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
+function Message({ takesOver: newcomer, message, comments, filmId, name, last, busy, onStop, onUndo, onSee, onWatch, onAnswer, onAgain, onInstead, onSay, onLeave, onRecord }: MessageProps) {
   const working = message.state === "working";
   const elapsed = useElapsed(message.startedAt, working);
   const { change, moment } = message;
@@ -112,10 +116,11 @@ function Message({ takesOver: newcomer, message, filmId, name, last, busy, onSto
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
-      <div className="ml-8 self-end rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">
-        <p className="whitespace-pre-wrap break-words">{message.text}</p>
+      <div className={cn("rounded-lg bg-select-tint font-sans text-sm text-ink", message.comments ? "ml-4 p-1" : "ml-8 self-end px-3 py-2")}>
+        {message.comments ? <SentComments message={message} comments={comments} /> : null}
+        {message.comments && !message.words ? null : <p className={cn("whitespace-pre-wrap break-words", message.comments && "px-2 pb-1.5 pt-1")}>{message.words ?? message.text}</p>}
         {references.length > 0 ? (
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className={cn("mt-2 flex flex-wrap gap-1.5", message.comments && "px-2 pb-1.5")}>
             {references.map((picture) => <img key={picture.file} src={`/api/chat/${filmId}/picture/${picture.file}`} alt="Your picture" className="h-16 w-16 rounded-lg object-cover" />)}
           </div>
         ) : null}
@@ -130,10 +135,13 @@ function Message({ takesOver: newcomer, message, filmId, name, last, busy, onSto
 
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
-        <div role="status" className="flex items-center gap-2 font-sans text-sm text-ink-soft">
-          <Spinner />
-          <span className="min-w-0 flex-1">{message.doing}<span className="tabular-nums">, {clock(elapsed)}</span></span>
-          <Button size="xs" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
+        <div role="status" className="flex items-center gap-3 rounded-lg border border-line p-3 font-sans text-sm">
+          <Goldfish working className="mr-1 mt-3 h-14 w-14" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-ink">{name} is working</p>
+            <p className="line-clamp-2 text-ink-soft">{message.doing}<span className="tabular-nums">, {clock(elapsed)}</span></p>
+          </div>
+          <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
         </div>
       ) : null}
 
@@ -146,7 +154,7 @@ function Message({ takesOver: newcomer, message, filmId, name, last, busy, onSto
           </div>
           {change.undone ? null : (
             <>
-              <Button size="sm" onClick={() => onSee(change.fromSec)}>See it</Button>
+              <Button size="sm" onClick={() => onWatch(change.fromSec)} title="Play the film from here"><Play className="h-3.5 w-3.5" aria-hidden /> See it</Button>
               <Button size="sm" onClick={onUndo} disabled={busy}><Undo2 className="h-3.5 w-3.5" aria-hidden /> Undo</Button>
             </>
           )}
@@ -187,6 +195,8 @@ export interface FilmChatProps {
   comments: FilmComments;
   /** Shows a moment of the film. */
   onSee: (atSec: number) => void;
+  /** Plays the film from a moment. */
+  onWatch: (atSec: number) => void;
   /** Opens the Voice Booth on the line that waits for the owner's voice. */
   onRecord: () => void;
   onSettings: () => void;
@@ -194,7 +204,7 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onWatch, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
@@ -219,7 +229,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   const say = (text: string) => void run(chat.send({ text, moment: film.moment, pictures: [] }));
 
   return (
-    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-l border-line bg-paper-2 max-md:h-[45vh] max-md:border-l-0 max-md:border-t md:w-[320px] min-[1400px]:w-[360px]">
+    <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(320px,28vw,420px)] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
         <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
         <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{name}</strong>, {word}</h2>
@@ -227,7 +237,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
         ) : null}
         <Button tone="ghost" size="sm" iconOnly onClick={onSettings} title="Choose who does the work" aria-label="Choose who does the work"><Settings2 className="h-4 w-4" aria-hidden /></Button>
-        <Button tone="ghost" size="sm" iconOnly onClick={onClose} title="Hide this panel" aria-label="Hide this panel"><PanelRightClose className="h-4 w-4" aria-hidden /></Button>
+        <Button tone="ghost" size="sm" iconOnly onClick={onClose} title="Hide this panel" aria-label="Hide this panel"><PanelLeftClose className="h-4 w-4" aria-hidden /></Button>
       </div>
 
       <div
@@ -244,7 +254,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
         ) : null}
         {chat.messages.length === 0 && !missing ? (
           <div className="mt-auto flex flex-col gap-3">
-            <p className="font-sans text-sm text-ink-soft">Watch the film and write what you want different, in your own words. {name} sees the moment you are at.</p>
+            <p className="font-sans text-sm text-ink-soft">Click the film where something should be different, or write it here in your own words. {name} sees the moment you are at.</p>
             <div className="flex flex-wrap gap-1.5">
               {QUICK_REQUESTS.map((request) => <Button key={request} size="sm" disabled={!status} onClick={() => say(request)}>{request}</Button>)}
             </div>
@@ -256,6 +266,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
               key={message.id}
               takesOver={takesOver(chat.messages, index)}
               message={message}
+              comments={comments}
               filmId={film.id}
               name={name}
               last={message === latest}
@@ -263,6 +274,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
               onStop={() => void run(chat.stop(message.id))}
               onUndo={() => void run(chat.undo(message.id))}
               onSee={onSee}
+              onWatch={onWatch}
               onAnswer={say}
               onAgain={() => void run(chat.again(message.id))}
               onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
@@ -277,8 +289,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
       </div>
 
       <ApprovalCard filmId={film.id} />
-      <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
-      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send}
+      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} busy={busy} comments={comments} onSend={chat.send}
         picker={seat ? <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
       />
     </aside>

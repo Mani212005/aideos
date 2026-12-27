@@ -40,18 +40,18 @@ export interface FilmChat {
   comments: FilmComment[];
   /** Why the comments cannot be read, when they cannot. */
   commentsUnreadable: string | null;
-  addComment: (comment: Pick<FilmComment, "text" | "atSec" | "format" | "spot"> & { picture?: string }) => Promise<string | null>;
+  addComment: (comment: Pick<FilmComment, "id" | "text" | "atSec" | "toSec" | "format" | "spot"> & { picture?: string }) => Promise<string | null>;
   editComment: (id: string, text: string) => Promise<string | null>;
   deleteComment: (id: string) => Promise<string | null>;
   setCommentDone: (id: string, done: boolean) => Promise<string | null>;
-  /** Sends open comments as one message. */
-  sendComments: (ids: string[]) => Promise<string | null>;
+  /** Sends open comments as one message, with what the owner wrote and showed beside them. */
+  sendComments: (ids: string[], beside?: { text?: string; references?: string[] }) => Promise<string | null>;
   /** Reads the conversation now, when something outside this panel may have moved it on. */
   refresh: () => void;
 }
 
-// A new id, so a repeated request is taken once.
-const newId = (kind: "m" | "c") => `${kind}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+/** A new id, so a repeated request is taken once. */
+export const newId = (kind: "m" | "c") => `${kind}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 // A request with a JSON body.
 const json = (method: "POST" | "PUT", body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -112,11 +112,11 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const refresh = useCallback(() => void request(""), [request]);
   const clear = useCallback(() => request("", { method: "DELETE" }), [request]);
 
-  const addComment = useCallback<FilmChat["addComment"]>((comment) => request("/comments", json("POST", { ...comment, id: newId("c") })), [request]);
+  const addComment = useCallback<FilmChat["addComment"]>((comment) => request("/comments", json("POST", comment)), [request]);
   const editComment = useCallback((id: string, text: string) => request(`/comments/${id}`, json("PUT", { text })), [request]);
   const deleteComment = useCallback((id: string) => request(`/comments/${id}`, { method: "DELETE" }), [request]);
   const setCommentDone = useCallback((id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" }), [request]);
-  const sendComments = useCallback((ids: string[]) => request("/comments/send", json("POST", { id: newId("m"), comments: ids })), [request]);
+  const sendComments = useCallback((ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside })), [request]);
 
   return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }

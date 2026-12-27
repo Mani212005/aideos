@@ -34,7 +34,7 @@ const FIRST_BATCH_MS = 400;
 
 /** The height of the controls with the gap above them (px). They have their own place under the picture and never cover it. */
 export const CONTROLS_PX = 48;
-/** Under this width (px) the controls leave out the film's length. */
+/** Under this width (px) the controls leave out the length of the film and stand closer, so the seek bar keeps its room. */
 const NARROW_CONTROLS_PX = 340;
 
 export interface FilmPreviewCanvasProps {
@@ -463,7 +463,7 @@ export function FilmPreviewCanvas({
       {controls && box ? (
         <div
           data-film-controls
-          className="absolute flex items-center gap-2 text-ink [container-type:inline-size]"
+          className={`absolute flex items-center text-ink [container-type:inline-size] ${size.width * box.scale < NARROW_CONTROLS_PX ? "gap-1 [&_button]:px-1.5" : "gap-2"}`}
           style={{ left: box.left, width: size.width * box.scale, top: box.top + size.height * box.scale + 8, height: CONTROLS_PX - 8 }}
         >
           <Button tone="primary" size="md" iconOnly disabled={!live} className="shrink-0 rounded-full" title={playing ? "Pause video" : "Play video"} aria-label={playing ? "Pause video" : "Play video"} onClick={() => controller.toggle()}>

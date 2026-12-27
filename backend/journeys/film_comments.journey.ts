@@ -1,5 +1,5 @@
 /**
- * File Description: The owner comments on the film itself (owner's wish 2026-12-27): they click Comment, the film stands still, they click a spot and write. Two comments at two moments survive a reload, go to Claude together, and the change lands at the moment and the place of the comment that asked for it; the other one stays open. Undo opens it again.
+ * File Description: The owner comments on the film itself (owner's wish 2026-12-27): they click a spot of the film, it stands still, and they write. No button comes first (owner's decision of the same day). Two comments at two moments survive a reload, go to Claude together, and the change lands at the moment and the place of the comment that asked for it; the other one stays open. Undo opens it again.
  * Inputs and outputs: the packet fixture, a stand-in claude and the real Studio in Chrome -> checks on the pins, the marks on the timeline, what Claude was told, film.json and the picture on screen.
  * Used by: npm run test:journeys (the CI journeys job).
  */
@@ -60,13 +60,12 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
   // Places a comment with the mouse and the keyboard, as the owner does.
   const comment = async (at: number, x: number, y: number, text: string) => {
     await goTo(at);
-    await page.eval(`document.querySelector('[data-testid="comment-button"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="comment-place"]')`, "the film to wait for a spot");
     const box = await page.eval<{ left: number; top: number; width: number; height: number }>(`(() => { const { left, top, width, height } = document.querySelector('[data-testid="comment-place"]').getBoundingClientRect(); return { left, top, width, height }; })()`);
     await click(box.left + box.width * x, box.top + box.height * y);
     await page.waitFor(`document.activeElement?.dataset.testid === 'comment-field'`, "the cursor in the comment");
     await page.typeText(text);
-    await inCard("Save");
+    await inCard("Add");
     await page.waitFor(`!document.querySelector('[data-comment-draft]') && document.querySelector('[data-testid="comment-list"]')?.innerText.includes(${JSON.stringify(text)})`, "the comment to be saved");
   };
 

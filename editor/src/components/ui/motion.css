@@ -1,5 +1,5 @@
 /**
- * File Description: Keyboard focus, control interaction, stage entrances and loading shapes.
+ * File Description: Keyboard focus, control interaction, stage entrances, the small movements of the comments and loading shapes.
  * Inputs and outputs: user interaction and motion preference -> Studio chrome feedback.
  * Used by: editor/src/index.css and Studio UI primitives.
  */
@@ -42,6 +42,16 @@
     transform: scale(0.975);
   }
 
+  /* The comments: a card opens, a pin drops, a new line slides in, a done one ticks, and one that is worked on breathes. */
+  .nb-card { animation: nb-card 240ms cubic-bezier(0.2, 1.3, 0.4, 1); }
+  .nb-drop { animation: nb-drop 280ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+  .nb-row { animation: nb-row 260ms var(--nb-ease); }
+  .nb-pop { animation: nb-pop 500ms cubic-bezier(0.3, 1.7, 0.5, 1); }
+  .nb-breathe { animation: nb-breathe 1s ease-in-out infinite alternate; }
+  /* The timeline comes in when there is a film, and lights up where it has just changed. */
+  .nb-rise { animation: nb-rise 500ms var(--nb-ease); }
+  .nb-glow { animation: nb-glow 1.4s ease-out forwards; }
+
   .nb-skeleton::after {
     content: "";
     position: absolute;
@@ -57,6 +67,35 @@
 
 @keyframes nb-arrive {
   from { translate: 0 16px; opacity: 0; }
+}
+
+@keyframes nb-card {
+  from { opacity: 0; scale: 0.94; translate: 0 6px; }
+}
+
+@keyframes nb-drop {
+  from { translate: 0 -14px; scale: 0.6; }
+}
+
+@keyframes nb-row {
+  from { opacity: 0; translate: 0 8px; }
+}
+
+@keyframes nb-pop {
+  from { scale: 0.2; rotate: -40deg; }
+}
+
+@keyframes nb-breathe {
+  to { opacity: 0.45; }
+}
+
+@keyframes nb-rise {
+  from { translate: 0 40px; opacity: 0; }
+}
+
+@keyframes nb-glow {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
 }
 
 @keyframes nb-pass {

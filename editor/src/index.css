@@ -18,6 +18,14 @@
   src: url("../../native/fonts/Geist-latin.ttf") format("truetype");
 }
 
+/* The letters of the front page: the name and the first line of the start page. */
+@font-face {
+  font-family: "Newsreader";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../front/assets/fonts/newsreader.woff2") format("woff2");
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -90,6 +98,20 @@
 }
 
 @layer components {
+  /* At night a painted sky lies behind the header and the start page. */
+  :root[data-theme="dark"] .nb-sky {
+    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 65%, transparent), color-mix(in srgb, var(--nb-paper-2) 85%, transparent)), url("./assets/night.webp") 50% 30% / 1600px;
+  }
+  :root[data-theme="dark"] .nb-night::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 66%;
+    pointer-events: none;
+    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 40%, transparent), color-mix(in srgb, var(--nb-paper) 40%, transparent)), url("./assets/night.webp") 50% 0 / cover;
+    mask: linear-gradient(black 45%, transparent);
+  }
+
   /* Range slider used by zoom, speed and numeric controls: a hairline track and a round accent thumb. */
   .nb-range {
     -webkit-appearance: none;

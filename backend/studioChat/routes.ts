@@ -28,12 +28,13 @@ const newComment = z.object({
   id: commentId,
   text: commentText,
   atSec: z.number().min(0),
+  toSec: z.number().optional(),
   format: z.enum(["long", "reel"]),
-  spot: z.discriminatedUnion("kind", [z.object({ kind: z.literal("point"), x: fraction, y: fraction })]),
+  spot: z.discriminatedUnion("kind", [z.object({ kind: z.literal("point"), x: fraction, y: fraction }), z.object({ kind: z.literal("whole") })]),
   picture: z.string().optional(),
-});
+}).refine(({ atSec, toSec }) => toSec === undefined || toSec > atSec, { path: ["toSec"], message: "must be after atSec" });
 const editedComment = z.object({ text: commentText });
-const sentComments = z.object({ id: messageId, comments: z.array(commentId).min(1).max(MAX_COMMENTS_SENT) });
+const sentComments = z.object({ id: messageId, comments: z.array(commentId).min(1).max(MAX_COMMENTS_SENT), text: z.string().trim().max(MAX_CHAT_TEXT).default(""), references: z.array(z.string()).max(MAX_CHAT_PICTURES).default([]) });
 const newMessage = z.object({
   id: messageId,
   text: z.string().trim().min(1).max(MAX_CHAT_TEXT),
@@ -101,8 +102,8 @@ async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: ChatRoute
 // Carries out one request about the comments on a film and answers with the conversation and the comments.
 async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: ChatRouteDeps): Promise<void> {
   if (send && req.method === "POST") {
-    const { id, comments } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
-    sendComments(filmId, id, comments);
+    const { id, comments, text, references } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
+    sendComments(filmId, id, comments, undefined, { words: text, references });
   } else if (!comment && !send && req.method === "POST") addComment(filmId, await bodyOf(req, deps, newComment, "This comment cannot be saved"));
   else if (comment && action && req.method === "POST") (action === "done" ? closeComment : reopenComment)(filmId, comment, viewChat(filmId).messages);
   else if (comment && !action && req.method === "PUT") {

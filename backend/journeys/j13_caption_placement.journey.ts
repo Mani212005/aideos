@@ -254,6 +254,8 @@ journey(
         `document.querySelector('[data-film-preview]')`,
         "late mounted player",
       );
+      // Owner decision 2026-12-27: the calm timeline comes first; its frame counter and "Go to end" are in the one to edit by hand.
+      await page.clickButton("Edit by hand", { exact: true });
       await page.waitFor(
         `document.querySelector('audio')?.readyState >= 2`,
         "narration ready",

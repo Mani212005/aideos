@@ -81,7 +81,7 @@ function deliveryItems(film: Film, format: "long" | "reel"): FixItem[] {
   const sound = gaps.filter((g) => g.requirement !== "end-card").map((g) => g.requirement);
   if (sound.length > 0) {
     const text = sound.length === 2 ? "No music or sound effects." : sound[0] === "music" ? "No music." : "No sound effects.";
-    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Cut" } });
+    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
   }
   if (gaps.some((g) => g.requirement === "end-card"))
     items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
@@ -141,7 +141,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         id: "lane",
         text: "Show a visual lane.",
         blocks: true,
-        go: { target: "cut", label: "Cut" },
+        go: { target: "cut", label: "Film" },
       });
     list.push(...deliveryItems(renderFilm, format));
     if (!film.voiceover?.src)
@@ -149,7 +149,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         id: "voice",
         text: "No voice.",
         blocks: false,
-        go: { target: "script", label: "Words" },
+        go: { target: "script", label: "Script" },
       });
     const failed = (view?.gates ?? []).filter((g) => g.result === "fail");
     if (failed.length > 0) {

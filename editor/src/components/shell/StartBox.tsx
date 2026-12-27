@@ -58,8 +58,8 @@ export function StartBox({ filmIds, onStarted }: StartBoxProps) {
         aria-label="Story"
         value={story}
         onChange={(e) => setStory(e.target.value)}
-        rows={4}
-        className="min-h-28 resize-y rounded-none border-0 p-0 text-base"
+        rows={3}
+        className="min-h-24 resize-y rounded-md border-0 bg-transparent px-1 py-0.5 text-base"
         placeholder="Paste your story here..."
         disabled={busy}
       />

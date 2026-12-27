@@ -130,6 +130,8 @@ export interface TimelineEditorProps {
   onSeekFrame: (frame: number) => void;
   onTogglePlay: () => void;
   onFold: () => void;
+  /** Goes back to the calm timeline. */
+  onDone: () => void;
   onReject: (message: string) => void;
   onMusicSection?: (index: number) => void;
   /** The owner's comments, marked on the ruler. */
@@ -146,11 +148,12 @@ export function clipLabel(film: Film, clip: Clip): string {
     }
     case "audio": {
       const payload = clip.payload as AudioPayload;
-      const title = library.items.find((item) => item.id === payload.itemId)?.title ?? payload.itemId;
+      const file = (payload.src ?? "").split("/").pop() ?? "";
+      // After a cut a piece of the music knows only its file, which has the name of the library's item.
+      const title = library.items.find((item) => item.id === (payload.itemId ?? file.replace(/\.\w+$/, "")))?.title ?? payload.itemId;
       if (payload.channel === "music" && payload.role && title) return `${payload.role}: ${title}`;
       if (payload.channel === "sfx" && payload.event) return payload.event;
-      const src = payload.src ?? "";
-      return src.split("/").pop() || clip.id;
+      return title || file || clip.id;
     }
     case "video": {
       const src = (clip.payload as VideoPayload).src ?? "";
@@ -191,6 +194,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onSeekFrame,
   onTogglePlay,
   onFold,
+  onDone,
   onReject,
   onMusicSection,
   comments,
@@ -1062,6 +1066,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           <Badge tone="quiet" className="font-mono max-[1500px]:hidden" title="Timeline zoom">
             {pxPerSec.toFixed(0)} px/s
           </Badge>
+          <Button size="sm" tone="select" active aria-pressed onClick={onDone} title="Back to the calm timeline">
+            Edit by hand
+          </Button>
           <Button size="sm" onClick={onFold} title="Fold the timeline away: the film gets the space">
             <PanelBottomClose className="h-3.5 w-3.5" />
             Fold
@@ -1076,7 +1083,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           className="relative shrink-0 overflow-hidden border-r border-line bg-paper"
           style={{ width: HEADER_WIDTH_PX }}
         >
-          <div className="flex h-[26px] items-center gap-1.5 border-b border-line bg-sunken-2 px-2">
+          <div className="flex h-[30px] items-center gap-1.5 border-b border-line bg-sunken-2 px-2">
             <Layers className="h-3 w-3 text-ink-soft" />
             <span className="font-sans text-xs font-semibold text-ink-soft">
               Lanes
@@ -1234,7 +1241,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             {endCard && endCard.endSec > endCard.startSec ? (
               <div
                 data-testid="timeline-end-card"
-                className="pointer-events-none absolute bottom-0 top-[26px] z-20 overflow-hidden border-l border-line bg-sunken-2"
+                className="pointer-events-none absolute bottom-0 top-[30px] z-20 overflow-hidden border-l border-line bg-sunken-2"
                 style={{ left: endCard.startSec * pxPerSec, width: (endCard.endSec - endCard.startSec) * pxPerSec }}
                 title={`End card ${(endCard.endSec - endCard.startSec).toFixed(1)}s: added to every video, not editable here`}
               >

@@ -1,0 +1,34 @@
+/**
+ * File Description: How the goldfish is put together and moves: floating, the tail, the eyes, a blink now and then, and his bubbles. With reduced motion he stands still (ui/motion.css).
+ * Inputs and outputs: the parts of Goldfish.tsx, --look-x and --look-y -> his looks.
+ * Used by: editor/src/components/Goldfish.tsx.
+ */
+
+.goldfish { position: relative; display: block; flex: none; animation: goldfish-float 6s ease-in-out infinite alternate; }
+.goldfish-ball { position: absolute; inset: 0; border-radius: 50%; background: var(--nb-glass); }
+.goldfish-ball img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; }
+.goldfish-swim { position: absolute; inset: 0; transform: scale(0.98) translate(calc(var(--look-x, 0) * 3px), calc(var(--look-y, 0) * 3px)); transition: transform 300ms; }
+.goldfish-ball .goldfish-tail { transform-origin: 67% 50%; animation: goldfish-tail 1.5s ease-in-out infinite alternate; }
+
+.goldfish-eye { position: absolute; border-radius: 50%; }
+.goldfish-eye-right { left: 45%; top: 39.4%; width: 13%; height: 14%; }
+.goldfish-eye-left { left: 20.9%; top: 39%; width: 4.6%; height: 11.6%; rotate: 10deg; overflow: hidden; }
+.goldfish-eye u { position: absolute; left: 50%; top: 50%; width: 58%; height: 56%; margin: -28% 0 0 -29%; border-radius: 50%; background: radial-gradient(circle at 62% 28%, var(--nb-fish-glint) 0 15%, var(--nb-fish-dark) 18%); transform: translate(calc(var(--look-x, 0) * 32%), calc(var(--look-y, 0) * 32%)); transition: transform 120ms; }
+.goldfish-eye-left u { width: 74%; height: 54%; margin: -68% 0 0 -40%; }
+.goldfish-eye s { position: absolute; inset: -4%; border-radius: 50%; background: var(--nb-fish-skin); border-bottom: 1px solid var(--nb-fish-dark); transform-origin: 50% 0; transform: scaleY(0); animation: goldfish-blink 5.6s infinite; }
+
+.goldfish-bubble { position: absolute; width: 22%; aspect-ratio: 1; right: 3%; top: -26%; border-radius: 50%; border: 1.5px solid var(--nb-bubble); background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--nb-fish-glint) 80%, transparent) 0 12%, color-mix(in srgb, var(--nb-bubble) 20%, transparent) 16% 60%, color-mix(in srgb, var(--nb-bubble) 40%, transparent)); opacity: 0; pointer-events: none; animation: goldfish-rise 7s ease-in infinite; }
+.goldfish-bubble + .goldfish-bubble { width: 13%; right: 0; top: -46%; animation-delay: -2.4s; }
+.goldfish-bubble + .goldfish-bubble + .goldfish-bubble { width: 8%; right: 17%; top: -62%; animation-delay: -4.6s; }
+
+/* At work everything goes faster. */
+.goldfish[data-working] { animation-duration: 1.6s; }
+.goldfish[data-working] .goldfish-tail { animation-duration: 400ms; }
+.goldfish[data-working] .goldfish-swim { animation: goldfish-seek 2.8s ease-in-out infinite; }
+.goldfish[data-working] .goldfish-bubble { animation-duration: 2.4s; }
+
+@keyframes goldfish-float { from { transform: translateY(4%); } to { transform: translateY(-6%); } }
+@keyframes goldfish-tail { from { transform: scaleX(1.04) rotate(3deg); } to { transform: scaleX(0.8) rotate(-4deg); } }
+@keyframes goldfish-blink { 0%, 95%, 100% { transform: scaleY(0); } 97%, 98% { transform: scaleY(1); } }
+@keyframes goldfish-rise { 0% { transform: translateY(70%) scale(0.5); opacity: 0; } 22% { opacity: 1; } 70% { opacity: 0.9; } 100% { transform: translate(-30%, -140%) scale(1.05); opacity: 0; } }
+@keyframes goldfish-seek { 0%, 100% { transform: scale(0.98) translate(-2px, 1px) rotate(-3deg); } 50% { transform: scale(0.98) translate(2px, -2px) rotate(3deg); } }

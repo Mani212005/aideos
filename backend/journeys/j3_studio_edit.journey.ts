@@ -81,6 +81,12 @@ async function openProject(page: StudioPage, url: string, slug: string, stage: s
   await page.reload();
 }
 
+/** Opens the timeline to edit by hand (owner decision 2026-12-27: the calm timeline comes first, cutting by hand is one press away). */
+async function editByHand(page: StudioPage): Promise<void> {
+  await page.waitFor(`document.querySelector('[data-testid="calm-timeline"]')`, "the calm timeline");
+  await page.clickButton("Edit by hand", { exact: true });
+}
+
 /** Fails with every browser error and dev-server error seen, so a journey that "passed" through a swallowed exception cannot. */
 function assertNoErrors(page: StudioPage, serverLog: string): void {
   assert.deepEqual(page.errors, [], "errors in the browser");
@@ -278,6 +284,7 @@ journey("J3 studio: deleting a scene of a film with sound effects saves, and so 
     assert.ok(scenes > 1, "the fixture film needs a scene to lose");
 
     await openProject(page, url, AI_SLUG, "cut");
+    await editByHand(page);
     await page.waitFor(`document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]')`, "the scenes on the timeline");
     await waitForSaved(page);
     const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]').getBoundingClientRect())`);
@@ -325,6 +332,7 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
 
     // Choosing the second scene moves the film to it; the scenes are named by number and first words.
+    await editByHand(page);
     const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
     await page.waitFor(second, "the second scene on the timeline");
     assert.match(await page.eval<string>(`${second}.getAttribute("aria-label")`), /^2\. \w/);
@@ -404,6 +412,7 @@ journey("J3 studio: an edit made while the connection is down saves itself when 
     const before = fs.readFileSync(filmFile, "utf8");
     const connection = (offline: boolean) => page.send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 
+    await editByHand(page);
     await page.send("Network.enable");
     await connection(true);
     await page.key("End");
@@ -433,6 +442,7 @@ journey("J3 studio: an edit made just before the page closes is saved", async ()
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
     await waitForSaved(page);
     const before = fs.readFileSync(filmFile, "utf8");
+    await editByHand(page);
     await page.key("End");
     for (let i = 0; i < 3; i++) await page.key("ArrowLeft", { shift: true });
     await page.key("s");

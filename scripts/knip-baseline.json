@@ -2,9 +2,9 @@
   "schema": "aideos.knip-baseline/1",
   "note": "Recorded existing knip findings so CI fails only on NEW unused files, exports or dependencies. Shrink with: bun scripts/check_knip.ts --update-baseline",
   "counts": {
-    "export": 513,
+    "export": 511,
     "file": 1,
-    "type": 228
+    "type": 226
   },
   "findings": [
     "export:backend/agentRun/acpPolicy.ts:isAideosToolRequest",
@@ -459,7 +459,6 @@
     "export:editor/src/components/CheckExport.tsx:stepStates",
     "export:editor/src/components/StateChip.tsx:STATE_TEXT",
     "export:editor/src/components/StateChip.tsx:STATE_TONE",
-    "export:editor/src/components/TimelineEditor.tsx:clipLabel",
     "export:editor/src/components/captions/captionGuides.ts:SNAP_DISTANCE_PX",
     "export:editor/src/components/captions/captionGuides.ts:horizontalSnapTargets",
     "export:editor/src/components/captions/captionGuides.ts:verticalSnapTargets",
@@ -513,7 +512,6 @@
     "export:src/dl/schema.ts:videoClipSchema",
     "export:src/dl/schema.ts:videoTypeSchema",
     "export:src/dl/schemaIssues.ts:formatFieldPath",
-    "export:src/dl/shotTiming.ts:getShotDuration",
     "export:src/dl/stagePanel.ts:PANEL_CLOSE_MS",
     "export:src/dl/stagePanel.ts:panelIsCut",
     "export:src/dl/stagePanel.ts:shotHasHero",
@@ -725,7 +723,6 @@
     "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCaption",
     "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCue",
     "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaShotManifest",
-    "type:editor/src/components/shell/LensBar.tsx:Lens",
     "type:editor/src/components/ui/Button.tsx:ButtonSize",
     "type:editor/src/components/ui/Button.tsx:ButtonTone",
     "type:editor/src/components/ui/Tabs.tsx:SegmentedTabItem",
@@ -737,7 +734,6 @@
     "type:src/dl/cinemaPresets.ts:CinemaRgb",
     "type:src/dl/layeredSchema.ts:ImagePayload",
     "type:src/dl/scene/compile.ts:CompiledEntityTransform",
-    "type:src/dl/scene/types.ts:Keyframe",
     "type:src/dl/scene/validateScene.ts:ValidationError",
     "type:src/dl/scene/validateScene.ts:ValidationWarning",
     "type:src/dl/schema.ts:FontPreset",
