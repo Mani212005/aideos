@@ -91,6 +91,11 @@ import { formatFrameTimecode } from "../utils/time";
 const MIN_PX_PER_SEC = 2;
 const MAX_PX_PER_SEC = 300;
 
+/** Bounds the zoom and rounds it to two decimal places. */
+function clampZoom(pxPerSec: number): number {
+  return Number(Math.max(MIN_PX_PER_SEC, Math.min(MAX_PX_PER_SEC, pxPerSec)).toFixed(2));
+}
+
 /** Snap threshold in screen pixels, so snapping feels identical at every zoom level. */
 const SNAP_TOLERANCE_PX = 10;
 
@@ -503,35 +508,20 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
       let snapped: { timeSec: number; target: SnapTarget | null } | null = null;
       if (snapActive) {
-        if (state.mode === "move" && state.primaryClipId) {
-          // calculateClipSnap works in clip-position space, which is exactly what the machine
-          // stores as its candidate, so the result is passed straight through.
-          const origin = state.originById[state.primaryClipId];
-          const dur = origin ? origin.end - origin.start : 0;
-          const raw = timeSec - state.grabOffsetSec;
-          const res = calculateClipSnap(
-            raw,
-            dur,
-            snapTargets,
-            pxPerSec,
-            state.snapTarget,
-            SNAP_TOLERANCE_PX,
-          );
-          snapped = res.hasSnapped
-            ? { timeSec: res.snappedTimeSec, target: res.activeSnap }
-            : null;
-        } else {
-          const res = calculateStickySnap(
-            timeSec,
-            snapTargets,
-            pxPerSec,
-            state.snapTarget,
-            SNAP_TOLERANCE_PX,
-          );
-          snapped = res.hasSnapped
-            ? { timeSec: res.snappedTimeSec, target: res.activeSnap }
-            : null;
-        }
+        // A move snaps the clip position, so the drag machine can use that result directly.
+        const moveClipId = state.mode === "move" ? state.primaryClipId : null;
+        const origin = moveClipId ? state.originById[moveClipId] : undefined;
+        const res = moveClipId
+          ? calculateClipSnap(
+              timeSec - state.grabOffsetSec,
+              origin ? origin.end - origin.start : 0,
+              snapTargets,
+              pxPerSec,
+              state.snapTarget,
+              SNAP_TOLERANCE_PX,
+            )
+          : calculateStickySnap(timeSec, snapTargets, pxPerSec, state.snapTarget, SNAP_TOLERANCE_PX);
+        snapped = { timeSec: res.snappedTimeSec, target: res.activeSnap };
       }
 
       setDragState(
@@ -665,23 +655,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   /** Zoom so the whole film fits the current viewport width. */
   const zoomToFit = useCallback(() => {
     const width = scrollRef.current?.clientWidth ?? 1200;
-    const next = Math.max(
-      MIN_PX_PER_SEC,
-      Math.min(MAX_PX_PER_SEC, (width - 24) / Math.max(1, timelineSec)),
-    );
-    setPxPerSec(Number(next.toFixed(2)));
+    setPxPerSec(clampZoom((width - 24) / Math.max(1, timelineSec)));
   }, [timelineSec]);
 
   /** Zoom by a multiplicative step, keeping the playhead roughly under the cursor. */
   const zoomBy = useCallback((factor: number) => {
-    setPxPerSec((prev) =>
-      Number(
-        Math.max(
-          MIN_PX_PER_SEC,
-          Math.min(MAX_PX_PER_SEC, prev * factor),
-        ).toFixed(2),
-      ),
-    );
+    setPxPerSec((prev) => clampZoom(prev * factor));
   }, []);
 
   // Ctrl or Cmd plus wheel zooms rather than scrolling, which is the NLE convention.
@@ -916,6 +895,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     return { laneId: origin.layerId, startSec: origin.position, endSec: end };
   }, [drag]);
 
+  const dropLaneId = drag.mode === "move" && drag.hasMoved ? drag.targetLayerId : null;
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-sunken">
       <Toolbar className="gap-x-2 gap-y-1.5">
@@ -1109,11 +1090,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                 height={lane.height}
                 clipCount={api.clipsByLayer.get(lane.id)?.length ?? 0}
                 selected={selectedLaneId === lane.id}
-                isDropTarget={
-                  drag.mode === "move" &&
-                  drag.hasMoved &&
-                  drag.targetLayerId === lane.id
-                }
+                isDropTarget={dropLaneId === lane.id}
                 canMoveUp={idx > 0}
                 canMoveDown={idx < api.lanes.length - 1}
                 canDelete={api.lanes.length > 1}
@@ -1164,10 +1141,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             <div ref={laneStackRef} className="relative">
               {api.lanes.map((lane) => {
                 const clips = api.clipsByLayer.get(lane.id) ?? [];
-                const isDropTarget =
-                  drag.mode === "move" &&
-                  drag.hasMoved &&
-                  drag.targetLayerId === lane.id;
+                const isDropTarget = dropLaneId === lane.id;
                 return (
                   <div
                     key={lane.id}

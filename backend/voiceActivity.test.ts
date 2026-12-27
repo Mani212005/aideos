@@ -10,7 +10,7 @@ import { speechGain } from "../src/dl/audio/sectionMixer";
 import { soundtrackMixDefault } from "../src/dl/schema";
 import {
   HOLD_SEC, VoiceActivityError, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags,
-  transitionVoiceState, voiceStateAt, type VoiceEvent, type VoiceState,
+  transitionVoiceState, voiceContextAt, type VoiceEvent, type VoiceState,
 } from "../src/dl/audio/voiceActivity";
 import { compareStemFrames } from "./review/music";
 
@@ -36,13 +36,13 @@ test("voice timeline: a short silence is a pause inside one phrase, a long one i
   ]);
   assert.deepEqual(timeline.phrases, [{ startSec: 1, endSec: 3 }, { startSec: 4, endSec: 5 }]);
   assert.deepEqual(timeline.segments.map((s) => s.state), ["speech", "pause", "speech", "speech"]);
-  assert.equal(voiceStateAt(timeline, 0.5), "gap", "lead-in");
-  assert.equal(voiceStateAt(timeline, 1.5), "speech");
-  assert.equal(voiceStateAt(timeline, 2), "speech", "a word edge is still speech");
-  assert.equal(voiceStateAt(timeline, 2.15), "pause");
-  assert.equal(voiceStateAt(timeline, 3.5), "gap", "a 1 s silence is a gap");
-  assert.equal(voiceStateAt(timeline, 4.5), "speech");
-  assert.equal(voiceStateAt(timeline, 9), "gap", "tail");
+  assert.equal(voiceContextAt(timeline, 0.5).state, "gap", "lead-in");
+  assert.equal(voiceContextAt(timeline, 1.5).state, "speech");
+  assert.equal(voiceContextAt(timeline, 2).state, "speech", "a word edge is still speech");
+  assert.equal(voiceContextAt(timeline, 2.15).state, "pause");
+  assert.equal(voiceContextAt(timeline, 3.5).state, "gap", "a 1 s silence is a gap");
+  assert.equal(voiceContextAt(timeline, 4.5).state, "speech");
+  assert.equal(voiceContextAt(timeline, 9).state, "gap", "tail");
   assert.deepEqual(buildVoiceTimeline([]).phrases, []);
   const exact = buildVoiceTimeline([{ startSec: 0, endSec: 1 }, { startSec: 1 + HOLD_SEC, endSec: 3 }]);
   assert.equal(exact.phrases.length, 2, "a silence of exactly the hold time is a gap");
@@ -98,7 +98,7 @@ test("checker flags every speech-overlapping window and the ducker follows the s
   flags.forEach((isSpeech, i) => {
     if (!isSpeech) return;
     for (const t of [i * 0.4 + 0.05, i * 0.4 + 0.2, i * 0.4 + 0.35]) {
-      const state = voiceStateAt(timeline, t);
+      const state = voiceContextAt(timeline, t).state;
       const volume = calculateDuckingVolume({
         frame: Math.round(t * 100), fps: 100, totalFrames: 100000, musicVolume: 1, speechIntervals: runs,
       });
