@@ -152,9 +152,18 @@ export async function runLanes<T>(files: string[], workers: number, run: (file: 
   return results;
 }
 
+// Stops when the running Bun is older than the one the repository pins. In 1.2.20 node:test runs every t.after only at the
+// end of the file, so what one test leaves running is still there in the next one, which can then wait for ever.
+function refuseOlderBun(running: string): void {
+  const pinned = fs.readFileSync(path.join(ROOT, ".bun-version"), "utf8").trim();
+  if (running.localeCompare(pinned, "en", { numeric: true }) >= 0) return;
+  throw new Error(`Bun ${running} is older than ${pinned}, the version in .bun-version, and tests can hang in it. Install that one: curl -fsSL https://bun.sh/install | bash -s "bun-v${pinned}". Or run the tests on Node: npm test`);
+}
+
 /** Entry point: run every file, print a summary, write the report, set the exit code. */
 async function main(): Promise<void> {
   if (!process.versions.bun) throw new Error("run this with bun (bun scripts/bunTest.ts), not Node: every file process is started with the running bun");
+  refuseOlderBun(process.versions.bun);
   const { report, junitDir, patterns } = parseRunnerArgs(process.argv.slice(2));
   const files = expandPatterns(patterns);
   if (junitDir) fs.mkdirSync(junitDir, { recursive: true });
