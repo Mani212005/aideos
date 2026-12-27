@@ -14,6 +14,7 @@ import { sendMessage, viewChat } from "../studioChat/chat";
 import { installFakeOpencode, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import { acpDriver } from "./acpDriver";
+import { agentEnvironment } from "./agents";
 import { probeAgent } from "./connectionProbes";
 import type { RunEvent } from "./driver";
 import { acpLaunchFor } from "./launchTable";
@@ -114,6 +115,19 @@ test("an OpenCode account with no money left says so in plain words", async (t) 
   const failed = await say(film, runner, "broke, change the title");
   assert.equal(failed.state, "failed");
   assert.equal(failed.error, "Your OpenCode account has no money left. Add some there, or choose another one.");
+});
+
+test("the owner's own OpenCode config variables never reach a run or a check", async (t) => {
+  const { dir, asked } = setup(t, "variables");
+  const loose = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }), OPENCODE_PERMISSION: '{"bash":"allow"}' };
+  const outcome = await acpDriver.run(
+    { agent: "opencode", prompt: "hello", scratch: dir, model: "deepseek/deepseek-flash", env: { PATH: dir, ...loose }, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
+    () => undefined,
+    new AbortController().signal,
+  );
+  assert.equal(outcome.ok, true, outcome.output);
+  assert.deepEqual(asked().find((call) => call.method === "session/new")?.inline, [], "the run started without them");
+  assert.deepEqual(Object.keys(agentEnvironment("opencode", { PATH: dir, ...loose })), ["PATH"], "so does the check, which starts the program through the same function");
 });
 
 test("an OpenCode older than the one the permission file was checked against is not run", async (t) => {

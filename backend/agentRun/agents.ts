@@ -53,7 +53,21 @@ const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
     // Auth mode switch: moves Antigravity from the CLI login to Vertex AI.
     "GOOGLE_GENAI_USE_VERTEXAI",
   ],
-  opencode: [],
+  opencode: [
+    // Config: inline configuration that is merged over the permission file the studio writes for the run.
+    "OPENCODE_CONFIG_CONTENT",
+    // Config: inline configuration set by a command line wrapper, merged the same way.
+    "OPENCODE_CLI_CONFIG_CONTENT",
+    // Config: the older name for an inline permission override.
+    "OPENCODE_PERMISSION",
+    // Config: extra startup flags the program reads from its environment.
+    "OPENCODE_FLAGS",
+    // Secret: an OpenCode service key that replaces the owner's own sign-in.
+    "OPENCODE_API_KEY",
+    // Config: where the program takes its list of models from.
+    "OPENCODE_MODELS_PATH",
+    "OPENCODE_MODELS_URL",
+  ],
 };
 
 /** Copies the child environment without the chosen agent's credential overrides (unless Claude API key mode is chosen). */

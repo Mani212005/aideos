@@ -163,7 +163,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (method === "session/new") {
     const sessionId = "ses_" + Date.now() + "_" + process.pid;
     fs.appendFileSync(sessions, sessionId + "\\n");
-    note({ method, cwd: process.cwd(), mcp: params.mcpServers, config: config(), folder: process.env.OPENCODE_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG });
+    note({ method, cwd: process.cwd(), mcp: params.mcpServers, config: config(), folder: process.env.OPENCODE_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG, inline: [process.env.OPENCODE_CONFIG_CONTENT, process.env.OPENCODE_PERMISSION].filter(Boolean) });
     return say({ id, result: { sessionId, configOptions: options() } });
   }
   if (method === "session/resume") {
@@ -227,6 +227,8 @@ interface FakeOpencodeCall {
   configFile?: string;
   folder?: string;
   xdg?: string;
+  /** Inline config or permission variables the program was started with; the studio removes them. */
+  inline?: string[];
   /** How the studio answered the stand-in's request to run a shell command. */
   shellAnswer?: { outcome: string; optionId?: string };
 }
