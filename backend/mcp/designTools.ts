@@ -23,6 +23,7 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import { text } from "./takeTools";
 
 /** Files an agent may read inside a film package. */
 export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
@@ -39,11 +40,6 @@ export interface DesignToolOptions {
   onBuild?: (status: DesignBuildStatus) => void;
   /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
   askedAbout?: () => readonly string[];
-}
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
 }
 
 // Resolves a package-relative path after checking the film id and the path against a rule.
@@ -121,12 +117,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeLookBrief(filmId);
-        return text(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeLookBrief(filmId);
+      return text(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -160,12 +152,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeDesignBrief(filmId);
-        return text(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeDesignBrief(filmId);
+      return text(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -177,14 +165,10 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
-      try {
-        const file = resolveFilmFile(filmId, rel, READABLE);
-        if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
-        const contents = fs.readFileSync(file, "utf8");
-        return text(capped(rel, contents));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = resolveFilmFile(filmId, rel, READABLE);
+      if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
+      const contents = fs.readFileSync(file, "utf8");
+      return text(capped(rel, contents));
     },
   );
 
@@ -197,12 +181,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string(), content: z.string().max(MAX_WRITE_BYTES) },
     },
     async ({ filmId, path: rel, content }) => {
-      try {
-        writeDesignFile(filmId, rel, content);
-        return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      writeDesignFile(filmId, rel, content);
+      return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
     },
   );
 
