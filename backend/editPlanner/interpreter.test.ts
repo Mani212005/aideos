@@ -10,54 +10,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
+import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { spokenWords } from "../editContext/spokenWords";
 import type { EditOp } from "./schema";
-
-/**
- * Creates a standard linked video+audio LayeredFilm fixture for interpreter testing.
- */
-function createLinkedFixture(): LayeredFilm {
-  const videoClip: Clip = {
-    id: "clip-video-main",
-    layerId: "layer-video",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "video",
-    payload: { src: "media/interview.mp4" },
-    linkedClipId: "clip-audio-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  const audioClip: Clip = {
-    id: "clip-audio-main",
-    layerId: "layer-audio-footage",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "audio",
-    payload: { src: "media/interview.mp4", channel: "external" },
-    linkedClipId: "clip-video-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  return {
-    id: "test-interpreter-film",
-    title: "Interpreter Test Film",
-    fps: 30,
-    accent: "#635BFF",
-    canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
-    chapters: [],
-    layers: [
-      { id: "layer-video", number: 15, label: "Video Footage", locked: false, hidden: false, muted: false, height: 72 },
-      { id: "layer-audio-footage", number: 5, label: "Footage Audio", locked: false, hidden: false, muted: false, height: 48 },
-    ],
-    clips: [videoClip, audioClip],
-  };
-}
 
 test("interpreter: add_text_overlay adds text clip and creates lane if missing", () => {
   const film = createLinkedFixture();

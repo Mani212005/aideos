@@ -1,7 +1,7 @@
 /**
  * File Description: Says which shots still wait for footage. A shot that plays a clip somebody pinned (an asset of the film) waits for nothing, so no export is refused for it and the Studio generates nothing over it.
  * Inputs and outputs: a film and its package on disk -> the shots without footage.
- * Used by: backend/renderJob.ts, editor/vite.config.ts.
+ * Used by: backend/renderJob.ts, backend/server/routes/broll.ts.
  */
 import fs from "node:fs";
 import path from "node:path";
