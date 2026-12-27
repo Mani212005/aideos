@@ -4,7 +4,7 @@
   "counts": {
     "export": 494,
     "file": 1,
-    "type": 209
+    "type": 203
   },
   "findings": [
     "export:backend/agentRun/acpPolicy.ts:isAideosToolRequest",
@@ -508,7 +508,6 @@
     "type:backend/aideosConfig.ts:AgentModel",
     "type:backend/allCheck/best.ts:RepoBaseline",
     "type:backend/allCheck/preflight.ts:ProcResult",
-    "type:backend/allCheck/round.ts:RoundRequest",
     "type:backend/assets/master.ts:ColorConversion",
     "type:backend/assets/rightsGate.ts:RightsRefusalKind",
     "type:backend/audio.ts:UtteranceInfo",
@@ -604,7 +603,6 @@
     "type:backend/pcm.ts:AssembledChunk",
     "type:backend/pipeline/runMachine.ts:RunOwner",
     "type:backend/pipeline/types.ts:StageStatus",
-    "type:backend/preview/previewEngine.ts:PreviewCaptionCard",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothAligner",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothCaptionStatus",
     "type:backend/preview/voiceBoothRoutes.ts:VoiceBoothCleanup",
@@ -685,10 +683,6 @@
     "type:backend/voiceSynthesis.ts:PcmAudio",
     "type:editor/src/components/ClipInspector.tsx:CaptionWordEditorProps",
     "type:editor/src/components/TimelineEditor.tsx:TimelineTool",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaAudioCue",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCaption",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaCue",
-    "type:editor/src/components/cinema/CinemaShotInspector.tsx:BrowserCinemaShotManifest",
     "type:editor/src/components/ui/Button.tsx:ButtonSize",
     "type:editor/src/components/ui/Button.tsx:ButtonTone",
     "type:editor/src/components/ui/Tabs.tsx:SegmentedTabItem",
