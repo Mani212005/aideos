@@ -4,13 +4,12 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/chat.test.ts.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { effectDuckGain, isLibrarySource, soundtrackItem } from "../../src/dl/audio/sectionMixer";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { parseVtt } from "../../src/dl/captionsParser";
-import { clockOf, hasOwnTimes, splitFrom, timeMap } from "../../src/dl/scene/followCut";
+import { clockOf, hasOwnTimes, sameValue, splitFrom, timeMap } from "../../src/dl/scene/followCut";
 import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import { changedPictures, redrawn, type Drawings, type Span } from "./pictureChange";
 import type { ChatChange } from "./types";
@@ -19,22 +18,41 @@ type AudioClips = NonNullable<Film["audioClips"]>;
 /** Whether a sound clip plays the voice. */
 const isVoice = ({ channel }: AudioClips[number]) => (channel ?? "voiceover") === "voiceover";
 
+/** Fields that only say when something plays. */
+const TIMES = new Set(["timeSec", "startSec", "endSec", "position", "speech", "quiet", "from", "to"]);
+/** Fields that hold seconds. */
+const SECONDS = new Set([...TIMES, "start", "end", "dur"]);
+
+// Whether two values are the same to somebody who watches: every edit rounds the times anew, by less than half a picture.
+const same = (a: unknown, b: unknown): boolean => sameValue(a, b, (field) => (SECONDS.has(field) ? 0.01 : 1e-6));
+
+// What the voice plays of its recording: a split where it goes straight on is no change. A film without voice clips plays all of it.
+function spoken({ audioClips, voiceover }: Film): object[] {
+  const clips = audioClips?.filter(isVoice).map(({ id: _id, channel: _channel, ...clip }) => clip) ?? [];
+  if (clips.length === 0) return voiceover ? [{ src: voiceover.src, position: 0, start: 0, end: voiceover.durationSec, volume: 1, speed: 1 }] : [];
+  return clips.reduce<typeof clips>((joined, clip) => {
+    const last = joined[joined.length - 1];
+    if (last && same({ ...last, position: 0, start: last.end, end: 0 }, { ...clip, position: 0, end: 0 })) joined[joined.length - 1] = { ...last, end: clip.end };
+    else joined.push(clip);
+    return joined;
+  }, []);
+}
+
+const SOUNDS = "The music and sounds";
+const soundsOf = (film: Film): unknown[] => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoice(clip)) ?? []];
 /** What of a film is not a scene: what the owner calls it, and what it is made of. */
 const PARTS: Array<[name: string, of: (film: Film) => unknown[]]> = [
-  ["The music and sounds", (film) => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoice(clip)) ?? []]],
-  ["The voice", (film) => [film.voiceover, film.audioClips?.filter(isVoice) ?? []]],
+  [SOUNDS, soundsOf],
+  ["The voice", (film) => [film.voiceover, spoken(film)]],
   ["The colours", (film) => [film.accent, film.theme]],
   ["The captions", (film) => [film.captions, film.captionPlacement]],
   ["The title", (film) => [film.title]],
   ["The end card", (film) => [film.endCard]],
 ];
-/** Fields that only say when something plays. */
-const TIMES = new Set(["timeSec", "startSec", "endSec", "position", "speech", "quiet"]);
 
 // The members of one list that the other does not hold, by value.
 function onlyIn<T>(mine: readonly T[], theirs: readonly T[]): T[] {
-  const known = new Set(theirs.map((one) => JSON.stringify(one)));
-  return mine.filter((one) => !known.has(JSON.stringify(one)));
+  return mine.filter((one) => !theirs.some((other) => same(one, other)));
 }
 
 // Names scenes the way the timeline counts them: "Scene 3", "Scenes 3 to 5", "Scenes 3 and 8", "The whole film".
@@ -67,6 +85,15 @@ function withoutPlaces(shots: Film["shots"]): Film["shots"] {
     reached = at + shot.dur;
     return { ...shot, position: gap, startSec: undefined, start: shot.start ?? 0, end: shot.end ?? shot.dur };
   });
+}
+
+// How long a sound effect lasts; one the library no longer has counts as a second.
+function effectSec(effect: Soundtrack["sfx"][number]): number {
+  try {
+    return isLibrarySource(effect) ? soundtrackItem(effect.item, effect.sha256).durationSec : 1;
+  } catch {
+    return 1;
+  }
 }
 
 // How far the transition sounds step back under the voice, or undefined when none plays while somebody speaks, so nobody hears the setting. A film without the setting follows the music (effectDuckGain).
@@ -123,10 +150,10 @@ const inScene = (shot: Film["shots"][number]) => ({ ...shot, id: undefined, dur:
 function changedStretches(before: Film, after: Film, pictures: Span[]): NonNullable<ChatChange["stretches"]> {
   const [was, is] = [before, after].map((film) => buildTimeline(film, film.voiceover?.durationSec));
   const times = (timeline: typeof was) => timeline.map(({ shot, from, to }) => [shot.id, from, to]);
-  const sameTimes = isDeepStrictEqual(times(was), times(is));
+  const sameTimes = same(times(was), times(is));
   const spans: Span[] = [];
   const scenesNow = new Map(withoutPlaces(after.shots).map((shot) => [shot.id, shot]));
-  withoutPlaces(before.shots).forEach((shot, i) => { if (!isDeepStrictEqual(shot, scenesNow.get(shot.id))) spans.push(was[i]); });
+  withoutPlaces(before.shots).forEach((shot, i) => { if (!same(shot, scenesNow.get(shot.id))) spans.push(was[i]); });
 
   // Adds the clips of one list that are not in the other film as they were.
   const compare = <T extends object>(old: readonly T[], now: readonly T[], place: keyof T, span: (clip: T) => Span) => {
@@ -138,6 +165,7 @@ function changedStretches(before: Film, after: Film, pictures: Span[]): NonNulla
   const inFrames = (from: number, sec: number): Span => ({ from: from * before.fps, to: (from + sec) * before.fps });
   compare(before.overlayClips ?? [], after.overlayClips ?? [], "position", ({ position, start, end }) => inFrames(position, end - start));
   compare(before.videoClips ?? [], after.videoClips ?? [], "position", ({ position, start, end, speed }) => inFrames(position, (end - start) / (speed ?? 1)));
+  compare(before.soundtrack?.sfx ?? [], after.soundtrack?.sfx ?? [], "timeSec", (effect) => inFrames(effect.timeSec, effectSec(effect)));
 
   const back = timeMap(clockOf(after), clockOf(before));
   const inBefore = (frame: number, side: "start" | "end") => (back ? back.to(frame / after.fps, side) : frame / after.fps) * before.fps;
@@ -155,28 +183,30 @@ export function describeChange(earlier: Film, later: Film, drawings: readonly [D
   const touched: number[] = [], retimed: number[] = [];
   timeline.forEach(({ shot, from, to }, index) => {
     const now = scenesNow[index], was = scenesBefore.find(({ id }) => id === shot.id) ?? scenesBefore.find(({ id }) => splitFrom(id) === splitFrom(shot.id));
-    if (!was || !isDeepStrictEqual(inScene(was), inScene(now)) || pictures.some((span) => span.from < to && span.to > from)) touched.push(index);
-    else if (!isDeepStrictEqual({ ...was, id: "" }, { ...now, id: "" })) retimed.push(index);
+    if (!was || !same(inScene(was), inScene(now)) || pictures.some((span) => span.from < to && span.to > from)) touched.push(index);
+    else if (!same({ ...was, id: "" }, { ...now, id: "" })) retimed.push(index);
   });
   const removed = before.shots.filter(({ id }) => !after.shots.some((one) => splitFrom(one.id) === splitFrom(id))).length;
   const moved = timeMap(clockOf(before), clockOf(after)) !== null;
-  const parts = PARTS.filter(([, of]) => !isDeepStrictEqual(partAs(of(before), moved), partAs(of(after), moved))).map(([name]) => name);
-  const clips = !isDeepStrictEqual(before.videoClips, after.videoClips) || !isDeepStrictEqual(before.layers, after.layers) || !isDeepStrictEqual(before.overlayClips, after.overlayClips);
+  const parts = PARTS.filter(([, of]) => !same(partAs(of(before), moved), partAs(of(after), moved))).map(([name]) => name);
+  const clips = !same(before.videoClips, after.videoClips) || !same(before.layers, after.layers) || !same(before.overlayClips, after.overlayClips);
   const titles = [
     ...(touched.length ? [nameScenes(touched.map((index) => index + 1), timeline.length)] : []),
     ...(retimed.length ? [`${nameScenes(retimed.map((index) => index + 1), timeline.length)}: ${retimed.length === 1 || retimed.length === timeline.length ? "its" : "their"} timing`] : []),
     ...(removed ? [`${removed} ${removed === 1 ? "scene" : "scenes"} taken out`] : []),
     ...parts,
   ];
-  if (!isDeepStrictEqual(before.overlayClips, after.overlayClips)) titles.unshift("The titles over the film");
+  if (!same(before.overlayClips, after.overlayClips)) titles.unshift("The titles over the film");
   if (titles.length === 0 && (clips || pictures.length > 0)) titles.push("The timeline");
   if (titles.length === 0 && redrawn(drawings).some((name) => after.scene?.props.some(({ svgSource }) => svgSource?.endsWith(`/${name}`)))) titles.push("A drawing");
-  if (titles.length === 0) return isDeepStrictEqual(partAs({ ...before, shots: scenesBefore }, false), partAs({ ...after, shots: scenesNow }, false)) ? null : { title: "The film", fromSec: 0, toSec: end / after.fps };
+  if (titles.length === 0) return same(partAs({ ...before, shots: scenesBefore }, false), partAs({ ...after, shots: scenesNow }, false)) ? null : { title: "The film", fromSec: 0, toSec: end / after.fps };
   const stretches = changedStretches(before, after, pictures);
   const shown = [...touched, ...retimed].sort((a, b) => a - b);
   const [first, last] = shown.length ? [timeline[shown[0]], timeline[shown[shown.length - 1]]] : [null, null];
-  // Titles and other clips changed in no scene: the way there leads to them, not to the start of the film.
-  const span = !first && clips && stretches.length ? { fromSec: Math.min(...stretches.map(({ fromSec }) => fromSec)), toSec: Math.max(...stretches.map(({ toSec }) => toSec)) } : null;
+  // Titles, other clips and single sounds changed in no scene: the way there leads to them, not to the start of the film.
+  const withoutEffects = (film: Film) => partAs(soundsOf({ ...film, soundtrack: film.soundtrack && { ...film.soundtrack, sfx: [] } }), moved);
+  const onlyEffects = parts.length === 1 && parts[0] === SOUNDS && same(withoutEffects(before), withoutEffects(after));
+  const span = !first && (clips || onlyEffects) && stretches.length ? { fromSec: Math.min(...stretches.map(({ fromSec }) => fromSec)), toSec: Math.max(...stretches.map(({ toSec }) => toSec)) } : null;
   return {
     title: titles.map((title, index) => (index === 0 ? title : title.charAt(0).toLowerCase() + title.slice(1))).join(", "),
     fromSec: span?.fromSec ?? (first?.from ?? 0) / after.fps,

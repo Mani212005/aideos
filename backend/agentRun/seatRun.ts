@@ -42,9 +42,7 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
     if (note) onNote(note);
   }
   const claudeAuthMode = agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
-  const ran: RunOutcome = signal.aborted
-    ? { ok: false, stop: "cancelled", exitCode: null, output: "" }
-    : await driver.run({ ...turn, ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
+  const ran: RunOutcome = await driver.run({ ...turn, ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
   const cancelled = signal.aborted;
   const ok = ran.ok && !cancelled;
   if (!cancelled) {

@@ -1,0 +1,78 @@
+{
+  "schema": "aideos.look/1",
+  "decidedBy": { "agent": "claude", "model": "claude-sonnet-5-5", "at": "2026-12-27", "how": "Read the script, listed every tool, kept one drawn world and one orange light." },
+  "film": {
+    "mode": "scene",
+    "direction": "canvas",
+    "feeling": "A quiet chill, then tenderness: the stranger he feared was himself, and the sea was only answering.",
+    "idea": "What he counted for forty years as a visitor was his own lamp coming back to him through the fog.",
+    "energy": "Calm routine in shot one, a small wonder and unease in shot two, the turn at the words 'his own lamp', the longest rest on the final image of two lights facing each other.",
+    "stage": "One night coast: a small lighthouse on a rock at the left, a black sea, a far horizon, and a ledger hanging in the sky at the right.",
+    "worlds": [
+      { "id": "clear-night", "what": "Clear dark sky, stars, a black sea, the orange beam crossing it, small grey boats passing.", "colours": ["#0A0A0B", "#101013", "#8A8A8E", "#F5F5F5", "#FF6B00"] },
+      { "id": "fog-night", "what": "The same coast with grey fog on the water, one still ship and a pale dawn that never helps.", "colours": ["#101013", "#8A8A8E", "#6b6b6b", "#FF6B00"] }
+    ],
+    "chromaticRhythm": "Everything is grey and near black. Orange is only ever light: the lamp, the beam, the strange ship's lamp, and the ink of the entries about that ship. By the end the two orange points are the only colour.",
+    "materiality": "Flat drawn shapes with soft glows painted into the artwork. Fog is grey gradient. The log is a dark card with thin lines.",
+    "opticalPolish": "No lens effects. The only softness is the glow around each lamp and the fog.",
+    "cast": [
+      { "id": "lighthouse", "what": "The small lighthouse on its rock with the keeper standing on the gallery.", "enters": "the-keeper-of-a-small-lighthouse" },
+      { "id": "lamp-core", "what": "The keeper's lamp, one orange point.", "enters": "the-keeper-of-a-small-lighthouse", "changes": [
+        { "at": "then-he-read-the-log-again", "how": "goes dark for a moment and lights again, and the ship follows it", "magnitude": "major" }
+      ] },
+      { "id": "beam", "what": "The orange beam that crosses the sea toward the horizon.", "enters": "the-keeper-of-a-small-lighthouse" },
+      { "id": "passers", "what": "Three small grey boats that cross the horizon one after another.", "enters": "the-keeper-of-a-small-lighthouse" },
+      { "id": "logbook", "what": "The log, a dark page of tally rows, a fog column and one orange rule.", "enters": "the-keeper-of-a-small-lighthouse", "changes": [
+        { "at": "one-foggy-night-he-counted-a-ship", "how": "one entry is written in orange", "magnitude": "moderate" },
+        { "at": "then-he-read-the-log-again", "how": "more orange entries appear, each beside a filled fog dot", "magnitude": "major" }
+      ] },
+      { "id": "fog", "what": "Grey fog banks lying on the water.", "enters": "one-foggy-night-he-counted-a-ship" },
+      { "id": "phantom", "what": "The ship nobody else saw: a small grey hull on the horizon.", "enters": "one-foggy-night-he-counted-a-ship", "changes": [
+        { "at": "then-he-read-the-log-again", "how": "the hull fades away and leaves only its lamp", "magnitude": "major" }
+      ] },
+      { "id": "phantom-light", "what": "The one bright lamp of the strange ship, exactly where the beam ends.", "enters": "one-foggy-night-he-counted-a-ship" }
+    ],
+    "camera": [
+      { "at": "the-keeper-of-a-small-lighthouse", "pose": "Slow push from the whole coast toward the log as it fills.", "why": "The routine is a ledger of ships; the eye is led to the page.", "focus": "logbook" },
+      { "at": "one-foggy-night-he-counted-a-ship", "pose": "Push in on the ship's lamp, then ease back wide.", "why": "We look closely at the one new thing, then see how far away it stays.", "focus": "phantom-light" },
+      { "at": "then-he-read-the-log-again", "pose": "Close on the log, then wide to both lights.", "why": "The proof is in the page, the meaning is in the distance between two lights.", "focus": "logbook" }
+    ],
+    "palette": { "bg": "#0A0A0B", "accent": "#FF6B00" },
+    "captions": { "position": "bottom" }
+  },
+  "shots": [
+    {
+      "id": "the-keeper-of-a-small-lighthouse",
+      "sees": "Night. The lamp is lit and its orange beam lies across the sea. Three small grey boats cross the horizon one after another. Beside each, a tally mark is drawn in the log hanging at the right. At 'forty years' the rest of the page fills with rows, and at 'never a mistake' one orange rule is drawn under the last row.",
+      "why": "We start inside the habit: light, boat, mark. The page is the keeper's pride and it is clean, so the later mark in orange will be a stain.",
+      "world": "clear-night",
+      "arrives": "The film opens on the scene already running, with a boat mid-crossing.",
+      "cue": "counted every ship",
+      "sound": "A very calm ambient bed from the first second. No effects.",
+      "carries": ["lighthouse", "lamp-core", "beam", "passers", "logbook"],
+      "treatment": "scene"
+    },
+    {
+      "id": "one-foggy-night-he-counted-a-ship",
+      "sees": "Fog rises over the water. At the end of the beam a single orange lamp appears and a faint hull under it. An orange entry is written in the log. The lamp swells at 'one bright lamp' and the camera holds close. A pale dawn creeps up the sky, the camera eases back, and the ship is exactly where it was.",
+      "why": "The ship is the question. It is shown at the end of his own beam, but the picture does not say so yet. The pull back at 'never came closer' makes the distance something we can see.",
+      "world": "fog-night",
+      "arrives": "Same coast, same camera path. The fog rises on 'foggy night' and nothing is cut.",
+      "cue": "nobody else saw",
+      "sound": "The same bed. No effects: the fog should feel like the sound going quiet.",
+      "carries": ["lighthouse", "beam", "fog", "phantom", "phantom-light", "logbook"],
+      "treatment": "scene"
+    },
+    {
+      "id": "then-he-read-the-log-again",
+      "sees": "Dawn drains away and it is night again. The camera goes to the log: the orange entries are exactly the rows with a filled fog dot. Back to the coast: at 'and only when' the lamp goes dark, and the beam and the ship go with it. At 'was lit' the lamp returns, and the ship returns a moment later. At 'his own light' the ship's hull fades out, and on 'own light' its lamp swells together with the keeper's lamp. The last image is two orange lights facing each other across the dark.",
+      "why": "The proof is shown twice, on the page and on the sea, so the viewer gets there a beat before the words do. The ship disappearing with the lamp is the answer; the hold on the two lights is the feeling.",
+      "world": "fog-night",
+      "arrives": "The dawn fades out on the first words, so the lamp and its far echo are the brightest things again.",
+      "cue": "own light",
+      "sound": "One soft low hit on 'own light', then the bed alone. The final picture holds in near silence.",
+      "carries": ["lighthouse", "lamp-core", "beam", "fog", "phantom", "phantom-light", "logbook"],
+      "treatment": "scene"
+    }
+  ]
+}

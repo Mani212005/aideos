@@ -31,8 +31,6 @@ import { ProductionError, type ProductionRequest } from "../pipeline/types";
 import { NO_CHANNEL } from "../../src/vision";
 import { readVision } from "../vision/store";
 
-export { LEGACY_CHANNEL_DEFAULT };
-
 /** The aideos.film-approval/1 record: the proposed choices, and the owner's receipt once approved. */
 const recordSchema = z.strictObject({
   schema: z.literal("aideos.film-approval/1"),

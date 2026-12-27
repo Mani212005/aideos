@@ -97,7 +97,6 @@ export interface RunnerStatus {
   effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
   chatAgent?: RunAgent;
-  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string; agentLabel: string };
   queued: number;
   lastResult?: RunResult;
@@ -290,7 +289,7 @@ export class AgentRunner {
     return {
       installed: this.installed(),
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } : {}),
-      ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
+      ...(chat ? { chatAgent: chat.agent } : {}),
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt, agentLabel: RUN_AGENT_LABEL[this.current.agent] } }
         : {}),

@@ -345,7 +345,9 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
   });
 });
 
-journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {
+journey("J3 studio: a new project's script saves to disk and is still there after a reload", async (ctx) => {
+  // Without any maker the owner starts by hand. With one, Start gives the film to the team, and a real maker would work on it.
+  const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "nobody"));
   await withStudio([AI_SLUG, NEW_SLUG], async ({ page, url, videosDir, serverLog }) => {
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
@@ -381,7 +383,7 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
     await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')`, "the story after reload");
     await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]').value.includes('A cache keeps recent answers')`, "the saved story to be shown after reload");
     assertNoErrors(page, serverLog());
-  });
+  }).finally(realMakersBack);
 });
 
 journey("J3 studio: the story takes no input until the stored script has loaded, then replaces it cleanly", async () => {
