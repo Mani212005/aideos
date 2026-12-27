@@ -169,7 +169,7 @@ test("captain decision 2026-10-22: measured over-cap reels fail with exact overa
   fs.writeFileSync(path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json"), JSON.stringify(cutFor(long)));
   const synthesize = async (script: string, dir: string) => narration(splitScriptIntoSegments(script), [60, 60, 60], dir);
   await assert.rejects(buildReel(long.id, { synthesize }), (error: unknown) => error instanceof ProductionError && error.stage === "reel" && /183\.000 s.*story 180\.000 s.*end card 3\.000 s.*4\.000 s over.*179\.0 s cap.*intro \(60\.0 s\)/.test(error.message));
-  const result = await deliverReel(long.id, { synthesize });
+  const result = await deliverReel(long.id, { mode: "inline", synthesize });
   assert.equal(result.status, "needs_reel_cut");
   if (result.status === "needs_reel_cut") assert.match(result.note, /4\.000 s over/);
   assert.throws(() => assertReelCap(long, "render"), /\[render\].*over the 179.0 s cap/);
