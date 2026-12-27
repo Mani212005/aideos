@@ -12,7 +12,7 @@ import { el, g, PAL, stroke, text } from "../sceneKit/svg";
 import type { Cues } from "../sceneKit/timing";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { resolveCue } from "./cues";
-import type { DesignSpec, LegacyDesignSpec, SpecClip, SpecExhibit } from "./spec";
+import type { DesignSpec, SpecClip, SpecExhibit } from "./spec";
 
 export const EXHIBIT_CREDIT_SECONDS = 2;
 export const EXHIBIT_CREDIT_FONT_PX = 28;
@@ -113,7 +113,7 @@ function holdToShots(spec: DesignSpec, cues: Cues): DesignSpec {
 export function prepareExhibitDesign(pkg: string, slug: string, designed: DesignSpec, cues: Cues, fps: number): { spec: DesignSpec; sources: Record<string, RasterSource> } {
   const spec = holdToShots(designed, cues);
   if (!spec.exhibits?.length) return { spec, sources: {} };
-  const assets: LegacyDesignSpec["assets"] = [];
+  const assets: DesignSpec["assets"] = [];
   const clips: SpecClip[] = [];
   const sources: Record<string, RasterSource> = Object.create(null) as Record<string, RasterSource>;
   const assetIds = new Set(["background", ...spec.assets.map(({ id }) => id)]);

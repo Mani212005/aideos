@@ -31,14 +31,11 @@ export function composePicturePrompt(style: string, objectPrompt: string, role: 
   return `${style.trim()}\n\n${objectPrompt.trim()}\n\n${[text, ...(role === "plate" ? PLATE_RULES : OBJECT_RULES)].join(" ")}`;
 }
 
-/** The word rules a prompt can be checked against: each names one family of `FORBIDDEN`. */
-type PromptRuleKey = "logos" | "named" | "text";
-
-/** Word patterns a picture prompt may not use, each with the rule it breaks. */
-const FORBIDDEN: Array<{ key: PromptRuleKey; pattern: RegExp; rule: string }> = [
-  { key: "logos", pattern: /\b(logo|logos|logotype|brand|brands|branded|trademark|trademarks|wordmark|emblem of)\b/i, rule: "no logos or brand marks" },
-  { key: "named", pattern: /\b(in the style of|style of|styled after|inspired by|as painted by|by the artist|artstation|greg rutkowski|pixar|disney|ghibli|marvel|google|microsoft|samsung|iphone|signal app|whatsapp|openai|tesla|nike|coca[- ]?cola)\b/i, rule: "no named brands, products, studios or artists" },
-  { key: "text", pattern: /\b(text|caption|captions|label|labels|lettering|letters|words?|typography|headline|title|sign|signs|signage|numbers?|digits?|written|writing|says|spelled|font)\b/i, rule: "no text unless the picture lists it in `words`" },
+/** Word patterns a picture prompt may not use, each with the rule it breaks; `ownWords` marks the text rule, which a picture that lists its own words may break. */
+const FORBIDDEN: Array<{ ownWords?: true; pattern: RegExp; rule: string }> = [
+  { pattern: /\b(logo|logos|logotype|brand|brands|branded|trademark|trademarks|wordmark|emblem of)\b/i, rule: "no logos or brand marks" },
+  { pattern: /\b(in the style of|style of|styled after|inspired by|as painted by|by the artist|artstation|greg rutkowski|pixar|disney|ghibli|marvel|google|microsoft|samsung|iphone|signal app|whatsapp|openai|tesla|nike|coca[- ]?cola)\b/i, rule: "no named brands, products, studios or artists" },
+  { ownWords: true, pattern: /\b(text|caption|captions|label|labels|lettering|letters|words?|typography|headline|title|sign|signs|signage|numbers?|digits?|written|writing|says|spelled|font)\b/i, rule: "no text unless the picture lists it in `words`" },
 ];
 
 /** The words a prompt may use to forbid things ("no text", "without logos") are not rule breaks themselves. */
@@ -47,8 +44,8 @@ const NEGATION = /\b(no|without|never|free of|not|avoid|avoiding|zero)\s+(?:\w+\
 /** Lists each rule a style paragraph or a prompt breaks, quoting the words that break it. A picture that lists its own `words` may talk about text. */
 export function promptProblems(text: string, words: readonly string[] = []): string[] {
   const problems: string[] = [];
-  for (const { key, pattern, rule } of FORBIDDEN) {
-    if (key === "text" && words.length) continue;
+  for (const { ownWords, pattern, rule } of FORBIDDEN) {
+    if (ownWords && words.length) continue;
     const global = new RegExp(pattern.source, "gi");
     for (const match of text.matchAll(global)) {
       const before = text.slice(Math.max(0, (match.index ?? 0) - 40), match.index ?? 0);

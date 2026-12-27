@@ -5,18 +5,15 @@
  */
 
 import { environment, resolveStudioPort } from "../backend/env.ts";
-import { DEFAULT_FPS } from "../src/dl/defaults.ts";
 
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { releaseChannel } from '../backend/releaseChannel.ts';
-import { writeDescriptionCredits } from '../backend/masterAudio.ts';
 import { deliverReel } from '../backend/reelCut/writer.ts';
 import { loadReelContext, readStudioReelInputs, reelPackageDir } from '../backend/reelCut/brief.ts';
 import { checkReelCut } from '../backend/reelCut/check.ts';
-import { formatInputs, reelBudgetFor, reelSourceFingerprint } from '../backend/reelCut/store.ts';
+import { reelBudgetFor, reelSourceFingerprint } from '../backend/reelCut/store.ts';
 import { buildNewProjectFilm } from '../backend/newProjectFilm.ts';
-import { acceptanceCheck, acceptanceCheckForFilm, hashFileOrNull } from '../backend/filmAcceptance/store.ts';
 import { REEL_MAX_SEC, reelCutSchema } from '../backend/reelCut/schema.ts';
 import { deliveryTimeline, DELIVERY_CONFIG } from '../src/dl/delivery.ts';
 import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backend/designSpec/soundtrackStudio.ts';
@@ -35,7 +32,7 @@ import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave } from '../backend/filmRevision.ts';
 import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
-import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
+import { getVideosDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { heardLines } from '../backend/pipeline/recordedNarration.ts';
@@ -57,9 +54,9 @@ import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
 import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
+import { scriptMark } from '../backend/team/scriptStop.ts';
 import { handleBrollRoute } from '../backend/server/routes/broll.ts'
-import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
-import { createExportJobs } from '../backend/exportJobs.ts'
+import { handleExportRoute, stopExportsOnExit } from '../backend/server/routes/export.ts'
 import { startFilmWatcher, warnOnReadFailure, writeFilm } from '../backend/server/studioFilms.ts'
 import { handleMediaRoute } from '../backend/server/routes/media.ts'
 import { handleAssetsRoute } from '../backend/server/routes/assets.ts'
@@ -103,7 +100,7 @@ import {
 import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
 import { probeDuration } from '../backend/media/probe.ts'
-import { bodyLimitFor, declaredBodyTooLarge, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
+import { bodyLimitFor, declaredBodyTooLarge, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
 import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
@@ -131,18 +128,9 @@ const filmsDir = path.resolve(__dirname, '../src/dl/films');
 const videosDir = getVideosDir();
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
 const PUBLIC_DIR = path.resolve(__dirname, '../public')
-// Studio exports run as cancellable jobs; a render still going when the dev server exits is killed with it.
-const exportJobs = createExportJobs();
 // Studio Kokoro runs in its own worker process (backend/kokoroWorker.mjs), shared by every voiceover request.
 const studioKokoro = kokoroWorkerSynthesizer();
-process.on('exit', () => exportJobs.killAll());
-// The render runs in its own process group, so Ctrl+C on the dev server never reaches it: stop it here.
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-  process.once(signal, () => {
-    exportJobs.killAll();
-    process.kill(process.pid, signal);
-  });
-}
+stopExportsOnExit();
 
 // The voice the studio narrates with when a request does not name one (owner's cloned voice).
 const DEFAULT_VOICE_KEY = VCD_DEFAULT_VOICE_KEY;
@@ -213,7 +201,6 @@ function detectProjectVoice(pkgDir: string, film: Film | null): string | null {
   }
   return null;
 }
-const examplesDir = getExamplesDir();
 
 // The schema's own id rule. It also happens to make traversal unrepresentable:
 // a film can only ever be written as `<id>.ts` inside src/dl/films.
@@ -446,168 +433,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // Example artwork, package files, retimed audio, waveform peaks, public/media and library previews (backend/server/routes/media.ts).
         if (handleMediaRoute(req, res, url)) return;
 
-        // Export jobs: nothing renders until the studio posts the Start click here. Progress is the
-        // renderer's own frame counts, cancel kills the render and deletes the partial video, and a
-        // finished job only reports a download URL (the studio waits for the user to click Download).
-        if (url === '/api/export' && req.method === 'POST') {
-          void readBody(req)
-            .then((body) => {
-              const { film: postedFilm, format } = (body as { film: Film; format?: string }) || {};
-              if (!postedFilm || !postedFilm.id || !FILM_ID.test(postedFilm.id)) {
-                sendJson(res, 400, { error: 'Valid film with a valid film.id is required' });
-                return;
-              }
-              const outFormat = format === 'reel' ? 'reel' : 'long';
-              if (typeof postedFilm.title !== 'string' || !postedFilm.title.trim()) {
-                sendJson(res, 400, { error: 'A film title is required for export' });
-                return;
-              }
-              const filename = `${outFormat}.mp4`;
-              const rendersDir = path.join(videosDir, postedFilm.id, 'renders');
-              const outPath = path.join(rendersDir, filename);
-              let renderedFilm: Film = postedFilm;
-              let endCardNotice: string | undefined;
-
-              const { job, busy } = exportJobs.start({
-                film: postedFilm,
-                filmId: postedFilm.id,
-                format: outFormat,
-                filmTitle: postedFilm.title,
-                fps: postedFilm.fps || DEFAULT_FPS,
-                durationInFrames: deliveryTimeline(postedFilm, outFormat).totalFrames,
-                filename,
-                outPath,
-                deliver: true,
-                prepare: async (snapshot) => {
-                  renderedFilm = snapshot;
-                  // The end card speaks in the film's own voice: attach its line (synthesizing it when the
-                  // narration voice is known) before rendering. A failure leaves the card silent.
-                  try {
-                    const endCard = await ensureEndCardVoice(snapshot.id, { film: snapshot });
-                    renderedFilm = endCard.film;
-                    endCardNotice = endCard.notice;
-                  } catch (err) {
-                    endCardNotice = `end card line could not be attached (${err instanceof Error ? err.message : String(err)}); the card stays silent`;
-                  }
-                  return renderedFilm;
-                },
-                onMaster: (master) => {
-                  writeDescriptionCredits(rendersDir, [renderedFilm]);
-                  if (master.status === 'skipped') endCardNotice = [endCardNotice, `Master skipped: ${master.reason}`].filter(Boolean).join('; ');
-                  return endCardNotice;
-                },
-              });
-              sendJson(res, busy ? 409 : 202, busy ? { error: 'Another export is already running.', job } : { job });
-            })
-            .catch((err) => {
-              sendJson(res, 500, { error: String(err) });
-            });
-          return;
-        }
-
-        // The Check lens view (state, six hard gates, score against the bar) of the posted film: whether it is the film that was reviewed.
-        const acceptanceMatch = /^\/api\/acceptance\/([a-z0-9-]+)$/.exec(url.split('?')[0]);
-        if (acceptanceMatch && req.method === 'POST') {
-          const id = acceptanceMatch[1];
-          const format = new URL(req.url ?? '', 'http://localhost').searchParams.get('format') === 'reel' ? 'reel' : 'long';
-          void readBody(req).then(async (body) => {
-            const postedFilm = (body as { film?: Film } | null)?.film;
-            if (!postedFilm || postedFilm.id !== id) {
-              sendJson(res, 400, { error: 'Film payload must match the requested id' });
-              return;
-            }
-            if (format === 'reel') {
-              const reelInputs = formatInputs(id, 'reel');
-              if (path.resolve(reelInputs.film) !== path.resolve(path.join(videosDir, id, 'film.json'))) {
-                sendJson(res, 200, { check: acceptanceCheck(path.join(videosDir, id), format, hashFileOrNull(reelInputs.film)) });
-                return;
-              }
-            }
-            sendJson(res, 200, { check: acceptanceCheckForFilm(path.join(videosDir, id), format, postedFilm) });
-          }).catch((err) => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // The export still in flight, so a reloaded page can pick the Check lens and header chip back up.
-        if (url === '/api/export/current' && req.method === 'GET') {
-          sendJson(res, 200, { job: exportJobs.current() ?? null });
-          return;
-        }
-
-        // One export job's live state, or a cancel that kills the render and deletes the partial video.
-        const exportJobMatch = /^\/api\/export\/([a-z0-9-]+)(\/cancel|\/download)?$/.exec(url);
-        if (exportJobMatch) {
-          const [, jobId, action] = exportJobMatch;
-          if (action === '/cancel' && req.method === 'POST') {
-            void exportJobs.cancel(jobId).then((job) => {
-              if (!job) sendJson(res, 404, { error: 'Unknown export' });
-              else sendJson(res, 200, { job });
-            });
-            return;
-          }
-          if (action === '/download' && (req.method === 'GET' || req.method === 'HEAD')) {
-            if (!isLocalStudioPage(req)) {
-              sendJson(res, 403, { error: 'Delivered videos are available from local Studio.' });
-              return;
-            }
-            const job = exportJobs.get(jobId);
-            if (job?.status === 'done' && job.delivery && fs.existsSync(job.delivery.path) && fs.lstatSync(job.delivery.path).isFile()) {
-              serveFileWithRange(req, res, job.delivery.path);
-            } else {
-              sendJson(res, 404, { error: 'Delivered video not found' });
-            }
-            return;
-          }
-          if (!action && req.method === 'GET') {
-            const job = exportJobs.get(jobId);
-            if (!job) sendJson(res, 404, { error: 'Unknown export' });
-            else sendJson(res, 200, { job });
-            return;
-          }
-        }
-
-        // Handle /api/downloads/:filename (Serve rendered video exports from package renders/ with fallback to out/)
-        if (url.startsWith('/api/downloads/') && (req.method === 'GET' || req.method === 'HEAD')) {
-          const filename = safeDecodeURIComponent(url.slice('/api/downloads/'.length));
-          if (!filename || filename.includes('..') || filename.includes('\0')) {
-            sendJson(res, 400, { error: 'Invalid filename' });
-            return;
-          }
-
-          let filePath: string | null = null;
-
-          const m = /^aideos_([a-z0-9-]+)_/.exec(filename);
-          if (m) {
-            const candidate = path.join(videosDir, m[1], 'renders', filename);
-            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-              filePath = candidate;
-            }
-          }
-
-          // The videos folder is searched first; the first package holding the file wins.
-          for (const root of [videosDir, examplesDir]) {
-            if (filePath || !fs.existsSync(root)) continue;
-            for (const pkg of fs.readdirSync(root)) {
-              const candidate = path.join(root, pkg, 'renders', filename);
-              if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-                filePath = candidate;
-                break;
-              }
-            }
-          }
-
-          const oldOut = path.resolve(__dirname, '../out', filename);
-          if (!filePath && fs.existsSync(oldOut) && fs.statSync(oldOut).isFile()) {
-            filePath = oldOut;
-          }
-
-          if (filePath) {
-            serveFileWithRange(req, res, filePath);
-            return;
-          }
-          sendJson(res, 404, { error: 'File not found' });
-          return;
-        }
+        // Export jobs with their stop signals, the Check lens acceptance view and downloads (backend/server/routes/export.ts).
+        if (handleExportRoute(req, res, url)) return;
 
         // B-roll jobs on the GPU host and their state (backend/server/routes/broll.ts).
         if (handleBrollRoute(req, res, url)) return;
@@ -678,7 +505,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 // A fresh checkout can have only the film. A corrupt film must never open as an empty draft.
                 script = screenplayFromFilmShots(readFilm(scriptId)?.shots ?? []);
               }
-              sendJson(res, 200, { ok: true, script });
+              sendJson(res, 200, { ok: true, script, mark: scriptMark(script) });
             } catch (error) {
               sendFilmReadError(res, error);
             }
@@ -689,8 +516,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             void readBody(req).then((body: any) => {
               const { script } = body || {};
               // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
-              writeScriptWithLog(pkgDir, plainTextToTaggedScript(script || ''));
-              sendJson(res, 200, { ok: true, file: `videos/${scriptId}/script.md` });
+              const saved = plainTextToTaggedScript(script || '');
+              writeScriptWithLog(pkgDir, saved);
+              sendJson(res, 200, { ok: true, mark: scriptMark(saved), file: `videos/${scriptId}/script.md` });
             }).catch(err => sendJson(res, 500, { error: String(err) }));
             return;
           }
