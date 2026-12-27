@@ -84,15 +84,13 @@ test("a film without faults passes only after somebody looked at the stills; one
 });
 
 test("three checks for one wish, counted over all its reviews; what was not carried out does not count, and the owner's answer gives three more", async (t) => {
-  const filmId = "check-three", { give, runner, drawn, until, turns, post } = await desk(t, filmId);
+  const filmId = "check-three", { give, giveFor, runner, drawn, until, post } = await desk(t, filmId);
   const lead = await give(undefined, "much is new");
   // Has a review of the Lead check the film once, after a change so there is something to check.
   const review = async () => {
     const { film, rev } = readStoredFilm(filmId)!;
     writeFilm(filmId, { ...film, title: `Change ${rev}` }, { owner: true, baseRev: rev });
-    const { id } = await runner.give(lead.work.id, "review", "check");
-    await until((all) => all.some((one) => one.id === id && one.state === "working"));
-    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, before = drawn.length;
+    const { work: { id }, turn } = await giveFor(lead, "review", "check"), before = drawn.length;
     const answer = await turn.call("aideos_check_film", { filmId });
     return { answer, turn, end: async (outcome: CheckOutcome) => {
       drawn[before].end(outcome);
@@ -116,12 +114,10 @@ test("three checks for one wish, counted over all its reviews; what was not carr
 });
 
 test("the Lead is told every fault of the check, also when the review's note is too long to be handed on whole", async (t) => {
-  const filmId = "check-handed-on", { give, runner, drawn, until, turns } = await desk(t, filmId);
+  const filmId = "check-handed-on", { give, giveFor, drawn, until, turns } = await desk(t, filmId);
   const lead = await give(undefined, "check it");
-  const { id } = await runner.give(lead.work.id, "review", "check all of it");
+  const { work: { id }, turn: review } = await giveFor(lead, "review", "check all of it");
   lead.turn.end("Given.");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  const review = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
   await review.call("aideos_check_film", { filmId });
   drawn[0].end({ faults: ["captions: cut off at 0:12"], sheet: NONE });
   await review.call("aideos_check_film", { filmId });
@@ -135,13 +131,11 @@ test("the Lead is told every fault of the check, also when the review's note is 
 });
 
 test("a fault seen earlier in a wish stays open until a check of the changed film sees it gone, whatever else the check says", async (t) => {
-  const filmId = "check-again", { give, runner, drawn, until, turns } = await desk(t, filmId);
+  const filmId = "check-again", { give, giveFor, runner, drawn, until } = await desk(t, filmId);
   const lead = await give(undefined, "check it");
   // Has the Lead give a review that checks the film; returns what the check told it.
   const review = async () => {
-    const { id } = await runner.give(lead.work.id, "review", "check");
-    await until((all) => all.some((one) => one.id === id && one.state === "working"));
-    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, before = drawn.length;
+    const { work: { id }, turn } = await giveFor(lead, "review", "check"), before = drawn.length;
     await turn.call("aideos_check_film", { filmId });
     drawn[before].end({ faults: [], sheet: NONE });
     const told = (await turn.call("aideos_check_film", { filmId })).text;

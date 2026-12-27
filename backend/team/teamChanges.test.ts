@@ -48,18 +48,25 @@ async function desk(t: test.TestContext) {
     job.turn.end("Done.");
     return (await team.until((all) => all.some(({ id, state }) => id === job.work.id && state !== "working"))).find(({ id }) => id === job.work.id)!;
   };
-  // Lets a Lead give a job, and waits until its maker has it.
-  const giveFor = async (lead: Job, job: "pictures" | "flow"): Promise<Job> => {
-    const { id } = await team.runner.give(lead.work.id, job, job);
-    await team.until((all) => all.some((one) => one.id === id && one.state === "working"));
-    const turn = team.turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
-    return { work: team.runner.given(lead.work.id, id)!, turn, call: turn.call };
+  // Has a Lead give pictures and flow, both change the film and end, and the Lead finish, so the wish waits for the owner's answer.
+  const finishedWish = async () => {
+    const lead = await team.give(undefined, "calmer");
+    const pictures = await team.giveFor(lead, "pictures", "pictures"), flow = await team.giveFor(lead, "flow", "flow");
+    await redraw(pictures);
+    await moveCamera(flow);
+    await end(pictures);
+    await end(flow);
+    lead.turn.end("All given.");
+    await team.until((all) => all[0].state === "working" && team.turns.length === 4);
+    team.turns[3].end("Finished.");
+    await team.until((all) => all[0].state === "needs_you");
+    return { lead, pictures, flow };
   };
   const stored = () => readStoredFilm(film)!;
   const zoomed = () => stored().film.scene!.camera!.keyframes.some(({ zoom }) => zoom === 1.06);
   // The owner saves something of their own.
   const save = (change: object) => writeFilm(film, { ...stored().film, ...change }, { owner: true, baseRev: stored().rev });
-  return { ...team, film, pkg, read, giveFor, redraw, moveCamera, end, stored, zoomed, save };
+  return { ...team, film, pkg, read, finishedWish, redraw, moveCamera, end, stored, zoomed, save };
 }
 
 test("the owner cuts the film after a job changed the artwork: Undo brings the old artwork to the right words, and the cut put back gives the first film", async (t) => {
@@ -111,7 +118,7 @@ test("the Lead's whole wish is taken back at once, and what the owner edited mea
   const { film, give, giveFor, redraw, moveCamera, end, post, read, zoomed, save, stored, until, turns, runner } = await desk(t);
   const chip = read(CHIP), camera = stored().film.scene!.camera;
   const lead = await give(undefined, "calmer");
-  const pictures = await giveFor(lead, "pictures"), flow = await giveFor(lead, "flow");
+  const pictures = await giveFor(lead, "pictures", "pictures"), flow = await giveFor(lead, "flow", "flow");
   await redraw(pictures);
   save({ title: "Saved between the two" });
   await moveCamera(flow);
@@ -134,18 +141,9 @@ test("the Lead's whole wish is taken back at once, and what the owner edited mea
 });
 
 test("one job is taken back first and then the whole wish: what the owner edited in between stays", async (t) => {
-  const { pkg, give, giveFor, redraw, moveCamera, end, post, read, zoomed, save, stored, until, turns } = await desk(t);
+  const { pkg, finishedWish, post, read, zoomed, save, stored } = await desk(t);
   const chip = read(CHIP), backdrop = "visuals/road.svg";
-  const lead = await give(undefined, "calmer");
-  const pictures = await giveFor(lead, "pictures"), flow = await giveFor(lead, "flow");
-  await redraw(pictures);
-  await moveCamera(flow);
-  await end(pictures);
-  await end(flow);
-  lead.turn.end("All given.");
-  await until((all) => all[0].state === "working" && turns.length === 4);
-  turns[3].end("Finished.");
-  await until((all) => all[0].state === "needs_you");
+  const { lead, pictures } = await finishedWish();
 
   save({ accent: "#123456" });
   const owners = read(backdrop).replace("</svg>", "<!-- the owner's --></svg>");
@@ -158,24 +156,15 @@ test("one job is taken back first and then the whole wish: what the owner edited
 });
 
 test("what stands in the way of the whole wish is not forgotten when another job is taken back and the Lead goes on", async (t) => {
-  const { film, pkg, give, giveFor, redraw, moveCamera, end, post, read, until, turns, runner } = await desk(t);
-  const lead = await give(undefined, "calmer");
-  const pictures = await giveFor(lead, "pictures"), flow = await giveFor(lead, "flow");
-  await redraw(pictures);
-  await moveCamera(flow);
-  await end(pictures);
-  await end(flow);
-  lead.turn.end("All given.");
-  await until((all) => all[0].state === "working" && turns.length === 4);
-  turns[3].end("Finished.");
-  await until((all) => all[0].state === "needs_you");
+  const { film, pkg, finishedWish, giveFor, post, read, until, runner } = await desk(t);
+  const { lead, flow } = await finishedWish();
 
   fs.writeFileSync(path.join(pkg, CHIP), read(CHIP).replace("redrawn", "the owner's"));
   assert.equal((await post(`work/${flow.work.id}/undo`)).status, 200);
   assert.deepEqual(runner.list(film)[0].change?.blocked, ['the drawing "chip"']);
   runner.answer(film, lead.work.id, "One more thing.");
   await until((all) => all[0].state === "working");
-  const more = await giveFor(lead, "pictures");
+  const more = await giveFor(lead, "pictures", "pictures");
   assert.equal((await more.call("aideos_write_file", { filmId: film, path: "visuals/boat.svg", content: "<svg/>" })).isError, false);
   runner.stopAll(film);
   await runner.whenIdle();
