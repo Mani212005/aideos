@@ -415,10 +415,9 @@ export function runStep(
 /** Formats results as a markdown table (the GitHub step summary and the terminal summary). */
 export function summaryTable(results: StepResult[]): string {
   const rows = results.map((r) => {
-    const gaps = r.job === "journeys" && r.step === "journey tests" ? `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}` : "";
-    const j1Scope = r.job === "journeys" && r.step === "journey tests" ? "J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and captain watch are separate." : "";
+    const gaps = knownGapNotices([r]).join("; ");
     const skips = r.skippedNames?.length ? `NOT COVERED (skipped): ${r.skippedNames.length}: ${r.skippedNames.join(", ")}` : "";
-    return `| ${r.job} | ${r.step} | ${r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, j1Scope, skips].filter(Boolean).join("; ")} |`;
+    return `| ${r.job} | ${r.step} | ${r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, skips].filter(Boolean).join("; ")} |`;
   });
   return ["| job | step | status | time | note |", "| --- | --- | --- | --- | --- |", ...rows].join("\n");
 }

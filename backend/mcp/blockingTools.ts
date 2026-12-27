@@ -10,11 +10,7 @@ import { FILM_ID } from "../pipeline/filmStore";
 import { sceneHash } from "../blocking/hash";
 import { renderBlockingScene } from "../blocking/render";
 import { BLOCKING_LIMITS, BLOCKING_SCHEMA_ID, formatBlockingIssues, parseBlockingScene } from "../blocking/schema";
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
-}
+import { text } from "./takeTools";
 
 /** What the scene looks like, written once for both tool descriptions. */
 const SCENE_HELP =
