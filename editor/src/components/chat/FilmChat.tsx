@@ -9,7 +9,7 @@ import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-rea
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
-import { agentName, type AgentStatus } from "../../state/useAgentStatus";
+import { agentName, chatSeat, type AgentStatus } from "../../state/useAgentStatus";
 import { SeatPicker, type Seat } from "../team/SeatPicker";
 import { inSentence, whyNot } from "../team/teamWords";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
@@ -225,8 +225,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
   const missing = status !== null && !status.chatAgent;
-  // The model and the thinking level belong to the maker they were chosen for.
-  const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
+  const seat = chatSeat(status);
   const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
   // While a wish is open the owner talks to the team, unless they chose the one agent. Comments always go to the one agent.
   const [chosen, setChosen] = useState<Who | null>(null);

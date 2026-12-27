@@ -4,11 +4,8 @@
  * Used by: editor/src/components/team/{Connect,SeatPicker,WhoDoesWhat}.tsx, editor/src/components/chat/FilmChat.tsx, editor/src/App.tsx.
  */
 
-import { CONNECTION_LABEL, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
+import { CONNECTION_LABEL, effortsFor, MAKERS_OWN, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
 import type { Seat } from "./SeatPicker";
-
-/** The model id some makers list for their own choice; the maker's name alone says that already. */
-export const MAKERS_OWN = "default";
 
 // Says when an allowance is back: the time, and the day when it is not today.
 function backAt(iso: string | undefined): string {
@@ -51,7 +48,7 @@ export function inSentence(words: string): string {
 
 /** A thinking level as a word. */
 export function effortWord(effort: string): string {
-  return effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1);
+  return effort === "none" ? "Off" : effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
 /** Who sits in a seat, as short as it stays clear. */
@@ -63,9 +60,20 @@ export function seatWords(seat: Seat, connections: Connection[]): { name: string
   return { name, detail: [model?.startsWith(`${name} `) ? model.slice(name.length + 1) : model, seat.effort && effortWord(seat.effort)].filter(Boolean).join(", ") };
 }
 
-/** The models of a maker the owner chooses from: its own ones, without the maker's name before them. */
-export function modelsToShow({ id, name, models }: Connection): Array<{ id: string; name: string }> {
+/** All models a maker offers, without the maker's name before them. The maker's name alone stands for its own choice, so that one is not in the list. */
+export function modelsToShow({ name, models }: Connection): Array<{ id: string; name: string; older?: true }> {
   return models
-    .filter((model) => model.id !== MAKERS_OWN && (id !== "agy" || model.name.startsWith(`${name} `)))
-    .map((model) => ({ id: model.id, name: model.name.startsWith(`${name} `) ? model.name.slice(name.length + 1) : model.name }));
+    .filter((model) => model.id !== MAKERS_OWN)
+    .map(({ id, name: full, older }) => ({ id, name: full.startsWith(`${name} `) ? full.slice(name.length + 1) : full, ...(older ? { older } : {}) }));
+}
+
+/** The seat with another model of the same maker, or with the maker's own choice. The thinking level stays only when that model offers it. */
+export function withModel(seat: Seat, { id, models }: Connection, model?: string): Seat {
+  const keeps = seat.agent === id && seat.effort !== undefined && effortsFor(models, model).includes(seat.effort);
+  return { agent: id, ...(model ? { model } : {}), ...(keeps ? { effort: seat.effort } : {}) };
+}
+
+/** The seat with another thinking level, or with the model's usual one. */
+export function withEffort({ agent, model }: Seat, effort?: string): Seat {
+  return { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }

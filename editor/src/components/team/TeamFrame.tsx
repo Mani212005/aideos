@@ -65,7 +65,7 @@ export function TeamFrame({ title, about, children, small = false, aside, next, 
           {onClose && !small ? <Button tone="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close" title="Close"><X className="h-4 w-4" aria-hidden /></Button> : null}
         </header>}
         {children ? <div className="min-h-0 flex-1 px-6 max-sm:px-4">{children}</div> : null}
-        <footer className={cn("flex shrink-0 items-center justify-between gap-4 p-6 max-sm:p-4", small && "pt-2 max-sm:pt-2")}>
+        <footer className={cn("sticky -bottom-4 flex shrink-0 items-center justify-between gap-4 rounded-b-lg bg-paper-2 p-6 max-sm:p-4", small && "pt-2 max-sm:pt-2")}>
           <div className="min-w-0">{aside}</div>
           {next}
         </footer>

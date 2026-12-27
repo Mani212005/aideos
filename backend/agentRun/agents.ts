@@ -102,7 +102,7 @@ export interface AgentCommandOptions {
   scratch: string;
   /** provider/model or model id; the agent's own default applies when omitted. */
   model?: string;
-  /** Thinking / reasoning effort level (passed as `--effort` for Claude). */
+  /** Thinking / reasoning effort level (passed as `--effort` for Claude and as `model_reasoning_effort` for Codex). */
   effort?: string;
 }
 
@@ -129,7 +129,7 @@ export function agentCommand(agent: OneShotAgent, prompt: string, options: Agent
   }
   return {
     cmd: "codex",
-    args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...modelArgs, prompt],
+    args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...(effort ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`] : []), ...modelArgs, prompt],
     env: {},
   };
 }

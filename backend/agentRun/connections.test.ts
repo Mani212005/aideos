@@ -27,7 +27,7 @@ import {
 } from "./connectionProbes";
 import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
-import type { AgentId } from "./connectionTypes";
+import { effortsFor, type AgentId } from "./connectionTypes";
 import { acpDriver } from "./acpDriver";
 import { oneShotDriver } from "./oneShotDriver";
 import { AgentRunner } from "./runner";
@@ -117,6 +117,48 @@ describe("connection probe parsers", () => {
       { id: "default", name: "Default", efforts: ["low", "medium", "high", "xhigh", "max"] },
       { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: [] },
     ]);
+  });
+
+  // The owner saw only "Opus", or an old version, and could not tell which model works.
+  it("names Claude's models with the version they stand for, and keeps the older ones apart", () => {
+    const models = parseClaudeInitModels([
+      { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)", supportedEffortLevels: ["low", "max"] },
+      { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus", supportedEffortLevels: ["low", "max"] },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet 5.6" },
+      { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku", overflow: true },
+      { value: "claude-opus-5", resolvedModel: "claude-opus-5-20260101", displayName: "Opus" },
+    ]);
+    assert.deepEqual(models.map(({ name, older }) => [name, older ?? false]), [["Default (recommended)", false], ["Opus 5.6", false], ["Sonnet 5.6", false], ["Haiku 4.5", true], ["Opus 5", false]]);
+    assert.deepEqual(effortsFor(models), ["low", "max"], "nobody picked a model, so the usual one's levels count");
+    assert.deepEqual(effortsFor(models, "sonnet"), []);
+  });
+
+  // The owner missed models of Gemini, and every one of them claimed the levels of the one that was current.
+  it("gives each Antigravity model the levels its own list names", () => {
+    const names: Array<[string, string, string[]]> = [["gemini-4-neon", "Gemini Neon", ["high", "xhigh", "medium", "low"]], ["gemini-4-carbon", "Gemini Carbon", ["medium", "high", "low"]], ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)", []], ["gemini-pro-orchestrator", "Orchestrator (Carbon)", []], ["claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]]];
+    const availableModels = names.flatMap(([id, name, levels]) => (levels.length ? levels.map((level) => ({ modelId: `${id}-${level}`, name: `${name} (${level === "xhigh" ? "XHigh" : level[0].toUpperCase() + level.slice(1)})` })) : [{ modelId: id, name }]));
+    const { models } = parseAcpConfigOptions([
+      { id: "model", category: "model", type: "select", currentValue: "gemini-4-neon", options: names.map(([value, name]) => ({ value, name })) },
+      { id: "thought_level", category: "thought_level", type: "select", currentValue: "high", options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })) },
+    ], availableModels);
+    assert.deepEqual(models.map(({ id, efforts }) => [id, efforts.join(" ")]), [["gemini-4-neon", "low medium high xhigh"], ["gemini-4-carbon", "low medium high"], ["gemini-pro-orchestrator-neon", ""], ["gemini-pro-orchestrator", ""], ["claude-opus-5-5", "low medium high"]]);
+    assert.deepEqual(models.filter(({ usual }) => usual).map(({ id }) => id), ["gemini-4-neon"]);
+  });
+
+  it("asks OpenCode for the levels of each model, and a model it does not answer for stands there without", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "opencode", `if [[ "$1" == "auth" ]]; then echo "DeepSeek  API key  stored"; exit 0; fi
+options() { echo '{"jsonrpc":"2.0","id":'$1',"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"'$2'","options":[{"value":"a/one","name":"One"},{"value":"a/two","name":"Two"},{"value":"opencode/free","name":"Free"}]},{"id":"effort","category":"thought_level","type":"select","options":[{"value":"'$3'","name":"X"},{"value":"default","name":"Default"}]}]}}'; }
+while read -r line; do
+  if [[ "$line" == *'"method":"initialize"'* ]]; then echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+  elif [[ "$line" == *'"method":"session/new"'* ]]; then options 2 opencode/free low
+  elif [[ "$line" == *'"value":"a/one"'* ]]; then options 10 a/one max
+  fi
+done`);
+      const { state, models } = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 8000 });
+      assert.equal(state, "connected", "a missing answer about levels made the maker look broken");
+      assert.deepEqual(models.map(({ id, efforts }) => [id, efforts]), [["a/one", ["max"]], ["a/two", []]]);
+    });
   });
 
   it("picks the reset of the Codex window that is really empty (later one when both are)", () => {
@@ -1123,6 +1165,9 @@ describe("ConnectionManager and routes", () => {
       assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929", "high"), null);
       assert.match((await manager.validateChoice("claude", "claude-haiku-4-5-20251001", "high")) ?? "", /does not offer thinking level/i);
       assert.equal(await manager.validateChoice("codex", "any-model", "high"), null);
+      assert.match((await manager.validateChoice("claude", "--dangerous")) ?? "", /does not begin with a dash/);
+      const codexTask = agentCommand("codex", "hi", { mcpUrl: "http://127.0.0.1:1/api/mcp", scratch: dir, model: "gpt-6-sol", effort: "high" }).args;
+      assert.ok(codexTask.includes('model_reasoning_effort="high"'), "the level never reached codex");
 
       // Runner persists and restores effort
       writeExecutable(dir, "claude", "exit 0");

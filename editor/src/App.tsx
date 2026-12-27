@@ -28,7 +28,7 @@ import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
-import { agentName, useAgentStatus } from "./state/useAgentStatus";
+import { agentName, chatSeat, useAgentStatus } from "./state/useAgentStatus";
 import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
@@ -282,6 +282,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   // Until the server has looked at the makers nobody can say that none is connected.
   const looking = !status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
   const trouble = answers && !answers.checking ? whyNot(answers) : null;
+  const seat = readOnly ? null : chatSeat(status);
   // A choice or a tick moves the chat to another maker, and a run may show that a maker is out of allowance.
   const { refresh: refreshMakers } = makers;
   useEffect(() => refreshChat(), [agent.status?.agent, agent.status?.chatAgent, refreshChat]);
@@ -493,6 +494,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         openId={film.id}
                         onOpen={(id) => void openFilm(id)}
                         agent={readOnly || !status?.chatAgent ? null : name}
+                        one={seat && { seat, trouble, connections: makers.connections ?? [], onSeat: agent.choose, onConnect: () => setConnecting(true) }}
                         onTeam={() => setChoosingTeam(true)}
                         onStarted={async (newFilm, forTeam) => {
                           if (!(await project.registerFilm(newFilm))) return false;
