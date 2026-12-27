@@ -16,8 +16,6 @@ import { studioPolish, type PolishMode } from "./studioPolish";
 import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
-export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
-export { readSamples } from "./sampleFiles";
 export interface TrimOptions {
   transcript?: Transcript;
   expectedLines?: string[];
@@ -138,7 +136,7 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     if (options.polish) {
       // Shortened pauses hide the room and change the R128 windows: measure both on the uncut take.
       const original = report.trimmedSilenceSec > 0 ? analyzeRoom(wav) : undefined;
-      const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original, options.narration);
+      const polished = studioPolish(edit, target, options.mode, options.engine, original, options.narration);
       report.polishBackend = polished.backend;
       if (polished.tone) report.tone = polished.tone;
       if (polished.neuralSkipped) report.neuralSkipped = polished.neuralSkipped;

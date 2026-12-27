@@ -21,7 +21,6 @@ const execFileAsync = promisify(execFile);
 /** Maximum decoded 8 kHz mono u8 PCM buffer size (50 MiB, >1.8 hours of audio). */
 const MAX_PCM_BYTES = 50 * 1024 * 1024;
 /** Reported sample rate field kept identical for every waveform response. */
-const WAVEFORM_SAMPLE_RATE = 44100;
 /** Most async peak decodes (each one ffprobe plus one ffmpeg of up to MAX_PCM_BYTES) that run at once; the rest wait in order. */
 const PEAKS_DECODE_SLOTS = 2;
 const peaksDecodeLimit = createConcurrencyLimit(PEAKS_DECODE_SLOTS);
@@ -30,7 +29,6 @@ export interface WaveformData {
   /** Normalised amplitude peaks in the range 0 to 1. */
   peaks: number[];
   durationSec: number;
-  sampleRate: number;
 }
 
 /** Deterministic stand-in peaks used when the file is missing or ffmpeg is unavailable. */
@@ -38,7 +36,6 @@ function syntheticPeaks(numPeaks: number): WaveformData {
   return {
     peaks: Array.from({ length: numPeaks }).map((_, i) => Math.abs(Math.sin(i * 0.15) * 0.8 + 0.2)),
     durationSec: 10.0,
-    sampleRate: WAVEFORM_SAMPLE_RATE,
   };
 }
 
@@ -134,7 +131,6 @@ export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): Wavefo
     return {
       peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
       durationSec,
-      sampleRate: WAVEFORM_SAMPLE_RATE,
     };
   } catch {
     return syntheticPeaks(numPeaks);
@@ -144,7 +140,7 @@ export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): Wavefo
 /**
  * Non-blocking twin of `extractAudioPeaks` for HTTP handlers so decoding long audio never stalls the server event loop.
  * At most PEAKS_DECODE_SLOTS decodes run at once, so a timeline asking for many clips cannot start many ffmpeg processes together.
- * Produces byte-for-byte identical peaks, durationSec and sampleRate as `extractAudioPeaks`.
+ * Produces byte-for-byte identical peaks and durationSec as `extractAudioPeaks`.
  */
 export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 100): Promise<WaveformData> {
   try {
@@ -173,7 +169,6 @@ export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 1
     return {
       peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
       durationSec,
-      sampleRate: WAVEFORM_SAMPLE_RATE,
     };
   } catch {
     return syntheticPeaks(numPeaks);

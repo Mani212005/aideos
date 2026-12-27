@@ -26,15 +26,13 @@ export type {
   LensRenderRequest,
   LensRenderResult,
 } from "./types";
+export { applyDarkroomPass, type DarkroomPassOptions, type DarkroomPassResult } from "../darkroom";
 export {
-  applyDarkroomPass,
   buildDarkroomFiltergraph,
   DARKROOM_PRESETS,
   getDarkroomPreset,
   listDarkroomPresets,
   type DarkroomFilterOptions,
-  type DarkroomPassOptions,
-  type DarkroomPassResult,
   type DarkroomPresetId,
   type DarkroomPresetSpec,
-} from "../darkroom";
+} from "../darkroom/presets";

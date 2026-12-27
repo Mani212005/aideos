@@ -101,7 +101,7 @@ export function registerVoicePolish(program: Command): void {
     .action((input: string, options: { out: string; mode: PolishMode; engine: VoiceEngine; report?: boolean }) => {
       const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
       const output = path.resolve(cwd, options.out);
-      const { before, after, strength, backend } = studioPolish(path.resolve(cwd, input), output, options.mode, undefined, options.engine);
+      const { before, after, strength, backend } = studioPolish(path.resolve(cwd, input), output, options.mode, options.engine);
       const label = backend === "ffmpeg" ? `ffmpeg, ${options.mode}, ${strength}` : `neural, ${backend}`;
       console.log(`Voice Booth (${label}) -> ${output}`);
       if (options.report) console.log(`Before  ${metrics(before)}\nAfter   ${metrics(after)}`);
