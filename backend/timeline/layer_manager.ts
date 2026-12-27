@@ -34,10 +34,9 @@ export function freeLayerNumber(layers: ReadonlyArray<Pick<Layer, "number">>, pr
 export function addLayer(
   film: LayeredFilm,
   label: string,
-  targetNumber?: number
 ): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string; newLayerId: string } {
   const newLayers = JSON.parse(JSON.stringify(film.layers)) as Layer[];
-  const layerNum = freeLayerNumber(newLayers, Math.min(100, targetNumber ?? Math.max(0, ...newLayers.map((l) => l.number)) + 10));
+  const layerNum = freeLayerNumber(newLayers, Math.min(100, Math.max(0, ...newLayers.map((l) => l.number)) + 10));
 
   const slug = label.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 16);
   const newLayerId = uniqueSuffixedId(`layer-${slug}`, newLayers.map((l) => l.id));
