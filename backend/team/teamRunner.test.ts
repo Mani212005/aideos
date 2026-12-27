@@ -225,7 +225,7 @@ test("Team at work: the Lead gives jobs, frees its place, and is called again wi
   const script = await runner.give(lead, "script", "simple words");
   await assert.rejects(runner.give(lead, "pictures", "bright"), /owner reads the script/);
   await turns[0].end({ output: "I gave the script." });
-  assert.deepEqual([state(lead).state, state(lead).now, state(script.id).by, await freePlaces()], ["waiting", "Waiting for Idea and script", lead, 2]);
+  assert.deepEqual([state(lead).state, state(lead).now, state(script.id).by, await freePlaces()], ["waiting", "Waiting for Words", lead, 2]);
 
   await turns[1].end({ output: "Ten short lines." });
   assert.deepEqual([state(lead).state, turns.length], ["needs_you", 2]);
@@ -280,7 +280,7 @@ test("Team at work: when the Lead fails, its running jobs may end, waiting ones 
   assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "waiting", "waiting"]);
   await turns[0].end({ ok: false, stop: "error", output: "It broke." });
   assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "stopped", "stopped"]);
-  assert.equal(state(lead).result, "It broke.\nStill at work: Flow. What they do stays in the film. Not started any more: Pictures and Final review.");
+  assert.equal(state(lead).result, "It broke.\nStill at work: Movement. What they do stays in the film. Not started any more: Pictures and Check.");
   await turns[1].end({ output: "Slower." });
   assert.deepEqual([state(flow.id).state, state(lead).state, turns.length], ["done", "failed", 3]);
 });

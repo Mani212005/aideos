@@ -18,7 +18,7 @@ import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
-import { earlierFaults, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
+import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
@@ -88,6 +88,8 @@ interface Task {
   folder?: string;
   /** The question it asked in this turn. */
   asked?: string;
+  /** The ready answers to it. */
+  choices?: string[];
   /** The faults the owner may leave as they are with their answer to that question. */
   mayStay?: SeenFault[];
   /** Of a job a Lead gave: the Lead has read how it ended. */
@@ -263,6 +265,7 @@ export class TeamRunner {
   private goOn(task: Task): void {
     task.given = task.checks = 0;
     delete task.work.question;
+    delete task.work.choices;
     delete task.work.script;
     task.work.state = "waiting";
     this.changed(task.film);
@@ -302,8 +305,8 @@ export class TeamRunner {
     this.changed(task.film);
   }
 
-  /** Notes what running work asks the owner; it stops there and goes on with the answer. `mayStay` are the numbers of faults the owner may leave as they are. Returns a number that is no open fault, and then nothing is asked. */
-  ask(id: string, question: string, mayStay: number[] = []): number | null {
+  /** Notes what running work asks the owner; it stops there and goes on with the answer. `mayStay` are the numbers of faults the owner may leave as they are. `answers` are shown as buttons. Returns a number that is no open fault, and then nothing is asked. */
+  ask(id: string, question: string, mayStay: number[] = [], answers: string[] = []): number | null {
     const task = this.find(id);
     if (!task?.abort) return null;
     const open = (this.wishOf(task).faults ?? []).filter(({ state }) => state === "open");
@@ -313,6 +316,7 @@ export class TeamRunner {
     task.asked = named.length ? leaveQuestion(question, named) : question;
     if (named.length) task.mayStay = named;
     else delete task.mayStay;
+    task.choices = named.length ? [...answers, LEAVE_THEM] : answers;
     return null;
   }
 
@@ -685,7 +689,7 @@ export class TeamRunner {
       for (const job of ended) job.told = true;
       const { asked } = task;
       if (takenBack) task.next = takenBack;
-      if (asked) return () => this.needOwner(task, asked);
+      if (asked) return () => this.needOwner(task, asked, task.choices);
       return () => this.finish(task, [handOver(ran.output) || "Done.", takenBack].filter(Boolean).join("\n"));
     }
     if (ran.sessionLost && task.session) {
@@ -699,7 +703,7 @@ export class TeamRunner {
       const reason = { message: ran.hint ?? `${CONNECTION_LABEL[agent]} cannot work now.`, alternatives: ran.alternatives };
       return () => this.hold(task, reason);
     }
-    return () => this.end(task, "failed", [ran.hint ?? (handOver(ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`), takenBack].filter(Boolean).join("\n"));
+    return () => this.end(task, "failed", [ran.hint ?? (handOver(ran.errorText ?? ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`), takenBack].filter(Boolean).join("\n"));
   }
 
   // Lets work wait for its maker, with the reason and who could take it.
@@ -748,10 +752,11 @@ export class TeamRunner {
   }
 
   // Lets work wait for the owner.
-  private needOwner(task: Task, question: string): void {
+  private needOwner(task: Task, question: string, choices: string[] = []): void {
     delete task.asked;
+    delete task.choices;
     delete task.work.now;
-    Object.assign(task.work, { state: "needs_you", question } satisfies Partial<Work>);
+    Object.assign(task.work, { state: "needs_you", question, ...(choices.length ? { choices } : {}) } satisfies Partial<Work>);
     this.changed(task.film);
   }
 
@@ -760,9 +765,9 @@ export class TeamRunner {
     const { work } = task;
     if (state === "failed" && work.job === "orchestrator") result = [result, this.leaveJobs(task)].filter(Boolean).join("\n");
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
-    for (const key of ["now", "question", "script", "alternatives", "sceneId"] as const) delete work[key];
+    for (const key of ["now", "question", "choices", "script", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "choices", "held", "awaits", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;
