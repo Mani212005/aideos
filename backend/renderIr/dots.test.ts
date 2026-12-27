@@ -142,6 +142,7 @@ test("stageTreatmentAt resolves span override, then group override, then scene d
   assert.equal(stageTreatmentAt(scene, 59), "dots-v1");
   assert.equal(stageTreatmentAt(scene, 60), "cel-v1");
   assert.equal(stageTreatmentAt(scene, 10, "dots-v1"), "dots-v1");
+  assert.equal(stageTreatmentAt(scene, 30, "cel-v1"), "dots-v1", "a span wins over the group's own look on the same frame");
 });
 
 test("a dotted prop emits paper, inverted ink, frozen Poisson sample field, edge lines and treatment spans", () => {
