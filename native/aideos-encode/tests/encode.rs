@@ -752,21 +752,15 @@ fn measured_speech_is_limited_to_the_film_timeline() {
 #[cfg(unix)]
 #[test]
 fn audio_decode_is_capped_to_remaining_film_duration() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = TempDir::new("audio-decode-cap");
     let source = dir.join("source.wav");
     let decoder = dir.join("capture-ffmpeg");
     let arguments = dir.join("decoder-arguments.txt");
     write_pcm16(&source, SAMPLE_RATE, &tone(220.0, 0.5, 5.0, &[]));
-    fs::write(
+    write_script(
         &decoder,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\n", arguments.display()),
-    )
-    .unwrap();
-    let mut permissions = fs::metadata(&decoder).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&decoder, permissions).unwrap();
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\n", arguments.display()),
+    );
     let mut clip = AudioClip::new(&source, Role::Music);
     clip.start_sec = 0.25;
     let plan = one_clip(clip);
@@ -1248,16 +1242,11 @@ fn cancelling_stops_the_encode_and_cleans_up() {
 #[cfg(unix)]
 #[test]
 fn cancelling_interrupts_audio_decode() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = TempDir::new("cancel-audio");
     let voice = dir.join("voice.wav");
     let decoder = dir.join("slow-ffmpeg");
     write_pcm16(&voice, SAMPLE_RATE, &tone(440.0, 0.5, 1.0, &[]));
-    fs::write(&decoder, "#!/bin/sh\nexec sleep 20\n").unwrap();
-    let mut permissions = fs::metadata(&decoder).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&decoder, permissions).unwrap();
+    write_script(&decoder, "#!/bin/sh\nexec sleep 20\n");
 
     let already_cancelled = Arc::new(AtomicBool::new(true));
     let mut pre_cancelled = EncodeOptions::new(Profile::Draft);
@@ -1276,29 +1265,12 @@ fn cancelling_interrupts_audio_decode() {
         "{pre_cancel_error}"
     );
 
-    let flag = Arc::new(AtomicBool::new(false));
-    let cancel = flag.clone();
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        cancel.store(true, Ordering::Relaxed);
-    });
     let mut opts = EncodeOptions::new(Profile::Final);
     opts.tools.ffmpeg = decoder;
-    opts.cancel = Some(flag);
-    let started = std::time::Instant::now();
-    let err = encode_synthetic(
+    expect_prompt_cancel(
         &dir.join("cancelled.mp4"),
-        spec(128, 72, 3, PixelFormat::Rgba8),
-        Pattern::Moving,
-        &mut opts,
+        opts,
         Some(&one_clip(AudioClip::new(&voice, Role::Voice))),
-    )
-    .unwrap_err();
-    canceller.join().unwrap();
-    assert!(matches!(err, EncodeError::Cancelled), "{err}");
-    assert!(
-        started.elapsed().as_secs() < 3,
-        "audio decoding should stop promptly"
     );
     assert!(!dir.join("cancelled.mp4").exists());
 }
@@ -1307,71 +1279,64 @@ fn cancelling_interrupts_audio_decode() {
 #[cfg(unix)]
 #[test]
 fn cancelling_interrupts_audio_and_backend_probes() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = TempDir::new("cancel-probes");
     let voice = dir.join("voice.wav");
     let slow_ffprobe = dir.join("slow-ffprobe");
     let slow_ffmpeg = dir.join("slow-ffmpeg");
     write_pcm16(&voice, SAMPLE_RATE, &tone(440.0, 0.5, 1.0, &[]));
-    fs::write(&slow_ffprobe, "#!/bin/sh\nexec sleep 20\n").unwrap();
-    fs::write(&slow_ffmpeg, "#!/bin/sh\ncat >/dev/null\nexec sleep 20\n").unwrap();
-    for tool in [&slow_ffprobe, &slow_ffmpeg] {
-        let mut permissions = fs::metadata(tool).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(tool, permissions).unwrap();
-    }
+    write_script(&slow_ffprobe, "#!/bin/sh\nexec sleep 20\n");
+    write_script(&slow_ffmpeg, "#!/bin/sh\ncat >/dev/null\nexec sleep 20\n");
 
-    let probe_flag = Arc::new(AtomicBool::new(false));
-    let probe_cancel = probe_flag.clone();
-    let probe_canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        probe_cancel.store(true, Ordering::Relaxed);
-    });
     let mut probe_opts = EncodeOptions::new(Profile::Final);
     probe_opts.tools.ffprobe = slow_ffprobe;
-    probe_opts.cancel = Some(probe_flag);
-    let probe_start = std::time::Instant::now();
-    let probe_error = encode_synthetic(
+    expect_prompt_cancel(
         &dir.join("probe-cancelled.mp4"),
-        spec(128, 72, 3, PixelFormat::Rgba8),
-        Pattern::Moving,
-        &mut probe_opts,
+        probe_opts,
         Some(&one_clip(AudioClip::new(&voice, Role::Voice))),
-    )
-    .unwrap_err();
-    probe_canceller.join().unwrap();
-    assert!(
-        matches!(probe_error, EncodeError::Cancelled),
-        "{probe_error}"
     );
-    assert!(probe_start.elapsed().as_secs() < 3);
 
-    let backend_flag = Arc::new(AtomicBool::new(false));
-    let backend_cancel = backend_flag.clone();
-    let backend_canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        backend_cancel.store(true, Ordering::Relaxed);
-    });
     let mut backend_opts = EncodeOptions::new(Profile::Draft);
     backend_opts.backend = BackendChoice::Exactly(Backend::Vaapi);
     backend_opts.tools.ffmpeg = slow_ffmpeg;
-    backend_opts.cancel = Some(backend_flag);
-    let backend_start = std::time::Instant::now();
-    let backend_error = encode_synthetic(
-        &dir.join("backend-cancelled.mp4"),
+    expect_prompt_cancel(&dir.join("backend-cancelled.mp4"), backend_opts, None);
+}
+
+/// Encodes three small frames with `opts` and `audio` while a fresh cancel flag is raised after 200 ms, and checks that the
+/// encode stops with `Cancelled` within 3 seconds.
+#[cfg(unix)]
+fn expect_prompt_cancel(out: &Path, mut opts: EncodeOptions, audio: Option<&AudioPlan>) {
+    let flag = Arc::new(AtomicBool::new(false));
+    let cancel = flag.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cancel.store(true, Ordering::Relaxed);
+    });
+    opts.cancel = Some(flag);
+    let started = std::time::Instant::now();
+    let err = encode_synthetic(
+        out,
         spec(128, 72, 3, PixelFormat::Rgba8),
         Pattern::Moving,
-        &mut backend_opts,
-        None,
+        &mut opts,
+        audio,
     )
     .unwrap_err();
-    backend_canceller.join().unwrap();
+    canceller.join().unwrap();
+    assert!(matches!(err, EncodeError::Cancelled), "{err}");
     assert!(
-        matches!(backend_error, EncodeError::Cancelled),
-        "{backend_error}"
+        started.elapsed().as_secs() < 3,
+        "the encode should stop promptly"
     );
-    assert!(backend_start.elapsed().as_secs() < 3);
+}
+
+/// Writes an executable shell script, a stand-in for a tool.
+#[cfg(unix)]
+fn write_script(path: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, text).unwrap();
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).unwrap();
 }
 
 /// The progress callback sees every frame once, in order.
