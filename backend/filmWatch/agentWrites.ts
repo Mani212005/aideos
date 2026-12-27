@@ -1,0 +1,116 @@
+/**
+ * File Description: Watches what one agent run writes into a film, tool call by tool call, so its own changes are told apart from an edit the owner makes meanwhile, and a design file that no passing build used goes back to the last state that belongs to the film.
+ * Inputs and outputs: a film id and a call before and after every tool call of the run -> what the run changed step by step, whether the owner edited too, and unbuilt design files put back.
+ * Used by: backend/studioChat/chat.ts.
+ */
+
+import { isDrawingInFilm } from "../mcp/designTools";
+import { showPinnedTakes } from "../pictures/cli";
+import { readStoredFilm, type StoredFilm } from "../pipeline/filmStore";
+import { buildSvgSources } from "../scene/buildSvgSources";
+import { describeChange } from "../studioChat/changes";
+import type { ChatChange } from "../studioChat/types";
+import { readDesignState, readDrawings, restoreAgentDesignWrites } from "./filmCopy";
+
+/** What one run writes into one film. */
+export class AgentWrites {
+  /** True once somebody else changed the film while the run was at it. */
+  ownerEdited = false;
+  /** What each tool call changed, for when the owner edited the film meanwhile: comparing the whole film would call their edit the agent's. */
+  readonly steps: Array<Omit<ChatChange, "afterRev">> = [];
+  private readonly filmId: string;
+  /** Revision of the film after the agent's last own write; another one means the owner edited meanwhile. */
+  private agentRev: string | null;
+  /** The film and its drawings when the agent's present tool call began. */
+  private present?: { stored: StoredFilm; drawings: Map<string, string>; design: Map<string, Buffer> };
+  /** Last design/drawing bytes known to belong to film.json on disk (updated after each good step). */
+  private goodDesign: Map<string, Buffer>;
+  /** Files modified by design/picture tools since `goodDesign`, mapped to the bytes the agent wrote (null when deleted). */
+  private readonly pendingDesign = new Map<string, Buffer | null>();
+  /** True while a picture take was stored or chosen that no build has used yet: the image under a picture's own name changes with it. */
+  private pendingTake = false;
+
+  // Plain fields rather than parameter properties: the editor build allows only erasable syntax.
+  constructor(filmId: string) {
+    this.filmId = filmId;
+    this.agentRev = readStoredFilm(filmId)?.rev ?? null;
+    this.goodDesign = readDesignState(filmId);
+  }
+
+  /** Before a tool call: whatever is not as the agent left it was changed by the owner. */
+  before(): void {
+    const stored = readStoredFilm(this.filmId);
+    if (stored?.rev !== this.agentRev) this.ownerEdited = true;
+    const design = readDesignState(this.filmId);
+    // A design file that is not as the agent left it was saved by the owner: that version is the one to go back to.
+    for (const rel of new Set([...this.goodDesign.keys(), ...this.pendingDesign.keys(), ...design.keys()])) {
+      const known = this.pendingDesign.has(rel) ? this.pendingDesign.get(rel) ?? undefined : this.goodDesign.get(rel), now = design.get(rel);
+      if (known === now || (known && now?.equals(known))) continue;
+      this.pendingDesign.delete(rel);
+      if (now) this.goodDesign.set(rel, now);
+      else this.goodDesign.delete(rel);
+    }
+    this.present = stored ? { stored, drawings: readDrawings(this.filmId), design } : undefined;
+    this.agentRev = stored?.rev ?? null;
+  }
+
+  /** After a tool call, at once, before a save of the owner can come in between. True when a failed build took the agent's design files back. */
+  after(outcome: { tool?: string; failed?: boolean } = {}): boolean {
+    let takenBack = false;
+    const stored = readStoredFilm(this.filmId);
+    const before = this.present;
+    if (stored && before) {
+      const now = readDrawings(this.filmId);
+      const nowDesign = readDesignState(this.filmId);
+      const touchedFiles = [...new Set([...before.design.keys(), ...nowDesign.keys()])].filter((rel) => {
+        const a = before.design.get(rel);
+        const b = nowDesign.get(rel);
+        return a === undefined ? b !== undefined : b === undefined || !a.equals(b);
+      });
+      if (outcome.tool === "aideos_design_build" && !outcome.failed) {
+        // A passing build brings design files and film.json back in step.
+        this.pendingDesign.clear();
+        this.pendingTake = false;
+        this.goodDesign = nowDesign;
+      } else if (outcome.tool === "aideos_design_build") {
+        takenBack = this.pendingDesign.size > 0 || this.pendingTake;
+        // A failed build reverts only files this run wrote since the last good state (including any pin from a failed rebuild).
+        for (const rel of touchedFiles) this.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
+        this.takeUnbuiltBack();
+      } else {
+        if (outcome.tool === "aideos_add_picture" || outcome.tool === "aideos_pin_take") this.pendingTake = true;
+        // Any drawing already used by the film shows immediately regardless of which tool wrote it; new drawings and design files stay pending until a passing build.
+        for (const rel of touchedFiles) {
+          if (!outcome.failed && isDrawingInFilm(stored.film, this.filmId, rel)) {
+            const bytes = nowDesign.get(rel);
+            if (bytes) this.goodDesign.set(rel, bytes);
+            else this.goodDesign.delete(rel);
+          } else {
+            this.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
+          }
+        }
+      }
+      const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
+      const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
+      if (step) this.steps.push(step);
+    }
+    this.agentRev = stored?.rev ?? null;
+    return takenBack;
+  }
+
+  /** At the end of the run: an edit made after the last tool call is the owner's too. */
+  end(): void {
+    if (readStoredFilm(this.filmId)?.rev !== this.agentRev) this.ownerEdited = true;
+  }
+
+  /** Puts what the agent wrote and no build used back to the last state that belongs to the film. A painted picture stays as an unused take; the image the film shows is the pinned one again. */
+  takeUnbuiltBack(): void {
+    if (this.pendingDesign.size > 0) {
+      restoreAgentDesignWrites(this.filmId, this.goodDesign, this.pendingDesign);
+      this.pendingDesign.clear();
+      buildSvgSources();
+    }
+    if (this.pendingTake) showPinnedTakes(this.filmId);
+    this.pendingTake = false;
+  }
+}
