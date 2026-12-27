@@ -320,6 +320,39 @@ test("reel delivery: the agent's cut counts when it has finished, not the first 
   assert.equal(tasks.length, 1);
 });
 
+test("reel delivery: a cut the agent writes at once counts, though the file clock is behind the clock that sent the task", async () => {
+  const long = packageFilm("reel-agent-fast");
+  const cutFile = path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json");
+  let handedOver = 0;
+  const agent = standInAgent(async () => {
+    fs.mkdirSync(path.dirname(cutFile), { recursive: true });
+    fs.writeFileSync(cutFile, JSON.stringify(cutFor(long)));
+    // The file clock runs behind: a file written right after the task left is often stamped before the moment it left.
+    const stamped = new Date(handedOver - 20);
+    fs.utimesSync(cutFile, stamped, stamped);
+  });
+  const tasks = agent.tasks;
+  const dispatch: typeof dispatchTask = (task) => {
+    handedOver = Date.now();
+    return agent.dispatch(task);
+  };
+  const outcome = await deliverReel(long.id, { mode: "agent", dispatch, pollMs: 5, synthesize: async (script, dir) => narration(splitScriptIntoSegments(script), [40, 40, 40], dir) });
+  assert.equal(outcome.status, "passed");
+  assert.equal(tasks.length, 1);
+});
+
+test("reel delivery: a cut that was there before the task and is left untouched is no answer, however new its time", async () => {
+  const long = packageFilm("reel-agent-untouched");
+  const cutFile = path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json");
+  fs.mkdirSync(path.dirname(cutFile), { recursive: true });
+  fs.writeFileSync(cutFile, JSON.stringify({ first: "try" }));
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(cutFile, later, later);
+  const { tasks, dispatch } = standInAgent(async () => {});
+  await assert.rejects(deliverReel(long.id, { mode: "agent", dispatch, pollMs: 5, synthesize: async (script, dir) => narration(splitScriptIntoSegments(script), [40, 40, 40], dir) }), /the agent ended without writing a reel cut/);
+  assert.equal(tasks.length, 1);
+});
+
 test("a reel shot may begin with the words it is named by", async () => {
   const long = packageFilm("reel-named-by-words");
   const cut = cutFor(long);
