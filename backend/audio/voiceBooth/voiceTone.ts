@@ -3,7 +3,7 @@
  * Inputs and outputs: Mono float PCM -> band levels, FFmpeg equalizer filters with their gains, and a de-essed copy of the samples. No I/O.
  * Used by: backend/audio/voiceBooth/studioPolish.ts.
  */
-import { biquad, section } from "./speechPauses";
+import { biquad, section } from "./biquad";
 
 /** One equalizer region: the third-octave centres it is judged by and the FFmpeg filter that moves it. */
 interface Region {
