@@ -36,11 +36,10 @@ import { SceneView } from "../../src/dl/scene/SceneView";
 
 import { DIAGRAM_SVG, makeDemoScene, makeDemoTimeline } from "../testSupport/svgAnimation";
 
-test("transparent SVG foreground paints only its artwork; legacy scene keeps its canvas fill", () => {
+test("a scene paints its canvas fill under the artwork", () => {
   const scene = makeDemoScene(), frame = compileScene(scene, { clockMs: 0 }).frames[0];
-  const render = (transparentBackground: boolean) => parseSvgDocument(ReactDOMServer.renderToStaticMarkup(React.createElement(SceneView, { frame, transparentBackground })));
-  assert.equal(render(false).children.filter((node) => node.tag === "rect" && node.attrs.width === "100%" && node.attrs.height === "100%").length, 1);
-  assert.equal(render(true).children.filter((node) => node.tag === "rect" && node.attrs.width === "100%" && node.attrs.height === "100%").length, 0);
+  const doc = parseSvgDocument(ReactDOMServer.renderToStaticMarkup(React.createElement(SceneView, { frame })));
+  assert.equal(doc.children.filter((node) => node.tag === "rect" && node.attrs.width === "100%" && node.attrs.height === "100%").length, 1);
 });
 
 // A-1: The parser turns real SVG into an addressable tree and rejects malformed markup.

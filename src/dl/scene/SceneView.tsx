@@ -19,7 +19,6 @@ import { renderSvgNodes } from "./svgReact";
 import { rasterBox, rasterElementIds } from "./raster";
 
 export interface SceneViewProps {
-  transparentBackground?: boolean;
   frame: CompiledFrame;
   /** Output width in pixels. */
   width?: number;
@@ -77,7 +76,6 @@ const getParsedDocument = createDocumentCache((source) => {
  */
 export const SceneView: React.FC<SceneViewProps> = ({
   frame,
-  transparentBackground,
   width = 1920,
   height = 1080,
   sceneSize,
@@ -160,12 +158,12 @@ export const SceneView: React.FC<SceneViewProps> = ({
       width={width}
       height={height}
       style={{
-        backgroundColor: transparentBackground ? "transparent" : palette.canvas,
+        backgroundColor: palette.canvas,
         overflow: "hidden",
       }}
     >
       {/* Background canvas fill */}
-      {!transparentBackground && <rect width="100%" height="100%" fill={palette.canvas} />}
+      <rect width="100%" height="100%" fill={palette.canvas} />
 
       <g transform={cameraTransform || undefined}>
         {/* Render all entities strictly in ascending resolvedLayer order */}
