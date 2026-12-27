@@ -64,8 +64,11 @@ export function streamSmallFrames(file: string, spec: { fps: number; width: numb
 
 // Decodes one full-resolution gray frame every `everySec` seconds, centred in its interval.
 export function streamSampleFrames(file: string, video: VideoFacts, everySec: number, onFrame: (frame: Uint8Array, index: number, t: number) => Promise<void>): Promise<number> {
-  // tpad is not needed: fps=1/n takes the first frame of each interval, so shift by half an interval.
-  const filter = `fps=1/${everySec}:start_time=${everySec / 2}`;
+  // Shifting every timestamp half an interval earlier puts tick k of fps on the label everySec / 2 + k * everySec, and
+  // round=up emits the last frame that starts at or before the tick: the frame on screen at the label, at any frame rate.
+  // (fps=1/n:start_time=n/2 decoded the frame one half interval after its label, so every caption check looked at the
+  // wrong moment.)
+  const filter = `setpts=PTS-${everySec / 2}/TB,fps=1/${everySec}:round=up`;
   return streamFrames(file, filter, { width: video.width, height: video.height }, (frame, i) => onFrame(frame, i, i * everySec + everySec / 2));
 }
 
