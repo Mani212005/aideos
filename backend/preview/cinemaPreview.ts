@@ -364,7 +364,8 @@ function resolveManifestAndWords(
     : [];
 
   const wavPath = fs.existsSync(inputs.narrationWavPath) ? inputs.narrationWavPath : undefined;
-  const prepared = prepareNarration(manifest, rawWords, wavPath);
+  // The film's pauses are saved with its run (a Cinema film has no film.json production of its own).
+  const prepared = prepareNarration(manifest, rawWords, wavPath, savedProductionControls(slug)?.pauses);
   return {
     manifestPath: inputs.manifestPath,
     manifest,

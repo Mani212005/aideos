@@ -1,12 +1,12 @@
 /**
  * File Description: Preflights narration-bound Cinema drafts and independent reel programs, records the film's music
  * choice in its manifest, and holds a manifest to the Style Scout look preset of the film's approved style recipe and to
- * the frame rate of the film's cadence.
+ * the frame rate of the film's cadence; the film's pauses re-time the narration before the timeline is resolved.
  * Inputs and outputs: package inputs, requested format and approved look preset -> authoring instructions or validated
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
-import { CADENCE_SPECS, type Cadence, type ProductionControls } from "../../src/dl/productionControls";
+import { CADENCE_SPECS, PAUSE_RESTS, type Cadence, type ProductionControls } from "../../src/dl/productionControls";
 import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
@@ -83,6 +83,15 @@ function cadenceSection(controls: ProductionControls | undefined): string {
   return `\nThis film's cadence is fixed at ${cadence.id}: set \`"fps": ${cadence.fps}\` in the manifest${hold}. The check refuses another frame rate.\n`;
 }
 
+// Tells the author how the film's pauses (a channel rule's, or the run's) shape the narration, or nothing without them.
+function pausesSection(controls: ProductionControls | undefined): string {
+  const pauses = controls?.pauses;
+  if (!pauses) return "";
+  if (pauses === "as-spoken") return "\nThis film keeps the narration's pauses as spoken: `score.quantizePauses` has no effect.\n";
+  const rests = PAUSE_RESTS[pauses];
+  return `\nThis film's pauses are fixed at ${pauses}: each pause of 0.28 s or more becomes a ${rests.clauseSec} s rest, and each sentence end a ${rests.sentenceSec} s rest, snapped to the beat grid of \`score.bpm\`. Cues bound to words move with them; the film's length changes.\n`;
+}
+
 // Lists what the export gate will hold this film to, or nothing when its channel asks for none of it.
 function gateSection(controls: ProductionControls | undefined): string {
   const off = cinemaSwitchedOff(controls);
@@ -114,7 +123,7 @@ This film is cut from shots on a 3D stage. Read \`script.md\` and \`voiceover_wo
 - Formats: ${formats.join(", ")}. Long is 1920x1080, reel is 1080x1920.
 - A tall film with its own shots has its own manifest, \`reel/cinema/manifest.json\`. For its own narration, put \`words.json\` and \`voiceover.wav\` beside it, both together.
 - Every number on screen is said in the narration.
-${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}
+${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}${pausesSection(controls)}
 ## Every tool there is
 
 ${shortToolList()}
@@ -183,7 +192,8 @@ export async function planCinema(slug: string, format: ProductionFormat, require
     word.start < 0 || word.end <= word.start || (index > 0 && word.start < sourceWords[index - 1].start))) {
     throw new Error(`Invalid Cinema word timings in ${wordsPath}`);
   }
-  const { words } = prepareNarration(manifest, sourceWords, narrationWavPath);
+  const pauses = controls?.pauses;
+  const { words } = prepareNarration(manifest, sourceWords, narrationWavPath, pauses);
   let timeline = resolveCinemaTimeline(manifest, words);
   if (recordCinemaMusicChoice(manifestPath, timeline)) {
     timeline = resolveCinemaTimeline(loadCinemaManifest(manifestPath), words);
@@ -191,13 +201,15 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
-  // A cadence joins the list only when the film has one, so a film without one keeps the identity it always had.
-  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, ...(cadence ? [cadence] : [])]));
+  // A cadence or pauses join the list only when the film has them, so a film without them keeps the identity it always had.
+  const hash = createHash("sha256").update(JSON.stringify([
+    CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, ...(cadence ? [cadence] : []), ...(pauses ? [{ pauses }] : []),
+  ]));
   hash.update(cinemaSoundPlanIdentity(timeline));
   hash.update(fs.readFileSync(narrationWavPath));
   return {
     ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate,
-    shotCount: timeline.shots.length, durationSec: timeline.durationSec, ...(cadence ? { cadence } : {}),
+    shotCount: timeline.shots.length, durationSec: timeline.durationSec, ...(cadence ? { cadence } : {}), ...(pauses ? { pauses } : {}),
   };
 }
 

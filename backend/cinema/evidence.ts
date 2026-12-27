@@ -1,6 +1,6 @@
 /**
  * File Description: Verifiable sidecar evidence writer and hash validator (aideos.cinema-evidence/1) stored alongside every rendered Cinema MP4.
- * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the film's cadence).
+ * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the film's cadence and narration pauses).
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
@@ -104,6 +104,8 @@ export interface CinemaEvidence {
   claims: CinemaClaim[];
   /** The film's cadence (frame rate and picture hold), from a channel rule or the run; absent when it has none. */
   cadence?: { id: string; fps: number; holdFrames: number };
+  /** The film's narration pauses (as-spoken, tight or long), from a channel rule or the run; absent when it has none. */
+  pauses?: string;
   hudCheck: HudCheckSummary;
   audio: {
     sampleRate: number;
@@ -202,8 +204,9 @@ export function writeCinemaEvidence(params: {
   renderMetrics: RenderStageMetrics;
   atlasBackend?: "pillow" | "software";
   cadence?: CinemaEvidence["cadence"];
+  pauses?: string;
 }): CinemaEvidence {
-  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence } = params;
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence, pauses } = params;
   const mp4Sha256 = computeFileSha256(mp4Path);
 
   const sx = width / timeline.manifest.width;
@@ -299,6 +302,7 @@ export function writeCinemaEvidence(params: {
     cues,
     camera,
     ...(cadence ? { cadence: { id: cadence.id, fps: cadence.fps, holdFrames: cadence.holdFrames } } : {}),
+    ...(pauses ? { pauses } : {}),
     pacing: measureVisualPacing(timeline),
     claims: timeline.manifest.claims,
     hudCheck,
