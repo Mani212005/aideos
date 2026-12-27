@@ -13,6 +13,8 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
+import { sha256File } from "../audio/voiceBooth/takeWords";
+import { attachVoiceBoothTake, whatWasSaid } from "../preview/voiceBoothRoutes";
 import { readNarrationLog } from "../narrationLog";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { leaveLine, resendMessage, viewChat } from "../studioChat/chat";
@@ -256,4 +258,65 @@ test("a film for the owner's own voice asks for the lines to record, also when t
   speak(filmId, folder);
   fs.writeFileSync(path.join(folder, "script.md"), scriptOf("I say this.", "And this."));
   assert.match((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).body.error, /recording does not say this yet: "I say this\.", "And this\."/, "a computer voice is no answer");
+});
+
+// Keeps made-up lines as a finished recording of the Voice Booth; returns how its words are heard; a line cut out of it is not heard a second time.
+function recordTake(folder: string, takeId: string, at: string, ...lines: string[]) {
+  let clock = 0.3;
+  const words = lines.flatMap((line) => {
+    const said = line.split(" ").map((word, i) => ({ word, start: clock + i * 0.5, end: clock + i * 0.5 + 0.45 }));
+    clock = said[said.length - 1].end + 0.6;
+    return said;
+  });
+  const dir = path.join(folder, "voice-booth", "takes", takeId), master = path.join(dir, "master.wav");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(master, voiceWav(clock));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording", createdAt: at, metrics: { masterDurationSec: clock } }));
+  fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(master), words }));
+  return (file: string) => (file === master ? words : undefined);
+}
+
+test("the Lead sees the owner's recordings, offers them in the conversation, and taking one is the yes, also where the owner said a line differently (first film, 27 December 2026)", async (t) => {
+  const filmId = "words-recorded", { folder, runner, give, giveScript, until, post, turns } = await desk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+  const script = ["The harbour is quiet before the boats come in.", "A keeper climbs the tower and lights the old lamp.", "Every ship out there can read that light.", "By morning the lamp is cold and nobody remembers it."];
+  const lead = await give(undefined, "write it"), job = await giveScript(lead);
+  await job.call("aideos_write_script", { filmId, content: scriptOf(...script) });
+  job.end("Written.");
+  const [asks] = await until((all) => all[0].state === "needs_you");
+  assert.equal(asks.script!.takes, undefined);
+
+  // He repeats himself in the second line and leaves a part of the last one out.
+  const said = [script[0], "A keeper climbs the tower, climbs the tower and lights the old lamp.", script[2], "By morning the lamp is cold."];
+  const earlier = "long-20261227T180000Z-aaaaaa", newest = "long-20261227T181500Z-bbbbbb";
+  recordTake(folder, earlier, "2026-12-27T18:00:00.000Z", ...script.slice(0, 2));
+  const align = recordTake(folder, newest, "2026-12-27T18:15:00.000Z", ...said);
+  runner.reconsider(filmId);
+  const [offers] = await until((all) => all[0].script?.takes !== undefined);
+  assert.deepEqual(offers.script!.takes!.map(({ id }) => id), [newest, earlier], "the newest first");
+  assert.match(offers.question!, /You have recorded this film/);
+
+  // "I have recorded": the Lead reads that it is true, and whatever it asks, the recordings stay in the conversation.
+  await post(`work/${lead.work.id}/answer`, { text: "I have recorded it." });
+  await until((all) => all[0].state === "working");
+  const turn = turns[turns.length - 1];
+  assert.match(turn.prompt, /I have recorded it[\s\S]*recorded this film already[\s\S]*begins "The harbour is quiet[\s\S]*Never ask them to record again/);
+  await turn.call("aideos_ask_owner", { filmId, question: "Where is it?" });
+  turn.end("Asked.");
+  const [still] = await until((all) => all[0].state === "needs_you");
+  assert.deepEqual([still.script?.takes?.length, still.result], [2, "Where is it?"]);
+
+  const wanted = [{ line: 2, written: script[1], said: said[1] }, { line: 4, written: script[3], said: said[3] }];
+  assert.deepEqual((await whatWasSaid({ filmId, takeId: newest, align })).said, wanted);
+  assert.equal(runner.recorded(filmId), false, "nothing was taken yet");
+  const taken = await attachVoiceBoothTake({ filmId, takeId: newest, align, asSpoken: true });
+  assert.deepEqual([taken.captions.status, taken.said], ["retimed", wanted]);
+  assert.equal(runner.recorded(filmId), true);
+  await until((all) => all[0].state === "working");
+  assert.match(turns[turns.length - 1].prompt, /says yes/);
+  assert.doesNotMatch(turns[turns.length - 1].prompt, /recorded this film already/);
+  const { film } = readStoredFilm(filmId)!;
+  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), said, "the scenes say what the owner said");
+  assert.ok(film.voiceover?.src);
 });

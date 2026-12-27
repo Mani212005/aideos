@@ -19,6 +19,8 @@ import {
   X,
 } from "lucide-react";
 import { CleaningSteps } from "./CleaningSteps";
+import { SaidLines } from "./team/TakeRecording";
+import { takeRecording, type LineToRecord, type TakenRecording } from "../state/narration";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
@@ -68,28 +70,6 @@ interface ProcessedTake {
   };
 }
 
-/** A line of the script the owner's recording does not have yet. */
-interface LineToRecord {
-  line: number;
-  text: string;
-  why: string;
-  /** Set for a line of the Short's own cut. */
-  short?: true;
-}
-
-/** Result returned from POST /api/voice-booth/attach. */
-interface AttachResult {
-  filmId: string;
-  takeId: string;
-  takeKind: "long" | "short";
-  attachedPath: string;
-  alreadyAttached: boolean;
-  keptPreviousPath: string | null;
-  captions: { status: "retimed" | "saved" | "kept" | "out-of-date" | "waiting"; wordCount?: number; message: string };
-  /** The film keeps its voice until these lines are recorded too. */
-  linesToRecord?: LineToRecord[];
-}
-
 /** Minimal browser Web Speech API interface for hands-free live voice tracking. */
 interface BrowserSpeechRecognition {
   continuous: boolean;
@@ -124,6 +104,8 @@ export interface VoiceBoothModalProps {
   withShort?: boolean;
   initialScript: string;
   readOnly: boolean;
+  /** The team waits for this recording, so taking it lets them go on. */
+  teamWaits: boolean;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
 }
@@ -177,6 +159,7 @@ export function VoiceBoothModal({
   withShort = false,
   initialScript,
   readOnly,
+  teamWaits,
   onClose,
   onNotify,
 }: VoiceBoothModalProps) {
@@ -208,7 +191,7 @@ export function VoiceBoothModal({
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
-  const [attachedByTake, setAttachedByTake] = useState<Record<string, AttachResult>>({});
+  const [attachedByTake, setAttachedByTake] = useState<Record<string, TakenRecording>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
@@ -547,17 +530,16 @@ export function VoiceBoothModal({
     async (take: ProcessedTake) => {
       setAttachingTakeId(take.takeId);
       try {
-        const res = await fetch("/api/voice-booth/attach", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filmId, takeId: take.takeId, ...(take.takeKind === "long" && take.source === "recording" ? { script: scriptText } : {}) }),
-        });
-        const data = (await res.json()) as AttachResult & { error?: string };
-        if (!res.ok) throw new Error(data.error || "Could not attach the take.");
+        const data = await takeRecording(filmId, take.takeId, take.takeKind === "long" && take.source === "recording" ? { readScript: scriptText } : { asSpoken: false });
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         if (take.takeKind === "long") setLinesToRecord(data.linesToRecord ?? []);
         if (data.linesToRecord?.length) {
           onNotify("warn", `${filmName} keeps its voice for now: ${data.linesToRecord.length === 1 ? "one line still needs" : `${data.linesToRecord.length} lines still need`} your recording.`);
+          return;
+        }
+        if (data.teamGoesOn) {
+          onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
+          onClose();
           return;
         }
         setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
@@ -578,7 +560,7 @@ export function VoiceBoothModal({
         setAttachingTakeId(null);
       }
     },
-    [filmId, filmName, onNotify, scriptText],
+    [filmId, filmName, onNotify, onClose, scriptText],
   );
 
   // Puts only the lines that still need the owner's voice on the teleprompter.
@@ -706,6 +688,15 @@ export function VoiceBoothModal({
   if (!open) return null;
 
   const previewTake = step === "preview-short" ? shortTake : longTake;
+  // The one step after a recording: the film takes it, and then the Booth is through.
+  const useOrLeave = !previewTake ? null : attachedByTake[previewTake.takeId] ? (
+    <Button tone="primary" onClick={onClose}>Return to Studio</Button>
+  ) : (
+    <Button tone="primary" disabled={processing || readOnly || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
+      {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
+      <span>{teamWaits && previewTake.takeKind === "long" ? "Use it, the team goes on" : `Use for ${filmName}`}</span>
+    </Button>
+  );
   const stepIndex =
     step === "setup" ? 1
     : step === "record-long" ? 2
@@ -1139,19 +1130,12 @@ export function VoiceBoothModal({
                   const reelWord = previewTake.takeKind === "short" ? "reel narration (reel/voiceover.wav)" : "narration (voiceover.wav)";
                   if (!attached) {
                     return (
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="max-w-xl text-xs text-ink-soft">
+                      <div className="flex flex-col gap-2">
+                        {previewTake.takeKind === "long" && previewTake.source === "recording" ? <SaidLines filmId={filmId} takeId={previewTake.takeId} /> : null}
+                        <p className="text-xs text-ink-soft">
                           Take <span className="font-mono">{previewTake.takeId}</span> is saved in {filmName} under voice-booth/takes.
                           {" "}{filmName}'s {reelWord} has not changed. Using this take replaces it; any earlier narration is kept.
                         </p>
-                        <Button
-                          tone="primary"
-                          disabled={processing || readOnly || attachingTakeId !== null}
-                          onClick={() => void attachTake(previewTake)}
-                        >
-                          {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
-                          <span>Use for {filmName}</span>
-                        </Button>
                       </div>
                     );
                   }
@@ -1372,8 +1356,8 @@ export function VoiceBoothModal({
                 <RotateCcw className="h-4 w-4" />
                 <span>{shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
               </Button>
-              {!withShort ? <Button tone="primary" onClick={() => setStep("done")}>Finish</Button> : (<Button
-                tone="primary"
+              {!withShort ? null : (<Button
+                tone="ghost"
                 onClick={() => {
                   lastScrolledLineRef.current = -1;
                   setActiveWordIndex(0);
@@ -1383,6 +1367,7 @@ export function VoiceBoothModal({
                 <span>Record Short</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>)}
+              {useOrLeave}
             </>
           )}
 
@@ -1451,10 +1436,8 @@ export function VoiceBoothModal({
                 <RotateCcw className="h-4 w-4" />
                 <span>Record Short again</span>
               </Button>
-              <Button tone="primary" onClick={() => setStep("done")}>
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Finish</span>
-              </Button>
+              <Button tone="ghost" onClick={() => setStep("done")}>All takes</Button>
+              {useOrLeave}
             </>
           )}
 

@@ -1,5 +1,5 @@
 /**
- * File Description: The team at work on one wish, in the conversation: a fish for each job, who does what now in plain words, how each job ended with See it and Undo, a Stop for one or all, and what the team needs from the owner: a yes to the words, an answer, somebody for a job whose maker cannot work, or a look at the finished film.
+ * File Description: The team at work on one wish, in the conversation: a fish for each job, who does what now in plain words, how each job ended with See it and Undo, a Stop for one or all, and what the team needs from the owner: a yes to the words, an answer, one of their recordings, somebody for a job whose maker cannot work, or a look at the finished film.
  * Inputs and outputs: one wish with its jobs -> answers, stops, undos and jumps to what changed.
  * Used by: editor/src/components/chat/FilmChat.tsx.
  */
@@ -14,8 +14,10 @@ import { AnswerText } from "../chat/AnswerText";
 import { clock } from "../chat/filmWords";
 import { Goldfish, GoldfishMini } from "../Goldfish";
 import { Button, Note, cn } from "../ui";
+import { TakeRecording } from "./TakeRecording";
 
 export interface TeamCardProps {
+  filmId: string;
   wish: Wish;
   /** False for an older wish, which shows only what came of it. */
   whole: boolean;
@@ -33,6 +35,8 @@ export interface TeamCardProps {
   onAgain: (missing: string) => void;
   /** Shows the words that wait for a yes. */
   onWords: () => void;
+  /** Opens the Voice Booth. */
+  onRecord: () => void;
   onExport: () => void;
 }
 
@@ -60,7 +64,7 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, whole, busy, onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
@@ -120,9 +124,16 @@ export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo,
           </Ask>
         );
         // Words nobody has said yet are read on their own page; new ones for a spoken film stand in the conversation, each with its button.
+        if (work.script?.takes) return (
+          <Ask key={work.id} job="script" title="Your recording is here" text={work.result ?? work.question}>
+            <TakeRecording filmId={filmId} takes={work.script.takes} onRecordAgain={onRecord} />
+          </Ask>
+        );
+        // What the Lead last said or asked stands with the words.
         if (work.script) return needsReading(work) ? (
-          <Ask key={work.id} job="script" title="The words are written" text="Read them. Nobody draws before you say yes.">
+          <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."}>
             <Button size="sm" tone="primary" onClick={onWords}>Read the words</Button>
+            {work.choices?.map((choice) => <Button key={choice} size="sm" className="h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
         ) : <Ask key={work.id} job="script" title="New words" text={work.question}><Button size="sm" tone="primary" onClick={() => onAgree(work)}>Go on</Button></Ask>;
         return (

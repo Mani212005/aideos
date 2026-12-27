@@ -119,11 +119,11 @@ function recognitionOf(takeDir: string, child?: BoothChild): Recognition | undef
   return job;
 }
 
-/** Starts hearing a cleaned take in the background. Never throws: an attach tries again and reports what is wrong. */
-export function recogniseInBackground(takeDir: string, child?: BoothChild): void {
+/** Starts hearing a cleaned take in the background, and tells when its words are there. Never throws: an attach tries again and reports what is wrong. */
+export function recogniseInBackground(takeDir: string, child?: BoothChild, heard: () => void = () => {}): void {
   recording = false;
   try {
-    recognitionOf(takeDir, child);
+    recognitionOf(takeDir, child)?.done.then(heard, () => {});
   } catch {
     // For example an unreadable AIDEOS_WHISPER_MODEL.
   }

@@ -59,6 +59,16 @@ export interface FilmCheck {
   mark: string;
 }
 
+/** A recording of the owner that the film does not use yet. */
+export interface RecordedTake {
+  id: string;
+  /** When it was recorded. */
+  at: string;
+  sec: number;
+  /** How it begins, once its words were heard. */
+  heard?: string;
+}
+
 /** What stands between a new script and the rest of the work. */
 export interface ScriptStop {
   /** The mark of the words the owner reads. Their yes carries it back, so it never counts for other words. */
@@ -71,6 +81,8 @@ export interface ScriptStop {
   spoken: boolean;
   /** The lines the voice of the film, or the owner's own recording, does not say yet. */
   lines?: string[];
+  /** The owner's recordings that wait to be used for it, newest first; only while a voice is missing. */
+  takes?: RecordedTake[];
 }
 
 /** One piece of work somebody of the team has. */

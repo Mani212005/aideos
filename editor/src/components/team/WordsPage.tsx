@@ -1,5 +1,5 @@
 /**
- * File Description: The words the team wrote, on a page of their own in the place of the film: the owner reads them, changes any line, says who speaks them, and says yes. Then the scenes and the voice are made and the team goes on.
+ * File Description: The words the team wrote, on a page of their own in the place of the film: the owner reads them, changes any line, says who speaks them, and says yes. Then the scenes and the voice are made and the team goes on. When they have recorded the words already, taking that recording is the yes.
  * Inputs and outputs: the open film and the script that waits for the owner -> the saved words, the spoken film, and the yes with the mark of exactly these words.
  * Used by: editor/src/App.tsx.
  */
@@ -11,11 +11,14 @@ import type { ScriptStop } from "../../../../backend/team/types";
 import { useFilmSave } from "../../state/FilmSaveContext";
 import { buildScenes, speakScript, storeScript, voiceOf } from "../../state/narration";
 import { readResponseJson } from "../../state/readResponseJson";
+import { TakeRecording } from "./TakeRecording";
 import { Button, SkeletonRows, Spinner, cn } from "../ui";
 
 interface WordsPageProps {
   film: Film;
   script: ScriptStop;
+  /** The conversation is open beside the page and offers the owner's recordings already. */
+  chatOpen: boolean;
   /** Says yes to the words with this mark; answers with why it did not count. */
   onYes: (mark: string) => Promise<string | null>;
   /** Opens the Voice Booth. */
@@ -30,7 +33,7 @@ async function read<T>(path: string): Promise<T> {
 }
 
 /** The page with the words. */
-export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
+export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPageProps) {
   const saveFilm = useFilmSave();
   const [story, setStory] = useState<StorySection[] | null>(null);
   /** The words the Studio has, with their mark; on the page there may be newer ones. */
@@ -119,7 +122,11 @@ export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
           ))}
         </ol>
         {problem ? <p role="alert" className="shrink-0 px-7 pt-2 font-sans text-sm text-danger-text">{problem}</p> : null}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line p-4">
+        {script.takes ? (
+          <div className="shrink-0 border-t border-line p-4">
+            {chatOpen ? <p className="font-sans text-sm text-ink-soft">You have recorded these words. Take your recording in the conversation, and the team goes on.</p> : <TakeRecording filmId={film.id} takes={script.takes} onRecordAgain={onRecord} />}
+          </div>
+        ) : <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line p-4">
           {script.needs === "voice" ? (
             <span role="radiogroup" aria-label="Who says it" className="flex rounded-lg bg-sunken p-1">
               {[false, true].map((own) => <button key={String(own)} type="button" role="radio" aria-checked={mine === own} disabled={doing !== null} onClick={() => setMine(own)} className={cn("h-8 rounded-md px-3 font-sans text-sm", mine === own ? "bg-paper-2 font-semibold text-ink shadow-frame" : "text-ink-soft hover:text-ink")}>{own ? "I say it myself" : voiceOf(film).startsWith("vcd-") ? "My cloned voice" : "Computer voice"}</button>)}
@@ -128,7 +135,7 @@ export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
           <Button size="md" tone="primary" className="ml-auto max-sm:flex-1" disabled={doing !== null || !text.trim()} onClick={() => void goOn()}>
             {doing ? <Spinner /> : null}<span role="status">{doing ?? (records ? "Yes, record it" : "Yes, go on")}</span>
           </Button>
-        </div>
+        </div>}
       </section>
     </div>
   );
