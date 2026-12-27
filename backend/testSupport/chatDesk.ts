@@ -17,7 +17,7 @@ import { FILMS_DIR, readStoredFilm } from "../pipeline/filmStore";
 import { sendMessage, viewChat } from "../studioChat/chat";
 import type { ChatMessage } from "../studioChat/types";
 import { getVideosDir } from "../videoPackageLoader";
-import { installFakeClaude } from "./fakeClaude";
+import { installFakeClaude, onlyFakeClaude } from "./fakeClaude";
 
 /** A film made for one test. */
 export interface ScratchFilm { film: string; pkg: string }
@@ -40,6 +40,8 @@ export async function chatDesk(t: test.TestContext, scratch: () => ScratchFilm =
   const { film, pkg } = scratch();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-chat-"));
   const calls = installFakeClaude(path.join(root, "bin"));
+  // A failed run makes the studio ask every maker how it is doing; those questions must reach the stand-ins, never the owner's own programs.
+  const realMakersBack = onlyFakeClaude(path.join(root, "bin"));
   const runner = new AgentRunner(path.join(root, "agent.json"), { env: { PATH: path.join(root, "bin") }, tmpDir: root, chatDefault: "claude" });
   const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -47,6 +49,7 @@ export async function chatDesk(t: test.TestContext, scratch: () => ScratchFilm =
   t.after(async () => {
     runner.cancel();
     await runner.whenIdle();
+    realMakersBack();
     server.close();
     for (const call of calls()) fs.rmSync(call.cwd, { recursive: true, force: true });
     for (const dir of [root, pkg]) fs.rmSync(dir, { recursive: true, force: true });
