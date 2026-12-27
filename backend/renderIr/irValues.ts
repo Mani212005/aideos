@@ -1,7 +1,7 @@
 /**
  * File Description: Small value helpers shared by the Render IR emitters: CSS colours normalized to the IR's `#RRGGBB` or `#RRGGBBAA`, and per-frame values compressed into the fewest linear keyframes that reproduce them at every frame.
  * Inputs and outputs: colours and per-frame value functions -> IR colour strings and keyframe lists.
- * Used by: backend/renderIr/emit.ts, backend/renderIr/emitAudio.ts, backend/renderIr/emitCard.ts, backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitNodeGraph.ts.
+ * Used by: backend/renderIr/emit.ts, backend/renderIr/emitAudio.ts, backend/renderIr/emitCard.ts, backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitNodeGraph.ts.
  */
 
 import type { Keyframe } from "./schema";
