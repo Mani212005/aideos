@@ -10,7 +10,7 @@
  * read by the caller.
  * Inputs and outputs: a film, a format, its delivery numbers and an image prober -> the overlay group, its image assets and package
  * files, and the reasons a film's overlay clips are not drawn natively yet.
- * Used by: backend/renderIr/emit.ts (nativeSupport and build).
+ * Used by: backend/renderIr/emit.ts (nativeSupport and build), backend/renderIr/emitTypes.ts (the prober type).
  */
 
 import type { Film, OverlayClip } from "../../src/dl/schema";
