@@ -21,10 +21,6 @@ export interface CameraMotionStats {
   peakZoomStep: number;
   /** Largest change of pan speed in scene px per second squared. */
   peakPanAccel: number;
-  /** Seconds the camera is effectively at rest (not translating, zooming or rotating). */
-  restSeconds: number;
-  /** Seconds the camera is moving. */
-  moveSeconds: number;
   /** Fraction of the film spent at rest, between zero and one. */
   holdShare: number;
   /** Longest uninterrupted run of camera motion, in seconds. */
@@ -178,7 +174,6 @@ export function measureCameraMotion(curves: StageCameraPose[], fps: number): Cam
   let peakZoomStep = 0;
   let peakPanAccel = 0;
   let rest = 0;
-  let moving = 0;
   let longestMovingRun = 0;
   let movingRun = 0;
   let prevSpeed = 0;
@@ -196,7 +191,6 @@ export function measureCameraMotion(curves: StageCameraPose[], fps: number): Cam
       longestMovingRun = Math.max(longestMovingRun, movingRun);
       movingRun = 0;
     } else {
-      moving++;
       movingRun++;
     }
     prevSpeed = speed;
@@ -207,8 +201,6 @@ export function measureCameraMotion(curves: StageCameraPose[], fps: number): Cam
     peakPanSpeed,
     peakZoomStep,
     peakPanAccel,
-    restSeconds: rest / fps,
-    moveSeconds: moving / fps,
     holdShare: intervals ? rest / intervals : 1,
     maxContinuousMoveSeconds: longestMovingRun / fps,
   };
