@@ -109,6 +109,13 @@ test("a shell request of OpenCode is refused and shown, and Stop ends a running 
   assert.ok(Date.now() - started < 2000, `Stop took ${Date.now() - started} ms`);
 });
 
+test("an OpenCode account with no money left says so in plain words", async (t) => {
+  const { film, runner } = setup(t, "broke");
+  const failed = await say(film, runner, "broke, change the title");
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.error, "Your OpenCode account has no money left. Add some there, or choose another one.");
+});
+
 test("an OpenCode older than the one the permission file was checked against is not run", async (t) => {
   const { dir, asked } = setup(t, "old");
   const outcome = await acpDriver.run(
@@ -126,6 +133,7 @@ test("the Connect check offers only the models OpenCode runs outside its own app
   const connected = await probeAgent("opencode", { env: { PATH: dir }, timeoutMs: 5000 });
   assert.equal(connected.state, "connected");
   assert.deepEqual(connected.models.map((model) => model.id), ["deepseek/deepseek-flash"]);
+  assert.match(connected.message ?? "", /New here and little tested\.$/);
   const old = await probeAgent("opencode", { env: { PATH: dir, FAKE_OPENCODE_VERSION: "2.4.0" }, timeoutMs: 5000 });
   assert.equal(old.state, "problem");
   assert.match(old.message ?? "", /update it to 2\.5\.1/);

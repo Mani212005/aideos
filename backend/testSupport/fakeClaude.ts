@@ -136,7 +136,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 // The third maker: what the Connect screen asks of opencode, and a chat turn through its ACP server. It keeps the sessions it
 // made in its folder (a session it does not know is refused the way OpenCode refuses it), starts on a free model of its own
 // app, and answers "OpenCode heard: ..." unless the owner's words start with "shell" (it then asks to run a command and writes
-// down the answer) or "hang" (it stays silent until it is asked to cancel).
+// down the answer), "hang" (it stays silent until it is asked to cancel) or "broke" (its provider says the account has no money left).
 const OPENCODE = `
 const fs = require("node:fs");
 const path = require("node:path");
@@ -179,6 +179,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     const words = prompt.split("THE OWNER WRITES\\n").pop();
     note({ method, sessionId, prompt, model });
     const chunk = (text) => say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } } } });
+    if (words.startsWith("broke")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
     if (words.startsWith("hang")) { pending = id; return chunk("working"); }
     const finish = () => { chunk("OpenCode heard: " + words); say({ id, result: { stopReason: "end_turn" } }); };
     if (!words.startsWith("shell")) return finish();

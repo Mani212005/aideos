@@ -573,6 +573,24 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
+  it("counts an OpenCode account with no money as empty, says so plainly and offers the other ticked makers", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async () => ({ state: "connected", models: [] }),
+      });
+      await manager.list();
+      for (const id of ["claude", "opencode"] as const) await manager.setEnabled(id, true);
+      manager.recordRunFailure("opencode", "error", "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)");
+      const blocked = manager.blockedNow("opencode");
+      assert.equal(blocked?.state, "allowance_empty");
+      assert.equal(blocked?.message, "Your OpenCode account has no money left. Add some there, or choose another one.");
+      assert.deepEqual(blocked?.alternatives.map((one) => one.id), ["claude"]);
+      assert.equal((await manager.list()).find((c) => c.id === "opencode")?.refillsAt, undefined, "nothing says when it is back");
+    });
+  });
+
   it("serves all /api/connections routes and keeps check read-only", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({

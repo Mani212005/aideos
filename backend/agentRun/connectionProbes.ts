@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentEnvironment, installedAgents } from "./agents";
-import { CONNECTION_LABEL, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import { CONNECTION_LABEL, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
@@ -532,7 +532,7 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
             models: [],
           };
         }
-        const label = storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.";
+        const label = withNewMakerNote("opencode", storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.");
         return { state: "connected" as const, message: label, models: usable, ...(typeof version === "string" ? { version } : {}) };
       });
     });
