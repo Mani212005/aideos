@@ -7,6 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
+import { isLibrarySource } from "../src/dl/audio/sectionMixer";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
 import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
 import { withoutBeatTiming } from "./beatTiming/record";
@@ -131,6 +132,10 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
       delete mix[key];
       if (remade.soundtrack.mix?.[key]) Object.assign(mix, { [key]: remade.soundtrack.mix[key] });
     }
+  }
+  // A finished film without a setting for its transition sounds has them follow the music, and goes on sounding like that: only a film that gets its first effects takes today's setting.
+  if (current.soundtrack?.sfx?.some(isLibrarySource) && current.soundtrack.mix?.transitionDuckDb === undefined) {
+    for (const film of [unedited, remade]) delete film.soundtrack?.mix?.transitionDuckDb;
   }
   const kept: string[] = [], clashes: EditClash[] = [];
   // Settles one named part and notes what happened to it.

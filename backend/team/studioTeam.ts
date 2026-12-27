@@ -1,0 +1,60 @@
+/**
+ * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
+ * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts.
+ */
+
+import path from "node:path";
+import { connectionManager } from "../agentRun/connections";
+import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
+import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
+import { runSeat } from "../agentRun/seatRun";
+import { environment } from "../env";
+import { jobPrompt } from "./jobPrompt";
+import { TeamRunner, type SeatRefusal } from "./teamRunner";
+import { TeamStore } from "./teamStore";
+import type { Seat } from "./types";
+
+let store: TeamStore | null = null;
+let runner: TeamRunner | null = null;
+
+/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job. */
+export function teamStore(): TeamStore {
+  store ??= new TeamStore({
+    everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    refuseChoice: (seat) => connectionManager().validateChoice(seat.agent, seat.model, seat.effort),
+  });
+  return store;
+}
+
+// Why the maker of a seat cannot work now. The makers' own rule would pass the work to another ticked one; a seat is the owner's choice, so here that is a refusal.
+async function refuseSeat({ agent }: Seat): Promise<SeatRefusal | null> {
+  const decision = await connectionManager().decideAgent(agent);
+  if (decision.agent === agent) return null;
+  if (decision.blocked?.agent === agent) return { message: decision.blocked.message, alternatives: decision.blocked.alternatives };
+  const able = (await connectionManager().list()).filter((one) => one.id !== agent && one.enabled && one.state === "connected");
+  return { message: `${CONNECTION_LABEL[agent]} is not ticked. Tick it, or give this job to another one.`, alternatives: able.map(({ id }) => ({ id, name: CONNECTION_LABEL[id] })) };
+}
+
+// Who else works on a film now.
+function busyWith(film: string): string | null {
+  const { running } = agentRunner().status();
+  return running?.filmId === film ? `${running.agentLabel} is working on this film now. The team can start afterwards.` : null;
+}
+
+/** The Studio server's teams at work. */
+export function teamRunner(): TeamRunner {
+  runner ??= new TeamRunner({
+    teams: teamStore(),
+    runSeat,
+    turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
+    toolsUrl: (id) => {
+      const url = agentRunner().mcpUrl();
+      return url && `${url}?work=${encodeURIComponent(id)}`;
+    },
+    refuseSeat,
+    busyWith,
+    prompt: jobPrompt,
+  });
+  return runner;
+}

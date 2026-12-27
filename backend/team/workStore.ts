@@ -1,0 +1,60 @@
+/**
+ * File Description: Keeps the work list of a film's team in its folder (work.json), so the owner still sees it after the Studio was closed. What was not finished then is shown as stopped, never as done.
+ * Inputs and outputs: a film's folder and its work -> work.json, and the list as it was with every unfinished piece marked stopped.
+ * Used by: backend/team/teamRunner.ts.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { RUN_AGENTS } from "../agentRun/agents";
+import { writeJsonAtomic } from "../fsAtomic";
+import { JOBS, type Work } from "./types";
+
+/** How many finished pieces of work one film keeps. */
+const KEEP_FINISHED = 40;
+const UNFINISHED: ReadonlySet<string> = new Set(["waiting", "working", "needs_you"]);
+
+const workSchema = z.object({
+  id: z.string().min(1),
+  job: z.enum(JOBS),
+  seat: z.object({ agent: z.enum(RUN_AGENTS), model: z.string().optional(), effort: z.string().optional() }),
+  state: z.enum(["waiting", "working", "needs_you", "done", "failed", "stopped"]),
+  what: z.string(),
+  now: z.string().optional(),
+  question: z.string().optional(),
+  sceneId: z.string().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  result: z.string().optional(),
+});
+
+/** Whether a piece of work still has something to come. */
+export function isUnfinished(work: Work): boolean {
+  return UNFINISHED.has(work.state);
+}
+
+/** Reads the work of a film as this Studio finds it: no agent runs yet, so whatever was unfinished was stopped with the Studio that ran it. */
+export function loadWork(folder: string, now: string): Work[] {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(fs.readFileSync(path.join(folder, "work.json"), "utf8"));
+  } catch {
+    // Without a readable list there is only no history to show; the film itself is not in this file.
+    return [];
+  }
+  const parsed = z.array(workSchema).safeParse(saved);
+  if (!parsed.success) return [];
+  return parsed.data.map((work) => (isUnfinished(work) ? { ...withoutNow(work), state: "stopped", endedAt: now, result: "The Studio was closed while this was not finished. What is in the film stays." } : work));
+}
+
+// Leaves out what only counts while somebody works.
+function withoutNow({ now: _now, question: _question, ...work }: Work): Work {
+  return work;
+}
+
+/** Writes the work of a film: everything unfinished and the newest finished ones. */
+export function saveWork(folder: string, all: Work[]): void {
+  const finished = all.filter((work) => !isUnfinished(work)).slice(-KEEP_FINISHED);
+  writeJsonAtomic(path.join(folder, "work.json"), all.filter((work) => isUnfinished(work) || finished.includes(work)));
+}
