@@ -1,6 +1,6 @@
 /**
  * File Description: Cinema soundtrack renderer: library music (or the procedural BPM score), layered effect events leveled under the voice and never below what the export gate hears (above 150 Hz, in its window around the event, against the voice at that instant), speech ducking, ITU-R BS.1770-4 LUFS normalization, mix measurement, and stem WAV writer.
- * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and decoded library assets (loaded from the audio cache when not passed) -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix, effect telemetry and missing-sound warnings.
+ * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and decoded library assets (loaded from the audio cache when not passed) -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix, effect telemetry and warnings for every missing sound and every effect the peak cap keeps from being heard.
  * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/audioSynth.test.ts, backend/cinema/cinema.test.ts.
  */
 
@@ -54,7 +54,7 @@ export interface AudioMasterMetrics {
   mix: CinemaMixLevels;
   /** Every layered effect event with its measured level under the voice. */
   effects: CinemaEffectRecord[];
-  /** Every planned sound (music or effect) the audio cache could not supply. */
+  /** Every planned sound (music or effect) the audio cache could not supply, and every effect the peak cap keeps from being heard. */
   warnings: string[];
   stems: {
     narrationPath: string;
@@ -922,7 +922,7 @@ function renderEffectEvent(
     voiceHp: Float32Array;
     rng: SeededRng;
   },
-): CinemaEffectSound[] {
+): { sounds: CinemaEffectSound[]; warning?: string } {
   const { timeline, clips, referenceRms, voiceHp, rng } = context;
   const sampleRate = timeline.sampleRate;
   const windowStartSec = event.timeSec - EFFECT_WINDOW_PRE_SEC;
@@ -979,13 +979,21 @@ function renderEffectEvent(
     Math.max(eventLocalSec - EFFECT_MEASURE_PRE_SEC, -windowStartSec) * sampleRate,
     (eventLocalSec + EFFECT_MEASURE_POST_SEC) * sampleRate,
   );
-  if (level <= 1e-9) return [];
+  if (level <= 1e-9) return { sounds: [] };
   const heard = gainToBeHeard(sumHp, voiceHp, Math.round(windowStartSec * sampleRate), event.timeSec, referenceRms, sampleRate);
   let gain = Math.max((referenceRms * Math.pow(10, event.targetDb / 20)) / level, heard);
   let peak = 0;
   for (let i = 0; i < windowLen; i++) peak = Math.max(peak, Math.abs(sum.left[i]), Math.abs(sum.right[i]));
   const peakCap = referenceRms * Math.pow(10, EFFECT_PEAK_MAX_DB / 20);
-  if (peak * gain > peakCap) gain = peakCap / peak;
+  let warning: string | undefined;
+  if (peak * gain > peakCap) {
+    gain = peakCap / peak;
+    // The cap may eat the safety margin; only an effect it holds under the gate's own line is reported.
+    if (gain < heard * Math.pow(10, -EFFECT_HEARD_MARGIN_DB / 20)) {
+      warning = `Effect "${event.id}" at ${event.timeSec.toFixed(2)}s cannot be heard against the voice: its sound is so sharp that the ` +
+        `${EFFECT_PEAK_MAX_DB} dB peak cap stops it first. Add a smoother recorded layer on that moment (for example an audioCues foley "transition").`;
+    }
+  }
   const offset = Math.round(windowStartSec * sampleRate);
   for (let i = 0; i < windowLen; i++) {
     const at = offset + i;
@@ -993,7 +1001,7 @@ function renderEffectEvent(
     fx.left[at] += sum.left[i] * gain;
     fx.right[at] += sum.right[i] * gain;
   }
-  return sounds;
+  return { sounds, ...(warning ? { warning } : {}) };
 }
 
 // Synthesizes or places the music, lays every layered effect event at its level under the voice, ducks the music under speech, masters to LUFS and writes the stems.
@@ -1043,8 +1051,11 @@ export function renderCinemaSoundtrack(
   // export gate hears against the voice at that instant.
   const voiceHp = applyBiquad(voiceFiltered, highpassCoeffs(EFFECT_LEVEL_HIGHPASS_HZ, sampleRate));
   const soundsByEvent = new Map<string, CinemaEffectSound[]>();
+  const levelWarnings: string[] = [];
   for (const event of effectPlan) {
-    soundsByEvent.set(event.id, renderEffectEvent(fx, event, { timeline, clips, referenceRms, voiceHp, rng }));
+    const rendered = renderEffectEvent(fx, event, { timeline, clips, referenceRms, voiceHp, rng });
+    soundsByEvent.set(event.id, rendered.sounds);
+    if (rendered.warning) levelWarnings.push(rendered.warning);
   }
 
   // 3. Music ducks under speech phrases and rises in gaps; its speech level sits musicUnderVoiceTargetDb under the voice.
@@ -1133,7 +1144,7 @@ export function renderCinemaSoundtrack(
     music: musicRecord(musicDecision),
     mix: mix.levels,
     effects: mix.effects,
-    warnings: [...assets.warnings],
+    warnings: [...assets.warnings, ...levelWarnings],
     stems: {
       narrationPath,
       musicPath,
