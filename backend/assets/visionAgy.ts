@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { signalTree } from "../agentRun/processGroup";
 import { assetVisionModel } from "../aideosConfig";
 import type { VisionClient, VisionSheet } from "./vision";
 
@@ -66,17 +67,10 @@ function runAgy(args: readonly string[], cwd: string): Promise<string> {
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    // Stops agy and anything it started, so a hung run cannot outlive its time limit.
-    const killGroup = () => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
-    };
     const timer = setTimeout(() => {
       timedOut = true;
-      killGroup();
+      // Stops agy and anything it started, so a hung run cannot outlive its time limit.
+      signalTree(child, "SIGKILL");
     }, (DESCRIBE_TIMEOUT_SECONDS + KILL_GRACE_SECONDS) * 1000);
     // Keeps at most MAX_OUTPUT_BYTES of one stream.
     const collect = (sofar: string, chunk: Buffer) => (sofar.length >= MAX_OUTPUT_BYTES ? sofar : sofar + chunk.toString("utf8"));
