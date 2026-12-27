@@ -23,6 +23,7 @@ import { REPO_ROOT } from "../paths";
 import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
+import { designedFilm, filesOf, voiceWav } from "../testSupport/designedFilm";
 import { filmFrom } from "../testSupport/fixtureFilms";
 import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
 import { describeChange } from "./changes";
@@ -32,34 +33,6 @@ import { sendComments, sendMessage, undoMessage, viewChat } from "./chat";
 
 type Step = [tool: string, input: unknown];
 interface Design { accent?: string; brief: { concept: string }; camera: Array<{ at: string; zoom?: number }>; clips: Array<{ id: string; start: string | number; end: string | number }>; soundtrack?: unknown }
-
-// Narration that can be read: quiet, or a steady tone in place of somebody who speaks all the time.
-function voiceWav(seconds: number, level = 0): Buffer {
-  const samples = Buffer.alloc(seconds * 16000);
-  for (let at = 0; at < samples.length; at += 2) samples.writeInt16LE(at % 32 < 16 ? level : -level, at);
-  const wav = Buffer.alloc(44);
-  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length, 4); wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
-  wav.write("data", 36); wav.writeUInt32LE(samples.length, 40);
-  return Buffer.concat([wav, samples]);
-}
-
-// Copies the designed fixture film under its own id, with narration that can be read, and builds it once with today's rules.
-function designedFilm(t: test.TestContext) {
-  const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "chat-rebuild");
-  for (const name of ["look.json", "status.json"]) fs.rmSync(path.join(pkg, "design", name), { force: true });
-  fs.mkdirSync(path.join(pkg, "assets"), { recursive: true });
-  fs.writeFileSync(path.join(pkg, "assets/voice.wav"), voiceWav(1));
-  for (const file of ["film.json", "design/base-film.json"].map((name) => path.join(pkg, name))) {
-    const film = JSON.parse(fs.readFileSync(file, "utf8").split("speculative-decoding-designed").join(id)) as Film;
-    if (film.voiceover) film.voiceover.src = `videos/${id}/assets/voice.wav`;
-    fs.writeFileSync(file, JSON.stringify(film, null, 2));
-  }
-  const built = buildDesign(id, "agent");
-  assert.equal(built.state, "passed", built.errors.join("\n"));
-  return { film: id, pkg };
-}
 
 // The desk with the designed film on it.
 async function rebuildDesk(t: test.TestContext) {
@@ -74,14 +47,6 @@ async function rebuildDesk(t: test.TestContext) {
   const write = (rel: string, content: string): Step => ["aideos_write_file", { path: rel, content }];
   const build: Step = ["aideos_design_build", {}];
   return { ...desk, read, designWith, write, build, use: (...steps: Step[]) => desk.say(`use the tools ${JSON.stringify(steps)}`), stored: () => readStoredFilm(desk.film)! };
-}
-
-// Every file a rebuild can touch, by its path.
-function filesOf(pkg: string): Record<string, string> {
-  const dirs = ["", "design", "visuals", "visuals/generated"].filter((dir) => fs.existsSync(path.join(pkg, dir)));
-  return Object.fromEntries(dirs.flatMap((dir) => fs.readdirSync(path.join(pkg, dir), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.(json|svg|png)$/.test(entry.name) && !["plan-ledger.json", "acceptance.json"].includes(entry.name))
-    .map((entry) => [path.join(dir, entry.name), fs.readFileSync(path.join(pkg, dir, entry.name)).toString("base64")])));
 }
 
 const closer = (design: Design) => { design.camera[2].zoom = 1.06; };

@@ -1,0 +1,112 @@
+/**
+ * File Description: A desk for tests of a film's team: the real queue, tools and addresses over HTTP, with a stand-in maker whose turns end when the test says so, and the work list as the page hears it.
+ * Inputs and outputs: a test and a film id -> ways to give jobs, call a job's tools and wait for the work list; everything is removed after the test.
+ * Used by: backend/team/jobTools.test.ts, backend/team/teamChanges.test.ts.
+ */
+
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type test from "node:test";
+import { handleMcpRequest } from "../agentRun/mcpRoute";
+import { AgentRunner } from "../agentRun/runner";
+import type { runSeat } from "../agentRun/seatRun";
+import { REPO_ROOT } from "../paths";
+import { FILMS_DIR } from "../pipeline/filmStore";
+import { readBody, sendJson } from "../server/http";
+import { handleTeamRoute } from "../team/routes";
+import { TeamRunner } from "../team/teamRunner";
+import { TeamStore } from "../team/teamStore";
+import type { Work } from "../team/types";
+import { getVideosDir } from "../videoPackageLoader";
+
+type Outcome = Awaited<ReturnType<typeof runSeat>>;
+
+// Puts a copy of hello-scene, a film without a design, into the throwaway videos directory.
+function helloScene(film: string): void {
+  const folder = path.join(getVideosDir(), film);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), folder, { recursive: true });
+  const file = path.join(folder, "film.json");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
+}
+
+/** A Studio with a stand-in maker whose turns end when the test says so. Without a film that is there already it makes a small one. */
+export async function teamDesk(t: test.TestContext, film: string) {
+  const folder = path.join(getVideosDir(), film);
+  if (!fs.existsSync(folder)) helloScene(film);
+  const store = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
+  const turns: Array<{ mcpUrl: string; prompt: string; end: (output?: string) => void; call: (name: string, args: object) => ReturnType<typeof rpc> }> = [];
+  const owner = { local: true };
+  let base = "";
+  const runner = new TeamRunner({
+    teams: store,
+    runSeat: ({ mcpUrl, prompt }, _say, _note, signal) => new Promise((resolve) => {
+      const end = (outcome: Partial<Outcome>) => resolve({ ok: true, cancelled: false, stop: "end_turn", exitCode: 0, output: "", ...outcome });
+      signal.addEventListener("abort", () => end({ ok: false, cancelled: true, stop: "cancelled" }), { once: true });
+      turns.push({ mcpUrl, prompt, end: (output) => end({ output }), call: (name, args) => rpc(mcpUrl, "tools/call", { name, arguments: args }) });
+    }),
+    turn: { env: {}, timeoutMs: 1, killGraceMs: 1, cancelWaitMs: 1, idleTimeoutMs: 1, agyMarkerFile: "" },
+    toolsUrl: (id) => `${base}/api/mcp?work=${id}`,
+    refuseSeat: async () => null,
+    busyWith: () => null,
+    prompt: (_film, work) => work.what,
+    tmpDir: folder,
+    changeWaitMs: 50,
+  });
+  const chat = new AgentRunner(path.join(folder, "agent.json"));
+  const server = http.createServer((req, res) => {
+    if (req.url!.startsWith("/api/mcp")) void handleMcpRequest(req, res, chat, () => runner);
+    else if (!handleTeamRoute(req, res, req.url!, { readBody, sendJson, isLocal: () => owner.local, store, runner })) sendJson(res, 418, {});
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // The work list as the page hears it, and a wait for the moment it says something.
+  const heard: Work[][] = [];
+  const page = new AbortController();
+  let news = (): void => {};
+  const until = async (when: (work: Work[]) => boolean): Promise<Work[]> => {
+    while (!heard.length || !when(heard[heard.length - 1])) await new Promise<void>((resolve) => { news = resolve; });
+    return heard[heard.length - 1];
+  };
+  const stream = await fetch(`${base}/api/films/${film}/work/events`, { signal: page.signal });
+  void (async () => {
+    let text = "";
+    for await (const piece of stream.body!) {
+      text += Buffer.from(piece).toString("utf8");
+      const parts = text.split("\n\n");
+      text = parts.pop()!;
+      heard.push(...parts.filter((part) => part.startsWith("data: ")).map((part) => JSON.parse(part.slice(6)).work));
+      news();
+    }
+  })().catch(() => {});
+  t.after(async () => {
+    runner.stopAll(film);
+    await runner.whenIdle();
+    page.abort();
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(path.join(FILMS_DIR, `${film}.ts`), { force: true });
+  });
+  // Sends one request of the page.
+  const post = async (address: string, body: unknown = {}) => {
+    const answer = await fetch(`${base}/api/films/${film}/${address}`, { method: "POST", body: JSON.stringify(body) });
+    return { status: answer.status, body: await answer.json() };
+  };
+  // Gives a job and waits until its maker has it; returns it with a way to call its tools.
+  const give = async (job: Work["job"] | undefined, text: string) => {
+    const { work } = (await post("work", { text, job })).body as { work: Work };
+    await until((all) => all.some((one) => one.id === work.id && one.state === "working"));
+    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(work.id))!;
+    return { work, turn, call: turn.call };
+  };
+  return { folder, owner, post, give, until, turns, runner };
+}
+
+/** One MCP request, answered with its result or its HTTP refusal. */
+export async function rpc(url: string, method: string, params: object = {}) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const body = await res.json();
+  return { status: res.status, tools: body.result?.tools?.map((tool: { name: string }) => tool.name) as string[], isError: Boolean(body.result?.isError ?? body.error), text: String(body.result?.content?.map((one: { text?: string }) => one.text ?? "").join("\n") ?? body.error?.message ?? body.error ?? "") };
+}

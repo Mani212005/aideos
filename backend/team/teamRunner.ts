@@ -540,12 +540,21 @@ export class TeamRunner {
     for (const key of ["now", "question", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
     for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record"] as const) delete task[key];
-    if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) fs.rmSync(copiesOf(this.deps.teams.folder(task.film), work.id), { recursive: true, force: true });
+    if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;
     if (!lead || !isUnfinished(lead.work)) return;
     if (changedFilm(work)) lead.changedFilm = true;
     if (lead.awaits) this.callLead(lead);
+  }
+
+  // Removes the copies of work that changed nothing.
+  private dropCopies({ film, work }: Task): void {
+    try {
+      fs.rmSync(copiesOf(this.deps.teams.folder(film), work.id), { recursive: true, force: true });
+    } catch (error) {
+      console.error(`[team] could not remove the copies of ${work.id}`, error);
+    }
   }
 
   // Keeps the list and tells it.
