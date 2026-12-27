@@ -379,16 +379,6 @@ impl Drop for ParallelSource {
     }
 }
 
-/// Renders frames of one format to an mp4 with the CPU reference stage.
-pub fn render_video(
-    ir_path: &Path,
-    package_dir: Option<&Path>,
-    out: &Path,
-    opts: VideoOptions,
-) -> Result<VideoReport, String> {
-    render_video_with_stage_backend(ir_path, package_dir, out, opts, StageBackend::Cpu)
-}
-
 /// Renders frames of one format to an mp4 with the selected Three-stage backend.
 pub fn render_video_with_stage_backend(
     ir_path: &Path,

@@ -10,13 +10,14 @@ import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
-import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
-import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
+import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
-import { DRIFT, EXPO, MS, frames } from "../../src/dl/motion";
+import { DRIFT, MS, frames } from "../../src/dl/motion";
 import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
@@ -33,7 +34,6 @@ import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { prettyLines, type WordPosition } from "./bodyWrap";
 import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
-import { wrapLabel, type LabelLine } from "./labelWrap";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
@@ -55,7 +55,8 @@ import { videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
 import { audioReasons, resolveAudio } from "./emitAudio";
 import { elementTracks } from "./emitTracks";
-import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type LineMetrics, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
+import { MONO_WEIGHTS, SANS_WEIGHTS, blinkNormalLineHeight, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 export { NATIVE_FONT_FILES, NativeUnsupportedError };
 export type { EmitResult, MeasureReport, MeasureRequest, Measurer, NativeFormat } from "./emitTypes";
@@ -190,55 +191,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   return reasons;
 }
 
-/** Everything the overlay layout needs about the frame. */
-interface LayoutCtx {
-  film: Film;
-  format: NativeFormat;
-  width: number;
-  height: number;
-  layout: DLLayout;
-  tokens: ReturnType<typeof tokensFor>;
-  accent: string;
-  fps: number;
-  width_: (run: MeasureRun) => number;
-  metrics: (font: string, size: number) => LineMetrics;
-  /** Assets and package files a card generates (a device drawn as its own SVG); collected into the document. */
-  extras: { assets: Asset[]; files: PackageFile[] };
-  /** Reads a footage clip by its repo-relative path (P2.7). */
-  probeFootage?: FootageProber;
-  /** Resolves a repo-relative path to the file to stage. */
-  resolvePath: (repoRelative: string) => string;
-}
-
-/** The font asset id of a family at a weight. */
-const sansId = (weight: number) => `geist-${weight}`;
-const monoId = (weight: number) => `mono-${weight}`;
-const SANS_WEIGHTS = [400, 500, 600, 700];
-const MONO_WEIGHTS = [400, 500, 700];
-
-/** Block kinds whose text is set in the italic serif. */
-const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
-/** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
-function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSources">): boolean {
-  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
-    Object.values(svgSources).some((source) => /font-family/i.test(source) && [...svgTypefaces(parseSvgDocument(source))].some((name) => name.toLowerCase() === SERIF.toLowerCase()));
-}
-
-/** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */
-function progressAt(f: number, from: number, duration: number): number {
-  return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
-}
-
-/** Dense linear keyframes of an entrance-shaped value over the frames where it moves. */
-function motionTrack(property: "opacity" | "y" | "x" | "scaleX", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
-}
-
-/** Rounds a layout coordinate to a whole pixel as Blink's `ToRoundedVector2d` does (half away from zero). */
-function blinkPixelSnap(v: number): number {
-  return Math.sign(v) * Math.round(Math.abs(v));
-}
-
 /**
  * The inset panel (Film.tsx `Stage` for an `inset` stage, P2.6a): the format's inset region as a CSS box with a 1 px hairline
  * border, filled with the theme's surface colour (CSS paints the background under the border), the border on its own band,
@@ -267,7 +219,7 @@ function panelFrame(ctx: LayoutCtx): PanelFrame {
  */
 function panelContentBox(border: { x: number; y: number; w: number; h: number }, stage: Shot["stage"], grid: number): { x: number; y: number; w: number; h: number } {
   if (stage === "frame") return border;
-  const pad = panelPadding(stage, false, grid);
+  const pad = panelPadding(stage, grid);
   return { x: border.x + 1 + pad, y: border.y + 1 + pad, w: border.w - 2 - 2 * pad, h: border.h - 2 - 2 * pad };
 }
 
@@ -573,18 +525,6 @@ function layerStackTooTall(block: { layers?: Array<string | { label: string; dim
 }
 
 /**
- * The lines an uppercase mono label (a TokenStrip caption, an AttentionArcs or Distribution note) wraps to in a column `available`
- * wide: its widths are Chrome's (the mono advance Chrome uses at this size) with the 0.14 em letter spacing after every glyph.
- * A text that does not fit one line and has a character whose breaks are not known is refused when emitted.
- */
-function wrapCaption(ctx: LayoutCtx, text: string, available: number, font: string, size: number): LabelLine[] {
-  const measure = (t: string) => ctx.width_({ text: t, font, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size });
-  const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
-  if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
-  return lines;
-}
-
-/**
  * A TokenStrip's layout (devices.tsx `TokenStrip`, P2.5b): mono chips (0.9 of the body size, padding one grid by 1.5 grid,
  * a 1 px border, the chip radius times 0.6) in a wrapping row with a one-grid gap, and an optional label-style caption two
  * grids below. The block is as wide as its widest content up to the column (`fit-content`) and centred in it; chips wrap
@@ -714,18 +654,6 @@ function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: n
     tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
     children: mathChildren(ctx, id, block, rect, top),
   };
-}
-
-/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent (the vendored fonts have no line gap). */
-function blinkNormalLineHeight(m: LineMetrics): number {
-  return Math.round(m.ascent) + Math.round(m.descent);
-}
-
-/** A box's edges as Blink paints its background and border: each edge rounded to a whole pixel. */
-function snapBox(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number } {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
 }
 
 /**
@@ -1305,7 +1233,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
     { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(panel.w, panel.h, probe.width, probe.height, panel.x, panel.y) } },
     {
-      // `heroScrimGradient` writes each stop at a whole percent.
+      // Each stop sits at a whole percent, as the hero's CSS gradient wrote it.
       kind: "rect", id: `${id}-scrim`, radius: 0, tracks: [],
       gradient: { stops: heroLayout.scrimStops.map((s) => ({ offset: Math.round(s.offset * 100) / 100, color: hexAlpha(canvas, s.alpha) })) },
       placement: full,
@@ -1673,7 +1601,7 @@ const CAPTION_FONT_WEIGHT = 600;
  * the resolved placement changes (it is read at a phrase's first word, as `captionPlacementAt` does). Null when
  * the film has captions off or no words. Line breaking and the card are the native evaluator's job.
  */
-function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CardWord[], accent: string, total: number): Node | null {
+function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
   if (film.subtitles === false || film.captions === "off") return null;
   const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
   if (words.length === 0) return null;

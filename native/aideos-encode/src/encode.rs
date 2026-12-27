@@ -517,17 +517,8 @@ fn probe_backend_cancellable(
     Ok(())
 }
 
-/// Decides which encoder runs: software for a final export, otherwise a hardware encoder that passes the probe, otherwise software with the reason recorded.
+/// Decides which encoder runs: software for a final export, otherwise a hardware encoder that passes the probe, otherwise software with the reason recorded. The probe process can be cancelled through `cancel`.
 pub fn resolve_backend(
-    tools: &Tools,
-    profile: Profile,
-    choice: BackendChoice,
-) -> Result<(Backend, Option<String>), EncodeError> {
-    resolve_backend_cancellable(tools, profile, choice, None)
-}
-
-/// Resolves a backend while allowing the probe process to be cancelled.
-fn resolve_backend_cancellable(
     tools: &Tools,
     profile: Profile,
     choice: BackendChoice,
@@ -597,25 +588,8 @@ pub fn encode(
     let started = Instant::now();
     let spec = source.spec();
     spec.validate()?;
-    if opts
-        .cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
-        return Err(EncodeError::Cancelled);
-    }
     let (backend, fallback_reason) =
-        resolve_backend_cancellable(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
-    if opts
-        .cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
-        return Err(EncodeError::Cancelled);
-    }
-    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
+        resolve_backend(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
     let name = out
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -624,6 +598,7 @@ pub fn encode(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
     let partial = reserve_scratch(dir, &name, "partial.mp4")?;
     let mut cleanup = Cleanup(vec![partial.clone()]);
 

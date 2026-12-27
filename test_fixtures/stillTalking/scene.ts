@@ -13,7 +13,7 @@
 import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
 import type { SvgEasing } from "../../src/dl/scene/svgAnimation";
 import type { VoiceoverTiming } from "../../backend/sceneKit/voiceover";
-import { FPS, SCENE_SIZE, Timeline, createCues } from "../../backend/sceneKit";
+import { FPS, SCENE_SIZE, Timeline, createCues, type Cues } from "../../backend/sceneKit";
 
 /**
  * Where each asset sits in scene space. The film is composed in two bands: inserts (the planets,
@@ -40,7 +40,8 @@ const PLACEMENT = {
 
 /** Builds the whole film's scene: every asset, placed, layered and animated. */
 export function buildScene(timing: VoiceoverTiming): Scene {
-  const { at, from, to, word, durationFrames } = createCues(timing);
+  const cues = createCues(timing);
+  const { at, from, to, word, durationFrames } = cues;
 
   // ---------------------------------------------------------------- backdrop
   const space: EnvironmentAsset = {
@@ -314,7 +315,7 @@ export function buildScene(timing: VoiceoverTiming): Scene {
     scale: 1,
     rotation: 0,
     opacity: 1,
-    animation: buildProbeTimeline({ at, from, to, word, durationFrames }),
+    animation: buildProbeTimeline(cues),
   };
 
   // -------------------------------------------------------------- the record
@@ -387,7 +388,7 @@ export function buildScene(timing: VoiceoverTiming): Scene {
     scale: 4.8,
     rotation: 0,
     opacity: 1,
-    animation: buildScrimTimeline({ at, from, to, word, durationFrames }),
+    animation: buildScrimTimeline(cues),
   };
 
   return {
@@ -418,22 +419,13 @@ export function buildScene(timing: VoiceoverTiming): Scene {
   };
 }
 
-/** Frame helpers threaded into the larger timeline builders. */
-interface FrameHelpers {
-  at: (shotId: string, fraction?: number) => number;
-  from: (shotId: string) => number;
-  to: (shotId: string) => number;
-  /** Frame a phrase is spoken at, so a cue can land on a word rather than on a fraction. */
-  word: (shotId: string, phrase: string, edge?: "start" | "end") => number;
-  durationFrames: number;
-}
-
 /**
  * Builds the craft's own timeline: how it is framed, how it unfolds, how it turns to look back,
  * and how it goes dark one lamp at a time. This is the longest timeline in the film because the
  * craft is the only thing on screen in every shot of it.
  */
-function buildProbeTimeline({ at, from, to, word, durationFrames }: FrameHelpers) {
+function buildProbeTimeline(cues: Cues) {
+  const { at, from, to, word, durationFrames } = cues;
   const timeline = new Timeline("voyager", durationFrames);
   const centre = { x: 0, y: 0 };
 
@@ -516,7 +508,7 @@ function buildProbeTimeline({ at, from, to, word, durationFrames }: FrameHelpers
     .add({ id: "glint-dim", targets: ["record-glint"], property: "opacity", from: 1, to: 0.2, start: from("keep-going"), end: at("longer-than-the-sun", 0.2) })
     .add({ id: "glint-catches", targets: ["record-glint"], property: "opacity", from: 0.2, to: 1, start: at("longer-than-the-sun", 0.2), end: durationFrames });
 
-  addSignalPulses(timeline, { at, from, to, word, durationFrames });
+  addSignalPulses(timeline, cues);
   return timeline.build();
 }
 
@@ -527,7 +519,7 @@ function buildProbeTimeline({ at, from, to, word, durationFrames }: FrameHelpers
  * arrives, which is both what actually happens to the signal and the reason the jump back to the
  * dish is never visible.
  */
-function addSignalPulses(timeline: Timeline, { at, from }: FrameHelpers): void {
+function addSignalPulses(timeline: Timeline, { at, from }: Cues): void {
   const targets = ["signal-pulse-1", "signal-pulse-2", "signal-pulse-3"];
   const travelX = -666;
   const travelY = 78;
@@ -564,7 +556,7 @@ function addSignalPulses(timeline: Timeline, { at, from }: FrameHelpers): void {
 }
 
 /** Builds the scrim: it lifts under every card of on-screen text and drops again afterwards. */
-function buildScrimTimeline({ at, from, durationFrames }: FrameHelpers) {
+function buildScrimTimeline({ at, from, durationFrames }: Cues) {
   const timeline = new Timeline("text-scrim", durationFrames);
   const beats: Array<[string, number, number, number, number, number]> = [
     // shot id fractions: rise start, rise end, fall start, fall end, and how dark it gets.

@@ -21,7 +21,6 @@ import { ALL_CHECK_SUBCOMMANDS, rewriteAllCheckArgv } from "./allCheck/cli";
 import { environment } from "./env";
 import { AIDEOS_VERSION } from "./version";
 
-
 // Builds the root Commander program with its name, description and version, before any subcommands are registered.
 function createBaseProgram(): Command {
   return new Command()

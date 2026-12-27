@@ -46,13 +46,9 @@ export function registerPromptPackTools(server: McpServer): void {
       },
     },
     async ({ filmId, style, setting, characters, soundRule, audio }) => {
-      try {
-        const input = loadPromptPackInput(filmId, { style, setting, characters, soundRule, audio });
-        const pack = buildPromptPack(input);
-        return text(JSON.stringify(pack, null, 2));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const input = loadPromptPackInput(filmId, { style, setting, characters, soundRule, audio });
+      const pack = buildPromptPack(input);
+      return text(JSON.stringify(pack, null, 2));
     },
   );
 }

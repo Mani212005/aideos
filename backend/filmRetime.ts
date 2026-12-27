@@ -1,7 +1,7 @@
 /**
  * File Description: Moves a film onto a narration that was recorded again: the scenes last as long as their lines are spoken, they say the new words, and the film names the new voice file. The one place this is worked out and written, for a voice generated in the Studio and for the owner's own recording, and the one place that says why a film cannot take a voice.
  * Inputs and outputs: a film, the film without anybody's edits, the narration's lines, scene lengths and total length, and the voice settings -> the film timed to that narration, or the reason why it stays as it is.
- * Used by: editor/vite.config.ts (api/generate-voiceover), backend/preview/voiceBoothRoutes.ts.
+ * Used by: backend/server/routes/voiceover.ts (api/generate-voiceover), backend/preview/voiceBoothRoutes.ts.
  */
 import { minFilmSecAt, NARRATION_RATE } from "../src/dl/pacingProfile";
 import { filmSchema, type Film } from "../src/dl/schema";

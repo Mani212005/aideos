@@ -10,7 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { closeAudioGapWithDependencies } from "./voiceover_engine";
-import { extractAudioPeaks } from "./waveform";
+import { extractAudioPeaksAsync } from "./waveform";
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 import fs from "node:fs";
@@ -148,7 +148,7 @@ test("L4-3 & L4-4: Close-gap shifts following audio AND dependent animation/subt
   assert.doesNotThrow(() => validateLayeredFilm(closedFilm));
 });
 
-test("L4-6: Waveform extraction reads the real amplitude of a known tone", () => {
+test("L4-6: Waveform extraction reads the real amplitude of a known tone", async () => {
   // One second of a 440 Hz tone at half scale: every peak bucket spans several cycles, so each one reads 0.5.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-tone-"));
   try {
@@ -156,7 +156,7 @@ test("L4-6: Waveform extraction reads the real amplitude of a known tone", () =>
     const tone = Float32Array.from({ length: sampleRate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
     const file = path.join(dir, "tone.wav");
     fs.writeFileSync(file, encodeWav(tone, sampleRate));
-    const waveData = extractAudioPeaks(file, 50);
+    const waveData = await extractAudioPeaksAsync(file, 50);
     assert.equal(waveData.peaks.length, 50);
     assert.ok(Math.abs(waveData.durationSec - 1) < 0.01, `duration ${waveData.durationSec}`);
     for (const p of waveData.peaks) {

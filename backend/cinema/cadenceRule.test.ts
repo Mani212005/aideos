@@ -14,8 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
+import { answersFor as answers } from "../testSupport/visionAnswers";
 import { REPO_ROOT } from "../paths";
 import { encodeWav, type TimedWord } from "../pcm";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -47,11 +47,6 @@ after(() => {
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
 const WORDS = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
-
-// Vision answers for a film on one channel, leaving every creative question to the film.
-function answers(channel: string): VisionAnswers {
-  return { channel, voice: "cloned-voice", feeling: YOU_DECIDE, audience: YOU_DECIDE, style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE };
-}
 
 test("owner decision 2026-12-27: a channel sets the cadence only through a rule; a profile's visual.cadence imposes nothing", () => {
   assert.equal(settleFilm(answers("drawn"), undefined).controls?.cadence, "on-2s");

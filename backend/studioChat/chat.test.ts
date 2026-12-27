@@ -207,14 +207,16 @@ test("a question comes back with answers to choose from", async (t) => {
 });
 
 test("a failed message says what to do, keeps the words, and can be sent again; a stopped one stops", async (t) => {
-  const { film, runner, say, last } = await desk(t);
+  const { film, runner, say, last, calls } = await desk(t);
   const failed = await say("sign in problem");
+  assert.equal(calls().length, 1);
   assert.equal(failed.state, "failed");
   assert.match(failed.error ?? "", /logged in/);
   assert.equal(failed.text, "sign in problem");
   resendMessage(film, failed.id, runner);
   await runner.whenIdle();
   assert.equal(viewChat(film, runner).messages.length, 1, "sending again does not double the message");
+  assert.equal(calls().length, 2, "the agent got the message a second time");
 
   sendMessage(film, { id: "m-test-wait-1", text: "wait", pictures: [] }, runner);
   sendMessage(film, { id: "m-test-wait-2", text: "make it orange", pictures: [] }, runner);
