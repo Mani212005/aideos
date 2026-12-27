@@ -29,7 +29,7 @@ export interface FilmTeam {
   stops: Stops;
 }
 
-export type WorkState = "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
+type WorkState = "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
 
 /** One piece of work somebody of the team has. */
 export interface Work {
