@@ -20,6 +20,19 @@ const narratorSchema = z.enum(["cloned", "other", "owner"]);
 export type Narrator = z.infer<typeof narratorSchema>;
 
 /**
+ * Frame cadences a channel rule can fix for its Cinema films: the frame rate, and how many frames each drawn picture is
+ * held (2 is animation on twos). A held picture always starts on a shot's first frame, so a cut never inherits one.
+ */
+export const CADENCE_SPECS = {
+  "smooth-60": { fps: 60, holdFrames: 1 },
+  "cinema-30": { fps: 30, holdFrames: 1 },
+  "on-2s": { fps: 30, holdFrames: 2 },
+  "on-3s": { fps: 30, holdFrames: 3 },
+} as const;
+export type Cadence = keyof typeof CADENCE_SPECS;
+const CADENCES = Object.keys(CADENCE_SPECS) as [Cadence, ...Cadence[]];
+
+/**
  * The settings a channel may fix for all its films (backend/channels/rules.ts). A film without one of them was made
  * before it existed and keeps the rule of that time; a new film always has them.
  */
@@ -34,6 +47,8 @@ export const ruleSettingsShape = {
   background: z.enum(["plain", "textured"]).optional(),
   music: component.optional(),
   sfx: component.optional(),
+  /** Cinema frame rate and picture hold (CADENCE_SPECS); without it a Cinema film keeps its manifest's fps and draws every frame. */
+  cadence: z.enum(CADENCES).optional(),
 };
 
 // True for a film that carries settings of its own. One without was started before 2026-12-25, and the rules of that time still hold it.
