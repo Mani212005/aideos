@@ -15,11 +15,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
-import { filmSchema } from '../src/dl/schema.ts'
-import type { Film } from '../src/dl/schema.ts'
-import { readFilm } from '../backend/pipeline/filmStore.ts';
-import { getVideosDir } from '../backend/videoPackageLoader.ts'
-import { readActiveFilmId } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute } from '../backend/preview/voiceBoothRoutes.ts';
@@ -39,7 +34,7 @@ import { handleExportRoute, stopExportsOnExit } from '../backend/server/routes/e
 import { startFilmWatcher } from '../backend/server/studioFilms.ts'
 import { handleMediaRoute } from '../backend/server/routes/media.ts'
 import { handleAssetsRoute } from '../backend/server/routes/assets.ts'
-import { readBody, sendFilmReadError, sendJson, serveFileWithRange } from '../backend/server/http.ts'
+import { readBody, sendJson, serveFileWithRange } from '../backend/server/http.ts'
 import {
   applyStudioCorsHeaders,
   guardStudioApiRequest,
@@ -52,8 +47,6 @@ import dotenv from 'dotenv'
 dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true })
 
 
-// The owner's personal, gitignored videos (AIDEOS_VIDEOS_DIR moves it); examples/ is the read-only fallback.
-const videosDir = getVideosDir();
 stopExportsOnExit();
 
 

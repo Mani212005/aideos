@@ -1,7 +1,7 @@
 /**
  * File Description: Defines the core Zod schema contracts, film data structures, block types, and theme definitions for Aideos.
  * Inputs and outputs: raw film JSON objects -> Zod validated Film, Shot, CanvasNode, and Block instances.
- * Used by: editor/vite.config.ts, backend/pipeline/run.ts, backend/renderIr/emit.ts and every module that reads a film.
+ * Used by: backend/pipeline/run.ts, backend/renderIr/emit.ts and every module that reads a film.
  */
 
 import { z } from "zod";
