@@ -44,7 +44,7 @@ export interface FinishDeps {
 }
 
 // Whether something listens on the studio port.
-function realStudioRunning(): boolean {
+export function realStudioRunning(): boolean {
   const r = spawnSyncBounded("lsof", [`-tiTCP:${DEFAULT_STUDIO_PORT}`, "-sTCP:LISTEN"], { encoding: "utf8" });
   return r.status === 0 && r.stdout.trim().length > 0;
 }

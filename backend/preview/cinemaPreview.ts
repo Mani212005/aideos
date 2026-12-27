@@ -5,7 +5,6 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +34,7 @@ import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
 import { savedProductionControls } from "../pipeline/runState";
 import type { NativeFormat } from "../renderIr/emit";
-import type { FrameEncoding, PreviewFrame, PreviewSessionInfo } from "./previewEngine";
+import { keyOf, type FrameEncoding, type PreviewFrame, type PreviewSessionInfo } from "./previewEngine";
 
 const MAX_CINEMA_SESSIONS = 6;
 const MAX_WARM_WORKERS = 3;
@@ -331,11 +330,6 @@ export interface CinemaProjectSnapshot {
   hudCheck: HudCheckSummary | null;
 }
 
-// Hashes a JSON-serializable object into a 32-character lowercase hex identifier.
-function hashKey(value: unknown): string {
-  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
-}
-
 // Resolves a film's Cinema manifest override (stored in Studio undo history) or disk package manifest.
 function resolveManifestAndWords(
   slug: string,
@@ -481,7 +475,7 @@ export function createCinemaPreviewEngine() {
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const timeline = resolveCinemaTimeline(manifest, words);
     const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
 
     // Render interactive preview at crisp half-res (e.g. 540x960 or 960x540) so Metal seeks land in ~3-15 ms.
@@ -489,7 +483,7 @@ export function createCinemaPreviewEngine() {
     const previewHeight = manifest.height >= 1080 ? Math.round(manifest.height / 2) : manifest.height;
 
     const holdFrames = filmHoldFrames(film.id);
-    const sessionId = hashKey({
+    const sessionId = keyOf({
       v: "cinema-preview-1",
       slug: film.id,
       format,
@@ -519,7 +513,7 @@ export function createCinemaPreviewEngine() {
 
     // Synthesize audio once per unique audio content key (music choice and effect plan included).
     const soundAssets = loadCinemaSoundAssets(timeline);
-    const audioKey = hashKey({
+    const audioKey = keyOf({
       v: "cinema-audio-2",
       music: soundAssets.music.source === "library" ? { ...soundAssets.music.choice, sha256: soundAssets.music.item.sha256 } : soundAssets.music,
       effects: soundAssets.effects,
@@ -679,7 +673,7 @@ export function createCinemaPreviewEngine() {
     const timeline = resolveCinemaTimeline(manifest, words);
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
     const { captionRects, focalRects } = buildPackedFrames(
       timeline,
@@ -775,7 +769,7 @@ export function createCinemaPreviewEngine() {
       resolved.manifest.scene,
     );
     const holdFrames = filmHoldFrames(slug);
-    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}) });
+    const key = keyOf({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}) });
     const outDir = path.join(rootDir, "shots", key);
     fs.mkdirSync(outDir, { recursive: true });
     const tmpManifestPath = path.join(outDir, "manifest.json");
@@ -829,7 +823,7 @@ export function createCinemaPreviewEngine() {
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const baseTimeline = resolveCinemaTimeline(manifest, words);
     const atlasSpec = scene.buildAtlasSpec(baseTimeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
 
     const isWide = manifest.width > manifest.height;

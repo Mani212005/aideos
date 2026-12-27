@@ -11,6 +11,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
 import { AllCheckError } from "./types";
+import { shellQuote } from "../proc";
 
 /** Runs Herdr against exactly one server, without opening a window in tests. */
 export type HerdrRun = (args: string[], env: { HERDR_SOCKET_PATH: string }) => { status: number | null; stdout: string; stderr: string };
@@ -72,11 +73,6 @@ export const realHerdr: HerdrRun = (args, target) => {
 export function herdrSocket(env: NodeJS.ProcessEnv = environment): string {
   if (env.HERDR_ENV === "1" && env.HERDR_SOCKET_PATH) return env.HERDR_SOCKET_PATH;
   return path.join(env.HOME || os.homedir(), ".config", "herdr", "herdr.sock");
-}
-
-// Quotes an arbitrary value for the launch shell or a paste-ready attach command.
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 // Includes the server in every attach hint because pane ids and agent names are server-local.

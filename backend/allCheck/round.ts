@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { renderVideoForSlug, assertSlugDeliverable } from "./render";
+import { backupPath } from "./best";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
@@ -244,7 +245,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
   const dir = roundDir(slug, round);
   fs.mkdirSync(dir, { recursive: true });
 
-  const backup = path.join(allCheckDir(slug), "backups", `film.round-${round}.json`);
+  const backup = backupPath(slug, round);
   if (!fs.existsSync(backup)) {
     fs.mkdirSync(path.dirname(backup), { recursive: true });
     fs.copyFileSync(path.join(pkg, "film.json"), backup);
@@ -278,7 +279,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
 
 // Runs a measured round for one format or both, enforcing the round budget.
 export async function runRound(
-  req: { slug: string; format: CheckFormat | "both"; round?: number; stillEverySec?: number; skipRender?: boolean },
+  req: Omit<RoundRequest, "format"> & { format: CheckFormat | "both" },
   deps: RoundDeps,
 ): Promise<FormatRoundRecord[]> {
   const config = readConfig(req.slug);

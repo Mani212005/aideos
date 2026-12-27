@@ -98,29 +98,18 @@ export function resolvePackageLookPlan(options: {
     return { kind: "absent", lookHash: null, cutHash: null, plan: null, expectedShots: null };
   }
   const lookHash = fileSha256(lookPath);
+  // A look plan that cannot be used for this format, and why.
+  const failed = (kind: Exclude<FormatPlanSourceKind, "absent" | "long" | "kept-from-cut">, reason: string, cutHash: string | null = null): FormatPlanSelection =>
+    ({ kind, lookHash, cutHash, plan: null, expectedShots: null, reason });
   let longLook: LookPlan;
   try {
     const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookPath, "utf8")));
     if (!parsed.success) {
-      return {
-        kind: "invalid",
-        lookHash,
-        cutHash: null,
-        plan: null,
-        expectedShots: null,
-        reason: "design/look.json failed schema validation",
-      };
+      return failed("invalid", "design/look.json failed schema validation");
     }
     longLook = parsed.data;
   } catch (err) {
-    return {
-      kind: "invalid",
-      lookHash,
-      cutHash: null,
-      plan: null,
-      expectedShots: null,
-      reason: `could not read design/look.json: ${err instanceof Error ? err.message : String(err)}`,
-    };
+    return failed("invalid", `could not read design/look.json: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   if (format === "long") {
@@ -165,14 +154,7 @@ export function resolvePackageLookPlan(options: {
   }
 
   if (!hasCutFile) {
-    return {
-      kind: "missing-cut",
-      lookHash,
-      cutHash: null,
-      plan: null,
-      expectedShots: null,
-      reason: "derived reel is missing reel/cut.json; expected kept shots cannot be inferred from the rendered film",
-    };
+    return failed("missing-cut", "derived reel is missing reel/cut.json; expected kept shots cannot be inferred from the rendered film");
   }
 
   const cutHash = fileSha256(cutPath);
@@ -180,37 +162,16 @@ export function resolvePackageLookPlan(options: {
   try {
     cutRaw = JSON.parse(fs.readFileSync(cutPath, "utf8"));
   } catch (err) {
-    return {
-      kind: "invalid",
-      lookHash,
-      cutHash,
-      plan: null,
-      expectedShots: null,
-      reason: `could not parse reel/cut.json: ${err instanceof Error ? err.message : String(err)}`,
-    };
+    return failed("invalid", `could not parse reel/cut.json: ${err instanceof Error ? err.message : String(err)}`, cutHash);
   }
   const parsedCut = reelCutSchema.safeParse(cutRaw);
   if (!parsedCut.success) {
-    return {
-      kind: "invalid",
-      lookHash,
-      cutHash,
-      plan: null,
-      expectedShots: null,
-      reason: "reel/cut.json failed schema validation",
-    };
+    return failed("invalid", "reel/cut.json failed schema validation", cutHash);
   }
   const cut = parsedCut.data;
 
   if (!longFilm) {
-    return {
-      kind: "stale-cut",
-      lookHash,
-      cutHash,
-      plan: null,
-      expectedShots: null,
-      reason: "long film.json is missing or unreadable; cannot validate reel/cut.json hashes",
-    };
+    return failed("stale-cut", "long film.json is missing or unreadable; cannot validate reel/cut.json hashes", cutHash);
   }
 
   // Validate reel/cut.json shot coverage, order, and long narration hashes against film.json.
@@ -242,14 +203,7 @@ export function resolvePackageLookPlan(options: {
   }
 
   if (staleReasons.length) {
-    return {
-      kind: "stale-cut",
-      lookHash,
-      cutHash,
-      plan: null,
-      expectedShots: null,
-      reason: `reel/cut.json is stale: ${staleReasons.join("; ")}`,
-    };
+    return failed("stale-cut", `reel/cut.json is stale: ${staleReasons.join("; ")}`, cutHash);
   }
 
   const dropped = new Set(cut.shots.flatMap((entry) => ("drop" in entry ? [entry.id] : [])));

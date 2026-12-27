@@ -11,6 +11,7 @@ import fs from "fs";
 import path from "path";
 import { packageDir } from "./filmStore";
 import { applyStageEvent } from "./runMachine";
+import { processAlive } from "../proc";
 import { productionControlsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { PRODUCTION_STAGES, ProductionError, type BrollClip, type RenderedOutput, type RunState, type StageRecord } from "./types";
 
@@ -49,16 +50,6 @@ function validBrollClip(value: unknown): value is BrollClip {
   return typeof clip === "object" && clip !== null && typeof clip.shotId === "string" && typeof clip.prompt === "string" &&
     typeof clip.path === "string" && typeof clip.staticPath === "string" && typeof clip.durationSec === "number" &&
     typeof clip.width === "number" && typeof clip.height === "number";
-}
-
-// True when a process with this id is alive (a permission error still means it exists).
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /** Persists run state atomically so a kill mid-write never leaves a torn file. */
