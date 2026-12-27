@@ -3,7 +3,7 @@
  * or templates policies. Inline stops for the invoking agent when nobody listens; server uses the
  * film's own agent session (else the explicit generation override). Every authored design passes the shared build before reaching film.json.
  * Inputs and outputs: Film, briefs and delivery policy -> validated look plan or scene design outcome.
- * Used by: backend/pipeline/run.ts, backend/designSpec/motionRequests.ts.
+ * Used by: backend/pipeline/run.ts, backend/designSpec/motionRequests.ts, backend/server/routes/design.ts.
  */
 
 import { environment } from "../env";
