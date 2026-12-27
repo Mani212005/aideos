@@ -5,6 +5,7 @@
  */
 
 import type { AgentAlternative, AgentId, Job } from "../agentRun/connectionTypes";
+import type { ChatChange } from "../studioChat/types";
 
 /** Who does a job. Without a model or a thinking level the maker's own choice counts. */
 export interface Seat {
@@ -31,6 +32,12 @@ export interface FilmTeam {
 
 type WorkState = "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
 
+/** What a piece of work changed, as the owner sees it. */
+export type WorkChange = Omit<ChatChange, "afterRev"> & {
+  /** Why it cannot be taken back alone: what others changed too while it was going on. */
+  blocked?: string[];
+};
+
 /** One piece of work somebody of the team has. */
 export interface Work {
   id: string;
@@ -52,7 +59,9 @@ export interface Work {
   endedAt?: string;
   /** Its last words, at most 10 lines: the hand-over to the next job. */
   result?: string;
-  /** True when the team is through with the film and only the owner's export is left. */
+  /** What it changed in the film; a Lead's holds everything its jobs changed. */
+  change?: WorkChange;
+  /** True when the team is through with the film and only the owner's export is left. While it asks the owner, this means a plain yes ends the wish: answer { done: true }. */
   readyToExport?: true;
 }
 

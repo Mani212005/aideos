@@ -251,6 +251,38 @@ test("Team at work: the Lead gives jobs, frees its place, and is called again wi
   assert.deepEqual([state(lead).state, state(lead).readyToExport], ["done", true], "it does not ask twice about the same film");
 });
 
+test("Team at work: a plain yes to the film ends the wish without calling the Lead again, and answers nothing else", async (t) => {
+  const { runner, turns, start, state } = team(t, "work-yes");
+  const lead = await start("orchestrator", "calmer");
+  await runner.give(lead, "flow", "slower");
+  await turns[1].end({});
+  runner.ask(lead, "How slow?");
+  await turns[0].end({});
+  assert.throws(() => runner.agree("work-yes", lead), /not waiting for your yes/, "a question in words needs words");
+  runner.answer("work-yes", lead, "Very.");
+  await settled();
+  await turns[2].end({ output: "It is slower." });
+  assert.equal(state(lead).state, "needs_you");
+  assert.equal(runner.agree("work-yes", lead).state, "done");
+  await settled();
+  assert.deepEqual([turns.length, state(lead).readyToExport, state(lead).result, state(lead).question], [3, true, "It is slower.", undefined]);
+});
+
+test("Team at work: when the Lead fails, its running jobs may end, waiting ones do not start, and the list says so", async (t) => {
+  const { runner, turns, refused, start, state } = team(t, "work-lead-fails");
+  const lead = await start("orchestrator", "calmer");
+  const flow = await runner.give(lead, "flow", "slower"), pictures = await runner.give(lead, "pictures", "bright"), review = await runner.give(lead, "review", "look");
+  await settled();
+  refused.set("claude", { message: "Allowance empty.", alternatives: [] });
+  await turns[2].end({ ok: false, stop: "error", hint: "Allowance empty.", alternatives: [] });
+  assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "waiting", "waiting"]);
+  await turns[0].end({ ok: false, stop: "error", output: "It broke." });
+  assert.deepEqual([state(flow.id).state, state(pictures.id).state, state(review.id).state], ["working", "stopped", "stopped"]);
+  assert.equal(state(lead).result, "It broke.\nStill at work: Flow. What they do stays in the film. Not started any more: Pictures and Final review.");
+  await turns[1].end({ output: "Slower." });
+  assert.deepEqual([state(flow.id).state, state(lead).state, turns.length], ["done", "failed", 3]);
+});
+
 test("Team at work: with the owner's stops off the Lead goes on by itself and ends as ready to export; stopping it stops its jobs", async (t) => {
   const { runner, turns, start, state, teams } = team(t, "work-free");
   await teams.save("work-free", { stops: { afterScript: false, beforeExport: false } });

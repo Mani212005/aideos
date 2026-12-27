@@ -1,7 +1,7 @@
 /**
  * File Description: A copy of a film as it was before an agent worked on it: film.json, its design with the build records, its drawings and its generated pictures. Undo puts such a copy back, and a design file an agent left half done goes back by itself. The film is only written through the guarded film store.
  * Inputs and outputs: a film id and a folder -> the copy in that folder, what it holds, and the film put back.
- * Used by: backend/filmWatch/agentWrites.ts, backend/studioChat/chat.ts, backend/studioChat/store.ts.
+ * Used by: backend/filmWatch/agentWrites.ts, backend/filmWatch/workRecord.ts, backend/studioChat/chat.ts, backend/studioChat/store.ts.
  */
 
 import fs from "node:fs";
@@ -63,7 +63,11 @@ function mirrorDesign(from: string, to: string, parts: readonly string[]): void 
 
 /** Reads every design file and SVG drawing of a film into memory for per-step rollback checks (generated pictures stay as unused takes on failure). */
 export function readDesignState(filmId: string): Map<string, Buffer> {
-  const pkg = filmFolder(filmId);
+  return designStateIn(filmFolder(filmId));
+}
+
+/** Reads every design file and SVG drawing of a film's folder or of a copy of one. */
+export function designStateIn(pkg: string): Map<string, Buffer> {
   const out = new Map<string, Buffer>();
   for (const rel of DESIGN_FILES) {
     const full = path.join(pkg, rel);
@@ -94,12 +98,24 @@ export function restoreAgentDesignWrites(
     if (!prev) {
       fs.rmSync(full, { force: true });
     } else {
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      const temp = `${full}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, prev);
-      fs.renameSync(temp, full);
+      writeWhole(full, prev);
     }
   }
+}
+
+// Writes one file in one step, so nobody reads half of it.
+function writeWhole(file: string, contents: Buffer): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, contents);
+  fs.renameSync(temp, file);
+}
+
+// Makes the design files and drawings of a folder exactly these; files that are the same already are left alone.
+function writeDesignState(folder: string, design: Map<string, Buffer>): void {
+  const now = designStateIn(folder);
+  for (const rel of now.keys()) if (!design.has(rel)) fs.rmSync(path.join(folder, rel), { force: true });
+  for (const [rel, contents] of design) if (!now.get(rel)?.equals(contents)) writeWhole(path.join(folder, rel), contents);
 }
 
 /** The film and the drawings as they were before the agent worked. */
@@ -123,6 +139,21 @@ export function copyFilm(filmId: string, dir: string): void {
   const pictures = path.join(filmFolder(filmId), GENERATED);
   for (const name of [".png", ".json"].flatMap((ending) => filesIn(pictures, ending))) mirrorFile(path.join(pictures, name), path.join(dir, GENERATED, name));
   writeJsonAtomic(path.join(dir, "before.json"), { text: stored.text, handEdited: isHandEdited(filmId), parts: COPIED });
+}
+
+/** Brings a copy up to date with changes that shall not be taken back with it; its pictures stay as they are. */
+export function updateCopy(dir: string, text: string, handEdited: boolean, design: Map<string, Buffer>): void {
+  writeDesignState(dir, design);
+  writeJsonAtomic(path.join(dir, "before.json"), { text, handEdited, parts: COPIED });
+}
+
+/** Puts these design files and drawings into a film, with the pictures of a copy when it is given. */
+export function putDesignBack(filmId: string, design: Map<string, Buffer>, copy: string | null): void {
+  const pkg = filmFolder(filmId);
+  writeDesignState(pkg, design);
+  if (copy) putPicturesBack(path.join(copy, GENERATED), pkg);
+  showPinnedTakes(filmId);
+  buildSvgSources();
 }
 
 /** The copy in a folder, or null when it is gone. */
