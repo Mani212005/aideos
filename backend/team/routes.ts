@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { handleApprovalRoute } from "../filmApproval/routes";
+import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
@@ -14,10 +15,7 @@ import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStor
 import { JOBS } from "./types";
 
 /** What the team routes borrow from the Studio server. */
-interface TeamRouteDeps {
-  readBody: (req: IncomingMessage) => Promise<unknown>;
-  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
-  isLocal: (req: IncomingMessage) => boolean;
+interface TeamRouteDeps extends StudioRouteDeps {
   store?: TeamStore;
   runner?: TeamRunner;
 }

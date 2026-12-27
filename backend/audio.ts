@@ -32,6 +32,7 @@ import { takesVoiceKey, withTakes, type TakeChoice, type TakeSelector, type Take
 import { createTtsBackend, PCM_SAMPLE_RATE, type TtsBackend, type TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
+import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import {
   checkNarrationFlow,
   DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
@@ -47,7 +48,6 @@ import {
   mergePronunciationLexicon,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
-  stripSpokenMarkup,
   toSpokenForm,
   type PronunciationCheckReport,
   type PronunciationEntry,
@@ -82,7 +82,6 @@ export { detectChapterStartsFromScript } from "./scriptIntake";
 export { splitIntoSentences, splitSentencesForTTS, checkNarrationFlow, NarrationFlowError } from "./narrationFlow";
 export {
   toSpokenForm,
-  stripSpokenMarkup,
   checkNarrationPronunciation,
   DEFAULT_PRONUNCIATION_LEXICON,
   PronunciationCheckError,

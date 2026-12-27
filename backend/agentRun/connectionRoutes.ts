@@ -8,14 +8,12 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import type { StudioRouteDeps } from "../server/http";
 import { isRunAgent } from "./agents";
 import { connectionManager, type ConnectionManager } from "./connections";
 
 /** What the connection routes borrow from the Studio server. */
-export interface ConnectionRouteDeps {
-  readBody: (req: IncomingMessage) => Promise<unknown>;
-  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
-  isLocal: (req: IncomingMessage) => boolean;
+export interface ConnectionRouteDeps extends StudioRouteDeps {
   manager?: ConnectionManager;
 }
 

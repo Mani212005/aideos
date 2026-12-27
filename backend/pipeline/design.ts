@@ -25,7 +25,7 @@ import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 import { parseClaudeScript, buildBlocksForPrimitive, chaptersBySection, MAX_CHAPTERS, type ScriptSegment } from "../scriptIntake";
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
 import type { SegmentAudioInfo } from "../audio";
-import { stripSpokenMarkup } from "../narrationPronunciation";
+import { stripSpokenMarkup } from "../../src/dl/spokenMarkup";
 import { shotDurationsOnMillisecondGrid } from "../pcm";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";

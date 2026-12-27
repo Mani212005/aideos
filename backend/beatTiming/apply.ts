@@ -17,16 +17,15 @@ import { loadAudioLibrary } from "../audioLibrary/library";
 import { resolveAudioSourcePath } from "../audio";
 import { checkFilmDesign, narratorContext } from "../designCheck/designCheck";
 import { speechWindows } from "../soundtrack";
+import type { TimedWord } from "../pcm";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatPlanInput, type MusicSpan, type Span } from "./plan";
 import { holderOf, sha256, withoutBeatTiming } from "./record";
 
-interface MeasuredWord { word: string; punctuated_word?: string; start: number; end: number }
-
 // Reads the measured words that lie beside a narration file.
-function measuredWords(file: string): MeasuredWord[] {
+function measuredWords(file: string): TimedWord[] {
   const measured = path.join(path.dirname(file), "voiceover_words.json");
-  return fs.existsSync(measured) ? (JSON.parse(fs.readFileSync(measured, "utf8")) as { words?: MeasuredWord[] }).words ?? [] : [];
+  return fs.existsSync(measured) ? (JSON.parse(fs.readFileSync(measured, "utf8")) as { words?: TimedWord[] }).words ?? [] : [];
 }
 
 // Whether the film plays its narration file as it was recorded, so times measured in the file are times in the film.

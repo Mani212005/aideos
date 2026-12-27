@@ -13,6 +13,13 @@ import { CorruptFilmError, readStoredFilm } from "../pipeline/filmStore";
 import { applyStudioCorsHeaders, resolveResourcePolicy } from "../studioApiGuard";
 import { bodyLimitFor, readJsonBody } from "../studioRequest";
 
+/** What a route file borrows from the Studio server: the body reader, the JSON reply and the check that a request comes from this machine. */
+export interface StudioRouteDeps {
+  readBody: (req: IncomingMessage) => Promise<unknown>;
+  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
+  isLocal: (req: IncomingMessage) => boolean;
+}
+
 // Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
 export function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
   const stored = readStoredFilm(id);

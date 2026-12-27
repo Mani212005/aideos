@@ -23,11 +23,11 @@ import {
   PRONUNCIATION_CHECK_ENV,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
-  stripSpokenMarkup,
   toSpokenForm,
   verifyPronunciationTranscript,
   type PronunciationEntry,
 } from "./narrationPronunciation";
+import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { lexiconVoiceKey, lineVoiceKey, produceAudioPipeline } from "./audio";
 import { pacedVoiceKey, unpacedVoiceKey } from "./voiceLines";
 import type { TtsBackend } from "./tts";
