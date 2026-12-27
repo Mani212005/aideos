@@ -412,8 +412,6 @@ export class AgentRunner {
     let scratch: string | undefined;
     let result: RunResult;
     let answer = "";
-    // With the team at work the task may have to wait here for one of its agents to end.
-    const freeSlot = await takeProgramSlot(current.abort.signal);
     try {
       const queued = taskQueue.getTask(task.id);
       if (queued?.status === "pending") taskQueue.claimTask(task.id, `studio:${choice.agent}`);
@@ -423,6 +421,8 @@ export class AgentRunner {
       current.workDir = begun?.folder ?? scratch;
       // A chat may touch only the film it is about; the endpoint holds the agent to it.
       const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
+      // With the team at work the task may have to wait here for one of its agents to end.
+      const freeSlot = await takeProgramSlot(current.abort.signal);
       const ran = await runSeat(
         { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
         chat
@@ -433,7 +433,7 @@ export class AgentRunner {
           : trace.onEvent,
         (note) => this.record(note),
         current.abort.signal,
-      );
+      ).finally(freeSlot);
       trace.finish(ran.stop);
       const { ok, cancelled } = ran;
       answer = ran.output.trim();
@@ -453,7 +453,6 @@ export class AgentRunner {
       trace.finish("error");
       result = { taskId: task.id, ok: false, exitCode: null, stop: "error", summary: err instanceof Error ? err.message : String(err), endedAt: new Date().toISOString() };
     } finally {
-      freeSlot();
       if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     }
 
