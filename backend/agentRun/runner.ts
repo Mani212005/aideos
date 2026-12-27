@@ -23,6 +23,7 @@ import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { RunEvent, RunStop } from "./driver";
+import { takeProgramSlot } from "./programSlots";
 import { runSeat } from "./seatRun";
 
 /** Longest a single task may run before it is stopped. */
@@ -411,6 +412,8 @@ export class AgentRunner {
     let scratch: string | undefined;
     let result: RunResult;
     let answer = "";
+    // With the team at work the task may have to wait here for one of its agents to end.
+    const freeSlot = await takeProgramSlot(current.abort.signal);
     try {
       const queued = taskQueue.getTask(task.id);
       if (queued?.status === "pending") taskQueue.claimTask(task.id, `studio:${choice.agent}`);
@@ -450,6 +453,7 @@ export class AgentRunner {
       trace.finish("error");
       result = { taskId: task.id, ok: false, exitCode: null, stop: "error", summary: err instanceof Error ? err.message : String(err), endedAt: new Date().toISOString() };
     } finally {
+      freeSlot();
       if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
     }
 

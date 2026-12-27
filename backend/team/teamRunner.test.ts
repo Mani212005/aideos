@@ -1,0 +1,172 @@
+/**
+ * File Description: Tests for the teams at work, with stand-in makers that end when the test says so: how many run at once, one writer per file, stop, a maker that cannot go on, a question to the owner, and what a restarted Studio shows.
+ * Inputs and outputs: work given to a team in scratch film folders -> assertions on the work list, its events and work.json.
+ * Used by: npm test (backend/**\/*.test.ts glob).
+ */
+
+import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import type { RunEvent } from "../agentRun/driver";
+import { takeProgramSlot } from "../agentRun/programSlots";
+import type { runSeat } from "../agentRun/seatRun";
+import { TeamRunner, type SeatRefusal } from "./teamRunner";
+import { TeamStore } from "./teamStore";
+import type { Seat, Team, Work } from "./types";
+
+type Outcome = Awaited<ReturnType<typeof runSeat>>;
+const DONE: Outcome = { ok: true, cancelled: false, stop: "end_turn", exitCode: 0, output: "" };
+const all = (seat: Seat): Team => ({ orchestrator: seat, script: seat, pictures: seat, flow: seat, review: seat });
+
+// One turn a stand-in maker has been given; the test decides what it does and how it ends.
+interface Turn {
+  options: Parameters<typeof runSeat>[0];
+  say: (event: RunEvent) => void;
+  end: (outcome: Partial<Outcome>) => Promise<void>;
+}
+
+// Lets everything that is ready to go on do so.
+const settled = () => new Promise<void>((resolve) => setImmediate(() => setImmediate(resolve)));
+
+// A film with a team of stand-ins.
+function team(t: test.TestContext, film: string) {
+  const folder = path.join(TEST_VIDEOS_DIR, film);
+  fs.mkdirSync(folder);
+  const teams = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
+  const turns: Turn[] = [];
+  const refused = new Map<string, SeatRefusal>();
+  const world = { busy: null as string | null };
+  const make = () => new TeamRunner({
+    teams,
+    runSeat: (options, say, _note, signal) => new Promise((resolve) => {
+      const end = async (outcome: Partial<Outcome>) => { resolve({ ...DONE, ...outcome }); await settled(); };
+      signal.addEventListener("abort", () => void end({ ok: false, cancelled: true, stop: "cancelled" }), { once: true });
+      turns.push({ options, say, end });
+    }),
+    turn: { env: {}, timeoutMs: 1, killGraceMs: 1, cancelWaitMs: 1, idleTimeoutMs: 1, agyMarkerFile: "" },
+    toolsUrl: (id) => `http://tools/?work=${id}`,
+    refuseSeat: async (seat) => refused.get(seat.agent) ?? null,
+    busyWith: () => world.busy,
+    prompt: (_film, work) => `ORDER ${work.what}`,
+    doing: (tool) => ({ aideos_write_file: "Drawing" })[tool] ?? "Working",
+    tmpDir: folder,
+  });
+  const runner = make();
+  t.after(async () => {
+    runner.stopAll(film);
+    await runner.whenIdle();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  // Starts a job and waits until its maker has it or it stands in the row.
+  const start = async (...job: Parameters<TeamRunner["start"]> extends [string, ...infer Rest] ? Rest : never) => { const work = await runner.start(film, ...job); await settled(); return work.id; };
+  const state = (id: string) => runner.list(film).find((work) => work.id === id)!;
+  return { runner, make, teams, turns, refused, world, start, state, folder };
+}
+
+test("Team at work: three agents at once with the other Studio tasks counted in, and never two Leads", async (t) => {
+  const { runner, turns, start, state } = team(t, "work-three");
+  const chatEnds = await takeProgramSlot(new AbortController().signal);
+  const lead = await start("orchestrator", "lead the film");
+  const second = await start("orchestrator", "and another wish");
+  const script = await start("script", "write it");
+  const pictures = await start("pictures", "draw it");
+  assert.deepEqual([lead, second, script, pictures].map((id) => state(id).state), ["working", "waiting", "working", "waiting"], "the chat has the third place");
+
+  chatEnds();
+  chatEnds();
+  await settled();
+  assert.deepEqual([state(second).state, state(pictures).state], ["waiting", "working"], "the free place goes to a job, not to a second Lead");
+  assert.equal(turns.length, 3);
+
+  await turns[1].end({ output: Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n") });
+  assert.equal(state(script).state, "done");
+  assert.deepEqual(state(script).result!.split("\n"), Array.from({ length: 10 }, (_, i) => `line ${i + 21}`), "ten lines are handed over");
+  assert.equal(state(second).state, "waiting");
+  await turns[0].end({});
+  assert.equal(state(second).state, "working", "the next Lead starts when the first is done");
+  assert.equal(runner.stopAll("work-three"), 2);
+});
+
+test("Team at work: a file has one writer, and is free again however that work ended", async (t) => {
+  const { runner, turns, start, state } = team(t, "work-files");
+  const file = "design/design.json";
+  for (const how of ["done", "crashed", "stopped"] as const) {
+    const holder = await start("pictures", "first");
+    const { end } = turns[turns.length - 1];
+    const next = await start("flow", "second");
+    assert.equal(runner.takeFile(holder, file), null);
+    assert.equal(runner.takeFile(holder, "design/../design/design.json"), null, "its own file stays its own");
+    assert.equal(runner.takeFile(next, file)?.what, "first", "the other one is told who has it");
+    if (how === "stopped") runner.stop("work-files", holder);
+    else await end(how === "done" ? {} : { ok: false, stop: "error", output: "boom" });
+    await settled();
+    assert.equal(state(holder).state, how === "crashed" ? "failed" : how);
+    assert.equal(runner.takeFile(next, file), null, `free after the first was ${how}`);
+    assert.throws(() => runner.takeFile(holder, file), /over/, "work that is over takes nothing");
+    runner.stop("work-files", next);
+    await settled();
+  }
+});
+
+test("Team at work: work whose maker runs out waits with the reason, keeps its place, and goes on in the seat the owner gives it", async (t) => {
+  const { runner, teams, turns, refused, start, state } = team(t, "work-empty");
+  const id = await start("pictures", "draw the lighthouse");
+  turns[0].say({ type: "session", id: "claude-session" });
+  const empty = { message: "Allowance empty, back at 09:30.", alternatives: [{ id: "agy" as const, name: "Gemini" }] };
+  refused.set("claude", empty);
+  await turns[0].end({ ok: false, stop: "error", hint: empty.message, alternatives: empty.alternatives });
+  assert.deepEqual({ state: state(id).state, now: state(id).now, alternatives: state(id).alternatives }, { state: "waiting", now: empty.message, alternatives: empty.alternatives });
+
+  runner.reconsider();
+  await settled();
+  assert.equal(state(id).state, "waiting", "it looks again and never changes the maker by itself");
+  assert.equal(turns.length, 1);
+  await assert.rejects(runner.start("work-empty", "flow", "move it"), /Allowance empty, back at 09:30/, "new work for that maker is refused with the reason");
+
+  await teams.save("work-empty", { team: { ...all({ agent: "claude" }), pictures: { agent: "agy", model: "flash" } } });
+  runner.reconsider("work-empty");
+  await settled();
+  assert.deepEqual([state(id).state, state(id).seat, state(id).alternatives], ["working", { agent: "agy", model: "flash" }, undefined]);
+  assert.deepEqual([turns[1].options.agent, turns[1].options.model, turns[1].options.conversation?.session, turns[1].options.prompt], ["agy", "flash", undefined, "ORDER draw the lighthouse"], "the new maker gets the whole order and not the other one's session");
+  await turns[1].end({ output: "Drawn." });
+  assert.equal(state(id).result, "Drawn.");
+});
+
+test("Team at work: a question waits for the owner without holding a place, and the answer goes on in the same session", async (t) => {
+  const { runner, turns, start, state } = team(t, "work-asks");
+  const heard: Work[][] = [];
+  const deaf = runner.listen("work-asks", (work) => heard.push(work));
+  const id = await start("script", "write it");
+  turns[0].say({ type: "session", id: "s1" });
+  turns[0].say({ type: "tool", id: "1", title: "aideos_write_file", status: "in_progress", input: { sceneId: "beat-04" } });
+  assert.deepEqual([state(id).now, state(id).sceneId], ["Drawing", "beat-04"]);
+  runner.ask(id, "Short or long?");
+  await turns[0].end({});
+  assert.deepEqual([state(id).state, state(id).question, runner.running(id)], ["needs_you", "Short or long?", null]);
+  assert.ok(fs.existsSync(turns[0].options.scratch));
+
+  assert.throws(() => runner.answer("work-asks", "nobody", "Short."), /no such work/);
+  runner.answer("work-asks", id, "Short.");
+  await settled();
+  assert.deepEqual([turns[1].options.conversation?.session, turns[1].options.scratch], ["s1", turns[0].options.scratch]);
+  assert.match(turns[1].options.prompt, /Short or long\?[^]*Short\./);
+  await turns[1].end({});
+  assert.ok(!fs.existsSync(turns[0].options.scratch), "its folder is removed at the end");
+  assert.deepEqual([...new Set(heard.map((work) => work[0].state))], ["waiting", "working", "needs_you", "done"]);
+  deaf();
+});
+
+test("Team at work: a restarted Studio shows unfinished work as stopped, and somebody else on the film is named", async (t) => {
+  const { make, turns, start, world, runner } = team(t, "work-again");
+  const finished = await start("script", "write it");
+  await turns[0].end({ output: "Written." });
+  const open = await start("pictures", "draw it");
+  world.busy = "Claude is answering in the chat of this film. The team can start afterwards.";
+  await assert.rejects(runner.start("work-again", "flow", "move it"), /in the chat of this film/);
+
+  const later = make().list("work-again");
+  assert.deepEqual(later.map(({ id, state, result }) => [id, state, result]), [[finished, "done", "Written."], [open, "stopped", "The Studio was closed while this was not finished. What is in the film stays."]]);
+  assert.equal(later[1].now, undefined);
+});

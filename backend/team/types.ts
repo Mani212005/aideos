@@ -1,10 +1,10 @@
 /**
- * File Description: The shapes of a film's team of agents: who has which job, and where the team waits for the owner.
+ * File Description: The shapes of a film's team of agents: who has which job, where the team waits for the owner, and one piece of its work.
  * Inputs and outputs: none -> types, and the jobs in the order a film needs them.
- * Used by: backend/team/teamStore.ts, backend/team/routes.ts.
+ * Used by: backend/team/*.
  */
 
-import type { AgentId, Job } from "../agentRun/connectionTypes";
+import type { AgentAlternative, AgentId, Job } from "../agentRun/connectionTypes";
 
 /** Who does a job. Without a model or a thinking level the maker's own choice counts. */
 export interface Seat {
@@ -27,6 +27,29 @@ export interface FilmTeam {
   /** True when this film has the owner's usual team. */
   usual: boolean;
   stops: Stops;
+}
+
+export type WorkState = "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
+
+/** One piece of work somebody of the team has. */
+export interface Work {
+  id: string;
+  job: Job;
+  seat: Seat;
+  state: WorkState;
+  /** What was asked for. */
+  what: string;
+  /** What it does now, or why it waits. */
+  now?: string;
+  /** Who could do it instead, while its own maker cannot work. */
+  alternatives?: AgentAlternative[];
+  /** What it asks the owner, while it needs them. */
+  question?: string;
+  sceneId?: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** Its last words, at most 10 lines: the hand-over to the next job. */
+  result?: string;
 }
 
 /** The jobs in the order a film needs them. */
