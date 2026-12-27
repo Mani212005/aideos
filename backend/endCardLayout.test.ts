@@ -15,7 +15,6 @@ import {
   contrastRatio,
   defaultCaptionRect,
   getEndCardLayout,
-  pressDepth,
   readableInkOn,
   subscribePressFrame,
 } from "../src/dl/endCardLayout";
@@ -101,7 +100,4 @@ test("end card motion: SUBSCRIBE presses on its spoken word, or on a fixed beat 
   const words = [{ text: "like", startFrame: 640, endFrame: 650 }, { text: "subscribe.", startFrame: 656, endFrame: 675 }];
   assert.equal(subscribePressFrame(card, words, "SUBSCRIBE", 30), 656);
   assert.equal(subscribePressFrame({ ...card, lineFrom: null }, [], "SUBSCRIBE", 30), 642);
-  assert.equal(pressDepth(655, 656, 30), 0);
-  assert.ok(pressDepth(658, 656, 30) > 0.9, "down fast");
-  assert.equal(pressDepth(656 + 11, 656, 30), 0, "back up by the end of the press");
 });

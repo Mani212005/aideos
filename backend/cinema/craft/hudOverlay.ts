@@ -251,20 +251,16 @@ function downscaleRgba(src: Buffer, srcW: number, srcH: number, dstW: number, ds
   return dst;
 }
 
-// Assembles a horizontal/grid contact sheet JPEG from RGBA panels using ffmpeg.
-export function writeContactSheetJpeg(
-  panels: readonly SheetPanel[],
-  outJpegPath: string,
-  options?: { columns?: number; panelWidth?: number; gap?: number },
-): void {
+// Assembles a contact sheet JPEG from RGBA panels using ffmpeg: five 320-pixel panels a row, 16 pixels apart.
+export function writeContactSheetJpeg(panels: readonly SheetPanel[], outJpegPath: string): void {
   if (panels.length === 0) {
     throw new Error("writeContactSheetJpeg requires at least one panel.");
   }
-  const cols = Math.min(panels.length, options?.columns ?? 5);
+  const cols = Math.min(panels.length, 5);
   const rows = Math.ceil(panels.length / cols);
-  const panelW = options?.panelWidth ?? 360;
+  const panelW = 320;
   const panelH = Math.round((panelW * panels[0].height) / panels[0].width);
-  const gap = options?.gap ?? 16;
+  const gap = 16;
 
   const sheetW = cols * panelW + (cols + 1) * gap;
   const sheetH = rows * panelH + (rows + 1) * gap;

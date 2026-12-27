@@ -52,7 +52,7 @@ function standInClip(c: EditContextClipSummary): Clip {
     case "video":
       return { ...base, kind: "video", payload: videoPayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "audio":
-      return { ...base, kind: "audio", payload: audioPayloadSchema.parse({ src: STAND_IN_SRC }) };
+      return { ...base, kind: "audio", payload: audioPayloadSchema.parse({ src: STAND_IN_SRC, speed: c.speed }) };
     case "image":
       return { ...base, kind: "image", payload: imagePayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "text":
@@ -199,11 +199,12 @@ export function validateEditProgram(
         break;
       }
 
+      case "hold_picture":
       case "split_at": {
         if (op.atSec < 0 || op.atSec > filmDuration + 5) {
           errors.push(`${opPrefix} atSec (${op.atSec}) is out of timeline bounds [0, ${filmDuration.toFixed(1)}]`);
         }
-        if (op.clipId && !knownClipIds.has(op.clipId)) {
+        if (op.op === "split_at" && op.clipId && !knownClipIds.has(op.clipId)) {
           errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
         }
         break;

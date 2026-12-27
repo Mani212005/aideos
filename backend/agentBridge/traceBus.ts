@@ -24,7 +24,6 @@ export interface TraceStep {
   durationMs?: number;
   createdAt: string;
   error?: string;
-  metadata?: Record<string, any>;
 }
 
 export type RecordStepInput = Partial<TraceStep> & Pick<TraceStep, "title">;
@@ -112,7 +111,6 @@ export class TraceBus {
       durationMs: input.durationMs,
       createdAt: input.createdAt || now.toISOString(),
       error: input.error,
-      metadata: input.metadata,
     };
 
     const existingIndex = this.steps.findIndex((s) => s.id === id);

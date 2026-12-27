@@ -11,6 +11,7 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import type { Film } from "../../src/dl/schema";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { detectFillers } from "../editContext/detectFillers";
+import { spokenWords } from "../editContext/spokenWords";
 import { detectSilences } from "../editContext/detectSilences";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { appendEditProvenanceRecord, readEditProvenanceLog } from "../editPlanner/provenanceLog";
@@ -43,7 +44,8 @@ function rememberPlanned(slug: string, stored: StoredFilm): void {
 function editContextOf(film: Film, slug: string) {
   const layered = convertFilmToLayeredFilm(film);
   // A corrupt transcript is reported, not silently planned without.
-  const { words, warning } = readTranscriptWords(slug);
+  const { words: recording, warning } = readTranscriptWords(slug);
+  const words = spokenWords(layered, recording);
   const clipsEnd = layered.clips.reduce((max, clip) => Math.max(max, clip.position + (clip.end - clip.start)), 0);
   const shotsEnd = film.shots.reduce((sum, shot) => sum + (shot.dur || 3), 0);
   const context = buildEditContext(layered, words, detectFillers(words), detectSilences(words), {
@@ -51,7 +53,7 @@ function editContextOf(film: Film, slug: string) {
     durationSec: clipsEnd || shotsEnd || 30,
     accent: film.accent,
     theme: film.theme,
-  });
+  }, recording);
   return { context, warnings: warning ? [warning] : [] };
 }
 
@@ -89,8 +91,8 @@ export function registerEditTools(server: McpServer): void {
       title: "Edit an Aideos film",
       description:
         "Applies edit steps to a film's timeline in one write, so they are one change and one undo; if one step does not fit, nothing is changed and the answer says why. " +
-        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place, the title of the film, accent colour, theme. " +
-        "Call aideos_edit_context first, for the times, the ids and the rev this tool needs. Text on screen never has long dashes.",
+        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), let a picture stand longer (hold_picture: everything after it starts later, and the voice goes on from its nearest pause), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place, the title of the film, accent colour, theme. " +
+        "A cut that would fall into a word goes into the nearest pause of the voice, and the answer says so. Call aideos_edit_context first, for the times, the ids and the rev this tool needs. Text on screen never has long dashes.",
       inputSchema: {
         slug: slugSchema,
         rev: z.string().min(1).describe("The rev aideos_edit_context gave: the film these steps were planned on. An edit the owner saved since then stays."),
@@ -116,6 +118,7 @@ export function registerEditTools(server: McpServer): void {
         return jsonResult({ slug, applied: false, dryRun, plan, ops: program, warnings });
       }
 
+      let notes: string[] = [];
       let rejected: ReturnType<typeof applyEditProgram>["rejected"] = [];
       // Makes the planned edit on the film as it is now; the owner may have saved it since the plan was made.
       const applyPlan = (current: Film): Film => {
@@ -123,6 +126,7 @@ export function registerEditTools(server: McpServer): void {
         const result = applyEditProgram(currentLayers, program, context);
         rejected = result.rejected;
         if (rejected.length > 0) throw new Error("Failed to apply planned operations");
+        notes = result.warnings;
         assertLayeredAssetsExist(result.film, { baseDir: path.join(ROOT, "public"), knownSources: layeredMediaSources(currentLayers) });
         return convertLayeredFilmToFilm(result.film, current);
       };
@@ -145,6 +149,7 @@ export function registerEditTools(server: McpServer): void {
           ...(rejected.length > 0 ? { rejected } : {}),
         });
       }
+      warnings.push(...notes);
       log();
       return jsonResult({
         slug,

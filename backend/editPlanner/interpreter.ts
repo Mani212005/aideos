@@ -12,6 +12,7 @@ import { DEFAULT_FPS } from "../../src/dl/defaults";
 
 import type { LayeredFilm, Clip, Layer } from "../../src/dl/layeredSchema";
 import type { EditContext } from "../editContext/buildEditContext";
+import { isVoiceClip, pauseNear, spokenWords, wordAt } from "../editContext/spokenWords";
 import type { EditOp } from "./schema";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
@@ -154,6 +155,33 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   // 3. Close the gap and shift all subsequent clips left across all lanes
   const closed = closeAudioGapWithDependencies(working, cutStart, gap);
   return closed.film;
+}
+
+/** How far a cut may move to reach a pause of the voice, and how far from the held picture the voice may pause (s). */
+const CUT_REACH_SEC = 0.5, HOLD_REACH_SEC = 1.5;
+
+// Moves a cut that would fall into a word to the nearest pause, and says so.
+function outOfWords(film: LayeredFilm, context: EditContext | undefined, sec: number, warnings: string[]): number {
+  const words = spokenWords(film, context?.recording ?? []), hit = wordAt(words, sec);
+  if (!hit) return sec;
+  const quiet = pauseNear(words, sec, CUT_REACH_SEC);
+  warnings.push(`The cut at ${sec.toFixed(2)} s would have fallen into the word "${hit.word}", so it is in the pause at ${quiet.toFixed(2)} s.`);
+  return quiet;
+}
+
+// Lets the scene at a moment stand longer. The scenes after it, the voice from its nearest pause on, and every sound and title from there start later by as much; music goes on.
+function holdPicture(film: LayeredFilm, recording: EditContext["recording"], atSec: number, seconds: number): LayeredFilm {
+  const endOf = (clip: Clip) => clip.position + clipDuration(clip), crosses = (clip: Clip, sec: number) => clip.position < sec - 0.005 && endOf(clip) > sec + 0.005;
+  const scene = film.clips.find((clip) => clip.layerId === CONVERTED_LAYER_IDS.animation && atSec > clip.position - 0.005 && atSec <= endOf(clip) + 0.005);
+  if (!scene) throw new Error(`There is no scene at ${atSec.toFixed(2)} s whose picture could stand longer.`);
+  const words = spokenWords(film, recording ?? []);
+  const quiet = words.length > 0 ? pauseNear(words, atSec, HOLD_REACH_SEC) : atSec, from = Math.min(quiet, endOf(scene));
+  if (film.clips.some((clip) => clip.kind === "video" && crosses(clip, from))) throw new Error("A video runs there, and a video cannot stand still.");
+  const cut = film.clips.filter((clip) => isVoiceClip(clip) && crosses(clip, quiet)).reduce((now, clip) => splitLayerClipAtTime(now, clip.id, quiet).film, film);
+  return { ...cut, clips: cut.clips.map((clip) => {
+    if (clip.id === scene.id || (clip.layerId === CONVERTED_LAYER_IDS.music && crosses(clip, from))) return { ...clip, end: round3(clip.end + seconds) };
+    return clip.position >= (isVoiceClip(clip) ? quiet : from) - 0.005 ? { ...clip, position: round3(clip.position + seconds) } : clip;
+  }) };
 }
 
 /** Heights of the named places of a title. The bottom is where a title without a spot goes. */
@@ -418,19 +446,21 @@ function applySingleOp(
     }
 
     case "trim_range": {
-      if (op.toSec <= op.fromSec) {
-        throw new Error(`Invalid trim_range: fromSec=${op.fromSec} >= toSec=${op.toSec}`);
-      }
-      working = cutAndRippleSpan(working, op.fromSec, op.toSec);
+      const [from, to] = [op.fromSec, op.toSec].map((sec) => outOfWords(working, context, sec, warnings));
+      if (to <= from) throw new Error(`There is nothing between the words from ${op.fromSec} s to ${op.toSec} s that could be cut.`);
+      working = cutAndRippleSpan(working, from, to);
       break;
     }
 
     case "split_at": {
-      if (op.clipId) {
-        working = splitLayerClipAtTime(working, op.clipId, op.atSec).film;
-      } else {
-        working = splitAllClipsCrossingTime(working, op.atSec);
-      }
+      const target = working.clips.find((clip) => clip.id === op.clipId);
+      const at = !target || isVoiceClip(target) ? outOfWords(working, context, op.atSec, warnings) : op.atSec;
+      working = op.clipId ? splitLayerClipAtTime(working, op.clipId, at).film : splitAllClipsCrossingTime(working, at);
+      break;
+    }
+
+    case "hold_picture": {
+      working = holdPicture(working, context?.recording, op.atSec, op.seconds);
       break;
     }
 

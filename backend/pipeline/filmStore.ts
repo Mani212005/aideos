@@ -463,16 +463,16 @@ function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): s
 
 /**
  * Puts the edits made to the film on disk into a film AIDeos made anew. `undesigned`: the new film comes from the script
- * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit.
+ * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit. `replace`: the parts whose new version was chosen over the edit.
  */
-export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
+export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false, replace }: { undesigned?: boolean; sameInputs?: boolean; replace?: ReadonlySet<string> } = {}): RemadeFilm {
   // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
   const { film: owners, uncut } = withUncutArtwork(current), now = withoutGenerated(withoutBeatTiming(owners));
   const next = asStored(remade, current), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
   const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));
-  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut });
+  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut, replace });
   return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, { ...made.film, scene: made.film.artworkBeforeCut?.scene ?? made.film.scene }, undesigned) : [] };
 }
 
