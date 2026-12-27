@@ -1,11 +1,13 @@
 /**
- * File Description: Behaviour tests for the Cinema software stage: opt-in key-lamp shadows, lighter cut edges, sheared-wall shading, supersampled edges, banded rendering and per-frame shadow reuse.
+ * File Description: Behaviour tests for the Cinema software stage: opt-in key-lamp shadows, lighter cut edges, sheared-wall shading, supersampled edges, banded rendering, per-frame shadow reuse and bounded shadow memory over a long film.
  * Inputs and outputs: Small hand-built stage frames -> assertions on rendered RGBA pixels.
  * Used by: bun run test (backend/**\/*.test.ts).
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { CinemaStageBuilder, rotXYZ, type AtlasMeta, type CameraOptions, type PackedFrame } from "./math3d";
 import { downsampleRgba, renderFrameSoftware, type SoftwareAtlas } from "./softwareStage";
 
@@ -184,4 +186,30 @@ test("interleaving the bands of two shadowed frames never reuses one frame's lam
   const rightBottom = renderFrameSoftware(right, ATLAS, WIDTH, HEIGHT, half, HEIGHT);
   assert.ok(Buffer.concat([leftTop, leftBottom]).equals(wholeLeft));
   assert.ok(Buffer.concat([rightTop, rightBottom]).equals(wholeRight));
+});
+
+test("shadow memory stays bounded while a film keeps all of its packed frames alive", () => {
+  // A film render holds every packed frame until it ends; shadow depth maps (megabytes each) must not pile up per frame.
+  v8.setFlagsFromString("--expose-gc");
+  const collect = vm.runInNewContext("gc") as () => void;
+  const held: PackedFrame[] = [];
+  // Renders one more distinct shadowed frame, keeps its packed frame like a film render does, and returns live ArrayBuffer bytes.
+  const renderAndMeasure = () => {
+    const stage = new CinemaStageBuilder(ATLAS_META, 0, WIDTH, HEIGHT);
+    stage.cam({ dist: 10, zoom: 0.5, shadow: 1, lampSize: 0.05, timeSec: held.length / 24 });
+    stage.box([0, 0, 0], [12, 8, 0.1], GROUND, { shine: 0 });
+    stage.box([held.length * 0.1 - 1, 0, 1.2], [1.2, 1.2, 0.05], CARD, { shine: 0 });
+    const frame = stage.pack();
+    held.push(frame);
+    renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT);
+    collect();
+    return process.memoryUsage().arrayBuffers;
+  };
+  renderAndMeasure();
+  const afterTwo = renderAndMeasure();
+  let afterTwelve = afterTwo;
+  for (let i = 0; i < 10; i++) afterTwelve = renderAndMeasure();
+  const grownMb = (afterTwelve - afterTwo) / 1e6;
+  assert.equal(held.length, 12);
+  assert.ok(grownMb < 8, `ten more held frames grew live buffers by ${grownMb.toFixed(1)} MB; shadow maps must not be kept per frame`);
 });
