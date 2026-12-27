@@ -102,6 +102,7 @@ Music, sound effects and a chosen ground are part of every film. Export refuses 
 | `voice`, `captions`, `music`, `sfx`, `cta`, `chapterRail` | `on` or `off` |
 | `tempo` | `quick`: a strong first 3 seconds and a change with a sound every few seconds. `free`: the film sets its own pace |
 | `narrationRate` | how fast the voice plays; 1 is as spoken. `--speed` sets it too |
+| `cadence` | Cinema only: `smooth-60`, `cinema-30`, `on-2s` or `on-3s` (frame rate and how many frames each picture is held) |
 | `timeSource` | `{ "kind": "narration" }`, or `{ "kind": "shots", "seconds": [4, 6, 5] }` for a film without a voice |
 | `background` | `"plain"` (you want it plain), `"textured"`, `"multi-ground"` or `{ "plain": "<reason>" }` |
 | `cutOnBeat` | `on` moves cuts to the beat of the music ([how](AUDIO_LIBRARY.md#cutting-on-the-beat)) |
