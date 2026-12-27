@@ -22,7 +22,7 @@ import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
 
-/** The most lines one job hands to the next. */
+/** The most lines one job hands to the next; empty ones do not count. */
 const HAND_OVER_LINES = 10;
 const HAND_OVER_CHARACTERS = 2000;
 /** How often work that waits for its maker looks whether that maker works again. */
@@ -616,7 +616,7 @@ export class TeamRunner {
 
     const order = this.deps.prompt(film, work);
     const ended = this.jobsOf(work.id).filter((job) => !job.told && !isUnfinished(job.work));
-    const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${job.result ?? "(none)"}`), ...(task.next ? [task.next] : [])];
+    const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`), ...(task.next ? [task.next] : [])];
     const goOn = [...news, "Go on with your job."].join("\n\n");
     const prompt = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     // A film that is only an idea has nothing to watch yet.
@@ -778,5 +778,13 @@ function fileKey(film: string, file: string): string {
 
 // Cuts an agent's last words to what one job hands to the next.
 function handOver(output: string): string {
-  return output.trim().split("\n").slice(-HAND_OVER_LINES).join("\n").slice(-HAND_OVER_CHARACTERS);
+  const lines = output.trim().split("\n");
+  const [first = 0] = lines.flatMap((line, at) => (line.trim() ? [at] : [])).slice(-HAND_OVER_LINES);
+  return lines.slice(first).join("\n").slice(-HAND_OVER_CHARACTERS);
+}
+
+/** What the Lead reads of a job it gave: its note, and every fault its check wrote down, because the note may be cut or leave one out. */
+export function noteOf({ result, check }: Work): string {
+  const faults = check?.state === "done" && check.faults.length > 0 ? `Every fault its check wrote down:\n${check.faults.map((fault) => `- ${fault}`).join("\n")}` : "";
+  return [result, faults].filter(Boolean).join("\n");
 }

@@ -111,6 +111,25 @@ test("three checks for one wish, counted over all its reviews; what was not carr
   assert.match((await review()).answer.text, /being checked/);
 });
 
+test("the Lead is told every fault of the check, also when the review's note is too long to be handed on whole", async (t) => {
+  const filmId = "check-handed-on", { give, runner, drawn, until, turns } = await desk(t, filmId);
+  const lead = await give(undefined, "check it");
+  const { id } = await runner.give(lead.work.id, "review", "check all of it");
+  lead.turn.end("Given.");
+  await until((all) => all.some((one) => one.id === id && one.state === "working"));
+  const review = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+  await review.call("aideos_check_film", { filmId });
+  drawn[0].end({ faults: ["captions: cut off at 0:12"], sheet: NONE });
+  await review.call("aideos_check_film", { filmId });
+  await review.call("aideos_note_stills", { filmId, faults: [{ atSec: 6.6, what: "a line is cut off at both edges" }] });
+  review.end(["Fault 1, the worst: a line is cut off.", ...Array.from({ length: 7 }, (_, i) => `Remark ${i}.`)].join("\n\n"));
+  const calls = () => turns.filter(({ mcpUrl }) => mcpUrl.endsWith(lead.work.id));
+  await until(() => calls().length === 2);
+  assert.match(calls()[1].prompt, /- captions: cut off at 0:12\n- Second 6\.6: a line is cut off at both edges/);
+  assert.match(calls()[1].prompt, /Fault 1, the worst/, "empty lines do not push the start of a short note out");
+  assert.match((await calls()[1].call("aideos_job_result", { filmId, id })).text, /- Second 6\.6: a line is cut off at both edges/);
+});
+
 test("Stop ends a check at once", async (t) => {
   const filmId = "check-stop", { give, runner, drawn } = await desk(t, filmId);
   const { work, call } = await give("review", "check");

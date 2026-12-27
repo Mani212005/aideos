@@ -20,7 +20,7 @@ import { afterFailedBuild, guarded, MAX_FIND_BYTES, registerFilmFileTools, reply
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "../mcp/wordTools";
-import type { TeamRunner } from "./teamRunner";
+import { noteOf, type TeamRunner } from "./teamRunner";
 import { JOB_LABEL, JOBS, type Work } from "./types";
 
 type Args = Record<string, unknown>;
@@ -214,7 +214,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     ({ id: jobId }) => {
       const given = team.given(id, jobId);
       if (!given) return reply("You gave no such job.", true);
-      return reply([`${JOB_LABEL[given.job]}: ${given.state}`, given.now, given.question && `It asked the owner: ${given.question}`, given.result].filter(Boolean).join("\n"));
+      return reply([`${JOB_LABEL[given.job]}: ${given.state}`, given.now, given.question && `It asked the owner: ${given.question}`, noteOf(given)].filter(Boolean).join("\n"));
     },
   );
   if (missing.size > 0) throw new Error(`no such tools for the job ${work.job}: ${[...missing].join(", ")}`);
