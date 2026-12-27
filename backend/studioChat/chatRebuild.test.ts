@@ -18,11 +18,12 @@ import { createChatMcpServer } from "../mcp/chatTools";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { filmFrom } from "../testSupport/fixtureFilms";
 import { getVideosDir } from "../videoPackageLoader";
-import { chatPrompt } from "./prompt";
 import { encodePng } from "../pictures/png";
+import { isDrawingInFilm, writeDesignFile } from "../mcp/designTools";
 import { readDesignState, readSnapshot, restoreAgentDesignWrites, restoreDesign, takeSnapshot } from "./store";
 import { addComment, markSent, showComments } from "./comments";
 import { describeChange } from "./changes";
+import { chatPrompt, chatRulesHash } from "./prompt";
 
 type RegisteredTool = {
   handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }>;
@@ -353,4 +354,94 @@ test("chat exposes picture hand-over tools confined to handoverDirs and a commen
   assert.equal(showComments(rebuildFilm.id, [message]).comments[0].state, "done");
   const undoneMessage = { ...message, change: { ...message.change, undone: true } };
   assert.equal(showComments(rebuildFilm.id, [undoneMessage]).comments[0].state, "open");
+});
+
+test("broken drawings are refused, drawing-in-film checks work for any write tool, rules hash resends updated rules, and new films do not get the older-film note", async (t) => {
+  const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "chat-guards");
+  patchFixtureId(pkg, id, "speculative-decoding-designed");
+  assert.equal(buildDesign(id, "agent").state, "passed");
+
+  // 1) Breaking an id in a drawing the film uses is refused and the original bytes stay intact.
+  const film = readStoredFilm(id)!.film;
+  const usedSvgRel = [film.scene?.background, ...(film.scene?.props ?? [])]
+    .map((asset) => (asset && "svgSource" in asset ? asset.svgSource : undefined))
+    .find((src): src is string => Boolean(src && src.endsWith(".svg")))!;
+  const relPath = usedSvgRel.replace(`videos/${id}/`, "");
+  assert.equal(isDrawingInFilm(film, id, relPath), true);
+  assert.equal(isDrawingInFilm(film, id, "visuals/unused-new.svg"), false);
+  const fullSvg = path.join(pkg, relPath);
+  const origSvg = fs.readFileSync(fullSvg, "utf8");
+  const firstId = /id="([^"]+)"/.exec(origSvg)?.[1];
+  if (firstId) {
+    assert.throws(() => writeDesignFile(id, relPath, origSvg.replace(`id="${firstId}"`, "")), /does not work with this drawing/);
+    assert.equal(fs.readFileSync(fullSvg, "utf8"), origSvg);
+  }
+
+  // 3) Rules hash changes with paints capability, and continued sessions resend when replacedRules is true.
+  assert.notEqual(chatRulesHash(true), chatRulesHash(false));
+  const msg = { id: "m-rules", at: new Date().toISOString(), text: "Hello", pictures: [], state: "working" as const };
+  const resent = chatPrompt(film, msg, [], true, { paints: true, replacedRules: true });
+  assert.match(resent, /These updated rules replace the earlier rules/);
+  assert.match(resent, /Never place a bare dark square/);
+  const unchanged = chatPrompt(film, msg, [], true, { paints: true, replacedRules: false });
+  assert.doesNotMatch(unchanged, /These updated rules replace/);
+
+  // 7) A new valid film whose rebuild fails through the agent's own mistake must NOT get the older-film note.
+  const tools = chatToolsOf(id);
+  const designFile = path.join(pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(designFile, "utf8")) as { camera: Array<{ at: string }> };
+  design.camera[0].at = "does-not-exist";
+  fs.writeFileSync(designFile, JSON.stringify(design, null, 2));
+  const failed = await tools.aideos_design_build.handler({ filmId: id }, {});
+  assert.equal(failed.isError, true);
+  assert.doesNotMatch(String(failed.content[0]?.text), /older version/i);
+});
+
+test("owner volume level on a default soundtrack survives a rebuild", async (t) => {
+  const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "chat-default-level");
+  patchFixtureId(pkg, id, "speculative-decoding-designed");
+  const library = loadAudioLibrary();
+  const hasCachedMusic = library.items.some((i) => i.kind === "music" && verifyAudioItem(i).status === "valid");
+  if (!hasCachedMusic) return;
+
+  const wav = Buffer.alloc(44 + 16000);
+  wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(16000, 40);
+  const wp = path.join(pkg, "assets/owner-track.wav");
+  fs.mkdirSync(path.dirname(wp), { recursive: true });
+  fs.writeFileSync(wp, wav);
+  for (const file of [path.join(pkg, "film.json"), path.join(pkg, "design/base-film.json")]) {
+    const f = JSON.parse(fs.readFileSync(file, "utf8")) as { voiceover?: { src?: string } };
+    if (f.voiceover) f.voiceover.src = `videos/${id}/assets/owner-track.wav`;
+    fs.writeFileSync(file, JSON.stringify(f, null, 2));
+  }
+  assert.equal(buildDesign(id, "agent").state, "passed");
+
+  const cur = readStoredFilm(id)!;
+  const scored = scoreDefaultSoundtrack({ ...cur.film, soundtrack: undefined }, "long", library);
+  // Owner sets music to 40% and mutes the first effect on the default score.
+  const tuned = {
+    ...scored,
+    soundtrack: {
+      ...scored.soundtrack!,
+      sections: scored.soundtrack!.sections.map((s) => ({ ...s, volume: 0.4 })),
+      sfx: scored.soundtrack!.sfx.map((e, i) => (i === 0 ? { ...e, volume: 0 } : e)),
+    },
+  };
+  writeFilm(id, tuned, { owner: true, baseRev: cur.rev });
+
+  const designFile = path.join(pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(designFile, "utf8")) as { soundtrack?: unknown; brief: { concept: string } };
+  delete design.soundtrack;
+  design.brief.concept = "Camera tweak after owner tuned default soundtrack.";
+  fs.writeFileSync(designFile, JSON.stringify(design, null, 2));
+  const rebuilt = buildDesign(id, "agent");
+  assert.equal(rebuilt.state, "passed", rebuilt.errors.join("\n"));
+
+  const after = readStoredFilm(id)!.film;
+  assert.ok(after.soundtrack?.defaultScore);
+  assert.ok(after.soundtrack!.sections.every((s) => s.volume === 0.4), "music level 40% must survive rebuild");
+  assert.equal(after.soundtrack!.sfx[0]?.volume, 0, "muted first effect must survive rebuild");
 });

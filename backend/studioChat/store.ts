@@ -34,8 +34,8 @@ const MAX_STILL_BYTES = 10 * 1024 * 1024;
 export interface Conversation {
   version: 1;
   messages: ChatMessage[];
-  /** The agent's own session, so a follow-up continues where the last answer ended. */
-  session?: { agent: RunAgent; id: string };
+  /** The agent's own session, so a follow-up continues where the last answer ended; rulesHash tracks which rules it already received. */
+  session?: { agent: RunAgent; id: string; rulesHash?: string };
 }
 
 // The package folder of a film the owner can change; example films have none.
@@ -168,13 +168,22 @@ function filesWithEndings(dir: string, endings: readonly string[]): string[] {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => endings.some((ending) => name.endsWith(ending))) : [];
 }
 
+// Copies a file atomically, using APFS/filesystem copy-on-write clones when supported and falling back to a normal copy.
+function copyFileClone(from: string, to: string): void {
+  try {
+    fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE);
+  } catch {
+    fs.copyFileSync(from, to);
+  }
+}
+
 // Replaces one file by a copy, atomically, or removes it when the copy has none.
 function mirrorFile(from: string, to: string): void {
   if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
   if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) return;
   fs.mkdirSync(path.dirname(to), { recursive: true });
   const temp = `${to}.${process.pid}.tmp`;
-  fs.copyFileSync(from, temp);
+  copyFileClone(from, temp);
   fs.renameSync(temp, to);
 }
 

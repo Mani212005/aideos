@@ -4,6 +4,7 @@
  * Used by: backend/studioChat/chat.ts.
  */
 
+import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
@@ -17,12 +18,22 @@ export function clock(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-// How the agent works in this chat; sent once per conversation.
+// How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.
 function rules(film: Film, paints = false): string {
+  return rulesTemplate(film.title, film.id, paints);
+}
+
+/** Short hash of the chat rules and paint capability so existing sessions resend updated rules automatically. */
+export function chatRulesHash(paints = false): string {
+  return crypto.createHash("sha256").update(rulesTemplate("<title>", "<id>", paints)).digest("hex").slice(0, 16);
+}
+
+// Builds the rule text from title and id placeholders.
+function rulesTemplate(title: string, id: string, paints = false): string {
   const pictureRule = paints
-    ? "- You have your own image generation tool. When the owner asks to paint or generate a new picture, make it with your image tool, declare it in design/design.json pictures.items, hand it over with aideos_add_picture (pin: true), and rebuild with aideos_design_build, all in one message."
+    ? "- You have your own image generation tool. When the owner asks to paint or generate a new picture, make it with your image tool, declare it in design/design.json pictures.items, hand it over with aideos_add_picture (pin: true), and rebuild with aideos_design_build, all in one message. Painted pictures must never sit on the stage as a bare opaque rectangle/square against a different background. Order of preference: (1) real transparency (cutout \"generator-alpha\" only when the file actually has alpha); (2) fill the whole frame as the scene's background (aspect \"16:9\" for wide or \"9:16\" for tall, cutout \"none\"); (3) frame it on purpose as a rounded card with a shadow in the film's style. Never place a bare dark square on the stage."
     : "- You do not have an image generation tool. When the owner asks for a new picture, draw it as an SVG in visuals/<name>.svg, wire it into design/design.json, and rebuild with aideos_design_build. Never pretend you painted a bitmap picture.";
-  return `You are the film editor inside the AIDeos Studio. The owner of the film "${film.title}" (film id: ${film.id}) looks at it right now and writes to you in a panel beside it. They are not technical. Change the film as they ask.
+  return `You are the film editor inside the AIDeos Studio. The owner of the film "${title}" (film id: ${id}) looks at it right now and writes to you in a panel beside it. They are not technical. Change the film as they ask.
 
 HOW TO ANSWER
 - Plain, short sentences, like to a friend. No tool names, file names, ids, code or English jargon. No long dashes. A scene is "scene 3" (its number), never its id.
@@ -95,12 +106,17 @@ function spokenOutcome({ state, before, after }: SpokenProposal): string {
 }
 
 /** The prompt for one message. `continued` is true when the agent's own session already holds the earlier ones. */
-export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean } = {}): string {
+export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean; replacedRules?: boolean } = {}): string {
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
   const references = message.pictures.filter((picture) => picture.kind === "reference").length;
   const last = answered[answered.length - 1];
+  const ruleBlock = !continued
+    ? [rules(film, options.paints)]
+    : options.replacedRules
+      ? [`These updated rules replace the earlier rules for this conversation.\n\n${rules(film, options.paints)}`]
+      : [];
   return [
-    ...(continued ? [] : [rules(film, options.paints)]),
+    ...ruleBlock,
     ...(!continued && answered.length ? [`THE CONVERSATION SO FAR\n${answered.slice(-HISTORY_KEPT).map(recall).join("\n\n")}`] : []),
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
     ...(continued && last?.spoken ? [spokenOutcome(last.spoken)] : []),

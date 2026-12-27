@@ -373,11 +373,25 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     }
   }
   // Re-score a default soundtrack for the final timing (design compile plus kept owner edits)
-  // so effects and music never disappear or play late; authored soundtracks stay untouched.
+  // so effects and music never disappear or play late; carry over any owner volume tweaks on the default score.
   let outFilm = remade.film;
   if (defaultScoreFormat) {
     try {
-      outFilm = scoreDefaultSoundtrack(remade.film, defaultScoreFormat);
+      const rescored = scoreDefaultSoundtrack(remade.film, defaultScoreFormat);
+      const prevSound = remade.film.soundtrack;
+      if (prevSound && rescored.soundtrack) {
+        const sections = rescored.soundtrack.sections.map((section, idx) => {
+          const match = prevSound.sections[idx]?.role === section.role ? prevSound.sections[idx] : prevSound.sections.find((s) => s.role === section.role);
+          return match?.volume !== undefined && match.volume !== 1 ? { ...section, volume: match.volume } : section;
+        });
+        const sfx = rescored.soundtrack.sfx.map((effect, idx) => {
+          const match = prevSound.sfx[idx]?.item === effect.item ? prevSound.sfx[idx] : undefined;
+          return match?.volume !== undefined && match.volume !== 1 ? { ...effect, volume: match.volume } : effect;
+        });
+        outFilm = { ...rescored, soundtrack: { ...rescored.soundtrack, sections, sfx } };
+      } else {
+        outFilm = rescored;
+      }
     } catch (error) {
       report.findings.push({
         rule: "soundtrack",

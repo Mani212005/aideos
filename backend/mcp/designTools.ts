@@ -13,7 +13,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { FILM_ID, VIDEOS_DIR } from "../pipeline/filmStore";
+import type { Film } from "../../src/dl/schema";
+import { FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { buildDesign, formatBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
 import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCheck";
@@ -52,13 +54,38 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   return path.join(pkg, clean);
 }
 
-/** Writes one design file whole (design.json, look.json, or a drawing under visuals/). */
+const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
+
+/** True when `rel` is an SVG drawing referenced by the film's current scene on disk. */
+export function isDrawingInFilm(film: Film | null, filmId: string, rel: string): boolean {
+  const clean = rel.replace(/^\.?\//, "");
+  if (!DRAWING.test(clean) || !film?.scene) return false;
+  return [film.scene.background, ...(film.scene.props ?? [])].some(
+    (asset) => asset && "svgSource" in asset && asset.svgSource?.endsWith(`/${filmId}/${clean}`),
+  );
+}
+
+// What is wrong with a film's scene as its files are now.
+function sceneProblems(film: Film | null): string[] {
+  return film?.scene ? validateSceneWithNodeAssets(film.scene).errors.map((error) => error.message) : [];
+}
+
+/** Writes one design file whole. For any drawing used by the film on disk, refuses edits that break the film's scene. */
 export function writeDesignFile(filmId: string, rel: string, contents: string): void {
   const file = resolveFilmFile(filmId, rel, WRITABLE);
   const name = path.relative(path.join(VIDEOS_DIR, filmId), file);
   if (name.endsWith(".json")) JSON.parse(contents);
+  const film = name.endsWith(".svg") ? readFilm(filmId) : null;
+  const used = Boolean(film && isDrawingInFilm(film, filmId, name));
+  const known = used ? new Set(sceneProblems(film)) : null;
+  const before = used && fs.existsSync(file) ? fs.readFileSync(file) : null;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   replaceFile(file, contents);
+  if (!before || !known) return;
+  const problems = sceneProblems(film).filter((problem) => !known.has(problem));
+  if (problems.length === 0) return;
+  replaceFile(file, before);
+  throw new Error(`Nothing was changed. The film does not work with this drawing: ${problems.join("; ")}`);
 }
 
 // Swaps a file in one step, so the preview never reads half of it.
@@ -184,17 +211,15 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      const statusFile = path.join(VIDEOS_DIR, filmId, "design/status.json");
-      const hadPassing = (() => {
-        try { return (JSON.parse(fs.readFileSync(statusFile, "utf8")) as { state?: string }).state === "passed"; } catch { return false; }
-      })();
       const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
       const body = formatBuildStatus(filmId, status);
       if (status.state === "passed") return text(body, false);
       if (status.clashes?.length) {
         return text(`${body}\nNothing was written because the owner also changed the same thing. Show both versions plainly and call aideos_ask_owner so they can choose which to keep, then stop.`, true);
       }
-      return text(hadPassing ? body : `${body}\n${OLDER_FILM_NOTE}`, true);
+      // Say a film is older only when the film as it was before this message already failed today's check.
+      const priorOk = checkFilmDesignById(filmId).ok;
+      return text(priorOk ? body : `${body}\n${OLDER_FILM_NOTE}`, true);
     },
   );
 
