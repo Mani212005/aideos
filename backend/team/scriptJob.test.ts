@@ -257,3 +257,14 @@ test("a film for the owner's own voice asks for the lines to record, also when t
   fs.writeFileSync(path.join(folder, "script.md"), scriptOf("I say this.", "And this."));
   assert.match((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).body.error, /recording does not say this yet: "I say this\.", "And this\."/, "a computer voice is no answer");
 });
+
+test("the words job corrects titles: a scene's in the script and the film's own (first film, 27 December 2026)", async (t) => {
+  const filmId = "words-titles", { folder, give } = await teamDesk(t, filmId), file = path.join(folder, "script.md");
+  fs.writeFileSync(file, scriptOf("The sea is calm.", "The light is on."));
+  const { call } = await give("script", "better titles");
+  await call("aideos_read_file", { filmId, path: "script.md" });
+  const answer = await call("aideos_write_script", { filmId, content: fs.readFileSync(file, "utf8").replace("Scene 1", "Calm water"), title: "A calm sea" });
+  assert.match(answer.text, /called "A calm sea" now/);
+  assert.match(fs.readFileSync(file, "utf8"), /## Calm water/);
+  assert.equal(readStoredFilm(filmId)!.film.title, "A calm sea");
+});
