@@ -9,20 +9,9 @@ import type { Film } from "../../../src/dl/schema";
 /** A format of the film as the native renderer names it. */
 export type PreviewFormat = "long" | "reel";
 
-/** One caption card a frame draws, in composition pixels, with the phrase it shows. */
-export interface PreviewCaptionCard {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  phraseStartFrame: number;
-  phraseEndFrame: number;
-  text: string;
-  /** The card's opacity at this frame (its fade times the captions' own opacity). */
-  opacity: number;
-  /** Each word as painted before its spring scale, in frame pixels, in order. */
-  words: Array<{ left: number; top: number; right: number; bottom: number; text: string }>;
-}
+/** One caption card a frame draws, in composition pixels, with the phrase it shows (the preview engine's own type). */
+import type { PreviewCaptionCard } from "../../../backend/preview/previewEngine";
+export type { PreviewCaptionCard };
 
 /** An open session, or why the film cannot be previewed natively. */
 export type PreviewSession =

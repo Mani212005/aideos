@@ -130,8 +130,25 @@ export interface PreviewEngineOptions {
   ffmpeg?: string;
 }
 
+/** The fields of a frame request that pick its encoding: the encoding, and the width and quality only when set. */
+function encodingFields(encoding: FrameEncoding): { encoding: FrameEncoding["encoding"]; width?: number; quality?: number } {
+  return { encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) };
+}
+
+/** A drawn frame from the worker's reply header for it and its image bytes. */
+function toFrame(h: Record<string, unknown>, bytes: Buffer, encoding: FrameEncoding): PreviewFrame {
+  return {
+    bytes,
+    contentType: encoding.encoding === "png" ? "image/png" : "image/jpeg",
+    frame: Number(h.frame),
+    width: Number(h.width),
+    height: Number(h.height),
+    captions: (h.captions as PreviewCaptionCard[] | undefined) ?? [],
+  };
+}
+
 /** A content key: sha256 of a JSON value. */
-function keyOf(value: unknown): string {
+export function keyOf(value: unknown): string {
   return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 }
 
@@ -396,36 +413,21 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     /** Draws one frame of a session. */
     async frame(sessionId: string, frame: number, encoding: FrameEncoding): Promise<PreviewFrame> {
       const session = need(sessionId);
-      const reply = await onLoaded(worker, session, { op: "frame", format: session.format, frame, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
-      const h = reply.header;
-      return {
-        bytes: reply.body,
-        contentType: encoding.encoding === "png" ? "image/png" : "image/jpeg",
-        frame: Number(h.frame),
-        width: Number(h.width),
-        height: Number(h.height),
-        captions: (h.captions as PreviewCaptionCard[] | undefined) ?? [],
-      };
+      const reply = await onLoaded(worker, session, { op: "frame", format: session.format, frame, ...encodingFields(encoding) }, TIMEOUT_MS.frame);
+      return toFrame(reply.header, reply.body, encoding);
     },
 
     /** Draws several frames of a session in parallel on the worker's render threads (playback), in the order asked. */
     async frames(sessionId: string, frames: number[], encoding: FrameEncoding): Promise<PreviewFrame[]> {
       const session = need(sessionId);
-      const reply = await onLoaded(worker, session, { op: "frames", format: session.format, frames, encoding: encoding.encoding, ...(encoding.width ? { width: encoding.width } : {}), ...(encoding.quality ? { quality: encoding.quality } : {}) }, TIMEOUT_MS.frame);
+      const reply = await onLoaded(worker, session, { op: "frames", format: session.format, frames, ...encodingFields(encoding) }, TIMEOUT_MS.frame);
       const headers = (reply.header.frames as Array<Record<string, unknown>> | undefined) ?? [];
       let offset = 0;
       return headers.map((h) => {
         const length = Number(h.bytes);
         const bytes = reply.body.subarray(offset, offset + length);
         offset += length;
-        return {
-          bytes,
-          contentType: encoding.encoding === "png" ? "image/png" : "image/jpeg",
-          frame: Number(h.frame),
-          width: Number(h.width),
-          height: Number(h.height),
-          captions: (h.captions as PreviewCaptionCard[] | undefined) ?? [],
-        } satisfies PreviewFrame;
+        return toFrame(h, bytes, encoding);
       });
     },
 

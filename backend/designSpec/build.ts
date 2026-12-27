@@ -258,8 +258,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         captionPlacement: film.shots.find((current) => current.id === shot.id)?.captionPlacement ?? shot.captionPlacement,
       })),
     };
-    // The design names the colour it was drawn with; the film shows that one in the accent it has now.
-    if (spec.accent && wasAccent(spec.accent, buildFilm)) spec = { ...spec, accent: filmAccent(buildFilm) };
+    // The design names the colour it was drawn with; a film with a chosen colour shows that one in the accent it has now. In every other film the design's colour stays the design's, and the owner's comes back with their other edits.
+    if (chosen && spec.accent && wasAccent(spec.accent, buildFilm)) spec = { ...spec, accent: chosen.accent };
     const background = buildFilm.production?.background;
     if (typeof background === "object") {
       if (spec.background && (!("plain" in spec.background) || spec.background.plain !== background.plain)) {

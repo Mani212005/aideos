@@ -38,6 +38,27 @@ export type WorkChange = Omit<ChatChange, "afterRev"> & {
   blocked?: string[];
 };
 
+/** The whole check of the drawn film: the same one all-check makes. */
+export interface FilmCheck {
+  format: "long" | "reel";
+  /** "running": it is being drawn and measured; "done": judged; "old": the film was changed since. */
+  state: "running" | "done" | "old";
+  /** How far a running check is. */
+  percent?: number;
+  /** Why a running check has not begun yet; it begins by itself. */
+  waits?: string;
+  /** Which check of this wish it was. */
+  round: number;
+  at: string;
+  /** What the tools found, and then what the agent saw on the stills. */
+  faults: string[];
+  /** Whether somebody looked at the stills. Without that the film has not passed. */
+  looked: boolean;
+  passed: boolean;
+  /** The mark of the film that was judged. */
+  mark: string;
+}
+
 /** What stands between a new script and the rest of the work. */
 export interface ScriptStop {
   /** The mark of the words the owner reads. Their yes carries it back, so it never counts for other words. */
@@ -77,6 +98,8 @@ export interface Work {
   result?: string;
   /** What it changed in the film; a Lead's holds everything its jobs changed. */
   change?: WorkChange;
+  /** The last whole check of the film this work made. */
+  check?: FilmCheck;
   /** True when the team is through with the film and only the owner's export is left. While it asks the owner, this means a plain yes ends the wish: answer { done: true }. */
   readyToExport?: true;
 }

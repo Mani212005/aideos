@@ -145,11 +145,11 @@ async function treeExited(...pids: number[]): Promise<boolean> {
 }
 
 test("parseRenderProgress reads the native renderer's frame lines and ignores everything else", () => {
-  assert.deepEqual(parseRenderProgress("frames 12/60\nframes 13/60"), { rendered: 13, encoded: 13, total: 60 });
+  assert.deepEqual(parseRenderProgress("frames 12/60\nframes 13/60"), { rendered: 13, total: 60 });
   assert.deepEqual(parseRenderProgress("encoder libx264\nprofile final"), {});
-  assert.equal(progressFraction(30, 0, 60), 0.25);
-  assert.equal(progressFraction(60, 60, 60), 0.99);
-  assert.equal(progressFraction(0, 0, 0), 0);
+  assert.equal(progressFraction(30, 60), 0.5);
+  assert.equal(progressFraction(60, 60), 0.99);
+  assert.equal(progressFraction(0, 0), 0);
 });
 
 test("export progress follows the renderer's reported frames, not elapsed time", async (t) => {

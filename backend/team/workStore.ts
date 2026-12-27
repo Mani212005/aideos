@@ -36,6 +36,16 @@ const workSchema = z.object({
     undone: z.boolean().optional(),
     blocked: z.array(z.string()).optional(),
   }).optional(),
+  check: z.object({
+    format: z.enum(["long", "reel"]),
+    state: z.enum(["running", "done", "old"]),
+    round: z.number(),
+    at: z.string(),
+    faults: z.array(z.string()),
+    looked: z.boolean(),
+    passed: z.boolean(),
+    mark: z.string(),
+  }).optional(),
   readyToExport: z.literal(true).optional(),
 });
 
@@ -71,8 +81,8 @@ export function loadWork(folder: string, now: string): Work[] {
 }
 
 // Leaves out what only counts while somebody works.
-function withoutNow({ now: _now, question: _question, readyToExport: _ready, ...work }: Work): Work {
-  return work;
+function withoutNow({ now: _now, question: _question, readyToExport: _ready, check, ...work }: Work): Work {
+  return check && check.state !== "running" ? { ...work, check } : work;
 }
 
 /** Writes the work of a film: everything unfinished and the newest finished ones. */

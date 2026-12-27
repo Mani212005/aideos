@@ -1,7 +1,7 @@
 /**
  * File Description: Studio export registry mapping the shared RenderJob lifecycle to the existing UI snapshots. The native renderer draws every export; a film it cannot draw fails the export with the reason.
  * Inputs and outputs: film snapshots and cancel calls -> export progress (from the native renderer's frame counts), notices and download locations.
- * Used by: editor/vite.config.ts export routes and backend/exportJobs.test.ts.
+ * Used by: editor/vite.config.ts export routes, backend/filmCheck/ and backend/exportJobs.test.ts.
  */
 
 import path from "node:path";
@@ -46,29 +46,42 @@ interface Job {
 /** Pulls the latest "frames a/b" count out of the native renderer's output; a frame is reported once it is drawn and encoded. */
 export function parseRenderProgress(text: string): {
   rendered?: number;
-  encoded?: number;
   total?: number;
 } {
-  const out: { rendered?: number; encoded?: number; total?: number } = {};
+  const out: { rendered?: number; total?: number } = {};
   for (const m of text.matchAll(/^frames\s+(\d+)\/(\d+)$/gm)) {
     out.rendered = Number(m[1]);
-    out.encoded = Number(m[1]);
     out.total = Number(m[2]);
   }
   return out;
 }
 
-/** Whole-job progress: rendering and encoding each count for half, and it reaches 1 only when the job is done. */
-export function progressFraction(
-  rendered: number,
-  encoded: number,
-  total: number,
-): number {
+/** Whole-job progress: the share of frames drawn and encoded, and it reaches 1 only when the job is done. */
+export function progressFraction(rendered: number, total: number): number {
   if (total <= 0) return 0;
-  return Math.min(
-    0.99,
-    (Math.min(rendered, total) + Math.min(encoded, total)) / (2 * total),
-  );
+  return Math.min(0.99, Math.min(rendered, total) / total);
+}
+
+/** The exports that run now, and who has to make room when one starts. */
+const exporting = new Set<string>();
+const makeRoom = new Set<() => void>();
+/** Who waits until no export runs any more. */
+const waiting = new Set<() => void>();
+
+/** Whether the owner is exporting a video now. */
+export function exportRuns(): boolean {
+  return exporting.size > 0;
+}
+
+/** Resolves once no export runs. */
+export function whenExportsAreOver(): Promise<void> {
+  return exporting.size === 0 ? Promise.resolve() : new Promise((resolve) => void waiting.add(resolve));
+}
+
+/** Calls `stop` when an export starts, until the returned function is called: the owner's export goes before everything else that draws. */
+export function whenExportStarts(stop: () => void): () => void {
+  makeRoom.add(stop);
+  return () => void makeRoom.delete(stop);
 }
 
 /** Creates the studio registry; all preparation, cancellation and terminal-state ownership live in RenderJob. */
@@ -97,7 +110,6 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
         status: "preparing",
         progress: 0,
         renderedFrames: 0,
-        encodedFrames: 0,
         totalFrames: 0,
         filename: input.filename,
         startedAt: Date.now(),
@@ -112,18 +124,9 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
             snapshot.renderedFrames,
             seen.rendered,
           );
-        if (seen.encoded !== undefined)
-          snapshot.encodedFrames = Math.max(
-            snapshot.encodedFrames,
-            seen.encoded,
-          );
         snapshot.progress = Math.max(
           snapshot.progress,
-          progressFraction(
-            snapshot.renderedFrames,
-            snapshot.encodedFrames,
-            snapshot.totalFrames,
-          ),
+          progressFraction(snapshot.renderedFrames, snapshot.totalFrames),
         );
       };
       const machine = createRenderJob(
@@ -165,6 +168,8 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           },
         },
       );
+      exporting.add(snapshot.id);
+      for (const stop of [...makeRoom]) stop();
       const job: Job = { snapshot, machine, settled: Promise.resolve() };
       jobs.set(snapshot.id, job);
       job.settled = machine
@@ -184,6 +189,11 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           },
         )
         .finally(() => {
+          exporting.delete(snapshot.id);
+          if (exporting.size === 0) {
+            for (const go of waiting) go();
+            waiting.clear();
+          }
           try {
             input.cleanup?.();
           } catch {

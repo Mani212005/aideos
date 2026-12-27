@@ -11,7 +11,6 @@
  * Used by: backend/allCheck/cli.ts, backend/allCheck/agent.ts.
  */
 
-import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
 
 import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
@@ -27,10 +26,9 @@ import { launchAgentWorkspace, writeLaunchScript, type LaunchedWorkspace } from 
 import { attachCommand, closeIdleWorkspace, herdrSocket, paneInfo, paneLive, readPane, realHerdr, type AgentStatus, type HerdrLocation, type HerdrRun } from "./herdr";
 import { acquireLock, attachWorkspaceToLock, readOwnedWorkspace, recordOwnedWorkspace, describeLock, lockIsLive, readLock, realLockDeps, releaseLock, type LockDeps } from "./lock";
 import { formatPreflight, packageProblems, REAL_PREFLIGHT_DEPS, runPreflight, type PreflightDeps } from "./preflight";
-import { finishRun } from "./finish";
+import { finishRun, realStudioRunning } from "./finish";
 import { readConfig, readRecords } from "./round";
 import { allCheckDir, AllCheckError, type AgentName, type AllCheckConfig, type AllCheckOptions, type AllCheckResult } from "./types";
-import { spawnSyncBounded } from "../proc";
 import { readFilm } from "../pipeline/filmStore";
 
 export * from "./types";
@@ -60,10 +58,7 @@ export function realStartDeps(): StartDeps {
     preflight: REAL_PREFLIGHT_DEPS,
     lock: realLockDeps((location) => paneLive(location, herdr)),
     herdr,
-    studioRunning: () => {
-      const r = spawnSyncBounded("lsof", [`-tiTCP:${DEFAULT_STUDIO_PORT}`, "-sTCP:LISTEN"], { encoding: "utf8" });
-      return r.status === 0 && r.stdout.trim().length > 0;
-    },
+    studioRunning: realStudioRunning,
     now: () => new Date(),
     session: () => detectOriginSession(realDetectDeps()),
     launch: (slug, scriptPath, agent, onCreated) => launchAgentWorkspace(slug, scriptPath, { agent, onCreated, env: environment, herdr }),

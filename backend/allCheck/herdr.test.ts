@@ -10,7 +10,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { z } from "zod";
-import { attachCommand, closeIdleWorkspace, createWorkspace, herdrSocket, paneLive, readPane, runInPane, shellQuote, type HerdrLocation, type HerdrRun } from "./herdr";
+import { attachCommand, closeIdleWorkspace, createWorkspace, herdrSocket, paneLive, readPane, runInPane, type HerdrLocation, type HerdrRun } from "./herdr";
+import { shellQuote } from "../proc";
 import { launchAgentWorkspace } from "./launch";
 import { roundProcessPattern } from "./index";
 

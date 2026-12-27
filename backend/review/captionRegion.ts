@@ -69,13 +69,7 @@ export type CaptionReviewRegion =
   | undefined;
 // Checks whether any caption placement exists when review cannot select an output format.
 export function hasCaptionPlacement(film: Film): boolean {
-  return Boolean(
-    film.captionPlacement?.long ||
-      film.captionPlacement?.reel ||
-      film.shots.some(
-        (shot) => shot.captionPlacement?.long || shot.captionPlacement?.reel,
-      ),
-  );
+  return hasCaptionPlacementForFormat(film, "long") || hasCaptionPlacementForFormat(film, "reel");
 }
 // Checks whether a film or one of its shots declares placement for the rendered format.
 export function hasCaptionPlacementForFormat(

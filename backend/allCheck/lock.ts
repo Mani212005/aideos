@@ -12,6 +12,7 @@ import path from "node:path";
 import { z } from "zod";
 import { allCheckDir, AllCheckError } from "./types";
 import { attachCommand, herdrLocationSchema, type HerdrLocation } from "./herdr";
+import { processAlive } from "../proc";
 
 const lockSchema = z.object({
   slug: z.string(),
@@ -30,16 +31,6 @@ export interface LockDeps {
   paneLive: (location: HerdrLocation) => boolean;
   pidAlive: (pid: number) => boolean;
   now: () => number;
-}
-
-// Whether a process id is alive.
-function realPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 export const LOCK_FILE = "lock.json";
@@ -140,5 +131,5 @@ export function releaseLock(slug: string): void {
 
 // The real liveness checks: a recorded Herdr pane and the starting process.
 export function realLockDeps(paneLive: (location: HerdrLocation) => boolean): LockDeps {
-  return { paneLive, pidAlive: realPidAlive, now: () => Date.now() };
+  return { paneLive, pidAlive: processAlive, now: () => Date.now() };
 }

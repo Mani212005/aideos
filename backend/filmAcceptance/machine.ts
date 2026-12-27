@@ -172,7 +172,7 @@ export function isReviewedFilm(reviewedHash: string | null, currentHash: string 
 // The state of a record against the film hash on disk now: any change to the film makes reviewed bytes stale.
 export function effectiveState(record: AcceptanceRecord, currentFilmHash: string | null): EffectiveState {
   if (record.state === "unreviewed") return "unreviewed";
-  return currentFilmHash !== null && currentFilmHash === record.filmHash ? record.state : "stale";
+  return isReviewedFilm(record.filmHash, currentFilmHash) ? record.state : "stale";
 }
 
 /** How film.json stands against the films the tools themselves wrote. */
