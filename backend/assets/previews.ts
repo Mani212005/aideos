@@ -5,6 +5,7 @@
  */
 
 import fs from "node:fs";
+import { jpegSize } from "../jpegSize";
 import { frameAt } from "./cuts";
 import { passthroughFrames, runFfmpeg } from "./ffmpeg";
 import { AssetRefusal } from "./limits";
@@ -109,24 +110,8 @@ export interface TagSheetFacts {
   tiles: number;
 }
 
-/** Reads the pixel size of a baseline or progressive JPEG from its frame header, or null when the bytes are not a JPEG. */
-function jpegSize(bytes: Buffer): { width: number; height: number } | null {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-  let at = 2;
-  while (at + 9 < bytes.length) {
-    if (bytes[at] !== 0xff) return null;
-    const marker = bytes[at + 1];
-    const length = bytes.readUInt16BE(at + 2);
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
-    }
-    at += 2 + length;
-  }
-  return null;
-}
-
 /** Refuses a sheet that is not a small JPEG: over the byte or edge limit, or not a JPEG at all. Returns its facts. */
-export function checkTagSheet(bytes: Buffer, tiles: number): TagSheetFacts {
+function checkTagSheet(bytes: Buffer, tiles: number): TagSheetFacts {
   const size = jpegSize(bytes);
   if (!size) throw new AssetRefusal("master-invalid", "the preview sheet is not a JPEG picture, so it is not sent");
   if (bytes.length > TAG_SHEET.maxBytes) throw new AssetRefusal("master-invalid", `the preview sheet is ${Math.round(bytes.length / 1024)} KB, over the ${TAG_SHEET.maxBytes / 1024} KB limit, so it is not sent`);

@@ -88,21 +88,15 @@ export function handleMediaRoute(req: IncomingMessage, res: ServerResponse, url:
       sendJson(res, 400, { error: 'src parameter is required' });
       return true;
     }
-    let resolvedPath: string;
-    try {
-      resolvedPath = resolveAudioSourcePath(src);
-    } catch (err) {
-      console.error('[audio/peaks] Error extracting audio peaks:', err);
-      sendJson(res, 500, { error: (err as Error | null)?.message || 'Failed to extract audio peaks' });
-      return true;
-    }
     const peakCount = Math.max(10, Math.min(5000, Number.isFinite(points) ? points : 100));
-    void extractAudioPeaksAsync(resolvedPath, peakCount)
-      .then((peaksData) => sendJson(res, 200, peaksData))
-      .catch((err: unknown) => {
+    void (async () => {
+      try {
+        sendJson(res, 200, await extractAudioPeaksAsync(resolveAudioSourcePath(src), peakCount));
+      } catch (err) {
         console.error('[audio/peaks] Error extracting audio peaks:', err);
-        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to extract audio peaks' });
-      });
+        sendJson(res, 500, { error: (err as Error | null)?.message || 'Failed to extract audio peaks' });
+      }
+    })();
     return true;
   }
 

@@ -8,7 +8,7 @@
  * browser bundle and Node agree. Node-only, with the file path injectable so tests never read the
  * real config.
  * Inputs and outputs: config file on disk or environment variables -> loaded AideosConfig object.
- * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, backend/server/routes/scripts.ts, scripts/releaseGateInputs.ts.
+ * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, scripts/releaseGateInputs.ts.
  */
 
 import { environment } from "./env";

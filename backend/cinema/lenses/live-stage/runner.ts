@@ -5,7 +5,7 @@
  */
 
 import path from "node:path";
-import { applyDarkroomPass } from "../../darkroom";
+import { finishLensMp4, rawLensMp4Name } from "../../darkroom";
 import { renderCinemaFilm, type CinemaRenderOptions } from "../../runner";
 import type { LensAdapter, LensAvailability, LensRenderRequest, LensRenderResult } from "../types";
 
@@ -38,13 +38,12 @@ async function renderLiveStage(request: LensRenderRequest<LiveStageSpec>): Promi
     throw new Error("live-stage spec requires a non-empty manifestPath");
   }
 
-  const rawMp4Name = request.darkroomPreset ? "live-stage-raw.mp4" : (request.mp4Name ?? "live-stage.mp4");
   const result = await renderCinemaFilm({
     manifestPath: spec.manifestPath,
     wordsPath: spec.wordsPath,
     narrationWavPath: request.audioPath ?? spec.narrationWavPath,
     outDir: request.outDir,
-    mp4Name: rawMp4Name,
+    mp4Name: rawLensMp4Name(request, "live-stage.mp4"),
     backend: spec.backend ?? "auto",
     width: spec.width,
     height: spec.height,
@@ -52,16 +51,7 @@ async function renderLiveStage(request: LensRenderRequest<LiveStageSpec>): Promi
     generateSheets: spec.generateSheets ?? false,
   });
 
-  let finalMp4 = result.mp4Path;
-  if (request.darkroomPreset) {
-    const gradedPath = path.join(request.outDir, request.mp4Name ?? "live-stage.mp4");
-    const graded = await applyDarkroomPass({
-      inputMp4: result.mp4Path,
-      outputMp4: gradedPath,
-      preset: request.darkroomPreset,
-    });
-    finalMp4 = graded.outputMp4;
-  }
+  const finalMp4 = await finishLensMp4(request, result.mp4Path, "live-stage.mp4");
 
   return {
     lensId: "live-stage",

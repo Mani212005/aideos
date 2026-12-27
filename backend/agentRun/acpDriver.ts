@@ -23,6 +23,7 @@ import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
 import { decidePermission } from "./acpPolicy";
+import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
 import { CONNECTION_LABEL } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunStop } from "./driver";
@@ -33,48 +34,12 @@ import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
 const STDERR_KEEP = 4096;
 const OUTPUT_KEEP = 4000;
 const VERSION_TIMEOUT_MS = 10 * 1000;
-/** The JSON-RPC code an ACP agent answers with when it needs the owner to sign in. */
-const AUTH_REQUIRED_CODE = -32000;
 /** The JSON-RPC code of a request the agent cannot take as asked; OpenCode answers a session it does not have with it. */
 const INVALID_PARAMS_CODE = -32602;
 const SESSION_GONE_PATTERN = /session not found/i;
-/** An agent also reports a missing sign-in as an internal error whose message says no browser is available to sign in. */
-const NO_BROWSER_PATTERN = /no browser is available/i;
-/**
- * Variables a program reads to find a display or a browser. They are removed from an ACP agent's environment so `authenticate`
- * can only load a stored sign-in: a signed-out agy 1.5.30 opened a Google sign-in page and waited on it when DISPLAY was set,
- * and failed `authenticate` at once without it, while a signed-in one still loaded its sign-in from the keyring.
- */
-const BROWSER_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"];
-/**
- * True where removing those variables is known to stop the browser (Linux). macOS and Windows open a browser without them, so
- * the driver sends `authenticate` only here; elsewhere a signed-in agy loads its stored sign-in during `session/new` anyway and a
- * signed-out one answers it with -32000, which ends the run with the sign-in hint.
- */
-const AUTHENTICATE_WITHOUT_BROWSER = process.platform === "linux";
-
-// Flattens a config option's choices, which an agent may group, into plain values.
-function configValues(option: { options?: unknown }): string[] {
-  const out: string[] = [];
-  for (const entry of Array.isArray(option.options) ? option.options : []) {
-    const item = entry as { value?: unknown; options?: unknown };
-    if (typeof item.value === "string") out.push(item.value);
-    else out.push(...configValues(item));
-  }
-  return out;
-}
-
-// True when a request failure means the agent is signed out.
-function isSignInError(error: unknown): boolean {
-  const failure = error as { code?: unknown; message?: unknown };
-  if (failure?.code === AUTH_REQUIRED_CODE) return true;
-  return typeof failure?.message === "string" && NO_BROWSER_PATTERN.test(failure.message);
-}
-
 // The agent's environment for an ACP run: the per-agent clean-up plus no way to find a display or a browser, and the launch row's permission file.
 function acpEnvironment(options: DriverRunOptions, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const clean = Object.entries(agentEnvironment(options.agent, options.env)).filter(([name]) => !BROWSER_ENV.includes(name.toUpperCase()));
-  return { ...Object.fromEntries(clean), ...extra };
+  return { ...withoutBrowserEnv(agentEnvironment(options.agent, options.env)), ...extra };
 }
 
 // True when a failed session request says the agent no longer has that session.
@@ -108,7 +73,7 @@ async function applyModel(
   model: string,
 ): Promise<{ note: string | null; configOptions: SessionWithModels["configOptions"] }> {
   const offered = session.models?.availableModels?.some((entry) => entry.modelId === model) ?? false;
-  const option = (session.configOptions ?? []).find((entry) => entry.category === "model" && entry.type === "select" && configValues(entry).includes(model));
+  const option = (session.configOptions ?? []).find((entry) => entry.category === "model" && entry.type === "select" && flattenSelectOptions(entry.options).some((o) => o.value === model));
   try {
     if (offered) {
       const res = (await ctx.request("session/set_model", { sessionId: session.sessionId, modelId: model })) as { configOptions?: SessionWithModels["configOptions"] } | undefined;
@@ -149,7 +114,7 @@ async function applyEffort(
   configOptions: SessionWithModels["configOptions"],
   effort: string,
 ): Promise<string | null> {
-  const option = (configOptions ?? []).find((entry) => entry.category === "thought_level" && entry.type === "select" && configValues(entry).includes(effort));
+  const option = (configOptions ?? []).find((entry) => entry.category === "thought_level" && entry.type === "select" && flattenSelectOptions(entry.options).some((o) => o.value === effort));
   if (!option) return `the thinking level ${effort} is not offered by this agent; its own default was used`;
   try {
     await ctx.request("session/set_config_option", { sessionId, configId: option.id, value: effort });

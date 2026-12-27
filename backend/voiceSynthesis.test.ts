@@ -6,7 +6,7 @@
  * Used by: npm test.
  */
 
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   kokoroFits,
@@ -115,14 +115,18 @@ test("kokoroFits honours the override and the memory limit", () => {
   assert.equal(kokoroFits(8192 * MB, { AIDEOS_KOKORO: "0" }), false);
 });
 
-test("a stalled Deepgram request is cut off by the time budget and the chain falls through to the Mac voice", async (t) => {
-  // A real hung socket keeps the event loop alive; this mock has none, so hold the loop open until the abort fires.
+// A fetch that never answers until its signal aborts. A real hung socket keeps the event loop alive; this mock has none, so the loop is held open until the abort fires.
+function stalledFetch(t: TestContext): typeof fetch {
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
-  const fetchImpl = ((_input: string | URL | Request, init?: RequestInit) =>
+  return ((_input: string | URL | Request, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
     })) as typeof fetch;
+}
+
+test("a stalled Deepgram request is cut off by the time budget and the chain falls through to the Mac voice", async (t) => {
+  const fetchImpl = stalledFetch(t);
 
   const out = await synthesizeVoiceover(
     request({ voice: "aura-helios-en", deepgramKey: "dg", timeoutMs: 50 }),
@@ -135,12 +139,7 @@ test("a stalled Deepgram request is cut off by the time budget and the chain fal
 });
 
 test("when the network provider stalls the error says it timed out", async (t) => {
-  const keepAlive = setInterval(() => {}, 1000);
-  t.after(() => clearInterval(keepAlive));
-  const hanging = ((_input: string | URL | Request, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
-    })) as typeof fetch;
+  const hanging = stalledFetch(t);
 
   await assert.rejects(
     () => synthesizeVoiceover(request({ voice: "aura-helios-en", deepgramKey: "dg", timeoutMs: 50 }), deps({ fetch: hanging }), {}),

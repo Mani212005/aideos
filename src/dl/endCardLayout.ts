@@ -7,7 +7,8 @@
  * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts, backend/designCheck/pictures.ts and pictureComposition.ts (the WCAG luminance and contrast).
  */
 
-import type { CardWord, EndCardSpan } from "./delivery";
+import type { EndCardSpan } from "./delivery";
+import type { CaptionWord } from "./captionPhrases";
 import {
   captionRectsOverlap,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
@@ -188,7 +189,7 @@ const SILENT_PRESS_MS = 1400;
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 // The frame the SUBSCRIBE pill presses: its spoken word when the line says it, else a fixed beat.
-export function subscribePressFrame(card: EndCardSpan, cardWords: CardWord[], subscribe: string, fps: number): number {
+export function subscribePressFrame(card: EndCardSpan, cardWords: CaptionWord[], subscribe: string, fps: number): number {
   const spoken = cardWords.find((w) => bare(w.text) === bare(subscribe));
   return spoken ? spoken.startFrame : card.from + Math.round((SILENT_PRESS_MS / 1000) * fps);
 }

@@ -20,7 +20,8 @@
 .flat .src,
 .flat .swimmer,
 .flat .reader,
-.flat #fly {
+.flat #fly,
+.flat .skip {
   display: none;
 }
 .flat .duo {
@@ -40,9 +41,6 @@
   overflow: visible;
   transform: none;
 }
-.flat .skip {
-  display: none;
-}
 .flat header {
   position: absolute;
 }
@@ -55,7 +53,6 @@
   max-width: 60vw;
   min-height: 100vh;
   padding: clamp(100px, 14vh, 140px) 0 0 clamp(32px, 4.6vw, 76px);
-  margin: 0;
   text-align: left;
 }
 .flat .t h2 i {

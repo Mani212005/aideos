@@ -8,6 +8,7 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
+import { changeFilm } from "../pipeline/filmStore";
 import { plainTextToTaggedScript } from "../scriptIntake";
 import { hasVoice, planSpokenLine } from "../spokenLine";
 import { scriptLines } from "../storyScript";
@@ -24,10 +25,10 @@ export function registerScriptTool(server: McpServer, lastRead: () => string | u
     "aideos_write_script",
     {
       title: "Write the script",
-      description: "Writes the whole script (script.md) of a film that has no voice yet. Read script.md first and keep its form: [NARRATION] holds the spoken words, [VISUAL] and [ON SCREEN] what is seen. It makes no voice: the owner reads the words first and starts the voice. In a film with a voice use aideos_change_spoken_line.",
-      inputSchema: { filmId: z.string(), content: z.string().trim().min(1).max(MAX_WRITE_BYTES) },
+      description: "Writes the whole script (script.md) of a film that has no voice yet. Read script.md first and keep its form: [NARRATION] holds the spoken words, [VISUAL] and [ON SCREEN] what is seen. A heading line such as '## 0:00-0:12 - The guard' holds the title of its scene: correct one that is cut in the middle of a sentence or says too little, in at most 36 characters. `title` gives the film itself another name. It makes no voice: the owner reads the words first and starts the voice. In a film with a voice use aideos_change_spoken_line.",
+      inputSchema: { filmId: z.string(), content: z.string().trim().min(1).max(MAX_WRITE_BYTES), title: z.string().trim().min(1).max(60).optional().describe("Another name for the film, only when the one it has reads badly") },
     },
-    ({ filmId, content }) => guarded(() => {
+    ({ filmId, content, title }) => guarded(async () => {
       const pkg = path.dirname(resolveFilmFile(filmId, SCRIPT, /^script\.md$/));
       if (hasVoice(filmId)) return reply("Nothing was written: this film has a voice already, and its words change only together with it. Offer the new words line by line with aideos_change_spoken_line.", true);
       const now = readScriptText(pkg), known = lastRead();
@@ -36,7 +37,8 @@ export function registerScriptTool(server: McpServer, lastRead: () => string | u
       const script = plainTextToTaggedScript(content), lines = scriptLines(script);
       if (lines.length === 0) return reply("Nothing was written: the script has no spoken words. Put them under [NARRATION].", true);
       writeScriptWithLog(pkg, script, "agent");
-      return reply(`Written: ${lines.length} spoken ${lines.length === 1 ? "line" : "lines"}. The owner reads them before anybody makes the voice.`);
+      if (title) await changeFilm(filmId, (film) => (film.title === title ? film : { ...film, title }), { owner: false });
+      return reply(`Written: ${lines.length} spoken ${lines.length === 1 ? "line" : "lines"}.${title ? ` The film is called "${title}" now.` : ""} The owner reads them before anybody makes the voice.`);
     }),
   );
 }

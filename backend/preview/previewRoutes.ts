@@ -37,7 +37,6 @@ const sessionRequest = z.object({
   film: z.unknown(),
   format: z.enum(["long", "reel"]),
   refresh: z.string().max(64).optional(),
-  visibility: z.object({ prop: z.string().max(200).optional() }).strict().optional(),
 });
 const widthsRequest = z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), texts: z.array(z.string().max(500)).max(MAX_WIDTH_TEXTS) });
 const SESSION_ID = /^[0-9a-f]{32}$/;
@@ -109,7 +108,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
           deps.sendJson(res, 200, await cinemaApi.openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
           return;
         }
-        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { visibility: parsed.data.visibility, refresh: parsed.data.refresh }));
+        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
       })
       .catch((error) => sendFailure(res, deps, error));
     return true;

@@ -142,6 +142,22 @@ function cueBadgeTone(cue: DeliveryCue): "select" | "warn" | "success" | "quiet"
   return "quiet";
 }
 
+// The ordered breath lines of one deck, each with its cue badge.
+function DeckLines({ deck }: { deck: TeleprompterLine[] }) {
+  return (
+    <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
+      {deck.map((line) => (
+        <li key={line.id} className="rounded-md border border-line bg-sunken p-2.5 text-xs">
+          <div className="mb-1">
+            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
+          </div>
+          <p className="text-ink">{line.text}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 // Formats seconds into a short human-readable duration like "1m 12s" or "38s".
 function formatSec(sec: number): string {
   const rounded = Math.max(0, Math.round(sec));
@@ -452,6 +468,24 @@ export function VoiceBoothModal({
     }
   }, [scriptText, filmId, onNotify]);
 
+  // Shows a processed take of its kind in the preview step.
+  const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
+    if (takeKind === "long") {
+      setLongTake(take);
+      setStep("preview-long");
+    } else {
+      setShortTake(take);
+      setStep("preview-short");
+    }
+  }, []);
+
+  // Starts reading a deck from its first word on the teleprompter.
+  const beginReading = useCallback((target: "record-long" | "record-short") => {
+    lastScrolledLineRef.current = -1;
+    setActiveWordIndex(0);
+    setStep(target);
+  }, []);
+
   // Sends a recorded or uploaded audio blob to POST /api/voice-booth/process for auto-clean + Studio Polish.
   const uploadAndProcessTake = useCallback(
     async (blob: Blob | { takeId: string; start: number }, takeKind: "long" | "short") => {
@@ -477,13 +511,7 @@ export function VoiceBoothModal({
         if (!res.ok) {
           throw new Error(data.error || "Voice Booth processing failed.");
         }
-        if (takeKind === "long") {
-          setLongTake(data);
-          setStep("preview-long");
-        } else {
-          setShortTake(data);
-          setStep("preview-short");
-        }
+        showTake(data, takeKind);
         onNotify("success", `${takeKind === "long" ? primaryScript : shortScript} take polished and saved as its own take (${data.metrics.integratedLufs} LUFS). ${filmName} is unchanged.`);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
@@ -492,7 +520,7 @@ export function VoiceBoothModal({
         setProcessing(false);
       }
     },
-    [filmId, filmName, roomNoiseMode, onNotify, activeDeck, primaryScript, shortScript],
+    [filmId, filmName, roomNoiseMode, onNotify, activeDeck, primaryScript, shortScript, showTake],
   );
 
   // Cleans the narration the open film already uses into a new take through POST /api/voice-booth/clean-narration (the film's file is only read).
@@ -508,13 +536,7 @@ export function VoiceBoothModal({
         });
         const data = (await res.json()) as ProcessedTake & { error?: string };
         if (!res.ok) throw new Error(data.error || "Could not clean the narration.");
-        if (takeKind === "long") {
-          setLongTake(data);
-          setStep("preview-long");
-        } else {
-          setShortTake(data);
-          setStep("preview-short");
-        }
+        showTake(data, takeKind);
         onNotify("success", `Cleaned copy of ${filmName}'s ${takeKind === "long" ? "narration" : "reel narration"} saved as its own take. The original is unchanged.`);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not clean the narration.");
@@ -522,7 +544,7 @@ export function VoiceBoothModal({
         setProcessing(false);
       }
     },
-    [filmId, filmName, roomNoiseMode, onNotify],
+    [filmId, filmName, roomNoiseMode, onNotify, showTake],
   );
 
   // Attaches one processed take as the open film's narration through POST /api/voice-booth/attach (the only action that changes it).
@@ -859,16 +881,7 @@ export function VoiceBoothModal({
                       </div>
                       <Badge tone="select">{primaryFormat}</Badge>
                     </div>
-                    <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
-                      {decks.longDeck.map((line) => (
-                        <li key={line.id} className="rounded-md border border-line bg-sunken p-2.5 text-xs">
-                          <div className="mb-1">
-                            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-                          </div>
-                          <p className="text-ink">{line.text}</p>
-                        </li>
-                      ))}
-                    </ol>
+                    <DeckLines deck={decks.longDeck} />
                   </div>
 
                   {withShort && (<div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
@@ -881,16 +894,7 @@ export function VoiceBoothModal({
                       </div>
                       <Badge tone="warn">Short</Badge>
                     </div>
-                    <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
-                      {decks.shortDeck.map((line) => (
-                        <li key={line.id} className="rounded-md border border-line bg-sunken p-2.5 text-xs">
-                          <div className="mb-1">
-                            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-                          </div>
-                          <p className="text-ink">{line.text}</p>
-                        </li>
-                      ))}
-                    </ol>
+                    <DeckLines deck={decks.shortDeck} />
                   </div>)}
                 </div>
               ) : (
@@ -1322,11 +1326,7 @@ export function VoiceBoothModal({
               <Button
                 tone="primary"
                 disabled={readOnly || !decks || decks.longDeck.length === 0}
-                onClick={() => {
-                  lastScrolledLineRef.current = -1;
-                  setActiveWordIndex(0);
-                  setStep("record-long");
-                }}
+                onClick={() => beginReading("record-long")}
               >
                 <span>Start Take 1 ({primaryFormat})</span>
                 <ArrowRight className="h-4 w-4" />
@@ -1347,22 +1347,14 @@ export function VoiceBoothModal({
             <>
               <Button
                 tone="ghost"
-                onClick={() => {
-                  lastScrolledLineRef.current = -1;
-                  setActiveWordIndex(0);
-                  setStep("record-long");
-                }}
+                onClick={() => beginReading("record-long")}
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>{shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
               </Button>
               {!withShort ? null : (<Button
                 tone="ghost"
-                onClick={() => {
-                  lastScrolledLineRef.current = -1;
-                  setActiveWordIndex(0);
-                  setStep("record-short");
-                }}
+                onClick={() => beginReading("record-short")}
               >
                 <span>Record Short</span>
                 <ArrowRight className="h-4 w-4" />
@@ -1427,11 +1419,7 @@ export function VoiceBoothModal({
             <>
               <Button
                 tone="ghost"
-                onClick={() => {
-                  lastScrolledLineRef.current = -1;
-                  setActiveWordIndex(0);
-                  setStep("record-short");
-                }}
+                onClick={() => beginReading("record-short")}
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>Record Short again</span>
