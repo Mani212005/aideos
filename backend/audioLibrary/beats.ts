@@ -228,7 +228,6 @@ function heardSpans(curves: { whole: Float64Array; bass: Float64Array }, periodS
   return spans;
 }
 
-// Returns the middle value of a list.
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
@@ -298,10 +297,10 @@ export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">
 }
 
 /** Returns the steady beat of a cached track (null when it has none), finding it once and keeping it beside the track. */
-export async function trackBeat(item: AudioItem, options: { force?: boolean } = {}): Promise<TrackBeat | null> {
+export async function trackBeat(item: AudioItem): Promise<TrackBeat | null> {
   if (item.kind !== "music") throw new Error(`${item.id} is a sound effect, not music`);
   const file = beatFilePath(item);
-  if (!options.force && fs.existsSync(file)) {
+  if (fs.existsSync(file)) {
     // A record of other bytes, or one a newer version wrote, is simply worked out again.
     try {
       const kept = beatFileSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));

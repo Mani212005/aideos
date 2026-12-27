@@ -36,7 +36,6 @@ export function settingsDir(env: NodeJS.ProcessEnv = environment): string {
   return path.resolve(env.AIDEOS_SETTINGS_DIR || path.join(os.homedir(), ".aideos", "settings"));
 }
 
-/** The file of the previews switch. */
 export function previewSettingPath(env: NodeJS.ProcessEnv = environment): string {
   return path.join(settingsDir(env), "asset-previews.json");
 }
@@ -59,7 +58,6 @@ export function readPreviewSetting(file: string = previewSettingPath()): Preview
 
 /** Sets the switch (by a temporary file and one rename) and returns it as now stored. */
 export function writePreviewSetting(allowed: boolean, by: "studio" | "cli", file: string = previewSettingPath(), now: () => Date = () => new Date()): PreviewSetting {
-  if (typeof allowed !== "boolean") throw new TypeError("the previews switch is true or false");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const value = settingSchema.parse({ schema: PREVIEW_SETTING_SCHEMA, allowed, changedAt: now().toISOString(), changedBy: by });
   const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;

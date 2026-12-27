@@ -30,7 +30,6 @@ export interface PrimitiveSelectionState {
   visual?: string;
   narration?: string;
   onscreen?: string[];
-  sceneTitle?: string;
 }
 
 /** Device visuals that assert data the narration must carry. */
