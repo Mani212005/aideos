@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { PanelRightClose, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
@@ -16,7 +16,9 @@ import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
 import { clock } from "./filmWords";
 import { CommentList } from "../comments/CommentList";
+import { AnswerText } from "./AnswerText";
 import { Composer, type FilmInView } from "./Composer";
+import { useFollowDown } from "./useFollowDown";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
@@ -123,7 +125,7 @@ function Message({ takesOver: newcomer, message, filmId, name, last, busy, onSto
         ) : null}
       </div>
 
-      {message.answer ? <p className={cn("mr-4 whitespace-pre-wrap break-words font-sans text-sm", working ? "text-ink-soft" : "text-ink")}>{message.answer}</p> : null}
+      {message.answer ? <AnswerText answer={message.answer} className={cn("mr-4", working ? "text-ink-soft" : "text-ink")} /> : null}
 
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
@@ -195,29 +197,14 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
-  const log = useRef<HTMLDivElement>(null);
   const missing = status !== null && !status.chatAgent;
   // The model and the thinking level belong to the maker they were chosen for.
   const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
   const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
   const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
 
-  // Follows the conversation down, unless the owner scrolled up to read.
   const latest = chat.messages[chat.messages.length - 1];
-  const pinned = useRef(true);
-  useEffect(() => {
-    if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [chat.messages.length, latest?.answer, latest?.state, latest?.change, latest?.spoken]);
-  // The last words stay in sight when the panel gets lower, for example when the comments open.
-  useEffect(() => {
-    const node = log.current;
-    if (!node) return;
-    const sizes = new ResizeObserver(() => {
-      if (pinned.current) node.scrollTop = node.scrollHeight;
-    });
-    sizes.observe(node);
-    return () => sizes.disconnect();
-  }, []);
+  const { log, content } = useFollowDown(latest?.id);
 
   /** Runs a request and shows its refusal. */
   const run = async (request: Promise<string | null>) => setProblem(await request);
@@ -244,12 +231,10 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
 
       <div
         ref={log}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
-        onScroll={(event) => {
-          const node = event.currentTarget;
-          pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
-        }}
+        data-testid="chat-log"
+        className="min-h-0 flex-1 overflow-y-auto"
       >
+        <div ref={content} className="flex min-h-full flex-col gap-4 p-4">
         {missing ? (
           <div className="flex flex-col items-start gap-3">
             <p className="font-sans text-sm text-ink-soft">Nobody is connected who could work on the film. Connect a subscription you already have.</p>
@@ -287,6 +272,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
           ))}
         </ul>
         {problem ?? chat.unreadable ? <p role="alert" className="font-sans text-sm text-danger-text">{problem ?? chat.unreadable}</p> : null}
+        </div>
       </div>
 
       <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
