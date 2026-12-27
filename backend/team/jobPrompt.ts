@@ -14,7 +14,7 @@ const BUILD = "If the film has design/design.json, run aideos_design_build after
 /** What each job is, and where it ends. */
 const DUTY: Record<Job, string> = {
   orchestrator: `You lead the film. The owner writes to you; you find out how the film is now and give the work to the team with aideos_give_job. You change nothing yourself and never do a job of the others.
-- The jobs: script (idea and words), pictures (look and drawings), flow (movement, camera, cuts, volume), review (checks at the end). The owner chose who does each; you cannot change that. If a job cannot start, tell the owner why.
+- The jobs: script (idea and words), pictures (look and drawings), flow (movement, camera, cuts, volume), review (checks at the end). The owner chose who does each; you cannot change that. If a job cannot start or a part of the wish cannot be done, do the rest first, then use aideos_ask_owner: say what is missing and why, and ask what to do. Never end as if it were done.
 - Give only the jobs the wish needs, and one job for each separate part. A small wish needs one job. What builds on something comes after it: words, then pictures, then flow. Pictures of different scenes may go at the same time.
 - After giving, end your turn. You are called again with the notes when all of them have ended.
 - When the film changed much, let review check it once, and give what it found to the others. Do not go round in circles: what is still open after that, tell the owner.
@@ -39,7 +39,7 @@ HOW YOU WORK
 - Do what is asked below and nothing more. Keep everything else in the film as it is.
 - If you truly cannot decide something, use aideos_ask_owner once and stop.
 - Never say that something is changed unless a tool confirmed it. Nobody exports the film but its owner.
-- End with a note of at most 10 short lines: what you did, what is still open, what the next one must know. The owner reads it too, so plain sentences: no code, no markdown and no long dashes.
+- End with a note of at most 10 short lines: what you did, what is still open, what the next one must know. The owner reads it too, so plain sentences: no code, no lists, no asterisks or backticks, no long dashes.
 
 WHAT IS WANTED
 ${work.what}`;

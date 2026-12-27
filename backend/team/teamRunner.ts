@@ -26,7 +26,7 @@ const JOBS_PER_WISH = 12;
 /** What the owner is asked where the team stops for them. */
 const STOP_QUESTION = {
   script: "The script is ready. Shall the team go on with it, or what should change?",
-  export: "The film is ready for you to look at. Export it when you like it, or say what should change.",
+  export: "The team has stopped so you can look at the film. Export it when you like it, or say what should change.",
 };
 
 /** Why a maker cannot work now, and who could. */
@@ -210,15 +210,19 @@ export class TeamRunner {
     if (task?.abort) task.asked = question;
   }
 
-  /** Takes a file of the film for running work until that work ends. Returns the work that already has it, or null when it is taken now. */
-  takeFile(id: string, file: string): Work | null {
+  /** The other work that is writing a file of the film now, or null. */
+  writerOf(id: string, file: string): Work | null {
     const task = this.find(id);
     if (!task?.abort) throw new Error("this work is over");
-    const key = `${task.film}/${path.normalize(file)}`;
-    const holder = this.files.get(key);
-    if (holder && holder !== id) return { ...this.find(holder)!.work };
-    this.files.set(key, id);
-    return null;
+    const holder = this.files.get(fileKey(task.film, file));
+    return holder && holder !== id ? { ...this.find(holder)!.work } : null;
+  }
+
+  /** Takes a file of the film for running work until that work ends. Returns the work that already has it, or null when it is taken now. */
+  takeFile(id: string, file: string): Work | null {
+    const other = this.writerOf(id, file);
+    if (!other) this.files.set(fileKey(this.find(id)!.film, file), id);
+    return other;
   }
 
   /** Looks again at work that waits for its maker: the owner changed the team, or time went by. */
@@ -413,6 +417,11 @@ export class TeamRunner {
 // Whether work was of the kind that changes the film, and came to its end.
 function changedFilm({ job, state }: Work): boolean {
   return state === "done" && (job === "script" || job === "pictures" || job === "flow");
+}
+
+// One file of one film, however its path is written.
+function fileKey(film: string, file: string): string {
+  return `${film}/${path.normalize(file)}`;
 }
 
 // Cuts an agent's last words to what one job hands to the next.

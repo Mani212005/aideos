@@ -13,7 +13,7 @@ import { registerEditTools } from "../mcp/editTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import type { TeamRunner } from "./teamRunner";
-import { JOB_LABEL, JOBS } from "./types";
+import { JOB_LABEL, JOBS, type Work } from "./types";
 
 type Args = Record<string, unknown>;
 
@@ -26,6 +26,8 @@ interface JobTool {
   doing: string;
   /** The files it writes, kept from every other job until this one's turn ends. film.json is not among them: its store merges or refuses each change by itself. */
   writes?: (args: Args) => string[];
+  /** The files it puts into the film as they are: refused while somebody else is still writing one. */
+  uses?: readonly string[];
   /** It reads nothing of any film, so it cannot be held to one. */
   noFilm?: true;
 }
@@ -48,7 +50,7 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_look_check: { jobs: ["pictures"], why: "The look of the film belongs to the pictures.", doing: "Checking the look" },
   aideos_design_brief: { jobs: ["pictures", "flow"], why: "It holds the format of the files only these two write.", doing: "Reading what each scene needs" },
   aideos_write_file: { jobs: ["pictures", "flow"], why: "Drawings and the look are the pictures' files, the design is where both meet.", doing: "Drawing and arranging", writes: ({ path }) => [String(path).replace(/^\.?\//, "")] },
-  aideos_design_build: { jobs: ["pictures", "flow"], why: "Only a passing build brings their files into the film.", doing: "Building the film" },
+  aideos_design_build: { jobs: ["pictures", "flow"], why: "Only a passing build brings their files into the film.", doing: "Building the film", uses: [DESIGN_FILE] },
   aideos_edit_film: { jobs: ["flow"], why: "Cuts, pauses and volume are the flow of the film.", doing: "Editing the timeline" },
   aideos_list_takes: { jobs: ["pictures", "review"], why: "The takes are the pictures' work, and the review names the wrong one.", doing: "Looking at the takes" },
   aideos_add_picture: { jobs: ["pictures"], why: "Only the pictures job makes pictures.", doing: "Adding a picture", writes: (args) => pictureFiles(args, args.pin === true) },
@@ -61,8 +63,13 @@ function reply(text: string, isError = false) {
   return { content: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}) };
 }
 
+// Tells an agent who is writing the file it needs.
+function taken(writer: Work, file: string) {
+  return reply(`Nothing was changed: the ${writer.job} job is writing ${file} now ("${writer.what.slice(0, 200)}"). Do another part of your job first and try again later. If nothing else is left, end and say what is still to do.`, true);
+}
+
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "takeFile">;
+export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile">;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
@@ -75,7 +82,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   // Leaves out what the job does not need, and holds the rest to the film and to files nobody else is writing.
   server.registerTool = ((name: string, config: { inputSchema?: object }, run: (args: Args, extra: unknown) => unknown) => {
     if (!missing.delete(name)) return undefined;
-    const { writes, noFilm, doing } = JOB_TOOLS[name];
+    const { writes, uses, noFilm, doing } = JOB_TOOLS[name];
     const names = FILM_ARGUMENTS.filter((argument) => argument in (config.inputSchema ?? {}));
     if (names.length === 0 && !noFilm) throw new Error(`the tool ${name} does not say which film it works on (${FILM_ARGUMENTS.join(", ")})`);
     return register(name, config, (args, extra) => {
@@ -83,9 +90,13 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
       if (other) return reply(`Your job is in the film "${film}"; you may not touch "${String(args[other])}".`, true);
       const scene = [args.sceneId, args.shotId, args.shot].find((one) => typeof one === "string") as string | undefined;
       team.doing(id, doing, scene);
+      for (const file of uses ?? []) {
+        const writer = team.writerOf(id, file);
+        if (writer) return taken(writer, file);
+      }
       for (const file of writes?.(args) ?? []) {
-        const holder = team.takeFile(id, file);
-        if (holder) return reply(`Nothing was changed: the ${holder.job} job is writing ${file} now ("${holder.what.slice(0, 200)}"). Do another part of your job first and try again later. If nothing else is left, end and say what is still to do.`, true);
+        const writer = team.takeFile(id, file);
+        if (writer) return taken(writer, file);
       }
       return run(args, extra);
     });
