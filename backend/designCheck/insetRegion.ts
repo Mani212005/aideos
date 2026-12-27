@@ -32,6 +32,7 @@ import {
   leafBounds,
   multiply,
   NON_DRAWING_TAGS,
+  num,
   paintsNothing,
   parseTransform,
   rotation,
@@ -101,11 +102,6 @@ export function resolveCaptionSvgSource(svgSource: string, packageSlug: string):
 }
 
 // Reads an element's authored opacity, defaulting to opaque.
-function authoredOpacity(node: SvgNode): number {
-  const v = Number.parseFloat(node.attrs.opacity ?? "");
-  return Number.isFinite(v) ? v : 1;
-}
-
 // Flattens an asset document into its drawn elements, recording each one's chain of ancestors.
 function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   const file = packageSlug ? resolveCaptionSvgSource(svgSource, packageSlug) : resolveRepoAssetPath(svgSource);
@@ -119,7 +115,7 @@ function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   const doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
   const visit = (node: SvgNode, chain: Leaf["chain"], nearestId: string | undefined): void => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
-    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: authoredOpacity(node) }];
+    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: num(node, "opacity", 1) }];
     const name = node.attrs.id ?? nearestId;
     const box = leafBounds(node);
     if (box && !paintsNothing(node)) {
@@ -139,6 +135,30 @@ function rasterLeaves(entity: CompiledEntity): Leaf[] {
 }
 
 // The matrix an element's animated state adds on top of its authored transform (the renderer's order).
+/**
+ * Composes an element's ancestor chain from `base`: each link's authored transform, then its animated state's matrix, with
+ * opacity multiplied the same way (the state's opacity, else the authored one). drawOn is the least draw-on along the chain.
+ */
+export function placeChain(
+  states: NonNullable<CompiledEntity["elementStates"]>,
+  chain: ReadonlyArray<{ id?: string; transform: Affine; opacity: number }>,
+  base: Affine,
+  opacity: number,
+): { m: Affine; opacity: number; drawOn: number } {
+  let m = base;
+  let drawOn = 1;
+  for (const link of chain) {
+    const state = link.id ? states[link.id] : undefined;
+    m = multiply(m, link.transform);
+    if (state) {
+      m = multiply(m, stateMatrix(state));
+      opacity *= elementOpacity(state, link.opacity);
+      drawOn = Math.min(drawOn, state.drawOn);
+    } else opacity *= link.opacity;
+  }
+  return { m, opacity, drawOn };
+}
+
 export function stateMatrix(state: NonNullable<CompiledEntity["elementStates"]>[string]): Affine {
   let m = IDENTITY;
   if (state.translateX !== 0 || state.translateY !== 0) m = multiply(m, translation(state.translateX, state.translateY));
@@ -188,22 +208,9 @@ export function projectedSvgParts(
   const states = entity.elementStates ?? {};
   for (const leaf of entity.raster ? rasterLeaves(entity) : collectLeaves(entity.svgSource!, packageSlug)) {
     if (options.targets && !leaf.chain.some((link) => link.id && options.targets!.has(link.id))) continue;
-    let m = placed;
-    let opacity = entity.transform.opacity;
-    let drawn = true;
-    for (const link of leaf.chain) {
-      const state = link.id ? states[link.id] : undefined;
-      m = multiply(m, link.transform);
-      if (state) {
-        m = multiply(m, stateMatrix(state));
-        opacity *= elementOpacity(state, link.opacity);
-        // A stroke-only element with nothing drawn on yet has no ink to occupy the region with.
-        if (leaf.strokeOnly && state.drawOn <= 0.02) drawn = false;
-      } else {
-        opacity *= link.opacity;
-      }
-    }
-    if (!drawn || opacity <= minOpacity) continue;
+    const { m, opacity, drawOn } = placeChain(states, leaf.chain, placed, entity.transform.opacity);
+    // A stroke-only element with nothing drawn on yet has no ink to occupy the region with.
+    if ((leaf.strokeOnly && drawOn <= 0.02) || opacity <= minOpacity) continue;
     const corners = [apply(m, leaf.box.x0, leaf.box.y0), apply(m, leaf.box.x1, leaf.box.y0), apply(m, leaf.box.x0, leaf.box.y1), apply(m, leaf.box.x1, leaf.box.y1)];
     const box: Box = {
       x0: Math.min(...corners.map((c) => c[0])),
