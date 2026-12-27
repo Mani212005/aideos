@@ -16,6 +16,7 @@ import { validateEditProgram } from "./validator";
 import { describeChange } from "../studioChat/changes";
 import type { EditOp } from "./schema";
 import { closeAudioGapWithDependencies } from "../timeline/voiceover_engine";
+import type { Clip } from "../../src/dl/layeredSchema";
 
 function filmWithCloseSfx(): Film {
   const base = loadFixtureFilm("fixture-canvas-a");
@@ -189,6 +190,54 @@ test("a ripple still pushes apart an overlap that it makes itself", () => {
   const at = (id: string) => film.clips.find((c) => c.id === id)!.position;
   assert.equal(at("sub-in-gap"), 2);
   assert.equal(at("sub-after"), 3);
+});
+
+// A film whose lane holds two clips that overlap from 6 s to 7.5 s: the first from 5 s to 7.5 s, the second from 6 s to 8 s.
+function overlappingPair(layerId: string, kind: "subtitle" | "audio") {
+  const layered = convertFilmToLayeredFilm(loadFixtureFilm("fixture-canvas-a"));
+  layered.clips = layered.clips.filter((c) => c.layerId !== layerId);
+  const clip = (id: string, position: number, end: number, name: string): Clip => kind === "subtitle"
+    ? { id, layerId, position, start: 0, end, kind: "subtitle", payload: { text: name }, opacity: 1, volume: 1 }
+    : { id, layerId, position, start: 0, end, kind: "audio", payload: { src: `media/${name}.wav`, channel: "music" }, opacity: 1, volume: 1 };
+  layered.clips.push(clip("pair-a", 5, 2.5, "First"), clip("pair-b", 6, 2, "Second"));
+  return layered;
+}
+
+// Cuts [from, to] and returns each piece on the lane as [which clip it came from, start, end], sorted.
+function cutPieces(layerId: string, kind: "subtitle" | "audio", from: number, to: number) {
+  const layered = overlappingPair(layerId, kind);
+  const context = buildEditContext(layered, [], [], [], { fps: layered.fps, durationSec: 12, accent: layered.accent });
+  const applied = applyEditProgram(layered, [{ op: "trim_range", fromSec: from, toSec: to }], context);
+  assert.equal(applied.rejected.length, 0, applied.rejected.map((r) => r.reason).join("\n"));
+  return applied.film.clips
+    .filter((c) => c.layerId === layerId)
+    .map((c) => [c.id.startsWith("pair-a") ? "First" : "Second", c.position, Number((c.position + c.end - c.start).toFixed(3))] as const)
+    .sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]);
+}
+
+test("a cut through both overlapping subtitles is accepted and every piece lies at its time", () => {
+  assert.deepEqual(cutPieces("layer-subtitles-main", "subtitle", 6.5, 7), [["First", 5, 6.5], ["First", 6.5, 7], ["Second", 6, 6.5], ["Second", 6.5, 7.5]]);
+});
+
+test("a cut through both overlapping sounds on a music lane is accepted and every piece lies at its time", () => {
+  assert.deepEqual(cutPieces("layer-audio-music", "audio", 6.5, 7), [["First", 5, 6.5], ["First", 6.5, 7], ["Second", 6, 6.5], ["Second", 6.5, 7.5]]);
+});
+
+test("a cut through only the first of two overlapping subtitles is accepted and both keep their overlap", () => {
+  assert.deepEqual(cutPieces("layer-subtitles-main", "subtitle", 5.2, 5.6), [["First", 5, 5.2], ["First", 5.2, 7.1], ["Second", 5.6, 7.6]]);
+});
+
+test("pieces of split clips count as the clips they came from: their old overlap is no new problem, a longer one or one with another clip is", () => {
+  const before = overlappingPair("layer-subtitles-main", "subtitle");
+  const piecesWith = (...clips: Array<[id: string, position: number, dur: number]>) => {
+    const after = structuredClone(before);
+    after.clips = after.clips.filter((c) => c.layerId !== "layer-subtitles-main");
+    for (const [id, position, dur] of clips) after.clips.push({ id, layerId: "layer-subtitles-main", position, start: 0, end: dur, kind: "subtitle", payload: { text: id }, opacity: 1, volume: 1 });
+    return newLayeredFilmProblems(layeredFilmProblems(before), layeredFilmProblems(after)).map((p) => p.message);
+  };
+  assert.deepEqual(piecesWith(["pair-a-a0abc", 5, 1.5], ["pair-a-b0abc-b0abd", 6.5, 0.5], ["pair-b-a0abc", 6, 0.5], ["pair-b-b0abc-b0abd", 6.5, 1]), []);
+  assert.equal(piecesWith(["pair-a-a0abc", 4, 2.5], ["pair-b-a0abc", 4.5, 2]).length, 1, "the pieces now overlap 2 s, longer than the 1.5 s before");
+  assert.equal(piecesWith(["pair-a-a0abc", 5, 1.5], ["other", 6, 1]).length, 1, "a piece over a clip it never overlapped is a new problem");
 });
 
 test("making an existing overlapping subtitle pair overlap more is refused", () => {

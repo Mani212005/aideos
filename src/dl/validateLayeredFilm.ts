@@ -12,12 +12,25 @@
  * in the page), so it must never import a Node built-in or read `process`. Whether a source file exists
  * on disk is a Node-only question answered by backend/timeline/layerAssetCheck.ts.
  * Inputs and outputs: LayeredFilm data structure -> validation error list for layers and clips.
- * Used by: backend/editPlanner/interpreter.ts, backend/editPlanner/validator.ts, backend/timeline/layerAssetCheck.ts, backend/timeline/layer_management.test.ts.
+ * Used by: backend/editPlanner/interpreter.ts, backend/editPlanner/validator.ts, backend/timeline/layerAssetCheck.ts, backend/timeline/layer_engine.ts (split piece ids), backend/timeline/layer_management.test.ts.
  */
 
 import { EFFECTS_LANE_ID, layeredFilmSchema, type LayeredFilm, type Clip } from "./layeredSchema";
 
 const OVERLAP_EPSILON_SEC = 0.005;
+
+// The end a split adds to a clip id: "-a" (left) or "-b" (right) and the split's four-character mark, once per split.
+const SPLIT_PIECE_SUFFIX = /(?:-[ab][0-9a-z]{4})+$/;
+
+/** The id of one piece of a split clip: the clip's own id, "-a" for the left or "-b" for the right piece, and the split's four-character mark. */
+export function splitPieceId(sourceId: string, half: "a" | "b", mark: string): string {
+  return `${sourceId}-${half}${mark}`;
+}
+
+// The id of the clip a piece came from, through any number of splits; a clip that is no piece is its own origin.
+function splitOrigin(id: string): string {
+  return id.replace(SPLIT_PIECE_SUFFIX, "");
+}
 
 /** One validation finding with a stable identity so edits can be compared against the film before the edit. */
 export interface LayeredFilmProblem {
@@ -102,7 +115,8 @@ function collectRuleProblems(film: LayeredFilm): LayeredFilmProblem[] {
       const overlapSec = Math.min(c1End, c2End) - c2.position;
       // Disallow genuine overlap beyond 5ms float rounding epsilon
       if (overlapSec > OVERLAP_EPSILON_SEC) {
-        const pair = [c1.id, c2.id].sort().join(":");
+        // Pieces of split clips are keyed as the clips they came from, so cutting through an overlap the film already had makes no new problem.
+        const pair = [splitOrigin(c1.id), splitOrigin(c2.id)].sort().join(":");
         problems.push({
           key: `Rule 4:${layerId}:${pair}`,
           overlapSec,
@@ -148,7 +162,8 @@ export function layeredFilmProblems(input: unknown): LayeredFilmProblem[] {
 /**
  * Returns problems present after an edit that were not already present before it.
  * Matching is by identity (rule, lane, clip ids) so shifting an existing overlap in time does not look new;
- * a Rule 4 overlap on the same pair is still flagged if the edit makes it longer by more than 5 ms.
+ * a Rule 4 overlap on the same pair is still flagged if the edit makes it longer by more than 5 ms. Pieces of a
+ * split clip count as the clip they came from, so the overlap of two pieces is the overlap their clips had.
  */
 export function newLayeredFilmProblems(
   before: LayeredFilmProblem[],

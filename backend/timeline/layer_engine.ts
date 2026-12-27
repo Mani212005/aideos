@@ -15,6 +15,7 @@ import { DEFAULT_FPS } from "../../src/dl/defaults";
 import { CONVERTED_LAYER_IDS, defaultOnDemandLayer } from "../../src/dl/convertFilm";
 
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
+import { splitPieceId } from "../../src/dl/validateLayeredFilm";
 import {
   generateUUID,
   uniqueSuffixedId,
@@ -576,7 +577,7 @@ export function splitLayerClipAtTime(
     /** Build one half, re-keying the animation payload so shot ids stay unique. */
     const half = (half: "a" | "b", overrides: Pick<Clip, "position" | "start" | "end">): Clip => {
       const clone = JSON.parse(JSON.stringify(source)) as Clip;
-      const id = `${source.id}-${half}${suffix}`;
+      const id = splitPieceId(source.id, half, suffix);
       if (clone.kind === "animation") {
         clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
       }
