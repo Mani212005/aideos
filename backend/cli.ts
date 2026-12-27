@@ -13,7 +13,7 @@ import dotenv from "dotenv";
 import { existsSync } from "node:fs";
 import fs from "fs/promises";
 import path from "path";
-import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
+import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionResult, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
 import type { DirectorRequest } from "./pipeline/director";
 import type { TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
@@ -245,19 +245,9 @@ export interface FilmCliOptions {
   designTimeout: string;
 }
 
-// Builds the production request from screenplay text and CLI options.
-export function buildFilmProductionRequest(
-  script: string,
-  options: FilmCliOptions,
-): ProductionRequest {
-  const title =
-    options.title ??
-    script.match(/^#\s+(.+)$/m)?.[1]?.trim() ??
-    "Untitled Aideos Film";
-
+/** The request fields the film and direct commands read from the same options. */
+function sharedProductionFields(options: Omit<FilmCliOptions, "script" | "scriptFile">): Omit<ProductionRequest, "script" | "title"> {
   return {
-    script,
-    title,
     slug: options.slug,
     channel: options.channel,
     formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
@@ -284,6 +274,19 @@ export function buildFilmProductionRequest(
   };
 }
 
+// Builds the production request from screenplay text and CLI options.
+export function buildFilmProductionRequest(
+  script: string,
+  options: FilmCliOptions,
+): ProductionRequest {
+  const title =
+    options.title ??
+    script.match(/^#\s+(.+)$/m)?.[1]?.trim() ??
+    "Untitled Aideos Film";
+
+  return { script, title, ...sharedProductionFields(options) };
+}
+
 // Prints the owner's receipt for a delivered master, or technical facts for an explicit render output.
 function printProductionOutput(output: RenderedOutput): void {
   if (output.cinema) console.log(`  ${output.format} Cinema evidence: ${path.relative(ROOT, output.cinema.evidence)}`);
@@ -297,40 +300,78 @@ function printProductionOutput(output: RenderedOutput): void {
   );
 }
 
+// Prints what a finished or stopped production run made; a drafted film also says how many drafts it took and where its screenplay is.
+function printProductionResult(
+  result: ProductionResult,
+  stopAfter: ProductionStage | undefined,
+  drafted?: { draftAttempts: number; screenplayPath: string },
+): void {
+  if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
+    console.log(`\n${result.status}: ${result.title} (${result.slug})`);
+    for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
+    for (const warning of result.warnings) console.log(`  ${warning}`);
+    process.exitCode = 3;
+    return;
+  }
+  console.log(`\n${result.title} (${result.slug})`);
+  const attempts = drafted ? `drafted in ${drafted.draftAttempts} attempt(s) · ` : "";
+  console.log(`  ${attempts}${result.shotCount} shots · ${result.durationSec.toFixed(2)}s · ${result.voiceoverPath === null ? "voice disabled" : `narrated by ${result.ttsBackend}`}`);
+  if (drafted) console.log(`  screenplay: ${path.relative(ROOT, drafted.screenplayPath)}`);
+  console.log(`  film manifest: ${path.relative(ROOT, result.filmPath)}`);
+  for (const clip of result.brollClips) {
+    console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
+  }
+  for (const output of result.outputs) printProductionOutput(output);
+  if (result.warnings.length > 0) {
+    console.log(`\n  ${result.warnings.length} warning(s):`);
+    for (const warning of result.warnings) console.log(`    - ${warning}`);
+  }
+  if (result.stoppedAfter && !stopAfter) {
+    console.log(`\n  draft only: stopped after the ${result.stoppedAfter} stage; pass --final-export to render the mp4s`);
+  } else if (result.stoppedAfter) {
+    console.log(`\n  stopped after the ${result.stoppedAfter} stage, as requested`);
+  }
+}
+
+/** Adds the options the film and direct commands share, in the order their help lists them. */
+function withProductionOptions(command: Command): Command {
+  return command
+    .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
+    .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
+    .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
+    .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
+    .option("--production <path>", "per-film production controls as a JSON file")
+    .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
+    .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
+    .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
+    .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
+    .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
+    .option("--broll-seconds <n>", "length of each b-roll clip in seconds", "8")
+    .option("--tts <backend>", "pin the speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, say, tone only when the owner says so)")
+    .option("--voice <voice>", "voice id for the chosen synthesizer")
+    .option("--language <lang>", "narration language for My voice (auto, en, or hi)")
+    .option("--speed <n>", "narration pace multiplier; below 1 slows delivery")
+    .option("--music <src>", "background music filename inside public/")
+    .option("--no-resume", "ignore cached stage results and run everything again")
+    .option("--force <stages>", "comma-separated stages to re-run even when resuming")
+    .option("--stop-after <stage>", "stop cleanly after this stage")
+    .option("--final-export", "render and verify the final mp4s; without it the run stops after assemble (a draft)")
+    .option("--skip-verify", "skip the closing frame and audio inspection pass")
+    .option("--design <mode>", "look and design delivery: inline, agent, server, templates", "inline")
+    .option("--no-bespoke", "alias for --design templates")
+    .option("--design-timeout <minutes>", "how long to wait for the connected agent's design", "20");
+}
+
 // Registers `film` and `end-card` commands on the given CLI program.
 function registerFilmAndEndCardCommands(target: Command): void {
-target
+withProductionOptions(target
   .command("film")
   .description(
     "One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s",
   )
   .option("--script <text>", "narration script or Claude screenplay as a literal string")
   .option("--script-file <path>", "path to a screenplay markdown file")
-  .option("--title <title>", "film title; also the source of the package slug")
-  .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
-  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
-  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
-  .option("--production <path>", "per-film production controls as a JSON file")
-  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
-  .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
-  .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
-  .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
-  .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
-  .option("--broll-seconds <n>", "length of each b-roll clip in seconds", "8")
-  .option("--tts <backend>", "pin the speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, say, tone only when the owner says so)")
-  .option("--voice <voice>", "voice id for the chosen synthesizer")
-  .option("--language <lang>", "narration language for My voice (auto, en, or hi)")
-  .option("--speed <n>", "narration pace multiplier; below 1 slows delivery")
-  .option("--music <src>", "background music filename inside public/")
-  .option("--no-resume", "ignore cached stage results and run everything again")
-  .option("--force <stages>", "comma-separated stages to re-run even when resuming")
-  .option("--stop-after <stage>", "stop cleanly after this stage")
-  .option("--final-export", "render and verify the final mp4s; without it the run stops after assemble (a draft)")
-  .option("--skip-verify", "skip the closing frame and audio inspection pass")
-  .option("--design <mode>", "look and design delivery: inline, agent, server, templates", "inline")
-  .option("--no-bespoke", "alias for --design templates")
-  .option("--design-timeout <minutes>", "how long to wait for the connected agent's design", "20")
+  .option("--title <title>", "film title; also the source of the package slug"))
   .action(
     async (options: FilmCliOptions) => {
       const script = options.scriptFile
@@ -347,29 +388,7 @@ target
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
-        console.log(`\n${result.status}: ${result.title} (${result.slug})`);
-        for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
-        for (const warning of result.warnings) console.log(`  ${warning}`);
-        process.exitCode = 3;
-        return;
-      }
-      console.log(`\n${result.title} (${result.slug})`);
-      console.log(`  ${result.shotCount} shots · ${result.durationSec.toFixed(2)}s · ${result.voiceoverPath === null ? "voice disabled" : `narrated by ${result.ttsBackend}`}`);
-      console.log(`  film manifest: ${path.relative(ROOT, result.filmPath)}`);
-      for (const clip of result.brollClips) {
-        console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
-      }
-      for (const output of result.outputs) printProductionOutput(output);
-      if (result.warnings.length > 0) {
-        console.log(`\n  ${result.warnings.length} warning(s):`);
-        for (const warning of result.warnings) console.log(`    - ${warning}`);
-      }
-      if (result.stoppedAfter && !options.stopAfter) {
-        console.log(`\n  draft only: stopped after the ${result.stoppedAfter} stage; pass --final-export to render the mp4s`);
-      } else if (result.stoppedAfter) {
-        console.log(`\n  stopped after the ${result.stoppedAfter} stage, as requested`);
-      }
+      printProductionResult(result, options.stopAfter);
     },
   );
 
@@ -394,33 +413,8 @@ target
   });
 }
 
-export interface DirectCliOptions {
-  title?: string;
-  slug?: string;
-  channel?: string;
-  formats?: string;
-  direction?: ProductionRequest["direction"];
-  production?: string;
-  cutOnBeat?: boolean;
-  out?: string;
-  broll?: boolean;
-  brollEngine: string;
-  brollClips: string;
-  brollSeconds: string;
-  tts?: TtsBackendName;
-  voice?: string;
-  language?: VcdLanguagePreference;
-  speed?: string;
-  music?: string;
+export interface DirectCliOptions extends Omit<FilmCliOptions, "script" | "scriptFile"> {
   maxAttempts: string;
-  resume: boolean;
-  force?: string;
-  stopAfter?: ProductionStage;
-  finalExport?: boolean;
-  skipVerify?: boolean;
-  bespoke?: boolean;
-  design: DesignMode;
-  designTimeout: string;
 }
 
 // Builds the director request from creative prompt and CLI options.
@@ -428,70 +422,19 @@ export function buildDirectorRequest(
   prompt: string,
   options: DirectCliOptions,
 ): DirectorRequest {
-  return {
-    prompt,
-    title: options.title,
-    slug: options.slug,
-    channel: options.channel,
-    formats: options.formats?.split(",").map((f) => f.trim()).filter(Boolean) as ProductionFormat[] | undefined,
-    outDir: options.out,
-    direction: options.direction,
-    cutOnBeat: options.cutOnBeat ? "on" : undefined,
-    deliver: options.finalExport,
-    broll: Boolean(options.broll),
-    brollEngine: options.brollEngine,
-    brollMaxClips: Number(options.brollClips),
-    brollSeconds: Number(options.brollSeconds),
-    ttsBackend: options.tts,
-    voice: options.voice,
-    language: options.language,
-    speed: options.speed !== undefined ? Number(options.speed) : undefined,
-    music: options.music,
-    maxAttempts: Number(options.maxAttempts),
-    resume: options.resume,
-    force: options.force?.split(",").map((s) => s.trim()) as ProductionStage[] | undefined,
-    stopAfter: draftStopAfter(options.stopAfter, options.finalExport),
-    skipVerify: options.skipVerify,
-    bespoke: options.bespoke,
-    design: options.design,
-    designAgentTimeoutMs: Number(options.designTimeout) * 60_000,
-  };
+  return { prompt, title: options.title, maxAttempts: Number(options.maxAttempts), ...sharedProductionFields(options) };
 }
 
 // Registers `direct`, `mcp`, `engine-test`, look, design and review commands on the given CLI program.
 function registerRemainingInlineCommands(target: Command): void {
-target
+withProductionOptions(target
   .command("direct")
   .description(
     "Auto-prompt: an LLM director drafts a screenplay from your prompt, then produces a draft film; --final-export also renders the mp4s",
   )
   .argument("<prompt>", "what the film should explain, as plain language")
-  .option("--title <title>", "film title; overrides the one the director drafts for itself")
-  .option("--slug <slug>", "package slug under videos/ (lowercase letters, digits, dashes)")
-  .option("--channel <slug>", "apply defaults from a local channel profile (~/.aideos/channels/<slug>)")
-  .option("--formats <list>", "comma-separated formats (Canvas defaults to long,reel and Cinema to long)")
-  .addOption(new Option("--direction <mode>", "creative direction (default canvas)").choices(["canvas", "cinema"]))
-  .option("--production <path>", "per-film production controls as a JSON file")
-  .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
-  .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
-  .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
-  .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
-  .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
-  .option("--broll-seconds <n>", "length of each b-roll clip in seconds", "8")
-  .option("--tts <backend>", "pin the speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, say, tone only when the owner says so)")
-  .option("--voice <voice>", "voice id for the chosen synthesizer")
-  .option("--language <lang>", "narration language for My voice (auto, en, or hi)")
-  .option("--speed <n>", "narration pace multiplier; below 1 slows delivery")
-  .option("--music <src>", "background music filename inside public/")
+  .option("--title <title>", "film title; overrides the one the director drafts for itself"))
   .option("--max-attempts <n>", "how many screenplay drafts the director may attempt", "3")
-  .option("--no-resume", "ignore cached stage results and run everything again")
-  .option("--force <stages>", "comma-separated stages to re-run even when resuming")
-  .option("--stop-after <stage>", "stop cleanly after this stage")
-  .option("--final-export", "render and verify the final mp4s; without it the run stops after assemble (a draft)")
-  .option("--skip-verify", "skip the closing frame and audio inspection pass")
-  .option("--design <mode>", "look and design delivery: inline, agent, server, templates", "inline")
-  .option("--no-bespoke", "alias for --design templates")
-  .option("--design-timeout <minutes>", "how long to wait for the connected agent's design", "20")
   .action(
     async (
       prompt: string,
@@ -503,33 +446,7 @@ target
         (event) => console.log(formatProgress(event)),
       );
 
-      if (result.status === "needs_cinema" || result.status === "needs_look" || result.status === "needs_design" || result.status === "needs_reel_cut") {
-        console.log(`\n${result.status}: ${result.title} (${result.slug})`);
-        for (const step of result.nextSteps ?? []) console.log(`  ${step}`);
-        for (const warning of result.warnings) console.log(`  ${warning}`);
-        process.exitCode = 3;
-        return;
-      }
-      console.log(`\n${result.title} (${result.slug})`);
-      console.log(
-        `  drafted in ${result.draftAttempts} attempt(s) · ${result.shotCount} shots · ` +
-          `${result.durationSec.toFixed(2)}s · narrated by ${result.ttsBackend}`,
-      );
-      console.log(`  screenplay: ${path.relative(ROOT, result.scriptPath)}`);
-      console.log(`  film manifest: ${path.relative(ROOT, result.filmPath)}`);
-      for (const clip of result.brollClips) {
-        console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
-      }
-      for (const output of result.outputs) printProductionOutput(output);
-      if (result.warnings.length > 0) {
-        console.log(`\n  ${result.warnings.length} warning(s):`);
-        for (const warning of result.warnings) console.log(`    - ${warning}`);
-      }
-      if (result.stoppedAfter && !options.stopAfter) {
-        console.log(`\n  draft only: stopped after the ${result.stoppedAfter} stage; pass --final-export to render the mp4s`);
-      } else if (result.stoppedAfter) {
-        console.log(`\n  stopped after the ${result.stoppedAfter} stage, as requested`);
-      }
+      printProductionResult(result, options.stopAfter, { draftAttempts: result.draftAttempts, screenplayPath: result.scriptPath });
     },
   );
 
