@@ -15,6 +15,8 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  buildFilmPartsFromScript,
+  checkScriptIntake,
   estimateNarrationSeconds,
   extractSpokenBlocks,
   hasScreenplayTags,
@@ -72,6 +74,15 @@ test("plain text: a paragraph that follows a #Tag stays in that section as its o
     conclusion.beats.filter((b) => b.type === "narration").map((b) => b.text),
     ["So remember what is kept, and why."],
   );
+});
+
+test("a title taken from a paragraph never stops in the middle of a sentence, and is not read as a heading the narrator would say (first film, 27 December 2026)", () => {
+  const story = ["At the harbour, an old keeper was paid for a light he never lit.", "Mostly the boat's own number, something like twelve.", "The light is written into the log, one letter at a time.", "Now switch the lamp off."];
+  const script = plainTextToTaggedScript(story.join("\n\n"));
+  assert.deepEqual(plainTextToSegments(story.join("\n\n")).map(({ title }) => title), ["At the harbour, an old keeper...", "Mostly the boat's own number", "The light is written into the log", "Now switch the lamp off."]);
+  assert.deepEqual(checkScriptIntake(script), []);
+  assert.deepEqual(checkScriptIntake(script.replace("an old keeper...", "an old keeper was")), [], "a script from before keeps its title");
+  for (const { label } of buildFilmPartsFromScript(script).nodes) assert.doesNotMatch(label, /\b(was|is|the|an?)\.*$/, label);
 });
 
 test("plain text with no tags: every blank-line paragraph group becomes its own section", () => {

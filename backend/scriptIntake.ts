@@ -260,13 +260,38 @@ export function serializeSegmentsToScript(segments: ScriptSegment[]): string {
 /** The fewest words by which a title taken from the opening of a paragraph is told apart from a heading the narrator would read aloud. */
 const DERIVED_TITLE_MIN_WORDS = 4;
 
-/** True when a title is the opening of its own paragraph: a section of a plain story that has no heading of its own. */
-function isDerivedHeadline(title: string, narration: string): boolean {
-  return title.trim().split(/\s+/).length >= DERIVED_TITLE_MIN_WORDS && title.trim() === deriveHeadlineFromText(narration);
+/** The most characters of a headline taken from a paragraph. */
+const HEADLINE_CHARS = 36;
+/** The most characters the film schema allows on a canvas node. */
+const NODE_LABEL_CHARS = 28;
+/** Words that leave a sentence hanging, so no title ends on them. */
+const HANGING_WORDS = new Set(("a an the this that these those and or but so if as than while when where who which what how why of to in on at by for from with into onto over under about like is was are were be been has have had do does did "
+  + "will would can could should may might must not no i he she it we you they his her its their my your our one some every each").split(" "));
+
+/** Cuts a text to a title that reads whole: all of it when it fits, else up to the end of a part of the sentence, else after a word that can end it, with `more` to say that it goes on. */
+export function wholeTitle(text: string, maxLength: number, more = "..."): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLength) return clean;
+  const words = clean.split(" ");
+  let end = words.length;
+  while (end > 0 && words.slice(0, end).join(" ").length > maxLength) end -= 1;
+  for (let part = end; part >= DERIVED_TITLE_MIN_WORDS; part -= 1) {
+    if (/[,;:.!?]$/.test(words[part - 1])) return words.slice(0, part).join(" ").replace(/[,;:.]$/, "");
+  }
+  // The title that ends after so many words.
+  const cut = () => `${words.slice(0, end).join(" ").replace(/[,;:]$/, "")}${more}`;
+  while (end > 1 && (cut().length > maxLength || HANGING_WORDS.has(words[end - 1].toLowerCase().replace(/[^a-z]/g, "")))) end -= 1;
+  return end > 0 && cut().length <= maxLength ? cut() : clean.slice(0, maxLength);
 }
 
-/** Extracts a short, punchy summary headline for a paragraph (2-8 words). */
-function deriveHeadlineFromText(text: string, maxLength = 36): string {
+/** True when a title is the opening of its own paragraph: a section of a plain story that has no heading of its own. Scripts from before titles were cut whole keep theirs. */
+function isDerivedHeadline(title: string, narration: string): boolean {
+  const now = title.trim(), opening = openingSentence(narration), long = now.split(/\s+/).length >= DERIVED_TITLE_MIN_WORDS;
+  return (now === deriveHeadlineFromText(narration) && (long || now.endsWith("..."))) || (long && now === firstWords(opening, HEADLINE_CHARS));
+}
+
+// The sentence a paragraph opens with, without marks of writing.
+function openingSentence(text: string): string {
   const clean = text
     .replace(/^#+\s*/, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -274,19 +299,22 @@ function deriveHeadlineFromText(text: string, maxLength = 36): string {
     .replace(/["“”`]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-
   const opening = clean.split(/[.?!]\s+/)[0] || clean;
   // A very short first sentence reads like a heading that leaked into the narration, so the title goes on into the next one.
-  const firstSentence = opening.split(/\s+/).length < DERIVED_TITLE_MIN_WORDS ? clean : opening;
-  if (firstSentence.length <= maxLength) return firstSentence;
+  return opening.split(/\s+/).length < DERIVED_TITLE_MIN_WORDS ? clean : opening;
+}
 
-  const words = firstSentence.split(/\s+/);
-  let result = "";
-  for (const w of words) {
-    if ((result + " " + w).trim().length > maxLength) break;
-    result = (result + " " + w).trim();
-  }
-  return result || words.slice(0, 5).join(" ");
+// As many whole words as fit: how titles were cut before.
+function firstWords(text: string, maxLength: number): string {
+  const words = text.split(" ");
+  let end = words.length;
+  while (end > 0 && words.slice(0, end).join(" ").length > maxLength) end -= 1;
+  return words.slice(0, end || 5).join(" ");
+}
+
+/** Extracts a short summary headline for a paragraph. */
+function deriveHeadlineFromText(text: string): string {
+  return wholeTitle(openingSentence(text), HEADLINE_CHARS);
 }
 
 /** One run of the user's story: an optional `#Tag` heading and the paragraphs that follow it. */
@@ -622,7 +650,7 @@ export function buildBlocksForPrimitive(
       ];
     }
     case "Card": {
-      const title = (group.onscreen[0] || fallbackTitle || "Overview").slice(0, 30);
+      const title = wholeTitle(group.onscreen[0] || fallbackTitle || "Overview", 30);
       const body = secondaryText ? secondaryText.slice(0, 80) : undefined;
       return [
         {
@@ -721,8 +749,8 @@ export function buildFilmPartsFromScript(
 
     nodes.push({
       id: seg.id,
-      label: seg.title.slice(0, 24) || seg.id,
-      sub: (groups[0].onscreen[0] || groups[0].visual || "Key concept").slice(0, 32),
+      label: wholeTitle(seg.title, NODE_LABEL_CHARS) || seg.id,
+      sub: wholeTitle(groups[0].onscreen[0] || groups[0].visual || "Key concept", 32),
       x: -200 + (segIdx % 3) * 260,
       y: -100 + Math.floor(segIdx / 3) * 180,
       w: 230,
