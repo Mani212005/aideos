@@ -9,7 +9,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
@@ -31,73 +30,13 @@ import { loadCinemaScene, type CinemaSceneProgram } from "../cinema/sceneProgram
 import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
+import { encodeRawPng } from "../pictures/png";
 import type { NativeFormat } from "../renderIr/emit";
 import type { FrameEncoding, PreviewFrame, PreviewSessionInfo } from "./previewEngine";
 
 const MAX_CINEMA_SESSIONS = 6;
 const MAX_WARM_WORKERS = 3;
 const MAX_SHOT_CLIPS = 8;
-
-// Precomputed IEEE 802.3 CRC32 table for fast dependency-free PNG encoding.
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-// Computes CRC32 over one or more Buffer slices for PNG chunk framing.
-function crc32(parts: readonly Buffer[]): number {
-  let crc = 0xffffffff;
-  for (const part of parts) {
-    for (let i = 0; i < part.length; i++) {
-      crc = CRC_TABLE[(crc ^ part[i]) & 0xff] ^ (crc >>> 8);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-// Wraps one PNG chunk with big-endian length, 4-byte ASCII type, payload, and CRC32.
-function pngChunk(type: string, data: Buffer): Buffer {
-  const lenBuf = Buffer.allocUnsafe(4);
-  lenBuf.writeUInt32BE(data.length, 0);
-  const typeBuf = Buffer.from(type, "ascii");
-  const crcBuf = Buffer.allocUnsafe(4);
-  crcBuf.writeUInt32BE(crc32([typeBuf, data]), 0);
-  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
-}
-
-// Encodes raw RGBA8 pixels directly to PNG in pure TypeScript without spawning ffmpeg.
-export function encodeRgbaToPng(rgba: Buffer, width: number, height: number): Buffer {
-  const stride = width * 4;
-  const raw = Buffer.allocUnsafe((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    const dstOff = y * (stride + 1);
-    raw[dstOff] = 0; // filter type None
-    rgba.copy(raw, dstOff + 1, y * stride, (y + 1) * stride);
-  }
-  const compressed = zlib.deflateSync(raw, { level: 1 });
-  const ihdr = Buffer.allocUnsafe(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA color type
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", compressed),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-}
 
 // Downscales an RGBA buffer cleanly using fast nearest-box sampling for scaled preview thumbnails.
 function scaleRgba(src: Buffer, srcW: number, srcH: number, dstW: number, dstH: number): Buffer {
@@ -593,7 +532,7 @@ export function createCinemaPreviewEngine() {
         ? session.previewHeight
         : Math.max(64, Math.round((outW * session.previewHeight) / session.previewWidth));
     const scaled = scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH);
-    const pngBytes = encodeRgbaToPng(scaled, outW, outH);
+    const pngBytes = encodeRawPng(outW, outH, scaled, 4, 1);
 
     const captions =
       ctx.activeCaption && packed.captionRect
@@ -854,7 +793,7 @@ export function createCinemaPreviewEngine() {
 
         const rendered = await renderOneRgba(packed, atlas, atlasKey, thumbW, thumbH);
         usedBackend = rendered.backend;
-        const png = encodeRgbaToPng(rendered.rgba, thumbW, thumbH);
+        const png = encodeRawPng(thumbW, thumbH, rendered.rgba, 4, 1);
         sampleFrames.push({
           slot: slotDef.slot,
           label: slotDef.label,
