@@ -680,6 +680,12 @@ export function buildBlocksForPrimitive(
   }
 }
 
+/** The canvas of compiled scenes. The film schema asks for at least two nodes, so an end node follows a story with one section. */
+export function sceneCanvas({ nodes, edges }: { nodes: GeneratedNode[]; edges: GeneratedEdge[] }): { nodes: Array<Omit<GeneratedNode, "sub"> & { sub?: string }>; edges: GeneratedEdge[] } {
+  if (nodes.length !== 1) return { nodes, edges };
+  return { nodes: [...nodes, { id: "end", label: "End", x: 60, y: -100, w: 230, h: 68 }], edges: [{ from: nodes[0].id, to: "end", dashed: false }] };
+}
+
 /**
  * Compiles a raw Claude screenplay directly into film sub-shots, canvas nodes/edges,
  * and on-screen TextReveal overlays, splitting any multi-beat segment into alternating-move

@@ -35,6 +35,7 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
+import { sceneCanvas } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -646,10 +647,7 @@ export function ScriptEditor({
 
       const updatedFilm: Film = {
         ...film,
-        canvas: {
-          nodes: data.nodes.length > 0 ? data.nodes : film.canvas.nodes,
-          edges: data.edges.length > 0 ? data.edges : film.canvas.edges,
-        },
+        canvas: sceneCanvas(data),
         shots: data.shots,
       };
 
@@ -666,7 +664,7 @@ export function ScriptEditor({
     } catch (err: any) {
       setStatusMsg({
         type: "error",
-        text: `Scene parsing error: ${err.message}`,
+        text: `The scenes were not built. ${err.message}`,
       });
     } finally {
       setBuildingScenes(false);
@@ -1217,7 +1215,7 @@ export function ScriptEditor({
                 <p className="text-ink-soft leading-relaxed">{voiceProblem}</p>
                 <div className="flex flex-wrap gap-1.5">
                   <Button size="xs" onClick={() => void tryVoiceAgain()} disabled={tryingVoice}>{tryingVoice ? "Trying..." : "Try again"}</Button>
-                  <Button size="xs" disabled={readOnly} onClick={chooseVoice}>Choose another voice</Button>
+                  <Button size="xs" disabled={readOnly} onClick={chooseVoice}>Another voice</Button>
                 </div>
               </div>
             )}
