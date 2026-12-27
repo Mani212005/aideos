@@ -15,6 +15,7 @@ import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { flatGroundAllowed, plainGroundWanted } from "../../src/dl/productionControls";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
+import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
 import { ALPHA_FLOOR, loadPicture, pictureLocalBox } from "../pictures/bounds";
@@ -294,6 +295,11 @@ export function placement(entity: CompiledEntity): Affine {
   return multiply(multiply(translation(t.x, t.y), scaling(t.scale, t.scale)), rotation(t.rotation));
 }
 
+/** The opacity a compiled entity draws at: its transform opacity times its own element state. */
+export function drawnOpacity(entity: CompiledEntity): number {
+  return entity.transform.opacity * elementOpacity(entity.elementStates?.[entity.entityId], 1);
+}
+
 /** Inverts an affine matrix, or null when it is singular. */
 export function invert(m: Affine): Affine | null {
   const det = m.a * m.d - m.b * m.c;
@@ -317,7 +323,7 @@ export function drawnPictures(entities: CompiledEntity[], below: number, toPx: A
     const image = loadPicture(entity.raster);
     if (!image) continue;
     const state = entity.elementStates?.[entity.entityId];
-    const opacity = entity.transform.opacity * (state ? elementOpacity(state, 1) : 1);
+    const opacity = drawnOpacity(entity);
     if (opacity <= VISIBLE_OPACITY_MIN) continue;
     const local = multiply(multiply(toPx, placement(entity)), state ? stateMatrix(state) : IDENTITY);
     // Local units to pixels: the picture's box is centred on its origin, one unit per pixel.
@@ -362,7 +368,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
     const f = Math.max(0, Math.min(compiled.frames.length - 1, Math.round((timed.from + timed.to) / 2)));
     const frame = compiled.frames[f];
     for (const format of formats) {
-      const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+      const { width, height } = INSET_FORMAT_FRAMES[format];
       const toPx = sceneToFrame(frame, scene, width, height);
       frame.entities.forEach((entity, index) => {
         if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN || creditIds.has(entity.entityId)) return;
@@ -428,13 +434,13 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
   for (let f = 0; f < compiled.frames.length; f += hasExhibits ? 1 : step) {
     const frame = compiled.frames[f];
     for (const format of formats) {
-      const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+      const { width, height } = INSET_FORMAT_FRAMES[format];
       const toPx = sceneToFrame(frame, scene, width, height);
       for (const entity of frame.entities) {
         if (!entity.raster || entity.transform.opacity <= VISIBLE_OPACITY_MIN) continue;
         const state = entity.elementStates?.[entity.entityId];
         const supplied = Boolean(entity.raster.exhibit);
-        if (supplied ? entity.transform.opacity * elementOpacity(state, 1) <= VISIBLE_OPACITY_MIN : f % step !== 0) continue;
+        if (supplied ? drawnOpacity(entity) <= VISIBLE_OPACITY_MIN : f % step !== 0) continue;
         const scaleState = state ? Math.max(Math.abs(state.scaleX), Math.abs(state.scaleY)) : 1;
         const m = multiply(toPx, placement(entity));
         const shown = Math.hypot(m.a, m.b) * scaleState;
@@ -616,12 +622,12 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
   const step = Math.max(1, Math.round(t.compositionSampleSec * fps));
   const shots = buildTimeline(film);
   for (const format of formats) {
-    const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+    const { width, height } = INSET_FORMAT_FRAMES[format];
     for (let f = 0; f < compiled.frames.length; f += step) {
       const frame = compiled.frames[f];
       const entity = frame.entities.find((e) => e.entityId === ground.assetId);
       const state = entity?.elementStates?.[entity.entityId];
-      const opacity = entity ? entity.transform.opacity * (state ? elementOpacity(state, 1) : 1) : 0;
+      const opacity = entity ? drawnOpacity(entity) : 0;
       let problem: string | null = null;
       if (!entity || opacity < t.groundOpacityMin) problem = `the ground is drawn at opacity ${opacity.toFixed(2)} (at least ${t.groundOpacityMin}), so the bare canvas colour shows through it`;
       else {

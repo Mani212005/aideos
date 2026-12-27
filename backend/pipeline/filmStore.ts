@@ -183,8 +183,8 @@ export interface WriteFilmOptions {
 /** How long a write waits for another process that is replacing the same film.json at this moment. */
 const FILM_LOCK_WAIT_MS = 15_000;
 
-// Runs one check and replace of a film.json while no other process can do the same.
-function withFilmLock<T>(dir: string, body: () => T): T {
+/** Runs one check and replace of a file in a film's folder while no other process can do the same. */
+export function withFilmLock<T>(dir: string, body: () => T): T {
   const deadline = Date.now() + FILM_LOCK_WAIT_MS;
   let release: () => void;
   for (;;) {

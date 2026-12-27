@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
+import { FORMATS } from "../formats";
 import { HudSafeOverlay } from "../components/cinema/HudSafeOverlay";
 import { Button, cn, Skeleton } from "../components/ui";
 import type { PreviewController } from "./previewController";
@@ -35,12 +36,6 @@ const FIRST_BATCH_MS = 400;
 export const CONTROLS_PX = 48;
 /** Under this width (px) the controls leave out the film's length. */
 const NARROW_CONTROLS_PX = 340;
-
-/** The composition sizes of the two formats. */
-const FORMAT_SIZE: Record<PreviewFormat, { width: number; height: number }> = {
-  long: { width: 1920, height: 1080 },
-  reel: { width: 1080, height: 1920 },
-};
 
 export interface FilmPreviewCanvasProps {
   controller: PreviewController;
@@ -132,7 +127,7 @@ export function FilmPreviewCanvas({
   const [playing, setPlaying] = useState(controller.isPlaying());
   const [frame, setFrame] = useState(controller.getCurrentFrame());
   const [muted, setMuted] = useState(controller.isMuted());
-  const size = FORMAT_SIZE[format];
+  const size = FORMATS[format];
   // A session drawn in the other format is not this preview's: until the requested format opens, nothing of it (its picture, its caption cards, its timing) is shown as this one's.
   const live = session?.supported && session.format === format ? session : null;
 

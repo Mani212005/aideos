@@ -123,30 +123,24 @@ export function computeFileSha256(filePath: string): string {
 export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   const filename = getAudioItemFilename(item);
   const filePath = getAudioItemCachePath(item);
+  const base = { id: item.id, kind: item.kind, title: item.title, filename, durationSec: item.durationSec };
+  const { sha256: expectedSha256, bytes: expectedBytes } = item;
 
   if (!fs.existsSync(filePath)) {
     if (item.url === null) {
       return {
-        id: item.id,
-        kind: item.kind,
-        title: item.title,
-        filename,
-        durationSec: item.durationSec,
+        ...base,
         status: "unavailable",
-        expectedSha256: item.sha256,
-        expectedBytes: item.bytes,
+        expectedSha256,
+        expectedBytes,
         message: "Manual item not yet imported into cache",
       };
     }
     return {
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      filename,
-      durationSec: item.durationSec,
+      ...base,
       status: "missing",
-      expectedSha256: item.sha256,
-      expectedBytes: item.bytes,
+      expectedSha256,
+      expectedBytes,
       message: "File missing from cache",
     };
   }
@@ -154,32 +148,24 @@ export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   const stat = fs.statSync(filePath);
   const actualSha256 = computeFileSha256(filePath);
 
-  if (actualSha256 !== item.sha256) {
+  if (actualSha256 !== expectedSha256) {
     return {
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      filename,
-      durationSec: item.durationSec,
+      ...base,
       status: "mismatch",
-      expectedSha256: item.sha256,
+      expectedSha256,
       actualSha256,
-      expectedBytes: item.bytes,
+      expectedBytes,
       actualBytes: stat.size,
-      message: `SHA256 mismatch (expected ${item.sha256.slice(0, 16)}..., got ${actualSha256.slice(0, 16)}...)`,
+      message: `SHA256 mismatch (expected ${expectedSha256.slice(0, 16)}..., got ${actualSha256.slice(0, 16)}...)`,
     };
   }
 
   return {
-    id: item.id,
-    kind: item.kind,
-    title: item.title,
-    filename,
-    durationSec: item.durationSec,
+    ...base,
     status: "valid",
-    expectedSha256: item.sha256,
+    expectedSha256,
     actualSha256,
-    expectedBytes: item.bytes,
+    expectedBytes,
     actualBytes: stat.size,
   };
 }

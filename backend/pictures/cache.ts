@@ -1,7 +1,7 @@
 /**
  * File Description: The picture cache of the illustrated stage, built like the per-line voice cache (backend/voiceLines.ts). Each picture a design declares (the plate or one generated object) is kept under videos/<slug>/visuals/generated/ as `<fingerprint>.png`, the original generated file byte for byte (its provenance data and invisible watermark included), beside `<fingerprint>.json`, a small record of how it was made (prompt, date, seconds, tool, sha256, size, and when the agent gave them the model, seed, take number and the exact prompt it sent). The fingerprint is the hash of the film's one style paragraph, the object's prompt, its aspect ratio, the tool label and the cut-out settings, so a rebuild with unchanged prompts keeps the same fingerprint and changing one object's prompt changes only that object. Aideos never calls an image service itself: pictures are made with the agent's own tool and stored with `storePicture`. Nothing here deletes or overwrites a picture: originals are kept. Storing a different image under a fingerprint that already has one is refused unless `replace` is given, and then the previous PNG and record stay beside it under sha256-suffixed names (`<fingerprint>.<sha256>.png` and `.json`) so the old pin can be restored. Every stored image is a take: the current one and each archived one form the picture's take list (`listPictureTakes`), and `selectPictureTake` makes a chosen take the current one again.
  * Inputs and outputs: a package directory, picture requests and PNG bytes -> each picture's cached file and record, and pinned raster sources for design builds.
- * Used by: backend/designSpec/build.ts, backend/cli.ts (`aideos pictures`), backend/designCheck/pictures.ts, backend/pictures/cache.test.ts.
+ * Used by: backend/designSpec/build.ts, backend/cli.ts (`aideos pictures`), backend/designCheck/pictures.ts, backend/studioChat/store.ts, backend/pictures/cache.test.ts.
  */
 
 import { createHash } from "node:crypto";
@@ -190,6 +190,21 @@ function archiveCurrent(pkgDir: string, fingerprint: string, sha256: string): vo
   if (fs.existsSync(path.join(pkgDir, files.record)) && !fs.existsSync(path.join(pkgDir, archived.record))) {
     writeAtomic(pkgDir, archived.record, fs.readFileSync(path.join(pkgDir, files.record)));
   }
+}
+
+/** Puts the pictures of a copied picture folder back into a package. What is missing returns; where another image has taken a picture's own name since, that one is first kept as an earlier take. Nothing is deleted. */
+export function putPicturesBack(copy: string, pkgDir: string): void {
+  if (!fs.existsSync(copy)) return;
+  const dir = path.join(pkgDir, PICTURE_DIR), names = fs.readdirSync(copy);
+  const differs = (name: string) => !fs.existsSync(path.join(dir, name)) || !fs.readFileSync(path.join(dir, name)).equals(fs.readFileSync(path.join(copy, name)));
+  fs.mkdirSync(dir, { recursive: true });
+  const changed = names.filter(differs);
+  // Every image is kept before any name is written, because an image and its record belong together.
+  for (const fingerprint of new Set(changed.flatMap((name) => /^([0-9a-f]{32})\.(?:png|json)$/.exec(name)?.[1] ?? []))) {
+    const now = storedPictureSha256(pkgDir, fingerprint);
+    if (now) archiveCurrent(pkgDir, fingerprint, now);
+  }
+  for (const name of changed) writeAtomic(pkgDir, `${PICTURE_DIR}/${name}`, fs.readFileSync(path.join(copy, name)));
 }
 
 /**

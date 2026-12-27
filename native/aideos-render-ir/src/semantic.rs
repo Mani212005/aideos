@@ -434,35 +434,37 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks that an element belongs to its resolved SVG asset.
+    fn need_element(&mut self, asset: Option<&Asset>, path: String, asset_id: &str, id: &str) {
+        if let Some(Asset::Svg(svg)) = asset {
+            if !svg.element_ids.iter().any(|element| element == id) {
+                self.add(
+                    "unknown_element",
+                    path,
+                    format!("asset {asset_id} declares no element {id}"),
+                );
+            }
+        }
+    }
+
     /// Checks an svg node's asset reference and element tracks.
     fn check_svg(&mut self, p: &str, n: &'a SvgNode, space: Space) {
         self.check_node_tracks(p, &n.tracks);
         let asset = self.need_asset(at(p, &[&"asset"]), &n.asset, "svg");
         for (j, t) in n.element_tracks.iter().enumerate() {
-            if let Some(Asset::Svg(a)) = asset {
-                if !a.element_ids.iter().any(|e| e == &t.target) {
-                    self.add(
-                        "unknown_element",
-                        at(p, &[&"elementTracks", &j, &"target"]),
-                        format!("asset {} declares no element {}", n.asset, t.target),
-                    );
-                }
-            }
+            self.need_element(
+                asset,
+                at(p, &[&"elementTracks", &j, &"target"]),
+                &n.asset,
+                &t.target,
+            );
         }
         self.check_element_tracks(p, &n.element_tracks);
         // Colour tracks (`/5`): each names an element the asset declares, and one paint of an element has one track.
         let mut paints = HashSet::new();
         for (j, t) in n.color_tracks.iter().flatten().enumerate() {
             let tp = at(p, &[&"colorTracks", &j]);
-            if let Some(Asset::Svg(a)) = asset {
-                if !a.element_ids.iter().any(|e| e == &t.target) {
-                    self.add(
-                        "unknown_element",
-                        at(&tp, &[&"target"]),
-                        format!("asset {} declares no element {}", n.asset, t.target),
-                    );
-                }
-            }
+            self.need_element(asset, at(&tp, &[&"target"]), &n.asset, &t.target);
             if !paints.insert((t.target.as_str(), t.property)) {
                 self.add(
                     "duplicate_track",
@@ -500,15 +502,7 @@ impl<'a> Checker<'a> {
             let mut layered = HashSet::new();
             for (j, l) in projection.layers.iter().flatten().enumerate() {
                 let lp = at(&pp, &[&"layers", &j, &"element"]);
-                if let Some(Asset::Svg(a)) = asset {
-                    if !a.element_ids.iter().any(|e| e == &l.element) {
-                        self.add(
-                            "unknown_element",
-                            lp.clone(),
-                            format!("asset {} declares no element {}", n.asset, l.element),
-                        );
-                    }
-                }
+                self.need_element(asset, lp.clone(), &n.asset, &l.element);
                 if !layered.insert(l.element.as_str()) {
                     self.add(
                         "duplicate_layer",
@@ -796,16 +790,7 @@ impl<'a> Checker<'a> {
         }
         for (i, span) in n.spans.iter().flatten().enumerate() {
             let sp = at(p, &[&"spans", &i, &"endFrame"]);
-            if span.end_frame.0 <= span.start_frame.0 {
-                self.add("invalid_span", sp, "a span must end after it starts".into());
-            } else if span.end_frame.0 > self.duration {
-                let d = self.duration;
-                self.add(
-                    "invalid_span",
-                    sp,
-                    format!("a span may not run past the film's {d} frames"),
-                );
-            }
+            self.check_span(sp, span.start_frame.0, span.end_frame.0);
         }
         let uses_dots = n.drawables.iter().any(|d| d.dots.is_some());
         let mut drawable_ids: HashSet<&str> = HashSet::new();

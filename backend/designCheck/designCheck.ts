@@ -70,13 +70,6 @@ const DEFAULT_SYSTEM_ACCENT = "#635BFF";
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);
 
-// Converts a #rgb or #rrggbb literal to its channels.
-function hexChannels(hex: string): [number, number, number] {
-  const full = hex.length === 4 ? `#${hex.slice(1).split("").map((c) => c + c).join("")}` : hex;
-  const n = parseInt(full.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 // True for greys, black and white, allowing a few units of tint (shadows, scrims, surfaces).
 function isNeutral([r, g, b]: [number, number, number]): boolean {
   return Math.max(r, g, b) - Math.min(r, g, b) <= 4;
@@ -125,7 +118,7 @@ export function offPaletteColours(svgText: string, accent?: string, chosenAccent
 // Lists the locked default accent as drawn in an asset when the film's accent is a different colour.
 export function foreignAccentColours(svgText: string, accent: string): string[] {
   if (sameColour(accent, DEFAULT_SYSTEM_ACCENT)) return [];
-  const target = hexChannels(DEFAULT_SYSTEM_ACCENT).join(",");
+  const target = colorChannels(DEFAULT_SYSTEM_ACCENT)?.join(",");
   const found = new Set(svgColours(svgText).filter(({ channels }) => channels.join(",") === target).map(({ literal }) => literal));
   for (const match of svgText.matchAll(/(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*[:=]\s*["']?purple\b/gi)) found.add(match[0].match(/purple$/i)?.[0] ?? "purple");
   return [...found];

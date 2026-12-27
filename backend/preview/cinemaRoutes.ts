@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { parseFilm } from "../../src/dl/schema";
 import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
+import { SAFE_ID } from "../studioRequest";
 
 /** Dependencies borrowed from the Studio server middleware. */
 export interface CinemaRouteDeps {
@@ -17,25 +18,24 @@ export interface CinemaRouteDeps {
   engine?: () => CinemaPreviewEngine;
 }
 
-const SLUG_RE = /^[a-z0-9-]+$/;
 const HEX32_RE = /^[0-9a-f]{32}$/;
 
 const inspectBodySchema = z.object({
-  slug: z.string().regex(SLUG_RE),
+  slug: z.string().regex(SAFE_ID),
   format: z.enum(["long", "reel"]),
   film: z.unknown().optional(),
   manifest: z.unknown().optional(),
 });
 
 const shotRenderBodySchema = z.object({
-  slug: z.string().regex(SLUG_RE),
+  slug: z.string().regex(SAFE_ID),
   format: z.enum(["long", "reel"]),
   shotId: z.string().min(1).max(120),
   manifest: z.unknown().optional(),
 });
 
 const lookTestsBodySchema = z.object({
-  slug: z.string().regex(SLUG_RE),
+  slug: z.string().regex(SAFE_ID),
   format: z.enum(["long", "reel"]),
   manifest: z.unknown().optional(),
 });
@@ -54,7 +54,7 @@ export function handleCinemaRoute(
   if (url === "/api/cinema/project" && req.method === "GET") {
     const slug = params.get("slug") ?? "";
     const format = params.get("format") ?? "reel";
-    if (!SLUG_RE.test(slug) || (format !== "long" && format !== "reel")) {
+    if (!SAFE_ID.test(slug) || (format !== "long" && format !== "reel")) {
       deps.sendJson(res, 400, { error: "Expected valid slug and format (long or reel)." });
       return true;
     }

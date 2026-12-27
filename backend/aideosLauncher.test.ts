@@ -162,8 +162,7 @@ test("aideos launcher rejects unknown commands and lists its dispatch table", ()
 
 // The repository install path must point PATH users at the source-controlled dispatcher.
 test("aideos installer creates a symlink to this checkout's bin/aideos", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-installer-test-"));
-  try {
+  withTmp((tmp) => {
     const result = spawnSync("bash", [path.join(ROOT, "scripts/install_aideos.sh")], {
       cwd: ROOT,
       env: { ...process.env, HOME: tmp },
@@ -173,7 +172,5 @@ test("aideos installer creates a symlink to this checkout's bin/aideos", () => {
     const link = path.join(tmp, ".local/bin/aideos");
     assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
     assert.equal(fs.realpathSync(link), path.join(ROOT, "bin/aideos"));
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  });
 });

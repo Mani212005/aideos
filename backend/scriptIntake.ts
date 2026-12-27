@@ -9,7 +9,7 @@
  * Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/components/ScriptEditor.tsx.
  */
 
-
+import type { CanvasEdge, CanvasNode } from "../src/dl/schema";
 import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
@@ -88,27 +88,8 @@ export interface GeneratedShot {
   zoom: number;
   drift: boolean;
   visualDirection?: string;
-  metaphor?: "spider-web" | "liquid-bucket" | "balance-scale" | "clock-gears" | "rocket-launch" | "character-throw" | "glowing-cluster" | "typing-cursor-quote" | "custom";
   scriptText?: string;
   blocks: GeneratedBlock[];
-}
-
-/** A canvas node generated for one segment, used by the film's spatial graph. */
-export interface GeneratedNode {
-  id: string;
-  label: string;
-  sub: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** A canvas edge connecting two consecutive segment nodes. */
-export interface GeneratedEdge {
-  from: string;
-  to: string;
-  dashed: boolean;
 }
 
 /** Slugifies arbitrary text into a lowercase, hyphenated id safe for the Film schema. */
@@ -600,17 +581,8 @@ export function buildBlocksForPrimitive(
   const secondaryText = group.onscreen.slice(1).join(" ") || group.visual;
 
   switch (primitive) {
-    case "TextReveal": {
-      const blocks: GeneratedBlock[] = [];
-      if (group.onscreen.length > 0) {
-        group.onscreen.forEach((text) => {
-          blocks.push({ c: "TextReveal", text: text.slice(0, 180), size: "headline" });
-        });
-      } else {
-        blocks.push({ c: "TextReveal", text: primaryText, size: "headline" });
-      }
-      return blocks;
-    }
+    case "TextReveal":
+      return (group.onscreen.length ? group.onscreen : [primaryText]).map((text) => ({ c: "TextReveal", text: text.slice(0, 180), size: "headline" }));
     case "StatCounter": {
       const searchTarget = `${group.narration || ""} ${group.onscreen.join(" ")}`;
       const match = searchTarget.match(
@@ -715,8 +687,8 @@ export function buildFilmPartsFromScript(
   options?: { usePrimitives?: boolean },
 ): {
   shots: GeneratedShot[];
-  nodes: GeneratedNode[];
-  edges: GeneratedEdge[];
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
   spokenText: string;
   wordCount: number;
   durationSec: number;
@@ -726,7 +698,7 @@ export function buildFilmPartsFromScript(
     segments = withoutEmptyBeats(plainTextToSegments(raw));
   }
   const shots: GeneratedShot[] = [];
-  const nodes: GeneratedNode[] = [];
+  const nodes: CanvasNode[] = [];
 
   segments.forEach((seg, segIdx) => {
     const groups = groupSegmentBeats(seg.beats);
@@ -759,13 +731,7 @@ export function buildFilmPartsFromScript(
         const primitive = heuristicPrimitiveSelection(state);
         blocks = buildBlocksForPrimitive(primitive, group, seg.title || shotId);
       } else {
-        blocks = [];
-        group.onscreen.forEach((text) => {
-          blocks.push({ c: "TextReveal", text: text.slice(0, 180), size: "headline" });
-        });
-        if (blocks.length === 0) {
-          blocks.push({ c: "TextReveal", text: (seg.title || shotId).slice(0, 180), size: "headline" });
-        }
+        blocks = buildBlocksForPrimitive("TextReveal", group, seg.title || shotId);
       }
 
       // A [VISUAL] beat is a direction to the renderer, not copy for the viewer. It travels
@@ -798,7 +764,7 @@ export function buildFilmPartsFromScript(
     }
   }
 
-  const edges: GeneratedEdge[] = [];
+  const edges: CanvasEdge[] = [];
   for (let i = 0; i < nodes.length - 1; i++) {
     edges.push({ from: nodes[i].id, to: nodes[i + 1].id, dashed: false });
   }
@@ -806,7 +772,7 @@ export function buildFilmPartsFromScript(
   const spokenBlocks = extractSpokenBlocks(raw);
   const spokenText = spokenBlocks.join("\n\n");
   const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
-  const durationSec = targetDurationSec && targetDurationSec > 0 ? targetDurationSec : Math.round((wordCount / 150) * 60);
+  const durationSec = targetDurationSec && targetDurationSec > 0 ? targetDurationSec : Math.round((wordCount / SPOKEN_WORDS_PER_MINUTE) * 60);
 
   return { shots, nodes, edges, spokenText, wordCount, durationSec };
 }

@@ -6,8 +6,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { filmSchema, type Film } from "../../src/dl/schema";
+import { readStoredFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import { checkSoundtrack } from "../designCheck/soundtrack";
@@ -86,6 +88,16 @@ function studioSoundtrackSpec(film: Film, previous?: SpecSoundtrack): SpecSoundt
   });
 }
 
+// Whether this save leaves the music and effects AIDeos chose itself as they are. The design then stays without a soundtrack of its own, so the next build scores the film again for its new timing.
+function isUntouchedDefault(film: Film): boolean {
+  if (!film.soundtrack?.defaultScore) return false;
+  const stored = readStoredFilm(film.id);
+  const before = stored && withoutBeatTiming(stored.film).soundtrack, now = film.soundtrack;
+  // Compares what the files hold.
+  const sounds = (soundtrack: typeof now) => JSON.parse(JSON.stringify([soundtrack.sections, soundtrack.sfx, soundtrack.quiet ?? null]));
+  return Boolean(before?.defaultScore) && isDeepStrictEqual(sounds(before!), sounds(now));
+}
+
 // Saves the soundtrack authoring data with the normal owner save and Undo. What the sound check thinks of the edit is shown
 // in Check and holds back an export; it never keeps the owner's own edit from being saved.
 export function persistStudioSoundtrack(film: Film): void {
@@ -96,6 +108,7 @@ export function persistStudioSoundtrack(film: Film): void {
   const file = path.join(resolvePackageDir(film.id), "design", "design.json");
   if (!fs.existsSync(file)) return;
   const spec = readStudioDesign(film);
+  if (!spec.soundtrack && isUntouchedDefault(film)) return;
   const soundtrack = studioSoundtrackSpec(film, spec.soundtrack);
   if (JSON.stringify(soundtrack) === JSON.stringify(spec.soundtrack)) return;
   fs.writeFileSync(file, JSON.stringify({ ...spec, soundtrack }, null, 2) + "\n");

@@ -9,6 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { filmRevision } from "../filmRevision";
 import { isHandEdited, packageDir, readStoredFilm } from "../pipeline/filmStore";
+import { putPicturesBack } from "../pictures/cache";
+import { showPinnedTakes } from "../pictures/cli";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
@@ -19,8 +21,12 @@ import type { ChatMessage, FilmComment } from "./types";
 
 /** How many messages keep the copy of the film that Undo needs. */
 const SNAPSHOTS_KEPT = 20;
-/** The files a change can touch besides film.json: the design and its drawings. */
-const DESIGN_FILES = ["design.json", "look.json", "base-film.json"];
+/** Everything a change can touch besides film.json: the design with its build records, the drawings and the generated pictures. A copy names the parts it holds, and Undo leaves every other part alone. */
+const DESIGN_FILES = ["design/design.json", "design/look.json", "design/base-film.json", "design/unedited-film.json", "design/status.json"];
+const DRAWINGS = "visuals/*.svg", GENERATED = "visuals/generated";
+const COPIED = [...DESIGN_FILES, DRAWINGS, GENERATED];
+/** What a copy holds that was made before copies said so. */
+const COPIED_BEFORE = [...DESIGN_FILES.slice(0, 3), DRAWINGS];
 
 /** The largest still of a comment. */
 const MAX_STILL_BYTES = 10 * 1024 * 1024;
@@ -29,8 +35,8 @@ const MAX_STILL_BYTES = 10 * 1024 * 1024;
 export interface Conversation {
   version: 1;
   messages: ChatMessage[];
-  /** The agent's own session, so a follow-up continues where the last answer ended. */
-  session?: { agent: RunAgent; id: string };
+  /** The agent's own session, so a follow-up continues where the last answer ended; rulesHash tracks which rules it already received. */
+  session?: { agent: RunAgent; id: string; rulesHash?: string };
 }
 
 // The package folder of a film the owner can change; example films have none.
@@ -158,21 +164,72 @@ function filesIn(dir: string, ending: string): string[] {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(ending)) : [];
 }
 
+// Copies a file, as a clone that takes no room where the file system can do that.
+function copyFileClone(from: string, to: string): void {
+  try {
+    fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE);
+  } catch {
+    fs.copyFileSync(from, to);
+  }
+}
+
 // Replaces one file by a copy, atomically, or removes it when the copy has none.
 function mirrorFile(from: string, to: string): void {
   if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
   if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) return;
   fs.mkdirSync(path.dirname(to), { recursive: true });
   const temp = `${to}.${process.pid}.tmp`;
-  fs.copyFileSync(from, temp);
+  copyFileClone(from, temp);
   fs.renameSync(temp, to);
 }
 
-// Makes the design files and drawings of one folder equal to those of another.
-function mirrorDesign(from: string, to: string): void {
-  for (const name of DESIGN_FILES) mirrorFile(path.join(from, "design", name), path.join(to, "design", name));
-  const drawings = new Set([...filesIn(path.join(from, "visuals"), ".svg"), ...filesIn(path.join(to, "visuals"), ".svg")]);
-  for (const name of drawings) mirrorFile(path.join(from, "visuals", name), path.join(to, "visuals", name));
+// Makes the design files and drawings of one folder equal to those of another, as far as `parts` names them.
+function mirrorDesign(from: string, to: string, parts: readonly string[]): void {
+  for (const rel of DESIGN_FILES) if (parts.includes(rel)) mirrorFile(path.join(from, rel), path.join(to, rel));
+  if (!parts.includes(DRAWINGS)) return;
+  const [source, target] = [path.join(from, "visuals"), path.join(to, "visuals")];
+  for (const name of new Set([...filesIn(source, ".svg"), ...filesIn(target, ".svg")])) mirrorFile(path.join(source, name), path.join(target, name));
+}
+
+/** Reads every design file and SVG drawing of a film into memory for per-step rollback checks (generated pictures stay as unused takes on failure). */
+export function readDesignState(filmId: string): Map<string, Buffer> {
+  const pkg = filmFolder(filmId);
+  const out = new Map<string, Buffer>();
+  for (const rel of DESIGN_FILES) {
+    const full = path.join(pkg, rel);
+    if (fs.existsSync(full)) out.set(rel, fs.readFileSync(full));
+  }
+  for (const name of filesIn(path.join(pkg, "visuals"), ".svg")) {
+    const rel = path.join("visuals", name);
+    out.set(rel, fs.readFileSync(path.join(pkg, rel)));
+  }
+  return out;
+}
+
+/** Restores only the design/drawing files that this run wrote (matching `written` bytes) so concurrent owner edits and earlier good steps stay untouched. */
+export function restoreAgentDesignWrites(
+  filmId: string,
+  baseline: Map<string, Buffer>,
+  written: Map<string, Buffer | null>,
+): void {
+  const pkg = filmFolder(filmId);
+  for (const [rel, agentBytes] of written.entries()) {
+    const full = path.join(pkg, rel);
+    const nowExists = fs.existsSync(full);
+    const nowBytes = nowExists ? fs.readFileSync(full) : null;
+    // Never overwrite a newer owner edit made after the agent's own write.
+    const stillAgentVersion = agentBytes === null ? nowBytes === null : nowBytes !== null && nowBytes.equals(agentBytes);
+    if (!stillAgentVersion) continue;
+    const prev = baseline.get(rel);
+    if (!prev) {
+      fs.rmSync(full, { force: true });
+    } else {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      const temp = `${full}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, prev);
+      fs.renameSync(temp, full);
+    }
+  }
 }
 
 /** The film and the drawings as they were before a message. */
@@ -182,6 +239,8 @@ export interface Snapshot {
   /** film.json byte for byte. */
   text: string;
   handEdited: boolean;
+  /** The parts of the package this copy holds. */
+  parts: readonly string[];
   dir: string;
 }
 
@@ -191,8 +250,10 @@ export function takeSnapshot(filmId: string, messageId: string): void {
   if (!stored?.text) throw new Error(`There is no film "${filmId}".`);
   const dir = chatPath(filmId, "before", messageId);
   fs.rmSync(dir, { recursive: true, force: true });
-  mirrorDesign(filmFolder(filmId), dir);
-  writeJsonAtomic(path.join(dir, "before.json"), { text: stored.text, handEdited: isHandEdited(filmId) });
+  mirrorDesign(filmFolder(filmId), dir, COPIED);
+  const pictures = path.join(filmFolder(filmId), GENERATED);
+  for (const name of [".png", ".json"].flatMap((ending) => filesIn(pictures, ending))) mirrorFile(path.join(pictures, name), path.join(dir, GENERATED, name));
+  writeJsonAtomic(path.join(dir, "before.json"), { text: stored.text, handEdited: isHandEdited(filmId), parts: COPIED });
   const kept = readConversation(filmId).messages.slice(-SNAPSHOTS_KEPT).map((message) => message.id);
   for (const name of fs.readdirSync(chatPath(filmId, "before"))) {
     if (name !== messageId && !kept.includes(name)) fs.rmSync(chatPath(filmId, "before", name), { recursive: true, force: true });
@@ -203,17 +264,20 @@ export function takeSnapshot(filmId: string, messageId: string): void {
 export function readSnapshot(filmId: string, messageId: string): Snapshot | null {
   const dir = chatPath(filmId, "before", messageId);
   try {
-    const { text, handEdited } = JSON.parse(fs.readFileSync(path.join(dir, "before.json"), "utf8")) as { text: string; handEdited: boolean };
-    return { film: dropLegacyFilmBlocks(JSON.parse(text) as Film), rev: filmRevision(text), text, handEdited, dir };
+    const { text, handEdited, parts = COPIED_BEFORE } = JSON.parse(fs.readFileSync(path.join(dir, "before.json"), "utf8")) as { text: string; handEdited: boolean; parts?: string[] };
+    return { film: dropLegacyFilmBlocks(JSON.parse(text) as Film), rev: filmRevision(text), text, handEdited, parts, dir };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
 }
 
-/** Puts the design files and drawings of a snapshot back; the film itself goes through the guarded film write. */
+/** Puts the design files, drawings and pictures of a snapshot back; the film itself goes through the guarded film write. No picture is ever deleted: one that was made since stays as an unused take. */
 export function restoreDesign(filmId: string, snapshot: Snapshot): void {
-  mirrorDesign(snapshot.dir, filmFolder(filmId));
+  const pkg = filmFolder(filmId);
+  mirrorDesign(snapshot.dir, pkg, snapshot.parts);
+  if (snapshot.parts.includes(GENERATED)) putPicturesBack(path.join(snapshot.dir, GENERATED), pkg);
+  showPinnedTakes(filmId);
 }
 
 /** The drawings of a film as they are now, by name. */
