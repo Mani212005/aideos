@@ -1,7 +1,7 @@
 /**
  * File Description: Finds the film package an asset goes into and refuses anything that is not a writable personal package: a bad slug, a missing film, or a shipped example (examples never take user files).
  * Inputs and outputs: a film slug -> the absolute package directory, or an AssetRefusal (bad-package).
- * Used by: backend/assets/cli.ts, the studio asset routes in editor/vite.config.ts.
+ * Used by: backend/assets/cli.ts, the studio asset routes in backend/server/routes/assets.ts.
  */
 
 import fs from "node:fs";
