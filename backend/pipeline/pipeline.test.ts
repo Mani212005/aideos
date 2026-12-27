@@ -299,7 +299,7 @@ test("slugify produces ids the film schema accepts", () => {
   assert.equal(slugify("Speculative Decoding"), "speculative-decoding");
   assert.equal(slugify("  Memory, Not Math!  "), "memory-not-math");
   assert.equal(slugify("***"), "film");
-  assert.ok(/^[a-z0-9-]+$/.test(slugify("A Very Long Title That Runs Past The Slug Length Limit For Sure")));
+  assert.equal(slugify("A Very Long Title That Runs Past The Slug Length Limit For Sure"), "a-very-long-title-that-runs-past-the-slug-length");
 });
 
 test("packageDir refuses a slug that could escape the videos directory", async () => {
@@ -307,7 +307,6 @@ test("packageDir refuses a slug that could escape the videos directory", async (
   assert.throws(() => packageDir("../etc"), /invalid film id/);
   assert.throws(() => packageDir("Not A Slug"), /invalid film id/);
   assert.ok(packageDir("fine-slug").startsWith(VIDEOS_DIR));
-  assert.ok(os.tmpdir().length > 0);
 });
 
 // Resolve each package against the current environment even after filmStore was imported.
