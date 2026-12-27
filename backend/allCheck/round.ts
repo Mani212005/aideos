@@ -5,7 +5,7 @@
  * agent reads (with an explicit advisory `judge: { status: "not-judged", advisory: true }` slot).
  * Every step is injectable so the logic runs in tests without rendering.
  * Inputs and outputs: film slug, format, and round index -> executed review round facts and checks.
- * Used by: backend/allCheck/index.ts.
+ * Used by: backend/allCheck/index.ts, backend/filmCheck/worker.ts, backend/filmCheck/studioCheck.ts.
  */
 
 import fs from "node:fs";
@@ -161,7 +161,7 @@ function writeRecord(slug: string, rec: FormatRoundRecord): void {
 }
 
 // Extracts stills every few seconds for the agent's frame check.
-function extractStills(video: string, framesDir: string, everySec: number, deps: RoundDeps): string[] {
+function extractStills(video: string, framesDir: string, everySec: number, deps: Pick<RoundDeps, "durationOf" | "still">): string[] {
   const duration = deps.durationOf(video);
   const names: string[] = [];
   for (let t = everySec / 2; t < duration; t += everySec) {
@@ -181,6 +181,57 @@ export interface RoundRequest {
   stillEverySec?: number;
   /** Measure the video already rendered instead of rendering again. */
   skipRender?: boolean;
+}
+
+/** Judges one drawn video of a film: the measured review, the export gate and the stills for the frame check. Every check of a film goes through here, so all of them judge the same. */
+export async function measureVideo(
+  { slug, format, round, dir, videoPath, filmHash, stillEverySec }: { slug: string; format: CheckFormat; round: number; dir: string; videoPath: string; filmHash: string; stillEverySec?: number },
+  deps: Omit<RoundDeps, "render">,
+): Promise<FormatRoundRecord> {
+  const inputs = formatInputs(slug, format), filmFile = inputs.film;
+  const wordsFile = inputs.words;
+  const measuredDir = path.join(dir, `${format}-measured`);
+  const measured: FormatRoundRecord["measured"] = { passed: null, gateFailures: [], softFailures: [], recommendations: [], reportPath: null };
+  deps.onProgress(`[round ${round} ${format}] measured review`);
+  try {
+    const report = await deps.measure({ target: videoPath, film: filmFile, words: fs.existsSync(wordsFile) ? wordsFile : undefined, outDir: measuredDir });
+    measured.passed = report.passed;
+    measured.gateFailures = report.gateFailures;
+    measured.softFailures = report.softFailures;
+    measured.recommendations = report.recommendations;
+    measured.reportPath = path.join(measuredDir, report.format === "reel" ? "review.reel.json" : "review.json");
+  } catch (err) {
+    measured.error = err instanceof Error ? err.message : String(err);
+  }
+
+  let exportGate: FormatRoundRecord["exportGate"];
+  if (deps.gate) {
+    deps.onProgress(`[round ${round} ${format}] export gate`);
+    try {
+      const report = await deps.gate(slug, format);
+      exportGate = { finished: report.finished, problems: gateProblems(report) };
+    } catch (err) {
+      exportGate = { finished: false, problems: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  const framesDir = path.join(dir, `${format}-frames`);
+  fs.rmSync(framesDir, { recursive: true, force: true });
+  const stills = extractStills(videoPath, framesDir, Math.max(2, stillEverySec ?? 4), deps);
+
+  const base: Omit<FormatRoundRecord, "passed" | "failing"> = {
+    schema: "aideos.all-check.round/1",
+    round,
+    format,
+    videoPath,
+    filmHash,
+    createdAt: new Date().toISOString(),
+    judge: { status: "not-judged", advisory: true },
+    measured,
+    ...(exportGate ? { exportGate } : {}),
+    frameCheck: { status: "pending", issues: [], stillsDir: framesDir, stills },
+  };
+  return { ...base, ...evaluateRecord(base) };
 }
 
 // Measures one format in one round and saves the record.
@@ -218,51 +269,8 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
   const renderSidecar = `${rendered}.render.json`;
   if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
   else fs.rmSync(`${videoPath}.render.json`, { force: true });
-  const filmHash = hashBytes(fs.readFileSync(filmFile));
 
-  const wordsFile = inputs.words;
-  const measuredDir = path.join(dir, `${format}-measured`);
-  const measured: FormatRoundRecord["measured"] = { passed: null, gateFailures: [], softFailures: [], recommendations: [], reportPath: null };
-  deps.onProgress(`[round ${round} ${format}] measured review`);
-  try {
-    const report = await deps.measure({ target: videoPath, film: filmFile, words: fs.existsSync(wordsFile) ? wordsFile : undefined, outDir: measuredDir });
-    measured.passed = report.passed;
-    measured.gateFailures = report.gateFailures;
-    measured.softFailures = report.softFailures;
-    measured.recommendations = report.recommendations;
-    measured.reportPath = path.join(measuredDir, report.format === "reel" ? "review.reel.json" : "review.json");
-  } catch (err) {
-    measured.error = err instanceof Error ? err.message : String(err);
-  }
-
-  let exportGate: FormatRoundRecord["exportGate"];
-  if (deps.gate) {
-    deps.onProgress(`[round ${round} ${format}] export gate`);
-    try {
-      const report = await deps.gate(slug, format);
-      exportGate = { finished: report.finished, problems: gateProblems(report) };
-    } catch (err) {
-      exportGate = { finished: false, problems: [], error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-
-  const framesDir = path.join(dir, `${format}-frames`);
-  fs.rmSync(framesDir, { recursive: true, force: true });
-  const stills = extractStills(videoPath, framesDir, Math.max(2, req.stillEverySec ?? 4), deps);
-
-  const base: Omit<FormatRoundRecord, "passed" | "failing"> = {
-    schema: "aideos.all-check.round/1",
-    round,
-    format,
-    videoPath,
-    filmHash,
-    createdAt: new Date().toISOString(),
-    judge: { status: "not-judged", advisory: true },
-    measured,
-    ...(exportGate ? { exportGate } : {}),
-    frameCheck: { status: "pending", issues: [], stillsDir: framesDir, stills },
-  };
-  const record: FormatRoundRecord = { ...base, ...evaluateRecord(base) };
+  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: hashBytes(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
   writeRecord(slug, record);
   recordRoundAcceptance(slug, record);
   return record;

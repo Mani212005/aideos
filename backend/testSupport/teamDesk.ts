@@ -1,7 +1,7 @@
 /**
  * File Description: A desk for tests of a film's team: the real queue, tools and addresses over HTTP, with a stand-in maker whose turns end when the test says so, and the work list as the page hears it.
  * Inputs and outputs: a test and a film id -> ways to give jobs, call a job's tools and wait for the work list; everything is removed after the test.
- * Used by: backend/team/jobTools.test.ts, backend/team/teamChanges.test.ts.
+ * Used by: backend/team/jobTools.test.ts, backend/team/teamChanges.test.ts, backend/team/scriptJob.test.ts, backend/team/filmCheck.test.ts.
  */
 
 import fs from "node:fs";
@@ -16,7 +16,7 @@ import { REPO_ROOT } from "../paths";
 import { FILMS_DIR } from "../pipeline/filmStore";
 import { readBody, sendJson } from "../server/http";
 import { handleTeamRoute } from "../team/routes";
-import { TeamRunner } from "../team/teamRunner";
+import { TeamRunner, type TeamRunnerDeps } from "../team/teamRunner";
 import { TeamStore } from "../team/teamStore";
 import type { Work } from "../team/types";
 import { getVideosDir } from "../videoPackageLoader";
@@ -32,7 +32,7 @@ function helloScene(film: string): void {
 }
 
 /** A Studio with a stand-in maker whose turns end when the test says so. Without a film that is there already it makes a small one. */
-export async function teamDesk(t: test.TestContext, film: string) {
+export async function teamDesk(t: test.TestContext, film: string, deps: Partial<TeamRunnerDeps> = {}) {
   const folder = path.join(getVideosDir(), film);
   if (!fs.existsSync(folder)) helloScene(film);
   const store = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
@@ -51,9 +51,11 @@ export async function teamDesk(t: test.TestContext, film: string) {
     toolsUrl: (id) => `${base}/api/mcp?work=${id}`,
     refuseSeat: async () => null,
     busyWith: () => null,
+    checkFilm: async () => ({ refused: "no film is drawn in this test" }),
     prompt: (_film, work) => work.what,
     tmpDir: folder,
     changeWaitMs: 50,
+    ...deps,
   });
   const runner = make();
   const chat = new AgentRunner(path.join(folder, "agent.json"));

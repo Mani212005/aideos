@@ -25,6 +25,9 @@ const MAX_LINE = 2000;
  */
 export const MAX_FIND_BYTES = 9_000;
 
+/** How many moments of a film are drawn in one look. */
+export const MAX_MOMENTS = 6;
+
 export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 /** Wraps text or pictures in the shape MCP results use. */
@@ -67,6 +70,24 @@ export function afterFailedBuild(film: string, status: DesignBuildStatus | undef
     : [...back, "The film's own design does not pass today's check either. Tell the owner in one sentence that this film was made with an older version, and that its drawings, cuts, titles, colours, captions and spoken words can still be changed."];
 }
 
+/** Draws moments of a film as it is on disk now, each with its second; a sentence when it cannot be drawn here. */
+export async function momentsOf(filmId: string, atSec: number[], format: keyof typeof STILL_WIDTH): Promise<Content[] | string> {
+  const film = readFilm(filmId);
+  if (!film) return `There is no film "${filmId}".`;
+  const cinema = sharedCinemaPreviewEngine();
+  const engine = cinema.isCinemaFilm(film, format) ? cinema : sharedPreviewEngine();
+  // The refresh key makes a changed drawing show even when film.json is the same.
+  const session = await engine.openSession(film, format, { refresh: Date.now().toString(36) });
+  if (!session.supported) return `The film cannot be drawn here: ${session.reasons.join("; ")}`;
+  const content: Content[] = [];
+  for (const second of atSec) {
+    const frame = Math.min(session.durationFrames - 1, Math.round(second * session.fps));
+    const drawn = await engine.frame(session.session, frame, { encoding: "jpeg", width: STILL_WIDTH[format], quality: 85 });
+    content.push({ type: "text", text: `At second ${(frame / session.fps).toFixed(2)}:` }, { type: "image", data: drawn.bytes.toString("base64"), mimeType: "image/jpeg" });
+  }
+  return content;
+}
+
 /** Registers the tools for looking, finding and exact changes on a server. */
 export function registerFilmFileTools(server: McpServer): void {
   server.registerTool(
@@ -76,25 +97,13 @@ export function registerFilmFileTools(server: McpServer): void {
       description: "Draws the film as it is on disk now, at up to six moments, exactly as the Studio shows it. Use it to understand what is on screen and to check your change.",
       inputSchema: {
         filmId: z.string(),
-        atSec: z.array(z.number().min(0)).min(1).max(6).describe("The moments to look at, in seconds"),
+        atSec: z.array(z.number().min(0)).min(1).max(MAX_MOMENTS).describe("The moments to look at, in seconds"),
         format: z.enum(["long", "reel"]).default("long").describe("long is the wide 16:9 film, reel the tall 9:16 one"),
       },
     },
     ({ filmId, atSec, format }) => guarded(async () => {
-      const film = readFilm(filmId);
-      if (!film) return reply(`There is no film "${filmId}".`, true);
-      const cinema = sharedCinemaPreviewEngine();
-      const engine = cinema.isCinemaFilm(film, format) ? cinema : sharedPreviewEngine();
-      // The refresh key makes a changed drawing show even when film.json is the same.
-      const session = await engine.openSession(film, format, { refresh: Date.now().toString(36) });
-      if (!session.supported) return reply(`The film cannot be drawn here: ${session.reasons.join("; ")}`, true);
-      const content: Content[] = [];
-      for (const second of atSec) {
-        const frame = Math.min(session.durationFrames - 1, Math.round(second * session.fps));
-        const drawn = await engine.frame(session.session, frame, { encoding: "jpeg", width: STILL_WIDTH[format], quality: 85 });
-        content.push({ type: "text", text: `At second ${(frame / session.fps).toFixed(2)}:` }, { type: "image", data: drawn.bytes.toString("base64"), mimeType: "image/jpeg" });
-      }
-      return reply(content);
+      const drawn = await momentsOf(filmId, atSec, format);
+      return typeof drawn === "string" ? reply(drawn, true) : reply(drawn);
     }),
   );
 
