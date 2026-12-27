@@ -9,7 +9,6 @@ import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
-import { parseHeadline } from "../../src/dl/headline";
 import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
@@ -18,7 +17,6 @@ import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import { DRIFT, MS, frames } from "../../src/dl/motion";
-import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import {
@@ -30,8 +28,7 @@ import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
-import { prettyLines, type WordPosition } from "./bodyWrap";
-import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
+import { firstUnsupportedBreakChar } from "./lineBreaks";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
@@ -50,10 +47,13 @@ import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
 import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber } from "./emitFootage";
 import { videoClipReasons } from "./emitClipLanes";
-import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
+import { overlayClipLayer, overlayClipReasons, type ImageProber } from "./emitOverlayClips";
 import { audioReasons, resolveAudio } from "./emitAudio";
 import { elementTracks } from "./emitTracks";
-import { MONO_WEIGHTS, SANS_WEIGHTS, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { bodyLayout, bodyNodes, bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
+import { overlayTextNodes, textRevealLayout, textRevealNodes } from "./emitTextReveal";
+import { statCounterHeight, statCounterNodes } from "./emitStatCounter";
 import { insetContentRect, insetMotion, insetPanel, panelColumnBox, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
@@ -64,16 +64,6 @@ export type { EmitResult, MeasureReport, MeasureRequest, Measurer, NativeFormat 
 const SUPPORTED_BLOCKS = new Set(["TextReveal", "StatCounter", "Body", "TokenStrip", "LayerStack", "Plot", "ScaleBar", "AttentionArcs", "Math", "Distribution", "MatrixGrid", "VectorSpace", ...SIMPLE_BLOCK_KINDS]);
 /** The shared IR identifier rule applied to generated asset and node identifiers. */
 const IR_ID = new RegExp(ID_PATTERN);
-
-/** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
-function collapseCssSpace(text: string): string {
-  return text.replace(/[ \t\r\n]+/g, " ").replace(/^ | $/g, "");
-}
-
-/** The first character of Body copy whose line breaks are not known (anything but printable ASCII, see lineBreaks.ts), or undefined when all are. */
-function firstUnmeasuredBodyChar(text: string): string | undefined {
-  return firstUnsupportedBreakChar(collapseCssSpace(text));
-}
 
 /**
  * Lists film-only reasons this film cannot be drawn natively in this format; empty means no known film-only refusal.
@@ -211,77 +201,6 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
     }
   });
   return layoutColumn(items, rect, ctx.layout.grid * PANEL_GAP_GRID);
-}
-
-/**
- * The font size whose shaped advances equal Chrome's for Geist 400 at each body size a film uses (Remotion's Chrome, with its
- * `--font-render-hinting=none`, measured over every word prefix of 400 sentences): 24 px advances as 24 px, but 33.6 px
- * advances as 33.585 px (all 2402 prefixes within 1/64 px; at 33.6 px only 37 are). Line breaking needs Chrome's widths.
- */
-const CHROME_BODY_ADVANCE_SIZE = new Map<number, number>([[24, 24], [33.599999999999994, 33.585]]);
-
-/** The body size of a format, and the size Chrome's advances at that size are measured at (nativeSupport refuses any other). */
-function bodySizes(layout: DLLayout): { fs: number; advance: number | undefined } {
-  const fs = layout.type("body").fontSize;
-  return { fs, advance: CHROME_BODY_ADVANCE_SIZE.get(fs) };
-}
-
-/**
- * A Body block's layout (primitives.tsx `Body`, P2.5a): Geist at the body size in the muted colour, left-aligned (no panel
- * gives a centred `AlignContext`) in a box as wide as its text up to its measure (680 px on the long frame, its panel on the
- * reel) and centred in its panel (the stage card for a frame shot), broken into lines as Chrome breaks `text-wrap: pretty` (backend/renderIr/bodyWrap.ts) on
- * Chrome's advances, each line `line-height` 1.5 (in 1/64 px). Words are placed one by one at Chrome's positions.
- */
-function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: number; y: number; w: number; h: number }) {
-  const type = ctx.layout.type("body");
-  const { fs, advance } = bodySizes(ctx.layout);
-  const em = parseFloat(type.letterSpacing) || 0;
-  const font = sansId(type.fontWeight);
-  const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
-  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
-  // or before a bracket (Chrome's break table, lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
-  const paragraph = collapseCssSpace(block.text);
-  // (A paragraph with a character outside printable ASCII is refused by nativeSupport; here it is split at its spaces only.)
-  const pieces = firstUnsupportedBreakChar(paragraph) === undefined ? breakPieces(paragraph) : paragraph.split(" ").map((w, i, all) => ({ text: w, start: all.slice(0, i).reduce((n, v) => n + v.length + 1, 0) }));
-  const words = pieces.map((piece) => piece.text);
-  const width = (text: string) => ctx.width_({ text, font, size: advance ?? fs, letterSpacing: em * fs });
-  // Each piece's end is the paragraph's width up to it; the next piece starts where its own width ends the next prefix.
-  const ends = pieces.map((piece) => width(paragraph.slice(0, piece.start + piece.text.length)));
-  const own = words.map((w) => width(w));
-  const positions: WordPosition[] = ends.map((end, i) => ({ end, next: i + 1 < words.length ? ends[i + 1] - own[i + 1] : end }));
-  const maxContent = ends.length ? ends[ends.length - 1] : 0;
-  const boxW = Math.min(maxContent, measure, rect.w);
-  const starts = prettyLines(positions, boxW, fs);
-  const lineH = Math.floor(type.lineHeight * fs * 64) / 64;
-  return { fs, em, font, words, own, positions, boxW, starts, lineH, height: starts.length * lineH };
-}
-
-/** Lays out a Body block from `top`: one text node per word at Chrome's positions, the block entering as one (rise and fade). */
-function bodyNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; y: number; w: number; h: number }): Node {
-  const { fs, em, font, words, own, positions, boxW, starts, lineH } = bodyLayout(ctx, block, rect);
-  const boxX = rect.x + (rect.w - boxW) / 2;
-  const children: Node[] = [];
-  starts.forEach((first, line) => {
-    const last = line + 1 < starts.length ? starts[line + 1] : words.length;
-    const lineStart = first === 0 ? 0 : positions[first - 1].next;
-    for (let i = first; i < last; i++) {
-      const wordStart = i === 0 ? 0 : positions[i - 1].next;
-      children.push({
-        kind: "text", id: `${id}-w${i}`, text: words[i], font, color: ctx.tokens.muted, align: "left",
-        lineHeight: lineH / fs, letterSpacing: em, tracks: [],
-        placement: { [ctx.format]: { x: boxX + wordStart - lineStart, y: top + line * lineH, w: own[i] + fs, h: lineH, fontSize: fs } },
-      });
-    }
-  });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
 }
 
 /** The meet fit of a device's own units (`w` x `h`) in a box: its scale and its centred top left, as `preserveAspectRatio` meet places an svg's viewBox. */
@@ -728,215 +647,6 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
     kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
     tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
     children,
-  };
-}
-
-/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box, shared by its nodes and its height in a column. */
-function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, rect: { x: number; y: number; w: number; h: number }) {
-  const type = ctx.layout.type(block.size ?? "headline");
-  const fs = type.fontSize;
-  const em = parseFloat(type.letterSpacing) || 0;
-  const font = sansId(type.fontWeight);
-  const lineH = type.lineHeight * fs;
-  const colGap = 0.28 * fs;
-  const rowGap = 0.06 * fs;
-  const measure = (text: string) => ctx.width_({ text, font, size: fs, letterSpacing: em * fs });
-  const words = parseHeadline(block.text, block.accentWord).map((t) => {
-    const [, core, tail] = t.accent ? (/^(.*?)([^\p{L}\p{N}]*)$/u.exec(t.word) ?? ["", t.word, ""]) : ["", t.word, ""];
-    return { ...t, core, tail, width: measure(t.word), coreWidth: t.accent ? measure(core) : 0 };
-  });
-  // Greedy flex wrap. Rows start at the block's left (TextReveal's `justify-content` is `flex-start`: no panel provides a
-  // centred `AlignContext`), and the block, as wide as its widest content up to the stage, is centred in it (the panel's
-  // `align-items: center`), so a headline that wraps starts at the stage's left edge.
-  const rows: Array<{ items: typeof words; width: number }> = [];
-  for (const w of words) {
-    const row = rows[rows.length - 1];
-    if (row && row.width + colGap + w.width <= rect.w) {
-      row.items.push(w);
-      row.width += colGap + w.width;
-    } else rows.push({ items: [w], width: w.width });
-  }
-  const blockH = rows.length * lineH + (rows.length - 1) * rowGap;
-  return { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH };
-}
-
-/** Lays out a TextReveal block in `box` from `top`: per-word text nodes with their entrance, and the accent word's underline. */
-function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, top: number, box: { x: number; y: number; w: number; h: number }): Node[] {
-  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows } = textRevealLayout(ctx, block, box);
-  // The block's max-content width: every word on one row, summed exactly as a row's width is.
-  const maxContent = words.reduce((sum, w, i) => (i === 0 ? w.width : sum + (colGap + w.width)), 0);
-  const blockW = Math.min(maxContent, rect.w);
-  // Written as the single-row centring always was, so a headline on one row is placed bit for bit as before.
-  const blockX = rect.x + rect.w / 2 - blockW / 2;
-  const base = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const nodes: Node[] = [];
-  let wordIndex = 0;
-  rows.forEach((row, r) => {
-    let x = blockX;
-    const y = top + r * (lineH + rowGap);
-    for (const w of row.items) {
-      const i = wordIndex++;
-      const from = base + frames(MS.stagger * i, ctx.fps);
-      const enter = (f: number) => progressAt(f, from, enterFrames);
-      const tracks = [
-        motionTrack("opacity", enter, from, from + enterFrames),
-        motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames),
-      ];
-      const text = (suffix: string, s: string, dx: number, color: string): Node => ({
-        kind: "text",
-        id: `${id}-w${i}${suffix}`,
-        text: s,
-        font,
-        color,
-        align: "left",
-        lineHeight: type.lineHeight,
-        letterSpacing: em,
-        tracks,
-        placement: { [ctx.format]: { x: x + dx, y, w: ctx.width_({ text: s, font, size: fs, letterSpacing: em * fs }) + fs, h: lineH, fontSize: fs } },
-      });
-      if (!w.accent) nodes.push(text("", w.word, 0, ctx.tokens.ink));
-      else {
-        if (w.core) nodes.push(text("-core", w.core, 0, ctx.accent));
-        if (w.tail) nodes.push(text("-tail", w.tail, w.coreWidth, ctx.tokens.ink));
-        // The underline draws from the left once the word has landed (useProgress at 0.6 of the entrance).
-        const drawFrom = base + frames(MS.stagger * i + MS.enter * 0.6, ctx.fps);
-        const draw = (f: number) => progressAt(f, drawFrom, enterFrames);
-        const h = ctx.layout.px(2);
-        // The underline carries a `scaleX` transform, which is not a pure translation, so Blink rounds its paint offset to
-        // whole pixels (it drops the subpixel accumulation): its box paints at the rounded layout position, not the
-        // fractional one (measured 0.45 px lower than unsnapped at frames 45 and 60 of node-graph-flat). Its size stays exact.
-        nodes.push({
-          kind: "rect",
-          id: `${id}-w${i}-underline`,
-          fill: ctx.accent,
-          radius: 0,
-          tracks: [
-            ...tracks,
-            motionTrack("scaleX", draw, drawFrom, drawFrom + enterFrames),
-            motionTrack("x", (f) => ((draw(f) - 1) * w.coreWidth) / 2, drawFrom, drawFrom + enterFrames),
-          ],
-          placement: { [ctx.format]: { x: blinkPixelSnap(x), y: blinkPixelSnap(y + lineH + 0.1 * fs - h), w: w.coreWidth, h } },
-        });
-      }
-      x += w.width + colGap;
-    }
-  });
-  return nodes;
-}
-
-/**
- * A text overlay's content (Film.tsx `OverlayText`, in the overlay's flex box): a headline TextReveal entering from the overlay's
- * first frame, or a caption-size label (`layout.label()` in `inkAt(0.8)`; a standalone subtitle cue is drawn as one), centred in
- * the box, centred on the overlay's point or sitting on the box's bottom at 90% of the height. A layout that was not measured
- * against Remotion (a caption that would wrap, a headline word wider than its box, a headline still entering when the end card
- * freezes the story) is refused.
- */
-function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" | "subtitle" }>, id: string, span: { from: number; to: number }, storyFrames: number): Node[] {
-  const box = overlayTextBox(clip, ctx.width, ctx.height);
-  const refuse = (why: string) => new NativeUnsupportedError([`overlay clip ${clip.id}: ${why}`]);
-  if (!(box.w > 0)) throw refuse("its point leaves no room for its text inside the frame");
-  if (clip.kind === "subtitle" || clip.payload.size === "caption") {
-    const size = Number(ctx.layout.label().fontSize);
-    const font = monoId(400);
-    const text = clip.payload.text.toUpperCase();
-    const w = ctx.width_({ text, font, size, letterSpacing: 0.14 * size });
-    if (w > box.w) throw refuse(`a caption overlay about ${Math.round(w)} px wide would wrap in its ${Math.round(box.w)} px box, which is not measured against Remotion yet`);
-    const lineH = blinkNormalLineHeight(ctx.metrics(font, size));
-    const y = box.centred ? box.anchorY - lineH / 2 : box.anchorY - lineH;
-    return [{
-      kind: "text", id: `${id}-text`, text, font, color: hexAlpha(ctx.tokens.ink, 0.8), align: "left", lineHeight: lineH / size, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: box.x + box.w / 2 - w / 2, y, w: w + size, h: lineH, fontSize: size } },
-    }];
-  }
-  const block = { text: clip.payload.text, size: "headline" as const, accentWord: clip.payload.accentWord };
-  const laid = textRevealLayout(ctx, block, { x: box.x, y: 0, w: box.w, h: 0 });
-  if (laid.words.some((w) => w.width > box.w)) throw refuse("a headline word wider than its overlay box is not measured against Remotion yet");
-  // Under the end card the story's last frame holds, entrance and all: an overlay still entering then is not drawn natively.
-  const settled = span.from + frames(MS.stagger * (laid.words.length - 1) + MS.enter * 0.6, ctx.fps) + frames(MS.enter, ctx.fps);
-  if (span.to > storyFrames && settled > storyFrames - 1) throw refuse("a headline overlay still entering when the end card freezes the story is not measured against Remotion yet");
-  const top = box.centred ? box.anchorY - laid.blockH / 2 : box.anchorY - laid.blockH;
-  return textRevealNodes(ctx, id, block, span.from, 0, top, { x: box.x, y: top, w: box.w, h: laid.blockH });
-}
-
-/** Formats a counter value as StatCounter does. */
-function counterText(value: number, to: number, format: "plain" | "compact"): string {
-  if (format === "compact") return compactNumber(value);
-  return (to >= 1900 && to <= 2100) || format === "plain" ? String(value) : value.toLocaleString("en-US");
-}
-
-/** The height of a StatCounter (a number line, a one-grid gap and its label line), which depends on the format only. */
-function statCounterHeight(ctx: LayoutCtx): number {
-  const numSize = ctx.layout.type("headline").fontSize * 0.9;
-  const labelSize = 16 * (ctx.format === "long" ? 1.4 : 1) * ctx.layout.k * 0.75;
-  return ctx.metrics(monoId(700), numSize).height + ctx.layout.grid + ctx.metrics(monoId(400), labelSize).height;
-}
-
-/** Lays out a StatCounter block: one group per displayed value (number, suffix, label) inside the block's entrance. */
-function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, top: number): Node {
-  const numSize = ctx.layout.type("headline").fontSize * 0.9;
-  const numFont = monoId(700);
-  const numLs = -0.03 * numSize;
-  const suffixSize = 0.42 * numSize;
-  const labelSize = 16 * (ctx.format === "long" ? 1.4 : 1) * ctx.layout.k * 0.75;
-  const labelFont = monoId(400);
-  const labelLs = 0.14 * labelSize;
-  const numM = ctx.metrics(numFont, numSize);
-  const sufM = ctx.metrics(numFont, suffixSize);
-  const labM = ctx.metrics(labelFont, labelSize);
-  const gap = ctx.layout.grid;
-  const label = block.label.toUpperCase();
-  const labelW = ctx.width_({ text: label, font: labelFont, size: labelSize, letterSpacing: labelLs });
-  const suffix = block.suffix ?? "";
-  const suffixW = suffix ? ctx.width_({ text: suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
-  const suffixTrim = suffix.replace(/^\s+/, "");
-  const suffixLead = suffix ? suffixW - ctx.width_({ text: suffixTrim || suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  const countFrames = frames(900, ctx.fps);
-  const value = (f: number) => Math.round(block.to * progressAt(f, from, countFrames));
-  // One group per value shown, visible over the frames that value is on screen.
-  const groups: Node[] = [];
-  let f = span.from;
-  while (f < span.to) {
-    const v = value(f);
-    let end = f + 1;
-    while (end < span.to && value(end) === v) end++;
-    const numText = counterText(v, block.to, block.format);
-    const numW = ctx.width_({ text: numText, font: numFont, size: numSize, letterSpacing: numLs });
-    const lineW = numW + suffixW;
-    const blockW = Math.max(lineW, labelW);
-    const x = rect.x + rect.w / 2 - blockW / 2;
-    const children: Node[] = [
-      {
-        kind: "text", id: `${id}-v${v}-number`, text: numText, font: numFont, color: ctx.accent, align: "left",
-        lineHeight: numM.height / numSize, letterSpacing: -0.03, tracks: [],
-        placement: { [ctx.format]: { x, y: top, w: numW + numSize, h: numM.height, fontSize: numSize } },
-      },
-      {
-        kind: "text", id: `${id}-v${v}-label`, text: label, font: labelFont, color: ctx.tokens.muted, align: "left",
-        lineHeight: labM.height / labelSize, letterSpacing: 0.14, tracks: [],
-        placement: { [ctx.format]: { x, y: top + numM.height + gap, w: labelW + labelSize, h: labM.height, fontSize: labelSize } },
-      },
-    ];
-    if (suffixTrim) {
-      children.push({
-        kind: "text", id: `${id}-v${v}-suffix`, text: suffixTrim, font: numFont, color: ctx.tokens.muted, align: "left",
-        // Baseline-aligned with the number; the suffix inherits the number's letter spacing in pixels.
-        lineHeight: sufM.height / suffixSize, letterSpacing: numLs / suffixSize, tracks: [],
-        placement: { [ctx.format]: { x: x + numW + suffixLead, y: top + numM.baseline - sufM.baseline, w: suffixW + suffixSize, h: sufM.height, fontSize: suffixSize } },
-      });
-    }
-    groups.push({ kind: "group", id: `${id}-v${v}`, visible: { fromFrame: f, toFrame: end }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children });
-    f = end;
-  }
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (fr: number) => progressAt(fr, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (fr) => (1 - enter(fr)) * rise, from, from + enterFrames)],
-    children: groups,
   };
 }
 
