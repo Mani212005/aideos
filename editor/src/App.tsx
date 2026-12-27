@@ -462,7 +462,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                       />
                     )}
                     {stage === "cut" && wish && waitingScript ? (
-                      <WordsPage key={film.id} film={film} script={waitingScript} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openBooth} />
+                      <WordsPage key={film.id} film={film} script={waitingScript} chatOpen={chatShown} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openBooth} />
                     ) : null}
                     {stage === "cut" && !waitingScript && (
                       <EditStage
@@ -532,6 +532,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             filmTitle={film.title}
             initialScript=""
             readOnly={readOnly}
+            teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
             onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
             onNotify={notify}
           />

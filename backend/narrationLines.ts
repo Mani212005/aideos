@@ -21,6 +21,8 @@ export interface LineHearing {
   heard: string;
   /** The transcript words [from, to) from the first to the last one that was heard for a written word, counted as transcriptWords splits them; null when none was. */
   span: { from: number; to: number } | null;
+  /** The transcript words [from, to) of everything said in the line's place, also what is not written; null when nothing was said. */
+  reach: { from: number; to: number } | null;
 }
 
 /** A written or heard word, with every way it may be spelled when it sounds the same. */
@@ -211,7 +213,7 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
   const say = (from: number, to: number) => heard.slice(from, to).map((unit) => unit.text).join(" ");
   return lines.map((_, line) => {
     const found = steps.findIndex((step) => step.a1 > step.a0 && script[step.a0].line === line);
-    if (found < 0) return { fault: null, differences: [], unheard: [], names: [], heard: "", span: null };
+    if (found < 0) return { fault: null, differences: [], unheard: [], names: [], heard: "", span: null, reach: null };
     // Words said before the first written one belong to the first line.
     const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
     let last = found;
@@ -220,7 +222,8 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
     // Unwritten words right after the line belong to it: its last word may have been heard as several.
     let end = last;
     while (extra(steps[end + 1])) end += 1;
-    const hearing: LineHearing = { fault: null, differences: [], unheard: [], names: [], heard: say(steps[first].b0, steps[end].b1), span: null };
+    const hearing: LineHearing = { fault: null, differences: [], unheard: [], names: [], heard: say(steps[first].b0, steps[end].b1), span: null, reach: null };
+    if (steps[end].b1 > steps[first].b0) hearing.reach = { from: heard[steps[first].b0].from, to: heard[steps[end].b1 - 1].to };
     const written = own.filter((step) => step.a1 > step.a0);
     const text = (part: Step[]) => part.flatMap((step) => script.slice(step.a0, step.a1)).map((unit) => unit.text).join(" ");
     const silent = (step: Step) => step.b1 === step.b0;
@@ -262,6 +265,51 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
     hearing.fault = repeatNear(steps, first, end, heard, script.filter((unit) => unit.line === line), say);
     return hearing;
   });
+}
+
+/** The words a speaker really said for a written line: a word heard about as written keeps its writing, and what was left out, added or put another way follows the voice. One or two words heard as others are the recogniser's mistake and stay as written. */
+export function saidInstead(written: string, heard: readonly string[]): string {
+  const plain = (word: string) => transcriptWords(word).join("");
+  const isNumber = (word: string) => /^\d+$/.test(plain(word)) || NUMBER_WORDS.has(plain(word));
+  // The words of a side; a number said digit by digit ("one one four") is one.
+  const tokens = (list: readonly string[]): string[] => list.reduce<string[]>((out, word, i) => {
+    if (i > 0 && isNumber(word) && isNumber(list[i - 1])) out[out.length - 1] += ` ${word}`;
+    else out.push(word);
+    return out;
+  }, []);
+  const a = tokens(written.split(/\s+/).filter(Boolean)), b = tokens(heard.filter((word) => !FILLERS.has(plain(word))));
+  // How well two words match; nothing counts below the likeness of the same word.
+  const alike = a.map((one) => b.map((other) => {
+    const value = isNumber(one.split(" ")[0]) && isNumber(other.split(" ")[0]) ? 1 : likeness(plain(one), plain(other));
+    return value >= SAME_WORD ? value : 0;
+  }));
+  const best = Array.from({ length: a.length + 1 }, () => new Float64Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) for (let j = b.length - 1; j >= 0; j -= 1) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], alike[i][j] ? alike[i][j] + best[i + 1][j + 1] : 0);
+  // Whether the best match pairs these two words.
+  const pairs = (i: number, j: number) => i < a.length && j < b.length && alike[i][j] > 0 && best[i][j] === alike[i][j] + best[i + 1][j + 1];
+  const mark = /[.,;:!?]*$/;
+  const out: string[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (pairs(i, j)) {
+      // Beside a change the pause is the spoken one, not the written one.
+      const changes = i + 1 < a.length || j + 1 < b.length ? !pairs(i + 1, j + 1) : false;
+      out.push(changes ? a[i].replace(mark, mark.exec(b[j])![0]) : a[i]);
+      [i, j] = [i + 1, j + 1];
+      continue;
+    }
+    const [fromI, fromJ] = [i, j];
+    while (i < a.length && j < b.length && !pairs(i, j)) {
+      if (best[i + 1][j] >= best[i][j + 1]) i += 1;
+      else j += 1;
+    }
+    if (i === a.length || j === b.length) [i, j] = [a.length, b.length];
+    const left = a.slice(fromI, i), instead = b.slice(fromJ, j);
+    out.push(...(left.length > 0 && left.length < MISSING_RUN && instead.length > 0 && instead.length <= left.length + 1 ? left : instead));
+  }
+  const text = out.join(" ").replace(/[,;:\s]+$/, "").replace(/(?<=[.!?] )[a-z]/g, (letter) => letter.toUpperCase());
+  if (!text) return "";
+  const end = /[.!?]["')\]]*$/;
+  return text[0].toUpperCase() + text.slice(1) + (end.test(text) ? "" : end.exec(written)?.[0] ?? "");
 }
 
 // True for a step that matches no written word: heard, but not in the script.

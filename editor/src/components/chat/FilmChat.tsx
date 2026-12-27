@@ -328,6 +328,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
               {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <p key={at} className="ml-8 self-end whitespace-pre-wrap break-words rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">{text}</p>)}
               <TeamCard
+                filmId={film.id}
                 wish={entry.wish}
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
                 busy={busy || teamWorks}
@@ -339,6 +340,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
                 onInstead={(job, agent) => void run(team.instead(job, agent))}
                 onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
+                onRecord={onRecord}
                 onExport={() => { void run(team.agree(entry.wish.lead.id)); onExport(); }}
               />
             </li>
