@@ -6,14 +6,14 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { Job } from "../agentRun/connectionTypes";
+import { CONNECTION_LABEL, type Job } from "../agentRun/connectionTypes";
 import { FILM_ARGUMENTS } from "../mcp/chatTools";
 import { registerDesignTools } from "../mcp/designTools";
 import { registerEditTools } from "../mcp/editTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import type { TeamRunner } from "./teamRunner";
-import { JOBS } from "./types";
+import { JOB_LABEL, JOBS } from "./types";
 
 type Args = Record<string, unknown>;
 
@@ -39,6 +39,8 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_edit_context: { jobs: JOBS, why: "Everybody must know what is said when, and what is on the timeline.", doing: "Reading the film" },
   aideos_read_file: { jobs: JOBS, why: "The film's files are how the jobs hand over to each other.", doing: "Reading the film" },
   aideos_ask_owner: { jobs: JOBS, why: "Whoever cannot go on without the owner asks them instead of guessing.", doing: "Writing a question to you" },
+  aideos_give_job: { jobs: ["orchestrator"], why: "Only the Lead says who does what; the Studio starts the one the owner chose.", doing: "Giving out a job" },
+  aideos_job_result: { jobs: ["orchestrator"], why: "The Lead sees how the jobs it gave stand.", doing: "Looking how the others are doing" },
   aideos_list_edit_log: { jobs: ["orchestrator", "review"], why: "The Lead and the review see what was changed; the others only change.", doing: "Looking at what was changed" },
   aideos_design_check: { jobs: ["orchestrator", "pictures", "flow", "review"], why: "Who draws, moves or judges needs the findings; the words have none.", doing: "Checking the film" },
   aideos_toolbox: { jobs: ["pictures", "flow"], why: "Only these two choose how something is drawn or moves.", doing: "Choosing how to show it", noFilm: true },
@@ -60,7 +62,7 @@ function reply(text: string, isError = false) {
 }
 
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "takeFile">;
+export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "takeFile">;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
@@ -103,6 +105,39 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     ({ question }) => {
       team.ask(id, question);
       return reply("The owner will see your question. Stop now; you go on with their answer.");
+    },
+  );
+  server.registerTool(
+    "aideos_give_job",
+    {
+      title: "Give a job",
+      description: "Gives one job to the one the owner chose for it, who starts as soon as there is a place. They see the film's files and what you write here, nothing else. Give all jobs that can be done now, then end your turn: you are called again with their notes when all of them have ended.",
+      inputSchema: {
+        filmId: z.string(),
+        job: z.enum(["script", "pictures", "flow", "review"]),
+        what: z.string().trim().min(1).max(8000).describe("What is wanted, complete enough for somebody who has not heard the owner: which scenes, what must stay, when it is good"),
+      },
+    },
+    async ({ job, what }) => {
+      try {
+        const given = await team.give(id, job, what);
+        return reply(`Given to ${CONNECTION_LABEL[given.seat.agent]} (id ${given.id}). End your turn when you have given everything that can be done now.`);
+      } catch (error) {
+        return reply(`The job was not given: ${error instanceof Error ? error.message : String(error)}`, true);
+      }
+    },
+  );
+  server.registerTool(
+    "aideos_job_result",
+    {
+      title: "See how a job stands",
+      description: "Says how a job you gave stands now and, when it has ended, its note. Do not wait here for a job to end: end your turn and you are called again.",
+      inputSchema: { filmId: z.string(), id: z.string().describe("The id aideos_give_job gave") },
+    },
+    ({ id: jobId }) => {
+      const given = team.given(id, jobId);
+      if (!given) return reply("You gave no such job.", true);
+      return reply([`${JOB_LABEL[given.job]}: ${given.state}`, given.now, given.question && `It asked the owner: ${given.question}`, given.result].filter(Boolean).join("\n"));
     },
   );
   if (missing.size > 0) throw new Error(`no such tools for the job ${work.job}: ${[...missing].join(", ")}`);

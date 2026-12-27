@@ -213,3 +213,68 @@ test("Team at work: a restarted Studio shows unfinished work as stopped, and som
   assert.deepEqual(later.map(({ id, state, result }) => [id, state, result]), [[finished, "done", "Written."], [open, "stopped", "The Studio was closed while this was not finished. What is in the film stays."]]);
   assert.equal(later[1].now, undefined);
 });
+
+test("Team at work: the Lead gives jobs, frees its place, and is called again with their notes; the owner is asked after the script and before the export", async (t) => {
+  const { runner, turns, refused, start, state, teams } = team(t, "work-lead");
+  await teams.save("work-lead", { team: { ...all({ agent: "claude" }), flow: { agent: "agy" } } });
+  refused.set("agy", { message: "Gemini is not ticked.", alternatives: [] });
+  const lead = await start("orchestrator", "Tell it for children.");
+  turns[0].say({ type: "session", id: "lead-1" });
+  await assert.rejects(runner.give(lead, "flow", "slower"), /Gemini is not ticked/, "the Lead is told why");
+  const script = await runner.give(lead, "script", "simple words");
+  await assert.rejects(runner.give(lead, "pictures", "bright"), /owner reads the script/);
+  await turns[0].end({ output: "I gave the script." });
+  assert.deepEqual([state(lead).state, state(lead).now, state(script.id).by, await freePlaces()], ["waiting", "Waiting for Idea and script", lead, 2]);
+
+  await turns[1].end({ output: "Ten short lines." });
+  assert.deepEqual([state(lead).state, turns.length], ["needs_you", 2]);
+  assert.match(state(lead).question!, /script is ready/);
+  runner.answer("work-lead", lead, "Good, go on.");
+  await settled();
+  assert.equal(turns[2].options.conversation?.session, "lead-1");
+  assert.match(turns[2].options.prompt, /"script"[^]*\(done\)[^]*Ten short lines\.[^]*Good, go on\./);
+
+  await runner.give(lead, "pictures", "scene one");
+  const second = await runner.give(lead, "pictures", "scene two");
+  await turns[2].end({});
+  await turns[3].end({ output: "One drawn." });
+  assert.equal(state(lead).state, "waiting", "it is called once, when all are over");
+  runner.stop("work-lead", second.id);
+  await settled();
+  assert.match(turns[5].options.prompt, /One drawn\.[^]*\(stopped\)/);
+  assert.doesNotMatch(turns[5].options.prompt, /Ten short lines/, "a note is read once");
+  await turns[5].end({ output: "Scene one is new." });
+  assert.deepEqual([state(lead).state, state(lead).readyToExport, state(lead).result], ["needs_you", true, "Scene one is new."]);
+  runner.answer("work-lead", lead, "Lovely.");
+  await settled();
+  await turns[6].end({ output: "Then it is finished." });
+  assert.deepEqual([state(lead).state, state(lead).readyToExport], ["done", true], "it does not ask twice about the same film");
+});
+
+test("Team at work: with the owner's stops off the Lead goes on by itself and ends as ready to export; stopping it stops its jobs", async (t) => {
+  const { runner, turns, start, state, teams } = team(t, "work-free");
+  await teams.save("work-free", { stops: { afterScript: false, beforeExport: false } });
+  const lead = await start("orchestrator", "make it");
+  await runner.give(lead, "script", "write");
+  await runner.give(lead, "pictures", "draw");
+  await turns[1].end({ output: "Written." });
+  await turns[0].end({});
+  await turns[2].end({ output: "Drawn." });
+  assert.equal(state(lead).state, "working");
+  await turns[3].end({ output: "All done." });
+  assert.deepEqual([state(lead).state, state(lead).readyToExport, state(lead).result], ["done", true, "All done."]);
+
+  const next = await start("orchestrator", "again");
+  const running = await runner.give(next, "flow", "move");
+  await settled();
+  await turns[4].end({});
+  assert.equal(runner.stop("work-free", next), true);
+  await settled();
+  assert.deepEqual([state(next).state, state(running.id).state], ["stopped", "stopped"]);
+
+  const greedy = await start("orchestrator", "too much");
+  const asked = await Promise.allSettled(Array.from({ length: 14 }, () => runner.give(greedy, "review", "look")));
+  assert.deepEqual([asked.filter(({ status }) => status === "fulfilled").length, runner.stopAll("work-free")], [12, 13]);
+  await settled();
+  assert.ok(runner.list("work-free").every((work) => work.state === "stopped" || work.state === "done"));
+});

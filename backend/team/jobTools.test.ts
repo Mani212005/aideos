@@ -28,7 +28,7 @@ async function studio(t: test.TestContext, film: string) {
   fs.mkdirSync(folder);
   fs.writeFileSync(path.join(folder, "film.json"), "{}");
   const store = new TeamStore({ usualFile: path.join(folder, "usual.json"), everyone: () => ({ agent: "claude" }), refuseChoice: async () => null });
-  const turns: Array<{ mcpUrl: string; prompt: string; end: (output?: string) => void }> = [];
+  const turns: Array<{ mcpUrl: string; prompt: string; end: (output?: string) => void; call: (name: string, args: object) => ReturnType<typeof rpc> }> = [];
   const owner = { local: true };
   let base = "";
   const runner = new TeamRunner({
@@ -36,7 +36,7 @@ async function studio(t: test.TestContext, film: string) {
     runSeat: ({ mcpUrl, prompt }, _say, _note, signal) => new Promise((resolve) => {
       const end = (outcome: Partial<Outcome>) => resolve({ ok: true, cancelled: false, stop: "end_turn", exitCode: 0, output: "", ...outcome });
       signal.addEventListener("abort", () => end({ ok: false, cancelled: true, stop: "cancelled" }), { once: true });
-      turns.push({ mcpUrl, prompt, end: (output) => end({ output }) });
+      turns.push({ mcpUrl, prompt, end: (output) => end({ output }), call: (name, args) => rpc(mcpUrl, "tools/call", { name, arguments: args }) });
     }),
     turn: { env: {}, timeoutMs: 1, killGraceMs: 1, cancelWaitMs: 1, idleTimeoutMs: 1, agyMarkerFile: "" },
     toolsUrl: (id) => `${base}/api/mcp?work=${id}`,
@@ -89,7 +89,7 @@ async function studio(t: test.TestContext, film: string) {
     const { work } = (await post("work", { text, job })).body as { work: Work };
     await until((all) => all.some((one) => one.id === work.id && one.state === "working"));
     const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(work.id))!;
-    return { work, turn, call: (name: string, args: object) => rpc(turn.mcpUrl, "tools/call", { name, arguments: args }) };
+    return { work, turn, call: turn.call };
   };
   return { folder, owner, post, give, until, turns };
 }
@@ -120,6 +120,7 @@ test("Tools of a job: only its own ones, and only while it works", async (t) => 
     flow: ["aideos_write_file", "aideos_design_build", "aideos_edit_film"],
     review: [],
   });
+  assert.deepEqual(JOBS.filter((job) => has[job].includes("aideos_give_job")), ["orchestrator"], "only the Lead gives jobs");
   for (const tools of Object.values(has)) assert.ok(tools.includes("aideos_read_file") && tools.includes("aideos_ask_owner"));
 });
 
@@ -158,9 +159,16 @@ test("Work addresses: text goes to the Lead, a question comes to the page, the a
   assert.match(turns[1].prompt, /Slower\./);
   assert.equal((await post(`work/${lead.work.id}/answer`, { text: "Slower." })).status, 409, "it is not asking any more");
 
+  const given = await turns[1].call("aideos_give_job", { filmId: "work-page", job: "flow", what: "Slower." });
+  const id = /id ([0-9a-f-]+)/.exec(given.text)![1];
+  assert.match((await turns[1].call("aideos_job_result", { filmId: "work-page", id })).text, /^Flow: w/);
+  assert.ok((await turns[1].call("aideos_give_job", { filmId: "work-page", job: "orchestrator", what: "You lead." })).isError, "a Lead makes no Leads");
+  await post(`work/${id}/stop`);
+  await until((all) => all[1].state === "stopped");
+
   await give("review", "Look at it.");
   assert.deepEqual((await post(`work/${lead.work.id}/stop`)).body, { stopped: 1 });
-  assert.deepEqual((await until(([one]) => one.state === "stopped")).map(({ state }) => state), ["stopped", "working"]);
+  assert.deepEqual((await until(([one]) => one.state === "stopped")).map(({ state }) => state), ["stopped", "stopped", "working"]);
   assert.deepEqual((await post(`work/${lead.work.id}/stop`)).body, { stopped: 0 });
   assert.deepEqual((await post("work/stop")).body, { stopped: 1 });
 

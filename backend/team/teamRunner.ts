@@ -1,5 +1,5 @@
 /**
- * File Description: Does the work of the owner's teams. Each piece of work is one session of the maker the owner put in that seat, in a folder of its own. Several run at once, within the Studio's limit on agent programs, and only one Lead at a time, so Leads can never take every place and wait for jobs that then cannot start. A maker that is signed out or has no allowance left never loses the work: it waits with the reason, and goes on when the owner gives the job to another seat or the maker works again. Nothing here ever chooses another maker.
+ * File Description: Does the work of the owner's teams. Each piece of work is one session of the maker the owner put in that seat, in a folder of its own. Several run at once, within the Studio's limit on agent programs, and only one Lead at a time, so Leads can never take every place and wait for jobs that then cannot start. A maker that is signed out or has no allowance left never loses the work: it waits with the reason, and goes on when the owner gives the job to another seat or the maker works again. Nothing here ever chooses another maker. A Lead gives jobs and ends its turn; the Studio calls it again with their notes, and stops for the owner after the script and before the export where the owner wants that.
  * Inputs and outputs: a film, a job and what is wanted; a stop; an answer of the owner -> the work list of that film with its states, told to whoever listens, and kept in work.json.
  * Used by: backend/team/routes.ts, backend/team/teamRunner.test.ts.
  */
@@ -12,7 +12,7 @@ import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/c
 import { takeProgramSlot } from "../agentRun/programSlots";
 import type { runSeat } from "../agentRun/seatRun";
 import { TeamRefusal, type TeamStore } from "./teamStore";
-import type { Seat, Work } from "./types";
+import { JOB_LABEL, type Seat, type Work } from "./types";
 import { isUnfinished, loadWork, saveWork } from "./workStore";
 
 /** The most lines one job hands to the next. */
@@ -20,6 +20,14 @@ const HAND_OVER_LINES = 10;
 const HAND_OVER_CHARACTERS = 2000;
 /** How often work that waits for its maker looks whether that maker works again. */
 const LOOK_AGAIN_MS = 60 * 1000;
+/** The most jobs a Lead gives before the owner says something again, so a team that goes in circles does not eat an allowance. */
+const JOBS_PER_WISH = 12;
+
+/** What the owner is asked where the team stops for them. */
+const STOP_QUESTION = {
+  script: "The script is ready. Shall the team go on with it, or what should change?",
+  export: "The film is ready for you to look at. Export it when you like it, or say what should change.",
+};
 
 /** Why a maker cannot work now, and who could. */
 export interface SeatRefusal {
@@ -62,6 +70,16 @@ interface Task {
   folder?: string;
   /** The question it asked in this turn. */
   asked?: string;
+  /** Of a job a Lead gave: the Lead has read how it ended. */
+  told?: boolean;
+  /** Of a Lead: it ended its turn and is called again when its jobs are over. */
+  awaits?: boolean;
+  /** Of a Lead: how many jobs it gave since the owner last said something. */
+  given?: number;
+  /** Of a Lead: a script the owner has not agreed to yet. */
+  scriptOpen?: boolean;
+  /** Of a Lead: something in the film changed since the owner last looked at it as finished. */
+  changedFilm?: boolean;
 }
 
 /** The teams at work. */
@@ -95,7 +113,7 @@ export class TeamRunner {
   }
 
   /** Gives a job to the seat the owner chose for it. Refused in a sentence when that maker cannot work or somebody else works on the film. */
-  async start(film: string, job: Job, what: string): Promise<Work> {
+  async start(film: string, job: Job, what: string, by?: string): Promise<Work> {
     const tasks = this.of(film);
     if (!this.deps.toolsUrl("")) throw new TeamRefusal(409, "The Studio is still starting. Try again in a moment.");
     const seat = this.deps.teams.read(film).team[job];
@@ -103,25 +121,57 @@ export class TeamRunner {
     if (refused) throw new TeamRefusal(409, refused.message);
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
-    const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what };
+    const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}) };
     tasks.push({ film, work });
     this.changed(film);
     this.pump();
     return { ...work };
   }
 
-  /** Stops one piece of work, also one that waits or asks. False when it is not there or already over. */
+  /** Gives a job for a running Lead. Refused in a sentence the Lead can tell the owner. */
+  async give(leadId: string, job: Exclude<Job, "orchestrator">, what: string): Promise<Work> {
+    const lead = this.find(leadId);
+    if (!lead?.abort || lead.abort.signal.aborted) throw new TeamRefusal(409, "Your work is over.");
+    if (lead.scriptOpen && job !== "script") throw new TeamRefusal(409, "The owner reads the script before anybody goes on with it. End your turn; you are called again with their answer.");
+    if ((lead.given ?? 0) >= JOBS_PER_WISH) throw new TeamRefusal(409, `You have given ${JOBS_PER_WISH} jobs for this wish. Ask the owner whether the team should go on.`);
+    // Noted before the start waits for the maker, so that several calls at once are held to the same limits.
+    const { scriptOpen } = lead;
+    lead.given = (lead.given ?? 0) + 1;
+    if (job === "script") lead.scriptOpen = this.deps.teams.read(lead.film).stops.afterScript;
+    try {
+      const work = await this.start(lead.film, job, what, leadId);
+      // The owner may have stopped the Lead while its job was starting.
+      if (!lead.abort || lead.abort.signal.aborted) this.stop(lead.film, work.id);
+      return work;
+    } catch (error) {
+      lead.given--;
+      lead.scriptOpen = scriptOpen;
+      throw error;
+    }
+  }
+
+  /** How a job stands that this Lead gave, or null when it gave no such job. */
+  given(leadId: string, id: string): Work | null {
+    const task = this.jobsOf(leadId).find((one) => one.work.id === id);
+    return task ? { ...task.work } : null;
+  }
+
+  /** Stops one piece of work, also one that waits or asks, and with a Lead the jobs it gave. False when it is not there or already over. */
   stop(film: string, id: string): boolean {
     const task = this.of(film).find((one) => one.work.id === id);
     if (!task || !isUnfinished(task.work)) return false;
     if (task.abort) task.abort.abort();
     else this.end(task, "stopped");
+    for (const job of this.jobsOf(id)) this.stop(film, job.work.id);
+    this.pump();
     return true;
   }
 
   /** Stops everything a film's team does; says how many pieces of work that were. */
   stopAll(film: string): number {
-    return this.of(film).filter((task) => this.stop(film, task.work.id)).length;
+    const open = this.of(film).filter((task) => isUnfinished(task.work));
+    for (const task of open) this.stop(film, task.work.id);
+    return open.length;
   }
 
   /** Gives the owner's answer to work that asked something; it goes on in its own session. */
@@ -129,7 +179,9 @@ export class TeamRunner {
     const task = this.of(film).find((one) => one.work.id === id);
     if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
     if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
-    task.next = `You asked the owner: ${task.work.question}\nThe owner answered: ${text}\nGo on with your job.`;
+    task.next = `The owner was asked: ${task.work.question}\nThe owner answered: ${text}`;
+    if (task.work.question === STOP_QUESTION.script) task.scriptOpen = false;
+    task.given = 0;
     delete task.work.question;
     task.work.state = "waiting";
     this.changed(film);
@@ -199,10 +251,15 @@ export class TeamRunner {
     return this.all().find((task) => task.work.id === id);
   }
 
+  // The jobs a Lead gave, oldest first.
+  private jobsOf(leadId: string): Task[] {
+    return this.all().filter((task) => task.work.by === leadId);
+  }
+
   // Starts everything that may start. How many programs run at once is held by the places they take.
   private pump(): void {
     for (const task of this.all()) {
-      if (task.work.state !== "waiting" || task.abort || task.held) continue;
+      if (task.work.state !== "waiting" || task.abort || task.held || task.awaits) continue;
       if (task.work.job === "orchestrator" && this.all().some((other) => other.abort && other.work.job === "orchestrator")) continue;
       task.abort = new AbortController();
       void this.turn(task, task.abort.signal).then(() => this.pump());
@@ -241,16 +298,22 @@ export class TeamRunner {
     if (refused) return () => this.hold(task, refused);
     const { agent, model, effort } = work.seat;
     // Another maker does not know this session: it starts from the film's files and the whole order.
-    if (task.session?.agent !== agent) delete task.session;
+    if (task.session && task.session.agent !== agent) {
+      delete task.session;
+      for (const job of this.jobsOf(work.id)) job.told = false;
+    }
     task.folder ??= fs.mkdtempSync(path.join(this.deps.tmpDir ?? os.tmpdir(), "aideos-job-"));
-    delete work.alternatives;
+    for (const key of ["alternatives", "result", "readyToExport"] as const) delete work[key];
     delete task.asked;
     delete task.workDir;
     Object.assign(work, { state: "working", now: "Thinking", startedAt: work.startedAt ?? new Date().toISOString() } satisfies Partial<Work>);
     this.changed(film);
 
     const order = this.deps.prompt(film, work);
-    const prompt = !task.next ? order : task.session ? task.next : `${order}\n\n${task.next}`;
+    const ended = this.jobsOf(work.id).filter((job) => !job.told && !isUnfinished(job.work));
+    const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${job.result ?? "(none)"}`), ...(task.next ? [task.next] : [])];
+    const goOn = [...news, "Go on with your job."].join("\n\n");
+    const prompt = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
     const ran = await this.deps.runSeat(
       { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, onWorkDir: (dir) => { task.workDir = dir; }, conversation: { session: task.session?.id } },
       (event) => { if (event.type === "session") task.session = { agent, id: event.id }; },
@@ -260,9 +323,10 @@ export class TeamRunner {
     if (ran.cancelled) return () => this.end(task, "stopped");
     if (ran.ok) {
       delete task.next;
+      for (const job of ended) job.told = true;
       const { asked } = task;
       if (asked) return () => this.needOwner(task, asked);
-      return () => this.end(task, "done", handOver(ran.output) || "Done.");
+      return () => this.finish(task, handOver(ran.output) || "Done.");
     }
     // Alternatives are there only when the maker itself cannot go on; the work then keeps its place.
     if (ran.alternatives) {
@@ -280,6 +344,37 @@ export class TeamRunner {
     this.changed(task.film);
   }
 
+  // Ends work whose agent said its last words, unless it is a Lead that is called again: after its jobs, or by the owner who looks before the export.
+  private finish(task: Task, lastWords: string): void {
+    const jobs = this.jobsOf(task.work.id);
+    if (jobs.some((job) => !job.told)) {
+      task.awaits = true;
+      return this.callLead(task);
+    }
+    if (jobs.some((job) => changedFilm(job.work))) task.work.readyToExport = true;
+    if (task.changedFilm && this.deps.teams.read(task.film).stops.beforeExport) {
+      delete task.changedFilm;
+      task.work.result = lastWords;
+      return this.needOwner(task, STOP_QUESTION.export);
+    }
+    this.end(task, "done", lastWords);
+  }
+
+  // Lets a Lead go on once all its jobs are over; with a new script the owner is asked first.
+  private callLead(lead: Task): void {
+    const jobs = this.jobsOf(lead.work.id);
+    const open = jobs.filter((job) => isUnfinished(job.work));
+    lead.work.state = "waiting";
+    lead.work.now = open.length ? `Waiting for ${[...new Set(open.map((job) => JOB_LABEL[job.work.job]))].join(" and ")}` : "Reading the notes of the others";
+    if (open.length === 0) {
+      delete lead.awaits;
+      const script = jobs.some((job) => !job.told && job.work.job === "script" && job.work.state === "done");
+      if (lead.scriptOpen && script) return this.needOwner(lead, STOP_QUESTION.script);
+      lead.scriptOpen = false;
+    }
+    this.changed(lead.film);
+  }
+
   // Lets work wait for the owner.
   private needOwner(task: Task, question: string): void {
     delete task.asked;
@@ -294,8 +389,12 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "held"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits"] as const) delete task[key];
     this.changed(task.film);
+    const lead = work.by ? this.find(work.by) : undefined;
+    if (!lead || !isUnfinished(lead.work)) return;
+    if (changedFilm(work)) lead.changedFilm = true;
+    if (lead.awaits) this.callLead(lead);
   }
 
   // Keeps the list and tells it.
@@ -309,6 +408,11 @@ export class TeamRunner {
     }
     for (const told of this.listeners.get(film) ?? []) told(work);
   }
+}
+
+// Whether work was of the kind that changes the film, and came to its end.
+function changedFilm({ job, state }: Work): boolean {
+  return state === "done" && (job === "script" || job === "pictures" || job === "flow");
 }
 
 // Cuts an agent's last words to what one job hands to the next.
