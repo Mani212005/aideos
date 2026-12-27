@@ -216,7 +216,6 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
     const first = steps.slice(0, found).every((step) => step.a1 === step.a0) ? 0 : found;
     let last = found;
     for (let i = found; i < steps.length; i += 1) if (steps[i].a1 > steps[i].a0 && script[steps[i].a0].line === line) last = i;
-    const extra = (step: Step | undefined) => step !== undefined && step.a1 === step.a0;
     const own = steps.slice(first, last + 1);
     // Unwritten words right after the line belong to it: its last word may have been heard as several.
     let end = last;
@@ -260,16 +259,16 @@ export function hearLines(lines: readonly string[], transcript: string, lexicon:
       }
       i = Math.max(i, end - 1);
     }
-    hearing.fault = repeatNear(steps, first, last, heard, script.filter((unit) => unit.line === line), say);
+    hearing.fault = repeatNear(steps, first, end, heard, script.filter((unit) => unit.line === line), say);
     return hearing;
   });
 }
 
+// True for a step that matches no written word: heard, but not in the script.
+const extra = (step: Step | undefined) => step !== undefined && step.a1 === step.a0;
+
 // Something said twice: three or more unwritten words that are the line's own words again, or a word or two repeated at once.
-function repeatNear(steps: Step[], first: number, last: number, heard: Unit[], script: Unit[], say: (from: number, to: number) => string): LineHearing["fault"] {
-  const extra = (step: Step | undefined) => step !== undefined && step.a1 === step.a0;
-  let end = last;
-  while (extra(steps[end + 1])) end += 1;
+function repeatNear(steps: Step[], first: number, end: number, heard: Unit[], script: Unit[], say: (from: number, to: number) => string): LineHearing["fault"] {
   const added = steps.slice(first, end + 1).filter(extra).map((step) => step.b0);
   const own = added.filter((at) => script.some((unit) => unit.forms.some((form) => likeness(form, heard[at].forms[0]) >= DIFFERENT_WORD)));
   if (added.length >= MISSING_RUN && own.length / added.length >= 0.7) return { kind: "repeated", words: own.map((at) => heard[at].text).join(" ") };

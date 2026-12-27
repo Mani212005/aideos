@@ -5,8 +5,7 @@
  * Used by: backend/cli.ts, bin/aideos.
  */
 
-import { environment } from "../env";
-import { callerWorkingDirectory } from "../paths";
+import { callerDirectory } from "../paths";
 
 import path from "node:path";
 import type { Command } from "commander";
@@ -38,7 +37,7 @@ export function registerCompareCommands(program: Command): void {
           refWords: options.refWords,
           noSheet: options.sheet === false,
           sendTo: options.sendTo,
-          cwd: environment.AIDEOS_CALLER_CWD || callerWorkingDirectory(),
+          cwd: callerDirectory(),
           deps: { onProgress: (m) => console.error(`[compare] ${m}`) },
         });
         if (result.delivery) console.error(`[compare] summary: ${result.delivery.delivered ? result.delivery.reason : `not sent (${result.delivery.reason}). Read ${path.join(result.dir, "summary.md")} instead`}`);

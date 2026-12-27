@@ -43,10 +43,6 @@ const HEARD_BEATS = 8;
 export interface TrackBeat {
   bpm: number;
   firstBeatSec: number;
-  /** How far the regular hits stand out from the rest of the track, in standard deviations. */
-  strength: number;
-  /** Share of the track (in 12 s stretches with clear hits) that keeps to the same time. */
-  agreement: number;
   /** Where the beat can be heard, in source seconds. Quiet openings, breaks and endings keep the time without playing it. */
   heard: Array<[from: number, to: number]>;
 }
@@ -55,7 +51,7 @@ const beatFileSchema = z.strictObject({
   schema: z.literal("aideos.track-beat/1"),
   item: z.string(),
   sha256: z.string(),
-  beat: z.strictObject({ bpm: z.number().positive(), firstBeatSec: z.number().nonnegative(), strength: z.number(), agreement: z.number(), heard: z.array(z.tuple([z.number(), z.number()])) }).nullable(),
+  beat: z.strictObject({ bpm: z.number().positive(), firstBeatSec: z.number().nonnegative(), heard: z.array(z.tuple([z.number(), z.number()])) }).nullable(),
 });
 
 // Replaces a complex signal (length a power of two) with its Fourier transform, in place.
@@ -277,8 +273,6 @@ export function findBeat(samples: Float32Array): TrackBeat | null {
   return {
     bpm: Number(bpm.toFixed(3)),
     firstBeatSec: Number(first.toFixed(4)),
-    strength: Number(any.score.toFixed(2)),
-    agreement: Number(agreement.toFixed(2)),
     heard,
   };
 }

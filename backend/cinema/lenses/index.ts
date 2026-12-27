@@ -17,7 +17,6 @@ export {
   type ProbedVideoStream,
 } from "./ffmpegPipe";
 export type {
-  BuiltinLensId,
   HeldFrameCadence,
   LensAdapter,
   LensAvailability,

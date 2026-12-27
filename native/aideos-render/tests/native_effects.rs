@@ -116,16 +116,13 @@ fn absent_effects_preserve_old_pixels() {
     old.schema = aideos_render_ir::VERSION_4.into();
     let mut new = old.clone();
     new.schema = aideos_render_ir::VERSION_EFFECTS.into();
-    let old = Renderer::new(
-        aideos_render_ir::load_from_str(&serde_json::to_string(&old).unwrap()).unwrap(),
-        &common::package_dir(),
-    )
-    .unwrap();
-    let new = Renderer::new(
-        aideos_render_ir::load_from_str(&serde_json::to_string(&new).unwrap()).unwrap(),
-        &common::package_dir(),
-    )
-    .unwrap();
+    let [old, new] = [old, new].map(|doc| {
+        Renderer::new(
+            aideos_render_ir::load_from_str(&serde_json::to_string(&doc).unwrap()).unwrap(),
+            &common::package_dir(),
+        )
+        .unwrap()
+    });
     for frame in [0, 30, 89] {
         assert_eq!(
             old.render_frame(Format::Long, frame).unwrap(),

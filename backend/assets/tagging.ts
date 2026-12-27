@@ -12,7 +12,7 @@ import { getVideosDir } from "../videoPackageLoader";
 import { buildSegmentPosters, CUT_METHOD, findCuts, frameSeconds, segmentsFromCuts } from "./cuts";
 import { AssetRefusal } from "./limits";
 import { readPreviewSetting, type PreviewSetting } from "./previewSetting";
-import { buildImageTagSheet, buildTagSheet, checkTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
+import { buildImageTagSheet, buildTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
 import { assetFiles, assetIdSchema, parseAssetRecord, type AssetRecord, type AssetVision } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentVision, parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
@@ -131,15 +131,15 @@ async function prepareSheet(pkg: string, record: AssetRecord): Promise<{ jpeg: B
   const tiles = record.kind === "image" ? [{ frame: 0, seconds: 0, segment: 0 }] : chooseTagTiles(record.segments, frameSeconds(master));
   const out = path.join(pkg, files.tagSheet);
   const temp = `${out}.${process.pid}.tmp.jpg`;
+  let facts: TagSheetFacts;
   try {
-    if (record.kind === "image") await buildImageTagSheet(master, temp);
-    else await buildTagSheet(master, temp, tiles);
+    // The builders check the sheet they wrote; the rename below moves those same bytes.
+    facts = record.kind === "image" ? await buildImageTagSheet(master, temp) : await buildTagSheet(master, temp, tiles);
     fs.renameSync(temp, out);
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  const jpeg = fs.readFileSync(out);
-  return { jpeg, facts: checkTagSheet(jpeg, tiles.length), tiles };
+  return { jpeg: fs.readFileSync(out), facts, tiles };
 }
 
 // Runs the tagging pass once (callers go through tagAsset, which holds the file's claim).

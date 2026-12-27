@@ -66,24 +66,17 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 22px clamp(18px, 3vw, 44px);
   pointer-events: none;
+  transition: opacity 0.5s;
 }
 header a {
   pointer-events: auto;
 }
-header {
-  transition: opacity 0.5s;
-}
-.showing header,
-.zoom header {
+.showing header {
   opacity: 0;
   visibility: hidden;
 }
 .logo {
-  font-size: 25px;
-  font-weight: 800;
-  letter-spacing: -0.05em;
   color: inherit;
   text-decoration: none;
   line-height: 44px;
@@ -99,7 +92,6 @@ header {
   font-weight: 650;
   font-size: 15.5px;
   text-decoration: none;
-  transition: transform 0.35s cubic-bezier(0.2, 1.6, 0.3, 1);
 }
 .open:hover {
   transform: scale(1.06);
@@ -141,43 +133,25 @@ h2 {
 form.ask {
   display: flex;
   align-items: center;
-  width: min(480px, calc(100vw - 36px));
-  height: 64px;
-  padding: 7px;
-  border-radius: 99px;
-  background: var(--box);
   color: var(--boxink);
   transition:
     box-shadow 0.3s,
     transform 0.5s cubic-bezier(0.2, 1.5, 0.3, 1);
   pointer-events: auto;
 }
-form.ask:focus-within {
-  transform: scale(1.025);
-  box-shadow: 0 0 0 4px var(--ring);
-}
 .ask input {
   flex: 1;
   min-width: 0;
-  height: 50px;
   border: 0;
   outline: 0;
   background: none;
   color: inherit;
-  font:
-    500 18px var(--f),
-    system-ui,
-    sans-serif;
-  padding: 0 8px 0 22px;
 }
 .ask input::placeholder {
   color: inherit;
-  opacity: 0.72;
 }
 .ask button {
   flex: none;
-  width: 50px;
-  height: 50px;
   border: 0;
   border-radius: 50%;
   background: var(--go);
@@ -199,17 +173,13 @@ form.ask:focus-within {
 }
 #snd {
   height: 38px;
-  line-height: 38px;
   border-radius: 99px;
   padding: 0 17px;
   font:
     650 15px/38px var(--f),
     system-ui,
     sans-serif;
-  background: #fff;
-  color: #0b0b0c;
   left: 50%;
-  top: 26px;
   translate: -50% 0;
 }
 a:focus-visible,
@@ -229,4 +199,15 @@ button:focus-visible {
     transition-duration: 0.01s !important;
     animation: none !important;
   }
+}
+
+.ask svg,
+.ctl svg,
+.shut svg,
+.go svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }

@@ -450,7 +450,8 @@ fn final_export_refuses_a_hardware_encoder() {
     .unwrap_err();
     assert!(matches!(err, EncodeError::Policy(_)), "{err}");
     assert!(dir.listing().is_empty());
-    let (backend, _) = resolve_backend(&tools(), Profile::Final, BackendChoice::Auto).unwrap();
+    let (backend, _) =
+        resolve_backend(&tools(), Profile::Final, BackendChoice::Auto, None).unwrap();
     assert_eq!(backend, Backend::Software, "auto picks x264 for final");
 }
 
