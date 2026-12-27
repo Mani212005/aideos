@@ -175,20 +175,23 @@ test("AgentRun: a chosen agent runs a task at once through the studio's MCP tool
   assert.ok(!fs.existsSync(run.cwd), "the scratch folder is removed after the run");
 });
 
-test("AgentRun: only design tasks are taken; reel cuts stay with the other channels", async (t) => {
+test("AgentRun: design and reel_cut tasks are taken; unknown events stay with the other channels", async (t) => {
   const { runner, calls } = await harness(t);
   runner.choose("claude");
-  for (const eventType of ["reel_cut"] as const) {
-    const id = `task-skip-${eventType}`;
-    taskQueue.createTask({ id, eventType, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
-    assert.equal(runner.enqueue({ id, eventType, filmId: "demo", prompt: "do it" }), false, `${eventType} is not taken`);
-    assert.equal(taskQueue.getTask(id)!.status, "pending");
-  }
+  const skippedId = "task-skip-unknown";
+  taskQueue.createTask({ id: skippedId, eventType: "other_event" as never, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  assert.equal(runner.enqueue({ id: skippedId, eventType: "other_event", filmId: "demo", prompt: "do it" }), false, "unknown event is not taken");
+  assert.equal(taskQueue.getTask(skippedId)!.status, "pending");
   assert.equal(runner.status().running, undefined);
+
+  const reelId = "task-take-reel-cut";
+  taskQueue.createTask({ id: reelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  assert.equal(runner.enqueue({ id: reelId, eventType: "reel_cut", filmId: "demo", prompt: "cut it" }), true, "a reel_cut task is taken");
   assert.equal(send(runner, "task-skip-design"), true, "a design task is taken");
   await runner.whenIdle();
+  assert.equal(taskQueue.getTask(reelId)!.status, "completed");
   assert.equal(taskQueue.getTask("task-skip-design")!.status, "completed");
-  assert.equal(calls().filter((c) => c.name === "claude").length, 1, "the agent ran once, for the design task only");
+  assert.equal(calls().filter((c) => c.name === "claude").length, 2, "the agent ran for both reel_cut and design_film");
 });
 
 test("AgentRun: tasks run one at a time in order, and the choice outlives a studio restart", async (t) => {

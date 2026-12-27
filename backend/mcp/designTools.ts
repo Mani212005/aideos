@@ -24,7 +24,7 @@ import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
 
 /** Files an agent may read inside a film package. */
-export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
+export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */

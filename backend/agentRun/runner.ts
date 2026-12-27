@@ -37,7 +37,7 @@ const CANCEL_WAIT_MS = 10 * 1000;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const KILL_GRACE_MS = 5000;
 const ACTIVITY_KEEP = 60;
-const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film", "studio_chat"]);
+const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film", "studio_chat", "reel_cut"]);
 /** How many characters of the agent's own words one trace step keeps. */
 const TRACE_TEXT_KEEP = 600;
 
