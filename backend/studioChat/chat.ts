@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
+import { voiceErrorInWords } from "../narrationCleanup";
 import type { RunAgent } from "../agentRun/agents";
 import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
@@ -368,7 +369,7 @@ export function sayLine(filmId: string, messageId: string): void {
     .then((at) => lineIsIn(filmId, messageId, next, at, earlier))
     .catch((error: unknown) => {
       console.error(`[Studio chat] The new line of ${messageId} could not be spoken`, error);
-      const why = error instanceof Error ? error.message : String(error);
+      const why = voiceErrorInWords(error);
       update(filmId, messageId, { spoken: { ...next, state: "offered", problem: error instanceof RespeakError ? why : `The voice could not say it, so nothing was changed. ${why}` } });
     })
     .finally(() => {

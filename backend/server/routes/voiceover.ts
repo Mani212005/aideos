@@ -6,6 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { environment } from "../../env";
+import { voiceErrorInWords } from "../../narrationCleanup";
 import fs from "node:fs";
 import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
@@ -319,7 +320,7 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         });
       } else if (narrationError) {
         if (narrationError instanceof VoiceNotUsedError) sendJson(res, 422, { error: narrationError.message, code: narrationError.code });
-        else sendJson(res, 503, { error: narrationError.message, code: narrationError.name });
+        else sendJson(res, 503, { error: voiceErrorInWords(narrationError), code: narrationError.name });
       } else if (vcdError) {
         sendJson(res, 503, {
           error: vcdError.message,
