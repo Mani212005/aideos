@@ -14,7 +14,7 @@ import { isHandEdited, readStoredFilm, undoFilm } from "../pipeline/filmStore";
 import { hasVoice } from "../spokenLine";
 import { describeChange } from "../studioChat/changes";
 import type { WorkChange } from "../team/types";
-import { copyFilm, designStateIn, filmFolder, mirrorFile, putDesignBack, readCopy, readDesignState, updateCopy } from "./filmCopy";
+import { drawingsIn, copyFilm, designStateIn, filmFolder, mirrorFile, putDesignBack, readCopy, readDesignState, updateCopy } from "./filmCopy";
 
 type Design = Map<string, Buffer>;
 
@@ -36,6 +36,7 @@ const FILE_WORDS: Record<string, string> = {
   [SCRIPT]: "the script",
   "design/design.json": "the design",
   "design/look.json": "the look",
+  "design/LOOK.md": "the look in words",
   "design/base-film.json": "the film the design starts from",
   "design/unedited-film.json": "the last build of the film",
 };
@@ -80,7 +81,7 @@ export class WorkRecord {
   after(): WorkChange | null {
     copyAll(this.filmId, this.left);
     const without = readState(this.without)!, now = readState(this.left)!;
-    const change = withScript(describeChange(without.film, now.film, changedDrawings(without.design, now.design)), !equal(without.design.get(SCRIPT), now.design.get(SCRIPT)));
+    const change = withScript(describeChange(without.film, now.film, [drawingsIn(this.without), drawingsIn(this.left)]), !equal(without.design.get(SCRIPT), now.design.get(SCRIPT)));
     return change && { ...change, ...(this.blocked.size > 0 ? { blocked: [...this.blocked] } : {}) };
   }
 
@@ -145,11 +146,6 @@ function equal(a: Buffer | undefined, b: Buffer | undefined): boolean {
 // Whether nobody changed anything between two states.
 function same(a: FilmState, b: FilmState): boolean {
   return a.rev === b.rev && [...new Set([...a.design.keys(), ...b.design.keys()])].every((rel) => rel === REPORT || equal(a.design.get(rel), b.design.get(rel)));
-}
-
-// The names of the drawings that differ.
-function changedDrawings(a: Design, b: Design): string[] {
-  return [...new Set([...a.keys(), ...b.keys()])].filter((rel) => rel.startsWith("visuals/") && !equal(a.get(rel), b.get(rel))).map((rel) => path.basename(rel));
 }
 
 // Puts what others changed between `left` and `now` into the film without this work, and names what both changed.

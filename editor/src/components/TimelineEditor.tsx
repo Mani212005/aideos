@@ -732,12 +732,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        target?.closest?.('[role="dialog"]')
       ) {
         return;
       }
 
-      // Undo and redo (Cmd/Ctrl+Z, Shift+Z, Y) are the app shell's: a second handler here would undo twice per press.
+      // Undo (Cmd/Ctrl+Z) is the app shell's: a second handler here would ask twice per press.
       if (e.metaKey || e.ctrlKey) return;
       if (readOnly && EDIT_KEYS.has(e.key)) return;
 

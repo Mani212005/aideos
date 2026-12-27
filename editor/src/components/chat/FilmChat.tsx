@@ -1,6 +1,6 @@
 /**
- * File Description: The conversation about the film, beside it and never over it. It shows who is there and whether they are ready, what the owner asked for with every comment ticked off as it is done, what each message changed (See it, Undo), the goldfish while somebody works with a Stop, questions with ready answers, new spoken lines to agree to, and the field where words and comments go out.
- * Inputs and outputs: the film's chat, the agent status and the film in view -> messages, stops and undos, and jumps to the changed moment.
+ * File Description: The conversation about the film, beside it and never over it. It shows who is there and whether they are ready, what the owner asked for with every comment ticked off as it is done, what each message changed (See it, Undo), the goldfish while somebody works with a Stop, questions with ready answers, new spoken lines to agree to, the team at work on a wish, and the field where words and comments go out.
+ * Inputs and outputs: the film's chat, its team, the agent status and the film in view -> messages, stops and undos, and jumps to the changed moment.
  * Used by: editor/src/App.tsx.
  */
 
@@ -8,10 +8,11 @@ import { useEffect, useState } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { Work } from "../../../../backend/team/types";
 import { agentName, type AgentStatus } from "../../state/useAgentStatus";
 import { SeatPicker, type Seat } from "../team/SeatPicker";
 import { inSentence, whyNot } from "../team/teamWords";
-import type { FilmChat as FilmChatState } from "../../state/useFilmChat";
+import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Goldfish } from "../Goldfish";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
@@ -21,21 +22,13 @@ import { ApprovalCard } from "./ApprovalCard";
 import { Composer, type FilmInView } from "./Composer";
 import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
+import { useElapsed } from "../../state/useElapsed";
+import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
+import { needsReading, TeamCard } from "../team/TeamCard";
+import { WhoPicker, type Who } from "../team/WhoPicker";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
-
-/** Seconds since an ISO time, counting while `running`. */
-function useElapsed(since: string | undefined, running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, since]);
-  return since ? Math.max(0, (now - Date.parse(since)) / 1000) : 0;
-}
 
 // What the change of a line does to the rest of the film, in one sentence.
 function effectOf({ longerSec, voice, needsRecording }: SpokenProposal): string {
@@ -147,7 +140,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
       {change ? (
-        <div data-testid="chat-change" className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3">
+        <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-none">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
             <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${clock(change.fromSec)} to ${clock(change.toSec)}`}</p>
@@ -184,8 +177,29 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
   );
 }
 
+// The owner asks for the team in the words themselves.
+const ASKS_TEAM = /\b(?:let|have|get|ask) the team\b/i;
+const ONLY_ASKS = /^(?:please )?(?:let|have|get|ask) the team (?:to )?(?:do|make) (?:it|this|that)(?: please)?[.!]?$/i;
+
+// Puts the wishes of the team between the messages, in the order they began. One that waits for its start is the newest.
+function inOrder(messages: ChatMessage[], wishes: Wish[]): Array<{ message: ChatMessage; index: number } | { wish: Wish }> {
+  const began = (at: string | undefined) => (at ? Date.parse(at) : Infinity);
+  return [...messages.map((message, index) => ({ at: began(message.at), message, index })), ...wishes.map((wish) => ({ at: began(wish.lead.startedAt), wish }))].sort((one, other) => (one.at === other.at ? 0 : one.at - other.at));
+}
+
+// What the owner answered the team on one wish, in the order they said it.
+const answersIn = ({ lead, jobs }: Wish): string[] => [lead, ...jobs].flatMap(({ said }) => said ?? []).sort((one, other) => Date.parse(one.at) - Date.parse(other.at)).map(({ text }) => text);
+
 export interface FilmChatProps {
   chat: FilmChatState;
+  team: FilmTeam;
+  /** Opens the window that says who does what. */
+  onTeam: () => void;
+  /** Asks whether what a piece of the team's work changed shall be taken back. */
+  onUndoWork: (work: Work) => void;
+  /** Shows the words that wait for a yes. */
+  onWords: () => void;
+  onExport: () => void;
   status: AgentStatus | null;
   /** The makers the owner can give the work to. */
   connections: Connection[];
@@ -197,6 +211,8 @@ export interface FilmChatProps {
   onSee: (atSec: number) => void;
   /** Plays the film from a moment. */
   onWatch: (atSec: number) => void;
+  /** Asks whether the change of a message shall be taken back. */
+  onUndo: (message: ChatMessage) => void;
   /** Opens the Voice Booth on the line that waits for the owner's voice. */
   onRecord: () => void;
   onSettings: () => void;
@@ -204,7 +220,7 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onWatch, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, status, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
@@ -212,10 +228,18 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
   // The model and the thinking level belong to the maker they were chosen for.
   const seat: Seat | null = status?.chatAgent ? { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) } : null;
   const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
-  const word = !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
+  // While a wish is open the owner talks to the team, unless they chose the one agent. Comments always go to the one agent.
+  const [chosen, setChosen] = useState<Who | null>(null);
+  const { open, wishes } = team;
+  const openId = open?.lead.id;
+  useEffect(() => setChosen(null), [openId]);
+  const who: Who = comments.waiting.length > 0 ? "alone" : chosen ?? (open ? "team" : "alone");
+  const asking = open && [open.lead, ...open.jobs].find((work) => work.state === "needs_you");
+  const teamWorks = open !== null && [open.lead, ...open.jobs].some((work) => work.state === "working");
+  const word = open ? (asking ? "needs you" : teamWorks ? "at work" : "waits") : !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
 
   const latest = chat.messages[chat.messages.length - 1];
-  const { log, content } = useFollowDown(latest?.id);
+  const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
 
   /** Runs a request and shows its refusal. */
   const run = async (request: Promise<string | null>) => setProblem(await request);
@@ -225,14 +249,53 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
     setProblem(refusal);
     if (!refusal && spoken?.needsRecording) onRecord();
   };
+  /** Sends a message to the one agent, or the words to the team: as the answer it waits for, or as a wish. */
+  const send = async (draft: DraftMessage): Promise<string | null> => {
+    if (who === "alone" && !ASKS_TEAM.test(draft.text)) return chat.send(draft);
+    if (draft.pictures.some(({ kind }) => kind === "reference")) return `The team takes words only. Take your pictures out, or give this to ${name} alone.`;
+    if (who === "team" && asking) return team.answer(asking.id, draft.text);
+    // "Let the team do it" alone means what was asked before.
+    const wish = ONLY_ASKS.test(draft.text.trim()) && latest ? latest.text : draft.text;
+    return team.start(wish);
+  };
+  /** Goes on with a wish: with the jobs that did not work, or else with all of it. A Lead that still waits for the owner hears it as their answer. */
+  const again = ({ lead }: Wish, missing: string): Promise<string | null> => {
+    if (!missing) return team.start(lead.what);
+    const words = `This did not work: ${missing}. Please do it again.`;
+    // A second time the sentence of the first one goes.
+    return isOpen(lead) ? team.answer(lead.id, words) : team.start(`${words}\n\n${lead.what.replace(/^This did not work: .*\n\n/, "")}`);
+  };
   /** Sends words without the field: a quick request or a ready answer. */
   const say = (text: string) => void run(chat.send({ text, moment: film.moment, pictures: [] }));
+
+  const messageRow = (message: ChatMessage, index: number) => (
+    <Message
+      key={message.id}
+      takesOver={takesOver(chat.messages, index)}
+      message={message}
+      comments={comments}
+      filmId={film.id}
+      name={name}
+      last={message === latest}
+      busy={busy}
+      onStop={() => void run(chat.stop(message.id))}
+      onUndo={() => { setProblem(null); onUndo(message); }}
+      onSee={onSee}
+      onWatch={onWatch}
+      onAnswer={say}
+      onAgain={() => void run(chat.again(message.id))}
+      onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
+      onSay={() => void sayLine(message)}
+      onLeave={() => void run(chat.leaveLine(message.id))}
+      onRecord={onRecord}
+    />
+  );
 
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(320px,28vw,420px)] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
-        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
-        <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{name}</strong>, {word}</h2>
+        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", open ? (asking ? "bg-warn" : teamWorks ? "animate-pulse bg-info" : "bg-ink-mute") : !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
+        <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{open ? "Your team" : name}</strong>, {word}</h2>
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
         ) : null}
@@ -252,7 +315,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
             <Button size="md" tone="primary" onClick={onSettings}>Connect</Button>
           </div>
         ) : null}
-        {chat.messages.length === 0 && !missing ? (
+        {chat.messages.length === 0 && wishes.length === 0 && !missing ? (
           <div className="mt-auto flex flex-col gap-3">
             <p className="font-sans text-sm text-ink-soft">Click the film where something should be different, or write it here in your own words. {name} sees the moment you are at.</p>
             <div className="flex flex-wrap gap-1.5">
@@ -261,36 +324,39 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
           </div>
         ) : null}
         <ul className="flex flex-col gap-6">
-          {chat.messages.map((message, index) => (
-            <Message
-              key={message.id}
-              takesOver={takesOver(chat.messages, index)}
-              message={message}
-              comments={comments}
-              filmId={film.id}
-              name={name}
-              last={message === latest}
-              busy={busy}
-              onStop={() => void run(chat.stop(message.id))}
-              onUndo={() => void run(chat.undo(message.id))}
-              onSee={onSee}
-              onWatch={onWatch}
-              onAnswer={say}
-              onAgain={() => void run(chat.again(message.id))}
-              onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
-              onSay={() => void sayLine(message)}
-              onLeave={() => void run(chat.leaveLine(message.id))}
-              onRecord={onRecord}
-            />
-          ))}
+          {inOrder(chat.messages, wishes).map((entry) => "wish" in entry ? (
+            <li key={entry.wish.lead.id} className="flex flex-col gap-3">
+              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <p key={at} className="ml-8 self-end whitespace-pre-wrap break-words rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">{text}</p>)}
+              <TeamCard
+                wish={entry.wish}
+                whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
+                busy={busy || teamWorks}
+                onAnswer={(work, text) => void run(team.answer(work.id, text))}
+                onAgree={(work) => void run(team.agree(work.id, work.script?.rev))}
+                onStop={(work) => void run(team.stop(work.id))}
+                onUndo={onUndoWork}
+                onWatch={onWatch}
+                onInstead={(job, agent) => void run(team.instead(job, agent))}
+                onAgain={(missing) => void run(again(entry.wish, missing))}
+                onWords={onWords}
+                onExport={() => { void run(team.agree(entry.wish.lead.id)); onExport(); }}
+              />
+            </li>
+          ) : messageRow(entry.message, entry.index))}
         </ul>
         {problem ?? chat.unreadable ? <p role="alert" className="font-sans text-sm text-danger-text">{problem ?? chat.unreadable}</p> : null}
         </div>
       </div>
 
       <ApprovalCard filmId={film.id} />
-      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} busy={busy} comments={comments} onSend={chat.send}
-        picker={seat ? <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
+      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} busy={busy} comments={comments} onSend={send}
+        forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : "Tell your team what you want"}
+        picker={seat ? (
+          <span className="flex min-w-0 items-center">
+            {comments.waiting.length > 0 ? null : <WhoPicker who={who} name={name} onWho={setChosen} onTeam={onTeam} />}
+            {who === "team" ? null : <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} />}
+          </span>
+        ) : null}
       />
     </aside>
   );

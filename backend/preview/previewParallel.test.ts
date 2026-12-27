@@ -192,6 +192,29 @@ test("previewEngine: frame draws complete immediately while audioWorker is block
   }
 });
 
+test("a file of the film that was missing is played as soon as it is back", async (t) => {
+  const videos = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-back-"));
+  const was = process.env.AIDEOS_VIDEOS_DIR;
+  process.env.AIDEOS_VIDEOS_DIR = videos;
+  const voice = path.join(videos, "back-film", "voiceover.wav");
+  const worker: PreviewWorker = {
+    request: async () => ({ header: { ok: true, fps: 30, durationFrames: 120, formats: { long: [1920, 1080], reel: null } }, body: Buffer.alloc(0) }),
+    close: () => undefined,
+  };
+  // Like the real one, looks for the file in the videos folder and, when it is not there, in the project.
+  const emit = () => mockEmitResult(fs.existsSync(voice) ? voice : path.resolve("videos/back-film/voiceover.wav"));
+  const engine = createPreviewEngine({ binary: makeExecutableScript(videos, "fake-render", "exit 0"), worker, emit });
+  t.after(() => {
+    engine.close();
+    if (was === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = was;
+    fs.rmSync(videos, { recursive: true, force: true });
+  });
+  await assert.rejects(engine.openSession(sampleFilm("back-film"), "long"), /does not exist/);
+  writeSineWav(voice, 1);
+  assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
+});
+
 test("extractAudioPeaksAsync produces byte-for-byte identical JSON without blocking the event loop", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-parity-"));
   try {
@@ -213,13 +236,52 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON without block
     assert.equal(JSON.stringify(asyncData), JSON.stringify(syncData), "async waveform JSON must match sync waveform JSON byte-for-byte");
     assert.ok(timerTicks >= 1, `expected event-loop timers to keep firing during extractAudioPeaksAsync, got ${timerTicks} ticks`);
 
-    // Missing file fallback must also stay identical.
-    const missingPath = path.join(tmpDir, "missing.wav");
-    assert.equal(
-      JSON.stringify(await extractAudioPeaksAsync(missingPath, 50)),
-      JSON.stringify(extractAudioPeaks(missingPath, 50)),
-    );
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a waveform that cannot be read is an error, never an invented wave", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-fail-"));
+  const prevPath = process.env.PATH;
+  try {
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir);
+    makeExecutableScript(binDir, "ffmpeg", "exit 1");
+    makeExecutableScript(binDir, "ffprobe", "exit 1");
+    const broken = path.join(tmpDir, "broken.wav");
+    fs.writeFileSync(broken, "not audio");
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    // ffmpeg and ffprobe fail on a file that exists: the route answers 500 so the editor decodes it in the browser.
+    await assert.rejects(extractAudioPeaksAsync(broken, 20));
+    assert.throws(() => extractAudioPeaks(broken, 20));
+    // A file that is not there fails too, instead of answering a 10 s sine wave.
+    await assert.rejects(extractAudioPeaksAsync(path.join(tmpDir, "missing.wav"), 20));
+    assert.throws(() => extractAudioPeaks(path.join(tmpDir, "missing.wav"), 20));
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("when ffprobe prints no length the length is read from the decoded samples, never invented", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-na-"));
+  const prevPath = process.env.PATH;
+  try {
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir);
+    // 16000 bytes of 8 kHz mono u8 PCM are exactly 2 seconds.
+    makeExecutableScript(binDir, "ffmpeg", "head -c 16000 /dev/zero | LC_ALL=C tr '\\000' '\\200'");
+    makeExecutableScript(binDir, "ffprobe", "echo N/A");
+    const clip = path.join(tmpDir, "clip.wav");
+    fs.writeFileSync(clip, "");
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    assert.equal((await extractAudioPeaksAsync(clip, 10)).durationSec, 2);
+    assert.equal(extractAudioPeaks(clip, 10).durationSec, 2);
+  } finally {
+    process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -247,7 +309,7 @@ async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
     });
     process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
 
-    const answers = await Promise.all(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
+    const answers = await Promise.allSettled(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
 
     // The last fake ffmpeg may still be writing its end line after its answer; wait until every decode has ended.
     const ended = () => fs.readFileSync(log, "utf8").split("\n").filter((e) => e === "end").length;
@@ -271,7 +333,7 @@ test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still ans
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("echo 1.0");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.deepEqual(answer, { peaks: Array(10).fill(0), durationSec: 1 });
+    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1 } });
   }
 });
 
@@ -279,6 +341,6 @@ test("extractAudioPeaksAsync keeps a slot until ffmpeg exits even when ffprobe f
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("exit 1");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.equal(answer.durationSec, 10, "a failed probe answers with the stand-in peaks");
+    assert.equal(answer.status, "rejected", "a failed probe is an error, not stand-in peaks");
   }
 });

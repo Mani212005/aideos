@@ -13,12 +13,13 @@
 
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
+import { getAudioItemCachePath, loadAudioLibrary } from "../audioLibrary/library";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
-import { clashAdvice, describeClashes } from "../filmEdits";
+import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
@@ -60,9 +61,14 @@ export interface DesignBuildStatus {
   /** Edits made to the film since the last build that this one kept, by name. */
   kept?: string[];
   /** What this build and an edit to the film both changed; the build was refused and the film stays as it is. */
-  clashes?: string[];
+  clashes?: Array<Pick<EditClash, "part" | "replaceable">>;
   /** What the person who asked for the build should know although it passed. */
   notes?: string[];
+}
+
+/** Everything that stopped a build, in one list. */
+export function buildFaults({ errors, findings }: DesignBuildStatus): string[] {
+  return [...errors, ...findings.filter(({ severity }) => severity === "error").map(({ where, message }) => `${where}: ${message}`)];
 }
 
 /** Who a build is attributed to: the film's open request ("open-request", for a build run on an agent's behalf) or nobody. */
@@ -70,6 +76,8 @@ export interface BuildDesignOptions {
   requestId?: string;
   /** Only says whether the design passes: the film and the record of its last build stay as they are. */
   checkOnly?: boolean;
+  /** The parts, as the clashes of an earlier build name them, whose new version the owner chose over their edit. */
+  replace?: readonly string[];
 }
 
 /** The plain canvas-colour backdrop used when a spec names none. */
@@ -183,6 +191,13 @@ function notedTheme(film: Film, base: Film, pkg: string): Film["theme"] {
   const theme = !film.theme.drawnWith && chosen && first && !sameColour(chosen, first) ? { ...film.theme, drawnWith: [first] } : film.theme;
   const drawings = theme.drawnWith && fs.existsSync(path.join(pkg, "visuals")) ? fs.readdirSync(path.join(pkg, "visuals")).filter((name) => name.endsWith(".svg")).map((name) => path.join("visuals", name)) : [];
   return withDrawingsNoted(theme, filmAccent(film), ["design/design.json", ...drawings].map((file) => fs.readFileSync(path.join(pkg, file), "utf8")));
+}
+
+// Names the music and sounds of a design that the library knows and this computer does not have. The design is right, but until they are here nobody can watch or export the film.
+function missingSounds({ soundtrack }: DesignSpec): string[] {
+  const named = new Set([...soundtrack?.sections ?? [], ...soundtrack?.sfx ?? []].map(({ item }) => item));
+  return loadAudioLibrary().items.filter((item) => named.has(item.id) && !fs.existsSync(getAudioItemCachePath(item)))
+    .map((item) => `the sound "${item.id}" is not on this computer (${getAudioItemCachePath(item)}), so the film cannot be shown yet. aideos audio fetch gets it.`);
 }
 
 // Builds a film's design from its spec and writes the film only when the design check passes.
@@ -366,16 +381,15 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   }
 
   // The rebuild made the film from its script and design alone. Whatever anybody changed in it since the last build goes back in.
-  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash });
+  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash, replace: new Set(options.replace) });
   if (remade.clashes.length > 0) {
-    const clashes = describeClashes(remade.clashes);
     const status = fail([
-      `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
+      `the film was edited since the last design build, and this build changes the same thing: ${describeClashes(remade.clashes).join("; ")}. ` +
         `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
     ], report.findings);
-    return note({ ...status, clashes });
+    return note({ ...status, clashes: remade.clashes.map(({ part, replaceable }) => ({ part, ...(replaceable ? { replaceable } : {}) })) });
   }
-  const notes = unsureNotes(filmId, remade);
+  const notes = [...unsureNotes(filmId, remade), ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
     const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
@@ -388,7 +402,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (options.checkOnly) return { state: "passed", source, at, errors: [], findings: report.findings, inputHash, requestId };
   // The music and effects AIDeos chose itself stay in the film, with the levels somebody set, until they are scored again for the new timing (prepareDefaultSoundtrack).
   const outFilm = keptScore && !remade.film.soundtrack?.sections.length ? { ...remade.film, soundtrack: keptScore } : remade.film;
-  if (notes.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
+  if (remade.replaced.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
   try {
     writeFilm(filmId, outFilm, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });
   } catch (error) {

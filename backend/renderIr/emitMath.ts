@@ -8,8 +8,6 @@ import { line } from "./emitCards";
 import type { Node } from "./schema";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type Flow, type FlowCtx } from "./emitSerifFlow";
 
-export { SERIF_FONT_ID };
-
 /** `MathLine`'s CSS `line-height` for the equation. */
 const MATH_LINE_HEIGHT = 1.3;
 

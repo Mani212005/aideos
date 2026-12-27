@@ -10,7 +10,7 @@
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
  * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
  * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json and src/dl/films shadow, or StaleFilmError; slug -> Film and its revision.
- * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, editor/vite.config.ts.
+ * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, editor/vite.config.ts.
  *
  * Neither location is committed: videos/ (or AIDEOS_VIDEOS_DIR) holds the owner's personal videos
  * and src/dl/films/ plus src/dl/activeFilm.ts are generated, so a fresh clone starts with only
@@ -299,7 +299,7 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
   const current = readStoredFilm(slug);
   if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
-  // Undo and Redo in the Studio save an earlier film: its own narration comes back with it, before the film is measured against it.
+  // Undo in the Studio saves an earlier film: its own narration comes back with it, before the film is measured against it.
   const takeVoiceBack = options.owner && current ? followVoiceVersion(packageDir(slug), current.film, film) : null;
   try {
     return writeChecked(slug, film, options, current);
@@ -463,16 +463,16 @@ function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): s
 
 /**
  * Puts the edits made to the film on disk into a film AIDeos made anew. `undesigned`: the new film comes from the script
- * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit.
+ * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit. `replace`: the parts whose new version was chosen over the edit.
  */
-export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
+export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false, replace }: { undesigned?: boolean; sameInputs?: boolean; replace?: ReadonlySet<string> } = {}): RemadeFilm {
   // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
   const { film: owners, uncut } = withUncutArtwork(current), now = withoutGenerated(withoutBeatTiming(owners));
   const next = asStored(remade, current), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
   const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));
-  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut });
+  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut, replace });
   return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, { ...made.film, scene: made.film.artworkBeforeCut?.scene ?? made.film.scene }, undesigned) : [] };
 }
 

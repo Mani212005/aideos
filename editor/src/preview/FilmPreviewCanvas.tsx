@@ -1,5 +1,5 @@
 /**
- * File Description: The editor's film preview, drawn by the native renderer. It opens a native preview session of the film as the editor shows it (re-opened, debounced, after every edit), draws the controller's current frame on a canvas (the exact lossless frame when paused or scrubbed, the export's own pixels; parallel JPEG frames prefetched ahead of the clock while playing), plays the session's mixed soundtrack through the controller's Web Audio graph, and lays the drawn caption cards out as invisible composition-pixel boxes for the caption object. A film the native renderer cannot draw yet shows a clear "cannot be previewed natively yet" state with the reasons, never another renderer.
+ * File Description: The editor's film preview, drawn by the native renderer. It opens a native preview session of the film as the editor shows it (re-opened, debounced, after every edit), draws the controller's current frame on a canvas (the exact lossless frame when paused or scrubbed, the export's own pixels; parallel JPEG frames prefetched ahead of the clock while playing), plays the session's mixed soundtrack through the controller's Web Audio graph, and lays the drawn caption cards out as invisible composition-pixel boxes for the caption object. A film the native renderer cannot draw yet shows a clear "cannot be shown yet" state with the reasons, never another renderer.
  * Inputs and outputs: a PreviewController, a film and a format (plus loop range, controls and test visibility) -> the whole picture as large as the space allows, play controls under it and as wide as it, the soundtrack element and status messages.
  * Used by: editor/src/screens/EditStage.tsx, editor/src/components/LookScene.tsx, editor/src/components/ReelPanel.tsx, editor/journeys/player.tsx.
  */
@@ -424,8 +424,8 @@ export function FilmPreviewCanvas({
         <div role="status" className="absolute inset-0 flex items-center justify-center p-6">
           <div className="flex max-w-md flex-col items-center gap-2 text-center text-matte-text">
             <AlertTriangle className="h-5 w-5" />
-            <p className="font-sans text-xs font-semibold">{status.kind === "unsupported" ? "This film cannot be previewed natively yet" : "The native preview is not available"}</p>
-            <ul className="space-y-1 font-mono text-xs leading-relaxed opacity-80">
+            <p className="font-sans text-xs font-semibold">{status.kind === "unsupported" ? "This film cannot be shown yet" : "The film cannot be shown here"}</p>
+            <ul className="space-y-1 font-sans text-xs leading-relaxed opacity-80">
               {status.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
             </ul>
           </div>
@@ -433,9 +433,9 @@ export function FilmPreviewCanvas({
       ) : null}
 
       {error && !status ? (
-        <div role="alert" className="absolute left-2 right-2 top-2 flex items-start gap-2 border border-danger bg-matte p-2 font-mono text-xs text-matte-text">
+        <div role="alert" className="absolute left-2 right-2 top-2 flex items-start gap-2 border border-danger bg-matte p-2 font-sans text-xs text-matte-text">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1">Preview failed: {error}</span>
+          <span className="min-w-0 flex-1">The film cannot be shown. {error}</span>
           {staging ? (
             <Skeleton label="Updating the preview" className="nb-skeleton-matte mt-1 h-2 w-12" />
           ) : (

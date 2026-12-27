@@ -135,6 +135,8 @@ export interface ChatMessage {
   answer?: string;
   /** Answers the agent offers to its own question, shown as buttons. */
   choices?: string[];
+  /** The parts of the film where its change met an edit of the owner, who was asked which version they want. */
+  clashes?: string[];
   change?: ChatChange;
   spoken?: SpokenProposal;
   /** Why it failed, and what to do about it. */

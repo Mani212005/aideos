@@ -1,12 +1,12 @@
 /**
  * File Description: Browser-safe library resolution, section envelopes, speech ducking of music and effects, and effect gains.
  * Inputs and outputs: Recorded soundtrack and delivery timeline -> deterministic source spans and linear gains.
- * Used by: backend/renderIr/emit.ts and backend/soundtrack.ts.
+ * Used by: backend/renderIr/emitAudio.ts, backend/soundtrack.ts and backend/designCheck/soundtrack.ts (the span and trim helpers).
  */
 
 import committedLibrary from "../../../audio/library.json";
 import type { DeliveryTimeline } from "../delivery";
-import type { Soundtrack, SoundtrackMix, SoundtrackSfx } from "../schema";
+import type { Soundtrack, SoundtrackMix, SoundtrackSection, SoundtrackSfx } from "../schema";
 import { HOLD_SEC, voiceContextAt, type VoiceContext, type VoiceTimeline } from "./voiceActivity";
 
 type LibraryItem = (typeof committedLibrary.items)[number];
@@ -137,25 +137,34 @@ export function effectDuckGain(effect: SoundtrackSfx, timeSec: number, voice: Vo
   return dbGain(rampedDuckDb(voiceContextAt(voice, timeSec), timeSec, 0, mix.transitionDuckDb ?? mix.duckDb));
 }
 
+/**
+ * The frames a section's music covers in the delivery (sections sorted by start): a crossfade with each neighbour it
+ * joins within a frame (1.5 s in the reel, 3 s in the long film), the span widened by half of each, and the last
+ * section held to the end of the delivery when it reaches the end of the story.
+ */
+export function sectionSpan(ordered: readonly SoundtrackSection[], index: number, delivery: DeliveryTimeline): { from: number; to: number; fadeIn: number; fadeOut: number } {
+  const { fps } = delivery;
+  const crossfade = Math.round((delivery.format === "reel" ? 1.5 : 3) * fps);
+  const section = ordered[index];
+  const last = index === ordered.length - 1;
+  const fadeIn = index > 0 && Math.abs(ordered[index - 1].to - section.from) < 1 / fps ? crossfade : 0;
+  const fadeOut = !last && Math.abs(section.to - ordered[index + 1].from) < 1 / fps ? crossfade : 0;
+  const from = Math.max(0, Math.round(section.from * fps) - Math.ceil(fadeIn / 2));
+  const to = last && section.to >= delivery.storyFrames / fps - 1 / fps
+    ? delivery.totalFrames
+    : Math.min(delivery.totalFrames, Math.round(section.to * fps) + Math.ceil(fadeOut / 2));
+  return { from, to, fadeIn, fadeOut };
+}
+
 // Compiles frame-aligned overlaps and source trims, back-timing the final track through the card.
 export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline): MixedSection[] {
   const { fps } = delivery;
   const ordered = [...soundtrack.sections].sort((a, b) => a.from - b.from);
-  const crossfade = Math.round((delivery.format === "reel" ? 1.5 : 3) * fps);
-  const joins = ordered.slice(1).map((section, i) => {
-    const previous = ordered[i];
-    return Math.abs(previous.to - section.from) < 1 / fps ? crossfade : 0;
-  });
   return ordered.map((section, i) => {
     const item = soundtrackItem(section.item, section.sha256);
     if (item.kind !== "music") throw new Error(`${item.id} is not a music track`);
     const last = i === ordered.length - 1;
-    const fadeIn = joins[i - 1] ?? 0;
-    const fadeOut = joins[i] ?? 0;
-    const from = Math.max(0, Math.round(section.from * fps) - Math.ceil(fadeIn / 2));
-    const to = last && section.to >= delivery.storyFrames / fps - 1 / fps
-      ? delivery.totalFrames
-      : Math.min(delivery.totalFrames, Math.round(section.to * fps) + Math.ceil(fadeOut / 2));
+    const { from, to, fadeIn, fadeOut } = sectionSpan(ordered, i, delivery);
     const trackFrames = last ? lastSectionTrackFrames(item, to - from, fps, section.src) : Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);
     const trimBefore = last ? lastSectionTrimFrames(trackFrames, to - from, fps, src) : Math.max(0, Math.round(section.offsetSec * fps) + (section.beatShiftFrames ?? 0));

@@ -16,16 +16,18 @@ import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
 import { teamRunner } from "../team/studioTeam";
 import { AgentWrites } from "../filmWatch/agentWrites";
-import { changedDrawings, putFilmBack } from "../filmWatch/filmCopy";
-import { readFilm, readStoredFilm } from "../pipeline/filmStore";
+import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
+import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
+import { designChangedSince } from "../voiceVersions";
 import { getVideosDir } from "../videoPackageLoader";
+import { dropLegacyFilmBlocks, parseFilm, type Film } from "../../src/dl/schema";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, chatRulesHash, clock } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
-import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
+import { forgetChat, noteAfter, readAfter, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
@@ -109,8 +111,10 @@ function findChange(filmId: string, messageId: string): ChatMessage["change"] {
   const now = readStoredFilm(filmId);
   if (!before || !now) return undefined;
   // A drawing the film uses is in the film as soon as its file changes, also when film.json stays the same.
-  const change = describeChange(before.film, now.film, changedDrawings(filmId, before));
-  return change ? { ...change, afterRev: now.rev } : undefined;
+  const change = describeChange(before.film, now.film, [drawingsIn(before.dir), drawingsIn(filmFolder(filmId))]);
+  if (!change) return undefined;
+  if (now.text) noteAfter(filmId, messageId, now.text);
+  return { ...change, afterRev: now.rev };
 }
 
 // What the agent's own tool calls changed, as one change that a plain Undo can no longer take back; undefined when they changed nothing.
@@ -264,6 +268,19 @@ export function noteCarriedOut(filmId: string, numbers: number[]): void {
   if (message) update(filmId, message.id, { carriedOut: numbers });
 }
 
+/** Notes where the last build of the running message met an edit; none when it met none. */
+export function noteClashes(filmId: string, clashes: string[]): void {
+  const message = currentMessage(filmId);
+  if (message) update(filmId, message.id, { clashes: clashes.length > 0 ? clashes : undefined });
+}
+
+/** The parts the owner was last asked about, before the message that runs now: only for those can their answer put the new version in the place of an edit. */
+export function askedAbout(filmId: string): readonly string[] {
+  const running = currentMessage(filmId);
+  const earlier = readConversation(filmId).messages.filter((one) => one.id !== running?.id && one.choices && one.clashes?.length);
+  return earlier.pop()?.clashes ?? [];
+}
+
 /** Shows the owner the new words the agent prepared; the film stays as it is until they decide. */
 export function offerSpokenLine(filmId: string, plan: SpokenLinePlan): void {
   const message = currentMessage(filmId);
@@ -341,8 +358,7 @@ export function sayLine(filmId: string, messageId: string): void {
       const done = respeakFromRecording(filmId, undefined, line?.beforeWriting);
       if (done) line?.done(done.at);
     } catch (error) {
-      stopWaiting(filmId, plan);
-      update(filmId, messageId, { spoken: { ...plan, state: "offered" } });
+      offerAgain(filmId, messageId, next);
       throw error instanceof RespeakError ? new ChatRefusal(409, error.message) : error;
     }
     return;
@@ -361,6 +377,12 @@ export function sayLine(filmId: string, messageId: string): void {
     });
 }
 
+// Offers a line again that is recorded but that the film did not take, and takes it out of the script, so other words can be tried.
+function offerAgain(filmId: string, messageId: string, spoken: SpokenProposal, problem?: string): void {
+  stopWaiting(filmId, spoken);
+  update(filmId, messageId, { spoken: { ...spoken, state: "offered", needsRecording: false, problem } });
+}
+
 /** Puts a new line aside. One that waited for the owner's recording leaves the script again. */
 export function leaveLine(filmId: string, messageId: string): void {
   const spoken = spokenOf(filmId, messageId);
@@ -369,12 +391,12 @@ export function leaveLine(filmId: string, messageId: string): void {
   update(filmId, messageId, { spoken: { ...spoken, state: "left", problem: undefined } });
 }
 
-/** The new line that waits for the owner's recording, with what the Voice Booth calls before it changes the film and after it; null when none waits. */
-export function awaitedLine(filmId: string): { beforeWriting: () => void; done: (at: SpokenAt) => void } | null {
+/** The new line that waits for the owner's recording, with what the Voice Booth calls before it changes the film, after it, and when the film cannot take the line; null when none waits. */
+export function awaitedLine(filmId: string): { beforeWriting: () => void; done: (at: SpokenAt) => void; refused: (why: string) => void } | null {
   const message = readConversation(filmId).messages.find((one) => one.spoken?.state === "recording");
   if (!message?.spoken) return null;
   const { id, spoken } = message, earlier = earlierChange(filmId, id);
-  return { beforeWriting: () => keepBefore(filmId, id), done: (at) => lineIsIn(filmId, id, spoken, at, earlier) };
+  return { beforeWriting: () => keepBefore(filmId, id), done: (at) => lineIsIn(filmId, id, spoken, at, earlier), refused: (why) => offerAgain(filmId, id, spoken, why) };
 }
 
 /** A film's chat as the panel shows it, with the running message's words so far. */
@@ -472,6 +494,12 @@ function changedByTeam(filmId: string, since = ""): boolean {
   return teamRunner().list(filmId).some(({ change, endedAt }) => change && !change.undone && (!endedAt || endedAt > since));
 }
 
+// Whether the film holds what a message left in it. An edit made after it and taken back again leaves the same film in other bytes.
+function holdsAsLeft(filmId: string, messageId: string, now: Film): boolean {
+  const after = readAfter(filmId, messageId);
+  return after !== null && changedParts(parseFilm(dropLegacyFilmBlocks(after)), parseFilm(now)).length === 0;
+}
+
 /** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
 export function undoMessage(filmId: string, messageId: string): void {
   const { messages } = readConversation(filmId);
@@ -486,7 +514,11 @@ export function undoMessage(filmId: string, messageId: string): void {
   if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
   const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
-  if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
+  if (changedLater) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
+  if (!message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this began, by you, and undoing it here would lose that. Say in the chat what should go back.");
+  if (now.rev !== message.change.afterRev && !holdsAsLeft(filmId, messageId, now.film)) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first.");
+  // A design nobody has built yet does not show in the film. Undoing a new line brings the design from before it back.
+  if (message.spoken?.state === "said" && designChangedSince(filmFolder(filmId), now.film)) throw new ChatRefusal(409, "The design of the film was changed again after this, and undoing it here would lose that. Say in the chat what should go back.");
   putFilmBack(filmId, before, now.rev);
   update(filmId, messageId, { change: { ...message.change, undone: true } });
 }

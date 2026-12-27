@@ -93,7 +93,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
 
   const activePresetId = film.cinema?.lookPreset ?? CINEMA_LOOK_PRESETS[0].id;
 
-  // Locks the selected look preset into the film via Studio's global undo/redo commit.
+  // Locks the selected look preset into the film via Studio's global undo commit.
   const lockLook = (preset: CinemaLookPreset) => {
     if (!baseManifest || readOnly) return;
     const nextManifest = applyLookPreset(baseManifest, preset);

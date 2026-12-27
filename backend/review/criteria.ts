@@ -376,7 +376,7 @@ function planAdherence(i: ReviewInputs): CriterionResult {
       expectedShots: planShots.length,
       ...(selection?.lookHash ? { lookHash: selection.lookHash.slice(0, 12) } : {}),
       ...(selection?.cutHash ? { cutHash: selection.cutHash.slice(0, 12) } : {}),
-      plannedShots: planShots.length, sceneMotionShots: motionShots, carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
+      sceneMotionShots: motionShots, carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
     },
     threshold: { cueToleranceSec: T.planAdherence.cueToleranceSec, visibleOpacityMin: T.planAdherence.visibleOpacityMin, gate: "non-gate until calibrated on proof and two or three more films" },
     evidence: evidence.slice(0, 6),

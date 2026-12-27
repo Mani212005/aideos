@@ -37,6 +37,8 @@ export interface DesignToolOptions {
   maxReadBytes?: number;
   /** Told how each build ended. */
   onBuild?: (status: DesignBuildStatus) => void;
+  /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
+  askedAbout?: () => readonly string[];
 }
 
 // Wraps text in the content shape MCP tool results use.
@@ -210,11 +212,16 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       title: "Build a film's design",
       description:
         "Compile design/design.json onto the film, run the design check, and write the film only when it passes. Returns PASS or every error to fix. The studio reloads the film on a pass.",
-      inputSchema: { filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers") },
+      inputSchema: {
+        filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers"),
+        ...(options.askedAbout ? { ownerChoseNew: z.boolean().optional().describe("True only when an earlier build clashed with an edit, you asked the owner, and they now chose the new version") } : {}),
+      },
     },
-    async ({ filmId, requestId }) => {
+    async ({ filmId, requestId, ownerChoseNew }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
+      const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
+      if (ownerChoseNew && replace.length === 0) return text("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
+      const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });
       options.onBuild?.(status);
       const body = formatBuildStatus(filmId, status);
       if (status.state !== "passed") return text(body, true);

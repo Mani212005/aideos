@@ -1,12 +1,14 @@
 /**
  * File Description: Generates the synthetic media the asset intake tests need with ffmpeg's lavfi sources (no third-party footage, no personal video, no voice data): clips with a rotation flag, HDR tags, hard scene cuts between known shots, a variable frame rate, a sound track, an odd size, a non-square pixel aspect, a late start, full range or SD colour, and still images with transparency or an EXIF orientation. A quadrant picture (red, green, blue and white corners) makes a turned master checkable by its corner colours.
- * Inputs and outputs: a directory and a spec -> one media file on disk (its path); a picture file -> the colour class of each quadrant.
- * Used by: backend/assets/assets.test.ts, backend/assets/tagging.test.ts, backend/journeys/user_asset_masters.journey.ts.
+ * Inputs and outputs: a directory and a spec -> one media file on disk (its path); a picture file -> the colour class of each quadrant; a promise and an error class -> the refusal it must end in; a folder and CLI arguments -> the CLI run's status and output.
+ * Used by: backend/assets/assets.test.ts, backend/assets/cli.test.ts, backend/assets/rights.test.ts, backend/clips/clips.test.ts, backend/assets/tagging.test.ts, backend/journeys/user_asset_masters.journey.ts.
  */
 
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { passthroughFrames } from "../assets/ffmpeg";
+import { REPO_ROOT } from "../paths";
 import { spawnSyncBounded } from "../proc";
 
 /** What a fixture clip looks like. Every field has a default (a 2 second 24 fps 160 x 90 BT.709 clip with no sound). */
@@ -240,4 +242,26 @@ export function makeShotsClip(dir: string, name: string, shots: readonly ShotSpe
   args.push("-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", out);
   ffmpeg(args);
   return out;
+}
+
+/** Awaits a call that must be refused with the given error class and returns the refusal; fails when the call succeeds or throws something else. */
+export async function refusedWith<E extends Error>(refusalClass: new (...args: never[]) => E, promise: Promise<unknown>): Promise<E> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.ok(error instanceof refusalClass, `expected a ${refusalClass.name}, got ${error instanceof Error ? error.stack : String(error)}`);
+    return error;
+  }
+  throw new assert.AssertionError({ message: "expected the call to be refused" });
+}
+
+/** Runs the backend CLI from the work folder (so relative file arguments resolve against the caller) with its videos folder inside it; returns its exit code and output. */
+export function runCli(work: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSyncBounded("npx", ["tsx", path.join(REPO_ROOT, "backend/cli.ts"), ...args], {
+    cwd: work,
+    encoding: "utf8",
+    env: { ...process.env, AIDEOS_VIDEOS_DIR: path.join(work, "videos"), AIDEOS_CALLER_CWD: work },
+    timeout: 5 * 60_000,
+  });
+  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }

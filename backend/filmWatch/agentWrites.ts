@@ -13,7 +13,7 @@ import { readStoredFilm, type StoredFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { describeChange } from "../studioChat/changes";
 import type { ChatChange } from "../studioChat/types";
-import { readDesignState, readDrawings, restoreAgentDesignWrites } from "./filmCopy";
+import { drawingsIn, filmFolder, readDesignState, restoreAgentDesignWrites } from "./filmCopy";
 
 /** What the build leaves behind when it passes: once this changed, the design on disk is in the film. */
 const LAST_BUILD = "design/unedited-film.json";
@@ -67,7 +67,7 @@ export class AgentWrites {
       if (now) this.goodDesign.set(rel, now);
       else this.goodDesign.delete(rel);
     }
-    this.present = stored ? { stored, drawings: readDrawings(this.filmId), design } : undefined;
+    this.present = stored ? { stored, drawings: drawingsIn(filmFolder(this.filmId)), design } : undefined;
     this.agentRev = stored?.rev ?? null;
   }
 
@@ -77,7 +77,7 @@ export class AgentWrites {
     const stored = readStoredFilm(this.filmId);
     const before = this.present;
     if (stored && before) {
-      const now = readDrawings(this.filmId);
+      const now = drawingsIn(filmFolder(this.filmId));
       const nowDesign = readDesignState(this.filmId);
       const touchedFiles = [...new Set([...before.design.keys(), ...nowDesign.keys()])].filter((rel) => {
         const a = before.design.get(rel);
@@ -107,8 +107,7 @@ export class AgentWrites {
           }
         }
       }
-      const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
-      const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
+      const step = describeChange(before.stored.film, stored.film, [before.drawings, now]);
       if (step) this.steps.push(step);
     }
     this.agentRev = stored?.rev ?? null;
@@ -133,7 +132,7 @@ export class AgentWrites {
   takeUnbuiltBack(handOver = false): boolean {
     if (handOver) {
       const film = readStoredFilm(this.filmId)?.film ?? null;
-      for (const rel of this.pendingDesign.keys()) if (rel === "design/look.json" || (rel.endsWith(".svg") && !isDrawingInFilm(film, this.filmId, rel))) this.pendingDesign.delete(rel);
+      for (const rel of this.pendingDesign.keys()) if (rel === "design/look.json" || rel === "design/LOOK.md" || (rel.endsWith(".svg") && !isDrawingInFilm(film, this.filmId, rel))) this.pendingDesign.delete(rel);
     }
     const back = this.pendingDesign.size > 0 || this.pendingTake;
     if (this.pendingDesign.size > 0) {

@@ -11,7 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
-import { nativeSupport, resolveAudio } from "../renderIr/emit";
+import { nativeSupport } from "../renderIr/emit";
+import { resolveAudio } from "../renderIr/emitAudio";
 import { nativeBinaryProblem, nativeRendererBinary, resolveRepoPath, summarizeRefusals } from "../nativeRenderer";
 import {
   ACTIVITY_FRAME_SEC, activeRunsFromLevels, buildVoiceTimeline, isActiveLevel, rollupLevels, speechWindowFlags,

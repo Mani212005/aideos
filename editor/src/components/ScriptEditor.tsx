@@ -36,7 +36,8 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
-import { isDesigned, REBUILD_QUESTION, withBuiltScenes } from "../../../backend/scriptIntake";
+import { buildScenes, speakScript, storeScript, voiceOf } from "../state/narration";
+import { isDesigned, REBUILD_QUESTION } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -51,8 +52,6 @@ interface ScriptEditorProps {
   /** Opens the chat with the request ready to send. */
   onAskForDesign: () => void;
 }
-
-const DEFAULT_VOICE_ID = "vcd-my-voice";
 
 const VOICES = [
   // OWNER CLONED VOICE (LOCAL VCD SERVICE)
@@ -326,7 +325,7 @@ export function ScriptEditor({
   const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
   const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
-  const [selectedVoice, setSelectedVoice] = useState<string>(film.voiceover?.voice || DEFAULT_VOICE_ID);
+  const [selectedVoice, setSelectedVoice] = useState<string>(voiceOf(film));
   const userPickedVoiceRef = useRef<boolean>(false);
   const voiceList = useRef<HTMLSelectElement>(null);
   const [tryingVoice, setTryingVoice] = useState<boolean>(false);
@@ -363,7 +362,7 @@ export function ScriptEditor({
     setStory([]);
     const currentFilm = filmRef.current;
     userPickedVoiceRef.current = false;
-    setSelectedVoice(currentFilm.voiceover?.voice || DEFAULT_VOICE_ID);
+    setSelectedVoice(voiceOf(currentFilm));
     setDiskChanged(false);
     fetch(`/api/scripts/${film.id}`)
       .then(readStory)
@@ -571,14 +570,8 @@ export function ScriptEditor({
   };
 
   /** Writes the text on the page into script.md. */
-  const storeScript = async () => {
-    const res = await fetch(`/api/scripts/${film.id}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ script }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "The script was not saved");
+  const saveStory = async () => {
+    await storeScript(film.id, script);
     setDirty(false);
   };
 
@@ -589,7 +582,7 @@ export function ScriptEditor({
     setSaving(true);
     setStatusMsg({ type: "info", text: "Saving the script..." });
     try {
-      await storeScript();
+      await saveStory();
       setDiskChanged(false);
       await refreshNarration(true);
       setStatusMsg({ type: "success", text: "Script saved." });
@@ -622,31 +615,10 @@ export function ScriptEditor({
       text: "Parsing screenplay into video scenes, visual metaphors, and canvas nodes...",
     });
     try {
-      const res = await fetch("/api/parse-script-scenes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script,
-          filmTitle: film.title,
-          targetDurationSec: film.voiceover?.durationSec,
-          projectId: film.id,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to parse scenes");
-
-      if (!data.shots || data.shots.length === 0) {
-        setStatusMsg({
-          type: "error",
-          text: "No video scenes were generated from the script. Please check your script content.",
-        });
-        return;
-      }
+      const { film: updatedFilm, scenes } = await buildScenes(film, script);
 
       // Undo brings a design back, but not a script: a designed film keeps its file as it was unless its words were changed here.
-      if (dirty || !designed) await storeScript();
-
-      const updatedFilm = withBuiltScenes(film, data);
+      if (dirty || !designed) await saveStory();
 
       onUpdateFilm(updatedFilm);
 
@@ -655,7 +627,7 @@ export function ScriptEditor({
 
       setStatusMsg({
         type: "success",
-        text: `The scenes are built (${data.shots.length}).`,
+        text: `The scenes are built (${scenes}).`,
         design: true,
       });
     } catch (err: any) {
@@ -701,18 +673,8 @@ export function ScriptEditor({
       text: `Recording ${unrecordedCount > 0 ? `${unrecordedCount} new or changed line${unrecordedCount === 1 ? "" : "s"}` : "the narration"} (${spokenWords.length} spoken words) using ${selectedVoiceLabel}...`,
     });
     try {
-      const res = await fetch("/api/generate-voiceover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script,
-          voice: selectedVoice,
-          projectId: film.id,
-          ...(replaceOwnRecording ? { replaceOwnRecording } : {}),
-        }),
-      });
-      const data = await res.json();
-      if (res.status === 409 && data.code === "own_recording") {
+      const { ok, status, data } = await speakScript(film.id, script, selectedVoice, replaceOwnRecording);
+      if (status === 409 && data.code === "own_recording") {
         setStatusMsg(null);
         setAskToReplace(data.error);
         return;
@@ -721,7 +683,7 @@ export function ScriptEditor({
         setStatusMsg({ type: "error", text: data.error });
         return;
       }
-      if (!res.ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
+      if (!ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
 
       setAudioUrl(data.audioSrc);
       if (data.actualDurationSec) {

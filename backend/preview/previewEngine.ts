@@ -173,7 +173,7 @@ function checkSourceFile(from: string): string | null {
   try {
     real = fs.realpathSync(from);
   } catch {
-    return `a file the film uses does not exist: ${from}`;
+    return `A file of the film does not exist: ${path.basename(from)}`;
   }
   const realRoots = sourceRoots().flatMap((root) => {
     try {
@@ -335,6 +335,11 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
         const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
         // A retimed copy the film plays is written once, where the emitter reads it, as the export's render job does first.
         if (files.some((file) => !fs.existsSync(file) && inside(RETIMED_AUDIO_DIR, path.resolve(file)))) ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
+        // A film with a missing file is not kept: once the file is back, it may be read from another folder.
+        for (const file of files) {
+          const refused = checkSourceFile(file);
+          if (refused) throw new PreviewRequestError(refused);
+        }
         whole = { emitted: result, sources: files, stamp: stampOf(files) };
         emittedFilms.delete(filmKey);
         emittedFilms.set(filmKey, whole);
@@ -346,11 +351,6 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     } catch (error) {
       if (error instanceof NativeUnsupportedError) return { supported: false, kind: "unsupported", reasons: error.reasons };
       throw error;
-    }
-    for (const file of emitted.files) {
-      if (!("from" in file)) continue;
-      const refused = checkSourceFile(file.from);
-      if (refused) throw new PreviewRequestError(refused);
     }
     const id = keyOf({ base: baseId, stamp });
     const existing = sessions.get(id);

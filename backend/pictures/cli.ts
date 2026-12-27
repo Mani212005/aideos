@@ -147,20 +147,19 @@ export function pinPictureTake(film: string, pictureId: string, take: number): s
   return `pinned take ${chosen.take} of ${pictureId} (sha256 ${chosen.record.sha256}) in design.json`;
 }
 
-/** Makes the take each declared picture is pinned to the current one again, after a design went back to earlier pins. True when a take changed; every other take stays stored. */
-export function showPinnedTakes(film: string): boolean {
+/** Makes the take each declared picture is pinned to the current one again, after a design went back to earlier pins. Every other take stays stored. */
+export function showPinnedTakes(film: string): void {
   let declared: ReturnType<typeof readDeclaredPictures>;
   try {
     declared = readDeclaredPictures(film);
   } catch {
     // A design without pictures, or one today's reader refuses, pins nothing.
-    return false;
+    return;
   }
-  return declared.pictures.items.filter((item) => {
+  for (const item of declared.pictures.items) {
     const request = requestFor(declared.pictures, item, declared.plateId);
     const pinned = item.sha256 && listPictureTakes(declared.pkg, request).find((take) => take.record.sha256 === item.sha256);
-    if (!pinned || pinned.current) return false;
+    if (!pinned || pinned.current) continue;
     selectPictureTake(declared.pkg, request, pinned.take);
-    return true;
-  }).length > 0;
+  }
 }

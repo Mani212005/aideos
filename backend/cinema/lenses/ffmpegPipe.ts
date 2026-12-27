@@ -91,6 +91,11 @@ export async function streamRgbaFramesToMp4(opts: StreamRgbaToMp4Options): Promi
     throw new Error(`fps (${opts.fps}) and frameCount (${opts.frameCount}) must be positive`);
   }
 
+  const { audioPath } = opts;
+  if (audioPath && !fs.existsSync(audioPath)) {
+    throw new Error(`Audio file does not exist: ${audioPath}`);
+  }
+
   fs.mkdirSync(path.dirname(path.resolve(opts.outputMp4)), { recursive: true });
 
   const args: string[] = [
@@ -103,9 +108,8 @@ export async function streamRgbaFramesToMp4(opts: StreamRgbaToMp4Options): Promi
     "-i", "pipe:0",
   ];
 
-  const hasAudio = Boolean(opts.audioPath && fs.existsSync(opts.audioPath));
-  if (hasAudio && opts.audioPath) {
-    args.push("-i", opts.audioPath, "-shortest");
+  if (audioPath) {
+    args.push("-i", audioPath, "-shortest");
   }
 
   args.push(
@@ -115,7 +119,7 @@ export async function streamRgbaFramesToMp4(opts: StreamRgbaToMp4Options): Promi
     "-crf", "18",
     "-movflags", "+faststart",
   );
-  if (hasAudio) {
+  if (audioPath) {
     args.push("-c:a", "aac", "-b:a", "192k");
   }
   args.push(opts.outputMp4);

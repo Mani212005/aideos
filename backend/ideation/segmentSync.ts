@@ -1,11 +1,9 @@
 /**
- * File Description: Implements Phase 3 segment-scoped visual brief generation
- * and the pre-render semantic sync gate using reasoned visual selection.
- * Inputs and outputs: script segments -> visual briefs and sync gate verification.
- * Used by: backend/sync.test.ts, backend/ideation/visualSelector.ts.
+ * File Description: Implements Phase 3 segment-scoped visual brief generation using reasoned visual selection.
+ * Inputs and outputs: one narration segment -> its shot's visual brief.
+ * Used by: backend/audio.ts, backend/sync.test.ts.
  */
 import type { Block } from "../../src/dl/schema";
-import type { SegmentAudioInfo } from "../pcm";
 import {
   selectVisualIntentFallback,
   extractConciseHeadline,
@@ -18,21 +16,6 @@ export interface SegmentShotMapping {
   visualDirection: string;
   blocks: Block[];
   needsFootage?: boolean;
-}
-
-export interface SyncGateVerdict {
-  shotId: string;
-  segmentText: string;
-  visualDirection: string;
-  status: "pass" | "mismatch" | "fixed_after_retry";
-  reason?: string;
-  retriesPerformed: number;
-}
-
-export interface SyncGateResult {
-  verdicts: SyncGateVerdict[];
-  segmentShotMappings: SegmentShotMapping[];
-  allPassedOrFixed: boolean;
 }
 
 /**
@@ -84,89 +67,4 @@ export function buildBriefFromSegmentFallback(
     blocks,
     needsFootage: false,
   };
-}
-
-/**
- * Generate a visual brief for a single narration segment using reasoned visual selection.
- */
-export async function generateSegmentVisualBrief(
-  segmentText: string,
-  shotId: string,
-  context: Partial<VisualDecisionInput> = {}
-): Promise<SegmentShotMapping> {
-  const trimmed = segmentText.trim();
-  const decision = selectVisualIntentFallback({
-    shotId,
-    narration: trimmed,
-    ...context,
-  });
-
-  const headline = decision.headline || extractConciseHeadline(trimmed);
-  const words = headline.split(/\s+/).filter(Boolean);
-  const accentCandidate = words.find((w) => w.length > 4);
-  const accentWord = accentCandidate ? accentCandidate.replace(/[^a-zA-Z]/g, "") : undefined;
-
-  const blocks: Block[] = [
-    {
-      c: "TextReveal",
-      text: headline,
-      size: "headline",
-      ...(accentWord ? { accentWord } : {}),
-    },
-  ];
-
-  return {
-    shotId,
-    segmentText: trimmed,
-    visualDirection: decision.rationale,
-    blocks,
-    needsFootage: false,
-  };
-}
-
-/**
- * Runs the semantic sync gate over all segment-to-shot mappings.
- */
-export async function runSegmentSyncGate(
-  segments: SegmentAudioInfo[],
-): Promise<SyncGateResult> {
-  const mappings: SegmentShotMapping[] = [];
-  const verdicts: SyncGateVerdict[] = [];
-
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    const shotId = `shot-${i + 1}`;
-    const prevNarration = i > 0 ? segments[i - 1].text : undefined;
-    const nextNarration = i < segments.length - 1 ? segments[i + 1].text : undefined;
-    const prevVisual = i > 0 ? mappings[i - 1].blocks.find((b) => b.c !== "TextReveal")?.c : undefined;
-
-    const brief = await generateSegmentVisualBrief(seg.text, shotId, {
-      prevNarration,
-      nextNarration,
-      prevVisual,
-    });
-
-    mappings.push(brief);
-    verdicts.push({
-      shotId,
-      segmentText: seg.text,
-      visualDirection: brief.visualDirection,
-      status: "pass",
-      retriesPerformed: 0,
-    });
-  }
-
-  return {
-    verdicts,
-    segmentShotMappings: mappings,
-    allPassedOrFixed: true,
-  };
-}
-
-// Validates audio segment-to-shot synchronization before rendering the film.
-export async function runPreRenderSyncGate(
-  _film: any,
-  segments: SegmentAudioInfo[],
-): Promise<SyncGateResult> {
-  return runSegmentSyncGate(segments);
 }
