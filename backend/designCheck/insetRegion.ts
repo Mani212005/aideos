@@ -227,11 +227,8 @@ export function prepareSvgProjection(
   scene: Scene,
   width: number,
   height: number,
-  packageSlugOrOptions?: string | { includeBackground?: boolean; packageSlug?: string; includeAncestry?: boolean; minOpacity?: number },
-  options: { includeBackground?: boolean; includeAncestry?: boolean; minOpacity?: number } = {},
+  opts: { packageSlug?: string; includeBackground?: boolean; includeAncestry?: boolean; minOpacity?: number } = {},
 ) {
-  const packageSlug = typeof packageSlugOrOptions === "string" ? packageSlugOrOptions : packageSlugOrOptions?.packageSlug;
-  const opts = typeof packageSlugOrOptions === "object" && packageSlugOrOptions !== null ? packageSlugOrOptions : options;
   const compiled = compileScene(scene, { clockMs: 0 });
   // Returns the drawn parts at exactly this frame, preserving element animation and authored opacity.
   return (frame: number) => {
@@ -239,7 +236,7 @@ export function prepareSvgProjection(
     const matrix = sceneToFrame(current, scene, width, height);
     return current.entities
       .filter((e) => opts.includeBackground || e.kind !== "background")
-      .map((e) => ({ id: e.entityId, parts: projectedSvgParts(e, matrix, packageSlug, opts) }));
+      .map((e) => ({ id: e.entityId, parts: projectedSvgParts(e, matrix, opts.packageSlug, opts) }));
   };
 }
 

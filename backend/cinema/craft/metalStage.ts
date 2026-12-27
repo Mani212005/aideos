@@ -4,7 +4,7 @@
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
@@ -260,6 +260,33 @@ function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOpti
   return { buffers: render(), metrics };
 }
 
+// Starts the Metal stage binary for one atlas and frame size, with pipes for packets in and RGBA frames out; the caller wires its events.
+export function spawnMetalStage(
+  bin: MetalBinaryInfo,
+  atlas: { rawPath: string; meta: AtlasMeta },
+  width: number,
+  height: number,
+): ChildProcessWithoutNullStreams {
+  return spawn(
+    bin.binaryPath,
+    [
+      "--width",
+      String(width),
+      "--height",
+      String(height),
+      "--shader",
+      bin.shaderPath,
+      "--atlas",
+      atlas.rawPath,
+      "--atlas-width",
+      String(atlas.meta.width),
+      "--atlas-height",
+      String(atlas.meta.height),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+}
+
 // Renders an arbitrary list of PackedFrames (sequential or random-access) into RGBA8 Buffers with full telemetry.
 export async function renderFrames(
   frames: readonly PackedFrame[],
@@ -277,24 +304,7 @@ export async function renderFrames(
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(
-      bin.binaryPath,
-      [
-        "--width",
-        String(options.width),
-        "--height",
-        String(options.height),
-        "--shader",
-        bin.shaderPath,
-        "--atlas",
-        options.atlasRawPath,
-        "--atlas-width",
-        String(options.atlasMeta.width),
-        "--atlas-height",
-        String(options.atlasMeta.height),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    const proc = spawnMetalStage(bin, { rawPath: options.atlasRawPath, meta: options.atlasMeta }, options.width, options.height);
 
     const outChunks: Buffer[] = [];
     let stderrText = "";
@@ -349,24 +359,7 @@ export async function renderFramesToMp4(
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
-    const stageProc = spawn(
-      bin.binaryPath,
-      [
-        "--width",
-        String(options.width),
-        "--height",
-        String(options.height),
-        "--shader",
-        bin.shaderPath,
-        "--atlas",
-        options.atlasRawPath,
-        "--atlas-width",
-        String(options.atlasMeta.width),
-        "--atlas-height",
-        String(options.atlasMeta.height),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    const stageProc = spawnMetalStage(bin, { rawPath: options.atlasRawPath, meta: options.atlasMeta }, options.width, options.height);
 
     const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path);
 

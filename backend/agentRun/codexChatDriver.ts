@@ -184,8 +184,6 @@ export const codexChatDriver: AgentDriver = {
           lastMessage = params.itemId ?? "";
           output += text;
           emit({ type: "text", text });
-        } else if (method === "item/reasoning/summaryTextDelta" && params.delta) {
-          emit({ type: "thought", text: params.delta });
         } else if (item && (method === "item/started" || method === "item/completed")) {
           if (item.type === "agentMessage" && method === "item/completed" && item.text) {
             // The completed message is the whole text, so it replaces what was gathered from its deltas.

@@ -46,10 +46,6 @@ function writeExecutable(dir: string, name: string, script: string): string {
   return file;
 }
 
-function mockRes(): { res: ServerResponse } {
-  return { res: {} as ServerResponse };
-}
-
 async function callRoute(
   manager: ConnectionManager,
   method: string,
@@ -59,7 +55,7 @@ async function callRoute(
   let status = 0;
   let body: unknown;
   const req = { method } as IncomingMessage;
-  const handled = handleConnectionRoute(req, mockRes().res, url, {
+  const handled = handleConnectionRoute(req, {} as ServerResponse, url, {
     manager,
     isLocal: () => options.local ?? true,
     readBody: async () => options.body ?? {},
@@ -87,7 +83,7 @@ describe("connection probe parsers", () => {
       message: "Signed in (max).",
     });
 
-    // Item 6: key mode with a plan sign-in must be state: "problem", never "connected".
+    // Key mode with a plan sign-in must be state: "problem", never "connected".
     const planWhileKeySelected = parseClaudeAuthStatus(signedIn, "key");
     assert.equal(planWhileKeySelected.state, "problem");
     assert.match(planWhileKeySelected.message, /plan sign-in/i);
@@ -97,7 +93,7 @@ describe("connection probe parsers", () => {
     assert.equal(keyRes.state, "connected");
     assert.match(keyRes.message, /paid per use/i);
 
-    // Item 6: plan mode reporting an API key sign-in must say it is paid per use.
+    // Plan mode reporting an API key sign-in must say it is paid per use.
     const keyWhilePlanSelected = parseClaudeAuthStatus(apiKeySignedIn, "plan");
     assert.equal(keyWhilePlanSelected.state, "connected");
     assert.match(keyWhilePlanSelected.message, /paid per use/i);
@@ -195,7 +191,7 @@ done`);
     assert.equal(primaryEmpty.state, "allowance_empty");
     assert.equal(primaryEmpty.refillsAt, new Date(primaryReset * 1000).toISOString());
 
-    // Item 3: only weekly (secondary) is empty -> must report weekly reset, not primary!
+    // Only weekly (secondary) is empty -> must report weekly reset, not primary!
     const weekEmpty = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: false,
@@ -209,7 +205,7 @@ done`);
     assert.equal(weekEmpty.state, "allowance_empty");
     assert.equal(weekEmpty.refillsAt, new Date(weeklyReset * 1000).toISOString());
 
-    // Item 3: both windows empty -> must report the later reset!
+    // Both windows empty -> must report the later reset!
     const bothEmpty = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: false,
@@ -279,7 +275,7 @@ done`);
     assert.deepEqual(parsedAgy.efforts, ["low", "medium", "high", "xhigh"]);
     assert.deepEqual(parsedAgy.models[0].efforts, ["low", "medium", "high", "xhigh"]);
 
-    // Item 10: opencode/big-pickle and opencode/*-free are all filtered out.
+    // The models opencode/big-pickle and opencode/*-free are all filtered out.
     assert.equal(isOpencodeFreeModel("opencode/glm-4.5-free"), true);
     assert.equal(isOpencodeFreeModel("opencode/big-pickle"), true);
     assert.equal(isOpencodeFreeModel("deepseek/deepseek-v4-pro"), false);
@@ -312,7 +308,7 @@ done`,
       );
       const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
       assert.equal(res.state, "sign_in_needed");
-      // Item 9: must pass --gemini-dir so global MCP servers never launch during passive probe.
+      // Must pass --gemini-dir so global MCP servers never launch during passive probe.
       assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
     });
 
@@ -396,7 +392,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("starts a fresh probe when setClaudeAuthMode runs during an in-flight probe (Item 5)", async () => {
+  it("starts a fresh probe when setClaudeAuthMode runs during an in-flight probe", async () => {
     await withTempDir(async (dir) => {
       let resolveFirst!: (res: ProbeResult) => void;
       let calls = 0;
@@ -430,7 +426,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("refreshes stale cache in the background after 5 min and once refillsAt passes (Item 2)", async () => {
+  it("refreshes stale cache in the background after 5 min and once refillsAt passes", async () => {
     await withTempDir(async (dir) => {
       let nowMs = Date.parse("2026-12-27T00:00:00.000Z");
       let claudeCalls = 0;
@@ -508,10 +504,9 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("tracks sign-in start/stop, guards double-clicks, and refuses terminal-only OpenCode login (Items 7 & 8)", async () => {
+  it("tracks sign-in start/stop, guards double-clicks, and refuses terminal-only OpenCode login", async () => {
     await withTempDir(async (dir) => {
       let spawnCount = 0;
-      const children: Array<{ kill: () => boolean; once: () => void }> = [];
       writeExecutable(dir, "codex", "sleep 30");
       writeExecutable(dir, "opencode", "sleep 30");
       let resolveCheck!: (res: ProbeResult) => void;
@@ -521,7 +516,6 @@ describe("ConnectionManager and routes", () => {
         spawn: ((_cmd: string, _args: readonly string[]) => {
           spawnCount += 1;
           const fake = { pid: undefined, exitCode: null, signalCode: null, once: () => fake, kill: () => true };
-          children.push(fake);
           return fake;
         }) as unknown as typeof import("node:child_process").spawn,
         probe: (id) =>
@@ -550,7 +544,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("keeps agent stdout out of errorText in oneShotDriver so film prose cannot poison state (Item 1)", async () => {
+  it("keeps agent stdout out of errorText in oneShotDriver so film prose cannot poison state", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "codex", `echo "This script explains authentication, quota, allowance, and rate limit."; exit 1`);
       const controller = new AbortController();
@@ -575,7 +569,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("ignores agent prose words in run output and only judges maker errors (Item 1)", async () => {
+  it("ignores agent prose words in run output and only judges maker errors", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
@@ -835,7 +829,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(decision.agent, "agy");
       assert.ok(probeCalls >= 1);
 
-      // bf97e475 #3: POST /agy/check when claude is connected and agy is connected on first start (without defaultTickHint).
+      // POST /agy/check when claude is connected and agy is connected on first start (without defaultTickHint).
       const manager2 = new ConnectionManager({
         configFile: path.join(dir, "connections2.json"),
         env: { PATH: dir },
@@ -847,7 +841,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("returns checking: true immediately on GET /api/connections while probes run in background (bf97e475 #2 & #4 & #6)", async () => {
+  it("returns checking: true immediately on GET /api/connections while probes run in background", async () => {
     await withTempDir(async (dir) => {
       let release!: () => void;
       const gate = new Promise<void>((r) => {
@@ -949,7 +943,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("lets an explicit ticked choice beat a pin, switches chat session cleanly both ways, and drops an unticked pin (Fixes 1 & 2)", async () => {
+  it("lets an explicit ticked choice beat a pin, switches chat session cleanly both ways, and drops an unticked pin", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
@@ -1062,7 +1056,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("cancels a task waiting in decide() and recovers cleanly if decide() throws (Fixes 4 & 5)", async () => {
+  it("cancels a task waiting in decide() and recovers cleanly if decide() throws", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "claude", "exit 0");
       const runnerFile = path.join(dir, "agent.json");
@@ -1098,7 +1092,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(started, false);
       assert.equal(runner.status().lastResult?.cancelled, true);
 
-      // Fix 5: decide() throwing must fail the task with a plain sentence and let the next queued task run.
+      // A decide() that throws must fail the task with a plain sentence and let the next queued task run.
       let call = 0;
       const runner2 = new AgentRunner(path.join(dir, "agent2.json"), {
         env: { PATH: `${dir}:${process.env.PATH}` },
@@ -1166,7 +1160,7 @@ describe("ConnectionManager and routes", () => {
       });
       await manager.list();
       assert.equal(await manager.validateChoice("claude", "claude-opus-5", "high"), null);
-      // Point 1: unknown full model id passes through so typed model names keep working.
+      // An unknown full model id passes through so typed model names keep working.
       assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929"), null);
       assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929", "high"), null);
       assert.match((await manager.validateChoice("claude", "claude-haiku-4-5-20251001", "high")) ?? "", /does not offer thinking level/i);
@@ -1185,7 +1179,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(r2.status().model, "claude-opus-5");
       assert.equal(r2.status().effort, "high");
 
-      // acpDriver sets thought_level using the updated configOptions returned after changing the model (Point 2).
+      // acpDriver sets thought_level using the updated configOptions returned after changing the model.
       const setLog = path.join(dir, "acp-set.log");
       fs.writeFileSync(
         path.join(dir, "agy"),

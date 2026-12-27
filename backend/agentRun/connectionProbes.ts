@@ -11,6 +11,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, installedAgents } from "./agents";
 import { CONNECTION_LABEL, MAKERS_OWN, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
 import { writeLaunchConfig } from "./launchConfig";
@@ -21,12 +22,8 @@ import { signalTree, tail } from "./processGroup";
 export const PROBE_TIMEOUT_MS = 20_000;
 const STDERR_KEEP = 2048;
 const KILL_GRACE_MS = 1000;
-const AUTH_REQUIRED_CODE = -32000;
 /** How long OpenCode may take to tell the thinking levels of its models; the rest of a very long list goes without. */
 const LEVELS_WAIT_MS = 3000;
-const NO_BROWSER_PATTERN = /no browser is available/i;
-const BROWSER_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"];
-const AUTHENTICATE_WITHOUT_BROWSER = process.platform === "linux";
 
 /** Outcome of probing one maker (before caching and sign-in flag merge). */
 export interface ProbeResult {
@@ -56,11 +53,6 @@ export function redactProbeText(text: string): string {
   return text
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
     .replace(/\b(?:sk|pk|rk|key|tok|ghp|gho|xox[a-z])[-_][A-Za-z0-9_-]{12,}\b/gi, "[secret]");
-}
-
-// Removes browser discovery variables so a passive probe can never open a login page.
-function withoutBrowserEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !BROWSER_ENV.includes(name.toUpperCase())));
 }
 
 // Formats a Unix-second reset timestamp as an ISO string when valid.
@@ -206,25 +198,6 @@ async function withScratchDir<T>(prefix: string, body: (dir: string) => Promise<
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-}
-
-// True when an ACP JSON-RPC error means the agent is signed out.
-function isAcpSignInError(msg: Record<string, unknown>): boolean {
-  const err = msg.error as { code?: unknown; message?: unknown } | undefined;
-  if (!err) return false;
-  if (err.code === AUTH_REQUIRED_CODE) return true;
-  return typeof err.message === "string" && NO_BROWSER_PATTERN.test(err.message);
-}
-
-// Flattens ACP select options (which may be grouped).
-function flattenSelectOptions(options: unknown): Array<{ value: string; name: string }> {
-  const out: Array<{ value: string; name: string }> = [];
-  for (const entry of Array.isArray(options) ? options : []) {
-    const item = entry as { value?: unknown; name?: unknown; options?: unknown };
-    if (typeof item.value === "string") out.push({ value: item.value, name: typeof item.name === "string" ? item.name : item.value });
-    else out.push(...flattenSelectOptions(item.options));
-  }
-  return out;
 }
 
 // How much thinking a level means, from little to much.
@@ -510,11 +483,11 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
       if (AUTHENTICATE_WITHOUT_BROWSER && methods.includes("oauth-personal")) {
         send({ jsonrpc: "2.0", id: 2, method: "authenticate", params: { methodId: "oauth-personal" } });
         const authReply = await waitFor((m) => m.id === 2);
-        if (isAcpSignInError(authReply)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
+        if (isSignInError((authReply as { error?: unknown }).error)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
       }
       send({ jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd, mcpServers: [] } });
       const sess = await waitFor((m) => m.id === 3);
-      if (isAcpSignInError(sess)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
+      if (isSignInError((sess as { error?: unknown }).error)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
       const result = sess.result as { configOptions?: unknown; models?: { availableModels?: unknown } } | undefined;
       const { models } = parseAcpConfigOptions(result?.configOptions, result?.models?.availableModels);
       return { state: "connected" as const, message: "Signed in (Google OAuth).", models };
@@ -554,7 +527,7 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
         }
         send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });
         const sess = await waitFor((m) => m.id === 2);
-        if (isAcpSignInError(sess)) {
+        if (isSignInError((sess as { error?: unknown }).error)) {
           return { state: "sign_in_needed" as const, message: "Sign in to OpenCode to continue.", models: [] };
         }
         const result = sess.result as { sessionId?: unknown; configOptions?: unknown } | undefined;

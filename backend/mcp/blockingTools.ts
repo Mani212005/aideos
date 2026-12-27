@@ -54,22 +54,18 @@ export function registerBlockingTools(server: McpServer): void {
     },
     async ({ filmId, scene }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      try {
-        const result = await renderBlockingScene(scene, { film: filmId });
-        return text(JSON.stringify({
-          film: result.film,
-          dir: result.dir,
-          sceneHash: result.sceneHash,
-          outputHash: result.outputHash,
-          manifestFile: result.manifestFile,
-          references: result.references,
-          sequenceFrameCount: result.sequenceFrameCount,
-          cast: result.manifest.cast,
-          next: "Give each reference frame to your own image tool as the composition guide for that shot's start frame; the cast colours say which figure is who.",
-        }, null, 2));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const result = await renderBlockingScene(scene, { film: filmId });
+      return text(JSON.stringify({
+        film: result.film,
+        dir: result.dir,
+        sceneHash: result.sceneHash,
+        outputHash: result.outputHash,
+        manifestFile: result.manifestFile,
+        references: result.references,
+        sequenceFrameCount: result.sequenceFrameCount,
+        cast: result.manifest.cast,
+        next: "Give each reference frame to your own image tool as the composition guide for that shot's start frame; the cast colours say which figure is who.",
+      }, null, 2));
     },
   );
 }

@@ -1,7 +1,7 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
- * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
+ * Used by: editor/vite.config.ts, backend/server/routes/voiceover.ts and backend/voiceBoothRoutes.test.ts.
  */
 
 import { spawn } from "node:child_process";
@@ -19,7 +19,7 @@ import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
-import type { TrimReport } from "../audio/voiceBooth/trimPlan";
+import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
@@ -29,7 +29,7 @@ import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { holdVoice } from "../voiceVersions";
-import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter";
+import { splitScriptIntoDecks } from "../audio/voiceBooth/teleprompterDecks";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
 export interface VoiceBoothRouteDeps {
@@ -241,6 +241,9 @@ interface BoothChildResult {
   measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
 }
 
+/** What the clean-up that runs for a film does now. */
+const cleaningNow = new Map<string, CleanupStep>();
+
 // Runs the shared Booth cleanup for one take in a child process (voice-clean --booth-room), so the Studio never blocks on whisper-cli, the neural enhancer or the sample scans; raw.wav is only read. Writes take.json.
 async function cleanTake(opts: {
   filmId: string;
@@ -263,13 +266,21 @@ async function cleanTake(opts: {
     ...(opts.useWhisper ? [] : ["--no-whisper"]), ...(opts.keepTiming ? ["--keep-timing"] : [])];
   let result: BoothChildResult;
   try {
-    const stdout = await runAsync(child.program, args, { timeoutMs: child.timeoutMs }, "Voice cleanup");
+    const stdout = await runAsync(child.program, args, {
+      timeoutMs: child.timeoutMs,
+      onOutput: (text) => {
+        const step = [...CLEANUP_STEPS].reverse().find((one) => text.includes(`step ${one}\n`));
+        if (step) cleaningNow.set(opts.filmId, step);
+      },
+    }, "Voice cleanup");
     const json = stdout.slice(stdout.indexOf("{"));
     result = JSON.parse(json) as BoothChildResult;
     if (!result?.report || !result.measured || !fs.existsSync(masterWavPath)) throw new Error("Voice cleanup finished without a master take or its report.");
   } catch (err) {
     fs.rmSync(masterWavPath, { force: true });
     throw new Error(err instanceof SyntaxError ? "Voice cleanup printed an unreadable report." : err instanceof Error ? err.message : String(err));
+  } finally {
+    cleaningNow.delete(opts.filmId);
   }
 
   const report = result.report;
@@ -790,7 +801,7 @@ export async function attachVoiceBoothTake(opts: AttachRequest): Promise<VoiceBo
   }
 }
 
-// Handles /api/voice-booth/split, /lines, /follow, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
+// Handles /api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -832,6 +843,12 @@ export function handleVoiceBoothRoute(
     }
     const pkgDir = resolvePackageDir(filmId);
     deps.sendJson(res, 200, { linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [] });
+    return true;
+  }
+
+  // What the clean-up of a film's new take does now; null before it begins and once it is over.
+  if (pathname === "/api/voice-booth/progress" && req.method === "GET") {
+    deps.sendJson(res, 200, { step: cleaningNow.get(new URL(req.url ?? url, "http://localhost").searchParams.get("filmId") ?? "") ?? null });
     return true;
   }
 

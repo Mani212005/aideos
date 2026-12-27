@@ -13,6 +13,7 @@ import { writablePackageDir } from "../assets/package";
 import { VIDEO_EXTENSIONS } from "../assets/schema";
 import { addClip, describeTakes, listClipTakes, MAX_TAKE, pinClipTake } from "../clips/clips";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
+import { jpegSize } from "../jpegSize";
 import { readPngHeader } from "../pictures/png";
 import { FILM_ID } from "../pipeline/filmStore";
 import { execFileSyncBounded } from "../proc";
@@ -58,52 +59,6 @@ function hasSignature(file: string, signature: Buffer): boolean {
     const header = Buffer.alloc(signature.length);
     const read = fs.readSync(fd, header, 0, signature.length, 0);
     return read === signature.length && header.equals(signature);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-// Reads width and height from a JPEG's SOF marker without decoding pixels.
-function readJpegDimensions(file: string): { width: number; height: number } | null {
-  const fd = fs.openSync(file, "r");
-  try {
-    const fileSize = fs.fstatSync(fd).size;
-    const readAt = (offset: number, length: number): Buffer | null => {
-      if (offset < 0 || offset + length > fileSize) return null;
-      const buf = Buffer.alloc(length);
-      const read = fs.readSync(fd, buf, 0, length, offset);
-      return read === length ? buf : null;
-    };
-    const soi = readAt(0, 2);
-    if (!soi || soi[0] !== 0xff || soi[1] !== 0xd8) return null;
-    let offset = 2;
-    while (offset < fileSize) {
-      const markerBuf = readAt(offset, 1);
-      if (!markerBuf || markerBuf[0] !== 0xff) return null;
-      // Skip fill 0xFF bytes before marker code.
-      let code = 0xff;
-      while (code === 0xff && offset + 1 < fileSize) {
-        offset += 1;
-        const next = readAt(offset, 1);
-        if (!next) return null;
-        code = next[0];
-      }
-      offset += 1;
-      if (code === 0xd9 || code === 0xda) return null; // EOI or SOS before SOF
-      if (code === 0x01 || (code >= 0xd0 && code <= 0xd7)) continue; // standalone markers
-      const lenBuf = readAt(offset, 2);
-      if (!lenBuf) return null;
-      const segmentLen = lenBuf.readUInt16BE(0);
-      if (segmentLen < 2 || offset + segmentLen > fileSize) return null;
-      // SOF0-SOF15 except DHT (C4), JPG (C8), DAC (CC).
-      if (code >= 0xc0 && code <= 0xcf && code !== 0xc4 && code !== 0xc8 && code !== 0xcc) {
-        const sof = readAt(offset + 2, 5);
-        if (!sof) return null;
-        return { height: sof.readUInt16BE(1), width: sof.readUInt16BE(3) };
-      }
-      offset += segmentLen;
-    }
-    return null;
   } finally {
     fs.closeSync(fd);
   }
@@ -185,7 +140,7 @@ export function resolveHandoverFile(file: string, kind: "video" | "png", options
       assertPictureBounds(header.width, header.height, path.basename(file));
     } else {
       if (!hasSignature(resolved, JPEG_SIGNATURE)) throw new Error(`${path.basename(file)} is not a valid JPEG file (bad signature)`);
-      const dims = readJpegDimensions(resolved);
+      const dims = jpegSize(fs.readFileSync(resolved));
       if (!dims) throw new Error(`${path.basename(file)} is not a valid JPEG file (could not read dimensions)`);
       assertPictureBounds(dims.width, dims.height, path.basename(file));
     }

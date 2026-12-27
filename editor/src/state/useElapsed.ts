@@ -1,7 +1,7 @@
 /**
  * File Description: How long something takes already, for the owner to see while it goes on.
  * Inputs and outputs: when it began and whether it still runs -> the seconds since, counting each second.
- * Used by: editor/src/components/chat/FilmChat.tsx, editor/src/components/team/TeamCard.tsx.
+ * Used by: editor/src/components/CleaningSteps.tsx, editor/src/components/chat/FilmChat.tsx, editor/src/components/team/TeamCard.tsx.
  */
 
 import { useEffect, useState } from "react";

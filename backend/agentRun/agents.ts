@@ -5,7 +5,7 @@
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
  * filtered child environments, the installed agent list and failure hints.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/launchTable.ts,
- * backend/agentRun/acpDriver.ts, backend/agentRun/agentRun.test.ts.
+ * backend/agentRun/acpDriver.ts, backend/server/routes/agent.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import { environment } from "../env";

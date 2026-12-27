@@ -22,6 +22,14 @@ function parseBackendOption(raw: string | undefined): CinemaRenderBackend {
   throw new Error(`Invalid --backend "${raw}". Expected auto, metal, or software.`);
 }
 
+// Parses the comma-separated --frames list; any entry that is not a frame index is an error, so the check never runs on frames nobody asked for.
+function parseFramesOption(raw: string): number[] {
+  return raw.split(",").map((entry) => {
+    if (!/^\d+$/.test(entry.trim())) throw new Error(`Invalid --frames entry "${entry.trim()}". Expected comma-separated frame indices such as 0,29,30.`);
+    return Number(entry.trim());
+  });
+}
+
 // Registers the `cinema` subcommand tree on the root Aideos CLI program.
 export function registerCinemaCommands(program: Command): void {
   const cinema = program
@@ -176,12 +184,7 @@ export function registerCinemaCommands(program: Command): void {
           json?: boolean;
         },
       ) => {
-        const frameList = opts.frames
-          ? opts.frames
-              .split(",")
-              .map((s) => Number(s.trim()))
-              .filter((n) => Number.isInteger(n) && n >= 0)
-          : undefined;
+        const frameList = opts.frames ? parseFramesOption(opts.frames) : undefined;
         const workDir = path.join(os.tmpdir(), `aideos-cinema-det-${process.pid}-${Date.now()}`);
         const { verifyCinemaDeterminism } = await import("./runner");
         const res = await verifyCinemaDeterminism({
