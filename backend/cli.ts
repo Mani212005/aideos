@@ -10,6 +10,7 @@ import { REPO_ROOT as repositoryRoot } from "./paths";
 
 import { Command, Option } from "commander";
 import dotenv from "dotenv";
+import { existsSync } from "node:fs";
 import fs from "fs/promises";
 import path from "path";
 import { draftStopAfter, type DesignMode, type ProductionFormat, type ProductionProgress, type ProductionStage, type ProductionRequest, type RenderedOutput } from "./pipeline/types";
@@ -85,7 +86,7 @@ target
       }
 
       // The owner says what the film should be, then approves its channel, style and music, before it is authored.
-      const { slugify, writeFilm, readStoredFilm, setActiveFilm, packageDir } = await import("./pipeline/filmStore");
+      const { slugify, writeFilm, readStoredFilm, setActiveFilm, packageDir, hasFilm } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
       const { requireVision, voiceForVision } = await import("./vision/store");
@@ -112,6 +113,14 @@ target
         if (result.status === "needs_cinema") process.exitCode = 3;
         return;
       }
+      // A package that already holds a film or a recording is not made again: nothing is read into it, written or replaced.
+      const packagePath = packageDir(slug);
+      if (hasFilm(slug) || ["voiceover.wav", "narration.json"].some((name) => existsSync(path.join(packagePath, name)))) {
+        console.error(`"${slug}" already has a film or a recording, so produce changes nothing; use film or direct for an existing film, or pick a new --slug.`);
+        process.exitCode = 1;
+        return;
+      }
+      const baseRev = readStoredFilm(slug)?.rev ?? null;
       const voice = voiceForVision(vision, {
         named: { backend: options.tts, voice: options.voice },
         fromChannel: { backend: channelDefaults.ttsBackend, voice: channelDefaults.voice },
@@ -124,7 +133,7 @@ target
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { narrationAt } = await import("../src/dl/pacingProfile");
       // The voice-over, words and captions sit beside film.json in the film's package, where the film names them.
-      const outDir = packageDir(slug);
+      const outDir = packagePath;
       console.log(`[Audio-First Pipeline] Synthesizing script into audio timing spine...`);
 
       const audioResult = await produceAudioPipeline(options.script, outDir, {
@@ -162,9 +171,8 @@ target
       );
 
       // The film lives in its package like every other film; the validator and the renderer read it from there.
-      const stored = readStoredFilm(slug);
-      writeFilm(slug, film, { owner: false, baseRev: stored?.rev ?? null, generated: true });
-      const filmJsonPath = path.join(packageDir(slug), "film.json");
+      writeFilm(slug, film, { owner: false, baseRev, generated: true });
+      const filmJsonPath = path.join(packagePath, "film.json");
       console.log(`Saved film JSON to ${filmJsonPath}`);
       setActiveFilm(slug);
       console.log(`Updated activeFilm.ts to use ${slug}.`);
