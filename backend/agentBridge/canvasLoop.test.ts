@@ -17,7 +17,6 @@ import {
   taskQueue,
   traceBus,
   buildDirectingPrompt,
-  clearAllFallbackTimers,
   type FilmUpdateEvent,
   type TraceStep,
 } from "./index";
@@ -116,7 +115,6 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     assert.ok(content.includes("canvas_updated"));
     assert.ok(content.includes(film.id));
   } finally {
-    clearAllFallbackTimers();
     fs.rmSync(tempInbox, { recursive: true, force: true });
   }
 });
@@ -208,7 +206,6 @@ test("Surface 2: On-Canvas AI-Edit request dispatches to bridge, records trace s
     assert.equal(aiEditSteps[2].status, "done");
   } finally {
     unsubTrace();
-    clearAllFallbackTimers();
   }
 });
 

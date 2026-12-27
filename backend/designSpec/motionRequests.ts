@@ -79,10 +79,10 @@ function update(filmId: string, id: string, patch: Partial<MotionRequest>): Moti
 /** How long an agent may work on a request before a failing build is taken as its answer. */
 const AGENT_GIVE_UP_MS = 30 * 60 * 1000;
 
-// True when the agent's task for a request has ended (completed, failed or timed out).
+// True when the agent's task for a request has ended (completed or failed).
 function taskEnded(taskId: string | undefined): boolean {
   const status = taskId ? taskQueue.getTask(taskId)?.status : undefined;
-  return status === "completed" || status === "failed" || status === "timed_out";
+  return status === "completed" || status === "failed";
 }
 
 /**
@@ -167,14 +167,13 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
     filmTitle: film.title,
     customInstruction: request.prompt,
     metadata: { shotId, requestId: id, says: shot.scriptText ?? "", motion: true, ...(look ? { treatment: look.treatment, cast: look.cast } : {}) },
-    enableFallback: false,
   });
   request.taskId = dispatch.taskId;
   const delivered = reachedAgent(dispatch.channels);
 
   if (delivered) {
     request.by = "agent";
-    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the agent in your terminal";
+    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the Firstmate inbox";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }
@@ -184,7 +183,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   const caller = options.llmCaller;
   if (!caller) {
     request.state = "undelivered";
-    request.message = "no coding agent is connected and no server model is configured: use the Agent button in the header";
+    request.message = "Nobody is connected who could do this. Connect a subscription in the Studio, then ask again.";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }

@@ -144,21 +144,21 @@ export function installedAgents(pathValue: string | undefined = environment.PATH
 
 /**
  * Explains a failed run in actionable terms, or null when its output shows no known cause. The common case: OpenCode's
- * free-tier default model refuses headless runs, so the owner picks a usable model in the Agent sheet.
+ * free-tier default model refuses headless runs, so the owner picks another model.
  */
 export function runFailureHint(agent: RunAgent, output: string, model: string | undefined): string | null {
   if (/free tier|can only be used from within/i.test(output)) {
     const list = agent === "agy" ? "agy models" : agent === "opencode" ? "opencode models" : null;
     return (
       `the ${RUN_AGENT_LABEL[agent]} model${model ? ` ${model}` : ""} refused a headless run: free-tier models only work inside the agent's own app. ` +
-      `Set a usable model in the Agent sheet${list ? ` (see \`${list}\`)` : ""}.`
+      `Choose another model${list ? ` (see \`${list}\`)` : ""}.`
     );
   }
   if (/usage limit|rate limit|quota/i.test(output)) {
-    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or pick another agent in the Agent sheet.`;
+    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or choose another maker.`;
   }
   if (/unauthorized|invalid api key|authentication|not logged in|no model|model not found/i.test(output)) {
-    return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or set a usable model in the Agent sheet.`;
+    return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or choose another model.`;
   }
   return null;
 }

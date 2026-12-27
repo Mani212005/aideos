@@ -73,7 +73,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
     if (opts.skipAgent || environment.NODE_TEST_CONTEXT) throw new ProductionError("reel", "agent reel delivery is disabled");
     for (let attempt = 1; attempt <= 3; attempt++) {
       const requestedAt = Date.now();
-      const dispatch = await dispatchTask({ eventType: "reel_cut", filmId: slug, filmTitle: long.title, enableFallback: false,
+      const dispatch = await dispatchTask({ eventType: "reel_cut", filmId: slug, filmTitle: long.title,
         customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
       if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "agent reel mode requires a connected coding agent");

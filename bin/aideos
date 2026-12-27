@@ -127,8 +127,6 @@ audio_usage() {
   echo "       aideos audio import <id> <file>"
 }
 
-SESSION_FILE="${AIDEOS_DIR}/.aideos_session.json"
-
 # Subcommand dispatch for non-interactive commands
 if [ "$#" -gt 0 ]; then
   CMD="$1"
@@ -473,8 +471,6 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
 fi
 
 if [ "$STUDIO_RUNNING" -ne 1 ]; then
-  # A pairing left by the terminal menu of an earlier version must not receive this Studio's tasks.
-  rm -f "$SESSION_FILE"
   start_studio
 fi
 echo "Aideos Studio: http://localhost:$PORT/"

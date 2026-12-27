@@ -7,9 +7,6 @@
     "type": 245
   },
   "findings": [
-    "export:backend/agentBridge/dispatcher.ts:cancelFallbackTimer",
-    "export:backend/agentBridge/dispatcher.ts:getAgentSession",
-    "export:backend/agentBridge/paneDelivery.ts:DEFAULT_PANE_TIMING",
     "export:backend/agentRun/acpPolicy.ts:isAideosToolRequest",
     "export:backend/agentRun/agents.ts:RUN_AGENTS",
     "export:backend/agentRun/mcpRoute.ts:describeToolCall",
@@ -566,9 +563,6 @@
     "export:src/dl/tokens.ts:SANS",
     "export:src/projectTheme.ts:DEFAULT_PROJECT_THEME_ID",
     "file:backend/cinema/lenses/live-stage/kit/index.ts",
-    "type:backend/agentBridge/paneDelivery.ts:PaneDeliveryState",
-    "type:backend/agentBridge/paneDelivery.ts:PaneTiming",
-    "type:backend/agentBridge/paneDelivery.ts:PaneTmuxRun",
     "type:backend/agentBridge/types.ts:AgentTaskStatus",
     "type:backend/agentSession/originSession.ts:AncestorProcess",
     "type:backend/agentSession/originSession.ts:Harness",

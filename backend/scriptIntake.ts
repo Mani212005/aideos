@@ -9,7 +9,6 @@
  * Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/components/ScriptEditor.tsx.
  */
 
-import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
 
 import { formatDurationSec } from "./formatDurationSec";
 import {
@@ -797,61 +796,3 @@ export const STORY_SCRIPT_RULES =
   "The script is the user's own story, already converted by Aideos into the internal tagged structure (one NARRATION line per paragraph, empty VISUAL and ON SCREEN slots). " +
   "Fill only the VISUAL and ON SCREEN slots. Keep the user's narration as it is: it needs no reformatting, restructuring or retagging, and its voice-over must not be regenerated. " +
   "You may edit or write narration when asked, including the whole script from a topic or an empty project; every narration change is recorded in the visible change list, and only the lines you changed are re-recorded.";
-
-export interface DirectorTaskOptions {
-  projectId: string;
-  filmTitle?: string;
-  shotCount?: number;
-  durationSec?: number;
-  spokenWordCount?: number;
-}
-
-/** Generates a copy-pasteable directing prompt for terminal coding agents (Claude Code, AGY, Pi, Codex). */
-export function generateAgentPrompt(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  return `Direct the explainer video for "${title}" (${opts.projectId}):
-1. **Look task first:** run \`aideos look brief ${opts.projectId}\` and read the file it writes. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
-2. **Design task second:** run \`aideos design brief ${opts.projectId}\` and read the file it writes, then author design/design.json and its SVG artwork to build the checked look.
-3. Run \`aideos design build ${opts.projectId}\`, then \`npm run validate:film videos/${opts.projectId}/film.json\` until both pass.
-4. ${STORY_SCRIPT_RULES}`;
-}
-
-/** Formats a full markdown directive task document to be written to videos/<id>/director_task.md and root .aideos_task.md */
-export function generateDirectorTaskDocument(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  const shots = opts.shotCount ?? 0;
-  const duration = opts.durationSec ? `${opts.durationSec.toFixed(1)}s` : "measured";
-  const words = opts.spokenWordCount ?? 0;
-
-  return `# 🎬 Aideos Creative Director Directive: ${title}
-
-The screenplay narration spine for **${title}** has been compiled (${shots} shots, ${duration} runtime, ${words} spoken words).
-Give it its picture. The look brief says how.
-
----
-
-## 📋 Key Files & References:
-- **Active Film JSON**: [\`videos/${opts.projectId}/film.json\`](videos/${opts.projectId}/film.json)
-- **Screenplay / Narration**: [\`videos/${opts.projectId}/script.md\`](videos/${opts.projectId}/script.md)
-
----
-
-## 🎯 Directing Objectives:
-1. **Look task, then design task**:
-   - Run \`aideos look brief ${opts.projectId}\`, read the file it writes, then write \`design/look.json\` and run
-     \`aideos look check ${opts.projectId}\` until PASS before creating any picture assets.
-   - Run \`aideos design brief ${opts.projectId}\`, read the file it writes, and make \`design/design.json\`
-     and its artwork build the checked look.
-2. **The script**: ${STORY_SCRIPT_RULES}
-
----
-
-## 🧪 Validation & Live Studio:
-- **Instant Validation**:
-  \`\`\`bash
-  npm run validate:film videos/${opts.projectId}/film.json
-  \`\`\`
-- **Live Studio Preview**:
-  Check hot-reloaded canvas and timeline on \`http://localhost:${DEFAULT_STUDIO_PORT}\`
-`;
-}

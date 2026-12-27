@@ -21,6 +21,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
 import { decidePermission } from "./acpPolicy";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
+import { CONNECTION_LABEL } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunStop } from "./driver";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
@@ -287,7 +288,7 @@ export const acpDriver: AgentDriver = {
         const entry = mcpEntry(launch, options.mcpUrl, init.agentCapabilities?.mcpCapabilities?.http === true);
         if (!entry) return { ok: false, stop: "error", exitCode: null, output: `${label} does not take an HTTP MCP server and no stdio relay is built yet` };
 
-        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `Sign in to ${CONNECTION_LABEL[options.agent]} on the Connect screen of the Studio, then send this again.` };
         if (AUTHENTICATE_WITHOUT_BROWSER && init.authMethods?.some((method) => method.id === launch.authMethodId)) {
           try {
             await ctx.request("authenticate", { methodId: launch.authMethodId });
