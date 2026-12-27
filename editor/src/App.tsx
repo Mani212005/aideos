@@ -32,7 +32,11 @@ import { agentName, useAgentStatus } from "./state/useAgentStatus";
 import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
+import { useFilmTeam } from "./state/useFilmTeam";
 import { whyNot } from "./components/team/teamWords";
+import { needsReading } from "./components/team/TeamCard";
+import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
+import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
 import { previewAccent, withAccent } from "../../src/projectTheme";
@@ -220,7 +224,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
   const chat = useFilmChat(chatFilmId);
   const { answers, refresh: refreshChat } = chat;
-  const undo = useUndo(project, chat, readOnly);
+  const [choosingTeam, setChoosingTeam] = useState(false);
+  const team = useFilmTeam(stage === "films" ? null : chatFilmId, !readOnly, (makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`).join());
+  const wish = team.open, wishWork = wish ? [wish.lead, ...wish.jobs] : [];
+  const waitingScript = wish?.lead && needsReading(wish.lead) ? wish.lead.script : undefined;
+  const undo = useUndo(project, chat, team, readOnly);
   const { ask: askUndo } = undo;
 
   // Global shortcuts that are not timeline-specific.
@@ -301,11 +309,12 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  // Everything the agent writes for one message is one step in Undo, and so is the new line it speaks when the owner says so.
+  // Everything the agent writes for one message, or the team for one wish, is one step in Undo, and so is the new line it speaks when the owner says so.
   const { setChatEdit } = project;
   const editing = chat.working ?? chat.messages.find((message) => message.spoken?.state === "speaking");
-  const workingId = editing?.id;
-  const workingName = editing && messageName(editing);
+  const teamEdits = wishWork.some(({ state }) => state === "working") ? wish?.lead : undefined;
+  const workingId = editing?.id ?? teamEdits?.id;
+  const workingName = editing ? messageName(editing) : teamEdits && messageName({ text: teamEdits.what });
   useEffect(() => {
     if (!workingId || !workingName) return;
     setChatEdit({ messageId: workingId, label: workingName });
@@ -313,8 +322,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
     };
   }, [workingId, workingName, setChatEdit]);
-  // A changed drawing is not in film.json, so every settled change asks for the picture again.
-  const pictureVersion = chat.messages.filter((message) => message.change).map((message) => `${message.id}${message.change?.undone ? "u" : ""}`).slice(-2).join();
+  // A changed drawing is not in film.json, so every settled change of the agent or the team asks for the picture again. The preview takes only a short key.
+  const settled = JSON.stringify([...chat.messages, ...team.wishes.flatMap(({ lead, jobs }) => [lead, ...jobs])].flatMap(({ id, change }) => (change ? [id, change] : [])));
+  const pictureVersion = String([...settled].reduce((sum, sign) => (sum * 31 + sign.charCodeAt(0)) | 0, 0));
   // What the newest answer changed, lit up on the timeline as soon as it is there.
   const newest = chat.messages[chat.messages.length - 1];
   const changed = useMemo(() => (newest?.change && !newest.change.undone && chat.filmId === film.id ? { id: newest.id, fromSec: newest.change.fromSec, toSec: newest.change.toSec } : null), [newest, chat.filmId, film.id]);
@@ -374,7 +384,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             </div>
           ) : null}
 
-          {inFilm && !project.isLoading && (!made || stage !== "cut") ? (
+          {inFilm && !project.isLoading && (stage !== "cut" || (!made && !wish)) ? (
             <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} onVoice={openBooth} />
           ) : null}
 
@@ -398,6 +408,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 onSee={lookAt}
                 onWatch={watchFrom}
                 onUndo={undo.askMessage}
+                team={team}
+                onTeam={() => setChoosingTeam(true)}
+                onUndoWork={undo.askWork}
+                onWords={() => setStage("cut")}
+                onExport={() => setStage("review")}
                 onRecord={openBooth}
                 onSettings={() => setConnecting(true)}
                 onClose={() => showChat(false)}
@@ -446,7 +461,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
                     )}
-                    {stage === "cut" && (
+                    {stage === "cut" && wish && waitingScript ? (
+                      <WordsPage key={film.id} film={film} script={waitingScript} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openBooth} />
+                    ) : null}
+                    {stage === "cut" && !waitingScript && (
                       <EditStage
                         film={film}
                         project={project}
@@ -463,6 +481,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onGoTo={setStage}
                         onRecord={openBooth}
                         changed={changed}
+                        atWork={wishWork.flatMap(({ state, sceneId, job }) => (state === "working" && sceneId ? [{ sceneId, job }] : []))}
+                        teamMakes={wish !== null}
                         pictureVersion={pictureVersion}
                         comments={chatFilmId ? comments : null}
                       />
@@ -472,10 +492,15 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         filmIds={project.filmIds}
                         openId={film.id}
                         onOpen={(id) => void openFilm(id)}
-                        onStarted={async (newFilm) => {
+                        agent={readOnly || !status?.chatAgent ? null : name}
+                        onTeam={() => setChoosingTeam(true)}
+                        onStarted={async (newFilm, forTeam) => {
                           if (!(await project.registerFilm(newFilm))) return false;
-                          setStage("script");
-                          notify("success", `Film started: ${newFilm.id}`);
+                          const refused = forTeam === null ? null : await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
+                          if (refused) notify("danger", refused);
+                          if (forTeam !== null) showChat(true);
+                          setStage(forTeam === null || refused ? "script" : "cut");
+                          if (forTeam === null) notify("success", `Film started: ${newFilm.id}`);
                           return true;
                         }}
                       />
@@ -525,6 +550,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 : <Button tone="ghost" size="md" className="-ml-4" onClick={() => setLater(true)}>Later</Button>}
               onDone={() => { if (connecting) setConnecting(false); else void makers.start(); }}
             />
+          ) : null}
+
+          {choosingTeam && team.team ? (
+            <WhoDoesWhat team={team.team} connections={makers.connections ?? []} onSeat={team.seat} onConnect={() => { setChoosingTeam(false); setConnecting(true); }} onClose={() => setChoosingTeam(false)} />
           ) : null}
 
           <UndoWindow undo={undo} />

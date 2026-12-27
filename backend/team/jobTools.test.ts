@@ -93,7 +93,7 @@ test("Work addresses: text goes to the Lead, a question comes to the page, the a
 
   const given = await turns[1].call("aideos_give_job", { filmId: "work-page", job: "flow", what: "Slower." });
   const id = /id ([0-9a-f-]+)/.exec(given.text)![1];
-  assert.match((await turns[1].call("aideos_job_result", { filmId: "work-page", id })).text, /^Flow: w/);
+  assert.match((await turns[1].call("aideos_job_result", { filmId: "work-page", id })).text, /^Movement: w/);
   assert.ok((await turns[1].call("aideos_give_job", { filmId: "work-page", job: "orchestrator", what: "You lead." })).isError, "a Lead makes no Leads");
   await post(`work/${id}/stop`);
   await until((all) => all[1].state === "stopped");

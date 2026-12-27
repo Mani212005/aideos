@@ -26,6 +26,8 @@ export interface Seen {
   earlier: Array<{ fault: number; now: "gone" | "still there" }>;
 }
 
+/** The button with those words. */
+export const LEAVE_THEM = "Leave them";
 const LEAVE = /^leave (it|them|these)( as (it is|they are))?[.!]?$/i;
 
 /** Names one fault the way everybody reads it. */

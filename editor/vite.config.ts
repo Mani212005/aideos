@@ -57,6 +57,7 @@ import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
 import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
+import { scriptMark } from '../backend/team/scriptStop.ts';
 import { handleBrollRoute } from '../backend/server/routes/broll.ts'
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
@@ -678,7 +679,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 // A fresh checkout can have only the film. A corrupt film must never open as an empty draft.
                 script = screenplayFromFilmShots(readFilm(scriptId)?.shots ?? []);
               }
-              sendJson(res, 200, { ok: true, script });
+              sendJson(res, 200, { ok: true, script, mark: scriptMark(script) });
             } catch (error) {
               sendFilmReadError(res, error);
             }
@@ -689,8 +690,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             void readBody(req).then((body: any) => {
               const { script } = body || {};
               // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
-              writeScriptWithLog(pkgDir, plainTextToTaggedScript(script || ''));
-              sendJson(res, 200, { ok: true, file: `videos/${scriptId}/script.md` });
+              const saved = plainTextToTaggedScript(script || '');
+              writeScriptWithLog(pkgDir, saved);
+              sendJson(res, 200, { ok: true, mark: scriptMark(saved), file: `videos/${scriptId}/script.md` });
             }).catch(err => sendJson(res, 500, { error: String(err) }));
             return;
           }

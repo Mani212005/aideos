@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { connectionManager } from "../agentRun/connections";
-import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
+import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
@@ -21,13 +21,21 @@ import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
 import type { Seat } from "./types";
 
+/** Who checks a film somebody else made, the first ticked one of these. */
+const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
+
 let store: TeamStore | null = null;
 let runner: TeamRunner | null = null;
 
-/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job. */
+/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job, and another ticked one checks the film. */
 export function teamStore(): TeamStore {
   store ??= new TeamStore({
     everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    // Only the owner's ticks count, never how a maker stands now: a job moves to nobody else by itself.
+    checker: ({ agent }) => {
+      const ticked = connectionManager().snapshot().filter(({ id, enabled }) => enabled && id !== agent);
+      return CHECKERS.filter((id) => ticked.some((one) => one.id === id)).map((id) => ({ agent: id }))[0];
+    },
     refuseChoice: (seat) => connectionManager().validateChoice(seat.agent, seat.model, seat.effort),
   });
   return store;
