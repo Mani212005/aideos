@@ -282,30 +282,22 @@ pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
             a: 1.0,
         })
     };
-    let (Some(first), Some(last)) = (keyframes.first(), keyframes.last()) else {
-        return Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        };
+    let (k0, k1, t) = match track::segment_at(keyframes, frame, |k| k.frame.0) {
+        None => {
+            return Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            }
+        }
+        Some(track::Segment::Held(k)) => return colour(k),
+        Some(track::Segment::Between(k0, k1, t)) => (k0, k1, t as f32),
     };
-    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
-        return colour(first);
-    }
-    if frame >= f64::from(last.frame.0) {
-        return colour(last);
-    }
-    let next = keyframes
-        .iter()
-        .position(|k| f64::from(k.frame.0) > frame)
-        .unwrap_or(keyframes.len() - 1);
-    let (k0, k1) = (&keyframes[next - 1], &keyframes[next]);
     let (c0, c1) = (colour(k0), colour(k1));
     if k0.ease != Some(ColorEase::Linear) {
         return c0;
     }
-    let t = ((frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0)) as f32;
     let mix = |a: f32, b: f32| a + (b - a) * t;
     Rgba {
         r: mix(c0.r, c1.r),
@@ -339,23 +331,14 @@ pub fn projection_at(
             matrix,
         }
     };
-    let (first, last) = (keyframes.first()?, keyframes.last()?);
-    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
-        return Some(pose(first));
-    }
-    if frame >= f64::from(last.frame.0) {
-        return Some(pose(last));
-    }
-    let next = keyframes
-        .iter()
-        .position(|k| f64::from(k.frame.0) > frame)
-        .unwrap_or(keyframes.len() - 1);
-    let (k0, k1) = (pose(&keyframes[next - 1]), pose(&keyframes[next]));
-    if keyframes[next - 1].ease != Some(ColorEase::Linear) {
+    let (first, second, t) = match track::segment_at(keyframes, frame, |k| k.frame.0)? {
+        track::Segment::Held(k) => return Some(pose(k)),
+        track::Segment::Between(k0, k1, t) => (k0, k1, t),
+    };
+    let (k0, k1) = (pose(first), pose(second));
+    if first.ease != Some(ColorEase::Linear) {
         return Some(k0);
     }
-    let t = (frame - f64::from(keyframes[next - 1].frame.0))
-        / f64::from(keyframes[next].frame.0 - keyframes[next - 1].frame.0);
     let mut matrix = [0.0; 16];
     for (i, m) in matrix.iter_mut().enumerate() {
         *m = k0.matrix[i] + (k1.matrix[i] - k0.matrix[i]) * t;
