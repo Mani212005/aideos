@@ -11,7 +11,7 @@ import path from "node:path";
 import test from "node:test";
 import { addPicture, pictureTakes, pinPictureTake } from "./cli";
 import { pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures, type PictureRecord } from "./cache";
-import { sha256Hex } from "./png";
+import { encodePng, sha256Hex } from "./png";
 import { picturesFilm, pngFile as png } from "../testSupport/pictureFixtures";
 
 const film = (t: test.TestContext) => picturesFilm(t, "pictures-takes");
@@ -106,6 +106,8 @@ test("pictures stored before takes existed list as Try 1 and Try 2 in date order
     fs.writeFileSync(file, JSON.stringify(record));
   }
   assert.deepEqual(pictureTakes(id, "orb").map((x) => x.take), [1, 2]);
-  addPicture(id, "orb", png(t, "plate").file, { seconds: 1, replace: true });
+  const third = path.join(pkg, "third.png");
+  fs.writeFileSync(third, encodePng({ width: 2, height: 2, rgba: new Uint8Array(16) }));
+  addPicture(id, "orb", third, { seconds: 1, replace: true });
   assert.deepEqual(pictureTakes(id, "orb").map((x) => x.take), [1, 2, 3]);
 });

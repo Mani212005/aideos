@@ -7,16 +7,12 @@
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifFlow";
+import type { DistributionTiming } from "./emitDistribution";
 import type { Node } from "./schema";
+import type { Block } from "../../src/dl/schema";
 
 /** A MatrixGrid block as the film schema holds it. */
-export interface MatrixGridBlock {
-  values: number[][];
-  rowLabel?: string;
-  colLabel?: string;
-  valueLabel?: string;
-  sweep: "row" | "cell";
-}
+export type MatrixGridBlock = Extract<Block, { c: "MatrixGrid" }>;
 
 const MONO = "mono-400";
 
@@ -68,14 +64,6 @@ export function matrixGridLayout(ctx: FlowCtx, block: MatrixGridBlock) {
   return { g, px, rows, cols, aSize, aN, aW, cellSize, cellN, cellW, cellH, gridW, gridH, labelSize, labelN, labels, labelsW, labelsH, gap, width, height };
 }
 
-/** The timing a MatrixGrid's nodes need from the emitter. */
-export interface MatrixGridTiming {
-  start: number;
-  index: number;
-  duration: number;
-  span: { from: number; to: number };
-}
-
 /** A node-level motion track over `[from, to]` of a value per frame. */
 function track(property: "opacity" | "y", value: (f: number) => number, from: number, to: number) {
   return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
@@ -85,7 +73,7 @@ function track(property: "opacity" | "y", value: (f: number) => number, from: nu
  * The MatrixGrid's entering group centred in `rect` with its top at `top`. Each cell lights when the sweep head passes its
  * order (one row at a time, or one cell at a time), `head = sweep * (rows | rows * cols)` over the shot's sweep window.
  */
-export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock, timing: MatrixGridTiming, rect: { x: number; w: number }, top: number): Node {
+export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock, timing: DistributionTiming, rect: { x: number; w: number }, top: number): Node {
   const L = matrixGridLayout(ctx, block);
   const { px } = L;
   const fmt = ctx.format;

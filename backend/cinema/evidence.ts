@@ -111,7 +111,7 @@ export interface CinemaEvidence {
     music: CinemaMusicRecord;
     mix: CinemaMixLevels;
     effects: CinemaEffectRecord[];
-    /** Every planned sound (music or effect) the audio cache could not supply. */
+    /** Every planned sound (music or effect) the audio cache could not supply, and every effect the peak cap keeps from being heard. */
     warnings: string[];
   };
   performance: {

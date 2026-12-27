@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { probeVideo as probeMedia, type VideoFacts } from "../media/probe";
+import type { StatFs } from "../farm/resources";
 
 /**
  * Every journey process works in its own temp dir: the renderer and Chrome write their packages
@@ -39,7 +40,7 @@ export class DiskHeadroomError extends Error {
 }
 
 /** Free space under a directory in GiB; `statfs` is injectable so the guard is testable. */
-export function freeGiB(dir: string, statfs: (p: string) => { bavail: number | bigint; bsize: number | bigint } = fs.statfsSync): number {
+export function freeGiB(dir: string, statfs: StatFs = fs.statfsSync): number {
   const s = statfs(dir);
   return (Number(s.bavail) * Number(s.bsize)) / 1024 ** 3;
 }

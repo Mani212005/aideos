@@ -126,6 +126,10 @@ async function applyEffort(
   return null;
 }
 
+/** What an agent is told after a refused shell command, and how often in one run. */
+const SHELL_REFUSED = "Your shell is not available, so that command did not run. Use only the aideos tools. Go on with the task until it is done, and answer in words.";
+const MAX_REFUSALS_EXPLAINED = 3;
+
 /** Runs the task over ACP and reports what the agent did. */
 export const acpDriver: AgentDriver = {
   // Starts the agent's ACP server, runs one prompt in one session and always ends with the agent process group stopped.
@@ -166,6 +170,8 @@ export const acpDriver: AgentDriver = {
     let sessionId: string | null = null;
     let promptInFlight = false;
     let sawRefusal = false;
+    // True while nothing was said or tried after the last refusal.
+    let stoppedAtRefusal = false;
     let forced = false;
     let message = { id: "", text: "" };
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
@@ -241,12 +247,14 @@ export const acpDriver: AgentDriver = {
           if (update.content.type !== "text") return;
           const id = update.messageId ?? message.id;
           message = id === message.id ? { id, text: tail(message.text + update.content.text, OUTPUT_KEEP) } : { id, text: update.content.text };
+          if (update.content.text.trim()) stoppedAtRefusal = false;
           onEvent({ type: "text", text: update.content.text });
           return;
         }
         case "tool_call":
         case "tool_call_update": {
           const title = update.title ?? toolTitles.get(update.toolCallId) ?? update.name ?? "a tool";
+          if (!toolTitles.has(update.toolCallId)) stoppedAtRefusal = false;
           toolTitles.set(update.toolCallId, title);
           onEvent({ type: "tool", id: update.toolCallId, title, status: update.status ?? "pending" });
           return;
@@ -265,6 +273,9 @@ export const acpDriver: AgentDriver = {
         const decision = decidePermission(params, launch.aideosServerName);
         if (!decision.allowed) {
           sawRefusal = true;
+          stoppedAtRefusal = true;
+          // What the agent still reports about the refused call itself is no new try.
+          if (!toolTitles.has(params.toolCall.toolCallId)) toolTitles.set(params.toolCall.toolCallId, decision.title);
           onEvent({ type: "blocked", title: decision.title });
         }
         return decision.response;
@@ -332,19 +343,18 @@ export const acpDriver: AgentDriver = {
         let response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
         promptInFlight = false;
         let stop: RunStop = endReason ?? response.stopReason;
-        // Antigravity may end empty right after a refused shell command (e.g. trying to grep a spilled tool output).
-        // ACP permission replies carry no text reason, so remind it once inside the same live session.
-        if (stop === "end_turn" && !message.text.trim() && sawRefusal) {
+        // Antigravity ends its turn at a refused shell command, in the middle of the work and often after a sentence about what it is doing.
+        // ACP permission replies carry no text reason, so it is told why inside the same live session, where it goes on.
+        for (let refusals = 0; stop === "end_turn" && stoppedAtRefusal && refusals < MAX_REFUSALS_EXPLAINED; refusals++) {
+          stoppedAtRefusal = false;
+          message = { id: "", text: "" };
           promptInFlight = true;
-          response = await ctx.request("session/prompt", {
-            sessionId: session.sessionId,
-            prompt: [{ type: "text", text: "Your shell is not available. Use only the aideos tools, and answer in words." }],
-          });
+          response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: SHELL_REFUSED }] });
           promptInFlight = false;
           stop = endReason ?? response.stopReason;
-          if (stop === "end_turn" && !message.text.trim()) {
-            return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
-          }
+        }
+        if (stop === "end_turn" && sawRefusal && (stoppedAtRefusal || !message.text.trim())) {
+          return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
         }
         return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
       });

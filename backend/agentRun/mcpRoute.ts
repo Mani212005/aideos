@@ -112,7 +112,7 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
   const handoverDir = runner.handoverDir();
   const handoverDirs = handoverDir ? [handoverDir] : [];
-  return serve(req, res, body, film ? createChatMcpServer(film) : createMcpServer({ remote: true, handoverDirs }));
+  return serve(req, res, body, film ? createChatMcpServer(film, { handoverDirs }) : createMcpServer({ remote: true, handoverDirs }));
 }
 
 // Answers one request with a server of its own.

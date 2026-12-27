@@ -11,6 +11,7 @@
 import type { Film } from "../../src/dl/schema";
 import type { TimedWord } from "../pcm";
 import { FPS } from "../../src/dl/scene/projection";
+import { norm } from "./text";
 
 /** Measured narration for a film: one segment per shot, with word-level offsets. */
 export interface NarrationTiming {
@@ -96,12 +97,11 @@ export function createCues(timing: NarrationTiming, fps: number = FPS, options: 
   const matches = (shotId: string, phrase: string): { segment: NarrationTiming["segments"][number]; wanted: string[]; starts: number[] } => {
     const segment = bySegment.get(shotId);
     if (!segment) throw new Error(`No shot "${shotId}" in the measured narration.`);
-    const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const wanted = phrase.split(/\s+/).map(normalize).filter(Boolean);
+    const wanted = phrase.split(/\s+/).map(norm).filter(Boolean);
     if (!wanted.length) throw new Error(`Cue phrase "${phrase}" in shot "${shotId}" must contain a spoken word.`);
     const starts: number[] = [];
     for (let i = 0; i + wanted.length <= segment.words.length; i++) {
-      if (wanted.every((w, k) => normalize(segment.words[i + k].word) === w)) starts.push(i);
+      if (wanted.every((w, k) => norm(segment.words[i + k].word) === w)) starts.push(i);
     }
     return { segment, wanted, starts };
   };
@@ -110,22 +110,18 @@ export function createCues(timing: NarrationTiming, fps: number = FPS, options: 
     const hit = edge === "start" ? segment.words[start] : segment.words[start + wanted.length - 1];
     return Math.round((edge === "start" ? hit.startSec : hit.endSec) * fps);
   };
+  // Resolves a phrase to its first occurrence; `unique` refuses a phrase spoken more than once.
+  const resolve = (shotId: string, phrase: string, edge: "start" | "end", unique: boolean): number => {
+    const collapsed = options.collapsed?.get(shotId);
+    if (collapsed !== undefined) return collapsed;
+    const { segment, wanted, starts } = matches(shotId, phrase);
+    if (starts.length === 0) throw new Error(`"${phrase}" is not spoken in shot "${shotId}": ${segment.text}`);
+    if (unique && starts.length > 1) throw new Error(`"${phrase}" is spoken ${starts.length} times in shot "${shotId}" (ambiguous, at words ${starts.map((i) => i + 1).join(", ")}): use a longer phrase that is said only once`);
+    return frameOf(segment, wanted, starts[0], edge);
+  };
   // Preserves first-match behavior for ordinary visual cues that are not decisive events.
-  const word = (shotId: string, phrase: string, edge: "start" | "end" = "start"): number => {
-    const collapsed = options.collapsed?.get(shotId);
-    if (collapsed !== undefined) return collapsed;
-    const { segment, wanted, starts } = matches(shotId, phrase);
-    if (starts.length === 0) throw new Error(`"${phrase}" is not spoken in shot "${shotId}": ${segment.text}`);
-    return frameOf(segment, wanted, starts[0], edge);
-  };
+  const word = (shotId: string, phrase: string, edge: "start" | "end" = "start"): number => resolve(shotId, phrase, edge, false);
   // Requires a unique spoken phrase for an exact decisive event.
-  const wordOnce = (shotId: string, phrase: string, edge: "start" | "end" = "start"): number => {
-    const collapsed = options.collapsed?.get(shotId);
-    if (collapsed !== undefined) return collapsed;
-    const { segment, wanted, starts } = matches(shotId, phrase);
-    if (starts.length === 0) throw new Error(`"${phrase}" is not spoken in shot "${shotId}": ${segment.text}`);
-    if (starts.length > 1) throw new Error(`"${phrase}" is spoken ${starts.length} times in shot "${shotId}" (ambiguous, at words ${starts.map((i) => i + 1).join(", ")}): use a longer phrase that is said only once`);
-    return frameOf(segment, wanted, starts[0], edge);
-  };
+  const wordOnce = (shotId: string, phrase: string, edge: "start" | "end" = "start"): number => resolve(shotId, phrase, edge, true);
   return { at, from: (id) => at(id, 0), to: (id) => at(id, 1), word, wordOnce, durationFrames, collapsed: options.collapsed };
 }

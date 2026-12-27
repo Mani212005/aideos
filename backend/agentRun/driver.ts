@@ -36,6 +36,8 @@ export interface RunOutcome {
   errorText?: string;
   /** What to do about it, when the driver knows (a sign-in command, a version to install). */
   hint?: string;
+  /** The saved conversation is gone. A fresh turn needs the previous messages. */
+  sessionLost?: boolean;
 }
 
 /** What one run needs. */

@@ -5,23 +5,20 @@
  */
 
 import { EXPO, MS, frames } from "../../src/dl/motion";
+import { accentAt } from "../../src/dl/tokens";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, type FlowCtx } from "./emitSerifFlow";
 import { outerShadowFilter } from "./emitNodeGraph";
 import type { Asset, Node } from "./schema";
+import type { Block } from "../../src/dl/schema";
 
-/** A Kicker block as the film schema holds it. */
-export interface KickerBlock { c: "Kicker"; text: string }
-/** A Divider block. */
-export interface DividerBlock { c: "Divider" }
-/** An IconLabel block. */
-export interface IconLabelBlock { c: "IconLabel"; text: string }
-/** A ProgressBar block. */
-export interface ProgressBarBlock { c: "ProgressBar"; value: number; label?: string; chapters?: number }
-/** A CodeBlock block. */
-export interface CodeBlockBlock { c: "CodeBlock"; code: string; language?: string; caption?: string }
-/** A Card block. */
-export interface CardBlock { c: "Card"; title: string; body?: string; tag?: string; state: "idle" | "active" }
+/** The film schema's blocks this module lowers. */
+export type KickerBlock = Extract<Block, { c: "Kicker" }>;
+export type DividerBlock = Extract<Block, { c: "Divider" }>;
+export type IconLabelBlock = Extract<Block, { c: "IconLabel" }>;
+export type ProgressBarBlock = Extract<Block, { c: "ProgressBar" }>;
+export type CodeBlockBlock = Extract<Block, { c: "CodeBlock" }>;
+export type CardBlock = Extract<Block, { c: "Card" }>;
 
 /** Any block this module lowers. */
 export type SimpleBlock = KickerBlock | DividerBlock | IconLabelBlock | ProgressBarBlock | CodeBlockBlock | CardBlock;
@@ -96,12 +93,6 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   }
   if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not measured against Chrome";
   return undefined;
-}
-
-/** A `#RRGGBB` colour at an alpha as the CSS `rgba()` string `accentAt` of tokens.ts writes. */
-function accentRgba(hex: string, alpha: number): string {
-  const channel = (i: number) => parseInt(hex.slice(i, i + 2), 16);
-  return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`;
 }
 
 /** A box in render pixels. */
@@ -286,7 +277,7 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
   const radius = ctx.layout.radius.inner + 4;
   const box = snap(x0, top, L.width, L.height);
   const shadows = active
-    ? [{ dy: 16, blur: 36, color: "rgba(0, 0, 0, 0.25)" }, { dy: 0, blur: 24, color: accentRgba(accent, 0.25) }]
+    ? [{ dy: 16, blur: 36, color: "rgba(0, 0, 0, 0.25)" }, { dy: 0, blur: 24, color: accentAt(accent, 0.25) }]
     : [{ dy: 8, blur: 24, color: "rgba(0, 0, 0, 0.15)" }];
   const shadow = cardShadowSvg(box, radius, shadows);
   const assetId = `svg-${id}-shadow`;

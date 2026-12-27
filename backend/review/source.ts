@@ -14,6 +14,7 @@ import path from "node:path";
 import { buildTimeline, lookBox, nodeBox, solveCam } from "../../src/dl/camera";
 import { stageSegments, stageTimeline, type StageSpan } from "../stageTimeline";
 import { MS } from "../../src/dl/motion";
+import { formatForSize } from "../../src/dl/delivery";
 import { parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
 import type { Scene } from "../../src/dl/scene/types";
@@ -112,11 +113,6 @@ export interface FilmFacts {
 }
 
 const FRAME = { width: 1920, height: 1080 };
-
-// Names the format a viewport is: taller than wide is the reel.
-export function formatOfViewport(viewport: ReviewViewport): "long" | "reel" {
-  return viewport.height > viewport.width ? "reel" : "long";
-}
 
 // Lists the camera moves of a Three stage as they appear in one output: the compiled track (without the hold push-in, which is not a move) projected into that viewport.
 function projectedCameraMoves(scene: Scene, fps: number, viewport: ReviewViewport): CameraFacts {
@@ -302,7 +298,7 @@ export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): Fil
     ...story,
     direction,
     ...(declaredEdits ? { declaredEdits } : {}),
-    endCard: endCardFacts(film, formatOfViewport(viewport)),
+    endCard: endCardFacts(film, formatForSize(viewport.width, viewport.height)),
   };
 }
 
@@ -332,7 +328,7 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
     shotBoundaries.push(acc);
   });
   if (scene) {
-    const stageTime = stageTimeline(film, formatOfViewport(viewport));
+    const stageTime = stageTimeline(film, formatForSize(viewport.width, viewport.height));
     const boundaryFrames = shotBoundaries.map((t) => Math.round(t * fps));
     const { carry, clipStarts } = sceneBoundaries(scene, boundaryFrames, fps, stageTime.visibleAt);
     const three = scene.renderer === "three";
@@ -368,7 +364,7 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
       filmId: film.id, kind: "scene", stageSpans: stageTime.spans, durationSec: total, fps, shotBoundaries, shotDurations: durations,
       camera: three ? projectedCameraMoves(scene, fps, viewport) : sceneCameraMoves(scene, fps), boundaries: carry,
       clipStarts, nodeOverlaps: [], voiceoverSec, planShots, cameraKeyframes,
-      ...(three ? { format: formatOfViewport(viewport), viewport } : {}),
+      ...(three ? { format: formatForSize(viewport.width, viewport.height), viewport } : {}),
     };
   }
   const { camera, starts, durations: timedDurations } = nodeGraphCamera(film, voiceoverSec);

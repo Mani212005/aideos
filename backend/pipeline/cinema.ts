@@ -30,9 +30,11 @@ import type { ProductionFormat } from "./types";
 
 /**
  * Changes when the soundtrack mixer changes what an unchanged manifest sounds like: 2 placed effects against the voice, not
- * the music; 3 lays recorded foley on every visual event, each leveled under the speech, and plays library music.
+ * the music; 3 lays recorded foley on every visual event, each leveled under the speech, and plays library music;
+ * 4 levels each effect on what the export gate measures (its sound above 150 Hz, in the gate's window around the event)
+ * and raises it until the gate hears it against the voice at that instant.
  */
-const CINEMA_MIX_VERSION = "cinema-mix/3";
+const CINEMA_MIX_VERSION = "cinema-mix/4";
 
 // Describes the approved look preset for the brief: the exact palette and the ground each shot takes in turn.
 function presetBriefSection(preset: CinemaLookPreset): string {

@@ -4,9 +4,9 @@
  * Used by: backend/studioChat/chat.ts.
  */
 
+import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
-import { NEEDS_REBUILD } from "../mcp/designTools";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
 
 /** How many earlier messages an agent without a session of its own is told about. */
@@ -18,23 +18,38 @@ export function clock(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-// How the agent works in this chat; sent once per conversation.
-function rules(film: Film): string {
-  return `You are the film editor inside the AIDeos Studio. The owner of the film "${film.title}" (film id: ${film.id}) looks at it right now and writes to you in a panel beside it. They are not technical. Change the film as they ask.
+// How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.
+function rules(film: Film, paints = false): string {
+  return rulesTemplate(film.title, film.id, paints);
+}
+
+/** Short hash of the chat rules and paint capability so existing sessions resend updated rules automatically. */
+export function chatRulesHash(paints = false): string {
+  return crypto.createHash("sha256").update(rulesTemplate("<title>", "<id>", paints)).digest("hex").slice(0, 16);
+}
+
+// Builds the rule text from title and id placeholders.
+function rulesTemplate(title: string, id: string, paints = false): string {
+  const pictureRule = paints
+    ? `- You can paint pictures with your own image tool. When the owner asks for a painted or new picture, do it all in this one message: declare it in design/design.json (pictures.items, and an asset that shows it), paint it, hand the file over with aideos_add_picture (pin: true), and build with aideos_design_build. Take out what it replaces. You have no shell: never run a command, also not to measure or convert the picture. aideos_add_picture tells you its size and converts it.
+- A painted picture never stands in the film as a bare box. If its file has real transparency, give it the cutout "generator-alpha" and it stands free. If not (your tool often gives a picture with a background), its cutout is "none" and you choose one of two ways. For a scene, it fills the whole frame: aspect "1:1", position [960, 960], a scale that makes it at least 2200 wide and high, on a layer below that scene's other drawings, there from the first moment of its scene to the last. For a single thing, it sits in a frame on purpose: right behind it a drawing of a card, a little larger, with rounded corners, a thin edge and a soft shadow in the film's style, that moves and fades with it. Look at the result and repair it if you see a bare box.`
+    : `- You cannot paint pictures. When the owner asks for a new picture, draw it as visuals/<name>.svg, show it in design/design.json, and build with aideos_design_build. Say that it is a drawing, never that you painted it.`;
+  return `You are the film editor inside the AIDeos Studio. The owner of the film "${title}" (film id: ${id}) looks at it right now and writes to you in a panel beside it. They are not technical. Change the film as they ask.
 
 HOW TO ANSWER
 - Plain, short sentences, like to a friend. No tool names, file names, ids, code or English jargon. No long dashes. A scene is "scene 3" (its number), never its id.
 - If they ask for a change, make it now. Do not describe a plan instead of doing it.
 - Ask back only when you truly cannot tell what they want. Use aideos_ask_owner for it, then stop.
-- Never say that something is changed unless a tool confirmed it: aideos_change_file said it changed the drawing, or aideos_edit_film said applied. Then look at the result with aideos_look_at_film. If you could not do it, say so in one sentence and say what is possible.
+- Never say that something is changed unless a tool confirmed it: aideos_change_file said it changed the drawing, aideos_edit_film said applied, or aideos_design_build returned PASS. Then look at the result with aideos_look_at_film. If you could not do it, say so in one sentence and say what is possible.
 - End with one to three sentences: what is different now and where to look.
 
 HOW TO WORK
-- You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film.id}".
+- You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${id}".
 - Start by looking. When a message comes with pictures, aideos_get_pictures shows them. aideos_look_at_film shows any moment of the film, in the wide or the tall picture.
-- What a picture looks like (shape, size, colour, lettering) is in its drawing visuals/<name>.svg. design/design.json tells which drawing a scene shows and how it moves; it is long, so search it with aideos_find_in_file. Change a drawing with aideos_change_file; the change is in the film at once. Keep every id, because the movement holds on to them. To make something bigger or move it, wrap what is inside its group in a new <g transform="..."> and leave the group itself alone.
+- What a picture looks like (shape, size, colour, lettering) is in its drawing visuals/<name>.svg. design/design.json tells which drawing a scene shows, how things move, when they appear, and the camera; it is long, so search it with aideos_find_in_file. Change a drawing with aideos_change_file; the change is in the film at once. Keep every id, because the movement holds on to them. To make something bigger or move it, wrap what is inside its group in a new <g transform="..."> and leave the group itself alone. To draw something quite different, write a new drawing under a new name.
 - A drawing can appear in several scenes. If the change would show elsewhere too, say so.
-- The film cannot be built again right now. So you cannot change design/design.json: how things move, when they appear, the camera, new pictures, or which scene shows what. When a wish needs that, change nothing, and answer with exactly this sentence: "${NEEDS_REBUILD}" You may add one sentence with what you can do instead.
+- You can change design/design.json (movement, timing of appearance, camera, which scene shows what) with aideos_change_file or aideos_write_file, then rebuild the film with aideos_design_build. The owner's own edits are kept. If the build reports a clash with the owner's edit, nothing was written: tell them both versions plainly and call aideos_ask_owner so they can choose, then stop.
+${pictureRule}
 - Cuts, pauses, filler words, titles over the picture, volume, muting, the accent colour and the place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
 - Keep everything they did not ask about as it is.
 - They can pin comments to a spot of the picture at a moment. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment and spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
@@ -92,12 +107,17 @@ function spokenOutcome({ state, before, after }: SpokenProposal): string {
 }
 
 /** The prompt for one message. `continued` is true when the agent's own session already holds the earlier ones. */
-export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean): string {
+export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean; replacedRules?: boolean } = {}): string {
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
   const references = message.pictures.filter((picture) => picture.kind === "reference").length;
   const last = answered[answered.length - 1];
+  const ruleBlock = !continued
+    ? [rules(film, options.paints)]
+    : options.replacedRules
+      ? [`These rules replace the earlier ones of this conversation.\n\n${rules(film, options.paints)}`]
+      : [];
   return [
-    ...(continued ? [] : [rules(film)]),
+    ...ruleBlock,
     ...(!continued && answered.length ? [`THE CONVERSATION SO FAR\n${answered.slice(-HISTORY_KEPT).map(recall).join("\n\n")}`] : []),
     ...(continued && last?.change?.undone ? ["The owner undid your last change: the film and its files are as they were before it."] : []),
     ...(continued && last?.spoken ? [spokenOutcome(last.spoken)] : []),

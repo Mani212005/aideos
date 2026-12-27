@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Film as FilmIcon } from "lucide-react";
 import type { Block, Film, Shot } from "../../../src/dl/schema";
-import { withShotFootage } from "../../../src/dl/footageWiring";
+import { holdsAnyClip, withShotFootage } from "../../../src/dl/footageWiring";
 import { Badge, Button, Note, Spinner } from "./ui";
 
 interface BrollJob {
@@ -31,11 +31,6 @@ export interface LookFootageProps {
 // True when the shot already holds a clip block that points at this source.
 function holdsClip(blocks: Block[], src: string): boolean {
   return blocks.some((b) => b.c === "AnalogyInset" && b.src === src);
-}
-
-// True when the shot holds a clip block with any source.
-function holdsAnyClip(blocks: Block[]): boolean {
-  return blocks.some((b) => b.c === "AnalogyInset" && Boolean(b.src));
 }
 
 // True when the shot at this index needs a clip, has none, and its previous shot does not hold one. The film schema rejects two clip blocks in a row, so a shot after a clip stays unwired.
