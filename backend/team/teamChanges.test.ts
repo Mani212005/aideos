@@ -9,8 +9,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { followCut } from "../../src/dl/scene/followCut";
+import type { Film } from "../../src/dl/schema";
 import { DEFAULT_CAPTION_PLACEMENT_BY_FORMAT } from "../../src/dl/captionPlacement";
-import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { editProgramSchema } from "../editPlanner/schema";
+import { changedParts, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { sendMessage, undoMessage } from "../studioChat/chat";
 import { readConversation, takeSnapshot, writeConversation } from "../studioChat/store";
 import { designedFilm, filesOf } from "../testSupport/designedFilm";
@@ -18,6 +23,8 @@ import { teamDesk } from "../testSupport/teamDesk";
 import { teamRunner } from "./studioTeam";
 
 interface Design { accent?: string; camera: Array<{ at: string; zoom?: number }> }
+// A value as a file holds it.
+const plain = (value: unknown): unknown => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 const CHIP = "visuals/chip.svg";
 
 // A designed film with a team, and the changes two jobs make in these tests: one redraws the chip, the other moves the camera and builds.
@@ -54,6 +61,32 @@ async function desk(t: test.TestContext) {
   const save = (change: object) => writeFilm(film, { ...stored().film, ...change }, { owner: true, baseRev: stored().rev });
   return { ...team, film, pkg, read, giveFor, redraw, moveCamera, end, stored, zoomed, save };
 }
+
+test("the owner cuts the film after a job changed the artwork: Undo brings the old artwork to the right words, and the cut put back gives the first film", async (t) => {
+  const { give, moveCamera, end, post, stored, save } = await desk(t);
+  // Takes two seconds out as the Studio does; the way back pulls the same stretch in again.
+  const cut = (from: Film): Film => {
+    const done = applyEditProgram(convertFilmToLayeredFilm(from), editProgramSchema.parse([{ op: "trim_range", fromSec: 9, toSec: 11 }]));
+    assert.deepEqual(done.rejected, []);
+    return convertLayeredFilmToFilm(done.film, from);
+  };
+  const first = stored().film;
+  const job = await give("flow", "come closer");
+  await moveCamera(job);
+  assert.ok((await end(job)).change);
+  save(cut(stored().film));
+  const owners = stored().film;
+
+  const undone = await post(`work/${job.work.id}/undo`);
+  assert.equal(undone.status, 200, JSON.stringify(undone.body));
+  const now = stored().film;
+  assert.deepEqual(now.shots.map(({ id, dur }) => [id, dur]), owners.shots.map(({ id, dur }) => [id, dur]), "the cut stays");
+  assert.deepEqual(plain(now.scene), plain(cut(first).scene), "the old artwork is where the cut puts it");
+
+  const back = followCut(now, { ...now, shots: first.shots, audioClips: first.audioClips, soundtrack: first.soundtrack });
+  assert.equal(JSON.stringify(plain(back.scene)), JSON.stringify(plain(first.scene)));
+  assert.deepEqual(changedParts(first, back), []);
+});
 
 test("two jobs at once: each is taken back alone, and in the end the film is as it was, byte for byte", async (t) => {
   const { pkg, give, redraw, moveCamera, end, post, read, zoomed } = await desk(t);

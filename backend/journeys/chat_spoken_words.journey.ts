@@ -83,7 +83,9 @@ function record(slug: string, lines: string[], hz: number) {
 }
 
 // Checks that only the second line changed: the rest is heard sample for sample, everything after it is moved by one amount, and what the owner chose is still there.
-function checkFollowed(slug: string, before: { film: Film; words: ReturnType<typeof wordsOf>; wav: ReturnType<typeof samplesOf> }, owner = false): void {
+// It puts the film back as the change left it and builds it, so it runs only after the Studio is closed: an open Studio takes both for somebody else's edits, and its Undo arrows then have other steps.
+function checkFollowed(slug: string, before: { film: Film; words: ReturnType<typeof wordsOf>; wav: ReturnType<typeof samplesOf> }, said: Record<string, string>, owner = false): void {
+  for (const [name, bytes] of Object.entries(said)) fs.writeFileSync(path.join(packageOf(slug), name), Buffer.from(bytes, "base64"));
   const [film, words, wav] = [readFilm(slug)!, wordsOf(slug), samplesOf(slug)];
   const count = (text: string) => text.split(" ").length;
   const [first, oldEnd, newEnd] = [count(SCENE_BEATS[0]), count(SCENE_BEATS[0]) + count(SCENE_BEATS[1]), count(SCENE_BEATS[0]) + count(NEW_LINE)];
@@ -137,6 +139,9 @@ async function standInVoice(): Promise<{ url: string; close: () => void }> {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
+// The owner takes a moment to read: far longer than the 3 s after its message in which the Studio counts film updates as the agent's.
+const ownerReads = () => new Promise((resolve) => setTimeout(resolve, 10_000));
+
 // Waits for the Studio to have written something.
 async function waitUntil(done: () => boolean, what: string): Promise<void> {
   for (const end = Date.now() + 20_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
@@ -183,17 +188,18 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
   await designedFilm(slug);
   ownerEdits(slug);
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
+  let said: Record<string, string> = {};
   await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
     for (const text of [SCENE_BEATS[1], NEW_LINE, "The same voice says only this line again."]) assert.ok(await page.eval(says(text)), `the panel does not show: ${text}`);
     assert.deepEqual(filesOf(slug), start, "the film changed before the owner agreed");
+    // The owner reads the card before agreeing, and the change before taking it back, longer than the agent's message lasts.
+    await ownerReads();
     await page.clickButton("Change it");
     await page.waitFor(`document.querySelector('[data-testid="chat-change"], [data-testid="chat-spoken"] [role="alert"]')`, "the change to be shown", 60_000);
     assert.ok(await page.eval(says("Scene 2: its words")), String(await page.eval(`document.querySelector('[data-testid="film-chat"]').innerText`)));
-    const said = filesOf(slug);
-    checkFollowed(slug, before);
-    // The build above was only a check; Undo is for the film as the chat left it.
-    for (const [name, bytes] of Object.entries(said)) fs.writeFileSync(path.join(packageOf(slug), name), Buffer.from(bytes, "base64"));
+    said = filesOf(slug);
+    await ownerReads();
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
     await page.waitFor(says("Undone. The film is as it was before."), "the Undo");
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");
@@ -208,6 +214,7 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
       for (const name of voiceFiles) assert.equal(now[name], files[name], `${name} did not follow the film on ${arrow}`);
     }
   });
+  checkFollowed(slug, before, said);
 });
 
 journey("Spoken words in the chat: with the owner's own recording only they say the new line, once, and no computer voice does", async (ctx) => {
@@ -218,6 +225,7 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
   ownerEdits(slug);
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
   const { "script.md": _script, ...voiceAndFilm } = start;
+  let said: Record<string, string> = {};
   await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
     assert.ok(await page.eval(says("Your own voice speaks this film, so you record only this line.")));
@@ -232,9 +240,7 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
     const attached = await attachVoiceBoothTake({ filmId: slug, takeId: line.takeId, readScript: `[NARRATION] ${NEW_LINE}`, align: () => line.words });
     assert.equal(attached.captions.status, "retimed", attached.captions.message);
     assert.equal(JSON.parse(fs.readFileSync(path.join(packageOf(slug), "narration.json"), "utf8")).ttsBackend, "own-recording");
-    const said = filesOf(slug);
-    checkFollowed(slug, before, true);
-    for (const [name, bytes] of Object.entries(said)) fs.writeFileSync(path.join(packageOf(slug), name), Buffer.from(bytes, "base64"));
+    said = filesOf(slug);
 
     await page.eval("history.replaceState(null, '', location.pathname + '#cut')");
     await page.reload();
@@ -244,4 +250,5 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");
     assert.ok(fs.existsSync(path.join(packageOf(slug), "voice-booth/takes", line.takeId, "master.wav")), "the owner's recording of the new line is gone");
   });
+  checkFollowed(slug, before, said, true);
 });

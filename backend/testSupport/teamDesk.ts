@@ -103,7 +103,7 @@ export async function teamDesk(t: test.TestContext, film: string) {
     const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(work.id))!;
     return { work, turn, call: turn.call };
   };
-  return { folder, owner, post, give, until, turns, runner, make };
+  return { folder, store, owner, post, give, until, turns, runner, make };
 }
 
 /** One MCP request, answered with its result or its HTTP refusal. */

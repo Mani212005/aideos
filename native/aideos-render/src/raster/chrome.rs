@@ -340,18 +340,7 @@ fn caption_rows(widths: &[f64], fixed_breaks: Option<&[usize]>, inner: f64) -> V
                     .min_by(|x, y| x.1.total_cmp(&y.1));
                 match best {
                     Some((i, _, _)) => vec![i],
-                    None => {
-                        let mut out = Vec::new();
-                        let mut used = 0.0;
-                        for (i, w) in widths.iter().enumerate() {
-                            if used > 0.0 && used + w > inner {
-                                out.push(i);
-                                used = 0.0;
-                            }
-                            used += w;
-                        }
-                        out
-                    }
+                    None => captions::greedy_breaks(widths.iter().copied(), inner),
                 }
             }
         }

@@ -47,7 +47,7 @@ import { useFilmChat } from "./state/useFilmChat";
 import { whyNot } from "./components/team/teamWords";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import type { Format } from "./formats";
-import { previewAccent } from "../../src/projectTheme";
+import { previewAccent, withAccent } from "../../src/projectTheme";
 import { usePreviewController } from "./preview/previewController";
 
 /**
@@ -175,7 +175,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   /** Change the accent colour on the film itself rather than holding a parallel copy in the shell. */
   const setAccent = useCallback(
     (next: string) => {
-      commit({ ...film, accent: next, theme: { ...(film.theme ?? {}), accent: next } }, "Change accent colour");
+      commit(withAccent(film, next), "Change accent colour");
     },
     [commit, film],
   );
@@ -335,10 +335,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  // Everything the agent writes for one message is one step in Undo.
+  // Everything the agent writes for one message is one step in Undo, and so is the new line it speaks when the owner says so.
   const { setChatEdit } = project;
-  const workingId = chat.working?.id;
-  const workingText = chat.working?.text;
+  const editing = chat.working ?? chat.messages.find((message) => message.spoken?.state === "speaking");
+  const workingId = editing?.id;
+  const workingText = editing?.text;
   useEffect(() => {
     if (!workingId || !workingText) return;
     setChatEdit({ messageId: workingId, label: `"${workingText.slice(0, 40)}"` });

@@ -13,11 +13,11 @@ import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
 import { buildTimeline } from "../../src/dl/camera";
 import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
-import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
+import { VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { pictureLocalBox } from "../pictures/bounds";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, num, numbers, parseTransform, pathPoints, styleValue, type Affine, type Box } from "./svgBounds";
-import { sceneToFrame, stateMatrix } from "./insetRegion";
+import { placeChain, sceneToFrame, stateMatrix } from "./insetRegion";
 import { canvasChannels, channels, composite, contrastRatio, drawnOpacity, drawnPictures, invert, placement, PICTURE_THRESHOLDS, relativeLuminance, type DrawnPicture } from "./pictures";
 import type { DesignFinding } from "./types";
 
@@ -138,19 +138,7 @@ interface PlacedPart {
 
 /** Places one part of an SVG entity at a frame (base maps scene units to the target space), or null when it is not visible. */
 function placePart(entity: CompiledEntity, part: Part, base: Affine): PlacedPart | null {
-  const states = entity.elementStates ?? {};
-  let m = multiply(base, placement(entity));
-  let opacity = entity.transform.opacity;
-  let drawOn = 1;
-  for (const link of part.chain) {
-    const state = link.id ? states[link.id] : undefined;
-    m = multiply(m, link.transform);
-    if (state) {
-      m = multiply(m, stateMatrix(state));
-      opacity *= elementOpacity(state, link.opacity);
-      drawOn = Math.min(drawOn, state.drawOn);
-    } else opacity *= link.opacity;
-  }
+  const { m, opacity, drawOn } = placeChain(entity.elementStates ?? {}, part.chain, multiply(base, placement(entity)), entity.transform.opacity);
   if (opacity <= VISIBLE_OPACITY_MIN) return null;
   // A stroke-only part with nothing drawn on yet has no ink.
   if (part.strokeOnly && drawOn <= 0.02) return null;

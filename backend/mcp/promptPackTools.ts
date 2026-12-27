@@ -8,11 +8,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { loadPromptPackInput } from "../promptPack/load";
 import { buildPromptPack } from "../promptPack/promptPack";
-
-/** Wraps text in the content shape MCP tool results use. */
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
-}
+import { text } from "./takeTools";
 
 /** A character the agent describes once for the whole film. */
 const characterSchema = z.object({

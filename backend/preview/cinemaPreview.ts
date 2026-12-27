@@ -1,5 +1,5 @@
 /**
- * File Description: Persistent warm Metal/software Cinema preview engine for Studio scrubbing, single-shot previews, and 3-Way Look Test generation.
+ * File Description: Persistent warm Metal/software Cinema preview engine for Studio scrubbing, single-shot previews, and 3-Way Look Test generation. A film's cadence holds its pictures in the preview as in the film.
  * Inputs and outputs: Cinema films/manifests, frame indices, and look presets -> PNG/JPEG preview frames, mixed audio stems, shot clips, and look-test cards.
  * Used by: backend/preview/previewRoutes.ts, backend/preview/cinemaRoutes.ts, backend/preview/cinemaPreview.test.ts.
  */
@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
+import { CADENCE_SPECS } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
 import { renderCinemaSoundtrack } from "../cinema/craft/audioSynth";
@@ -21,6 +22,7 @@ import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwar
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
   buildPackedFrames,
+  heldFrameContext,
   loadCinemaManifest,
   loadTimedWords,
   prepareNarration,
@@ -30,6 +32,7 @@ import { loadCinemaScene, type CinemaSceneProgram } from "../cinema/sceneProgram
 import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
+import { savedProductionControls } from "../pipeline/runState";
 import { encodeRawPng } from "../pictures/png";
 import type { NativeFormat } from "../renderIr/emit";
 import type { FrameEncoding, PreviewFrame, PreviewSessionInfo } from "./previewEngine";
@@ -195,7 +198,15 @@ interface CinemaSession {
   captionRects: Record<string, ScreenRect>;
   focalRects: Record<string, ScreenRect>;
   hudCheck: HudCheckSummary;
+  /** Frames each drawn picture is held (the film's cadence), so the preview moves like the film. */
+  holdFrames: number;
   info: Extract<PreviewSessionInfo, { supported: true }>;
+}
+
+// Frames each drawn picture of a film is held: its cadence's hold (saved with its run), or 1 without a cadence.
+function filmHoldFrames(slug: string): number {
+  const cadence = savedProductionControls(slug)?.cadence;
+  return cadence ? CADENCE_SPECS[cadence].holdFrames : 1;
 }
 
 /** Result returned for one preset in the 3-Way Look Test Style Scout. */
@@ -416,6 +427,7 @@ export function createCinemaPreviewEngine() {
     const previewWidth = manifest.width >= 1080 ? Math.round(manifest.width / 2) : manifest.width;
     const previewHeight = manifest.height >= 1080 ? Math.round(manifest.height / 2) : manifest.height;
 
+    const holdFrames = filmHoldFrames(film.id);
     const sessionId = hashKey({
       v: "cinema-preview-1",
       slug: film.id,
@@ -424,6 +436,7 @@ export function createCinemaPreviewEngine() {
       manifest,
       words,
       refresh: opts?.refresh ?? null,
+      ...(holdFrames > 1 ? { holdFrames } : {}),
     });
 
     const existing = sessions.get(sessionId);
@@ -486,6 +499,7 @@ export function createCinemaPreviewEngine() {
       captionRects,
       focalRects,
       hudCheck,
+      holdFrames,
       info,
     };
     sessions.set(sessionId, session);
@@ -504,7 +518,7 @@ export function createCinemaPreviewEngine() {
       throw new Error(`Cinema preview session "${sessionId}" expired.`);
     }
     const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
-    const ctx = resolveFrameContext(session.timeline, clamped);
+    const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
     const stage = new CinemaStageBuilder(
       session.atlas.meta,
       clamped,
@@ -699,7 +713,8 @@ export function createCinemaPreviewEngine() {
       resolved.manifestPath,
       resolved.manifest.scene,
     );
-    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest });
+    const holdFrames = filmHoldFrames(slug);
+    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}) });
     const outDir = path.join(rootDir, "shots", key);
     fs.mkdirSync(outDir, { recursive: true });
     const tmpManifestPath = path.join(outDir, "manifest.json");
@@ -719,6 +734,7 @@ export function createCinemaPreviewEngine() {
       outDir,
       width,
       height,
+      holdFrames,
     });
     shotClips.set(key, res.mp4Path);
     while (shotClips.size > MAX_SHOT_CLIPS) {

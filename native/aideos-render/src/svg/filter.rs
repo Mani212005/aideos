@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::color::{parse_color, Rgba};
-use super::{attributes, bbox_coord, err, num_attr, number_list, opacity_value, SvgError};
+use super::color::Rgba;
+use super::{attributes, bbox_coord, color_with_opacity, err, num_attr, number_list, SvgError};
 
 /// The colour space a primitive operates in (`color-interpolation-filters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,20 +255,9 @@ fn primitive_op(
             dx: num_attr(attrs, "dx", 0.0)?,
             dy: num_attr(attrs, "dy", 0.0)?,
         },
-        "feFlood" => {
-            let base = match attrs.get("flood-color") {
-                Some(c) => parse_color(c)
-                    .map_or_else(|| err(format!("flood-color: unsupported colour {c:?}")), Ok)?,
-                None => Rgba::from_u8(0, 0, 0, 255),
-            };
-            let alpha = match attrs.get("flood-opacity") {
-                Some(v) => opacity_value(v, "flood-opacity")?,
-                None => 1.0,
-            };
-            FilterOp::Flood {
-                color: base.with_alpha_scaled(alpha),
-            }
-        }
+        "feFlood" => FilterOp::Flood {
+            color: color_with_opacity(attrs, "flood-color", "flood-opacity")?,
+        },
         "feComposite" => {
             let operator = match attrs.get("operator").map(|o| o.trim()).unwrap_or("over") {
                 "over" => CompositeOperator::Over,

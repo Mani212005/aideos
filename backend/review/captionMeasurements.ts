@@ -144,19 +144,22 @@ function captionChromeEnvironment(): NodeJS.ProcessEnv {
     : environment;
 }
 
+// The headless Chrome arguments that lay out a caption measurement page and print its DOM.
+function captionChromeArgs(file: string): string[] {
+  return headlessChromeArgs([
+    "--disable-gpu",
+    ...(environment.CI === "true" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+    "--virtual-time-budget=15000",
+    "--dump-dom",
+    `file://${file}`,
+  ]);
+}
+
 // Executes Chrome synchronously for blocking review and design-check callers.
 function runChromeSync(chrome: string, file: string) {
   return spawnSync(
     chrome,
-    headlessChromeArgs([
-      "--disable-gpu",
-      ...(environment.CI === "true"
-        ? ["--no-sandbox", "--disable-dev-shm-usage"]
-        : []),
-      "--virtual-time-budget=15000",
-      "--dump-dom",
-      `file://${file}`,
-    ]),
+    captionChromeArgs(file),
     { encoding: "utf8", timeout: 25000, maxBuffer: 16 * 1024 * 1024, env: captionChromeEnvironment() },
   );
 }
@@ -164,15 +167,7 @@ function runChromeSync(chrome: string, file: string) {
 // Executes Chrome asynchronously for editor requests that must not block.
 function runChromeAsync(chrome: string, file: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(chrome, headlessChromeArgs([
-      "--disable-gpu",
-      ...(environment.CI === "true"
-        ? ["--no-sandbox", "--disable-dev-shm-usage"]
-        : []),
-      "--virtual-time-budget=15000",
-      "--dump-dom",
-      `file://${file}`,
-    ]), { env: captionChromeEnvironment() });
+    const child = spawn(chrome, captionChromeArgs(file), { env: captionChromeEnvironment() });
     let stdout = "";
     let stderr = "";
     const timeout = setTimeout(() => child.kill("SIGKILL"), 25000);

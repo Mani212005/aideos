@@ -38,8 +38,8 @@ const usualBody = z.strictObject({ team: teamSchema });
 // `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });
 const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional() });
-// A plain yes to the film before the export comes as `done`: it needs no agent to read it.
-const answerBody = z.union([z.strictObject({ text: words }), z.strictObject({ done: z.literal(true) })]);
+// A plain yes comes as `done`; after a script it carries the mark of the words the owner read.
+const answerBody = z.union([z.strictObject({ text: words }), z.strictObject({ done: z.literal(true), scriptRev: z.string().optional() })]);
 
 const ADDRESSES: Address[] = [
   {
@@ -87,7 +87,7 @@ const ADDRESSES: Address[] = [
     methods: {
       POST: async ({ film, id, body, runner }) => {
         const answer = understood(answerBody, await body());
-        return [200, { work: "done" in answer ? runner().agree(film, id) : runner().answer(film, id, answer.text) }];
+        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : runner().answer(film, id, answer.text) }];
       },
     },
   },

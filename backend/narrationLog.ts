@@ -82,12 +82,14 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   return added;
 }
 
-/** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's. */
-export function writeScriptWithLog(pkgDir: string, text: string): void {
+/** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's, unless an agent wrote it. */
+export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
   fs.mkdirSync(pkgDir, { recursive: true });
   syncNarrationLog(pkgDir, "agent");
-  fs.writeFileSync(path.join(pkgDir, "script.md"), text, "utf8");
-  syncNarrationLog(pkgDir, "user");
+  const temp = path.join(pkgDir, `script.md.${process.pid}.tmp`);
+  fs.writeFileSync(temp, text, "utf8");
+  fs.renameSync(temp, path.join(pkgDir, "script.md"));
+  syncNarrationLog(pkgDir, by);
 }
 
 /** Writes the log atomically so a reader never sees half a file. */
