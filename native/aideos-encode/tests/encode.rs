@@ -209,7 +209,6 @@ fn one_clip(clip: AudioClip) -> AudioPlan {
 struct FailingSource {
     spec: FrameSpec,
     delivered: u64,
-    fail_at: u64,
 }
 
 impl FrameSource for FailingSource {
@@ -219,7 +218,7 @@ impl FrameSource for FailingSource {
 
     /// Delivers grey frames, then an error.
     fn next_frame(&mut self, frame: &mut [u8]) -> Result<bool, SourceError> {
-        if self.delivered == self.fail_at {
+        if self.delivered == 3 {
             return Err(SourceError::Frame {
                 file: "frame-3".to_string(),
                 message: "evaluator exploded".to_string(),
@@ -1196,7 +1195,6 @@ fn a_failing_source_leaves_nothing_behind() {
     let mut source = FailingSource {
         spec: spec(128, 72, 30, PixelFormat::Rgba8),
         delivered: 0,
-        fail_at: 3,
     };
     let out = dir.join("out.mp4");
     let err = encode(

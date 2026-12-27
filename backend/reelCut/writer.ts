@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { generationCallerOrNull } from "../aideosConfig";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
+import { taskQueue } from "../agentBridge/taskQueue";
 import type { DesignLlmCaller, ReelDeliveryMode } from "../pipeline/deliveryTypes";
 import type { LineSynthesizer } from "../endCard/voice";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -80,6 +81,10 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
       const deadline = Date.now() + (opts.agentTimeoutMs ?? 20 * 60 * 1000);
       let received = false;
       while (Date.now() < deadline) {
+        const task = taskQueue.getTask(dispatch.taskId);
+        if (task?.status === "failed") {
+          throw new ProductionError("reel", task.error || "the agent could not deliver a reel cut");
+        }
         if (fs.existsSync(cutFile) && fs.statSync(cutFile).mtimeMs >= requestedAt) {
           try { JSON.parse(fs.readFileSync(cutFile, "utf8")); received = true; break; }
           catch { /* A write still in progress is not an agent's finished answer. */ }

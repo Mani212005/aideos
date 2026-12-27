@@ -23,6 +23,11 @@ const STILL_WIDTH = { long: 1280, reel: 720 } as const;
 const MAX_LINES = 400;
 /** The most characters of one line that are shown: an SVG can be a single line. */
 const MAX_LINE = 2000;
+/**
+ * Maximum reply size (bytes) for chat read/search tools. Antigravity moves MCP answers over ~10 KB (10 KB stayed whole,
+ * 12 KB spilled in probes) to a file and tries to grep it with its refused shell.
+ */
+const MAX_FIND_BYTES = 9_000;
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -40,13 +45,24 @@ async function guarded(body: () => Promise<ReturnType<typeof reply>> | ReturnTyp
   }
 }
 
-// Numbers lines the way the find and read answers show them.
-function numbered(lines: string[], from: number, to: number): string {
-  return lines.slice(from, to).map((line, index) => `${from + index + 1}: ${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}... (${line.length} characters)` : line}`).join("\n");
+// Numbers lines within both the line and byte budgets, returning the formatted slice and how many lines fit.
+function numberedBounded(lines: string[], from: number, maxLines: number, maxBytes: number): { text: string; count: number } {
+  const out: string[] = [];
+  let bytes = 0;
+  const end = Math.min(lines.length, from + maxLines);
+  for (let i = from; i < end; i++) {
+    const raw = lines[i];
+    const line = `${i + 1}: ${raw.length > MAX_LINE ? `${raw.slice(0, MAX_LINE)}... (${raw.length} characters)` : raw}`;
+    const lineBytes = Buffer.byteLength(line, "utf8") + (out.length > 0 ? 1 : 0);
+    if (out.length > 0 && bytes + lineBytes > maxBytes) break;
+    out.push(line);
+    bytes += lineBytes;
+  }
+  return { text: out.join("\n"), count: out.length };
 }
 
 /** Until a rebuild keeps what the owner changed by hand, a chat changes only drawings and what the edit tools can. */
-const DESIGN: DesignToolOptions = { drawingsOnly: true };
+const DESIGN: DesignToolOptions = { drawingsOnly: true, maxReadBytes: MAX_FIND_BYTES };
 
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
@@ -142,22 +158,37 @@ export function createChatMcpServer(film: string): McpServer {
       const lines = fs.readFileSync(resolveFilmFile(filmId, rel, READABLE), "utf8").split("\n");
       if (!find) {
         const from = (fromLine ?? 1) - 1;
-        return reply(`${numbered(lines, from, from + MAX_LINES)}\n(${lines.length} lines in all)`);
+        const { text: body, count } = numberedBounded(lines, from, MAX_LINES, MAX_FIND_BYTES - 120);
+        const more = from + count < lines.length ? ` Call again with fromLine: ${from + count + 1} for more.` : "";
+        return reply(`${body}\n(${lines.length} lines in all.${more})`);
       }
       const hits = lines.flatMap((line, index) => (line.includes(find) ? [index] : []));
       if (hits.length === 0) return reply(`"${find}" is not in ${rel} (${lines.length} lines).`);
       const parts: string[] = [];
-      let [shown, end] = [0, 0];
+      let [shown, end, bytes] = [0, 0, 0];
+      const budget = MAX_FIND_BYTES - 120;
       for (const hit of hits) {
         const [from, to] = [Math.max(end, hit - around), Math.min(lines.length, hit + around + 1)];
         if (to <= from) continue;
-        if (shown + to - from > MAX_LINES) {
+        const remainingLines = MAX_LINES - shown;
+        const remainingBytes = budget - bytes;
+        if (remainingLines <= 0 || remainingBytes <= 100) {
           parts.push(`(more matches follow; ${hits.length} in all. Search for something more exact.)`);
           break;
         }
-        parts.push(numbered(lines, from, to));
-        shown += to - from;
-        end = to;
+        const chunk = numberedBounded(lines, from, Math.min(to - from, remainingLines), remainingBytes);
+        if (chunk.count === 0) {
+          parts.push(`(more matches follow; ${hits.length} in all. Search for something more exact.)`);
+          break;
+        }
+        parts.push(chunk.text);
+        shown += chunk.count;
+        bytes += Buffer.byteLength(chunk.text, "utf8") + 5;
+        end = from + chunk.count;
+        if (chunk.count < to - from) {
+          parts.push(`(more matches follow; ${hits.length} in all. Search for something more exact.)`);
+          break;
+        }
       }
       return reply(parts.join("\n...\n"));
     }),

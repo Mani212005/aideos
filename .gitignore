@@ -52,6 +52,8 @@ public/gpu_robot_arm/
 !/test_fixtures/packages/footage-hero/footage/*.mp4
 # The imported-footage fixture's two synthetic lavfi clips (see its footage/README.md)
 !/test_fixtures/packages/imported-footage/footage/*.mp4
+# The three small clips of the front page, made with aideos (see editor/front/README.md)
+!/editor/front/assets/film/*.mp4
 
 public/footage/
 

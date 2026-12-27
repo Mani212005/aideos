@@ -7,6 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
+import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import type { ChatChange } from "./types";
 
 /** A stretch of the film in frames. */
@@ -72,13 +73,15 @@ function nameScenes(numbers: number[], total: number): string {
   return `Scenes ${numbers.slice(0, -1).join(", ")} and ${last}`;
 }
 
-// The film with its defaults filled in, as every write stores it: a default written out for the first time is not a change.
+// The film with its defaults filled in, as every write stores it, with undefined keys dropped so absent and undefined compare equal.
 function withDefaults(film: Film): Film {
+  let filled: Film;
   try {
-    return parseFilm(film);
+    filled = parseFilm(film);
   } catch {
-    return film; // An older film that no longer passes the check is compared as it is.
+    filled = film; // An older film that no longer passes the check is compared as it is.
   }
+  return JSON.parse(JSON.stringify(filled)) as Film;
 }
 
 // The scenes with their place told by the gap before them. A cut writes each scene's place out, and shortening one scene moves all later ones; neither is a change of those scenes.
@@ -92,10 +95,16 @@ function withoutPlaces(shots: Film["shots"]): Film["shots"] {
   });
 }
 
-// A film without the measurements a rebuild takes again (the library's stamp, the voice's loudness): they are not a change anyone made.
+// A film without the measurements and rules AIDeos writes itself (shared with filmEdits.ts): they are not a change anyone made.
 function withoutMeasurements(film: Film): Film {
   if (!film.soundtrack) return film;
-  const { library: _library, speech: _speech, speechSource: _source, narrationPeakDb: _peak, ...soundtrack } = film.soundtrack;
+  const soundtrack = { ...film.soundtrack };
+  for (const key of DERIVED_SOUND_FIELDS) delete soundtrack[key];
+  if (soundtrack.mix) {
+    const mix = { ...soundtrack.mix };
+    for (const key of DERIVED_MIX_FIELDS) delete mix[key];
+    soundtrack.mix = mix;
+  }
   const sections = soundtrack.sections.map(({ sourceChannels: _channels, ...section }) => section);
   return { ...film, soundtrack: { ...soundtrack, sections } as Film["soundtrack"], design: undefined };
 }

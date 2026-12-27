@@ -628,9 +628,14 @@ describe("ConnectionManager and routes", () => {
       assert.equal(firstList.status, 200);
       const firstBody = firstList.body as {
         first?: boolean;
-        connections: Array<{ id: AgentId; enabled: boolean; installUrl: string; state: string }>;
+        connections: Array<{ id: AgentId; enabled: boolean; installUrl: string; state: string; can: string[]; paints: boolean }>;
       };
       assert.equal(firstBody.first, true);
+      assert.ok(firstBody.connections.every((c) => c.can.includes("pictures")));
+      assert.equal(firstBody.connections.find((c) => c.id === "agy")?.paints, true);
+      assert.equal(firstBody.connections.find((c) => c.id === "claude")?.paints, false);
+      assert.equal(firstBody.connections.find((c) => c.id === "codex")?.paints, false);
+      assert.equal(firstBody.connections.find((c) => c.id === "opencode")?.paints, false);
       assert.equal(firstBody.connections.find((c) => c.id === "claude")?.enabled, false);
       assert.equal(firstBody.connections.find((c) => c.id === "codex")?.enabled, true);
       assert.equal(firstBody.connections.find((c) => c.id === "agy")?.enabled, false);

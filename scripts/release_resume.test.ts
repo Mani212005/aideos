@@ -338,10 +338,10 @@ test("(g) without the resume switch every gate runs in order and prints nothing 
   assert.ok(first.evidence !== second.evidence);
 });
 
-test("(g) the record is never read without the switch: a failing gate in a prior record changes nothing", async () => {
+test("(g) without the switch, even gates that passed in a supplied record run again", async () => {
   const world = makeWorld();
-  const first = await runAttempt(world, { failAt: "ci" });
-  const second = await runAttempt(world, { resume: false });
+  const first = await runAttempt(world, { failAt: "review" });
+  const second = await runAttempt(world, { resume: false, resumeFrom: first.evidence });
   assert.deepEqual(second.calls, ALL);
   assert.equal(second.error, null);
   assert.ok(first.error);
@@ -380,12 +380,16 @@ test("a gate whose evidence cannot be collected is recorded without a key and ne
   assert.match(loaded.entries[0].note ?? "", /never reused/);
 });
 
-test("a production pass whose recorded outputs are not clean is not taken over", async () => {
+test("adoptProduction rejects a completed run with missing outputs", async () => {
   const world = makeWorld();
   const first = await runAttempt(world);
-  fs.writeFileSync(path.join(first.evidence, "production.json"), JSON.stringify({ status: "completed", outputs: [], warnings: [] }));
-  const second = await runAttempt(world, { resumeFrom: first.evidence });
-  assert.deepEqual(reused(second), ["ci"]);
+  const record = loadGateRecord(path.join(first.evidence, RECORD_FILE), "0.5.1");
+  const entry = record.entries.find((item) => item.id === "production");
+  assert.ok(entry);
+  const productionFile = path.join(first.evidence, "production.json");
+  fs.writeFileSync(productionFile, JSON.stringify({ status: "completed", outputs: [], warnings: [] }));
+  const evidence = entry.evidence.map((item) => item.path === productionFile ? fileEvidence(productionFile) : item);
+  assert.throws(() => adoptProduction({ ...entry, evidence }), /not a clean completed run/);
 });
 
 test("hashTree changes with one byte, one rename or one added file, ignores excluded names, and refuses links", () => {
