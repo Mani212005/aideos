@@ -630,59 +630,13 @@ export function normalizeFilmSoundtrack(film: {
   sfx?: Array<{ src: string; timeSec: number; volume?: number; durationSec?: number }>;
   shots?: Array<{ dur?: number }>;
 }): Soundtrack {
-  if (film.soundtrack && film.soundtrack.sections.length > 0) {
-    const rawSpeech = film.soundtrack.speech ?? [];
-    return {
-      library: film.soundtrack.library,
-      defaultScore: film.soundtrack.defaultScore,
-      sections: film.soundtrack.sections,
-      speech: rawSpeech,
-      speechSource: film.soundtrack.speechSource,
-      narrationPeakDb: film.soundtrack.narrationPeakDb,
-      mix: {
-        targetLufs: film.soundtrack.mix?.targetLufs ?? -16,
-        duckDb: film.soundtrack.mix?.duckDb ?? -18,
-        transitionDuckDb: film.soundtrack?.mix?.transitionDuckDb,
-        pauseGainDb: film.soundtrack.mix?.pauseGainDb ?? -10,
-        musicOnlyGainDb: film.soundtrack.mix?.musicOnlyGainDb ?? -8,
-        maxTruePeakDb: film.soundtrack.mix?.maxTruePeakDb ?? -1,
-        masterGainDb: film.soundtrack.mix?.masterGainDb ?? 0,
-        ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
-      },
-      // Legacy effects keep playing under authored sections when the soundtrack names none of its own.
-      sfx: film.soundtrack.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
-      credits: film.soundtrack.credits ?? [],
-    };
-  }
-
-  // Derive one-section soundtrack from legacy music or audio fields
-  const effectiveMusicSrc = (film.music?.src || film.audio?.src || "").trim();
-  const totalDur = film.shots?.reduce((acc, s) => acc + (s.dur || 3), 0) ?? 0;
-  const sections: SoundtrackSection[] = effectiveMusicSrc
-    ? [
-        {
-          role: "explain",
-          item: effectiveMusicSrc,
-          src: effectiveMusicSrc,
-          from: 0,
-          to: totalDur,
-          offsetSec: film.audio?.trimBefore ?? 0,
-          crossfadeSec: 0,
-          volume: film.music?.volume ?? 1,
-          duckUnderVoiceover: film.music?.duckUnderVoiceover ?? true,
-        },
-      ]
-    : [];
-
-  const legacySfx = legacySfxOf(film.sfx);
-
-  const rawSpeech = film.soundtrack?.speech ?? [];
-
+  // Authored sections win over the legacy music and audio fields; without them one section is derived from those fields.
+  const sections = film.soundtrack && film.soundtrack.sections.length > 0 ? film.soundtrack.sections : legacySectionsOf(film);
   return {
     library: film.soundtrack?.library,
     defaultScore: film.soundtrack?.defaultScore,
-    sections: sections.length > 0 ? sections : (film.soundtrack?.sections ?? []),
-    speech: rawSpeech,
+    sections,
+    speech: film.soundtrack?.speech ?? [],
     speechSource: film.soundtrack?.speechSource,
     narrationPeakDb: film.soundtrack?.narrationPeakDb,
     mix: {
@@ -695,9 +649,30 @@ export function normalizeFilmSoundtrack(film: {
       masterGainDb: film.soundtrack?.mix?.masterGainDb ?? 0,
       ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
     },
-    sfx: film.soundtrack?.sfx && film.soundtrack.sfx.length > 0 ? film.soundtrack.sfx : legacySfx,
+    // Legacy effects keep playing, also under authored sections, when the soundtrack names none of its own.
+    sfx: film.soundtrack?.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
     credits: film.soundtrack?.credits ?? [],
   };
+}
+
+// Derives the one-section soundtrack of the legacy music or audio fields; the soundtrack's own (empty) sections when there are none.
+function legacySectionsOf(film: Parameters<typeof normalizeFilmSoundtrack>[0]): SoundtrackSection[] {
+  const effectiveMusicSrc = (film.music?.src || film.audio?.src || "").trim();
+  if (!effectiveMusicSrc) return film.soundtrack?.sections ?? [];
+  const totalDur = film.shots?.reduce((acc, s) => acc + (s.dur || 3), 0) ?? 0;
+  return [
+    {
+      role: "explain",
+      item: effectiveMusicSrc,
+      src: effectiveMusicSrc,
+      from: 0,
+      to: totalDur,
+      offsetSec: film.audio?.trimBefore ?? 0,
+      crossfadeSec: 0,
+      volume: film.music?.volume ?? 1,
+      duckUnderVoiceover: film.music?.duckUnderVoiceover ?? true,
+    },
+  ];
 }
 
 export const audioClipSchema = z.object({
