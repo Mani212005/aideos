@@ -16,6 +16,7 @@ import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibili
 import { flatGroundAllowed, plainGroundWanted } from "../../src/dl/productionControls";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
 import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
+import { luminanceContrast, relativeLuminance } from "../../src/dl/endCardLayout";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
 import { ALPHA_FLOOR, loadPicture, pictureLocalBox } from "../pictures/bounds";
@@ -97,23 +98,6 @@ export function checkProvenance(asset: EnvironmentAsset & { raster: RasterSource
     for (const problem of promptProblems(text, record.words)) findings.push({ rule: "provenance", severity: "error", where, message: `picture ${label} ${problem}.` });
   }
   return findings;
-}
-
-// Linearises one sRGB channel (0 to 255), as the WCAG luminance needs.
-function linearChannel(c: number): number {
-  const s = c / 255;
-  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-}
-
-/** Relative luminance (WCAG) of an sRGB colour with 0 to 255 channels. */
-export function relativeLuminance(r: number, g: number, b: number): number {
-  return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
-}
-
-/** The WCAG contrast ratio of two relative luminances. */
-export function contrastRatio(l1: number, l2: number): number {
-  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
-  return (hi + 0.05) / (lo + 0.05);
 }
 
 /** Reads a CSS colour as 0 to 255 channels, or null. */
@@ -393,7 +377,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
               const rgb = composite(x0 + ((c + 0.5) * (x1 - x0)) / cols, y0 + ((r + 0.5) * (y1 - y0)) / rows, pictures, canvas);
-              if (rgb) ratios.push(contrastRatio(labelLum, relativeLuminance(...rgb)));
+              if (rgb) ratios.push(luminanceContrast(labelLum, relativeLuminance(...rgb)));
             }
           }
           if (ratios.length < (cols * rows) / 4) continue;
