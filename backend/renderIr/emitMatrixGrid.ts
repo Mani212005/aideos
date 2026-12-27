@@ -4,11 +4,11 @@
  * Used by: backend/renderIr/emit.ts (nativeSupport refusals, columnTops, textCards).
  */
 
-import { EXPO, MS, frames } from "../../src/dl/motion";
-import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
+import { MS, frames } from "../../src/dl/motion";
+import { cssColor, hexAlpha } from "./irValues";
 import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifFlow";
 import type { DistributionTiming } from "./emitDistribution";
-import { line } from "./emitCards";
+import { entering, line } from "./emitCards";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -63,11 +63,6 @@ export function matrixGridLayout(ctx: FlowCtx, block: MatrixGridBlock) {
   const width = aW + gap + gridW + gap + labelsW;
   const height = Math.max(aN, gridH, labelsH);
   return { g, px, rows, cols, aSize, aN, aW, cellSize, cellN, cellW, cellH, gridW, gridH, labelSize, labelN, labels, labelsW, labelsH, gap, width, height };
-}
-
-/** A node-level motion track over `[from, to]` of a value per frame. */
-function track(property: "opacity" | "y", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
 }
 
 /**
@@ -129,12 +124,5 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
     children.push(line(ctx, `${id}-label-${i}`, entry.text, MONO, L.labelSize, i === 0 ? accent : ctx.tokens.muted, labelX, ly, L.labelN, entry.width, 0.14));
     ly += L.labelN + L.g;
   });
-  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const enter = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [track("opacity", enter, from, from + enterFrames), track("y", (f) => (1 - enter(f)) * px(12), from, from + enterFrames)],
-    children,
-  };
+  return entering(ctx, id, timing, children);
 }
