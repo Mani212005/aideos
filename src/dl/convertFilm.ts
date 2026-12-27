@@ -16,13 +16,14 @@ import { DEFAULT_FPS } from "./defaults";
 
 import { keepEffectRules, type Film, type Shot, type AudioClip, type VideoClip, type OverlayClip, type Soundtrack } from "./schema";
 import { soundtrackItem, soundtrackItemSrc } from "./audio/sectionMixer";
-import type {
-  LayeredFilm,
-  Layer,
-  Clip,
-  AnimationPayload,
-  AudioPayload,
-  VideoPayload,
+import {
+  EFFECTS_LANE_ID,
+  type LayeredFilm,
+  type Layer,
+  type Clip,
+  type AnimationPayload,
+  type AudioPayload,
+  type VideoPayload,
 } from "./layeredSchema";
 import { computeShotStartTimes } from "./shotTiming";
 import { generateWordsFromFilm } from "./captionsParser";
@@ -39,7 +40,7 @@ const SFX_CLIP_DURATION = 1;
 export const CONVERTED_LAYER_IDS = {
   voiceover: "layer-audio-spine",
   music: "layer-audio-music",
-  sfx: "layer-audio-sfx",
+  sfx: EFFECTS_LANE_ID,
   footage: "layer-audio-footage",
   animation: "layer-animation-main",
   subtitles: "layer-subtitles-main",
@@ -646,17 +647,20 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-music-section-(\d+)/.exec(c.id)?.[1]);
           const origSec = base.soundtrack?.sections[index];
+          const derivedSrc = origSec ? (origSec.sha256 ? soundtrackItemSrc(soundtrackItem(origSec.item, origSec.sha256)) : origSec.item) : undefined;
+          const keepSrc = origSec?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
+          const sha256 = origSec?.sha256;
           return {
             role: p?.role || origSec?.role || "explain",
             item: itemIdentity,
-            sha256: origSec?.sha256,
-            sourceChannels: origSec?.sourceChannels,
+            ...(sha256 === undefined ? {} : { sha256 }),
             from: c.position,
             to: c.position + dur,
             offsetSec: c.start,
             ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
-            src: p?.src,
+            ...(origSec?.sourceChannels === undefined ? {} : { sourceChannels: origSec.sourceChannels }),
+            ...(keepSrc ? { src: p?.src } : {}),
             volume: c.volume ?? 1,
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
           };
@@ -666,13 +670,17 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
           const origSfx = base.soundtrack?.sfx[index];
+          const derivedSrc = origSfx ? (origSfx.sha256 ? soundtrackItemSrc(soundtrackItem(origSfx.item, origSfx.sha256)) : origSfx.item) : undefined;
+          const keepSrc = origSfx?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
+          const sha256 = origSfx?.sha256;
+          const event = p?.event || origSfx?.event;
           return {
             item: itemIdentity,
-            sha256: origSfx?.sha256,
+            ...(sha256 === undefined ? {} : { sha256 }),
             timeSec: c.position,
             gainDb: p?.gainDb ?? origSfx?.gainDb ?? 0,
-            event: p?.event || origSfx?.event,
-            src: p?.src,
+            ...(event === undefined ? {} : { event }),
+            ...(keepSrc ? { src: p?.src } : {}),
             volume: c.volume ?? 1,
           };
         }),

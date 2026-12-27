@@ -139,4 +139,7 @@ export const layeredFilmSchema = z.object({
 export type LayeredFilm = z.infer<typeof layeredFilmSchema>;
 export type AnimationPayload = z.infer<typeof animationPayloadSchema>;
 export type AudioPayload = z.infer<typeof audioPayloadSchema>;
+/** Lane that holds sound effects. Effects are mixed, not cut, so they may overlap in time. */
+export const EFFECTS_LANE_ID = "layer-audio-sfx";
+
 export type VideoPayload = z.infer<typeof videoPayloadSchema>;

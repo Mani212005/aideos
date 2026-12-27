@@ -30,7 +30,7 @@ import {
   setLayerProperty,
 } from "../timeline/layer_manager";
 import { closeAudioGapWithDependencies } from "../timeline/voiceover_engine";
-import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
+import { layeredFilmProblems } from "../../src/dl/validateLayeredFilm";
 import { traceBus } from "../agentBridge/traceBus";
 import { errorMessage } from "../fsErrors";
 
@@ -621,6 +621,7 @@ export function applyEditProgram(
   context?: EditContext,
 ): EditProgramResult {
   const originalFilm = film;
+  const beforeProblems = new Set(layeredFilmProblems(originalFilm));
   let workingFilm: LayeredFilm = JSON.parse(JSON.stringify(film));
   const applied: EditOp[] = [];
   const rejected: Array<{ op: EditOp; reason: string }> = [];
@@ -661,11 +662,10 @@ export function applyEditProgram(
     }
   }
 
-  // Post-apply validation gate (Rules 1-7, overlap check)
-  try {
-    validateLayeredFilm(workingFilm);
-  } catch (err: unknown) {
-    const valErrorMsg = err instanceof Error ? err.message : String(err);
+  // Post-apply validation gate: refuse only problems introduced by this edit, never pre-existing ones.
+  const newProblems = layeredFilmProblems(workingFilm).filter((p) => !beforeProblems.has(p));
+  if (newProblems.length > 0) {
+    const valErrorMsg = newProblems[0];
     recordTraceStep({
       phase: "ai_edit",
       source: "ai_edit",
