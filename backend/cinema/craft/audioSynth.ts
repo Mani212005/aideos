@@ -1,5 +1,5 @@
 /**
- * File Description: Cinema soundtrack renderer: library music (or the procedural BPM score), layered effect events leveled under the voice, speech ducking, ITU-R BS.1770-4 LUFS normalization, mix measurement, and stem WAV writer.
+ * File Description: Cinema soundtrack renderer: library music (or the procedural BPM score), layered effect events leveled under the voice and never below what the export gate hears (above 150 Hz, in its window around the event, against the voice at that instant), speech ducking, ITU-R BS.1770-4 LUFS normalization, mix measurement, and stem WAV writer.
  * Inputs and outputs: ResolvedCinemaTimeline, narration PCM and decoded library assets (loaded from the audio cache when not passed) -> narration.wav, music.wav, fx.wav, master.wav and measured loudness, mix, effect telemetry and missing-sound warnings.
  * Used by: backend/cinema/runner.ts, backend/preview/cinemaPreview.ts, backend/cinema/audioSynth.test.ts, backend/cinema/cinema.test.ts.
  */
@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { THRESHOLDS } from "../../review/thresholds";
+import { GATE_RULES } from "../../exportGate/rules";
 import { encodeWav, type TimedWord } from "../../pcm";
 import type { ResolvedAudioCue, ResolvedCinemaTimeline } from "../cues";
 import {
@@ -805,10 +806,53 @@ const EFFECT_WINDOW_FADE_SEC = 0.05;
  * audible whatever the narration's crest, while the master limiter still holds the true-peak ceiling.
  */
 const EFFECT_PEAK_MAX_DB = 12;
-/** An effect event's level is its loudest 50 ms fx window from this long before its visual event... */
-const EFFECT_MEASURE_PRE_SEC = 0.3;
-/** ...to this long after it (peak-aligned layers peak on the event; onset-aligned ones start on it and may swell a little later). */
-const EFFECT_MEASURE_POST_SEC = 1.0;
+/**
+ * An effect event's level is its loudest 50 ms fx window above the export gate's phone-speaker cutoff, from the gate's
+ * lead before its visual event to the gate's lag after it (GATE_RULES.sound), so the planner levels each effect on exactly
+ * what the gate listens to: a low-end-heavy effect, or one that swells only after the gate stops listening, is not
+ * leveled "audible" and then found buried.
+ */
+const EFFECT_MEASURE_PRE_SEC = GATE_RULES.sound.leadSec;
+const EFFECT_MEASURE_POST_SEC = GATE_RULES.sound.lagSec;
+const EFFECT_LEVEL_HIGHPASS_HZ = GATE_RULES.sound.highpassHz;
+/**
+ * Beyond its target, every event is raised (up to the peak cap) until at least one gate window around it is this many dB
+ * inside the gate's hearing rule: no further under the voice sounding at that instant than GATE_RULES.sound.maxUnderMixDb
+ * less this margin, and no further under the narration's level than maxUnderVoiceDb less it. The margin covers the
+ * music, which sits at least musicUnderVoiceMinDb under the voice while it speaks, and mono versus stereo measurement.
+ */
+const EFFECT_HEARD_MARGIN_DB = 2;
+
+// Returns the smallest gain at which an event's sound is heard by the export gate's rule in at least one 50 ms gate window
+// around the event, measured above the gate's cutoff against the voice playing in that same window; 0 when it never sounds.
+function gainToBeHeard(
+  eventHp: Float32Array,
+  voiceHp: Float32Array,
+  windowStartSample: number,
+  eventSec: number,
+  referenceRms: number,
+  sampleRate: number,
+): number {
+  const windowSamples = Math.round(GATE_RULES.sound.windowSec * sampleRate);
+  const first = Math.max(0, Math.floor((eventSec - GATE_RULES.sound.leadSec) / GATE_RULES.sound.windowSec + 1e-6));
+  const last = Math.floor((eventSec + GATE_RULES.sound.lagSec) / GATE_RULES.sound.windowSec + 1e-6);
+  const underVoice = Math.pow(10, -(GATE_RULES.sound.maxUnderMixDb - EFFECT_HEARD_MARGIN_DB) / 20);
+  const floor = referenceRms * Math.pow(10, -(GATE_RULES.sound.maxUnderVoiceDb - EFFECT_HEARD_MARGIN_DB) / 20);
+  const rms = (track: Float32Array, start: number) => {
+    let sum = 0;
+    let count = 0;
+    for (let i = Math.max(0, start); i < Math.min(track.length, start + windowSamples); i++, count++) sum += track[i] * track[i];
+    return count ? Math.sqrt(sum / count) : 0;
+  };
+  let best = Infinity;
+  for (let index = first; index <= last; index++) {
+    const absolute = index * windowSamples;
+    const effect = rms(eventHp, absolute - windowStartSample);
+    if (effect <= 1e-9) continue;
+    best = Math.min(best, Math.max(rms(voiceHp, absolute) * underVoice, floor) / effect);
+  }
+  return Number.isFinite(best) ? best : 0;
+}
 /** A library clip's sound starts at its first sample above this share of the clip's peak (recordings carry lead-in silence). */
 const EFFECT_ONSET_SHARE = 0.05;
 /** Fade applied where a library effect is trimmed, in seconds. */
@@ -874,10 +918,12 @@ function renderEffectEvent(
     timeline: ResolvedCinemaTimeline;
     clips: ReadonlyMap<string, StereoTrack>;
     referenceRms: number;
+    /** The voice above the gate's cutoff, sample-aligned with the film, so each event can be made audible against it. */
+    voiceHp: Float32Array;
     rng: SeededRng;
   },
 ): CinemaEffectSound[] {
-  const { timeline, clips, referenceRms, rng } = context;
+  const { timeline, clips, referenceRms, voiceHp, rng } = context;
   const sampleRate = timeline.sampleRate;
   const windowStartSec = event.timeSec - EFFECT_WINDOW_PRE_SEC;
   // An authored cue keeps its whole declared duration (a long bell or swish is not cut short).
@@ -925,15 +971,17 @@ function renderEffectEvent(
     sum.right[i] *= g;
   }
   // Level the event on the same window its audibility is measured on, so a late swell in a long layer cannot hold the moment itself down.
+  const sumHp = applyBiquad(monoOf(sum.left, sum.right), highpassCoeffs(EFFECT_LEVEL_HIGHPASS_HZ, sampleRate));
   const level = maxWindowRms(
-    monoOf(sum.left, sum.right),
+    sumHp,
     sampleRate,
     // Before the film starts nothing plays, so an event near 0 s is leveled only on what is heard.
     Math.max(eventLocalSec - EFFECT_MEASURE_PRE_SEC, -windowStartSec) * sampleRate,
     (eventLocalSec + EFFECT_MEASURE_POST_SEC) * sampleRate,
   );
   if (level <= 1e-9) return [];
-  let gain = (referenceRms * Math.pow(10, event.targetDb / 20)) / level;
+  const heard = gainToBeHeard(sumHp, voiceHp, Math.round(windowStartSec * sampleRate), event.timeSec, referenceRms, sampleRate);
+  let gain = Math.max((referenceRms * Math.pow(10, event.targetDb / 20)) / level, heard);
   let peak = 0;
   for (let i = 0; i < windowLen; i++) peak = Math.max(peak, Math.abs(sum.left[i]), Math.abs(sum.right[i]));
   const peakCap = referenceRms * Math.pow(10, EFFECT_PEAK_MAX_DB / 20);
@@ -991,10 +1039,12 @@ export function renderCinemaSoundtrack(
     synthesizeScore(music, timeline, rng);
   }
 
-  // 2. Every layered effect event, each set to its target level under the narration's speech RMS.
+  // 2. Every layered effect event, each set to its target level under the narration's speech RMS and never below what the
+  // export gate hears against the voice at that instant.
+  const voiceHp = applyBiquad(voiceFiltered, highpassCoeffs(EFFECT_LEVEL_HIGHPASS_HZ, sampleRate));
   const soundsByEvent = new Map<string, CinemaEffectSound[]>();
   for (const event of effectPlan) {
-    soundsByEvent.set(event.id, renderEffectEvent(fx, event, { timeline, clips, referenceRms, rng }));
+    soundsByEvent.set(event.id, renderEffectEvent(fx, event, { timeline, clips, referenceRms, voiceHp, rng }));
   }
 
   // 3. Music ducks under speech phrases and rises in gaps; its speech level sits musicUnderVoiceTargetDb under the voice.
@@ -1122,7 +1172,8 @@ function measureCinemaMix(params: {
   const { voiceTrack, music, fx, speech, effectPlan, soundsByEvent, sampleRate } = params;
   const voiceMono = monoOf(voiceTrack.left, voiceTrack.right);
   const musicMono = monoOf(music.left, music.right);
-  const fxMono = monoOf(fx.left, fx.right);
+  // Effects are reported on what a phone speaker plays, the same band they were leveled on.
+  const fxMono = applyBiquad(monoOf(fx.left, fx.right), highpassCoeffs(EFFECT_LEVEL_HIGHPASS_HZ, sampleRate));
   const speechRms = rmsOverSpeech(voiceMono, speech);
   const reference = speechRms > 0 ? speechRms : 1e-6;
   const minDb = THRESHOLDS.cinemaSound.effectAudibleMinDb;
