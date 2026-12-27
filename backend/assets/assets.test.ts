@@ -252,7 +252,8 @@ test("every refusal names its reason and leaves the package and the source untou
   const pkg = freshPackage();
   const limits = (patch: Partial<AssetLimits>): AssetLimits => ({ ...ASSET_LIMITS, ...patch });
   const garbage = path.join(media, "garbage.mp4");
-  fs.writeFileSync(garbage, crypto.randomBytes(2048));
+  // Fixed bytes: random ones are now and then probed as a text container (lrc) and take the "no picture stream" refusal instead.
+  fs.writeFileSync(garbage, Buffer.alloc(2048));
   const empty = path.join(media, "empty.mp4");
   fs.writeFileSync(empty, "");
   const note = path.join(media, "notes.txt");
