@@ -28,6 +28,7 @@ import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgres
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
+import { registerReelTools } from "./reelTools";
 import { registerBlockingTools } from "./blockingTools";
 import { registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
@@ -526,6 +527,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
   registerToolboxTools(server);
   registerDesignTools(server);
+  registerReelTools(server);
   registerBlockingTools(server);
   registerTakeTools(server);
   registerPromptPackTools(server);
