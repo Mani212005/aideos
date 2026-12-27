@@ -12,6 +12,7 @@ import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
 import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
+import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
@@ -112,8 +113,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
   }
-  const uncovered = uncoveredChapters(film, buildTimeline(film));
-  if (uncovered.length) reasons.push(`chapters with no shots cannot be drawn on the native rail: ${uncovered.join(", ")}`);
+  const emptyChapters = chaptersWithoutScenes(film);
+  if (emptyChapters) reasons.push(emptyChapters);
   // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
@@ -1721,12 +1722,6 @@ function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], c
     words,
     placement: { [format]: { fontSize: Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO), spans } },
   };
-}
-
-/** The film's chapters that no shot in the timeline belongs to. */
-function uncoveredChapters(film: Film, timeline: TimedShot[]): string[] {
-  const covered = new Set(timeline.map((t) => Math.min(t.chapter, film.chapters.length - 1)));
-  return film.chapters.filter((_, i) => !covered.has(i));
 }
 
 /** The rail's chapters: one per film chapter, spanning the shots the timeline assigns to it. */

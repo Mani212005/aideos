@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { parseFilm } from "../../src/dl/schema";
+import { whyNotShown } from "../../src/dl/whyNotShown";
 import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
 import { createPreviewEngine, PreviewRequestError, PreviewSessionGone, type PreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal } from "./previewWorker";
@@ -100,7 +101,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
         try {
           film = parseFilm(parsed.data.film);
         } catch (error) {
-          deps.sendJson(res, 400, { error: `The film is not valid: ${error instanceof Error ? error.message : String(error)}` });
+          deps.sendJson(res, 400, { error: whyNotShown(parsed.data.film) ?? (error instanceof Error ? error.message : String(error)) });
           return;
         }
         const cinemaApi = cinema();
