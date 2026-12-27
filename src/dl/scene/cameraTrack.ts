@@ -36,6 +36,10 @@ const HOLD_EPSILON = 1e-6;
 export const MIN_CAMERA_HOLD_SHARE = 0.3;
 /** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
 export const CAMERA_ZOOM_STEP_CEILING = 0.008;
+/** Largest camera pan speed allowed, as a fraction of the scene width per second. */
+export const CAMERA_PAN_CEILING = 0.2;
+/** Largest pan acceleration allowed, as a fraction of the scene width per second squared (a stop-and-burst move is several times this). */
+export const CAMERA_PAN_ACCEL_CEILING = 0.3;
 /** Maximum gap between a camera arrival and its planned narration cue. */
 export const CAMERA_CUE_LANDING_TOLERANCE_SECONDS = 1.5;
 
