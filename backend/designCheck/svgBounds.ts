@@ -190,10 +190,20 @@ export function paintsNothing(node: SvgNode): boolean {
   return fill === "none" && (!stroke || stroke === "none");
 }
 
-// Whether the element's own fill is absent, so only its stroke can reveal it (relevant to drawOn).
-export function isStrokeOnly(node: SvgNode): boolean {
-  const fill = styleValue(node, "fill");
-  return fill === "none" && Boolean(styleValue(node, "stroke")) && styleValue(node, "stroke") !== "none";
+/** The fill and the stroke an element is painted with: its own, else those of the groups around it. */
+export interface Paint {
+  fill?: string;
+  stroke?: string;
+}
+
+// The paint of an element inside what is painted with `around`.
+export function paintOf(node: SvgNode, around: Paint): Paint {
+  return { fill: styleValue(node, "fill") ?? around.fill, stroke: styleValue(node, "stroke") ?? around.stroke };
+}
+
+// Whether there is no fill, so only the stroke can reveal the element (relevant to drawOn).
+export function isStrokeOnly({ fill, stroke }: Paint): boolean {
+  return fill === "none" && Boolean(stroke) && stroke !== "none";
 }
 
 // Returns a drawn leaf element's bounding box in its own coordinate space (before its transform), or null.

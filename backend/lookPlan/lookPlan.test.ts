@@ -26,7 +26,13 @@ import {
 } from "./render";
 import {
   renderLookBrief,
+  writeLookBrief,
 } from "./brief";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { parseFilm } from "../../src/dl/schema";
+import { writeDesignBrief } from "../designSpec/brief";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { filmFrom } from "../testSupport/fixtureFilms";
 
 const VALID_LOOK_PLAN: LookPlan = {
   schema: "aideos.look/1",
@@ -361,6 +367,22 @@ test("integration: fixture package speculative-decoding-designed passes look che
 
   const formatted = formatLookReport(report);
   assert.ok(formatted.startsWith("PASS speculative-decoding-designed"));
+});
+
+// The owner cut a scene in two; the build puts such a cut back afterwards, but the check refused the plan it had passed before.
+test("a scene the owner split keeps its plan: the check and the briefs speak of the scenes a build starts from", (t) => {
+  const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "split-look");
+  const file = path.join(pkg, "film.json"), film = parseFilm(JSON.parse(fs.readFileSync(file, "utf8")));
+  const beats = (brief: string) => fs.readFileSync(brief, "utf8").match(/^- `[^`]+` \(.*$/gm);
+  const [lookMd, ...briefs] = [fs.readFileSync(writeLookMd(id), "utf8"), beats(writeLookBrief(id)), beats(writeDesignBrief(id))];
+  const { film: cut, rejected } = applyEditProgram(convertFilmToLayeredFilm(film), [{ op: "split_at", atSec: 4 }]);
+  assert.deepEqual(rejected, []);
+  const split = parseFilm(convertLayeredFilmToFilm(cut, film));
+  assert.equal(split.shots.length, film.shots.length + 1);
+  fs.writeFileSync(file, JSON.stringify(split));
+  assert.deepEqual(checkLookPlanById(id).findings, []);
+  assert.equal(fs.readFileSync(writeLookMd(id), "utf8"), lookMd);
+  assert.deepEqual([beats(writeLookBrief(id)), beats(writeDesignBrief(id))], briefs);
 });
 
 test("writeLookMd: a film.json that cannot be read is an error, not a LOOK.md with made-up titles and times", () => {

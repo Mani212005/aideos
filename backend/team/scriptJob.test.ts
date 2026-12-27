@@ -307,7 +307,8 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   const [still] = await until((all) => all[0].state === "needs_you");
   assert.deepEqual([still.script?.takes?.length, still.result], [2, "Where is it?"]);
 
-  const wanted = [{ line: 2, written: script[1], said: said[1] }, { line: 4, written: script[3], said: said[3] }];
+  // What he said twice never becomes the script (28 December 2026); what he left out does.
+  const wanted = [{ line: 4, written: script[3], said: said[3] }];
   assert.deepEqual((await whatWasSaid({ filmId, takeId: newest, align })).said, wanted);
   assert.equal(runner.recorded(filmId), false, "nothing was taken yet");
   const taken = await attachVoiceBoothTake({ filmId, takeId: newest, align, asSpoken: true });
@@ -317,8 +318,42 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   assert.match(turns[turns.length - 1].prompt, /says yes/);
   assert.doesNotMatch(turns[turns.length - 1].prompt, /recorded this film already/);
   const { film } = readStoredFilm(filmId)!;
-  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), said, "the scenes say what the owner said");
+  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), [script[0], script[1], script[2], said[3]], "the scenes say what the owner said, once");
   assert.ok(film.voiceover?.src);
+});
+
+test("a Studio that was started again shows the recordings that wait at once, and taking one lets the team go on (first film, 28 December 2026)", async (t) => {
+  const filmId = "words-restarted", { folder, give, giveScript, until, turns, make } = await desk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+  const script = ["The harbour is quiet before the boats come in.", "A keeper climbs the tower and lights the old lamp.", "Every ship out there can read that light."], takeId = "long-20261227T181500Z-bbbbbb";
+  const lead = await give(undefined, "a film about a lighthouse"), job = await giveScript(lead);
+  await job.call("aideos_write_script", { filmId, content: scriptOf(...script) });
+  job.end("Written.");
+  await until((all) => all[0].state === "needs_you");
+  assert.equal(make().list(filmId)[0].state, "stopped", "without a recording there is nothing to ask again");
+  const align = recordTake(folder, takeId, "2026-12-27T18:15:00.000Z", ...script);
+
+  // The first look of the new Studio, and one after a Studio that only noted the stop.
+  const stopped = JSON.parse(fs.readFileSync(path.join(folder, "work.json"), "utf8"));
+  Object.assign(stopped[0], { state: "stopped", result: "The Studio was closed while this was not finished. What is in the film stays." });
+  for (const saved of [null, stopped]) {
+    if (saved) fs.writeFileSync(path.join(folder, "work.json"), JSON.stringify(saved));
+    const [asks] = make().list(filmId);
+    assert.deepEqual([asks.state, asks.script?.takes?.map(({ id }) => id), asks.result, asks.endedAt], ["needs_you", [takeId], undefined, undefined]);
+    assert.match(asks.question!, /You have recorded this film/);
+  }
+
+  const again = make(), before = turns.length;
+  again.list(filmId);
+  await attachVoiceBoothTake({ filmId, takeId, align, asSpoken: true });
+  assert.equal(again.recorded(filmId), true);
+  for (let i = 0; turns.length === before && i < 400; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.match(turns[before].prompt, /a film about a lighthouse[^]*says yes/, "a maker that starts anew gets the whole order");
+  again.stopAll(filmId);
+  await again.whenIdle();
+  // An owner who stopped the team is not asked again.
+  assert.equal(make().list(filmId)[0].state, "stopped");
 });
 
 test("the words job corrects titles: a scene's in the script and the film's own (first film, 27 December 2026)", async (t) => {

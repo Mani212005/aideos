@@ -10,6 +10,7 @@ import { type LookPlan, parseLookPlan } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { formatDurationSec } from "../formatDurationSec";
 import { parseFilm } from "../../src/dl/schema";
+import { filmToPlan } from "../designSpec/startingFilm";
 
 // Renders markdown for a look plan.
 export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: { id: string; start: number; end: number; dur: number }[]): string {
@@ -119,7 +120,7 @@ export function writeLookMd(filmId: string): string {
   let timings: { id: string; start: number; end: number; dur: number }[] | undefined;
   const filmFile = path.join(pkgDir, "film.json");
   if (fs.existsSync(filmFile)) {
-    const film = parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8")));
+    const film = filmToPlan(filmId, parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))));
     if (film.title) title = film.title;
     let t = 0;
     timings = film.shots.map((s) => {

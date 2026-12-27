@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's YouTube routes. /api/youtube/<film>: GET shows a film's stored numbers, POST links the film to its video, and POST .../refresh reads new numbers. /api/youtube-account: GET tells the local Studio page whether YouTube is connected, and POST .../client, /start, /cancel and /disconnect take Google's app file and run the owner's sign-in. A token never leaves the server.
  * Inputs and outputs: HTTP requests with a film id and a YouTube address, or Google's app file -> a YoutubeView or YoutubeAccountView, or an error with the plain reason.
- * Used by: editor/vite.config.ts, editor/src/components/YouTubePanel.tsx and YouTubeAccount.tsx (types).
+ * Used by: backend/server/studioServer.ts, editor/src/components/YouTubePanel.tsx and YouTubeAccount.tsx (types).
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

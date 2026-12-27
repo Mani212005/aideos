@@ -8,12 +8,12 @@ import path from "node:path";
 import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom, runAudio } from "./analyzeRoom";
-import { localWhisper, localWhisperStatus } from "./localWhisper";
+import { hearInPieces, localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
 import { readSamples, writeFloatWav } from "./sampleFiles";
 import { findPauses, hushPauses } from "./speechPauses";
 import { studioPolish, type PolishMode } from "./studioPolish";
-import { planTrim, RATE, transcriptWords, type CleanupStep, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
+import { addFalseStarts, planTrim, RATE, transcriptWords, type CleanupStep, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export interface TrimOptions {
@@ -99,8 +99,11 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     options.onStep?.("words");
     const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
-    const words = transcriptWords(transcript, duration);
+    let words = transcriptWords(transcript, duration);
     const { samples, channels } = readSamples(decoded);
+    if (local && options.expectedLines?.length && !options.keepTiming) {
+      words = addFalseStarts(words, hearInPieces(decoded, duration, silence, findPauses(samples, RATE, channels, words)), options.expectedLines);
+    }
     options.onTranscript?.(words);
     options.onStep?.("cuts");
     const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
