@@ -34,6 +34,8 @@ import {
   compileCameraTrack,
   measureCameraMotion,
   CAMERA_CUE_LANDING_TOLERANCE_SECONDS,
+  CAMERA_PAN_ACCEL_CEILING,
+  CAMERA_PAN_CEILING,
   CAMERA_ZOOM_STEP_CEILING,
 } from "../../src/dl/scene/cameraTrack";
 import { parseSvgDocument, svgTypefaces, walkSvgNodes } from "../../src/dl/scene/svgDocument";
@@ -339,9 +341,9 @@ function checkHonestData(film: Film, findings: DesignFinding[]): void {
 /** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
 export const MAX_CAMERA_ZOOM_STEP = CAMERA_ZOOM_STEP_CEILING;
 /** Largest camera pan speed allowed, as a fraction of the scene width per second. */
-export const MAX_CAMERA_PAN_WIDTHS = 0.2;
+export const MAX_CAMERA_PAN_WIDTHS = CAMERA_PAN_CEILING;
 /** Largest pan acceleration allowed, as a fraction of the scene width per second squared (a stop-and-burst move is several times this). */
-export const MAX_CAMERA_PAN_ACCEL_WIDTHS = 0.3;
+export const MAX_CAMERA_PAN_ACCEL_WIDTHS = CAMERA_PAN_ACCEL_CEILING;
 
 // Resolves the scene-space position of a prop or animated element at a given frame, accounting for translations.
 function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, frame: number): { x: number; y: number } {

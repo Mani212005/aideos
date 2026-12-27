@@ -4,7 +4,7 @@
  * package's script, so the narrate stage can resume it as is instead of synthesizing it again. It also says
  * which lines of the script are heard in the film as it is.
  * Inputs and outputs: package directory and script text -> the stored ProduceAudioResult, or null; package directory and lines -> true for each line in the voice of the film.
- * Used by: backend/pipeline/run.ts (narrate stage), editor/vite.config.ts (the Words lens).
+ * Used by: backend/pipeline/run.ts (narrate stage), backend/spokenLine.ts, editor/vite.config.ts (the Words lens).
  */
 
 import fs from "fs";

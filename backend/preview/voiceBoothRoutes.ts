@@ -26,6 +26,7 @@ import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from ".
 import type { TranscribedWord } from "../transcribe";
 import { respeakFromRecording } from "../spokenLine";
 import { awaitedLine } from "../studioChat/chat";
+import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter";
 
@@ -953,7 +954,9 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected a valid takeId." });
           return;
         }
-        deps.sendJson(res, 200, await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}) }));
+        const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}) });
+        teamRunner().reconsider(payload.filmId);
+        deps.sendJson(res, 200, attached);
       })
       .catch((err: unknown) => {
         deps.sendJson(res, err instanceof VoiceBoothTakeNotFoundError ? 404 : 400, {

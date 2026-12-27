@@ -8,12 +8,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CONNECTION_LABEL, type Job } from "../agentRun/connectionTypes";
 import type { DesignBuildStatus } from "../designSpec/build";
+import { readScriptText } from "../narrationLog";
+import { packageDir } from "../pipeline/filmStore";
+import { offerTeamLine } from "../studioChat/chat";
 import { FILM_ARGUMENTS } from "../mcp/chatTools";
 import { registerDesignTools } from "../mcp/designTools";
 import { registerEditTools } from "../mcp/editTools";
 import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools, reply } from "../mcp/filmFileTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
+import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "../mcp/wordTools";
 import type { TeamRunner } from "./teamRunner";
 import { JOB_LABEL, JOBS, type Work } from "./types";
 
@@ -39,6 +43,9 @@ interface JobTool {
 
 const DESIGN_FILE = "design/design.json";
 
+// A path as an agent may write it, as the name of the file in the film.
+const fileName = (file: unknown): string => String(file).replace(/^\.?\//, "");
+
 // The files a picture take touches: the picture itself, and the design when the take is chosen for it.
 const pictureFiles = ({ pictureId }: Args, chosen: boolean): string[] => (typeof pictureId === "string" ? [`pictures/${pictureId}`, ...(chosen ? [DESIGN_FILE] : [])] : []);
 
@@ -49,15 +56,17 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_give_job: { jobs: ["orchestrator"], why: "Only the Lead says who does what; the Studio starts the one the owner chose.", doing: "Giving out a job" },
   aideos_job_result: { jobs: ["orchestrator"], why: "The Lead sees how the jobs it gave stand.", doing: "Looking how the others are doing" },
   aideos_list_edit_log: { jobs: ["orchestrator", "review"], why: "The Lead and the review see what was changed; the others only change.", doing: "Looking at what was changed" },
+  aideos_write_script: { jobs: ["script"], why: "Only the script job writes words, and only while nobody has spoken them.", doing: "Writing the script", writes: () => [SCRIPT], changes: true },
+  aideos_change_spoken_line: { jobs: ["script"], why: "Words that are spoken already change only with the owner's own button.", doing: "Preparing new words" },
   aideos_design_check: { jobs: ["orchestrator", "pictures", "flow", "review"], why: "Who draws, moves or judges needs the findings; the words have none.", doing: "Checking the film" },
   aideos_toolbox: { jobs: ["pictures", "flow"], why: "Only these two choose how something is drawn or moves.", doing: "Choosing how to show it", noFilm: true },
   aideos_look_brief: { jobs: ["pictures"], why: "The look of the film belongs to the pictures.", doing: "Planning the look" },
   aideos_look_check: { jobs: ["pictures"], why: "The look of the film belongs to the pictures.", doing: "Checking the look" },
   aideos_design_brief: { jobs: ["pictures", "flow"], why: "It holds the format of the files only these two write.", doing: "Reading what each scene needs" },
-  aideos_write_file: { jobs: ["pictures", "flow"], why: "Drawings and the look are the pictures' files, the design is where both meet.", doing: "Drawing and arranging", writes: ({ path }) => [String(path).replace(/^\.?\//, "")], changes: true },
+  aideos_write_file: { jobs: ["pictures", "flow"], why: "Drawings and the look are the pictures' files, the design is where both meet.", doing: "Drawing and arranging", writes: ({ path }) => [fileName(path)], changes: true },
   aideos_find_in_file: { jobs: JOBS, why: "Long files come in parts, and everybody reads files.", doing: "Reading the film" },
   aideos_look_at_film: { jobs: ["orchestrator", "pictures", "flow", "review"], why: "Whoever judges or changes the picture must see it.", doing: "Looking at the film" },
-  aideos_change_file: { jobs: ["pictures", "flow"], why: "A small change in a long file, without writing all of it again.", doing: "Drawing and arranging", writes: ({ path }) => [String(path).replace(/^\.?\//, "")], changes: true },
+  aideos_change_file: { jobs: ["pictures", "flow"], why: "A small change in a long file, without writing all of it again.", doing: "Drawing and arranging", writes: ({ path }) => [fileName(path)], changes: true },
   aideos_design_build: { jobs: ["pictures", "flow"], why: "Only a passing build brings their files into the film.", doing: "Building the film", uses: [DESIGN_FILE], changes: true },
   aideos_edit_film: { jobs: ["flow"], why: "Cuts, pauses and volume are the flow of the film.", doing: "Editing the timeline", changes: true },
   aideos_list_takes: { jobs: ["pictures", "review"], why: "The takes are the pictures' work, and the review names the wrong one.", doing: "Looking at the takes" },
@@ -78,7 +87,7 @@ export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" 
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
   const task = team.running(id);
   if (!task) return null;
-  const { film, work, folder } = task;
+  const { film, work, folder, seen } = task;
   const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for your job in one film." });
   const missing = new Set(Object.keys(JOB_TOOLS).filter((name) => JOB_TOOLS[name].jobs.includes(work.job)));
   const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: ToolRun) => unknown;
@@ -102,10 +111,17 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
         const writer = team.takeFile(id, file);
         if (writer) return taken(writer, file);
       }
-      if (!changes) return run(args, extra);
+      // The script as it was before the answer: a save of the owner in between is then noticed.
+      const script = readScriptText(packageDir(film));
+      if (!changes) {
+        const out = await run(args, extra);
+        if (fileName(args.path) === SCRIPT && !out.isError) seen.set(SCRIPT, script);
+        return out;
+      }
       const done = await team.change(id, name, () => run(args, extra), (out) => out.isError === true);
       if ("busy" in done) return reply(`Wait: the ${done.busy.job} job is changing the film right now (${done.busy.now ?? "working"}). Nothing was changed. Call this again in a moment.`);
       const { out, takenBack } = done;
+      if (name === "aideos_write_script" && !out.isError) seen.set(SCRIPT, readScriptText(packageDir(film)));
       if (name !== "aideos_design_build" || !out.isError) return out;
       return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild, takenBack).map((line) => ({ type: "text" as const, text: line }))] };
     });
@@ -116,6 +132,8 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   registerEditTools(server);
   registerTakeTools(server, { handoverDirs: [folder] });
   registerToolboxTools(server);
+  registerScriptTool(server, () => seen.get(SCRIPT));
+  registerSpokenLineTool(server, (filmId, plan) => offerTeamLine(filmId, id, plan));
   server.registerTool(
     "aideos_ask_owner",
     {
