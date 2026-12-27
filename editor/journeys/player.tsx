@@ -3,7 +3,6 @@
  * Inputs and outputs: query parameters (film, format Long or Reel, frame, autoCaptions) and the film API -> a paused native preview whose canvas carries the drawn exact frame in `data-stage-frame`.
  * Used by: player.html and the J3 preview/export and J13 caption journeys (backend/journeys/playerFrames.ts); excluded from the production editor entry point.
  */
-import React from "react";
 import { createRoot } from "react-dom/client";
 import "./player.css";
 import { parseFilm } from "../../src/dl/schema";
