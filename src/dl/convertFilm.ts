@@ -513,9 +513,11 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
 
   const shots: Shot[] = animClips.map((c) => {
     const p = c.payload as AnimationPayload;
-    const dur = Number((c.end - c.start).toFixed(3));
+    const rawDur = c.end - c.start;
     const shotId = p.shotId || c.id.replace(/^clip-anim-/, "");
     const original = baseShots.get(shotId);
+    // Keep the original floating-point dur verbatim when the clip length did not change (avoid 1.1666666666666667 -> 1.167).
+    const dur = original !== undefined && Math.abs(rawDur - original.dur) <= 0.0005 ? original.dur : Number(rawDur.toFixed(3));
 
     return {
       // Fields the layer model does not represent are carried through from the base shot.

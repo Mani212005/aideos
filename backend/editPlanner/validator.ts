@@ -23,7 +23,7 @@ import {
 import { shotSchema } from "../../src/dl/schema";
 import { editProgramSchema, type EditOp } from "./schema";
 import { applyEditProgram } from "./interpreter";
-import { layeredFilmProblems } from "../../src/dl/validateLayeredFilm";
+import { layeredFilmProblems, newLayeredFilmProblems } from "../../src/dl/validateLayeredFilm";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 
 export interface EditProgramValidationResult {
@@ -268,16 +268,16 @@ export function validateEditProgram(
   // 3. Dry-run simulation gate: refuse only problems introduced by this edit, never pre-existing ones.
   try {
     const workingFilm = createLayeredFilmFromContext(context);
-    const beforeProblems = new Set(layeredFilmProblems(workingFilm));
+    const beforeProblems = layeredFilmProblems(workingFilm);
     const result = applyEditProgram(workingFilm, ops, context);
     if (result.rejected.length > 0) {
       for (const rej of result.rejected) {
         errors.push(`Simulation failed for ${rej.op.op}: ${rej.reason}`);
       }
     } else {
-      const newProblems = layeredFilmProblems(result.film).filter((p) => !beforeProblems.has(p));
+      const newProblems = newLayeredFilmProblems(beforeProblems, layeredFilmProblems(result.film));
       for (const p of newProblems) {
-        errors.push(`Dry-run simulation failed: ${p}`);
+        errors.push(`Dry-run simulation failed: ${p.message}`);
       }
     }
   } catch (err: unknown) {

@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
+import { layeredFilmProblems, newLayeredFilmProblems, validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { applyEditProgram } from "./interpreter";
 import { validateEditProgram } from "./validator";
+import { describeChange } from "../studioChat/changes";
 import type { EditOp } from "./schema";
 
 function filmWithCloseSfx(): Film {
@@ -119,4 +120,99 @@ test("an edit that creates a new video clip overlap is still refused even when s
   const applied = applyEditProgram(layered, ops, context);
   assert.equal(applied.applied.length, 0);
   assert.ok(applied.rejected.some((r) => /Rule 4 violation.*layer-video/.test(r.reason)));
+});
+
+test("shifting pre-existing overlapping subtitles with an earlier cut is accepted", () => {
+  const base = loadFixtureFilm("fixture-canvas-a");
+  const layered = convertFilmToLayeredFilm(base);
+  layered.clips = layered.clips.filter((c) => c.layerId !== "layer-subtitles-main");
+  layered.clips.push(
+    { id: "sub-a", layerId: "layer-subtitles-main", position: 5, start: 0, end: 2.5, kind: "subtitle", payload: { text: "First" }, opacity: 1, volume: 1 },
+    { id: "sub-b", layerId: "layer-subtitles-main", position: 6, start: 0, end: 2, kind: "subtitle", payload: { text: "Second" }, opacity: 1, volume: 1 },
+  );
+
+  const context = buildEditContext(layered, [], [], [], { fps: layered.fps, durationSec: 12, accent: layered.accent });
+  const ops: EditOp[] = [{ op: "trim_range", fromSec: 0, toSec: 1 }];
+  const checked = validateEditProgram(ops, context);
+  assert.equal(checked.valid, true, checked.errors.join("\n"));
+
+  const applied = applyEditProgram(layered, ops, context);
+  assert.equal(applied.rejected.length, 0, applied.rejected.map((r) => r.reason).join("\n"));
+  const subA = applied.film.clips.find((c) => c.id === "sub-a")!;
+  const subB = applied.film.clips.find((c) => c.id === "sub-b")!;
+  assert.equal(subA.position, 4);
+  assert.ok(subB.position >= 5, `expected sub-b shifted left, got ${subB.position}`);
+
+  // When both overlapping clips shift left by the exact same amount (timestamps change, overlap length unchanged), it is not a new problem.
+  const shifted = structuredClone(layered);
+  shifted.clips.find((c) => c.id === "sub-a")!.position = 4;
+  shifted.clips.find((c) => c.id === "sub-b")!.position = 5;
+  assert.equal(newLayeredFilmProblems(layeredFilmProblems(layered), layeredFilmProblems(shifted)).length, 0);
+});
+
+test("making an existing overlapping subtitle pair overlap more is refused", () => {
+  const base = loadFixtureFilm("fixture-canvas-a");
+  const before = convertFilmToLayeredFilm(base);
+  before.clips = before.clips.filter((c) => c.layerId !== "layer-subtitles-main");
+  before.clips.push(
+    { id: "sub-a", layerId: "layer-subtitles-main", position: 5, start: 0, end: 2.5, kind: "subtitle", payload: { text: "First" }, opacity: 1, volume: 1 },
+    { id: "sub-b", layerId: "layer-subtitles-main", position: 6, start: 0, end: 2, kind: "subtitle", payload: { text: "Second" }, opacity: 1, volume: 1 },
+  );
+
+  const after = structuredClone(before);
+  after.clips.find((c) => c.id === "sub-a")!.end = 3; // overlap grows from 1.5s to 2.0s
+
+  const added = newLayeredFilmProblems(layeredFilmProblems(before), layeredFilmProblems(after));
+  assert.equal(added.length, 1);
+  assert.match(added[0].message, /Rule 4 violation.*sub-a.*sub-b.*layer-subtitles-main/);
+
+  // Same overlap lengthened through an edit op (reorder_segments moves sub-b from 6s to 5s, growing sub-a/sub-b overlap from 1.5s to 2.0s).
+  const withAnchor = structuredClone(before);
+  withAnchor.clips.push(
+    { id: "sub-x", layerId: "layer-subtitles-main", position: 5, start: 0, end: 0.5, kind: "subtitle", payload: { text: "Anchor" }, opacity: 1, volume: 1 },
+  );
+  const anchorCtx = buildEditContext(withAnchor, [], [], [], { fps: withAnchor.fps, durationSec: 12, accent: withAnchor.accent });
+  const longerOps: EditOp[] = [{ op: "reorder_segments", order: ["sub-b", "sub-x"] }];
+  const checked = validateEditProgram(longerOps, anchorCtx);
+  assert.equal(checked.valid, false);
+  assert.ok(checked.errors.some((e) => /Rule 4 violation.*sub-a.*sub-b|Rule 4 violation.*sub-b.*sub-a/.test(e)), checked.errors.join("\n"));
+
+  const applied = applyEditProgram(withAnchor, longerOps, anchorCtx);
+  assert.equal(applied.applied.length, 0);
+  assert.ok(applied.rejected.some((r) => /Rule 4 violation.*sub-a.*sub-b|Rule 4 violation.*sub-b.*sub-a/.test(r.reason)));
+
+  // A 0.004s jitter stays within the 5 ms epsilon and is ignored.
+  const jitter = structuredClone(before);
+  jitter.clips.find((c) => c.id === "sub-a")!.end = 2.504;
+  assert.equal(newLayeredFilmProblems(layeredFilmProblems(before), layeredFilmProblems(jitter)).length, 0);
+});
+
+test("set_accent on a film with close sfx and unrounded shot durations keeps dur exact and reports only The colours", () => {
+  const base = filmWithCloseSfx();
+  const unroundedDur = 1.1666666666666667;
+  const film = parseFilm({
+    ...base,
+    shots: base.shots.map((shot, i) => (i === 0 ? { ...shot, dur: unroundedDur } : shot)),
+    soundtrack: {
+      ...base.soundtrack!,
+      library: "abc123",
+      speech: [{ startSec: 0.1, endSec: 5 }],
+      speechSource: "src123",
+      narrationPeakDb: -4.1,
+    },
+  });
+  const layered = convertFilmToLayeredFilm(film);
+  const context = buildEditContext(layered, [], [], [], { fps: film.fps, durationSec: 12, accent: film.accent });
+  const applied = applyEditProgram(layered, [{ op: "set_accent", hex: "#15803D" }], context);
+  assert.equal(applied.rejected.length, 0);
+
+  const after = convertLayeredFilmToFilm(applied.film, film);
+  assert.equal(after.shots[0].dur, unroundedDur, "untouched shot must keep its exact original floating-point dur");
+
+  const change = describeChange(film, after, []);
+  assert.ok(change);
+  assert.equal(change.title, "The colours");
+  assert.equal(change.fromSec, 0);
+  assert.ok(change.toSec > 0);
+  assert.deepEqual(change.stretches, []);
 });

@@ -17,9 +17,21 @@
 
 import { EFFECTS_LANE_ID, layeredFilmSchema, type LayeredFilm, type Clip } from "./layeredSchema";
 
+const OVERLAP_EPSILON_SEC = 0.005;
+
+/** One validation finding with a stable identity so edits can be compared against the film before the edit. */
+export interface LayeredFilmProblem {
+  /** Identity independent of shifted timestamps (rule, lane, and clip ids). */
+  key: string;
+  /** Overlap length in seconds for Rule 4 violations, so lengthening an existing overlap is caught. */
+  overlapSec?: number;
+  /** Human-readable violation message. */
+  message: string;
+}
+
 /** Collects all structural rule violations (Rules 1-7) on an already-parsed layered film. */
-function collectRuleProblems(film: LayeredFilm): string[] {
-  const problems: string[] = [];
+function collectRuleProblems(film: LayeredFilm): LayeredFilmProblem[] {
+  const problems: LayeredFilmProblem[] = [];
 
   // Rule 2: Every layer.number is a unique integer
   const layerNumbers = new Set<number>();
@@ -27,7 +39,10 @@ function collectRuleProblems(film: LayeredFilm): string[] {
 
   for (const layer of film.layers) {
     if (layerNumbers.has(layer.number)) {
-      problems.push(`Rule 2 violation: duplicate layer.number ${layer.number} found on layer "${layer.id}"`);
+      problems.push({
+        key: `Rule 2:${layer.id}:${layer.number}`,
+        message: `Rule 2 violation: duplicate layer.number ${layer.number} found on layer "${layer.id}"`,
+      });
     }
     layerNumbers.add(layer.number);
     layerIds.add(layer.id);
@@ -40,19 +55,28 @@ function collectRuleProblems(film: LayeredFilm): string[] {
 
     // Rule 1: Every clip.layerId resolves to an existing layer
     if (!layerIds.has(clip.layerId)) {
-      problems.push(`Rule 1 violation: clip "${clip.id}" references nonexistent layerId "${clip.layerId}"`);
+      problems.push({
+        key: `Rule 1:${clip.id}:${clip.layerId}`,
+        message: `Rule 1 violation: clip "${clip.id}" references nonexistent layerId "${clip.layerId}"`,
+      });
     }
 
     // Rule 3: position >= 0 (enforced by layeredFilmSchema), end > start, derived duration > 0
     if (clip.end <= clip.start) {
-      problems.push(`Rule 3 violation: clip "${clip.id}" has invalid source range (start: ${clip.start}, end: ${clip.end})`);
+      problems.push({
+        key: `Rule 3:${clip.id}`,
+        message: `Rule 3 violation: clip "${clip.id}" has invalid source range (start: ${clip.start}, end: ${clip.end})`,
+      });
     }
 
     // Rule 6: Source file verification for video/audio/image clips
     if (clip.kind === "video" || clip.kind === "audio" || clip.kind === "image") {
       const src = (clip.payload as { src?: string })?.src;
       if (!src || typeof src !== "string" || src.trim().length === 0) {
-        problems.push(`Rule 6 violation: clip "${clip.id}" has empty source path`);
+        problems.push({
+          key: `Rule 6:${clip.id}`,
+          message: `Rule 6 violation: clip "${clip.id}" has empty source path`,
+        });
       }
     }
   }
@@ -74,11 +98,16 @@ function collectRuleProblems(film: LayeredFilm): string[] {
       const c1 = sorted[i];
       const c2 = sorted[i + 1];
       const c1End = c1.position + (c1.end - c1.start);
+      const c2End = c2.position + (c2.end - c2.start);
+      const overlapSec = Math.min(c1End, c2End) - c2.position;
       // Disallow genuine overlap beyond 5ms float rounding epsilon
-      if (c1End > c2.position + 0.005) {
-        problems.push(
-          `Rule 4 violation: clips "${c1.id}" [${c1.position}s..${c1End.toFixed(2)}s] and "${c2.id}" [${c2.position}s..] overlap on layer "${layerId}"`
-        );
+      if (overlapSec > OVERLAP_EPSILON_SEC) {
+        const pair = [c1.id, c2.id].sort().join(":");
+        problems.push({
+          key: `Rule 4:${layerId}:${pair}`,
+          overlapSec,
+          message: `Rule 4 violation: clips "${c1.id}" [${c1.position}s..${c1End.toFixed(2)}s] and "${c2.id}" [${c2.position}s..] overlap on layer "${layerId}"`,
+        });
       }
     }
   }
@@ -88,9 +117,15 @@ function collectRuleProblems(film: LayeredFilm): string[] {
     if (clip.linkedClipId) {
       const partner = clipMap.get(clip.linkedClipId);
       if (!partner) {
-        problems.push(`Rule 5 violation: clip "${clip.id}" references nonexistent linkedClipId "${clip.linkedClipId}"`);
+        problems.push({
+          key: `Rule 5:${clip.id}:missing:${clip.linkedClipId}`,
+          message: `Rule 5 violation: clip "${clip.id}" references nonexistent linkedClipId "${clip.linkedClipId}"`,
+        });
       } else if (partner.linkedClipId !== clip.id) {
-        problems.push(`Rule 5 violation: asymmetric link between "${clip.id}" and "${partner.id}"`);
+        problems.push({
+          key: `Rule 5:${clip.id}:asym:${partner.id}`,
+          message: `Rule 5 violation: asymmetric link between "${clip.id}" and "${partner.id}"`,
+        });
       }
     }
   }
@@ -99,12 +134,35 @@ function collectRuleProblems(film: LayeredFilm): string[] {
 }
 
 /** Returns every schema or Rule 1-7 problem found on a layered film (empty array when valid). */
-export function layeredFilmProblems(input: unknown): string[] {
+export function layeredFilmProblems(input: unknown): LayeredFilmProblem[] {
   const parseRes = layeredFilmSchema.safeParse(input);
   if (!parseRes.success) {
-    return parseRes.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    return parseRes.error.issues.map((i) => ({
+      key: `schema:${i.path.join(".")}:${i.code}`,
+      message: `${i.path.join(".")}: ${i.message}`,
+    }));
   }
   return collectRuleProblems(parseRes.data);
+}
+
+/**
+ * Returns problems present after an edit that were not already present before it.
+ * Matching is by identity (rule, lane, clip ids) so shifting an existing overlap in time does not look new;
+ * a Rule 4 overlap on the same pair is still flagged if the edit makes it longer by more than 5 ms.
+ */
+export function newLayeredFilmProblems(
+  before: LayeredFilmProblem[],
+  after: LayeredFilmProblem[],
+): LayeredFilmProblem[] {
+  const byKey = new Map(before.map((p) => [p.key, p]));
+  return after.filter((p) => {
+    const prev = byKey.get(p.key);
+    if (!prev) return true;
+    if (p.overlapSec !== undefined && prev.overlapSec !== undefined) {
+      return p.overlapSec > prev.overlapSec + OVERLAP_EPSILON_SEC;
+    }
+    return false;
+  });
 }
 
 /** Validates a layered film structurally (Rules 1-7) and returns the parsed film, throwing on the first violation. */
@@ -116,7 +174,7 @@ export function validateLayeredFilm(input: unknown): LayeredFilm {
 
   const problems = collectRuleProblems(parseRes.data);
   if (problems.length > 0) {
-    throw new Error(problems[0]);
+    throw new Error(problems[0].message);
   }
 
   return parseRes.data;
