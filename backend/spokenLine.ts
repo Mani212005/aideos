@@ -1,7 +1,7 @@
 /**
  * File Description: Changes one spoken line of a finished film. It says beforehand what would happen, and then only that line is spoken again: by the film's own computer voice, or by the owner when the film plays their recording, which no computer voice ever replaces. The rest of the narration stays as it was, and captions, pictures and cuts move along with every edit kept.
  * Inputs and outputs: a film id, the line as it is and the new words -> what will change; and on the owner's word the new narration, script, captions and film, or the script line that waits for their recording.
- * Used by: backend/mcp/chatTools.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts.
+ * Used by: backend/mcp/wordTools.ts, backend/team/scriptStop.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts.
  */
 
 import fs from "node:fs";
@@ -16,7 +16,8 @@ import { writeJsonAtomic } from "./fsAtomic";
 import { readScriptText, writeScriptWithLog } from "./narrationLog";
 import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
-import { readBaseFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { heardLines } from "./pipeline/recordedNarration";
 import { changeScriptLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
@@ -34,6 +35,18 @@ export interface SpokenAt {
 const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 const tokensOf = (text: string): string[] => plain(text).split(" ").filter(Boolean);
 const wordText = (word: TimedWord): string => word.punctuated_word ?? word.word;
+
+/** Whether a film has a voice already, made or recorded, so that its words can no longer change without it. */
+export function hasVoice(filmId: string): boolean {
+  const pkgDir = packageDir(filmId);
+  return Boolean(readPackageFilm(filmId)?.voiceover) || fs.existsSync(path.join(pkgDir, "voiceover.wav")) || ownVoiceState(pkgDir) !== null;
+}
+
+/** The lines of the script that the voice of a film does not say. */
+export function unspokenLines(filmId: string): string[] {
+  const pkgDir = packageDir(filmId), lines = scriptLines(readScriptText(pkgDir)), heard = heardLines(pkgDir, lines);
+  return lines.filter((_, i) => !heard[i]).map((line) => plain(stripSpokenMarkup(line)));
+}
 
 // The film with its folder, its spoken lines and its timed words; a film that has none of them cannot change one line.
 function open(filmId: string) {

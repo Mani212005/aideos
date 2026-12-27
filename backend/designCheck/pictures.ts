@@ -24,7 +24,7 @@ import type { PictureRecord } from "../pictures/cache";
 import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
 import type { DesignFinding, PictureOcr, PictureWord } from "./types";
-import { sceneToFrame, stateMatrix } from "./insetRegion";
+import { placeChain, sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
@@ -378,16 +378,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
         for (const label of assetLabels(entity.svgSource)) {
           const key = `${format}:${entity.entityId}:${label.name}`;
           if (reported.has(key)) continue;
-          let m = multiply(toPx, placement(entity));
-          let opacity = entity.transform.opacity;
-          for (const link of label.chain) {
-            const state = link.id ? states[link.id] : undefined;
-            m = multiply(m, link.transform);
-            if (state) {
-              m = multiply(m, stateMatrix(state));
-              opacity *= elementOpacity(state, link.opacity);
-            } else opacity *= link.opacity;
-          }
+          const { m, opacity } = placeChain(states, label.chain, multiply(toPx, placement(entity)), entity.transform.opacity);
           if (opacity <= VISIBLE_OPACITY_MIN) continue;
           const corners = [apply(m, label.box.x0, label.box.y0), apply(m, label.box.x1, label.box.y0), apply(m, label.box.x0, label.box.y1), apply(m, label.box.x1, label.box.y1)];
           const x0 = Math.max(0, Math.min(...corners.map((c) => c[0])));

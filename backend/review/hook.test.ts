@@ -132,8 +132,8 @@ test("hook: a failed hook is a gating failure (owner decision 2026-12-01)", () =
 // The captain's 2026-11-21 pace decision ("I feel that 1.2x of the speed would really fit this nicely"):
 // one house pace for both formats, 1.2x the 120 to 180 wpm window and the 5 to 12 s mean beat before it.
 test("house pace (2026-11-21): the narration window is 145 to 215 wpm on the long and the reel alike", () => {
-  assert.equal(THRESHOLDS.pacing.wpmMin, 145);
-  assert.equal(THRESHOLDS.pacing.wpmMax, 215);
+  assert.equal(THRESHOLDS.pacingProfiles.default.wpmMin, 145);
+  assert.equal(THRESHOLDS.pacingProfiles.default.wpmMax, 215);
   const long = (n: Narration) => reelInputs(n, { format: "long", video: { ...VIDEO, width: 1920, height: 1080 } });
   // 0.31 s per word with no gaps is 193.5 wpm: the pace of the reference shorts, now the house pace.
   const brisk = narrate([`${Array.from({ length: 68 }, (_, i) => `w${i}`).join(" ")}.`], 0, 0.31);

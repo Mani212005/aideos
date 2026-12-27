@@ -1,7 +1,7 @@
 /**
  * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
  * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
- * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts, editor/vite.config.ts.
  */
 
 import fs from "node:fs";
@@ -13,6 +13,7 @@ import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
 import { unbuiltOfChat } from "../studioChat/store";
+import { speaking } from "../studioChat/speaking";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
@@ -42,6 +43,7 @@ async function refuseSeat({ agent }: Seat): Promise<SeatRefusal | null> {
 
 // Who else works on a film now.
 function busyWith(film: string): string | null {
+  if (speaking.has(film)) return "A new line of this film is being spoken right now. The team goes on afterwards.";
   const { running } = agentRunner().status();
   return running?.filmId === film ? `${running.agentLabel} is working on this film now. The team can start afterwards.` : null;
 }

@@ -229,10 +229,11 @@ test("Team at work: the Lead gives jobs, frees its place, and is called again wi
   await turns[1].end({ output: "Ten short lines." });
   assert.deepEqual([state(lead).state, turns.length], ["needs_you", 2]);
   assert.match(state(lead).question!, /script is ready/);
-  runner.answer("work-lead", lead, "Good, go on.");
+  assert.throws(() => runner.agree("work-lead", lead, "other words"), /changed since you read them/);
+  runner.agree("work-lead", lead, state(lead).script!.rev);
   await settled();
   assert.equal(turns[2].options.conversation?.session, "lead-1");
-  assert.match(turns[2].options.prompt, /"script"[^]*\(done\)[^]*Ten short lines\.[^]*Good, go on\./);
+  assert.match(turns[2].options.prompt, /"script"[^]*\(done\)[^]*Ten short lines\.[^]*says yes/);
 
   await runner.give(lead, "pictures", "scene one");
   const second = await runner.give(lead, "pictures", "scene two");

@@ -22,7 +22,7 @@ import type { LookPlan, LookShot } from "../lookPlan/schema";
 import type { BackgroundPreset, Block, CanvasEdge, CanvasNode, Film, Shot } from "../../src/dl/schema";
 import { blockSchema, DEVICE_BLOCKS, parseFilm } from "../../src/dl/schema";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
-import { parseClaudeScript, buildBlocksForPrimitive, type ScriptSegment } from "../scriptIntake";
+import { parseClaudeScript, buildBlocksForPrimitive, chaptersBySection, MAX_CHAPTERS, type ScriptSegment } from "../scriptIntake";
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
 import type { SegmentAudioInfo } from "../audio";
 import { stripSpokenMarkup } from "../narrationPronunciation";
@@ -390,7 +390,6 @@ export async function compileFilmFromScreenplayAsync(
   const maxFootageSec = options.maxFootageSec ?? 8;
   const maxFootageShots = options.maxFootageShots ?? 4;
 
-  const MAX_CHAPTERS = 12;
   const MAX_NODES = 24;
 
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
@@ -402,10 +401,7 @@ export async function compileFilmFromScreenplayAsync(
     const sIdx = usedSections[Math.floor((c * usedSections.length) / chapterCount)];
     chapterNames.push(fitText(sections[sIdx]?.title || `Chapter ${c + 1}`, 30));
   }
-  const chapterIndexBySection = new Map<number, number>();
-  usedSections.forEach((sIdx, i) => {
-    chapterIndexBySection.set(sIdx, Math.min(chapterCount - 1, Math.floor((i * chapterCount) / usedSections.length)));
-  });
+  const chapterIndexBySection = chaptersBySection(usedSections);
 
   // Ensure unique chapter strings
   const uniqueChapters: string[] = [];
@@ -417,46 +413,33 @@ export async function compileFilmFromScreenplayAsync(
     uniqueChapters.push(clean.slice(0, 30));
   });
 
-  // Canvas nodes clustering to guarantee 2 <= nodes <= 24
-  let concepts: ConceptEntity[];
-  const nodeIdBySection = new Map<number, string>();
-
-  if (usedSections.length <= MAX_NODES) {
-    concepts = usedSections.map((sectionIndex, i) => {
-      const section = sections[sectionIndex];
-      const firstBeat = beats.find((b) => b.sectionIndex === sectionIndex);
-      return {
-        id: section.id || `section-${i + 1}`,
-        label: fitText(section.title || `Part ${i + 1}`, 28),
-        sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-      };
-    });
-    if (concepts.length === 1) {
-      concepts.push({
-        id: "summary-node",
-        label: "Summary",
-        sub: "Key Takeaways",
-      });
-    }
-    usedSections.forEach((sIdx, i) => nodeIdBySection.set(sIdx, concepts[i].id));
-  } else {
-    concepts = [];
-    for (let n = 0; n < MAX_NODES; n++) {
-      const startIdx = Math.floor((n * usedSections.length) / MAX_NODES);
-      const sIdx = usedSections[startIdx];
-      const section = sections[sIdx];
-      const firstBeat = beats.find((b) => b.sectionIndex === sIdx);
-      concepts.push({
-        id: `node-${n + 1}`,
-        label: fitText(section?.title || `Node ${n + 1}`, 28),
-        sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-      });
-    }
-    usedSections.forEach((sIdx, i) => {
-      const nIdx = Math.min(MAX_NODES - 1, Math.floor((i * MAX_NODES) / usedSections.length));
-      nodeIdBySection.set(sIdx, concepts[nIdx].id);
+  // Canvas nodes clustering to guarantee 2 <= nodes <= 24: one node per section (its own id) up to 24, else sections grouped
+  // evenly into numbered nodes. The fallback words for an untitled section stay "Part" and "Node" as before.
+  const grouped = usedSections.length > MAX_NODES;
+  const nodeCount = Math.min(MAX_NODES, usedSections.length);
+  const concepts: ConceptEntity[] = [];
+  for (let n = 0; n < nodeCount; n++) {
+    const sIdx = usedSections[Math.floor((n * usedSections.length) / nodeCount)];
+    const section = sections[sIdx];
+    const firstBeat = beats.find((b) => b.sectionIndex === sIdx);
+    concepts.push({
+      id: grouped ? `node-${n + 1}` : section.id || `section-${n + 1}`,
+      label: fitText(section?.title || `${grouped ? "Node" : "Part"} ${n + 1}`, 28),
+      sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
     });
   }
+  // One section still makes a graph of two nodes.
+  if (concepts.length === 1) {
+    concepts.push({
+      id: "summary-node",
+      label: "Summary",
+      sub: "Key Takeaways",
+    });
+  }
+  const nodeIdBySection = new Map<number, string>();
+  usedSections.forEach((sIdx, i) => {
+    nodeIdBySection.set(sIdx, concepts[Math.min(nodeCount - 1, Math.floor((i * nodeCount) / usedSections.length))].id);
+  });
 
   const { nodes, edges } = layoutCanvas(concepts);
   const nodeIds = nodes.map((n) => n.id);

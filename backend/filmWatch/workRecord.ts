@@ -4,18 +4,21 @@
  * Used by: backend/team/teamRunner.ts, backend/filmWatch/workRecord.test.ts.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Film } from "../../src/dl/schema";
 import { keepEdits } from "../filmEdits";
+import { readScriptText, writeScriptWithLog } from "../narrationLog";
 import { isHandEdited, readStoredFilm, undoFilm } from "../pipeline/filmStore";
+import { hasVoice } from "../spokenLine";
 import { describeChange } from "../studioChat/changes";
 import type { WorkChange } from "../team/types";
-import { copyFilm, designStateIn, putDesignBack, readCopy, readDesignState, updateCopy } from "./filmCopy";
+import { copyFilm, designStateIn, filmFolder, mirrorFile, putDesignBack, readCopy, readDesignState, updateCopy } from "./filmCopy";
 
 type Design = Map<string, Buffer>;
 
-/** The film and its design files at one moment. */
+/** The film, its design files and its script at one moment. */
 interface FilmState {
   film: Film;
   rev: string;
@@ -26,7 +29,11 @@ interface FilmState {
 
 /** The build's own report. It is written again by every build and says nothing the owner made. */
 const REPORT = "design/status.json";
+const SCRIPT = "script.md";
+/** Stands in the way of taking a script back once the film speaks it. */
+export const VOICED = "the voice already says the new words of the script";
 const FILE_WORDS: Record<string, string> = {
+  [SCRIPT]: "the script",
   "design/design.json": "the design",
   "design/look.json": "the look",
   "design/base-film.json": "the film the design starts from",
@@ -58,8 +65,8 @@ export class WorkRecord {
   before(): void {
     const left = readState(this.left);
     if (!left) {
-      copyFilm(this.filmId, this.without);
-      copyFilm(this.filmId, this.left);
+      copyAll(this.filmId, this.without);
+      copyAll(this.filmId, this.left);
       return;
     }
     const now = stateNow(this.filmId);
@@ -71,9 +78,9 @@ export class WorkRecord {
 
   /** After a change of the work. Returns everything it changed so far, or null when the film is as it would be without it. */
   after(): WorkChange | null {
-    copyFilm(this.filmId, this.left);
+    copyAll(this.filmId, this.left);
     const without = readState(this.without)!, now = readState(this.left)!;
-    const change = describeChange(without.film, now.film, changedDrawings(without.design, now.design));
+    const change = withScript(describeChange(without.film, now.film, changedDrawings(without.design, now.design)), !equal(without.design.get(SCRIPT), now.design.get(SCRIPT)));
     return change && { ...change, ...(this.blocked.size > 0 ? { blocked: [...this.blocked] } : {}) };
   }
 
@@ -84,8 +91,14 @@ export class WorkRecord {
     if (!without || !left) return ["the copy of the film from before this work, which is no longer kept"];
     const now = stateNow(this.filmId);
     const { clashes, state } = withOthers(left, now, without);
+    // Work writes a script only while the film has no voice, so a voice that is there now was made for the new words.
+    if (!equal(state.design.get(SCRIPT), now.design.get(SCRIPT)) && hasVoice(this.filmId)) clashes.push(VOICED);
     if (clashes.length > 0) return clashes;
     if (state.text !== now.text) undoFilm(this.filmId, state, now.rev);
+    const script = state.design.get(SCRIPT), folder = filmFolder(this.filmId);
+    if (!script) fs.rmSync(path.join(folder, SCRIPT), { force: true });
+    else if (script.toString("utf8") !== readScriptText(folder)) writeScriptWithLog(folder, script.toString("utf8"));
+    state.design.delete(SCRIPT);
     // Which picture is shown is written in the design, so the pictures go back only together with it.
     const design = "design/design.json";
     putDesignBack(this.filmId, state.design, equal(state.design.get(design), now.design.get(design)) ? null : this.without);
@@ -97,13 +110,31 @@ export class WorkRecord {
 function stateNow(filmId: string): FilmState {
   const stored = readStoredFilm(filmId);
   if (!stored?.text) throw new Error(`There is no film "${filmId}".`);
-  return { film: stored.film, rev: stored.rev, text: stored.text, handEdited: isHandEdited(filmId), design: readDesignState(filmId) };
+  return { film: stored.film, rev: stored.rev, text: stored.text, handEdited: isHandEdited(filmId), design: withScriptOf(filmFolder(filmId), readDesignState(filmId)) };
 }
 
 // The film and its design files in a copy, or null when there is none.
 function readState(folder: string): FilmState | null {
   const copy = readCopy(folder);
-  return copy && { film: copy.film, rev: copy.rev, text: copy.text, handEdited: copy.handEdited, design: designStateIn(folder) };
+  return copy && { film: copy.film, rev: copy.rev, text: copy.text, handEdited: copy.handEdited, design: withScriptOf(folder, designStateIn(folder)) };
+}
+
+// Copies the film with its script, which the copies of the chat leave out.
+function copyAll(filmId: string, folder: string): void {
+  copyFilm(filmId, folder);
+  mirrorFile(path.join(filmFolder(filmId), SCRIPT), path.join(folder, SCRIPT));
+}
+
+// Adds the script of a folder to its design files.
+function withScriptOf(folder: string, design: Design): Design {
+  const file = path.join(folder, SCRIPT);
+  return fs.existsSync(file) ? design.set(SCRIPT, fs.readFileSync(file)) : design;
+}
+
+// Names the script in what was changed. It has no moment of its own in the film.
+function withScript(change: WorkChange | null, changed: boolean): WorkChange | null {
+  if (!changed) return change;
+  return change ? { ...change, title: `${change.title}, the script` } : { title: "The script", fromSec: 0, toSec: 0 };
 }
 
 // Whether two files hold the same; a missing one is only equal to a missing one.

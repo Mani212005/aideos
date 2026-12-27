@@ -32,7 +32,7 @@ import { filmEditState, noteFilmWrite } from "../filmAcceptance/store";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { withoutBeatTiming } from "../beatTiming/record";
 import { followVoiceVersion } from "../voiceVersions";
-import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, type KeptEdits, type WrittenDesign } from "../filmEdits";
+import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, withUncutArtwork, type KeptEdits, type WrittenDesign } from "../filmEdits";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
 
@@ -467,13 +467,13 @@ function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): s
  */
 export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
   // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
-  const now = withoutGenerated(withoutBeatTiming(current));
+  const { film: owners, uncut } = withUncutArtwork(current), now = withoutGenerated(withoutBeatTiming(owners));
   const next = asStored(remade, current), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
   const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));
-  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned });
-  return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, made.film, undesigned) : [] };
+  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut });
+  return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, { ...made.film, scene: made.film.artworkBeforeCut?.scene ?? made.film.scene }, undesigned) : [] };
 }
 
 /**

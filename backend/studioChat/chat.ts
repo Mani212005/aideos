@@ -23,6 +23,7 @@ import { getVideosDir } from "../videoPackageLoader";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, chatRulesHash, clock } from "./prompt";
+import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
 import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
@@ -78,8 +79,6 @@ interface Live {
 let live: Live | null = null;
 const EMPTY_RETRY_PROMPT = "Your shell is not available. Use only the aideos tools, and answer in words.";
 const emptyRetries = new Set<string>();
-/** The messages whose new line a computer voice is saying now, by film. */
-const speaking = new Map<string, string>();
 
 // Refuses while a team changes the film: two at once would take each other's half-done work for the owner's.
 function leaveToTeam(filmId: string): void {
@@ -271,6 +270,14 @@ export function offerSpokenLine(filmId: string, plan: SpokenLinePlan): void {
   if (message) update(filmId, message.id, { spoken: { ...plan, state: "offered" } });
 }
 
+/** Shows the owner new words the team prepared, as a message of the team with the same buttons. Another offer of the same work for the same line takes the place of the first. */
+export function offerTeamLine(filmId: string, workId: string, plan: SpokenLinePlan): void {
+  const conversation = readConversation(filmId), now = new Date().toISOString();
+  const before = conversation.messages.filter((one) => !(one.team === workId && one.spoken?.state === "offered" && one.spoken.before === plan.before));
+  const message: ChatMessage = { id: `m-team-${crypto.randomUUID()}`, at: now, endedAt: now, team: workId, text: `The team offers other words for scene ${plan.scene}.`, pictures: [], state: "answered", spoken: { ...plan, state: "offered" } };
+  writeConversation(filmId, { ...conversation, messages: [...before, message] });
+}
+
 // The new line of a message, or a refusal when it is not there or something else works on the film.
 function spokenOf(filmId: string, messageId: string): SpokenProposal {
   const message = readConversation(filmId).messages.find((one) => one.id === messageId);
@@ -348,7 +355,10 @@ export function sayLine(filmId: string, messageId: string): void {
       const why = error instanceof Error ? error.message : String(error);
       update(filmId, messageId, { spoken: { ...next, state: "offered", problem: error instanceof RespeakError ? why : `The voice could not say it, so nothing was changed. ${why}` } });
     })
-    .finally(() => speaking.delete(filmId));
+    .finally(() => {
+      speaking.delete(filmId);
+      teamRunner().reconsider(filmId);
+    });
 }
 
 /** Puts a new line aside. One that waited for the owner's recording leaves the script again. */
@@ -432,7 +442,7 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
   leaveToTeam(filmId);
   const conversation = readConversation(filmId);
   const message = conversation.messages.find((one) => one.id === messageId);
-  if (!message || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
+  if (!message || message.team || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
   const { id, at, text, moment, comments, pictures } = message;
   // It moves to the end: what was said meanwhile came before this try.
   conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(moment ? { moment } : {}), ...(comments ? { comments } : {}), pictures, state: "waiting" }];
