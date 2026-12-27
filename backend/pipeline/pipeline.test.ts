@@ -1092,7 +1092,7 @@ test("CLI: produce leaves a package that already has a film or a recording byte 
     assert.equal(recordingOnly.status, 1, recordingOnly.stdout + recordingOnly.stderr);
     assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
     assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {
