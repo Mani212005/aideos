@@ -29,7 +29,7 @@ import { designSpecSchema } from "./spec";
 import type { TimedWord } from "../pcm";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
-import { designAcceptance, judgeBuiltDesign, type DesignJudgeResult, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
+import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
 import { withFilmContext } from "../filmContext";
 
@@ -41,7 +41,6 @@ export interface DesignOutcome {
   status?: DesignBuildStatus;
   /** The visual judge's ruling on the finished design, or "skipped" when none ran. */
   judge?: JudgeState;
-  judgeDetails?: DesignJudgeResult;
 }
 
 /** Options for designing one film. */
@@ -292,11 +291,11 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
-    return { ...outcome, note, judge: judgment.judge, judgeDetails: judge };
+    return { ...outcome, note, judge: judgment.judge };
   }
   const note = `${outcome.note}; visual judge: ${judgment.judge}`;
   opts.onProgress?.(note);
-  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge, judgeDetails: judge };
+  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge };
 }
 
 // Builds existing authoring data, or requests it through the explicit mode without silent templates.

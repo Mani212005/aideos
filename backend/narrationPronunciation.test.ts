@@ -19,14 +19,12 @@ import {
   countLexiconTermsInScript,
   DEFAULT_PRONUNCIATION_LEXICON,
   lexiconFingerprint,
-  mergePronunciationLexicon,
   PRONUNCIATION_CHECK_ENV,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
   stripSpokenMarkup,
   toSpokenForm,
   verifyPronunciationTranscript,
-  type PronunciationEntry,
 } from "./narrationPronunciation";
 import { lexiconVoiceKey, lineVoiceKey, produceAudioPipeline } from "./audio";
 import { pacedVoiceKey, unpacedVoiceKey } from "./voiceLines";
@@ -159,15 +157,14 @@ test("produceAudioPipeline: speaks lexicon spoken forms, preserves written capti
     );
 
     // Changing a lexicon entry changes lineVoiceKey so stale cached recordings are never reused.
-    const custom: PronunciationEntry[] = [
-      { written: "OpenAI", spoken: "Open A I", acceptedHeard: ["openai", "open ai", "open a i"] },
-    ];
-    const merged = mergePronunciationLexicon(custom);
-    assert.notEqual(lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON), lexiconFingerprint(merged));
-    assert.notEqual(lineVoiceKey(backend, 1), lineVoiceKey(backend, 1, undefined, merged));
+    const changed = DEFAULT_PRONUNCIATION_LEXICON.map((entry) =>
+      entry.written === "OpenAI" ? { ...entry, spoken: "Open A I" } : entry,
+    );
+    assert.notEqual(lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON), lexiconFingerprint(changed));
+    assert.notEqual(lineVoiceKey(backend, 1), lineVoiceKey(backend, 1, undefined, changed));
     // The Studio keys its line recordings the same way and can still recover the plain voice from a recorded key.
-    assert.notEqual(lexiconVoiceKey("vcd:v:auto", DEFAULT_PRONUNCIATION_LEXICON), lexiconVoiceKey("vcd:v:auto", merged));
-    assert.equal(unpacedVoiceKey(pacedVoiceKey(lexiconVoiceKey("vcd:v:auto", merged), 1.2)), "vcd:v:auto");
+    assert.notEqual(lexiconVoiceKey("vcd:v:auto", DEFAULT_PRONUNCIATION_LEXICON), lexiconVoiceKey("vcd:v:auto", changed));
+    assert.equal(unpacedVoiceKey(pacedVoiceKey(lexiconVoiceKey("vcd:v:auto", changed), 1.2)), "vcd:v:auto");
     assert.equal(unpacedVoiceKey("vcd:v:auto"), "vcd:v:auto");
   } finally {
     fs.rmSync(pkg, { recursive: true, force: true });

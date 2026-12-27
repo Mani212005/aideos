@@ -35,15 +35,6 @@ export interface LoadedSceneAssets {
   problems: Array<{ assetId: string; svgSource: string; message: string }>;
 }
 
-/**
- * Resolves an asset svgSource: absolute, relative to the working directory, or relative to the
- * repo root, with "videos/<id>/..." following AIDEOS_VIDEOS_DIR. The editor dev server runs from
- * editor/, so a cwd-only lookup missed every asset.
- */
-function resolveAssetPath(svgSource: string): string {
-  return resolveRepoAssetPath(svgSource);
-}
-
 /** Reads every environment asset of a scene into the source map and id index SceneView needs. */
 export function loadSceneAssets(
   scene: Scene,
@@ -70,11 +61,11 @@ export function loadSceneAssets(
         continue;
       }
       elementIdsByAssetId[asset.assetId] = rasterElementIds(asset);
-      rasterUrls[asset.raster.src] = pathToFileURL(resolveAssetPath(asset.raster.src)).href;
+      rasterUrls[asset.raster.src] = pathToFileURL(resolveRepoAssetPath(asset.raster.src)).href;
       continue;
     }
     if (!asset.svgSource) continue;
-    const resolved = resolveAssetPath(asset.svgSource);
+    const resolved = resolveRepoAssetPath(asset.svgSource);
     try {
       const content = fs.readFileSync(resolved, "utf8");
       const doc = parseSvgDocument(content);

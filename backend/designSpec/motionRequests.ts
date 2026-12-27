@@ -191,11 +191,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   request.by = "server-model";
   request.message = "no agent connected; the server model is working on it";
   writeLog(film.id, [request, ...readLog(film.id)]);
-  const run =
-    options.runServerModel ??
-    (async (filmId: string, instruction: string, c: DesignLlmCaller) => {
-      return designWithServerModel(filmId, instruction, c);
-    });
+  const run = options.runServerModel ?? designWithServerModel;
   const treatment = look ? ` Its planned treatment is "${look.treatment}" and its carried cast is ${look.cast.map((item) => `${item.id} (${item.what})`).join(", ") || "none"}.` : " The shot's checked look-plan treatment and cast are not available, so inspect look.json before changing the design.";
   const instruction = `In shot ${shotId} (it says: "${shot.scriptText ?? ""}"):${treatment} ${request.prompt}. Change only what that shot shows. Keep its planned treatment. A treatment may change only by editing design/look.json and passing aideos look check first.`;
   void run(film.id, instruction, caller)

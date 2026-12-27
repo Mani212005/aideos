@@ -443,17 +443,6 @@ export function normalizeForPronunciation(text: string): string {
     .trim();
 }
 
-// Merges custom lexicon entries over the default lexicon (custom entries with the same written form replace defaults).
-export function mergePronunciationLexicon(
-  custom?: readonly PronunciationEntry[],
-): readonly PronunciationEntry[] {
-  if (!custom || custom.length === 0) return DEFAULT_PRONUNCIATION_LEXICON;
-  const byKey = new Map<string, PronunciationEntry>();
-  for (const entry of DEFAULT_PRONUNCIATION_LEXICON) byKey.set(entry.written.toLowerCase(), entry);
-  for (const entry of custom) byKey.set(entry.written.toLowerCase(), entry);
-  return [...byKey.values()];
-}
-
 // Removes combining accents so a script spelling such as Erd\u0151s is compared as Erdos.
 function foldDiacritics(text: string): string {
   return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");

@@ -508,7 +508,6 @@ export async function runProduction(
       }
       return true;
     });
-    machine.save();
     return buildResult();
   };
 

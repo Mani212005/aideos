@@ -380,11 +380,6 @@ function readPlainStory(raw: string): { sections: PlainStorySection[]; issues: S
   return { sections, issues };
 }
 
-/** The sections of a plain-text story; see `readPlainStory`. */
-function splitPlainStory(raw: string): PlainStorySection[] {
-  return readPlainStory(raw).sections;
-}
-
 /**
  * Checks a script before synthesis. A tagged screenplay whose narration begins
  * with its own section title is an error (the heading leaked into the spoken text); a plain
@@ -442,7 +437,7 @@ export function plainTextToSegments(raw: string, options?: { speed?: number }): 
   const segments: ScriptSegment[] = [];
   let clock = 0;
 
-  splitPlainStory(raw).forEach((section, idx) => {
+  readPlainStory(raw).sections.forEach((section, idx) => {
     const title = section.tag || deriveHeadlineFromText(section.paragraphs[0]) || `Part ${idx + 1}`;
     const base = slugify(title) || `part-${idx + 1}`;
     let id = base;
@@ -509,7 +504,7 @@ export function extractSpokenBlocks(raw: string): string[] {
     return [];
   }
 
-  return splitPlainStory(raw).flatMap((section) => section.paragraphs);
+  return readPlainStory(raw).sections.flatMap((section) => section.paragraphs);
 }
 
 /** The most chapters a film has; more sections than this are grouped evenly into chapters. */

@@ -12,7 +12,7 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
-import { checkDesignAgainstLook } from "../designSpec/build";
+import { bindDesignLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
@@ -138,9 +138,8 @@ function retimeVideoAndLinkedAudio(long: Film, intervals: KeptTimelineInterval[]
 }
 
 // Records the build outcome so a failed or stale reel can never be rendered as a passing one.
-export function recordReelStatus(slug: string, status: ReelBuildStatus): ReelBuildStatus {
+export function recordReelStatus(slug: string, status: ReelBuildStatus): void {
   writeJsonAtomic(path.join(reelPackageDir(slug), "reel", "status.json"), status);
-  return status;
 }
 
 // Carries only kept owner placements, leaving dropped-shot exceptions on the authoritative long film.
@@ -219,7 +218,7 @@ export function compileReel(input: {
       return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
     }) };
     if (keptLook) {
-      const errors = checkDesignAgainstLook(reel, prepared.spec, words, pkg, keptLook, { collapsed });
+      const errors = bindDesignLook(reel, prepared.spec, words, pkg, keptLook, { collapsed }).errors;
       if (errors.length) return { errors, findings: [] };
     }
   } else if (spec?.soundtrack) {
