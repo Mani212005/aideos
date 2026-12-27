@@ -75,7 +75,6 @@ export function buildCaptionPhrases({
 }: {
   words: CaptionWord[];
   fps: number;
-  fontSize: number;
   width: number;
   format?: CaptionFormat;
   placementAt: (frame: number) => CaptionPlacement & { source?: "shot" | "film" | "default" };

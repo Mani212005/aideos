@@ -74,13 +74,7 @@ async function callRoute(
   req.url = url;
   req.headers = {};
 
-  return new Promise((resolve) => {
-    let resolved = false;
-    const finish = (out: { status: number; body: unknown; servedFile: string | null }) => {
-      if (resolved) return;
-      resolved = true;
-      resolve(out);
-    };
+  return new Promise((finish) => {
     const res = {} as ServerResponse;
     const handled = handleVoiceBoothRoute(req, res, url, {
       sendJson: (_res, status, body) => finish({ status, body, servedFile: null }),
@@ -220,7 +214,7 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
   assert.equal(attached.captions.status, "saved");
   assert.equal(attached.captions.wordCount, 2);
   assert.ok(attached.keptPreviousPath);
-  const kept = path.join(pkg, attached.keptPreviousPath ?? "");
+  const kept = path.join(pkg, attached.keptPreviousPath);
   assert.deepEqual(fs.readFileSync(path.join(kept, "voiceover.wav")), earlier);
   assert.match(fs.readFileSync(path.join(kept, "captions.vtt"), "utf8"), /old/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")).words.length, 2);

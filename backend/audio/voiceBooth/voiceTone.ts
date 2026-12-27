@@ -69,8 +69,11 @@ function bandLevels(samples: Float32Array, rate: number, centres: number[]): { s
   });
 }
 
+// The share of the measured difference from the reference that the equalizer corrects.
+const TONE_STRENGTH = 0.8;
+
 // Plans equalizer moves that bring the measured voice toward the reference balance. Overall loudness does not matter, only the shape.
-export function planTone(samples: Float32Array, rate: number, strength = 0.8): { filters: string[]; gainsDb: Record<string, number> } {
+export function planTone(samples: Float32Array, rate: number): { filters: string[]; gainsDb: Record<string, number> } {
   const measured = REGIONS.map((region) => bandLevels(samples, rate, region.centres));
   const difference = REGIONS.map((region, r) =>
     region.target.reduce((sum, target, i) => sum + target - measured[r][i].spoken, 0) / region.target.length);
@@ -82,7 +85,7 @@ export function planTone(samples: Float32Array, rate: number, strength = 0.8): {
     // A band that barely rises above the room holds hiss, not voice: lifting it would only bring the noise back.
     const aboveNoise = measured[i].reduce((sum, band) => sum + band.aboveNoise, 0) / measured[i].length;
     const ceiling = Math.min(region.max, Math.max(0, (aboveNoise - 15) / 2));
-    const gain = Math.max(region.min, Math.min(ceiling, strength * (difference[i] - core)));
+    const gain = Math.max(region.min, Math.min(ceiling, TONE_STRENGTH * (difference[i] - core)));
     gainsDb[region.name] = Number(gain.toFixed(1));
     if (Math.abs(gain) >= 0.3) filters.push(region.filter(gain.toFixed(2)));
   });

@@ -483,7 +483,7 @@ export class AgentRunner {
       const text = said.trim();
       said = "";
       if (!text) return;
-      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done", metadata: { taskId: task.id } });
+      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done" });
     };
     return {
       onEvent: (event) => {
@@ -491,12 +491,12 @@ export class AgentRunner {
           said += event.text;
         } else if (event.type === "tool") {
           flush();
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status), metadata: { taskId: task.id, toolCallId: event.id } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status) });
         } else if (event.type === "blocked") {
           flush();
           const title = event.title.slice(0, 160);
           this.record(`refused: ${title}`);
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed", metadata: { taskId: task.id, refused: true } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed" });
         } else if (event.type === "note") {
           this.record(event.text);
         }
