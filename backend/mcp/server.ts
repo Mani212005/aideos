@@ -138,7 +138,6 @@ function taskSummary(task: { id: string; status: string; eventType: string; film
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
 }
 
-/** Wraps a JSON payload in the content shape MCP tool results use. */
 /** Options for building the server. */
 export interface McpServerOptions {
   /**
