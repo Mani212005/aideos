@@ -120,12 +120,12 @@ export function previewAccent(film: { accent?: string; theme?: { background?: st
 /** The parts of a film, or of its timeline copy, that carry its accent. */
 type Coloured = { accent?: string; theme?: ThemeConfig };
 
-/** Gives a film another accent. It remembers the colours its drawings were made with, so they follow, and picking that colour again gives the film back as it was. */
+/** Gives a film another accent. It remembers every accent the film has had, because a drawing may have been made with any of them, so they all follow. */
 export function withAccent<T extends Coloured>(film: T, accent: string): T {
-  // A film whose accent was changed before it kept this note may have the drawings' colour in its theme only.
-  const { drawnWith = [film.theme?.accent, film.accent ?? filmAccent(film)], ...theme } = film.theme ?? {};
-  const others = drawnWith.filter((colour, i): colour is string => colour !== undefined && !sameColour(colour, accent) && drawnWith.findIndex((one) => one !== undefined && sameColour(one, colour)) === i);
-  return { ...film, accent, theme: { ...theme, accent, ...(others.length ? { drawnWith: others } : {}) } };
+  const had = [...(film.theme?.drawnWith ?? []), film.theme?.accent, film.accent ?? filmAccent(film)].filter((colour) => colour !== undefined);
+  const drawnWith = had.filter((colour, i) => had.findIndex((one) => sameColour(one, colour)) === i);
+  const { drawnWith: _before, ...theme } = film.theme ?? {};
+  return { ...film, accent, theme: { ...theme, accent, ...(drawnWith.some((one) => !sameColour(one, accent)) ? { drawnWith } : {}) } };
 }
 
 /** Whether a colour is one the film draws in its present accent. */

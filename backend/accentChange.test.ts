@@ -53,15 +53,19 @@ test("a film started with a chosen colour can be recoloured and still take a new
   assert.deepEqual(readStoredFilm(id)!.film.theme!.drawnWith, [first]);
 });
 
-test("the first colour picked again gives the film back, and a colour is only replaced where it stands alone", () => {
+test("drawings follow however often the colour is changed, and a colour is only replaced where it stands alone", () => {
   const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
   const twice = withAccent(withAccent(film, "#2A9D8F"), "#10B981");
-  assert.deepEqual(twice.theme?.drawnWith, ["#FF6B00"]);
-  assert.deepEqual(withAccent(twice, "#FF6B00"), film);
+  // The second colour counts too: a drawing may have been made while the film had it.
+  assert.equal(inFilmAccent('fill="#FF6B00" stroke="#2a9d8f"', twice), 'fill="#10B981" stroke="#10B981"');
+  assert.equal(inFilmAccent('fill="#FF6B00" stroke="#2a9d8f"', withAccent(twice, "#FF6B00")), 'fill="#FF6B00" stroke="#FF6B00"');
+  assert.deepEqual(withAccent(film, "#ff6b00").theme?.drawnWith, undefined);
   assert.equal(inFilmAccent('fill="#ff6b00" stroke="#FF6B0080" id="#ff6b00a"', twice), 'fill="#10B981" stroke="#10B98180" id="#ff6b00a"');
   // Recoloured before the note existed: the drawings still have the colour of the theme.
   const older = withAccent({ ...film, accent: "#FF5500" }, "#10B981");
   assert.equal(inFilmAccent('fill="#FF6B00"', older), 'fill="#10B981"');
+  // Green, back to orange, and green again.
+  assert.equal(inFilmAccent('fill="#FF6B00"', withAccent(withAccent(older, "#FF6B00"), "#10B981")), 'fill="#10B981"');
   assert.equal(inFilmAccent('fill="#ff6b00"', film), 'fill="#ff6b00"');
 });
 
