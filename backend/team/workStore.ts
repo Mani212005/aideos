@@ -21,12 +21,14 @@ const workSchema = z.object({
   seat: z.object({ agent: z.enum(RUN_AGENTS), model: z.string().optional(), effort: z.string().optional() }),
   state: z.enum(["waiting", "working", "needs_you", "done", "failed", "stopped"]),
   what: z.string(),
+  by: z.string().optional(),
   now: z.string().optional(),
   question: z.string().optional(),
   sceneId: z.string().optional(),
   startedAt: z.string().optional(),
   endedAt: z.string().optional(),
   result: z.string().optional(),
+  readyToExport: z.literal(true).optional(),
 });
 
 /** Whether a piece of work still has something to come. */
@@ -49,7 +51,7 @@ export function loadWork(folder: string, now: string): Work[] {
 }
 
 // Leaves out what only counts while somebody works.
-function withoutNow({ now: _now, question: _question, ...work }: Work): Work {
+function withoutNow({ now: _now, question: _question, readyToExport: _ready, ...work }: Work): Work {
   return work;
 }
 
