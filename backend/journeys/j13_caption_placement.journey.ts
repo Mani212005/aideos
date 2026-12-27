@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey, decodeFrame } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { readFilm } from "../pipeline/filmStore";

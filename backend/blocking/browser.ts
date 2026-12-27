@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { freePort } from "../freePort";
 
 /** Software WebGL keeps pixels the same across GPUs and operating systems. */

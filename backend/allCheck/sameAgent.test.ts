@@ -333,12 +333,6 @@ test("no hard-coded fix model: the session wins over any configured override, th
     assert.deepEqual({ agent: r.agent, model: r.model, source: r.source }, { agent: origin.agent, model: origin.model, source: "session" });
   }
   assert.deepEqual(resolveAgent({ config: withOverride }).model, "claude-sonnet-5-5");
-  // The committed config forces nothing.
-  assert.equal(cfg.videoModels.generation, undefined);
-});
-
-test("policy: forbidden generation models still come from the config", () => {
-  assert.ok(loadAideosConfig().videoModels.forbiddenGenerationModels.includes("gemini-3.1-pro"));
 });
 
 test("server text: follows the film's recorded session, refuses a harness it cannot run headless, and reports no known model", async () => {

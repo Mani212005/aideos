@@ -11,7 +11,7 @@ import { journey, REPO_ROOT } from "./harness";
 import { encodeWav } from "../pcm";
 import { readFilm, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 
 // Opens a listed film through the same Films card and Look tab a viewer uses.

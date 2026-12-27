@@ -10,7 +10,7 @@ import path from "node:path";
 import { after } from "node:test";
 import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";

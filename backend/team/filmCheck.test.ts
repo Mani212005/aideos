@@ -102,7 +102,7 @@ test("three checks for one wish, counted over all its reviews; what was not carr
       return last;
     } };
   };
-  assert.match((await (await review()).end({ refused: "The owner is exporting" })).text, /being checked|exporting/);
+  assert.match((await (await review()).end({ refused: "The owner is exporting" })).text, /being checked: 0 %/);
   for (let i = 0; i < 3; i++) await (await review()).end({ faults: ["x"], sheet: NONE });
   const fourth = await review();
   assert.match(fourth.answer.text, /checked 3 times for this wish/);

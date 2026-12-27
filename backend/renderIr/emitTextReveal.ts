@@ -9,7 +9,8 @@ import { parseHeadline } from "../../src/dl/headline";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { hexAlpha } from "./irValues";
-import { blinkNormalLineHeight, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, type LayoutCtx } from "./emitCard";
+import { blinkPixelSnap, monoId, motionTrack, progressAt, sansId, type LayoutCtx } from "./emitCard";
+import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { overlayTextBox } from "./emitOverlayClips";
 import { NativeUnsupportedError } from "./emitTypes";
 

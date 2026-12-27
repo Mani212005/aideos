@@ -147,7 +147,7 @@ async function rsyncBack(remotePath: string, localDir: string): Promise<void> {
 
 /** Turn a VideoJobSpec into a concrete WanGP settings JSON object. */
 export async function buildJobParams(spec: VideoJobSpec): Promise<Record<string, unknown>> {
-  const profile = await loadProfile(spec.modelProfile);
+  const profile = await loadProfile("small");
   // Wan2.1 needs frame counts of the form 4k+1; snap toward the requested length.
   const rawFrames = Math.round(spec.seconds * NATIVE_FPS);
   const frames = Math.max(5, Math.floor((rawFrames - 1) / 4) * 4 + 1);

@@ -1257,7 +1257,7 @@ test("hero label follows an explicit top caption", async () => {
 
 // Uses the pinned browser measurement for narrow-card review instead of a different font weight.
 test("review phrase measurement matches rendered word widths", async () => {
-  const { findChromeBinary } = await import("./scene/renderStill");
+  const { findChromeBinary } = await import("./scene/chromeBinary");
   if (!findChromeBinary()) return;
   const { measureCaptionWords, measureCaptionWordsAsync } = await import(
     "./review/captionMeasurements"
