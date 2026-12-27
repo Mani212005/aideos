@@ -1,0 +1,514 @@
+{
+  "words": [
+    {
+      "word": "the",
+      "punctuated_word": "The",
+      "start": 0,
+      "end": 0.184
+    },
+    {
+      "word": "keeper",
+      "punctuated_word": "keeper",
+      "start": 0.184,
+      "end": 0.553
+    },
+    {
+      "word": "of",
+      "punctuated_word": "of",
+      "start": 0.553,
+      "end": 0.737
+    },
+    {
+      "word": "a",
+      "punctuated_word": "a",
+      "start": 0.737,
+      "end": 0.921
+    },
+    {
+      "word": "small",
+      "punctuated_word": "small",
+      "start": 0.921,
+      "end": 1.106
+    },
+    {
+      "word": "lighthouse",
+      "punctuated_word": "lighthouse",
+      "start": 1.106,
+      "end": 1.474
+    },
+    {
+      "word": "counted",
+      "punctuated_word": "counted",
+      "start": 1.474,
+      "end": 1.843
+    },
+    {
+      "word": "every",
+      "punctuated_word": "every",
+      "start": 1.843,
+      "end": 2.396
+    },
+    {
+      "word": "ship",
+      "punctuated_word": "ship",
+      "start": 2.396,
+      "end": 2.58
+    },
+    {
+      "word": "that",
+      "punctuated_word": "that",
+      "start": 2.58,
+      "end": 2.764
+    },
+    {
+      "word": "passed",
+      "punctuated_word": "passed",
+      "start": 2.764,
+      "end": 3.133
+    },
+    {
+      "word": "at",
+      "punctuated_word": "at",
+      "start": 3.133,
+      "end": 3.317
+    },
+    {
+      "word": "night",
+      "punctuated_word": "night.",
+      "start": 3.317,
+      "end": 3.704
+    },
+    {
+      "word": "he",
+      "punctuated_word": "He",
+      "start": 3.814,
+      "end": 3.988
+    },
+    {
+      "word": "wrote",
+      "punctuated_word": "wrote",
+      "start": 3.988,
+      "end": 4.162
+    },
+    {
+      "word": "each",
+      "punctuated_word": "each",
+      "start": 4.162,
+      "end": 4.336
+    },
+    {
+      "word": "one",
+      "punctuated_word": "one",
+      "start": 4.336,
+      "end": 4.509
+    },
+    {
+      "word": "in",
+      "punctuated_word": "in",
+      "start": 4.509,
+      "end": 4.683
+    },
+    {
+      "word": "a",
+      "punctuated_word": "a",
+      "start": 4.683,
+      "end": 4.857
+    },
+    {
+      "word": "log",
+      "punctuated_word": "log.",
+      "start": 4.857,
+      "end": 5.222
+    },
+    {
+      "word": "forty",
+      "punctuated_word": "Forty",
+      "start": 5.332,
+      "end": 5.764
+    },
+    {
+      "word": "years",
+      "punctuated_word": "years,",
+      "start": 5.764,
+      "end": 6.098
+    },
+    {
+      "word": "and",
+      "punctuated_word": "and",
+      "start": 6.098,
+      "end": 6.314
+    },
+    {
+      "word": "never",
+      "punctuated_word": "never",
+      "start": 6.314,
+      "end": 6.745
+    },
+    {
+      "word": "a",
+      "punctuated_word": "a",
+      "start": 6.745,
+      "end": 6.961
+    },
+    {
+      "word": "mistake",
+      "punctuated_word": "mistake.",
+      "start": 6.961,
+      "end": 7.629
+    },
+    {
+      "word": "one",
+      "punctuated_word": "One",
+      "start": 7.829,
+      "end": 8.018
+    },
+    {
+      "word": "foggy",
+      "punctuated_word": "foggy",
+      "start": 8.018,
+      "end": 8.397
+    },
+    {
+      "word": "night",
+      "punctuated_word": "night",
+      "start": 8.397,
+      "end": 8.586
+    },
+    {
+      "word": "he",
+      "punctuated_word": "he",
+      "start": 8.586,
+      "end": 8.775
+    },
+    {
+      "word": "counted",
+      "punctuated_word": "counted",
+      "start": 8.775,
+      "end": 9.154
+    },
+    {
+      "word": "a",
+      "punctuated_word": "a",
+      "start": 9.154,
+      "end": 9.343
+    },
+    {
+      "word": "ship",
+      "punctuated_word": "ship",
+      "start": 9.343,
+      "end": 9.532
+    },
+    {
+      "word": "that",
+      "punctuated_word": "that",
+      "start": 9.532,
+      "end": 9.721
+    },
+    {
+      "word": "nobody",
+      "punctuated_word": "nobody",
+      "start": 9.721,
+      "end": 10.289
+    },
+    {
+      "word": "else",
+      "punctuated_word": "else",
+      "start": 10.289,
+      "end": 10.478
+    },
+    {
+      "word": "saw",
+      "punctuated_word": "saw.",
+      "start": 10.478,
+      "end": 10.876
+    },
+    {
+      "word": "it",
+      "punctuated_word": "It",
+      "start": 10.986,
+      "end": 11.231
+    },
+    {
+      "word": "had",
+      "punctuated_word": "had",
+      "start": 11.231,
+      "end": 11.476
+    },
+    {
+      "word": "one",
+      "punctuated_word": "one",
+      "start": 11.476,
+      "end": 11.721
+    },
+    {
+      "word": "bright",
+      "punctuated_word": "bright",
+      "start": 11.721,
+      "end": 11.965
+    },
+    {
+      "word": "lamp",
+      "punctuated_word": "lamp,",
+      "start": 11.965,
+      "end": 12.345
+    },
+    {
+      "word": "and",
+      "punctuated_word": "and",
+      "start": 12.345,
+      "end": 12.59
+    },
+    {
+      "word": "it",
+      "punctuated_word": "it",
+      "start": 12.59,
+      "end": 12.835
+    },
+    {
+      "word": "stood",
+      "punctuated_word": "stood",
+      "start": 12.835,
+      "end": 13.08
+    },
+    {
+      "word": "still",
+      "punctuated_word": "still.",
+      "start": 13.08,
+      "end": 13.594
+    },
+    {
+      "word": "he",
+      "punctuated_word": "He",
+      "start": 13.704,
+      "end": 13.891
+    },
+    {
+      "word": "waited",
+      "punctuated_word": "waited",
+      "start": 13.891,
+      "end": 14.266
+    },
+    {
+      "word": "until",
+      "punctuated_word": "until",
+      "start": 14.266,
+      "end": 14.641
+    },
+    {
+      "word": "morning",
+      "punctuated_word": "morning,",
+      "start": 14.641,
+      "end": 15.119
+    },
+    {
+      "word": "but",
+      "punctuated_word": "but",
+      "start": 15.119,
+      "end": 15.306
+    },
+    {
+      "word": "it",
+      "punctuated_word": "it",
+      "start": 15.306,
+      "end": 15.494
+    },
+    {
+      "word": "never",
+      "punctuated_word": "never",
+      "start": 15.494,
+      "end": 15.868
+    },
+    {
+      "word": "came",
+      "punctuated_word": "came",
+      "start": 15.868,
+      "end": 16.056
+    },
+    {
+      "word": "closer",
+      "punctuated_word": "closer.",
+      "start": 16.056,
+      "end": 16.637
+    },
+    {
+      "word": "then",
+      "punctuated_word": "Then",
+      "start": 16.837,
+      "end": 17.005
+    },
+    {
+      "word": "he",
+      "punctuated_word": "he",
+      "start": 17.005,
+      "end": 17.174
+    },
+    {
+      "word": "read",
+      "punctuated_word": "read",
+      "start": 17.174,
+      "end": 17.342
+    },
+    {
+      "word": "the",
+      "punctuated_word": "the",
+      "start": 17.342,
+      "end": 17.51
+    },
+    {
+      "word": "log",
+      "punctuated_word": "log",
+      "start": 17.51,
+      "end": 17.679
+    },
+    {
+      "word": "again",
+      "punctuated_word": "again.",
+      "start": 17.679,
+      "end": 18.201
+    },
+    {
+      "word": "the",
+      "punctuated_word": "The",
+      "start": 18.311,
+      "end": 18.517
+    },
+    {
+      "word": "ship",
+      "punctuated_word": "ship",
+      "start": 18.517,
+      "end": 18.724
+    },
+    {
+      "word": "came",
+      "punctuated_word": "came",
+      "start": 18.724,
+      "end": 18.931
+    },
+    {
+      "word": "only",
+      "punctuated_word": "only",
+      "start": 18.931,
+      "end": 19.344
+    },
+    {
+      "word": "when",
+      "punctuated_word": "when",
+      "start": 19.344,
+      "end": 19.551
+    },
+    {
+      "word": "the",
+      "punctuated_word": "the",
+      "start": 19.551,
+      "end": 19.757
+    },
+    {
+      "word": "fog",
+      "punctuated_word": "fog",
+      "start": 19.757,
+      "end": 19.964
+    },
+    {
+      "word": "was",
+      "punctuated_word": "was",
+      "start": 19.964,
+      "end": 20.171
+    },
+    {
+      "word": "thick",
+      "punctuated_word": "thick,",
+      "start": 20.171,
+      "end": 20.491
+    },
+    {
+      "word": "and",
+      "punctuated_word": "and",
+      "start": 20.491,
+      "end": 20.698
+    },
+    {
+      "word": "only",
+      "punctuated_word": "only",
+      "start": 20.698,
+      "end": 21.111
+    },
+    {
+      "word": "when",
+      "punctuated_word": "when",
+      "start": 21.111,
+      "end": 21.318
+    },
+    {
+      "word": "his",
+      "punctuated_word": "his",
+      "start": 21.318,
+      "end": 21.525
+    },
+    {
+      "word": "own",
+      "punctuated_word": "own",
+      "start": 21.525,
+      "end": 21.731
+    },
+    {
+      "word": "lamp",
+      "punctuated_word": "lamp",
+      "start": 21.731,
+      "end": 21.938
+    },
+    {
+      "word": "was",
+      "punctuated_word": "was",
+      "start": 21.938,
+      "end": 22.145
+    },
+    {
+      "word": "lit",
+      "punctuated_word": "lit.",
+      "start": 22.145,
+      "end": 22.579
+    },
+    {
+      "word": "he",
+      "punctuated_word": "He",
+      "start": 22.689,
+      "end": 22.895
+    },
+    {
+      "word": "had",
+      "punctuated_word": "had",
+      "start": 22.895,
+      "end": 23.101
+    },
+    {
+      "word": "been",
+      "punctuated_word": "been",
+      "start": 23.101,
+      "end": 23.307
+    },
+    {
+      "word": "counting",
+      "punctuated_word": "counting",
+      "start": 23.307,
+      "end": 23.72
+    },
+    {
+      "word": "his",
+      "punctuated_word": "his",
+      "start": 23.72,
+      "end": 23.926
+    },
+    {
+      "word": "own",
+      "punctuated_word": "own",
+      "start": 23.926,
+      "end": 24.132
+    },
+    {
+      "word": "light",
+      "punctuated_word": "light.",
+      "start": 24.132,
+      "end": 24.565
+    }
+  ]
+}

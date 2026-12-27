@@ -10,7 +10,7 @@
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
  * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
  * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json and src/dl/films shadow, or StaleFilmError; slug -> Film and its revision.
- * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, editor/vite.config.ts.
+ * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, editor/vite.config.ts.
  *
  * Neither location is committed: videos/ (or AIDEOS_VIDEOS_DIR) holds the owner's personal videos
  * and src/dl/films/ plus src/dl/activeFilm.ts are generated, so a fresh clone starts with only

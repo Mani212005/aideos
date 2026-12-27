@@ -10,6 +10,7 @@ import path from "node:path";
 import { after } from "node:test";
 import { journey } from "./harness";
 import { SCENE_BEATS, sceneScript, journeyRequest, writeSceneDesign } from "./sceneFilm";
+import { sha256File } from "../audio/voiceBooth/takeWords";
 import { buildDesign } from "../designSpec/build";
 import { keptOwnNarration } from "../audio";
 import { decodeWav, encodeWav } from "../pcm";
@@ -17,8 +18,10 @@ import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import type { ProductionRequest } from "../pipeline/types";
 import { attachVoiceBoothTake, type VoiceBoothAttachResult } from "../preview/voiceBoothRoutes";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
-import { startEditor } from "../testSupport/studioDriver";
+import { findChromeBinary } from "../scene/renderStill";
+import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
+import { buildTimeline } from "../../src/dl/camera";
 
 const RATE = 48000;
 const packageOf = (slug: string) => path.join(getVideosDir(), slug);
@@ -49,6 +52,7 @@ function record(slug: string, lines: string[], hz: number) {
   const master = encodeWav(samples, RATE);
   fs.writeFileSync(path.join(dir, "master.wav"), master);
   fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording" }));
+  fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(path.join(dir, "master.wav")), words }));
   return { takeId, master, use: (): Promise<VoiceBoothAttachResult> => attachVoiceBoothTake({ filmId: slug, takeId, align: () => words }) };
 }
 
@@ -163,6 +167,55 @@ journey("Own voice: the Studio's voice button asks before it replaces the record
     const { linesToRecord } = (await (await fetch(new URL(`/api/voice-booth/lines?filmId=${slug}`, server.url))).json()) as { linesToRecord: Array<{ line: number }> };
     assert.deepEqual(linesToRecord.map(({ line }) => line), [2]);
   } finally {
+    server.stop();
+  }
+});
+
+journey("Own voice: after scenes were moved in the Studio, a whole new recording times every scene to it, and one Undo brings film and voice back", async () => {
+  const chrome = findChromeBinary();
+  if (!chrome) throw new Error("Chrome is needed for this journey");
+  const slug = "own-voice-moved";
+  await filmInComputerVoice(slug);
+  const names = ["film.json", "voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json", "script.md", "design/base-film.json", "design/unedited-film.json", "design/design.json", "design/look.json"];
+  const files = () => Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(packageOf(slug), name), "base64")]));
+  const server = await startEditor(getVideosDir());
+  const page = await StudioPage.open(chrome);
+  const saved = () => page.waitFor(`[...document.querySelectorAll("button")].some((button) => (button.title || "").startsWith("Save the project") && button.textContent.trim() === "Saved")`, "the save", 15_000);
+  try {
+    await page.goto(server.url);
+    await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(slug)})`);
+    await page.goto(`${server.url}#cut`);
+    await page.reload();
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the film");
+    await page.clickButton("Edit by hand", { exact: true });
+    const last = readFilm(slug)!.shots[2];
+    await page.drag(`[data-clip-id="clip-anim-${last.id}"]`, 60, 0);
+    await page.waitFor(`document.querySelector('header button[aria-label="Undo"]')?.disabled === false`, "the scene to move");
+    await saved();
+    const moved = readFilm(slug)!;
+    assert.ok(moved.shots[2].position! > moved.shots[0].dur + moved.shots[1].dur + 0.2, `the last scene was not moved: ${JSON.stringify(moved.shots.map(({ position, dur }) => [position, dur]))}`);
+    const before = files();
+
+    // The request of the button "Use for this film". The words of the take are recognised already.
+    const take = record(slug, SCENE_BEATS, 220);
+    const attached = await page.eval<{ captions: { status: string; message: string } }>(`fetch("/api/voice-booth/attach", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ filmId: slug, takeId: take.takeId }))} }).then((answer) => answer.json())`);
+    assert.equal(attached.captions?.status, "retimed", JSON.stringify(attached));
+    assert.doesNotMatch(attached.captions.message, /could not be timed/);
+    const film = readFilm(slug)!, { segments } = JSON.parse(fs.readFileSync(path.join(packageOf(slug), "narration.json"), "utf8")) as { segments: Array<{ startOffset: number }> };
+    const shown = buildTimeline(film, film.voiceover!.durationSec);
+    shown.forEach(({ from }, i) => assert.ok(Math.abs(from - segments[i].startOffset * film.fps) <= 1, `scene ${i + 1} starts at frame ${from}, its line at ${segments[i].startOffset} s`));
+    assert.ok(Math.abs(shown[2].to / film.fps - take.master.length / 2 / RATE) < 0.05, "the film does not last as long as the recording");
+    const { artwork, spoken } = contact(slug);
+    assert.equal(artwork, spoken, "the arrival does not land on the spoken word");
+
+    await page.eval(`document.querySelector('header button[aria-label="Undo"]').click()`);
+    await page.confirmUndo();
+    await saved();
+    const back = files();
+    assert.deepEqual(names.filter((name) => back[name] !== before[name]), [], "one Undo did not bring everything back");
+    assert.ok(fs.existsSync(path.join(packageOf(slug), "voice-booth/takes", take.takeId, "master.wav")), "the recording is gone");
+  } finally {
+    await page.close();
     server.stop();
   }
 });

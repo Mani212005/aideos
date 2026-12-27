@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { handleApprovalRoute } from "../filmApproval/routes";
+import { MAX_CHAT_TEXT } from "../studioChat/types";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
 import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
@@ -33,7 +34,7 @@ interface Address {
 const HEARTBEAT_MS = 25_000;
 const EVENTS = /^\/api\/films\/([^/]+)\/work\/events$/;
 
-const words = z.string().trim().min(1).max(8000);
+const words = z.string().trim().min(1).max(MAX_CHAT_TEXT);
 const usualBody = z.strictObject({ team: teamSchema });
 // `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });

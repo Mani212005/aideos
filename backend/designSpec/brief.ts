@@ -66,7 +66,6 @@ function captionLine(film: Film): string {
   return `- Captions sit where the owner put them (x is the centre, y the top, w the width, each a share of the frame): ${JSON.stringify(placed)}. Preserve these entries and keep art clear of them.`;
 }
 
-// Says how an SVG callout is tied to the picture it explains, only for a film that has pictures.
 const CALLOUTS = `## Labels on a picture
 
 To point at a part of a picture, wrap the callout in \`<g data-callout="<picture asset id>">\` and mark its one dot or arrow tip \`data-anchor="true"\`. Its leader is a stroked \`<line>\`, \`<polyline>\` or straight \`<path>\`. Give the callout asset the picture's position, layer it above the picture, and give both the same scale or move clip. The build fails an anchor beside the picture, a label the picture hides, and a leader or label that cannot be read on it.`;

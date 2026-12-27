@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { sha256File, wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
+import { writeJsonAtomic } from "./fsAtomic";
 import { hearLines, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
 import { DEFAULT_PRONUNCIATION_LEXICON, type NarrationLineReport } from "./narrationPronunciation";
 import { decodeWav, distributeWordTimings, encodeWav, type PunctuatedWord, type SegmentAudioInfo, type TimedWord } from "./pcm";
@@ -106,10 +107,7 @@ function readOwnLines(pkgDir: string): OwnLine[] {
 
 // Remembers lines; the file is replaced in one step.
 function writeOwnLines(pkgDir: string, lines: OwnLine[]): void {
-  const file = path.join(boothDir(pkgDir), "own-voice.json");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ lines }, null, 1));
-  fs.renameSync(`${file}.${process.pid}.tmp`, file);
+  writeJsonAtomic(path.join(boothDir(pkgDir), "own-voice.json"), { lines });
 }
 
 // Cuts whole sentences out of a longer recorded line, so leaving a sentence out needs no new recording.

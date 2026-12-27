@@ -13,6 +13,7 @@
 
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
+import { getAudioItemCachePath, loadAudioLibrary } from "../audioLibrary/library";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
@@ -63,6 +64,11 @@ export interface DesignBuildStatus {
   clashes?: Array<Pick<EditClash, "part" | "replaceable">>;
   /** What the person who asked for the build should know although it passed. */
   notes?: string[];
+}
+
+/** Everything that stopped a build, in one list. */
+export function buildFaults({ errors, findings }: DesignBuildStatus): string[] {
+  return [...errors, ...findings.filter(({ severity }) => severity === "error").map(({ where, message }) => `${where}: ${message}`)];
 }
 
 /** Who a build is attributed to: the film's open request ("open-request", for a build run on an agent's behalf) or nobody. */
@@ -185,6 +191,13 @@ function notedTheme(film: Film, base: Film, pkg: string): Film["theme"] {
   const theme = !film.theme.drawnWith && chosen && first && !sameColour(chosen, first) ? { ...film.theme, drawnWith: [first] } : film.theme;
   const drawings = theme.drawnWith && fs.existsSync(path.join(pkg, "visuals")) ? fs.readdirSync(path.join(pkg, "visuals")).filter((name) => name.endsWith(".svg")).map((name) => path.join("visuals", name)) : [];
   return withDrawingsNoted(theme, filmAccent(film), ["design/design.json", ...drawings].map((file) => fs.readFileSync(path.join(pkg, file), "utf8")));
+}
+
+// Names the music and sounds of a design that the library knows and this computer does not have. The design is right, but until they are here nobody can watch or export the film.
+function missingSounds({ soundtrack }: DesignSpec): string[] {
+  const named = new Set([...soundtrack?.sections ?? [], ...soundtrack?.sfx ?? []].map(({ item }) => item));
+  return loadAudioLibrary().items.filter((item) => named.has(item.id) && !fs.existsSync(getAudioItemCachePath(item)))
+    .map((item) => `the sound "${item.id}" is not on this computer (${getAudioItemCachePath(item)}), so the film cannot be shown yet. aideos audio fetch gets it.`);
 }
 
 // Builds a film's design from its spec and writes the film only when the design check passes.
@@ -376,7 +389,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     ], report.findings);
     return note({ ...status, clashes: remade.clashes.map(({ part, replaceable }) => ({ part, ...(replaceable ? { replaceable } : {}) })) });
   }
-  const notes = unsureNotes(filmId, remade);
+  const notes = [...unsureNotes(filmId, remade), ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
     const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
@@ -389,7 +402,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (options.checkOnly) return { state: "passed", source, at, errors: [], findings: report.findings, inputHash, requestId };
   // The music and effects AIDeos chose itself stay in the film, with the levels somebody set, until they are scored again for the new timing (prepareDefaultSoundtrack).
   const outFilm = keptScore && !remade.film.soundtrack?.sections.length ? { ...remade.film, soundtrack: keptScore } : remade.film;
-  if (notes.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
+  if (remade.replaced.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
   try {
     writeFilm(filmId, outFilm, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });
   } catch (error) {

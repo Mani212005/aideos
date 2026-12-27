@@ -1,11 +1,14 @@
 /**
  * File Description: The words the owner reads about a maker: connected or not, what is left, when an empty allowance is back, and which model with which thinking level works.
  * Inputs and outputs: a connection or a seat -> a short plain text.
- * Used by: editor/src/components/team/Connect.tsx, editor/src/components/team/SeatPicker.tsx.
+ * Used by: editor/src/components/team/{Connect,SeatPicker,WhoDoesWhat}.tsx, editor/src/components/chat/FilmChat.tsx, editor/src/App.tsx.
  */
 
 import { CONNECTION_LABEL, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
 import type { Seat } from "./SeatPicker";
+
+/** The model id some makers list for their own choice; the maker's name alone says that already. */
+export const MAKERS_OWN = "default";
 
 // Says when an allowance is back: the time, and the day when it is not today.
 function backAt(iso: string | undefined): string {
@@ -58,4 +61,11 @@ export function seatWords(seat: Seat, connections: Connection[]): { name: string
   const model = connection?.models.find(({ id }) => id === seat.model)?.name ?? seat.model;
   // "Gemini Pro" beside "Gemini" says the maker twice.
   return { name, detail: [model?.startsWith(`${name} `) ? model.slice(name.length + 1) : model, seat.effort && effortWord(seat.effort)].filter(Boolean).join(", ") };
+}
+
+/** The models of a maker the owner chooses from: its own ones, without the maker's name before them. */
+export function modelsToShow({ id, name, models }: Connection): Array<{ id: string; name: string }> {
+  return models
+    .filter((model) => model.id !== MAKERS_OWN && (id !== "agy" || model.name.startsWith(`${name} `)))
+    .map((model) => ({ id: model.id, name: model.name.startsWith(`${name} `) ? model.name.slice(name.length + 1) : model.name }));
 }
