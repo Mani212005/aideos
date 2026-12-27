@@ -4,10 +4,10 @@
  * Used by: backend/compare/board.ts (RGB contact sheets), backend/preview/cinemaPreview.ts (fast preview frames), backend/assets/master.ts, backend/scene/validateSceneNode.ts, backend/pictures/cache.ts, backend/pictures/bounds.ts, backend/designCheck/pictures.ts, backend/scene/loadSceneAssets.ts, backend/testSupport/pictureFixtures.ts, tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import zlib from "node:zlib";
 import type { RasterSource } from "../../src/dl/scene/types";
+import { sha256Hex } from "../sha256";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 
 /** The eight bytes every PNG starts with. */
@@ -27,11 +27,6 @@ export interface PngHeader {
   bitDepth: number;
   colorType: number;
   interlaced: boolean;
-}
-
-/** Lowercase hex sha256 of some bytes. */
-export function sha256Hex(bytes: Uint8Array): string {
-  return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
 // Splits a PNG into its chunks after checking the signature.

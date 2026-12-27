@@ -18,12 +18,12 @@ import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
 import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
-import { sha256File } from "./audio/voiceBooth/takeWords";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 import { processAlive } from "./proc";
+import { sha256File } from "./sha256";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
 function makeTestVoiceWav(): Buffer {

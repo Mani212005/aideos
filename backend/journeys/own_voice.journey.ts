@@ -10,7 +10,6 @@ import path from "node:path";
 import { after } from "node:test";
 import { journey } from "./harness";
 import { SCENE_BEATS, sceneScript, journeyRequest, writeSceneDesign } from "./sceneFilm";
-import { sha256File } from "../audio/voiceBooth/takeWords";
 import { buildDesign } from "../designSpec/build";
 import { keptOwnNarration } from "../audio";
 import { decodeWav, encodeWav } from "../pcm";
@@ -22,6 +21,7 @@ import { findChromeBinary } from "../scene/chromeBinary";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { buildTimeline } from "../../src/dl/camera";
+import { sha256File } from "../sha256";
 
 const RATE = 48000;
 const packageOf = (slug: string) => path.join(getVideosDir(), slug);

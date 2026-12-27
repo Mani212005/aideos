@@ -18,7 +18,7 @@ import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
 import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
-import { applyEvents, hashBytes, hashFileOrNull, readRecord } from "../filmAcceptance/store";
+import { applyEvents, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
 import type { ReviewReport } from "../review/types";
 import {
@@ -30,6 +30,7 @@ import {
   type CheckFormat,
   type FormatRoundRecord,
 } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** The tools a round uses; the defaults are the real ones. */
 export interface RoundDeps {
@@ -268,7 +269,7 @@ export async function runFormatRound(req: RoundRequest, round: number, deps: Rou
   if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
   else fs.rmSync(`${videoPath}.render.json`, { force: true });
 
-  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: hashBytes(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
+  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: sha256Hex(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
   writeRecord(slug, record);
   recordRoundAcceptance(slug, record);
   return record;
