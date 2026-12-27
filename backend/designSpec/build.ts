@@ -15,7 +15,7 @@ import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme } from "../../src/projectTheme";
+import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes } from "../filmEdits";
@@ -176,6 +176,15 @@ function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
   return [`This film was last built before AIDeos kept a record of edits, so it cannot tell whether these were the old design or an edit: ${replaced.join(", ")}. The new design replaced them. The film as it was is in videos/${filmId}/${BEFORE_REBUILD}.`];
 }
 
+// The theme of the film on disk, with the accents its design was made with noted once the owner picked another. A film with a chosen accent that was changed before films kept this note gets it now.
+function notedTheme(film: Film, base: Film, pkg: string): Film["theme"] {
+  const chosen = boundTheme(film)?.accent, first = boundTheme(base)?.accent;
+  if (!film.theme) return undefined;
+  const theme = !film.theme.drawnWith && chosen && first && !sameColour(chosen, first) ? { ...film.theme, drawnWith: [first] } : film.theme;
+  const drawings = theme.drawnWith && fs.existsSync(path.join(pkg, "visuals")) ? fs.readdirSync(path.join(pkg, "visuals")).filter((name) => name.endsWith(".svg")).map((name) => path.join("visuals", name)) : [];
+  return withDrawingsNoted(theme, filmAccent(film), ["design/design.json", ...drawings].map((file) => fs.readFileSync(path.join(pkg, file), "utf8")));
+}
+
 // Builds a film's design from its spec and writes the film only when the design check passes.
 export function buildDesign(filmId: string, source: DesignSource = "agent", options: BuildDesignOptions = {}): DesignBuildStatus {
   const at = new Date().toISOString();
@@ -238,7 +247,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     buildFilm = {
       // The switch in the Studio lives on the open film, which the saved base may predate.
       ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
-      theme: activeFilm.theme,
+      theme: notedTheme(activeFilm, baseFilm, pkg),
       ...(chosen ? { accent: chosen.accent } : {}),
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
       ...(!spec.soundtrack && activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore ? { soundtrack: activeFilm.soundtrack } : {}),
@@ -249,6 +258,8 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         captionPlacement: film.shots.find((current) => current.id === shot.id)?.captionPlacement ?? shot.captionPlacement,
       })),
     };
+    // The design names the colour it was drawn with; the film shows that one in the accent it has now.
+    if (spec.accent && wasAccent(spec.accent, buildFilm)) spec = { ...spec, accent: filmAccent(buildFilm) };
     const background = buildFilm.production?.background;
     if (typeof background === "object") {
       if (spec.background && (!("plain" in spec.background) || spec.background.plain !== background.plain)) {
