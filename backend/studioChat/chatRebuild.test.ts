@@ -25,6 +25,7 @@ import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
 import { filmFrom } from "../testSupport/fixtureFilms";
 import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
+import { describeChange } from "./changes";
 import { addComment } from "./comments";
 import { readConversation, writeConversation } from "./store";
 import { sendComments, sendMessage, undoMessage, viewChat } from "./chat";
@@ -32,14 +33,16 @@ import { sendComments, sendMessage, undoMessage, viewChat } from "./chat";
 type Step = [tool: string, input: unknown];
 interface Design { accent?: string; brief: { concept: string }; camera: Array<{ at: string; zoom?: number }>; clips: Array<{ id: string; start: string | number; end: string | number }>; soundtrack?: unknown }
 
-// One second of quiet narration, so the film can be scored.
-function quietWav(): Buffer {
-  const wav = Buffer.alloc(44 + 16000);
-  wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+// Narration that can be read: quiet, or a steady tone in place of somebody who speaks all the time.
+function voiceWav(seconds: number, level = 0): Buffer {
+  const samples = Buffer.alloc(seconds * 16000);
+  for (let at = 0; at < samples.length; at += 2) samples.writeInt16LE(at % 32 < 16 ? level : -level, at);
+  const wav = Buffer.alloc(44);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length, 4); wav.write("WAVEfmt ", 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
   wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
-  wav.write("data", 36); wav.writeUInt32LE(16000, 40);
-  return wav;
+  wav.write("data", 36); wav.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([wav, samples]);
 }
 
 // Copies the designed fixture film under its own id, with narration that can be read, and builds it once with today's rules.
@@ -47,7 +50,7 @@ function designedFilm(t: test.TestContext) {
   const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "chat-rebuild");
   for (const name of ["look.json", "status.json"]) fs.rmSync(path.join(pkg, "design", name), { force: true });
   fs.mkdirSync(path.join(pkg, "assets"), { recursive: true });
-  fs.writeFileSync(path.join(pkg, "assets/voice.wav"), quietWav());
+  fs.writeFileSync(path.join(pkg, "assets/voice.wav"), voiceWav(1));
   for (const file of ["film.json", "design/base-film.json"].map((name) => path.join(pkg, name))) {
     const film = JSON.parse(fs.readFileSync(file, "utf8").split("speculative-decoding-designed").join(id)) as Film;
     if (film.voiceover) film.voiceover.src = `videos/${id}/assets/voice.wav`;
@@ -261,6 +264,49 @@ test("a soundtrack somebody wrote stays as it is through a rebuild", async (t) =
   assert.match((await use(write("design/design.json", designWith(closer)), build)).answer ?? "", /PASS/);
   assert.deepEqual([stored().film.soundtrack!.sections, stored().film.soundtrack!.sfx], [sections, sfx]);
   assert.equal(stored().film.soundtrack!.defaultScore, undefined);
+});
+
+// The desk with a film finished before transition sounds had a setting of their own: its design chose the sound, somebody speaks over it, and the setting is missing.
+async function finishedEarlier(t: test.TestContext, sound: string) {
+  const desk = await rebuildDesk(t);
+  fs.writeFileSync(path.join(desk.pkg, "assets/voice.wav"), voiceWav(60, 8000));
+  fs.writeFileSync(path.join(desk.pkg, "design/design.json"), desk.designWith((design) => {
+    design.soundtrack = { sections: [], sfx: [{ item: sound, at: "beat-02@0.5" }] };
+  }));
+  const built = buildDesign(desk.film, "agent");
+  assert.equal(built.state, "passed", built.errors.join("\n"));
+  const { film, rev } = desk.stored(), soundtrack = film.soundtrack!;
+  assert.ok(soundtrack.speech.length > 0);
+  const { transitionDuckDb, ...mix } = soundtrack.mix;
+  assert.equal(transitionDuckDb, 0, "a film made now has the setting");
+  const earlier = { ...film, soundtrack: { ...soundtrack, mix } };
+  writeFilm(desk.film, earlier, { owner: false, baseRev: rev, uneditedFilm: earlier });
+  return desk;
+}
+
+test("a camera change in a film finished earlier leaves its sounds alone, and the card does not name them", async (t) => {
+  const { use, write, build, designWith, stored } = await finishedEarlier(t, "whoosh-soft");
+  const message = await use(write("design/design.json", designWith(closer)), build);
+  assert.match(message.answer ?? "", /PASS/);
+  assert.equal(stored().film.soundtrack!.mix.transitionDuckDb, undefined, "the transition still steps back under the voice as far as the music");
+  assert.ok(message.change);
+  assert.doesNotMatch(message.change.title, /music/);
+});
+
+test("the card names the sounds only when something is heard differently", async (t) => {
+  const { stored } = await finishedEarlier(t, "whoosh-soft");
+  const was = stored().film;
+  const speech = [{ startSec: 0, endSec: 60 }];
+  const sounds = (item: string, mix: object = {}, spoken = speech, event = "camera-pan"): Film => ({ ...was, soundtrack: {
+    ...was.soundtrack!, speech: spoken, sfx: [{ item, timeSec: 2, gainDb: 0, event }], mix: { ...was.soundtrack!.mix, ...mix },
+  } });
+  const written = { transitionDuckDb: 0 };
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written), []), null, "no sound of the film uses the setting");
+  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, []), []), null, "nobody speaks over the transition");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 }), []), null, "the default written out");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change"), []), null, "a label is not heard");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written), [])?.title, "The music and sounds", "a transition under the voice is louder now");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }), [])?.title, "The music and sounds");
 });
 
 test("a comment can ask for a camera change: it is done when the film shows it there, and open again after Undo", async (t) => {

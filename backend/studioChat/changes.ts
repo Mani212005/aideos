@@ -5,8 +5,10 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
+import { effectDuckGain, isLibrarySource, soundtrackItem } from "../../src/dl/audio/sectionMixer";
+import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import type { ChatChange } from "./types";
 
@@ -95,6 +97,24 @@ function withoutPlaces(shots: Film["shots"]): Film["shots"] {
   });
 }
 
+// How far the transition sounds step back under the voice, or undefined when none plays while somebody speaks, so nobody hears the setting. A film without the setting follows the music (effectDuckGain).
+function heardTransitionDuck(film: Film, { sfx, speech, mix }: Soundtrack): number | undefined {
+  // The end card may be spoken too, some time after the last scene.
+  const scenesEnd = Math.max(0, ...buildTimeline(film, film.voiceover?.durationSec).map(({ to }) => to)) / film.fps;
+  const voice = buildVoiceTimeline(film.endCardVoice ? [...speech, { startSec: scenesEnd, endSec: scenesEnd + 60 }] : speech);
+  const stepsBack = { ...mix, transitionDuckDb: -1 };
+  const heard = sfx.some((effect) => {
+    if (!isLibrarySource(effect)) return false;
+    try {
+      const frames = Math.ceil(soundtrackItem(effect.item, effect.sha256).durationSec * film.fps);
+      return Array.from({ length: frames }, (_, i) => effect.timeSec + i / film.fps).some((sec) => effectDuckGain(effect, sec, voice, stepsBack) < 1);
+    } catch {
+      return true; // A sound the library no longer has cannot be judged, so the setting counts.
+    }
+  });
+  return heard ? mix.transitionDuckDb ?? mix.duckDb : undefined;
+}
+
 // A film without the measurements and rules AIDeos writes itself (shared with filmEdits.ts): they are not a change anyone made.
 function withoutMeasurements(film: Film): Film {
   if (!film.soundtrack) return film;
@@ -103,10 +123,13 @@ function withoutMeasurements(film: Film): Film {
   if (soundtrack.mix) {
     const mix = { ...soundtrack.mix };
     for (const key of DERIVED_MIX_FIELDS) delete mix[key];
+    mix.transitionDuckDb = heardTransitionDuck(film, film.soundtrack);
     soundtrack.mix = mix;
   }
-  const sections = soundtrack.sections.map(({ sourceChannels: _channels, ...section }) => section);
-  return { ...film, soundtrack: { ...soundtrack, sections } as Film["soundtrack"], design: undefined };
+  // Labels that say what a piece of music or a sound belongs to, and who placed it, are not heard; a build writes them anew.
+  const sections = soundtrack.sections.map(({ sourceChannels: _channels, role: _role, ...section }) => section);
+  const sfx = soundtrack.sfx.map(({ event: _event, generated: _generated, ...effect }) => effect);
+  return { ...film, soundtrack: { ...soundtrack, sections, sfx, defaultScore: undefined } as Film["soundtrack"], design: undefined };
 }
 
 /**

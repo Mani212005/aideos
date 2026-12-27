@@ -106,6 +106,8 @@ export const specPictureAssetSchema = z.strictObject({
   id: specAssetSchema.shape.id,
   /** The id of an entry in `pictures.items`. */
   picture: pictureId,
+  /** The one beat this picture belongs to: the build shows it from the first frame of that beat to its last. */
+  shot: z.string().min(1).optional(),
   ...specAssetSchema.pick({ position: true, scale: true, layer: true, rotation: true, opacity: true }).shape,
 });
 
