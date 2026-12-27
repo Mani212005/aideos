@@ -9,7 +9,7 @@
  * Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/components/ScriptEditor.tsx.
  */
 
-import type { CanvasEdge, CanvasNode } from "../src/dl/schema";
+import type { CanvasEdge, CanvasNode, Film } from "../src/dl/schema";
 import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
@@ -674,6 +674,20 @@ export function sceneFilmParts({ shots, nodes, edges }: Pick<ReturnType<typeof b
     canvas: nodes.length === 1 ? { nodes: [...nodes, end], edges: [{ from: nodes[0].id, to: end.id, dashed: false }] } : { nodes, edges },
     shots: shots.map((shot, index) => (index > 0 && shot.look !== shots[index - 1].look ? { ...shot, move: "cut" as const } : shot)),
   };
+}
+
+/** Whether somebody designed this film, so that scenes built from its script would take that design away. */
+export function isDesigned(film: Pick<Film, "scene" | "design">): boolean {
+  return Boolean(film.scene || (film.design && film.design.source !== "templates"));
+}
+
+/** What to ask before the scenes of a designed film are built from its script again. */
+export const REBUILD_QUESTION = "This film is already designed. Building the scenes again removes that design from the film.";
+
+/** The film with its scenes built from the script, in place of any design. One with more sections than chapters fit keeps the chapters it had. */
+export function withBuiltScenes(film: Film, built: Parameters<typeof sceneFilmParts>[0]): Film {
+  const parts = sceneFilmParts(built);
+  return { ...film, ...parts, chapters: parts.chapters.length > 12 ? film.chapters : parts.chapters, scene: undefined, design: undefined, plainGround: undefined } as Film;
 }
 
 /**

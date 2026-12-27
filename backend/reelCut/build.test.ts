@@ -272,6 +272,27 @@ test("reel delivery: server validates and retries measured cap failures using th
   assert.throws(() => reelForRender(long.id), /stale/);
 });
 
+test("a film voiced in the Studio with a built-in voice gets its Short in that voice, and an unusable voice says what to do", async () => {
+  const long = packageFilm("reel-studio-voice");
+  const dir = path.join(TEST_VIDEOS_DIR, long.id);
+  fs.writeFileSync(path.join(dir, "reel/cut.json"), JSON.stringify(cutFor(long)));
+  const speak = async (voice: string) => {
+    fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify({ ...long, voiceover: { ...long.voiceover, voice } }));
+    let used: unknown;
+    await buildReel(long.id, { synthesize: async (script, out, options) => {
+      used = { backend: options.backend, voice: options.voice };
+      return narration(splitScriptIntoSegments(script), [40, 40, 40], out);
+    } });
+    return used;
+  };
+  // narration.json still tells of the voice before the last recording.
+  assert.deepEqual(await speak("macos-daniel"), { backend: "say", voice: "Daniel" });
+  fs.rmSync(path.join(dir, "narration.json"));
+  assert.deepEqual(await speak("macos-daniel"), { backend: "say", voice: "Daniel" });
+  assert.deepEqual(await speak("kokoro-am_adam"), { backend: "kokoro", voice: "am_adam" });
+  await assert.rejects(speak("aura-helios-en"), /Choose another voice on the Words page/);
+});
+
 /** Hands reel tasks to a stand-in that works after the dispatch, as the Studio's agent does. */
 function standInAgent(work: () => Promise<void>) {
   const tasks: string[] = [];

@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
-import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
+import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
 import { respeakFilm, RespeakError, respokenSpan, type Respoken, type SpokenTrack } from "./filmRespeak";
 import { writeJsonAtomic } from "./fsAtomic";
 import { readScriptText, writeScriptWithLog } from "./narrationLog";
@@ -96,10 +96,7 @@ function scriptWith(pkgDir: string, index: number, text: string): string {
 
 /** The voice that speaks a film with a computer voice, or the reason why it cannot say one more line. */
 function computerVoice({ film, pkgDir }: OpenFilm): NarrationVoice {
-  const chosen = film.voiceover?.voice, recorded = readNarrationVoice(pkgDir);
-  // A voice chosen in the Studio is named in the film; narration.json may still tell of the one before it.
-  const voice = chosen?.startsWith("kokoro-") ? { backend: "kokoro" as const, voice: chosen.slice("kokoro-".length), speed: null }
-    : !chosen || (chosen.startsWith("vcd-") && recorded?.backend === "vcd") ? recorded : null;
+  const voice = filmNarrationVoice(film, pkgDir);
   if (!voice) throw new RespeakError("The voice of this film cannot speak a single line. Change the words in the script and generate the whole voice again.");
   const paced = pacedVoice(voice, film.production);
   const language = film.voiceover?.language;

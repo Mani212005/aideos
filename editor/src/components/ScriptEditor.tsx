@@ -36,7 +36,7 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
-import { sceneFilmParts } from "../../../backend/scriptIntake";
+import { isDesigned, REBUILD_QUESTION, withBuiltScenes } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -53,8 +53,6 @@ interface ScriptEditorProps {
 }
 
 const DEFAULT_VOICE_ID = "vcd-my-voice";
-/** The most chapters the film schema takes. */
-const MAX_CHAPTERS = 12;
 
 const VOICES = [
   // OWNER CLONED VOICE (LOCAL VCD SERVICE)
@@ -341,6 +339,7 @@ export function ScriptEditor({
   } | null>(null);
   /** Why the server asks first: the film is spoken by the owner's own recording. */
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
+  const [askToRebuild, setAskToRebuild] = useState<string | null>(null);
 
   // Audio player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -571,24 +570,29 @@ export function ScriptEditor({
     }
   };
 
+  /** Writes the text on the page into script.md. */
+  const storeScript = async () => {
+    const res = await fetch(`/api/scripts/${film.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "The script was not saved");
+    setDirty(false);
+  };
+
   /**
    * Saves the current script text to disk as videos/<projectId>/script.md.
    */
   const handleSaveScript = async () => {
     setSaving(true);
-    setStatusMsg({ type: "info", text: "Saving screenplay script to disk..." });
+    setStatusMsg({ type: "info", text: "Saving the script..." });
     try {
-      const res = await fetch(`/api/scripts/${film.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save script");
-      setDirty(false);
+      await storeScript();
       setDiskChanged(false);
       await refreshNarration(true);
-      setStatusMsg({ type: "success", text: `Script saved to ${data.file}` });
+      setStatusMsg({ type: "success", text: "Script saved." });
       setTimeout(() => setStatusMsg(null), 3500);
     } catch (err: any) {
       setStatusMsg({ type: "error", text: `Error: ${err.message}` });
@@ -598,9 +602,13 @@ export function ScriptEditor({
   };
 
   /**
-   * Parses director timestamps, on-screen text, and visual directions into film shots.
+   * Parses director timestamps, on-screen text, and visual directions into film shots. They take the place of a design, so a
+   * designed film is asked about first.
    */
-  const handleAutoBuildScenes = async () => {
+  const designed = isDesigned(film);
+  const handleAutoBuildScenes = async (removeDesign = false) => {
+    setAskToRebuild(designed && !removeDesign ? film.id : null);
+    if (designed && !removeDesign) return;
     if (!script.trim()) {
       setStatusMsg({
         type: "error",
@@ -635,10 +643,10 @@ export function ScriptEditor({
         return;
       }
 
-      const parts = sceneFilmParts(data);
-      // A film has room for so many chapters; a story with more sections keeps the ones it had.
-      const chapters = parts.chapters.length > MAX_CHAPTERS ? film.chapters : parts.chapters;
-      const updatedFilm = { ...film, ...parts, chapters } as Film;
+      // Undo brings a design back, but not a script: a designed film keeps its file as it was unless its words were changed here.
+      if (dirty || !designed) await storeScript();
+
+      const updatedFilm = withBuiltScenes(film, data);
 
       onUpdateFilm(updatedFilm);
 
@@ -829,9 +837,9 @@ export function ScriptEditor({
           </Button>
 
           <Button
-            onClick={handleAutoBuildScenes}
+            onClick={() => void handleAutoBuildScenes()}
             disabled={readOnly || buildingScenes || loading || !script.trim()}
-            tone="select"
+            tone={designed ? "default" : "select"}
             title="Turn the script into the scenes of the film"
           >
             {buildingScenes ? (
@@ -870,6 +878,18 @@ export function ScriptEditor({
           </Button>
           <Button size="sm" tone="ghost" onClick={() => void handleGenerateVoiceover(true)}>
             Replace it with {selectedVoiceLabel}
+          </Button>
+        </div>
+      )}
+
+      {askToRebuild === film.id && designed && (
+        <div role="alert" data-testid="ask-rebuild-scenes" className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-info/25 p-3 text-xs font-medium text-ink">
+          <span className="min-w-0 flex-1 basis-64">{REBUILD_QUESTION}</span>
+          <Button size="sm" tone="primary" onClick={() => setAskToRebuild(null)}>
+            Keep
+          </Button>
+          <Button size="sm" tone="ghost" onClick={() => void handleAutoBuildScenes(true)}>
+            Build again
           </Button>
         </div>
       )}
@@ -1017,10 +1037,10 @@ export function ScriptEditor({
                   </div>
                   <div>
                     <h4 className="text-sm font-semibold text-ink">
-                      Generated Voiceover Audio
+                      Voiceover
                     </h4>
-                    <p className="text-xs text-ink-soft font-mono break-all">
-                      videos/{film.id}/voiceover.wav ({formatTimecode(duration)}) ·{" "}
+                    <p className="text-xs text-ink-soft">
+                      {formatTimecode(duration)} ·{" "}
                       {spokenWords.length} spoken words
                     </p>
                   </div>
@@ -1220,12 +1240,6 @@ export function ScriptEditor({
                 {loading ? <Skeleton className="w-2/3" /> : (
                   <>• <strong>Spoken Narration:</strong> {spokenWords.length} spoken dialogue words</>
                 )}
-              </div>
-              <div>
-                • <strong>Location:</strong>{" "}
-                <code className="text-ink break-all">
-                  videos/{film.id}/voiceover.wav
-                </code>
               </div>
             </div>
           </div>
