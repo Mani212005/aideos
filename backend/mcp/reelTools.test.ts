@@ -25,7 +25,7 @@ function withFilmCopy(body: (filmId: string, pkgDir: string) => Promise<void> | 
   fs.cpSync(src, dst, { recursive: true });
   // Re-key the copy's film.json to the throwaway slug so all asset paths stay inside the copy.
   const filmFile = path.join(dst, "film.json");
-  const raw = fs.readFileSync(filmFile, "utf8").replaceAll("speculative-decoding-designed", filmId);
+  const raw = fs.readFileSync(filmFile, "utf8").split("speculative-decoding-designed").join(filmId);
   fs.writeFileSync(filmFile, raw);
   return Promise.resolve()
     .then(() => body(filmId, dst))
