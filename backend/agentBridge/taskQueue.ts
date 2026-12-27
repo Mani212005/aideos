@@ -72,7 +72,6 @@ export class TaskQueue {
     return this.tasks.get(id);
   }
 
-  /** Returns all pending tasks awaiting claim, optionally filtered by film slug. */
   // The task with this id, or a thrown "not found" error.
   private requireTask(id: string): AgentTask {
     const task = this.tasks.get(id);
@@ -82,6 +81,7 @@ export class TaskQueue {
     return task;
   }
 
+  /** Returns all pending tasks awaiting claim, optionally filtered by film slug. */
   listPendingTasks(filmId?: string): AgentTask[] {
     const pending: AgentTask[] = [];
     for (const task of this.tasks.values()) {
