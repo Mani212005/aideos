@@ -11,44 +11,28 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { copyDesignedDemo, demoFolder, removeDemo } from "../testSupport/designedDemo";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { parseFilm } from "../../src/dl/schema";
 import { listMotionRequests, requestMotion, revertMotion } from "./motionRequests";
 import { buildDesign, readDesignStatus } from "./build";
 import { designInputHash, readOpenBuildRequest } from "./buildRecord";
-import { buildSvgSources } from "../scene/buildSvgSources";
 import { buildDirectingPrompt } from "../agentBridge/contextBuilder";
 import { runTaskPrompt } from "../agentRun/prompt";
 import type { DispatchOptions } from "../agentBridge/types";
 
-const ROOT = path.resolve(__dirname, "../..");
-const SRC = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
 const ID = "zz-motion-requests-test";
-const PKG = path.join(TEST_VIDEOS_DIR, ID);
-const SHADOW = path.join(ROOT, "src/dl/films", `${ID}.ts`);
+const SRC = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
+const PKG = demoFolder(ID);
 
-// Copies the legacy designed demo without the separate look-checker example plan.
+// Copies the designed demo under a throwaway id and returns its film.
 function setup() {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.cpSync(SRC, PKG, { recursive: true, filter: (f) => !f.endsWith(".wav") && !f.includes(`${path.sep}history`) && !f.endsWith("motion-requests.json") && !f.endsWith("status.json") && !f.endsWith("look.json") });
-  const film = JSON.parse(fs.readFileSync(path.join(PKG, "film.json"), "utf8"));
-  film.id = ID;
-  const base = JSON.parse(fs.readFileSync(path.join(PKG, "design/base-film.json"), "utf8"));
-  base.id = ID;
-  // The copied scene points at the demo's artwork; point it at the copy.
-  const text = JSON.stringify(film).split("videos/speculative-decoding-designed/").join(`videos/${ID}/`);
-  fs.writeFileSync(path.join(PKG, "film.json"), text);
-  fs.writeFileSync(path.join(PKG, "design/base-film.json"), JSON.stringify(base).split("videos/speculative-decoding-designed/").join(`videos/${ID}/`));
-  return parseFilm(JSON.parse(text));
+  copyDesignedDemo(ID);
+  return parseFilm(JSON.parse(fs.readFileSync(path.join(PKG, "film.json"), "utf8")));
 }
 
 // Removes the throwaway package and its generated shadow module.
-function teardown() {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.rmSync(SHADOW, { force: true });
-  // A build regenerates the committed artwork index; regenerate it without the throwaway film.
-  buildSvgSources();
-}
+const teardown = () => removeDemo(ID);
 
 const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });
 const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue", "file_inbox"] });
