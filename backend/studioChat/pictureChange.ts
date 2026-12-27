@@ -10,6 +10,7 @@ import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import type { CompiledEntity, CompiledFrame } from "../../src/dl/scene/compile";
 import type { Scene } from "../../src/dl/scene/types";
 import { followCut } from "../../src/dl/scene/followCut";
+import { identitySvgElementState, type SvgElementState } from "../../src/dl/scene/svgAnimation";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { projectedSvgParts, sceneToFrame } from "../designCheck/insetRegion";
 import { compileStageLayer } from "../stageTimeline";
@@ -28,6 +29,22 @@ const STEP = 3;
 /** Every part of a drawing. */
 const ALL = "all";
 
+// A drawing without the groups the other version does not know and that only carry a name: they change nothing by themselves, they are there to be moved.
+function withoutNewGroups(nodes: SvgNode[], other: string): SvgNode[] {
+  return nodes.flatMap((node) => {
+    const children = withoutNewGroups(node.children, other), { id, ...looks } = node.attrs;
+    return node.tag === "g" && id && Object.keys(looks).length === 0 && !other.includes(`id="${id}"`) ? children : [{ ...node, children }];
+  });
+}
+
+// The motion of a part, or undefined while it stands where it was drawn. The point it turns around counts only while it is turned.
+function motionOf(state: SvgElementState | undefined): SvgElementState | undefined {
+  if (!state) return undefined;
+  const turned = state.scaleX !== 1 || state.scaleY !== 1 || state.rotate !== 0;
+  const motion = turned ? state : { ...state, originX: 0, originY: 0 };
+  return isDeepStrictEqual(motion, identitySvgElementState()) ? undefined : motion;
+}
+
 // Names the parts of a drawing that were drawn anew: the nearest name around each difference.
 function redrawnParts(before: string | undefined, now: string | undefined): Set<string> | typeof ALL {
   if (before === undefined || now === undefined) return ALL;
@@ -35,6 +52,7 @@ function redrawnParts(before: string | undefined, now: string | undefined): Set<
   const compare = (a: SvgNode, b: SvgNode, around?: string): void => {
     const name = a.attrs.id === b.attrs.id ? b.attrs.id ?? around : around;
     if (!isDeepStrictEqual({ ...a, children: [] }, { ...b, children: [] })) return void parts.add(name);
+    if (isDeepStrictEqual(a, b)) return;
     const only = (mine: SvgNode[], other: SvgNode[]) => mine.filter((one) => !other.some((node) => isDeepStrictEqual(one, node)));
     const [gone, fresh] = [only(a.children, b.children), only(b.children, a.children)];
     if (gone.length === fresh.length && gone.length > 0) gone.forEach((node, i) => compare(node, fresh[i], name));
@@ -42,7 +60,10 @@ function redrawnParts(before: string | undefined, now: string | undefined): Set<
     else parts.add(name); // Something is gone, or the same parts are in another order.
   };
   try {
-    const [a, b] = [before, now].map((source): SvgNode => { const { children, ...attrs } = parseSvgDocument(source); return { tag: "svg", attrs: { box: JSON.stringify(attrs) }, children }; });
+    const [a, b] = [[before, now], [now, before]].map(([source, other]): SvgNode => {
+      const { children, ...attrs } = parseSvgDocument(source);
+      return { tag: "svg", attrs: { box: JSON.stringify(attrs) }, children: withoutNewGroups(children, other) };
+    });
     compare(a, b);
   } catch {
     return ALL;
@@ -77,7 +98,7 @@ export function changedPictures(before: Film, after: Film, drawings: readonly [D
     const [x, y] = [a, b].map(({ entities }) => entities.find(({ entityId }) => entityId === id));
     const sameCamera = isDeepStrictEqual(a.camera, b.camera);
     const states = [x?.elementStates ?? {}, y?.elementStates ?? {}];
-    const moved = Object.keys({ ...states[0], ...states[1] }).filter((name) => !isDeepStrictEqual(states[0][name], states[1][name]));
+    const moved = Object.keys({ ...states[0], ...states[1] }).filter((name) => !isDeepStrictEqual(motionOf(states[0][name]), motionOf(states[1][name])));
     const placed = (one?: CompiledEntity) => one && [one.svgSource, one.raster, one.transform];
     const parts = y && anew(y);
     const whole = !sameCamera || !isDeepStrictEqual(placed(x), placed(y)) || parts === ALL;
@@ -86,7 +107,7 @@ export function changedPictures(before: Film, after: Film, drawings: readonly [D
     const drawn = (frame: CompiledFrame, from: Scene, one: CompiledEntity | undefined, targets?: ReadonlySet<string>) =>
       one ? projectedSvgParts(one, sceneToFrame(frame, from, width, height), undefined, { includeAncestry: true, targets })
         .filter(({ bounds }) => bounds.x1 > 0 && bounds.y1 > 0 && bounds.x0 < width && bounds.y0 < height)
-        .map((part) => [one.svgSource, one.raster, one.transform.opacity, part, part.ancestors?.map((name) => one.elementStates?.[name])]) : [];
+        .map(({ ancestors, ...part }) => [one.svgSource, one.raster, one.transform.opacity, part, ancestors?.flatMap((name) => motionOf(one.elementStates?.[name]) ?? [])]) : [];
     if (parts && drawn(b, scene, y, parts === ALL ? undefined : parts).length > 0) return true;
     const targets = whole ? undefined : new Set(moved);
     return !isDeepStrictEqual(drawn(a, old, x, targets), drawn(b, scene, y, targets));

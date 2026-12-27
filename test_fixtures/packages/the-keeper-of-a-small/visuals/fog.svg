@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <radialGradient id="fogg" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#8A8A8E" stop-opacity="0.6"/>
+      <stop offset="0.6" stop-color="#8A8A8E" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#8A8A8E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="fogAll" opacity="0">
+    <ellipse id="fogC" cx="0" cy="2" rx="280" ry="48" fill="url(#fogg)"/>
+    <ellipse id="fogA" cx="-100" cy="30" rx="210" ry="38" fill="url(#fogg)"/>
+    <ellipse id="fogB" cx="110" cy="22" rx="190" ry="32" fill="url(#fogg)"/>
+  </g>
+</svg>
