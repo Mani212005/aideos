@@ -42,13 +42,11 @@ export const UPLOAD_BODY_LIMIT_BYTES = 256 * 1024 * 1024;
 /** Thrown when a request body is larger than its route allows. */
 export class BodyTooLargeError extends Error {
   readonly status = 413;
-  readonly limitBytes: number;
 
   /** Builds the error naming the cap that was exceeded. */
   constructor(limitBytes: number) {
     super(`Request body is larger than the ${Math.round(limitBytes / (1024 * 1024))} MB this route accepts`);
     this.name = "BodyTooLargeError";
-    this.limitBytes = limitBytes;
   }
 }
 

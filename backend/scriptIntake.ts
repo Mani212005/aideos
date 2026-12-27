@@ -277,11 +277,6 @@ export function serializeSegmentsToScript(segments: ScriptSegment[]): string {
   return lines.join("\n") + "\n";
 }
 
-/** Fallback extraction for free-form prose with no recognizable screenplay tags at all. */
-function legacyExtractSpokenBlocks(raw: string): string[] {
-  return splitPlainStory(raw).flatMap((section) => section.paragraphs);
-}
-
 /** Extracts a short, punchy summary headline for a paragraph (2-8 words). */
 function deriveHeadlineFromText(text: string, maxLength = 40): string {
   const clean = text
@@ -505,16 +500,12 @@ export function extractSpokenBlocks(raw: string): string[] {
     return [];
   }
 
-  return legacyExtractSpokenBlocks(raw);
+  return splitPlainStory(raw).flatMap((section) => section.paragraphs);
 }
 
 /** Identifies which spoken narration beats mark the beginning of a new chapter in a Claude screenplay. */
 export function detectChapterStartsFromScript(raw: string): boolean[] {
-  const trimmed = (raw || "").trim();
-  if (!trimmed || !hasScreenplayTags(trimmed)) {
-    return [];
-  }
-  const sections = parseClaudeScript(trimmed);
+  const sections = parseClaudeScript(raw);
   const beats: Array<{ sectionIndex: number; text: string }> = [];
   sections.forEach((section, sectionIndex) => {
     for (const beat of section.beats) {
@@ -523,10 +514,6 @@ export function detectChapterStartsFromScript(raw: string): boolean[] {
       }
     }
   });
-
-  if (beats.length === 0) {
-    return [];
-  }
 
   const MAX_CHAPTERS = 12;
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
@@ -600,7 +587,6 @@ export function estimateNarrationSeconds(narrationText: string, speed = 1): numb
 /** Estimates shot duration from spoken word count at ~150wpm plus a natural breathing buffer. */
 function estimateShotDuration(narrationText?: string): number {
   if (!narrationText) return 4;
-  if (narrationText.split(/\s+/).filter(Boolean).length === 0) return 4;
   return estimateNarrationSeconds(narrationText);
 }
 
@@ -676,11 +662,7 @@ export function buildBlocksForPrimitive(
       ];
     }
     case "Divider": {
-      const blocks: GeneratedBlock[] = [{ c: "Divider", text: "" }];
-      if (primaryText) {
-        blocks.push({ c: "TextReveal", text: primaryText, size: "headline" });
-      }
-      return blocks;
+      return [{ c: "Divider", text: "" }, { c: "TextReveal", text: primaryText, size: "headline" }];
     }
     case "IconLabel": {
       const text = (group.onscreen[0] || fallbackTitle || "Status").slice(0, 60);
@@ -791,16 +773,14 @@ export function buildFilmPartsFromScript(
 
   if (targetDurationSec && targetDurationSec > 0 && shots.length > 0) {
     const rawTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-    if (rawTotal > 0) {
-      const scale = targetDurationSec / rawTotal;
-      shots.forEach((s) => {
-        s.dur = Number((s.dur * scale).toFixed(2));
-      });
-      const newTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-      const diff = Number((targetDurationSec - newTotal).toFixed(2));
-      if (Math.abs(diff) >= 0.01) {
-        shots[shots.length - 1].dur = Number((shots[shots.length - 1].dur + diff).toFixed(2));
-      }
+    const scale = targetDurationSec / rawTotal;
+    shots.forEach((s) => {
+      s.dur = Number((s.dur * scale).toFixed(2));
+    });
+    const newTotal = shots.reduce((sum, s) => sum + s.dur, 0);
+    const diff = Number((targetDurationSec - newTotal).toFixed(2));
+    if (Math.abs(diff) >= 0.01) {
+      shots[shots.length - 1].dur = Number((shots[shots.length - 1].dur + diff).toFixed(2));
     }
   }
 

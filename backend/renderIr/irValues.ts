@@ -35,15 +35,14 @@ export function rgbHex(hex: string): string {
  */
 export function linearKeyframes(values: (f: number) => number, from: number, to: number): Keyframe[] {
   const keys: Keyframe[] = [];
-  const v = (f: number) => values(f);
   for (let f = from; f <= to; f++) {
     if (f === from || f === to) {
-      keys.push({ frame: f, value: v(f) });
+      keys.push({ frame: f, value: values(f) });
       continue;
     }
-    const before = v(f) - v(f - 1);
-    const after = v(f + 1) - v(f);
-    if (Math.abs(before - after) > 1e-9) keys.push({ frame: f, value: v(f) });
+    const before = values(f) - values(f - 1);
+    const after = values(f + 1) - values(f);
+    if (Math.abs(before - after) > 1e-9) keys.push({ frame: f, value: values(f) });
   }
   return withEases(keys, "linear");
 }

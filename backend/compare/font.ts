@@ -104,8 +104,8 @@ export function fillRect(canvas: Canvas, x: number, y: number, w: number, h: num
   }
 }
 
-// Draws a text with its top left corner at (x, y); returns the pixel width it used.
-export function drawText(canvas: Canvas, x: number, y: number, text: string, scale: number, color: Rgb): number {
+// Draws text with its top left corner at (x, y).
+export function drawText(canvas: Canvas, x: number, y: number, text: string, scale: number, color: Rgb): void {
   let cx = x;
   for (const ch of text.toUpperCase()) {
     const rows = (GLYPHS[ch] ?? GLYPHS["?"]).split("/");
@@ -114,7 +114,6 @@ export function drawText(canvas: Canvas, x: number, y: number, text: string, sca
     });
     cx += GLYPH.advance * scale;
   }
-  return textWidth(text, scale);
 }
 
 // Copies packed RGB pixels (w * h * 3 bytes) into the canvas at (x, y).

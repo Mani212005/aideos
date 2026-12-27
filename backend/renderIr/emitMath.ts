@@ -12,9 +12,6 @@ export { SERIF_FONT_ID };
 /** `MathLine`'s CSS `line-height` for the equation. */
 const MATH_LINE_HEIGHT = 1.3;
 
-/** What the Math layout needs of the emitter's frame context. */
-export type MathCtx = FlowCtx;
-
 /** One coloured piece of the equation: its text and whether it is an `*accent*` token. */
 export interface MathSegment {
   text: string;
@@ -40,8 +37,7 @@ export interface MathLayout {
   labelSize: number;
   labelW: number;
   gap: number;
-  /** The row's baseline (the larger of the two items' baselines) and its height. */
-  baseline: number;
+  /** The row's height. */
   height: number;
   /** The row's width: its content, or the whole column when the equation wraps. */
   width: number;
@@ -56,7 +52,7 @@ export interface MathLayout {
  * to the column. The equation is shaped as one run and broken greedily at the spaces where a line would overrun the room the
  * label leaves.
  */
-export function mathLayout(ctx: MathCtx, block: { text: string }, rect: { w: number }): MathLayout {
+export function mathLayout(ctx: FlowCtx, block: { text: string }, rect: { w: number }): MathLayout {
   const gap = ctx.layout.grid * 2;
   const fs = ctx.layout.type("subhead").fontSize * 0.85;
   const labelSize = Number(ctx.layout.label().fontSize);
@@ -78,11 +74,11 @@ export function mathLayout(ctx: MathCtx, block: { text: string }, rect: { w: num
   const baseline = Math.max(labelAscent, textBaseline);
   const below = Math.max(blinkNormalLineHeight(labelM) - labelAscent, flow.lines.length * lineH - textBaseline);
   const rowW = flow.lines.length > 1 ? rect.w : labelW + gap + flow.widest;
-  return { fs, lineH, labelSize, labelW, gap, baseline, height: baseline + below, width: rowW, flow, labelTop: baseline - labelAscent, textTop: baseline - textBaseline };
+  return { fs, lineH, labelSize, labelW, gap, height: baseline + below, width: rowW, flow, labelTop: baseline - labelAscent, textTop: baseline - textBaseline };
 }
 
 /** The Math row's text nodes with the row centred in `rect` and its top at `top`: the mono label, then the equation's words. */
-export function mathChildren(ctx: MathCtx, id: string, block: { text: string }, rect: { x: number; w: number }, top: number): Node[] {
+export function mathChildren(ctx: FlowCtx, id: string, block: { text: string }, rect: { x: number; w: number }, top: number): Node[] {
   const L = mathLayout(ctx, block, rect);
   const x0 = rect.x + (rect.w - L.width) / 2;
   const labelH = blinkNormalLineHeight(ctx.metrics("mono-400", L.labelSize));

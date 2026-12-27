@@ -289,7 +289,7 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
   const byId = new Map(nodes.map((nd) => [nd.id, nd]));
   // One edge's paths, with their tracks, under an id prefix: drawn once on the canvas and again inside the backdrop of
   // every card it passes behind.
-  interface EdgeDraw { d: string; box: { x0: number; y0: number; x1: number; y1: number }; draw: (prefix: string) => string }
+  interface EdgeDraw { box: { x0: number; y0: number; x1: number; y1: number }; draw: (prefix: string) => string }
   const edgeDraws: EdgeDraw[] = [];
   const edgeBody: string[] = [];
   film.canvas.edges.forEach((edge, i) => {
@@ -326,7 +326,7 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     const xs = coords.filter((_, j) => j % 2 === 0);
     const ys = coords.filter((_, j) => j % 2 === 1);
     const reach = 3 * 8 + 5;
-    edgeDraws.push({ d, box: { x0: Math.min(...xs) - reach, y0: Math.min(...ys) - reach, x1: Math.max(...xs) + reach, y1: Math.max(...ys) + reach }, draw });
+    edgeDraws.push({ box: { x0: Math.min(...xs) - reach, y0: Math.min(...ys) - reach, x1: Math.max(...xs) + reach, y1: Math.max(...ys) + reach }, draw });
     edgeBody.push(draw(""));
   });
   // Seen through a camera angle the edges' SVG is one composited layer in Chrome, so its paths are grouped as one element.

@@ -34,17 +34,12 @@ export function canvasBehindGraph(theme: BackgroundTheme, canvasHex: string): st
 /** The package path of the generated texture artwork. */
 const TEXTURE_PATH = "visuals/theme-texture.svg";
 
-/** Formats a number for SVG without float noise. */
-function n(v: number): string {
-  return String(Math.round(v * 1000) / 1000);
-}
-
 /** The blueprint grid (`bp-small` 20 px tiles inside `bp-large` 100 px tiles), each line the tile-clipped half of its stroke. */
 function blueprintGrid(width: number, height: number): string {
   const out: string[] = [];
   const lines = (step: number, thickness: number, alpha: number) => {
-    for (let x = 0; x < width; x += step) out.push(`<rect x="${x}" y="0" width="${n(thickness)}" height="${height}" fill="#FFFFFF" fill-opacity="${alpha}"/>`);
-    for (let y = 0; y < height; y += step) out.push(`<rect x="0" y="${y}" width="${width}" height="${n(thickness)}" fill="#FFFFFF" fill-opacity="${alpha}"/>`);
+    for (let x = 0; x < width; x += step) out.push(`<rect x="${x}" y="0" width="${thickness}" height="${height}" fill="#FFFFFF" fill-opacity="${alpha}"/>`);
+    for (let y = 0; y < height; y += step) out.push(`<rect x="0" y="${y}" width="${width}" height="${thickness}" fill="#FFFFFF" fill-opacity="${alpha}"/>`);
   };
   // The small tiles fill the large one first, then the large tile's own edge is drawn over them.
   lines(20, 0.25, 0.18);

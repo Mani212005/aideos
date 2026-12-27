@@ -10,7 +10,7 @@
  * backend/narrationFlow.test.ts.
  */
 
-import { ACTIVITY_FRAME_SEC, SPEECH_FLOOR_DB, activeRunsFromLevels } from "../src/dl/audio/voiceActivity";
+import { ACTIVITY_FRAME_SEC, activeRunsFromLevels } from "../src/dl/audio/voiceActivity";
 
 /** Default maximum allowed silence strictly inside a sentence before the flow gate fails, in seconds. */
 export const DEFAULT_MAX_IN_SENTENCE_GAP_SEC = 0.35;
@@ -92,8 +92,6 @@ export interface CompactPauseOptions {
   maxClausePauseMs?: number;
   /** Ramp length (ms) at splice boundaries so compaction leaves no click. */
   fadeMs?: number;
-  /** RMS floor (dB) below which a 10 ms frame counts as silent (defaults to shared SPEECH_FLOOR_DB). */
-  speechFloorDb?: number;
 }
 
 /** Error raised when the standing narration flow gate finds unwanted silences inside a sentence. */
@@ -195,16 +193,7 @@ export function splitSentenceAtClauses(sentence: string, maxChars: number): stri
 
 // Splits a narration segment into whole-sentence TTS chunks, breaking only at clause ends when a single sentence exceeds maxChars.
 export function splitSentencesForTTS(text: string, maxChars = 800): string[] {
-  const sentences = splitIntoSentences(text);
-  const chunks: string[] = [];
-  for (const sentence of sentences) {
-    if (sentence.length <= maxChars) {
-      chunks.push(sentence);
-    } else {
-      chunks.push(...splitSentenceAtClauses(sentence, maxChars));
-    }
-  }
-  return chunks.filter(Boolean);
+  return splitIntoSentences(text).flatMap((sentence) => splitSentenceAtClauses(sentence, maxChars));
 }
 
 // Computes approximate relative positions (0..1) of internal clause punctuation marks within a sentence.
@@ -248,17 +237,12 @@ export function frameLevelsDb(
   return levels;
 }
 
-// Finds active speech runs from PCM samples using a configurable dB floor (defaulting to shared SPEECH_FLOOR_DB).
+// Finds active speech runs from PCM samples using the shared speech floor.
 function activeRunsFromSamples(
   samples: Float32Array,
   sampleRate: number,
-  speechFloorDb: number = SPEECH_FLOOR_DB,
 ): Array<{ startSec: number; endSec: number }> {
-  const levels = frameLevelsDb(samples, sampleRate, ACTIVITY_FRAME_SEC);
-  if (speechFloorDb === SPEECH_FLOOR_DB) return activeRunsFromLevels(levels, ACTIVITY_FRAME_SEC);
-  // Shift levels relative to the shared floor so activeRunsFromLevels applies the requested floor.
-  const delta = SPEECH_FLOOR_DB - speechFloorDb;
-  return activeRunsFromLevels(levels.map((db) => (Number.isFinite(db) ? db + delta : db)), ACTIVITY_FRAME_SEC);
+  return activeRunsFromLevels(frameLevelsDb(samples, sampleRate));
 }
 
 // Applies a short fade-out on the tail of a segment and a fade-in on the head of the next segment around a splice.
@@ -292,9 +276,7 @@ export function compactInternalPauses(
   const maxMidClausePauseSec = (options.maxMidClausePauseMs ?? DEFAULT_MAX_MID_CLAUSE_PAUSE_MS) / 1000;
   const maxClausePauseSec = (options.maxClausePauseMs ?? DEFAULT_MAX_CLAUSE_PAUSE_MS) / 1000;
   const fadeSamples = Math.max(1, Math.round(((options.fadeMs ?? DEFAULT_COMPACT_FADE_MS) / 1000) * sampleRate));
-  const floorDb = options.speechFloorDb ?? SPEECH_FLOOR_DB;
-
-  const runs = activeRunsFromSamples(samples, sampleRate, floorDb);
+  const runs = activeRunsFromSamples(samples, sampleRate);
   if (runs.length < 2) return samples;
 
   const speechStart = runs[0].startSec;
@@ -391,7 +373,6 @@ export function detectInSentenceAudioGaps(
   sampleRate: number,
   sentences: readonly SentenceSpan[],
   maxGapSec: number = DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
-  speechFloorDb: number = SPEECH_FLOOR_DB,
 ): InSentenceGap[] {
   const gaps: InSentenceGap[] = [];
   for (const sentence of sentences) {
@@ -399,7 +380,7 @@ export function detectInSentenceAudioGaps(
     const endSample = Math.min(samples.length, Math.ceil(sentence.endSec * sampleRate));
     if (endSample <= startSample) continue;
     const slice = samples.subarray(startSample, endSample);
-    const runs = activeRunsFromSamples(slice, sampleRate, speechFloorDb);
+    const runs = activeRunsFromSamples(slice, sampleRate);
     for (let i = 1; i < runs.length; i++) {
       const gapStart = sentence.startSec + runs[i - 1].endSec;
       const gapEnd = sentence.startSec + runs[i].startSec;
@@ -425,10 +406,8 @@ export function detectInSentenceWordGaps(
   maxGapSec: number = DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
 ): InSentenceGap[] {
   if (words.length < 2) return [];
-  const hasSentencePunct = words.some((w) => isSentenceEndingWord(w.punctuated_word ?? w.word));
-  if (!hasSentencePunct) return [];
-
   const spans = sentenceSpansFromWords(words);
+  if (spans.length === 0) return [];
   const gaps: InSentenceGap[] = [];
   let sentenceIdx = 0;
 
@@ -442,7 +421,7 @@ export function detectInSentenceWordGaps(
     if (gap > maxGapSec) {
       gaps.push({
         sentenceIndex: sentenceIdx,
-        sentenceText: spans[sentenceIdx]?.text ?? `${prevWord} ${words[i].punctuated_word ?? words[i].word}`,
+        sentenceText: spans[sentenceIdx].text,
         startSec: round(words[i - 1].end),
         endSec: round(words[i].start),
         durationSec: round(gap),
@@ -491,10 +470,10 @@ export function checkNarrationFlow(
   samples: Float32Array,
   sampleRate: number,
   sentences: readonly SentenceSpan[],
-  options: { maxGapSec?: number; speechFloorDb?: number } = {},
+  options: { maxGapSec?: number } = {},
 ): NarrationFlowReport {
   const maxGapSec = options.maxGapSec ?? DEFAULT_MAX_IN_SENTENCE_GAP_SEC;
-  const gaps = detectInSentenceAudioGaps(samples, sampleRate, sentences, maxGapSec, options.speechFloorDb);
+  const gaps = detectInSentenceAudioGaps(samples, sampleRate, sentences, maxGapSec);
   const passed = gaps.length === 0;
   const summary = passed
     ? `all ${sentences.length} sentence(s) flow with no internal silence over ${maxGapSec} s`
