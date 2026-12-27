@@ -183,6 +183,7 @@ process.stdin.on("data", (d) => {
         const prompts: string[] = [];
         const fakeRunner = {
           chatAgent: () => ({ agent: "claude" as const }),
+          seated: () => null,
           hasAsyncDecide: () => false,
           installed: () => ["claude" as const],
           status: () => ({ installed: ["claude" as const], queued: 0, activity: [] }),
