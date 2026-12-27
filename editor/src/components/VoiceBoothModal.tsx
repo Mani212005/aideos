@@ -100,8 +100,6 @@ export interface VoiceBoothModalProps {
   filmId: string;
   filmTitle: string;
   shortOnly?: boolean;
-  /** The film speaks already, so a take could replace something. */
-  hasVoice: boolean;
   /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
   withShort?: boolean;
   initialScript: string;
@@ -174,7 +172,6 @@ export function VoiceBoothModal({
   filmId,
   filmTitle,
   shortOnly = false,
-  hasVoice,
   withShort = false,
   initialScript,
   readOnly,
@@ -186,8 +183,8 @@ export function VoiceBoothModal({
   const [scriptText, setScriptText] = useState(initialScript);
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
   const [splitting, setSplitting] = useState(false);
-  /** The film was asked for a script and has none. */
-  const [noScript, setNoScript] = useState(false);
+  /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
+  const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
   const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
   // Scrolls at a set speed until the Studio says whether it can listen on this computer, so no audio leaves by default meanwhile.
@@ -232,7 +229,7 @@ export function VoiceBoothModal({
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
   // A film that gets its first voice has one script and one recording: only its lines and Start are shown.
-  const firstVoice = !hasVoice && !shortOnly && !noScript;
+  const firstVoice = firstTime === true && !shortOnly;
   const primaryScript = firstVoice ? filmName : `${filmName} (${primaryFormat})`;
   const shortScript = `${filmName} (Short)`;
   const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
@@ -259,32 +256,27 @@ export function VoiceBoothModal({
     setMicError(null);
     setCompareMode("master");
     setCadencePaused(false);
-    setNoScript(false);
     setLinesToRecord([]);
-    void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { linesToRecord?: LineToRecord[] } | null) => setLinesToRecord(data?.linesToRecord ?? []))
-      .catch(() => {
-        // The hosted preview has no Booth routes; the run itself still names the lines.
-      });
-    if (initialScript.trim()) {
-      setScriptText(initialScript);
-      setDecks(splitScriptIntoDecks(initialScript));
-    } else {
-      void fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { script?: string } | null) => {
-          const text = typeof data?.script === "string" ? data.script : "";
-          setScriptText(text);
-          const read = text.trim() ? splitScriptIntoDecks(text) : null;
-          if (read) setDecks(read);
-          setNoScript(!read?.longDeck.length);
-        })
-        .catch(() => {
-          // Without a script from the Studio the owner can still paste one.
-          setNoScript(true);
-        });
-    }
+    setFirstTime(null);
+    let here = true;
+    // The hosted preview has no Booth routes: there the whole page stands as for a film with a voice.
+    const lines = fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean }>) : null))
+      .catch(() => null);
+    const script = initialScript.trim() ? Promise.resolve(initialScript) : fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ script?: string }>) : null))
+      .then((data) => (typeof data?.script === "string" ? data.script : ""))
+      // Without a script from the Studio the owner can still paste one.
+      .catch(() => "");
+    void Promise.all([lines, script]).then(([film, text]) => {
+      if (!here) return;
+      const read = text.trim() ? splitScriptIntoDecks(text) : null;
+      setLinesToRecord(film?.linesToRecord ?? []);
+      setScriptText(text);
+      setDecks(read);
+      setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
+    });
+    return () => { here = false; };
   }, [open, filmId, initialScript]);
 
   // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
@@ -718,7 +710,7 @@ export function VoiceBoothModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, step, isRecording, processing, trackingMode, startRecording, stopRecording, onClose]);
 
-  if (!open) return null;
+  if (!open || firstTime === null) return null;
 
   const previewTake = step === "preview-short" ? shortTake : longTake;
   // The one step after a recording: the film takes it, and then the Booth is through.
