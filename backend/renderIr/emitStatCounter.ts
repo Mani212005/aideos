@@ -1,19 +1,13 @@
 /**
- * File Description: The StatCounter block of the Render IR emitter (primitives.tsx `StatCounter`): how a counter value is formatted, the block's height (a number line, a one-grid gap and its label line) and its nodes, one group per displayed value (number, suffix, label) inside the block's entrance.
+ * File Description: The StatCounter block of the Render IR emitter (primitives.tsx `StatCounter`): the block's height (a number line, a one-grid gap and its label line) and its nodes, one group per displayed value (number, suffix, label) inside the block's entrance.
  * Inputs and outputs: a card's layout context, the block's target value, label, format and suffix and the box it is laid out in -> the block's height and its entering group of value groups visible over the frames each value is on screen.
  * Used by: backend/renderIr/emit.ts (the block column, the text cards and the counter text of the cards).
  */
 
 import { MS, frames } from "../../src/dl/motion";
-import { compactNumber } from "../../src/dl/numberFormat";
+import { counterNumberText } from "../../src/dl/numberFormat";
 import type { Node } from "./schema";
 import { monoId, motionTrack, progressAt, type LayoutCtx } from "./emitCard";
-
-/** Formats a counter value as StatCounter does. */
-function counterText(value: number, to: number, format: "plain" | "compact"): string {
-  if (format === "compact") return compactNumber(value);
-  return (to >= 1900 && to <= 2100) || format === "plain" ? String(value) : value.toLocaleString("en-US");
-}
 
 /** The height of a StatCounter (a number line, a one-grid gap and its label line), which depends on the format only. */
 export function statCounterHeight(ctx: LayoutCtx): number {
@@ -51,7 +45,7 @@ export function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number
     const v = value(f);
     let end = f + 1;
     while (end < span.to && value(end) === v) end++;
-    const numText = counterText(v, block.to, block.format);
+    const numText = counterNumberText(v, block.format);
     const numW = ctx.width_({ text: numText, font: numFont, size: numSize, letterSpacing: numLs });
     const lineW = numW + suffixW;
     const blockW = Math.max(lineW, labelW);
