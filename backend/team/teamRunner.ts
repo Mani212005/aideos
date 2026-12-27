@@ -235,6 +235,7 @@ export class TeamRunner {
     if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
     task.next = `${task.next ? `${task.next}\n\n` : ""}The owner was asked: ${task.work.question}\nThe owner answered: ${text}${task.mayStay ? `\n${ownerLeaves(task.mayStay, text)}` : ""}`;
     delete task.mayStay;
+    task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
     this.goOn(task);
     return { ...task.work };
   }
@@ -703,7 +704,7 @@ export class TeamRunner {
       const reason = { message: ran.hint ?? `${CONNECTION_LABEL[agent]} cannot work now.`, alternatives: ran.alternatives };
       return () => this.hold(task, reason);
     }
-    return () => this.end(task, "failed", [ran.hint ?? (handOver(ran.errorText ?? ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`), takenBack].filter(Boolean).join("\n"));
+    return () => this.end(task, "failed", [ran.hint ?? (handOver(ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`), takenBack].filter(Boolean).join("\n"));
   }
 
   // Lets work wait for its maker, with the reason and who could take it.

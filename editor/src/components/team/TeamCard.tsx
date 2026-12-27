@@ -29,8 +29,8 @@ export interface TeamCardProps {
   /** Plays the film from where it changed. */
   onWatch: (atSec: number) => void;
   onInstead: (job: Job, agent: AgentId) => void;
-  /** Gives the wish once more. */
-  onAgain: () => void;
+  /** Goes on with the wish: with the named jobs that did not work, or with all of it when none is named. */
+  onAgain: (missing: string) => void;
   /** Shows the words that wait for a yes. */
   onWords: () => void;
   onExport: () => void;
@@ -39,6 +39,12 @@ export interface TeamCardProps {
 /** What tells most about a job that was given several times: who needs the owner, who works, who waits, else the last one. */
 const FIRST: Array<Work["state"]> = ["needs_you", "working", "waiting"];
 const newestOf = (works: Work[]): Work | undefined => FIRST.flatMap((state) => works.filter((work) => work.state === state))[0] ?? works[works.length - 1];
+
+// The jobs of a wish that failed and that nobody did afterwards, by name.
+function notDone({ jobs }: Wish): string {
+  const left = jobs.filter(({ state, job, endedAt }) => state === "failed" && !jobs.some((other) => other.job === job && other.state === "done" && (other.startedAt ?? "") >= (endedAt ?? "")));
+  return JOBS.filter((job) => left.some((work) => work.job === job)).map((job) => JOB_LABEL[job]).join(" and ");
+}
 
 // What the owner reads about a job.
 function wordsOf(work: Work): string {
@@ -62,7 +68,9 @@ export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo,
   const asks = all.filter(({ state }) => state === "needs_you");
   const stuck = all.filter(({ state, alternatives }) => state === "waiting" && alternatives);
   const atWork = [...jobs, lead].find(({ state }) => state === "working");
-  const title = asks.length ? (asks[0].readyToExport ? "Your film is ready" : "Your turn")
+  // Only counts once nobody is at work any more: until then the Lead may still give the job again.
+  const missing = notDone(wish), short = missing !== "" && (lead.state === "done" || asks[0]?.readyToExport === true) && !taken;
+  const title = short ? "Not finished" : asks.length ? (asks[0].readyToExport ? "Your film is ready" : "Your turn")
     : atWork ? atWork.now ?? "Thinking"
       : open ? lead.now ?? "Starts soon"
         : taken ? "Taken back" : lead.state === "done" ? "Done" : lead.state === "stopped" ? "Stopped" : "This did not work";
@@ -75,7 +83,7 @@ export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo,
           {whole ? (
             <div aria-hidden className="team-water">
               {JOBS.map((job) => {
-                const state = newestOf(all.filter((work) => work.job === job))?.state ?? "waiting";
+                const newest = newestOf(all.filter((work) => work.job === job))?.state ?? "waiting", state = short && !open && job === "orchestrator" ? "stopped" : newest;
                 return <span key={job} className="team-fish" data-job={job} data-state={state}><Goldfish working={state === "working"} /><Badge state={state} /></span>;
               })}
             </div>
@@ -86,7 +94,7 @@ export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo,
               <p className="text-xs tabular-nums text-ink-soft">{jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{clock(took)}</p>
             </div>
             {open && !asks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> Stop all</Button> : null}
-            {!open && lead.state !== "done" && whole ? <Button size="sm" onClick={onAgain} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
+            {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
             {!open ? <Result work={lead} busy={busy} onWatch={onWatch} onUndo={onUndo} /> : null}
           </div>
           {whole ? (
@@ -106,8 +114,8 @@ export function TeamCard({ wish, whole, busy, onAnswer, onAgree, onStop, onUndo,
       ))}
       {asks.map((work) => {
         if (work.readyToExport) return (
-          <Ask key={work.id} job={work.job} title="Have a look" text="Export it when you like it, or say what should change.">
-            <Button size="sm" tone="primary" onClick={onExport}>Export</Button>
+          <Ask key={work.id} job={work.job} warn={short} title="Have a look" text={short ? `${missing} did not work, so this is not all you asked for. Go on, or keep it as it is.` : "Export it when you like it, or say what should change."}>
+            <Button size="sm" tone={short ? "default" : "primary"} onClick={onExport}>Export</Button>
             <Button size="sm" onClick={() => onAgree(work)}>Leave it like this</Button>
           </Ask>
         );

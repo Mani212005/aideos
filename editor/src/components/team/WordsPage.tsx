@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Film } from "../../../../src/dl/schema";
 import { scriptToStory, storyToScript, type StorySection } from "../../../../backend/storyScript";
 import type { ScriptStop } from "../../../../backend/team/types";
@@ -33,8 +33,10 @@ async function read<T>(path: string): Promise<T> {
 export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
   const saveFilm = useFilmSave();
   const [story, setStory] = useState<StorySection[] | null>(null);
-  /** The mark of the words on the page, or null while they are not saved. */
-  const [mark, setMark] = useState<string | null>(null);
+  /** The words the Studio has, with their mark; on the page there may be newer ones. */
+  const saved = useRef<{ text: string; mark: string } | null>(null);
+  /** The save that is on its way. The next one waits for it, so an older text never comes last. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const [mine, setMine] = useState(false);
   const [doing, setDoing] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -44,7 +46,12 @@ export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
     let here = true;
     setStory(null);
     read<{ script: string; mark: string }>(`/api/scripts/${film.id}`)
-      .then((now) => { if (here) { setStory(scriptToStory(now.script)); setMark(now.mark); } })
+      .then((now) => {
+        if (!here) return;
+        const read = scriptToStory(now.script);
+        saved.current = { text: storyToScript(read), mark: now.mark };
+        setStory(read);
+      })
       .catch((error: Error) => { if (here) setProblem(error.message); });
     return () => { here = false; };
   }, [film.id, script.rev]);
@@ -54,20 +61,20 @@ export function WordsPage({ film, script, onYes, onRecord }: WordsPageProps) {
   const text = storyToScript(story);
   const lines = story.flatMap((section, at) => section.paragraphs.map((paragraph) => ({ at, paragraph })));
   /** Changes what one line says. */
-  const write = (id: string, narration: string) => {
-    setStory(story.map((section) => ({ ...section, paragraphs: section.paragraphs.map((one) => (one.id === id ? { ...one, narration } : one)) })));
-    setMark(null);
-  };
+  const write = (id: string, narration: string) => setStory(story.map((section) => ({ ...section, paragraphs: section.paragraphs.map((one) => (one.id === id ? { ...one, narration } : one)) })));
   /** Saves the words on the page, when that is still to do, and returns their mark. */
-  const save = async (): Promise<string> => {
-    const saved = mark ?? await storeScript(film.id, text);
-    setMark(saved);
-    return saved;
+  const save = (): Promise<string> => {
+    const next = saving.current.catch(() => {}).then(async () => {
+      if (saved.current?.text !== text) saved.current = { text, mark: await storeScript(film.id, text) };
+      return saved.current.mark;
+    });
+    saving.current = next;
+    return next;
   };
   /** Saves a film, or throws why not. */
   const keep = async (...film: Parameters<typeof saveFilm>) => {
-    const saved = await saveFilm(...film);
-    if (!saved.ok) throw new Error(saved.reason);
+    const kept = await saveFilm(...film);
+    if (!kept.ok) throw new Error(kept.reason);
   };
   /** Makes what is missing between the words and the yes. */
   const goOn = async () => {

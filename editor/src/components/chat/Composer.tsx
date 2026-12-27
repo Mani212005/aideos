@@ -134,7 +134,7 @@ export function Composer({ film, agentName, disabled, busy, comments, forTeam, p
       : await onSend({
         text: words,
         ...(withMoment && !forTeam ? { moment: film.moment } : {}),
-        pictures: forTeam ? [] : [...(picture ? [{ kind: "moment" as const, dataUrl: picture }] : []), ...references.map((dataUrl) => ({ kind: "reference" as const, dataUrl }))],
+        pictures: [...(picture ? [{ kind: "moment" as const, dataUrl: picture }] : []), ...references.map((dataUrl) => ({ kind: "reference" as const, dataUrl }))],
       });
     setSending(false);
     if (refused) return setProblem(refused);
@@ -193,7 +193,7 @@ export function Composer({ film, agentName, disabled, busy, comments, forTeam, p
           }}
           className="w-full resize-none bg-transparent px-1 pt-1 font-sans text-sm text-ink outline-none placeholder:text-ink-mute"
         />
-        {references.length > 0 && !forTeam ? (
+        {references.length > 0 ? (
           <ul className="flex flex-wrap gap-2 px-1">
             {references.map((picture, index) => (
               <li key={`${index}-${picture.length}`} className="relative">

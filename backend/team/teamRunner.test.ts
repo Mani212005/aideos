@@ -171,7 +171,7 @@ test("Team at work: work whose maker runs out waits with the reason, keeps its p
 });
 
 test("Team at work: a question waits for the owner without holding a place, and the answer goes on in the same session", async (t) => {
-  const { runner, turns, start, state } = team(t, "work-asks");
+  const { runner, turns, start, state, make } = team(t, "work-asks");
   const heard: Work[][] = [];
   const deaf = runner.listen("work-asks", (work) => heard.push(work));
   const id = await start("script", "write it");
@@ -198,6 +198,7 @@ test("Team at work: a question waits for the owner without holding a place, and 
   assert.match(turns[2].options.prompt, /Short or long\?[^]*Short\./);
   await turns[2].end({});
   assert.ok(!fs.existsSync(turns[0].options.scratch), "its folder is removed at the end");
+  assert.deepEqual(make().list("work-asks").find((work) => work.id === id)?.said?.map(({ text }) => text), ["Short."], "the owner's answer stays in the conversation, also after a restart");
   assert.deepEqual([...new Set(heard.map((work) => work[0].state))], ["waiting", "working", "needs_you", "done"]);
   deaf();
 });

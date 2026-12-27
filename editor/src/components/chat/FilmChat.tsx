@@ -23,7 +23,7 @@ import { Composer, type FilmInView } from "./Composer";
 import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
 import { useElapsed } from "../../state/useElapsed";
-import type { FilmTeam, Wish } from "../../state/useFilmTeam";
+import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
 import { needsReading, TeamCard } from "../team/TeamCard";
 import { WhoPicker, type Who } from "../team/WhoPicker";
 
@@ -187,6 +187,9 @@ function inOrder(messages: ChatMessage[], wishes: Wish[]): Array<{ message: Chat
   return [...messages.map((message, index) => ({ at: began(message.at), message, index })), ...wishes.map((wish) => ({ at: began(wish.lead.startedAt), wish }))].sort((one, other) => (one.at === other.at ? 0 : one.at - other.at));
 }
 
+// What the owner answered the team on one wish, in the order they said it.
+const answersIn = ({ lead, jobs }: Wish): string[] => [lead, ...jobs].flatMap(({ said }) => said ?? []).sort((one, other) => Date.parse(one.at) - Date.parse(other.at)).map(({ text }) => text);
+
 export interface FilmChatProps {
   chat: FilmChatState;
   team: FilmTeam;
@@ -248,11 +251,19 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
   };
   /** Sends a message to the one agent, or the words to the team: as the answer it waits for, or as a wish. */
   const send = async (draft: DraftMessage): Promise<string | null> => {
-    if (who === "team" && asking) return team.answer(asking.id, draft.text);
     if (who === "alone" && !ASKS_TEAM.test(draft.text)) return chat.send(draft);
+    if (draft.pictures.some(({ kind }) => kind === "reference")) return `The team takes words only. Take your pictures out, or give this to ${name} alone.`;
+    if (who === "team" && asking) return team.answer(asking.id, draft.text);
     // "Let the team do it" alone means what was asked before.
     const wish = ONLY_ASKS.test(draft.text.trim()) && latest ? latest.text : draft.text;
     return team.start(wish);
+  };
+  /** Goes on with a wish: with the jobs that did not work, or else with all of it. A Lead that still waits for the owner hears it as their answer. */
+  const again = ({ lead }: Wish, missing: string): Promise<string | null> => {
+    if (!missing) return team.start(lead.what);
+    const words = `This did not work: ${missing}. Please do it again.`;
+    // A second time the sentence of the first one goes.
+    return isOpen(lead) ? team.answer(lead.id, words) : team.start(`${words}\n\n${lead.what.replace(/^This did not work: .*\n\n/, "")}`);
   };
   /** Sends words without the field: a quick request or a ready answer. */
   const say = (text: string) => void run(chat.send({ text, moment: film.moment, pictures: [] }));
@@ -315,7 +326,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
         <ul className="flex flex-col gap-6">
           {inOrder(chat.messages, wishes).map((entry) => "wish" in entry ? (
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
-              <p className="ml-8 self-end whitespace-pre-wrap break-words rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">{entry.wish.lead.what}</p>
+              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <p key={at} className="ml-8 self-end whitespace-pre-wrap break-words rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">{text}</p>)}
               <TeamCard
                 wish={entry.wish}
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
@@ -326,7 +337,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
                 onUndo={onUndoWork}
                 onWatch={onWatch}
                 onInstead={(job, agent) => void run(team.instead(job, agent))}
-                onAgain={() => void run(team.start(entry.wish.lead.what))}
+                onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
                 onExport={() => { void run(team.agree(entry.wish.lead.id)); onExport(); }}
               />

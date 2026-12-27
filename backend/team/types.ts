@@ -91,6 +91,8 @@ export interface Work {
   question?: string;
   /** Ready answers to that question, shown as buttons; the owner can also write something else. */
   choices?: string[];
+  /** What the owner answered in their own words, or with a ready answer, oldest first. */
+  said?: Array<{ at: string; text: string }>;
   /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
   script?: ScriptStop;
   sceneId?: string;
