@@ -4,12 +4,12 @@
  * Used by: backend/assets/tagging.ts, backend/assets/cli.ts (`aideos assets previews`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { environment } from "../env";
+import { writeJsonAtomic } from "../fsAtomic";
 
 /** What the Studio and CLI say next to the switch: what is sent, to whom, and that it is off until turned on. */
 export const PREVIEWS_NOTICE = "Off until you turn it on. When on, a sheet of small stills from each clip (up to 12 frames, never the video or its sound) is sent to Google Gemini to describe it. You can turn this off any time, and results stay on this computer so a clip is never sent twice.";
@@ -58,10 +58,7 @@ export function readPreviewSetting(file: string = previewSettingPath()): Preview
 
 /** Sets the switch (by a temporary file and one rename) and returns it as now stored. */
 export function writePreviewSetting(allowed: boolean, by: "studio" | "cli", file: string = previewSettingPath(), now: () => Date = () => new Date()): PreviewSetting {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const value = settingSchema.parse({ schema: PREVIEW_SETTING_SCHEMA, allowed, changedAt: now().toISOString(), changedBy: by });
-  const temp = `${file}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  fs.renameSync(temp, file);
+  writeJsonAtomic(file, value);
   return { allowed, changedAt: value.changedAt, changedBy: by, source: "file" };
 }
