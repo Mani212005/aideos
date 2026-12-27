@@ -1,13 +1,13 @@
 /**
  * File Description: Tool cards of the Cinema manifest (backend/cinema/schema.ts): its camera, cuts, lens optics, captions,
- * music and pause grid, the frame cadence a run or a channel rule can fix, and of the Style Scout looks and Darkroom
- * finishes, whose cards are built from their own registries.
+ * music and pause grid, the frame cadence and narration pauses a run or a channel rule can fix, and of the Style Scout
+ * looks and Darkroom finishes, whose cards are built from their own registries.
  * Inputs and outputs: none (data) -> tool cards.
  * Used by: backend/toolbox/catalog.ts.
  */
 
 import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
-import { CADENCE_SPECS } from "../../src/dl/productionControls";
+import { CADENCE_SPECS, PAUSE_RESTS } from "../../src/dl/productionControls";
 import { STYLE_RECIPES } from "../../src/styleRecipes";
 import type { ToolCard } from "../../src/toolbox/card";
 import { DARKROOM_PRESETS } from "./darkroom/presets";
@@ -50,6 +50,14 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     use: "--production {\"cadence\": \"on-2s\"} for one film, or a channel rule in motion for all its films (aideos channel rule <slug> motion \"...\" --set cadence=on-2s); cinema/manifest.json then needs that fps",
     options: Object.keys(CADENCE_SPECS), reach: "film", direction: "cinema",
     limits: "A channel rule wins over what a run asks. smooth-60 renders twice as many frames.",
+  },
+  {
+    id: "silence/pauses", name: "Narration pauses",
+    does: "Keeps the narration's own silences, or re-times them all tight or long between clauses.",
+    goodFor: "a channel voice that always rushes on, or always lets a line land", notFor: "one chosen pause at one moment",
+    use: "--production {\"pauses\": \"long\"} for one film, or a channel rule in silence for all its films (aideos channel rule <slug> silence \"Let each line land.\" --set pauses=long)",
+    options: ["as-spoken", ...Object.keys(PAUSE_RESTS)], reach: "film", direction: "cinema",
+    limits: "A channel rule wins over what a run asks. Speech is never stretched; only sentence ends and pauses of 0.28 s or more change, so the film gets longer or shorter.",
   },
   {
     id: "ground/own-palette", name: "Your own Cinema palette",
@@ -117,5 +125,6 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     does: "Moves the gaps between sentences onto a beat you set.",
     goodFor: "rhythmic, product or list films", notFor: "horror, grief, natural talk",
     use: "score.quantizePauses and score.pauseGridSubdivision in cinema/manifest.json, with score.bpm set to the track's tempo", reach: "film", direction: "cinema",
+    limits: "A channel rule on pauses (silence/pauses) wins over it.",
   },
 ];

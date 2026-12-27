@@ -1,5 +1,5 @@
 /**
- * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. The film's cadence holds each drawn picture for its frame count.
+ * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. The film's cadence holds each drawn picture for its frame count, and its pauses re-time the narration's silences.
  * Inputs and outputs: Cinema manifest path, word timings, optional narration WAV, and render options -> MP4, WAV stems, contact sheets, and cinema-evidence.json.
  * Used by: backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -24,7 +24,7 @@ import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
 import { loadCinemaScene, type CinemaSceneProgram } from "./sceneProgram";
-import type { Cadence } from "../../src/dl/productionControls";
+import { PAUSE_RESTS, type Cadence, type Pauses } from "../../src/dl/productionControls";
 
 // Reads word timings from a JSON file accepting either `{ words: [...] }` or a bare TimedWord[].
 export function loadTimedWords(wordsPath: string): TimedWord[] {
@@ -59,6 +59,8 @@ export interface CinemaRenderOptions {
   generateSheets?: boolean;
   /** The film's cadence (a channel rule's, or the run's): frame rate and picture hold. Without it every frame is drawn. */
   cadence?: { id: Cadence; fps: number; holdFrames: number };
+  /** The film's narration pauses (PAUSE_RESTS). Without them the manifest's score.quantizePauses decides. */
+  pauses?: Pauses;
 }
 
 /** Complete artifact bundle produced by renderCinemaFilm. */
@@ -157,11 +159,13 @@ export function selectRepresentativeFrames(timeline: ResolvedCinemaTimeline): nu
   return [...picks].sort((a, b) => a - b);
 }
 
-// Prepares narration PCM and optionally applies BPM grid pause quantization.
+// Prepares narration PCM and optionally applies BPM grid pause quantization. The film's pauses win over the manifest:
+// `as-spoken` keeps the recorded silences, `tight` and `long` re-place them with their own rests.
 export function prepareNarration(
   manifest: CinemaManifest,
   wordsInput: readonly TimedWord[],
   narrationWavPath?: string,
+  pauses?: Pauses,
 ): { words: TimedWord[]; mono: Float32Array; sampleRate: number } {
   let mono: Float32Array;
   let sampleRate: number;
@@ -183,12 +187,14 @@ export function prepareNarration(
     mono = synthesizeCadenceNarration(wordsInput, estEnd, sampleRate);
   }
 
-  if (manifest.score.quantizePauses) {
+  const rests = pauses && pauses !== "as-spoken" ? PAUSE_RESTS[pauses] : undefined;
+  if (rests || (manifest.score.quantizePauses && pauses !== "as-spoken")) {
     const quantized = quantizeNarrationPauses(mono, sampleRate, wordsInput, {
       bpm: manifest.score.bpm,
       subdivision: manifest.score.pauseGridSubdivision,
       tailPadSec: manifest.tailPadSec,
       fps: manifest.fps,
+      ...(rests ? { clauseRestSec: rests.clauseSec, sentenceRestSec: rests.sentenceSec } : {}),
     });
     return { words: quantized.words, mono: quantized.samples, sampleRate };
   }
@@ -209,7 +215,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
+  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath, options.pauses);
   const timeline = resolveCinemaTimeline(manifest, words);
   fs.writeFileSync(path.join(outDir, "rendered-words.json"), JSON.stringify({ words }, null, 2) + "\n");
   const atlasSpec = scene.buildAtlasSpec(timeline);
@@ -301,6 +307,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     renderMetrics,
     atlasBackend: atlas.backend,
     cadence,
+    pauses: options.pauses,
   });
 
   return {
@@ -330,6 +337,8 @@ export async function renderCinemaShot(options: {
   height?: number;
   /** Frames each drawn picture is held (the film's cadence); 1 draws every frame. */
   holdFrames?: number;
+  /** The film's narration pauses, applied to the source words and the recording together, as in the film. */
+  pauses?: Pauses;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -345,7 +354,7 @@ export async function renderCinemaShot(options: {
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
+  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath, options.pauses);
   const timeline = resolveCinemaTimeline(manifest, words);
   const shot = timeline.shots.find((s) => s.id === options.shotId);
   if (!shot) {

@@ -33,6 +33,19 @@ export type Cadence = keyof typeof CADENCE_SPECS;
 const CADENCES = Object.keys(CADENCE_SPECS) as [Cadence, ...Cadence[]];
 
 /**
+ * The narration pauses a Cinema film can have, set by a channel rule or asked by a run. `as-spoken` keeps the narration's
+ * own silences, also when the manifest asks to re-time them. `tight` and `long` re-place the silence after each sentence
+ * and each pause of 0.28 s or more with these rests in seconds, snapped to the manifest's beat grid. Speech is never
+ * stretched, and every cue bound to a word moves with it.
+ */
+export const PAUSE_RESTS = {
+  tight: { clauseSec: 0.1, sentenceSec: 0.22 },
+  long: { clauseSec: 0.55, sentenceSec: 1.35 },
+} as const;
+const PAUSES = ["as-spoken", "tight", "long"] as const satisfies ReadonlyArray<"as-spoken" | keyof typeof PAUSE_RESTS>;
+export type Pauses = (typeof PAUSES)[number];
+
+/**
  * The settings a channel may fix for all its films (backend/channels/rules.ts). A film without one of them was made
  * before it existed and keeps the rule of that time; a new film always has them.
  */
@@ -49,6 +62,8 @@ export const ruleSettingsShape = {
   sfx: component.optional(),
   /** Cinema frame rate and picture hold (CADENCE_SPECS); without it a Cinema film keeps its manifest's fps and draws every frame. */
   cadence: z.enum(CADENCES).optional(),
+  /** Cinema narration pauses (PAUSE_RESTS); without it the manifest's score.quantizePauses decides. */
+  pauses: z.enum(PAUSES).optional(),
 };
 
 // True for a film that carries settings of its own. One without was started before 2026-12-25, and the rules of that time still hold it.

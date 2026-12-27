@@ -15,6 +15,10 @@ export interface RhythmQuantizeOptions {
   tailPadSec?: number;
   /** Frame rate used to align the total narration length to whole frames. */
   fps?: number;
+  /** Rest in seconds after a clause before rounding to the grid (default CLAUSE_REST_SEC). */
+  clauseRestSec?: number;
+  /** Rest in seconds after a sentence before rounding to the grid (default SENTENCE_REST_SEC). */
+  sentenceRestSec?: number;
 }
 
 /** One contiguous spoken clause extracted from the narration track. */
@@ -126,7 +130,7 @@ export function quantizeNarrationPauses(
       });
     }
 
-    const desiredRest = g.endsSentence ? SENTENCE_REST_SEC : CLAUSE_REST_SEC;
+    const desiredRest = g.endsSentence ? options.sentenceRestSec ?? SENTENCE_REST_SEC : options.clauseRestSec ?? CLAUSE_REST_SEC;
     cursorSec = snapToGrid(placedEnd + desiredRest, gridStepSec, placedEnd + 0.06);
   }
 

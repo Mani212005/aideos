@@ -103,6 +103,9 @@ Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate`
 and for Cinema films `cadence` (`smooth-60` at 60 fps, `cinema-30` at 30 fps, `on-2s` and `on-3s` at 30 fps holding each
 drawn picture 2 or 3 frames, never across a cut; the manifest must then set that fps):
 `aideos channel rule <slug> motion "Our films move on twos, like drawn animation." --set cadence=on-2s`.
+Also for Cinema films, `pauses`: `as-spoken` keeps the narration's own silences; `tight` (0.1 s between clauses, 0.22 s after
+a sentence) and `long` (0.55 s and 1.35 s) re-place the silence after every sentence and every pause of 0.28 s or more, snapped to the manifest's beat grid,
+without stretching speech: `aideos channel rule <slug> silence "Let each line land." --set pauses=long`.
 A rule wins over what a run asks for (`--speed`, `--production`), and the run says so. A film on a channel without a rule, or on no channel, has no
 closing request, no end card, speech at the speed it was spoken and a pace of its own. Films started before this keep theirs, also when
 their owner answers the [vision questions](MAKING_FILMS.md#what-the-film-should-be) later.
