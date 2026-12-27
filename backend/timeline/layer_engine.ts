@@ -27,11 +27,13 @@ export const MIN_CLIP_DURATION = 0.05;
 /** Tolerance used for every float comparison on the timeline, a tenth of a millisecond. */
 const EPS = 1e-4;
 
-/** Error thrown when the layer model rejects an edit. */
+/** Error thrown when the layer model rejects an edit; `code` names the one rejection a caller may skip on purpose. */
 export class TimelineEditError extends Error {
-  constructor(message: string) {
+  code?: "min-duration";
+  constructor(message: string, code?: "min-duration") {
     super(message);
     this.name = "TimelineEditError";
+    this.code = code;
   }
 }
 
@@ -531,6 +533,7 @@ export function splitLayerClipAtTime(
   if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
     throw new TimelineEditError(
       `Split rejected: resulting segment duration is under minimum ${MIN_CLIP_DURATION * 1000}ms`,
+      "min-duration",
     );
   }
 
@@ -606,22 +609,15 @@ export function splitLayerClipAtTime(
   return { film: { ...film, clips: newClips } };
 }
 
-export interface DeleteLayerClipOptions {
-  /** Delete the linked partner too. Defaults to true so an A/V pair is removed as one unit. */
-  deleteLinked?: boolean;
-}
-
 /**
- * Delete a clip from the layered film, never leaving a dangling link behind.
- * `action` names the edit in a locked-lane refusal and in the records ("Ripple delete" for a ripple delete).
+ * Delete a clip and its linked partner from the layered film, never leaving a dangling link behind.
+ * `action` names the edit in a locked-lane refusal ("Ripple delete" for a ripple delete).
  */
 export function deleteLayerClip(
   film: LayeredFilm,
   clipId: string,
-  options: DeleteLayerClipOptions = {},
   action = "Delete",
 ): { film: LayeredFilm } {
-  const deleteLinked = options.deleteLinked ?? true;
   const clipIndex = requireClipIndex(film, clipId);
   const deletedClip = film.clips[clipIndex];
   assertLayerEditable(film, deletedClip.layerId, action);
@@ -629,7 +625,7 @@ export function deleteLayerClip(
   const partnerIndex = linkedPartnerIndex(film.clips, deletedClip);
   const removeIds = new Set<string>([clipId]);
 
-  if (partnerIndex !== -1 && deleteLinked) {
+  if (partnerIndex !== -1) {
     const partner = film.clips[partnerIndex];
     assertLayerEditable(film, partner.layerId, action);
     removeIds.add(partner.id);
@@ -714,12 +710,11 @@ export function rippleTrimLayerClipEdge(
 export function rippleDeleteLayerClip(
   film: LayeredFilm,
   clipId: string,
-  options: DeleteLayerClipOptions = {},
 ): { film: LayeredFilm } {
   const deletedClip = film.clips[requireClipIndex(film, clipId)];
   const deletedDur = clipDuration(deletedClip);
   const deletedPos = deletedClip.position;
-  const { film: removed } = deleteLayerClip(film, clipId, options, "Ripple delete");
+  const { film: removed } = deleteLayerClip(film, clipId, "Ripple delete");
 
   // The lanes of every removed clip: the clip's own and, when its partner went too, the partner's.
   const kept = new Set(removed.clips.map((c) => c.id));

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <linearGradient id="beamg" gradientUnits="userSpaceOnUse" x1="-120" y1="0" x2="170" y2="0">
+      <stop offset="0" stop-color="#FF6B00" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#FF6B00" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <g id="beam-slide">
+  <g id="beamAll">
+    <polygon points="-120,-53.3 170,70 170,110" fill="url(#beamg)"/>
+  </g>
+  </g>
+</svg>

@@ -173,7 +173,7 @@ function checkSourceFile(from: string): string | null {
   try {
     real = fs.realpathSync(from);
   } catch {
-    return `a file the film uses does not exist: ${from}`;
+    return `A file of the film does not exist: ${path.basename(from)}`;
   }
   const realRoots = sourceRoots().flatMap((root) => {
     try {

@@ -21,7 +21,6 @@ export interface AgentStatus {
   effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
   chatAgent?: Agent;
-  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
   queued: number;
   lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };

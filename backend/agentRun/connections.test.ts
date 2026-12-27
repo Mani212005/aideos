@@ -85,25 +85,21 @@ describe("connection probe parsers", () => {
       loggedIn: true,
       state: "connected",
       message: "Signed in (max).",
-      reportsKey: false,
     });
 
     // Item 6: key mode with a plan sign-in must be state: "problem", never "connected".
     const planWhileKeySelected = parseClaudeAuthStatus(signedIn, "key");
     assert.equal(planWhileKeySelected.state, "problem");
-    assert.equal(planWhileKeySelected.reportsKey, false);
     assert.match(planWhileKeySelected.message, /plan sign-in/i);
 
     const apiKeySignedIn = JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty" });
     const keyRes = parseClaudeAuthStatus(apiKeySignedIn, "key");
     assert.equal(keyRes.state, "connected");
-    assert.equal(keyRes.reportsKey, true);
     assert.match(keyRes.message, /paid per use/i);
 
     // Item 6: plan mode reporting an API key sign-in must say it is paid per use.
     const keyWhilePlanSelected = parseClaudeAuthStatus(apiKeySignedIn, "plan");
     assert.equal(keyWhilePlanSelected.state, "connected");
-    assert.equal(keyWhilePlanSelected.reportsKey, true);
     assert.match(keyWhilePlanSelected.message, /paid per use/i);
 
     const signedOut = JSON.stringify({ loggedIn: false, authMethod: "none" });
@@ -873,13 +869,11 @@ describe("ConnectionManager and routes", () => {
       runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       assert.equal(runner.chatAgent()?.agent, "claude");
       assert.equal(runner.status().chatAgent, "claude");
-      assert.equal(runner.status().chatAgentLabel, "Claude Code");
 
       // Untick Claude -> falls back to Codex for status, chatAgent, and every task.
       ticked.delete("claude");
       assert.equal(runner.chatAgent()?.agent, "codex");
       assert.equal(runner.status().chatAgent, "codex");
-      assert.equal(runner.status().chatAgentLabel, "Codex");
       assert.equal(runner.enqueue({ id: "t-fallback", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
       await runner.whenIdle();
     });

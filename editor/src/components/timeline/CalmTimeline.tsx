@@ -9,10 +9,12 @@ import { PanelBottomClose, SlidersHorizontal, ZoomIn } from "lucide-react";
 import { clipDuration } from "../../../../backend/timeline/layer_engine";
 import type { AudioPayload, Clip } from "../../../../src/dl/layeredSchema";
 import type { Film } from "../../../../src/dl/schema";
+import type { Job } from "../../../../backend/agentRun/connectionTypes";
 import type { FilmComments } from "../../state/useFilmComments";
 import { useStudioReadOnly } from "../../state/studioAccess";
 import { edgesOf, nearestEdge, type FilmPart, type ScenePart, type WordPart } from "../../utils/filmParts";
 import { FilmPicture } from "../FilmPicture";
+import { GoldfishMini } from "../Goldfish";
 import { Button, Range, Waveform, cn } from "../ui";
 import { LaneMenu, type LaneAction } from "./LaneMenu";
 import { TimelineRuler } from "./TimelineRuler";
@@ -43,6 +45,8 @@ export interface CalmTimelineProps {
   pictureVersion: string;
   /** What the last message changed, to light it up once. */
   changed: (FilmPart & { id: string }) | null;
+  /** The scenes somebody of the team works on now. */
+  atWork: ReadonlyArray<{ sceneId: string; job: Job }>;
   actions: Record<"scenes" | "words" | "voice" | "music", LaneAction[]>;
   nameOf: (clip: Clip) => string;
   onSeek: (sec: number) => void;
@@ -61,7 +65,7 @@ function Voice({ clip, width, pxPerSec }: { clip: Clip; width: number; pxPerSec:
 }
 
 /** The four rows with their playhead. */
-export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, playing, comments, pictureVersion, changed, actions, nameOf, onSeek, onTogglePlay, onPause, onByHand, onFold }: CalmTimelineProps) {
+export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, playing, comments, pictureVersion, changed, atWork, actions, nameOf, onSeek, onTogglePlay, onPause, onByHand, onFold }: CalmTimelineProps) {
   const readOnly = useStudioReadOnly();
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -213,6 +217,7 @@ export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, play
                 {scenes.map((scene) => (
                   <button key={scene.id} {...choice(scene, `Scene ${scene.number}: ${scene.words || "no words"}`)} title={`Scene ${scene.number}`} className="absolute inset-y-0 overflow-hidden rounded-md bg-sunken hover:brightness-110">
                     <FilmPicture filmId={film.id} scene={scene.id} version={pictureVersion} alt="" className="pointer-events-none h-full w-full" fallback={<span className="flex h-full items-center justify-center font-sans text-xs text-ink-soft">{scene.number}</span>} />
+                    {atWork.filter(({ sceneId }) => sceneId === scene.id).map(({ job }) => <GoldfishMini key={job} job={job} className="nb-breathe absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2" />)}
                   </button>
                 ))}
                 {total - storySec > 0.1 ? <span className="absolute inset-y-0 flex items-center justify-center overflow-hidden whitespace-nowrap rounded-md border border-dashed border-line font-sans text-xs text-ink-soft" style={place({ fromSec: storySec, toSec: total })} title="Every film ends with this card">{(total - storySec) * pxPerSec > 60 ? "End card" : null}</span> : null}

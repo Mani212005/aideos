@@ -24,6 +24,7 @@ const workSchema = z.object({
   by: z.string().optional(),
   now: z.string().optional(),
   question: z.string().optional(),
+  said: z.array(z.object({ at: z.string(), text: z.string() })).optional(),
   sceneId: z.string().optional(),
   startedAt: z.string().optional(),
   endedAt: z.string().optional(),

@@ -10,54 +10,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
+import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { spokenWords } from "../editContext/spokenWords";
 import type { EditOp } from "./schema";
-
-/**
- * Creates a standard linked video+audio LayeredFilm fixture for interpreter testing.
- */
-function createLinkedFixture(): LayeredFilm {
-  const videoClip: Clip = {
-    id: "clip-video-main",
-    layerId: "layer-video",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "video",
-    payload: { src: "media/interview.mp4" },
-    linkedClipId: "clip-audio-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  const audioClip: Clip = {
-    id: "clip-audio-main",
-    layerId: "layer-audio-footage",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "audio",
-    payload: { src: "media/interview.mp4", channel: "external" },
-    linkedClipId: "clip-video-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  return {
-    id: "test-interpreter-film",
-    title: "Interpreter Test Film",
-    fps: 30,
-    accent: "#635BFF",
-    canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
-    chapters: [],
-    layers: [
-      { id: "layer-video", number: 15, label: "Video Footage", locked: false, hidden: false, muted: false, height: 72 },
-      { id: "layer-audio-footage", number: 5, label: "Footage Audio", locked: false, hidden: false, muted: false, height: 48 },
-    ],
-    clips: [videoClip, audioClip],
-  };
-}
 
 test("interpreter: add_text_overlay adds text clip and creates lane if missing", () => {
   const film = createLinkedFixture();
@@ -345,4 +301,22 @@ test("a cut that would fall into a word goes into the pause beside it, also afte
   assert.equal(heard(split.film).length, RECORDING.length);
   const { rejected } = applyEditProgram(film, [{ op: "split_at", atSec: 9.2 }], spokenContext(film));
   assert.match(rejected[0].reason, /no pause near 9\.20 s[^]*7\.75 s and 9\.95 s/);
+});
+
+test("a cut across a locked lane is refused and the film stays as it was; a cut too close to a clip edge is still skipped", () => {
+  const film = createLinkedFixture();
+  const locked: LayeredFilm = { ...film, layers: film.layers.map((l) => (l.id === "layer-video" ? { ...l, locked: true } : l)) };
+
+  // split_at without a clip splits every clip that crosses 6 s, and the locked lane cannot be cut.
+  const refused = applyEditProgram(locked, [{ op: "split_at", atSec: 6 }]);
+  assert.equal(refused.applied.length, 0);
+  assert.equal(refused.rejected.length, 1);
+  assert.match(refused.rejected[0].reason, /layer "Video Footage" is locked/);
+  assert.deepEqual(refused.film, locked);
+
+  // 0.03 s after the clip start leaves a piece under the 50 ms minimum: that cut is skipped, as before.
+  const skipped = applyEditProgram(film, [{ op: "split_at", atSec: 0.03 }]);
+  assert.equal(skipped.rejected.length, 0);
+  assert.equal(skipped.applied.length, 1);
+  assert.deepEqual(skipped.film.clips.map((c) => c.id), film.clips.map((c) => c.id));
 });

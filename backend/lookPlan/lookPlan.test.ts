@@ -22,6 +22,7 @@ import {
 } from "./check";
 import {
   renderLookMd,
+  writeLookMd,
 } from "./render";
 import {
   renderLookBrief,
@@ -360,6 +361,15 @@ test("integration: fixture package speculative-decoding-designed passes look che
 
   const formatted = formatLookReport(report);
   assert.ok(formatted.startsWith("PASS speculative-decoding-designed"));
+});
+
+test("writeLookMd: a film.json that cannot be read is an error, not a LOOK.md with made-up titles and times", () => {
+  const pkg = path.join(TEST_VIDEOS_DIR, "unreadable-film-pkg");
+  fs.mkdirSync(path.join(pkg, "design"), { recursive: true });
+  fs.writeFileSync(path.join(pkg, "design", "look.json"), JSON.stringify(VALID_LOOK_PLAN, null, 2));
+  fs.writeFileSync(path.join(pkg, "film.json"), "{ broken json");
+  assert.throws(() => writeLookMd("unreadable-film-pkg"));
+  assert.equal(fs.existsSync(path.join(pkg, "design", "LOOK.md")), false);
 });
 
 test("spoken cue matching: normalizes typographic and straight apostrophes", () => {

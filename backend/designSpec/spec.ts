@@ -198,8 +198,8 @@ export const specSoundtrackSchema = z.object({
   quiet: z.array(z.strictObject({ at: cue, why: z.string().trim().min(3).max(200) })).optional(),
 });
 
-/** The whole design of one film. */
-const legacyDesignSchema = z.object({
+/** The design of a film drawn in SVG and pictures. */
+export const designSpecSchema = z.object({
   brief: z.object({
     concept: z.string().min(1).max(600),
     throughLine: z.string().max(300).optional(),
@@ -249,16 +249,12 @@ const legacyDesignSchema = z.object({
     .optional(),
   /** Optional soundtrack block choosing music sections and visual sound effects. */
   soundtrack: specSoundtrackSchema.optional(),
-});
-
-/** The design of a film drawn in SVG and pictures. */
-export const designSpecSchema = legacyDesignSchema.extend({
+  /** Written by earlier versions; still read so that old design.json files open. */
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
 });
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
-export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;
 export type SpecClip = z.infer<typeof specClipSchema>;
 export type SpecCamera = z.infer<typeof specCameraSchema>;
 export type SpecSoundtrackSection = z.infer<typeof specSoundtrackSectionSchema>;

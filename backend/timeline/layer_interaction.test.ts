@@ -307,12 +307,6 @@ test("Regression: deleting one half of a linked pair removes both and leaves no 
   assert.equal(deleted.clips.find((c) => c.id === "clip-video-1"), undefined);
   assert.equal(deleted.clips.find((c) => c.id === "clip-video-1-audio"), undefined);
   assert.doesNotThrow(() => validateLayeredFilm(deleted));
-
-  // Deleting only the selected clip must still clear the partner's reference.
-  const { film: single } = deleteLayerClip(film, "clip-video-1", { deleteLinked: false });
-  const survivor = single.clips.find((c) => c.id === "clip-video-1-audio")!;
-  assert.equal(survivor.linkedClipId, null, "a surviving partner must not dangle");
-  assert.doesNotThrow(() => validateLayeredFilm(single));
 });
 
 test("Regression: multi-select drag carries linked partners and preserves relative offsets", () => {
