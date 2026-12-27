@@ -19,18 +19,11 @@ import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
-import { acpDriver } from "./acpDriver";
-import { claudeChatDriver } from "./claudeChatDriver";
-import { codexChatDriver } from "./codexChatDriver";
 import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
-import { removeStaleAgyServerOnce } from "./agyMigration";
-import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
-import type { AgentDriver, RunEvent, RunStop } from "./driver";
-import { acpLaunchFor } from "./launchTable";
-import { oneShotDriver } from "./oneShotDriver";
-
-const CHAT_DRIVERS: Partial<Record<RunAgent, AgentDriver>> = { claude: claudeChatDriver, codex: codexChatDriver };
+import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
+import type { RunEvent, RunStop } from "./driver";
+import { runSeat } from "./seatRun";
 
 /** Longest a single task may run before it is stopped. */
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
@@ -416,7 +409,6 @@ export class AgentRunner {
     const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
     const chat = task.conversation;
-    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : (chat && CHAT_DRIVERS[choice.agent]) || oneShotDriver;
     const trace = this.traceFor(task);
     let scratch: string | undefined;
     let result: RunResult;
@@ -430,44 +422,31 @@ export class AgentRunner {
       current.workDir = begun?.folder ?? scratch;
       // A chat may touch only the film it is about; the endpoint holds the agent to it.
       const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
-      if (choice.agent === "agy") {
-        const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
-        if (note) this.record(note);
-      }
-      const claudeAuthMode = choice.agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
-      const ran = current.cancelled
-        ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
-        : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
-            chat
-              ? (event) => {
-                  trace.onEvent(event);
-                  chat.onEvent(event);
-                }
-              : trace.onEvent,
-            current.abort.signal,
-          );
+      const ran = await runSeat(
+        { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
+        chat
+          ? (event) => {
+              trace.onEvent(event);
+              chat.onEvent(event);
+            }
+          : trace.onEvent,
+        (note) => this.record(note),
+        current.abort.signal,
+      );
       trace.finish(ran.stop);
-      const cancelled = current.cancelled;
-      const ok = ran.ok && !cancelled;
-      if (!cancelled) {
-        if (ok) connectionManager().recordRunSuccess(choice.agent);
-        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.errorText ?? "");
-      }
-      const blocked = ok || cancelled ? undefined : connectionManager().blockedNow(choice.agent);
-      const hint = ok || cancelled ? null : (ran.hint ?? (blocked?.state === "allowance_empty" ? blocked.message : runFailureHint(choice.agent, ran.output, choice.model)));
+      const { ok, cancelled } = ran;
       answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
       result = {
         taskId: task.id,
         ok,
         exitCode: ran.exitCode,
-        ...(ran.sessionLost ? { sessionLost: true } : {}),
-        stop: cancelled ? "cancelled" : ran.stop,
+        stop: ran.stop,
         summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : ran.exitCode === null ? `stopped (${ran.stop})` : `exited with code ${ran.exitCode}`),
-        ...(hint ? { hint } : {}),
+        ...(ran.hint ? { hint: ran.hint } : {}),
+        ...(ran.sessionLost ? { sessionLost: true } : {}),
         ...(cancelled ? { cancelled: true } : {}),
-        ...(blocked ? { alternatives: blocked.alternatives } : {}),
+        ...(ran.alternatives ? { alternatives: ran.alternatives } : {}),
         endedAt: new Date().toISOString(),
       };
     } catch (err) {
