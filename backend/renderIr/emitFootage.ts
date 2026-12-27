@@ -92,9 +92,6 @@ export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedS
   return reasons;
 }
 
-/** A rectangle in render pixels (the shared stage panel's box type). */
-export type { PanelRect };
-
 /** The panel a footage hero fills at one film frame: its box in render pixels (Film.tsx's unsnapped `left`, `top`, `width`, `height`) and the panel's opacity. */
 export interface HeroPanel {
   rect: PanelRect;
