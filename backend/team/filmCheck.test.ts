@@ -8,14 +8,18 @@ import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { createExportJobs } from "../exportJobs";
 import { checkFilm, type CheckOrder, type CheckOutcome } from "../filmCheck/studioCheck";
 import { checkFilmDesignById } from "../designCheck/designCheck";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { sharedPreviewEngine } from "../preview/previewRoutes";
 import { designedFilm } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { loadWork } from "./workStore";
+
+// The renderer that draws the places of earlier faults runs until it is closed, and this process with it.
+after(() => sharedPreviewEngine().close());
 
 const NONE = { file: "/nowhere.jpg", seconds: [] };
 

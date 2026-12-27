@@ -19,7 +19,6 @@ export interface TagJobState {
 
 const jobs = new Map<string, TagJobState>();
 
-// The key of one asset's run.
 function keyOf(film: string, id: string): string {
   return `${film}\0${id}`;
 }

@@ -37,7 +37,6 @@ function stopProcessGroup(child: ChildProcess): void {
 // Reads a pipe only the server holds open. However the server ends, even by SIGKILL, the read returns and the whole group is stopped.
 const END_WITH_SERVER = '(read -r x; rm -rf "$0"; kill -9 0) <&3 >/dev/null 2>&1 & exec "$@" 3<&-';
 
-/** Limits on one run. */
 export interface RunLimits {
   timeoutMs: number;
   /** Stops the run and everything it started. */

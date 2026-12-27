@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { REPO_ROOT } from "../paths";
 import { packageDir } from "../pipeline/filmStore";
-import { evaluatePage, SOFTWARE_GL_FLAGS } from "./browser";
+import { evaluatePage } from "./browser";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { planFrames, type FramePlanEntry } from "./camera";
 import { outputHash, sceneHash, sha256Hex } from "./hash";
@@ -113,7 +113,7 @@ async function drawPoses(scene: BlockingScene, plan: FramePlanEntry[], work: str
     };
     const html = path.join(work, `batch-${start}.html`);
     fs.writeFileSync(html, `<!doctype html><html lang="en"><meta charset="utf-8"><title>${scene.name} blocking</title><body><script>window.__blockingRequest=${JSON.stringify(request).replace(/</g, "\\u003c")};</script><script src="page.js"></script></body></html>`);
-    const { value, errors } = await evaluatePage<PageImage[]>(html, "window.__blocking", { flags: SOFTWARE_GL_FLAGS });
+    const { value, errors } = await evaluatePage<PageImage[]>(html, "window.__blocking");
     if (errors.length) throw new Error(`BLOCKING_RENDER_FAILED: the render page reported errors:\n${errors.join("\n")}`);
     if (!Array.isArray(value) || value.length !== batch.length) throw new Error(`BLOCKING_RENDER_FAILED: drew ${Array.isArray(value) ? value.length : 0} of ${batch.length} poses`);
     for (const image of value) drawn.set(image.key, decodePng(image, scene));

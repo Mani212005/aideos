@@ -1,0 +1,133 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "the-keeper-of-a-small",
+  "title": "The keeper of a small",
+  "fps": 30,
+  "accent": "#FF6B00",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "storyStyle": "script-metaphor",
+    "cameraAngle": "isometric",
+    "accent": "#FF6B00"
+  },
+  "chapters": [
+    "The keeper of a small li",
+    "One foggy night he count",
+    "Then he read the log aga"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "the-keeper-of-a-small-lighthouse",
+        "label": "The keeper of a small li",
+        "sub": "Key concept",
+        "x": -200,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      },
+      {
+        "id": "one-foggy-night-he-counted-a-ship",
+        "label": "One foggy night he count",
+        "sub": "Key concept",
+        "x": 60,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      },
+      {
+        "id": "then-he-read-the-log-again",
+        "label": "Then he read the log aga",
+        "sub": "Key concept",
+        "x": 320,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      }
+    ],
+    "edges": [
+      {
+        "from": "the-keeper-of-a-small-lighthouse",
+        "to": "one-foggy-night-he-counted-a-ship",
+        "dashed": false
+      },
+      {
+        "from": "one-foggy-night-he-counted-a-ship",
+        "to": "then-he-read-the-log-again",
+        "dashed": false
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "the-keeper-of-a-small-lighthouse",
+      "dur": 7.829,
+      "stage": "frame",
+      "look": "the-keeper-of-a-small-lighthouse",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "The keeper of a small lighthouse counted every ship that passed at night. He wrote each one in a log. Forty years, and never a mistake.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "The keeper of a small lighthouse",
+          "size": "headline"
+        }
+      ]
+    },
+    {
+      "id": "one-foggy-night-he-counted-a-ship",
+      "dur": 9.008,
+      "stage": "none",
+      "look": "one-foggy-night-he-counted-a-ship",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "One foggy night he counted a ship that nobody else saw. It had one bright lamp, and it stood still. He waited until morning, but it never came closer.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "One foggy night he counted a ship",
+          "size": "headline"
+        }
+      ]
+    },
+    {
+      "id": "then-he-read-the-log-again",
+      "dur": 7.728,
+      "stage": "frame",
+      "look": "then-he-read-the-log-again",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "Then he read the log again. The ship came only when the fog was thick, and only when his own lamp was lit. He had been counting his own light.",
+      "speed": 1,
+      "blocks": [
+        {
+          "c": "TextReveal",
+          "text": "Then he read the log again",
+          "size": "headline"
+        }
+      ]
+    }
+  ],
+  "production": {
+    "cta": "off",
+    "narrationRate": 1,
+    "tempo": "free",
+    "narrator": "other"
+  },
+  "voiceover": {
+    "src": "videos/the-keeper-of-a-small/voiceover.wav",
+    "volume": 1,
+    "speed": 1,
+    "version": "1798375058838",
+    "durationSec": 24.565,
+    "voice": "macos-daniel"
+  },
+  "captions": "bottom"
+}

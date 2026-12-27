@@ -6,7 +6,7 @@
  * narrated before its voice was recorded keeps a silent card and gets a notice instead of a guessed
  * voice that would not match.
  * Inputs and outputs: package slug, film and narration.json -> endcard/ audio, words and line.json, and a film carrying `endCardVoice`.
- * Used by: backend/pipeline/run.ts (narrate and render stages), editor/vite.config.ts (/api/export).
+ * Used by: backend/pipeline/run.ts (narrate and render stages), backend/server/routes/export.ts (/api/export).
  */
 
 import crypto from "node:crypto";

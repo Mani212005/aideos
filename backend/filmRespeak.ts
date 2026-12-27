@@ -206,7 +206,7 @@ function followCaptions(vtt: string, film: Film, respoken: Respoken, change: Cha
 }
 
 // Moves the artwork: every movement stays on the word it was on, and the camera with it.
-function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number) => number, fps: number, totalSec: number): NonNullable<Film["scene"]> {
+function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number) => number, fps: number): NonNullable<Film["scene"]> {
   const next = structuredClone(scene);
   // Moves a list of key frames without letting two of them meet.
   const inOrder = <T extends { frame: number }>(keys: T[]): T[] => {
@@ -231,7 +231,8 @@ function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number)
   if (next.camera) next.camera.keyframes = inOrder(next.camera.keyframes);
   for (const span of next.treatments ?? []) Object.assign(span, { startFrame: frameAt(span.startFrame), endFrame: frameAt(span.endFrame) });
   next.durationFrames = frameAt(next.durationFrames);
-  next.audioDurationMs = Math.round(totalSec * 1000);
+  // A pause the owner made plays on without the voice, so this is the length of the film and not of the narration.
+  next.audioDurationMs = Math.round((next.durationFrames / fps) * 1000);
   return next;
 }
 
@@ -279,7 +280,7 @@ export function respeakFilm(current: Film, respoken: Respoken): Film {
     ...film,
     shots: followShots(film, follow, respoken.lines, after.totalSec),
     voiceover: { ...voiceover, version, durationSec: round3(after.totalSec) },
-    ...(film.scene ? { scene: followScene(film.scene, frameAt, fps, after.totalSec) } : {}),
+    ...(film.scene ? { scene: followScene(film.scene, frameAt, fps) } : {}),
     ...(film.captions?.includes("-->") ? { captions: followCaptions(film.captions, film, respoken, change, { before: heldBefore, now: stretches }, follow) } : {}),
     ...(soundtrack ? {
       soundtrack: {
