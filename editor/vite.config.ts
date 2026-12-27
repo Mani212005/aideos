@@ -35,7 +35,7 @@ import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { StaleFilmError, readFilm, readStoredFilm, readUneditedFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
-import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
@@ -58,6 +58,7 @@ import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
 import { handleExportRoute, stopExportsOnExit } from '../backend/server/routes/export.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
 import { handleMediaRoute } from '../backend/server/routes/media.ts'
+import { handleAssetsRoute } from '../backend/server/routes/assets.ts'
 import { readBody, sendFilmReadError, sendJson, sendStaleFilm, serveFileWithRange } from '../backend/server/http.ts'
 import {
   applyStudioCorsHeaders,
@@ -97,13 +98,6 @@ import {
 } from '../backend/scriptIntake.ts'
 import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
-import { AssetRefusal, type AssetRefusalCode } from '../backend/assets/limits.ts'
-import { writablePackageDir } from '../backend/assets/package.ts'
-import { listAssets } from '../backend/assets/store.ts'
-import { receiveAssetUpload } from '../backend/assets/upload.ts'
-import { PREVIEWS_NOTICE, readPreviewSetting, writePreviewSetting } from '../backend/assets/previewSetting.ts'
-import { recordFacesConsent } from '../backend/assets/rights.ts'
-import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
 import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, SAFE_ID } from '../backend/studioRequest.ts'
 import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
@@ -379,26 +373,6 @@ async function handleAgentRoutes(req: IncomingMessage, res: ServerResponse, url:
   sendJson(res, 404, { error: `${req.method} ${url} is not an agent route` });
 }
 
-/** The HTTP status of an asset intake refusal: too large 413, no room 507, a name or file of the wrong kind 415, a missing film or asset 404, a clash 409, anything else 422. */
-function assetRefusalStatus(code: AssetRefusalCode): number {
-  switch (code) {
-    case 'too-large':
-      return 413;
-    case 'disk-full':
-    case 'package-full':
-      return 507;
-    case 'unsupported-type':
-      return 415;
-    case 'bad-package':
-    case 'unknown-asset':
-      return 404;
-    case 'conflict':
-      return 409;
-    default:
-      return 422;
-  }
-}
-
 // Registers all API routes, static video package streaming, audio retiming, and CORS middlewares.
 function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(): unknown } | null }): void {
   closeLeftWork();
@@ -458,9 +432,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         }
         const { film: requestedFilm, previewFilm, format, shotId, frame } = parsed.data;
         // This local studio route trusts the server's active-film pointer, never a request's package body.
-        const activeFilmFile = path.resolve(__dirname, '../src/dl/activeFilm.ts');
-        const activeFilmSource = fs.existsSync(activeFilmFile) ? fs.readFileSync(activeFilmFile, 'utf8') : '';
-        const activeFilmId = /from\s+["']\.\/films\/([a-z0-9-]+)["']/.exec(activeFilmSource)?.[1];
+        const activeFilmId = readActiveFilmId();
         const activeFilm = activeFilmId ? readFilm(activeFilmId) : null;
         if (!activeFilm) {
           sendJson(res, 409, { error: 'The studio has no active film to check.' });
@@ -901,85 +873,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // Handle POST /api/assets/upload?film=<slug>&filename=<name> (a streamed upload of one user video or image into the film package's assets/)
-        if (url === '/api/assets/upload' && req.method === 'POST') {
-          const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-          void (async () => {
-            try {
-              const pkg = writablePackageDir(qs.get('film') ?? '');
-              const declared = Number(req.headers['content-length']);
-              const result = await receiveAssetUpload(req, { pkg, filename: qs.get('filename') ?? '', declaredBytes: Number.isFinite(declared) ? declared : undefined });
-              // Tagging starts in the background: local scene cuts always; Google Gemini descriptions only after the owner turns previews on.
-              const job = result.record.retired ? null : startTagJob(pkg, qs.get('film') ?? '', result.record.id);
-              sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record, tagging: job });
-            } catch (err) {
-              if (err instanceof AssetRefusal) {
-                res.setHeader('Connection', 'close');
-                sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-              } else {
-                sendJson(res, 500, { error: String(err) });
-              }
-            }
-          })();
-          return;
-        }
-
-        // Handle GET /api/assets/list?film=<slug>[&all=1] (the asset cards of a film: records only, no media)
-        if (url === '/api/assets/list' && req.method === 'GET') {
-          try {
-            const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-            const film = qs.get('film') ?? '';
-            const listed = listAssets(writablePackageDir(film), { includeRetired: qs.get('all') === '1' });
-            sendJson(res, 200, { ok: true, assets: listed.assets, problems: listed.problems, tagging: tagJobsOf(film), previews: { ...readPreviewSetting(), notice: PREVIEWS_NOTICE } });
-          } catch (err) {
-            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-            else sendJson(res, 500, { error: String(err) });
-          }
-          return;
-        }
-
-        // Handle POST /api/assets/previews (the switch for sending clip preview sheets to Google; body {allowed: boolean})
-        if (url === '/api/assets/previews' && req.method === 'POST') {
-          void readBody(req).then((body: unknown) => {
-            const allowed = (body as { allowed?: unknown } | null)?.allowed;
-            if (typeof allowed !== 'boolean') {
-              sendJson(res, 400, { error: 'allowed must be true or false' });
-              return;
-            }
-            sendJson(res, 200, { ok: true, previews: { ...writePreviewSetting(allowed, 'studio'), notice: PREVIEWS_NOTICE } });
-          }).catch((err) => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // Handle POST /api/assets/tag?film=<slug>&id=<assetId>[&retry=1] (start tagging one asset in the background; the list shows its state)
-        if (url === '/api/assets/tag' && req.method === 'POST') {
-          try {
-            const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-            const film = qs.get('film') ?? '';
-            const pkg = writablePackageDir(film);
-            const id = qs.get('id') ?? '';
-            if (!listAssets(pkg).assets.some((asset) => asset.id === id)) throw new AssetRefusal('unknown-asset', `this film has no asset ${id} in use`);
-            sendJson(res, 202, { ok: true, tagging: startTagJob(pkg, film, id, { retry: qs.get('retry') === '1' }) });
-          } catch (err) {
-            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-            else sendJson(res, 500, { error: String(err) });
-          }
-          return;
-        }
-
-        // Handle POST /api/assets/consent?film=<slug>&id=<assetId> {note} (the consent note an asset whose previews show faces needs before use)
-        if (url === '/api/assets/consent' && req.method === 'POST') {
-          const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-          void readBody(req).then((body: unknown) => {
-            const note = (body as { note?: unknown } | null)?.note;
-            const record = recordFacesConsent(writablePackageDir(qs.get('film') ?? ''), qs.get('id') ?? '', typeof note === 'string' ? note : '', undefined);
-            sendJson(res, 200, { ok: true, asset: record });
-          }).catch((err) => {
-            if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-            else sendJson(res, 500, { error: String(err) });
-          });
-          return;
-        }
+        if (handleAssetsRoute(req, res, url)) return;
 
         // Handle /api/edit-log (Provenance log for a film's AI edit history - Phase 4)
         if (url.startsWith('/api/edit-log') && req.method === 'GET') {
@@ -1373,15 +1267,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
         // Handle /api/active-film (Get or Set the active film ID)
         if (url === '/api/active-film') {
-          const activeFilmFile = path.resolve(__dirname, '../src/dl/activeFilm.ts');
           if (req.method === 'GET') {
-            let activeId = 'kvcache';
-            if (fs.existsSync(activeFilmFile)) {
-              const content = fs.readFileSync(activeFilmFile, 'utf8');
-              const match = content.match(/from\s+["']\.\/films\/([a-zA-Z0-9_-]+)["']/);
-              if (match) activeId = match[1];
-            }
-            sendJson(res, 200, { ok: true, activeId });
+            sendJson(res, 200, { ok: true, activeId: readActiveFilmId() ?? 'kvcache' });
             return;
           }
           if (req.method === 'POST') {

@@ -1,7 +1,7 @@
 /**
  * File Description: The streamed studio upload of a user asset. The request body (the raw bytes of one file, not base64 in JSON) is written straight to a temporary file inside the film package while it is counted, refused as soon as it passes the 2 GB per-file limit (or when the announced length already does), then handed to the asset store, which moves it in as the write-once original. Memory stays flat whatever the size, and the studio server keeps answering while the master is built.
  * Inputs and outputs: a request body stream, the film package, the file name and the announced length -> the asset record (or an AssetRefusal that names the reason; the temporary file is removed).
- * Used by: editor/vite.config.ts (POST /api/assets/upload), the upload tests.
+ * Used by: backend/server/routes/assets.ts (POST /api/assets/upload), the upload tests.
  */
 
 import fs from "node:fs";
