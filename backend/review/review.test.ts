@@ -18,6 +18,8 @@ import test from "node:test";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { hashFile } from "../assets/store";
+import { renderFilmHash } from "../renderFilmHash";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { parseEbur128, parseSilences } from "./media";
 import { analyzeSample, captionRegion, ocrFrame, parseTsv, textContrastImage, toPgm, windowMedian, type OcrWord } from "./ocr";
@@ -935,6 +937,34 @@ test("review: a steady stage and one replaced every beat both pass, a stage that
     outDir: "<review output directory>",
   };
   expectFile(formatForReview(captured), "review/review-report.json");
+});
+
+test("review: a film that wants no voice, music or captions is not blamed for lacking them, one that wants a voice is", { skip: !HAVE_FFMPEG }, async () => {
+  const mp4 = path.join(TMP, "silent.mp4"), film = path.join(TMP, "silent.film.json");
+  const drawn = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=640x360:r=10:d=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", mp4]);
+  assert.equal(drawn.status, 0, drawn.stderr?.toString());
+  // A film.json as somebody writes it by hand: settings with a default are left out, as they are in films older than the default.
+  const written = (production: object, title = "Silent") => ({
+    id: "silent-film", title, fps: 30, chapters: ["One"], production,
+    canvas: { nodes: [{ id: "a", label: "A", x: 0, y: 0 }, { id: "b", label: "B", x: 1600, y: 0 }], edges: [{ from: "a", to: "b" }] },
+    shots: [0, 1, 2, 3].map((i) => ({ id: `s${i}`, dur: 6, look: "a", move: i === 0 ? "cut" : "pan", blocks: [{ c: "TextReveal", text: "A line" }] })),
+  }) as unknown as Film;
+  // The renderer records the film as it reads it from the file.
+  const gates = async (made: Film, now = made) => {
+    fs.writeFileSync(film, JSON.stringify(now));
+    fs.writeFileSync(`${mp4}.render.json`, JSON.stringify({ renderer: "native", output: { format: "long" }, filmHash: renderFilmHash(made), outputHash: await hashFile(mp4) }));
+    const { gateFailures, criteria } = await reviewVideo({ target: mp4, film, noWrite: true, skipOcr: true });
+    return { failed: gateFailures.filter((key) => key === "captions" || key === "audio-sync"), sync: byKey(criteria, "audio-sync").summary };
+  };
+  const off = { voice: "off", music: "off", sfx: "off", cta: "off", captions: "off", timeSource: { kind: "shots", seconds: [6, 6, 6, 6] } };
+  assert.notEqual(renderFilmHash(written(off)), renderFilmHash(parseFilm(written(off))), "the film as written lacks some defaults");
+  assert.deepEqual((await gates(written(off))).failed, []);
+  assert.deepEqual((await gates(parseFilm(written(off)))).failed, [], "a film saved by the Studio");
+
+  const wanted = await gates(written({ voice: "on", captions: "on", cta: "off" }));
+  assert.deepEqual(wanted.failed, ["audio-sync"]);
+  assert.match(wanted.sync, /expects sound but the video has no audio track/);
+  assert.deepEqual((await gates(written(off), written(off, "Changed since"))).failed, ["captions", "audio-sync"], "a video of another film proves nothing");
 });
 
 // Renders a synthetic 1920x1080 paper-ground video: thin gray stage strokes that hold ("stable") or a stage replaced
