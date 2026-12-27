@@ -1,10 +1,11 @@
 /**
- * File Description: The one rule for what a cut does to the artwork: a drawing stays with the words it was timed to. Words taken out take their time with them, a pause lets the artwork wait, and a scene border that moves while the words stay moves nothing. Works on the uncut artwork every time, so many cuts never add up to drift and a cut that is put back gives the first artwork again.
+ * File Description: The one rule for what a cut does to the artwork: a drawing stays with the words it was timed to, and so do captions with times of their own. Words taken out take their time with them, a pause lets the artwork wait, and a scene border that moves while the words stay moves nothing. Works on the uncut artwork every time, so many cuts never add up to drift and a cut that is put back gives the first artwork again.
  * Inputs and outputs: a film before and after an edit of its timeline -> the film with its artwork, camera and treatments at the new times, and the uncut artwork beside it.
  * Used by: src/dl/convertFilm.ts, backend/filmEdits.ts.
  */
 
 import { buildTimeline } from "../camera";
+import { cuesToVtt, parseVtt, type VttCue } from "../captionsParser";
 import type { ArtworkBeforeCut, Film } from "../schema";
 import { computeShotStartTimes, getShotDuration } from "../shotTiming";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "./cameraTrack";
@@ -259,28 +260,58 @@ export function placeQuiet(quiet: ArtworkBeforeCut["quiet"], map: TimeMap): Artw
   return quiet?.filter((one) => map.plays(one.timeSec)).map((one) => ({ ...one, timeSec: Number(map.to(one.timeSec, "start").toFixed(3)) }));
 }
 
-/** Puts uncut artwork into a film whose clock differs from the one the artwork was timed to, and keeps the uncut artwork beside it. */
+/** Whether captions have times of their own; any others are worked out from the scenes. */
+export const hasOwnTimes = (captions: string | undefined): captions is string => captions?.includes("-->") === true;
+
+// Moves captions with times of their own: words that were cut out go, and a line that a pause falls into is shown in two parts.
+function placeCaptions(vtt: string, map: TimeMap): string {
+  return cuesToVtt(parseVtt(vtt).flatMap((cue) => {
+    const words = cue.text.split(/\s+/), each = (cue.endSec - cue.startSec) / words.length;
+    const parts: VttCue[] = [];
+    words.forEach((text, i) => {
+      const from = cue.startSec + i * each;
+      if (!map.plays(from + each / 2)) return;
+      const startSec = map.to(from, "start"), endSec = map.to(from + each, "end"), last = parts[parts.length - 1] as VttCue | undefined;
+      if (last && Math.abs(startSec - last.endSec) < 0.05) Object.assign(last, { endSec, text: `${last.text} ${text}` });
+      else parts.push({ startSec, endSec, text });
+    });
+    return parts;
+  }));
+}
+
+/** Puts uncut artwork and captions into a film whose clock differs from the one they were timed to, and keeps the uncut ones beside them. */
 export function withPlacedArtwork(film: Film, uncut: ArtworkBeforeCut): Film {
   const { artworkBeforeCut: _old, ...rest } = film;
   const map = timeMap(uncut.clock, clockOf(film));
   const quiet = map ? placeQuiet(uncut.quiet, map) : uncut.quiet;
-  const soundtrack = rest.soundtrack && quiet ? { soundtrack: { ...rest.soundtrack, quiet } } : {};
-  if (!map) return { ...rest, ...soundtrack, scene: uncut.scene };
+  const captions = map && uncut.captions !== undefined ? placeCaptions(uncut.captions, map) : uncut.captions;
+  const beside = { ...rest, ...(rest.soundtrack && quiet ? { soundtrack: { ...rest.soundtrack, quiet } } : {}), ...(captions === undefined ? {} : { captions }) };
+  if (!map) return { ...beside, ...(uncut.scene ? { scene: uncut.scene } : {}) };
   const end = Math.max(1, ...buildTimeline(film).map((shot) => shot.to));
-  return { ...rest, ...soundtrack, scene: placeScene(uncut.scene, map, end), artworkBeforeCut: uncut };
+  return { ...beside, ...(uncut.scene ? { scene: placeScene(uncut.scene, map, end) } : {}), artworkBeforeCut: uncut };
 }
 
-/** Returns the artwork of a film as it was before its cuts, or null when it was never moved or somebody changed it since: then the artwork stands as it is. */
+/** Returns the artwork of a film as it was before its cuts, or null when it was never moved or somebody changed it since: then the artwork stands as it is. Captions somebody changed since are left out. */
 export function uncutArtwork(film: Film): ArtworkBeforeCut | null {
   const uncut = film.artworkBeforeCut;
-  return uncut && film.scene && sameValue(withPlacedArtwork(film, uncut).scene, film.scene) ? uncut : null;
+  if (!uncut || !uncut.scene !== !film.scene) return null;
+  const placed = withPlacedArtwork(film, uncut);
+  if (!sameValue(placed.scene, film.scene)) return null;
+  if (placed.captions === film.captions) return uncut;
+  const { captions: _changed, ...others } = uncut;
+  return others;
 }
 
-/** Lets the artwork follow an edit of the timeline. A film whose times did not change is returned with its artwork untouched. */
+/** Lets the artwork, and captions with times of their own, follow an edit of the timeline. A film whose times did not change is returned untouched. */
 export function followCut(before: Film, after: Film): Film {
-  if (!before.scene) return after;
-  const [was, now] = [clockOf(before), clockOf(after)];
+  const captions = hasOwnTimes(before.captions) && after.captions === before.captions ? before.captions : undefined;
+  if (!before.scene && captions === undefined) return after;
+  const [was, now] = [clockOf(before), clockOf(after)], map = timeMap(was, now);
   // Looked at from both sides: time that was put back is only missing from the film before.
-  if (!timeMap(was, now) && !timeMap(now, was)) return after;
-  return withPlacedArtwork(after, uncutArtwork(before) ?? { scene: before.scene, ...(before.soundtrack?.quiet ? { quiet: before.soundtrack.quiet } : {}), clock: was });
+  if (!map && !timeMap(now, was)) return after;
+  const uncut = uncutArtwork(before) ?? {
+    ...(before.scene ? { scene: before.scene } : {}), ...(captions === undefined ? {} : { captions }), ...(before.soundtrack?.quiet ? { quiet: before.soundtrack.quiet } : {}), clock: was,
+  };
+  const placed = withPlacedArtwork(after, uncut);
+  return captions !== undefined && uncut.captions === undefined && map ? { ...placed, captions: placeCaptions(captions, map) } : placed;
 }

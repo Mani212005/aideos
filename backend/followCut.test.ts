@@ -147,6 +147,19 @@ test("a scene removed from under a running voice leaves the artwork with its wor
   assert.deepEqual(placesOf(convertLayeredFilmToFilm(rippleDeleteLayerClip(convertFilmToLayeredFilm(silent), "clip-anim-two").film, silent)).b, [110, 15]);
 });
 
+test("captions with times of their own stay with the voice, also a line the owner wrote after a cut", () => {
+  const vtt = (...lines: Array<[from: string, to: string, text: string]>) => ["WEBVTT", ...lines.map(([from, to, text]) => `00:00:${from} --> 00:00:${to}\n${text}`)].join("\n\n");
+  const film: Film = { ...smallFilm([clip("a", 200, 15)]), captions: vtt(["01.000", "03.000", "one two three four"], ["03.200", "04.200", "all gone"], ["07.000", "08.000", "still here"]) };
+  const once = cut(film, 2, 4.5);
+  assert.equal(once.captions, vtt(["01.000", "02.000", "one two"], ["04.500", "05.500", "still here"]));
+  const rewritten = { ...once, captions: once.captions!.replace("still here", "my own line") };
+  assert.equal(cut(rewritten, 0, 1).captions, vtt(["00.000", "01.000", "one two"], ["03.500", "04.500", "my own line"]));
+  const next = redesigned(film, [clip("a", 215, 15)]);
+  assert.equal(rebuilt(film, once, next).film.captions, once.captions);
+  assert.equal(rebuilt(film, rewritten, next).film.captions, rewritten.captions);
+  assert.equal(cut(rebuilt(film, once, next).film, 0, 1).captions, vtt(["00.000", "01.000", "one two"], ["03.500", "04.500", "still here"]));
+});
+
 test("whatever is cut, in any order, the artwork is valid, no motion ends before it starts and every kept one starts on its word", () => {
   forAll("cuts", (rand) => Array.from({ length: randInt(rand, 1, 4) }, () => [randInt(rand, 0, 80), randInt(rand, 6, 40)] as const), (cuts) => {
     let film = DESIGNED;

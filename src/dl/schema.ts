@@ -570,7 +570,9 @@ export type BeatTiming = z.infer<typeof beatTimingSchema>;
  * scene played when. src/dl/scene/followCut.ts writes it with the first cut and places the artwork from it after every later one.
  */
 const artworkBeforeCutSchema = z.strictObject({
-  scene: sceneSchema,
+  scene: sceneSchema.optional(),
+  /** Captions with times of their own (WebVTT), which move with the voice. */
+  captions: z.string().optional(),
   /** The picture moments left without a sound, which move with the pictures. */
   quiet: soundtrackSchema.shape.quiet,
   clock: z.array(z.strictObject({
