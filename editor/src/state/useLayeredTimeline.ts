@@ -51,7 +51,7 @@ export interface LayeredTimelineApi {
   moveClips: (clipIds: string[], deltaSec: number) => boolean;
   trimClip: (clipId: string, edge: "left" | "right", deltaSec: number, ripple?: boolean) => boolean;
   splitClip: (clipId: string, atSec: number) => boolean;
-  removeClip: (clipId: string, deleteLinked?: boolean, ripple?: boolean) => boolean;
+  removeClip: (clipId: string, ripple?: boolean) => boolean;
   removeClips: (clipIds: string[], ripple?: boolean) => boolean;
   unlinkClip: (clipId: string) => boolean;
   setClipVolume: (clipId: string, volume: number) => boolean;
@@ -172,13 +172,13 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
   );
 
   const removeClip = useCallback(
-    (clipId: string, deleteLinked = true, ripple = false) =>
+    (clipId: string, ripple = false) =>
       apply(
         `${ripple ? "Ripple delete" : "Delete"} ${clipId}`,
         () =>
           ripple
-            ? rippleDeleteLayerClip(layered, clipId, { deleteLinked })
-            : deleteLayerClip(layered, clipId, { deleteLinked }),
+            ? rippleDeleteLayerClip(layered, clipId)
+            : deleteLayerClip(layered, clipId),
       ),
     [apply, layered],
   );
@@ -187,7 +187,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     (clipIds: string[], ripple = false) => {
       if (clipIds.length === 0) return false;
       if (clipIds.length === 1) {
-        return removeClip(clipIds[0], true, ripple);
+        return removeClip(clipIds[0], ripple);
       }
       // Every removal is applied to the same working copy so the whole selection is one undo step.
       return apply(
@@ -196,11 +196,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
           let working = layered;
           for (const id of clipIds) {
             if (!working.clips.some((c) => c.id === id)) continue;
-            working = (ripple ? rippleDeleteLayerClip : deleteLayerClip)(
-              working,
-              id,
-              { deleteLinked: true },
-            ).film;
+            working = (ripple ? rippleDeleteLayerClip : deleteLayerClip)(working, id).film;
           }
           return { film: working };
         },
