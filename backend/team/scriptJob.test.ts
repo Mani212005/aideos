@@ -99,6 +99,33 @@ test("a script goes back with one press, and not when the owner changed it since
   assert.equal(fs.readFileSync(file, "utf8"), owners);
 });
 
+test("once the voice says the new words, the script stays with them; a drawing of the same wish still goes back", async (t) => {
+  const filmId = "words-voiced", { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId);
+  const lines = readStoredFilm(filmId)!.film.shots.map((shot) => shot.scriptText!), script = path.join(folder, "script.md"), drawing = path.join(folder, "visuals/query.svg");
+  fs.writeFileSync(script, scriptOf("The old words."));
+  const drawn = fs.readFileSync(drawing, "utf8");
+  const lead = await give(undefined, "write it, then draw"), job = await giveScript(lead);
+  await job.call("aideos_read_file", { filmId, path: "script.md" });
+  assert.equal((await job.call("aideos_write_script", { filmId, content: scriptOf(...lines) })).isError, false);
+  job.end("Written.");
+  const [asks, words] = await until((all) => all[0].state === "needs_you");
+  speak(filmId, folder);
+  assert.equal((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).status, 200);
+  await until((all) => all[0].state === "working");
+  const { id } = await runner.give(lead.work.id, "pictures", "draw");
+  await until((all) => all.some((one) => one.id === id && one.state === "working"));
+  assert.equal((await turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!.call("aideos_change_file", { filmId, path: "visuals/query.svg", changes: [{ old: "</svg>", new: "<!-- new --></svg>" }] })).isError, false);
+  runner.stopAll(filmId);
+  await runner.whenIdle();
+
+  const { rev } = readStoredFilm(filmId)!, spoken = fs.readFileSync(script, "utf8");
+  for (const work of [words.id, lead.work.id]) assert.match((await post(`work/${work}/undo`)).body.error, /voice already says the new words/);
+  assert.deepEqual([fs.readFileSync(script, "utf8"), readStoredFilm(filmId)!.rev], [spoken, rev]);
+  assert.match(fs.readFileSync(drawing, "utf8"), /new/);
+  assert.equal((await post(`work/${id}/undo`)).status, 200);
+  assert.deepEqual([fs.readFileSync(drawing, "utf8"), fs.readFileSync(script, "utf8")], [drawn, spoken]);
+});
+
 test("a film with a voice: its words are only offered in the chat, and the film stays as it is until the owner decides", async (t) => {
   const filmId = "words-spoken", { folder, give, giveScript, until } = await desk(t, filmId);
   const [line] = speak(filmId, folder);

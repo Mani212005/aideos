@@ -11,6 +11,7 @@ import type { Film } from "../../src/dl/schema";
 import { keepEdits } from "../filmEdits";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
 import { isHandEdited, readStoredFilm, undoFilm } from "../pipeline/filmStore";
+import { hasVoice } from "../spokenLine";
 import { describeChange } from "../studioChat/changes";
 import type { WorkChange } from "../team/types";
 import { copyFilm, designStateIn, filmFolder, mirrorFile, putDesignBack, readCopy, readDesignState, updateCopy } from "./filmCopy";
@@ -88,6 +89,8 @@ export class WorkRecord {
     if (!without || !left) return ["the copy of the film from before this work, which is no longer kept"];
     const now = stateNow(this.filmId);
     const { clashes, state } = withOthers(left, now, without);
+    // Work writes a script only while the film has no voice, so a voice that is there now was made for the new words.
+    if (!equal(state.design.get(SCRIPT), now.design.get(SCRIPT)) && hasVoice(this.filmId)) clashes.push("the script, because the voice already says the new words");
     if (clashes.length > 0) return clashes;
     if (state.text !== now.text) undoFilm(this.filmId, state, now.rev);
     const script = state.design.get(SCRIPT), folder = filmFolder(this.filmId);
