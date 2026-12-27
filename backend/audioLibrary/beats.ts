@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { writeJsonAtomic } from "../fsAtomic";
 import { getAudioItemCachePath, verifyAudioItem } from "./library";
 import type { AudioItem } from "./schema";
 
@@ -228,7 +229,6 @@ function heardSpans(curves: { whole: Float64Array; bass: Float64Array }, periodS
   return spans;
 }
 
-// Returns the middle value of a list.
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
@@ -298,10 +298,10 @@ export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">
 }
 
 /** Returns the steady beat of a cached track (null when it has none), finding it once and keeping it beside the track. */
-export async function trackBeat(item: AudioItem, options: { force?: boolean } = {}): Promise<TrackBeat | null> {
+export async function trackBeat(item: AudioItem): Promise<TrackBeat | null> {
   if (item.kind !== "music") throw new Error(`${item.id} is a sound effect, not music`);
   const file = beatFilePath(item);
-  if (!options.force && fs.existsSync(file)) {
+  if (fs.existsSync(file)) {
     // A record of other bytes, or one a newer version wrote, is simply worked out again.
     try {
       const kept = beatFileSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -311,8 +311,6 @@ export async function trackBeat(item: AudioItem, options: { force?: boolean } = 
   const cached = verifyAudioItem(item);
   if (cached.status !== "valid") throw new Error(`${item.id} is not in the audio cache; run "aideos audio fetch --item ${item.id}"`);
   const beat = findBeat(await decode(getAudioItemCachePath(item)));
-  const staged = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staged, `${JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }, null, 2)}\n`);
-  fs.renameSync(staged, file);
+  writeJsonAtomic(file, { schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat });
   return beat;
 }
