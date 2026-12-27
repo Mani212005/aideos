@@ -10,6 +10,7 @@ npm --prefix editor run build         # the Studio, first
 npm --prefix editor run build:front   # editor/front/dist: the front page at /, the Studio at /studio/
 ```
 
+- A local Studio shows this page too: its bare address and its logo lead to `/front/` (`editor/index.html`).
 - `index.html` holds every word. `%STUDIO%` becomes the address of the Studio (`editor/vite.front.config.ts`).
 - `src/opening.js` is the house and the frame loop; `src/page.js` is the page below it; `src/kit.js` is what they share.
 - Without WebGL 2 or without script the page is a still picture with the same words (`styles/flat.css`).
