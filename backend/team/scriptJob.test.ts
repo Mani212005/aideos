@@ -9,11 +9,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import type { Film } from "../../src/dl/schema";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { editProgramSchema } from "../editPlanner/schema";
 import { readNarrationLog } from "../narrationLog";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { leaveLine, resendMessage, viewChat } from "../studioChat/chat";
-import { voiceWav } from "../testSupport/designedFilm";
+import { designedFilm, voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
+import { OTHER_VOICE_OVERRIDE_ENV } from "../voiceOfChoice";
 
 // The words as a tagged script, one scene for each line.
 const scriptOf = (...lines: string[]) => lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim();
@@ -124,6 +129,48 @@ test("once the voice says the new words, the script stays with them; a drawing o
   assert.match(fs.readFileSync(drawing, "utf8"), /new/);
   assert.equal((await post(`work/${id}/undo`)).status, 200);
   assert.deepEqual([fs.readFileSync(drawing, "utf8"), fs.readFileSync(script, "utf8")], [drawn, spoken]);
+});
+
+test("new words, a voice and a cut: the wish that wrote the words is refused for its voice alone, and its artwork still goes back to the right words", async (t) => {
+  // The owner allows the stand-in voice.
+  const allowed = process.env[OTHER_VOICE_OVERRIDE_ENV];
+  t.after(() => { if (allowed === undefined) delete process.env[OTHER_VOICE_OVERRIDE_ENV]; else process.env[OTHER_VOICE_OVERRIDE_ENV] = allowed; });
+  process.env[OTHER_VOICE_OVERRIDE_ENV] = "1";
+  const { film: filmId } = designedFilm(t), stored = () => readStoredFilm(filmId)!;
+  const { voiceover: _voice, ...silent } = stored().film;
+  writeFilm(filmId, silent, { owner: false, baseRev: stored().rev });
+  const { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId), script = path.join(folder, "script.md"), design = path.join(folder, "design/design.json");
+  fs.writeFileSync(script, scriptOf("The old words."));
+  const lead = await give(undefined, "write it, then come closer"), job = await giveScript(lead);
+  await job.call("aideos_read_file", { filmId, path: "script.md" });
+  assert.equal((await job.call("aideos_write_script", { filmId, content: scriptOf(...silent.shots.map((shot) => shot.scriptText!)) })).isError, false);
+  job.end("Written.");
+  const [asks] = await until((all) => all[0].state === "needs_you");
+  speak(filmId, folder);
+  assert.equal((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).status, 200);
+  await until((all) => all[0].state === "working");
+  const spoken = stored().film;
+
+  const { id } = await runner.give(lead.work.id, "flow", "come closer");
+  await until((all) => all.some((one) => one.id === id && one.state === "working"));
+  const { call } = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, closer = JSON.parse(fs.readFileSync(design, "utf8")) as { camera: Array<{ zoom?: number }> };
+  closer.camera[2].zoom = 1.06;
+  assert.equal((await call("aideos_write_file", { filmId, path: "design/design.json", content: JSON.stringify(closer, null, 2) })).isError, false);
+  assert.match((await call("aideos_design_build", { filmId })).text, /PASS/);
+  runner.stopAll(filmId);
+  await runner.whenIdle();
+
+  // Takes two seconds out, as the Studio does.
+  const cut = (from: Film) => convertLayeredFilmToFilm(applyEditProgram(convertFilmToLayeredFilm(from), editProgramSchema.parse([{ op: "trim_range", fromSec: 9, toSec: 11 }])).film, from);
+  writeFilm(filmId, cut(stored().film), { owner: true, baseRev: stored().rev });
+  const owners = stored(), words = fs.readFileSync(script, "utf8");
+  assert.notEqual(JSON.stringify(owners.film.shots), JSON.stringify(spoken.shots));
+  assert.equal((await post(`work/${lead.work.id}/undo`)).body.error, "Nothing was taken back: the voice already says the new words of the script.");
+  assert.deepEqual([stored().rev, fs.readFileSync(script, "utf8")], [owners.rev, words]);
+
+  assert.equal((await post(`work/${id}/undo`)).status, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(stored().film.scene)), JSON.parse(JSON.stringify(cut(spoken).scene)));
+  assert.deepEqual([stored().film.shots.map(({ dur }) => dur), fs.readFileSync(script, "utf8")], [owners.film.shots.map(({ dur }) => dur), words]);
 });
 
 test("a film with a voice: its words are only offered in the chat, and the film stays as it is until the owner decides", async (t) => {
