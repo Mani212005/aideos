@@ -1,7 +1,7 @@
 /**
  * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
  * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
- * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
+ * Used by: backend/testSupport/chatDesk.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
  */
 
 import fs from "node:fs";
@@ -77,13 +77,16 @@ const finish = (answer, failed) => {
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
   if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
   if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
-  if (/build it again/.test(words)) {
-    const answers = [
-      await tool("aideos_write_file", { filmId: film, path: "design/design.json", content: "{}" }),
-      await tool("aideos_write_file", { filmId: film, path: "visuals/new.svg", content: "<svg/>" }),
-      await tool("aideos_design_build", { filmId: film }),
-    ];
-    return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
+  // Any calls a test names, one after the other; "wait for" holds until the test puts a file of that name beside this program.
+  const steps = /^(?:Comment \\d+ at \\d+:\\d+: )?use the tools (.+)$/s.exec(words.trim());
+  if (steps) {
+    const replies = [];
+    for (const [name, input] of JSON.parse(steps[1])) {
+      if (name === "wait for") { fs.writeFileSync(path.join(__dirname, "waiting-for-" + input), ""); while (!fs.existsSync(path.join(__dirname, input))) await wait(20); continue; }
+      const got = await tool(name, { filmId: film, ...input });
+      replies.push((got.refused ? "refused: " : "done: ") + (got.refused ? (got.refused.content || []).map((part) => part.text).join(" ") || got.refused.message : got.text));
+    }
+    return finish(replies.join("\\n"));
   }
   const line = /^change "(.+)" to "(.+)"$/.exec(words.trim());
   if (line) { const got = await tool("aideos_change_spoken_line", { filmId: film, line: line[1], newLine: line[2] }); return finish(got.refused ? "The tool said: " + JSON.stringify(got.refused) : "Read the new line and decide."); }

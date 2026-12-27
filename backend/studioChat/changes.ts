@@ -140,6 +140,13 @@ function changedStretches(before: Film, after: Film, drawings: string[]): NonNul
     // Another look of a drawing shows in every scene it moves in.
     if (redrawn) spans.push(...was.filter(({ from, to }) => clips.some(({ startFrame, durationFrames }) => startFrame < to && startFrame + durationFrames > from)));
   }
+  const [camOld, camNow] = [before.scene?.camera?.keyframes ?? [], after.scene?.camera?.keyframes ?? []];
+  for (const pose of [...onlyIn(camNow, camOld), ...onlyIn(camOld, camNow)]) {
+    spans.push(...was.filter(({ from, to }) => pose.frame >= from && pose.frame < to));
+  }
+  if (!isDeepStrictEqual(before.scene?.background, after.scene?.background) && was.length) {
+    spans.push({ from: was[0].from, to: was[was.length - 1].to });
+  }
   return spans.map(({ from, to }) => ({ fromSec: from / before.fps, toSec: to / before.fps }));
 }
 

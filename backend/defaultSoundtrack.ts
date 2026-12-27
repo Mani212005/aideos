@@ -183,6 +183,13 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
   });
 }
 
+// The level somebody set on the music that played at the same point of the story in the score this one replaces.
+function keptLevel(earlier: SoundtrackSection[], act: Act, end: number): number {
+  const earlierEnd = Math.max(0, ...earlier.map((section) => section.to));
+  const at = (act.from + act.to) / 2 / end * earlierEnd;
+  return (earlier.find((section) => at < section.to) ?? earlier[earlier.length - 1])?.volume ?? 1;
+}
+
 // Preserves owner audio and fills whichever of music and sound effects the film lacks with stable library choices.
 export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, library: AudioLibrary = loadAudioLibrary()): Film {
   const base = withoutGenerated(film);
@@ -192,6 +199,8 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   const cachedLibrary: AudioLibrary = { ...library, items: library.items.filter((item) => verifyAudioItem(item).status === "valid") };
   const fade = Math.round((format === "reel" ? 1.5 : 3) * film.fps);
   let sections = base.soundtrack?.sections ?? [];
+  // A score is made again whenever the film changes; how loud somebody made the last one is theirs and stays.
+  const earlier = film.soundtrack?.defaultScore ? film.soundtrack : undefined;
   if (needsMusic) {
     const acts = actsFor(base, format, cachedLibrary, library);
     const used = new Set<string>();
@@ -204,7 +213,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
       used.add(item.id);
       const spanFrames = Math.round((act.to - act.from) * film.fps) + (index > 0 ? Math.ceil(fade / 2) : 0);
       const offsetSec = index === acts.length - 1 ? (Math.floor(item.durationSec * film.fps) - spanFrames) / film.fps : 0;
-      return { ...act, item: item.id, sha256: item.sha256, offsetSec, crossfadeSec: format === "reel" ? 1.5 : 3, volume: 1, duckUnderVoiceover: true };
+      return { ...act, item: item.id, sha256: item.sha256, offsetSec, crossfadeSec: format === "reel" ? 1.5 : 3, volume: keptLevel(earlier?.sections ?? [], act, acts[acts.length - 1].to), duckUnderVoiceover: true };
     });
   }
   const kept = base.soundtrack;
@@ -212,7 +221,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   return keepEffectRules({ ...base, soundtrack: {
     library: computeFileSha256(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
     speech: kept?.speech ?? [], speechSource: kept?.speechSource, narrationPeakDb: kept?.narrationPeakDb,
-    mix: kept?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
+    mix: kept?.mix ?? earlier?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
   } }, film);
 }
 

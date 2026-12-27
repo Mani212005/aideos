@@ -6,56 +6,16 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
-import { FILMS_DIR, readStoredFilm, writeFilm } from "../pipeline/filmStore";
-import { REPO_ROOT } from "../paths";
+import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { installFakeClaude } from "../testSupport/fakeClaude";
-import { getVideosDir } from "../videoPackageLoader";
+import { chatDesk as desk } from "../testSupport/chatDesk";
 import { clearChat, resendMessage, sendComments, sendMessage, undoMessage, viewChat } from "./chat";
 import { describeChange } from "./changes";
 import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
-import type { ChatMessage } from "./types";
-
-let made = 0;
-
-// A scratch film, the runner with the stand-in on its PATH, and the real endpoint its tools reach.
-async function desk(t: test.TestContext) {
-  const film = `chat-film-${process.pid}-${++made}`;
-  const pkg = path.join(getVideosDir(), film);
-  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), pkg, { recursive: true });
-  const filmFile = path.join(pkg, "film.json");
-  fs.writeFileSync(filmFile, fs.readFileSync(filmFile, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-chat-"));
-  const calls = installFakeClaude(path.join(root, "bin"));
-  const runner = new AgentRunner(path.join(root, "agent.json"), { env: { PATH: path.join(root, "bin") }, tmpDir: root, chatDefault: "claude" });
-  const server = http.createServer((req, res) => void handleMcpRequest(req, res, runner));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  runner.noteStudioAddress(server.address() as AddressInfo);
-  t.after(async () => {
-    runner.cancel();
-    await runner.whenIdle();
-    server.close();
-    for (const call of calls()) fs.rmSync(call.cwd, { recursive: true, force: true });
-    for (const dir of [root, pkg]) fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${film}.ts`), { force: true });
-  });
-  const last = (): ChatMessage => viewChat(film, runner).messages.slice(-1)[0];
-  let sent = 0;
-  // Sends a message and waits until the agent is done with it.
-  const say = async (text: string): Promise<ChatMessage> => {
-    sendMessage(film, { id: `m-test-${++sent}-${made}`, text, moment: { atSec: 1, format: "long" }, pictures: [] }, runner);
-    await runner.whenIdle();
-    return last();
-  };
-  const accent = () => readStoredFilm(film)!.film.accent?.toLowerCase();
-  return { film, pkg, bin: path.join(root, "bin"), runner, calls, say, last, accent };
-}
 
 test("a message reaches Claude without a choice or a key, changes the film, and is reported from the film", async (t) => {
   const { say, accent, calls, runner } = await desk(t);
@@ -209,7 +169,7 @@ test("no tool of a chat reaches another film, whichever argument names it", asyn
   assert.equal((await call("tools/call", { name: "aideos_edit_context", arguments: { slug: open.film } })).status, 200, "its own film stays within reach");
 });
 
-test("until a rebuild keeps the owner's own changes, a chat never rebuilds the film: with the chapter bar turned off it stays off", async (t) => {
+test("drawing changes apply immediately, undo cleanly, and leave the film file untouched", async (t) => {
   const { film, pkg, say } = await desk(t);
   const stored = readStoredFilm(film)!;
   writeFilm(film, { ...stored.film, production: { ...stored.film.production, chapterRail: "off" } }, { owner: true, baseRev: stored.rev });
@@ -217,13 +177,6 @@ test("until a rebuild keeps the owner's own changes, a chat never rebuilds the f
   const filmFile = path.join(pkg, "film.json");
   const before = fs.readFileSync(filmFile, "utf8");
 
-  const refused = await say("build it again");
-  assert.equal(refused.answer, "refused refused refused", "the design, a new drawing and the build are all refused with the reason");
-  assert.equal(refused.change, undefined);
-  assert.equal(fs.readFileSync(filmFile, "utf8"), before, "nothing was written");
-  assert.ok(!fs.existsSync(path.join(pkg, "design/design.json")));
-
-  // A drawing that is in the film changes without a build, and Undo brings it back.
   const drawing = path.join(pkg, "visuals/nodes.svg");
   const drawn = fs.readFileSync(drawing, "utf8");
   const bigger = await say("make the dots bigger");
