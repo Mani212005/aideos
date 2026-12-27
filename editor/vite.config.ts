@@ -54,6 +54,7 @@ import { isRunAgent } from '../backend/agentRun/agents.ts';
 import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
+import { handleTeamRoute } from '../backend/team/routes.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
@@ -579,6 +580,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
     // backend/studioChat/.
     if (handleChatRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (handleConnectionRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
+    if (handleTeamRoute(req, res, url, { readBody, sendJson, isLocal: isLocalStudioPage })) return;
     if (url === '/api/agent' || url === '/api/agent/cancel' || url === '/api/mcp') {
       void handleAgentRoutes(req, res, url).catch((err) => {
         if (!res.headersSent) sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
