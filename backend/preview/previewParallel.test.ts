@@ -237,13 +237,31 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sa
     assert.equal(JSON.stringify(asyncData), JSON.stringify(syncData), "async waveform JSON must match sync waveform JSON byte-for-byte");
     assert.ok(timerTicks >= 1, `expected event-loop timers to keep firing during extractAudioPeaksAsync, got ${timerTicks} ticks`);
 
-    // Missing file fallback must also stay identical.
-    const missingPath = path.join(tmpDir, "missing.wav");
-    assert.equal(
-      JSON.stringify(await extractAudioPeaksAsync(missingPath, 50)),
-      JSON.stringify(extractAudioPeaks(missingPath, 50)),
-    );
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("a waveform that cannot be read is an error, never an invented wave", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-fail-"));
+  const prevPath = process.env.PATH;
+  try {
+    const binDir = path.join(tmpDir, "bin");
+    fs.mkdirSync(binDir);
+    makeExecutableScript(binDir, "ffmpeg", "exit 1");
+    makeExecutableScript(binDir, "ffprobe", "exit 1");
+    const broken = path.join(tmpDir, "broken.wav");
+    fs.writeFileSync(broken, "not audio");
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    // ffmpeg and ffprobe fail on a file that exists: the route answers 500 so the editor decodes it in the browser.
+    await assert.rejects(extractAudioPeaksAsync(broken, 20));
+    assert.throws(() => extractAudioPeaks(broken, 20));
+    // A file that is not there fails too, instead of answering a 10 s sine wave.
+    await assert.rejects(extractAudioPeaksAsync(path.join(tmpDir, "missing.wav"), 20));
+    assert.throws(() => extractAudioPeaks(path.join(tmpDir, "missing.wav"), 20));
+  } finally {
+    process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -271,7 +289,7 @@ async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
     });
     process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
 
-    const answers = await Promise.all(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
+    const answers = await Promise.allSettled(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
 
     // The last fake ffmpeg may still be writing its end line after its answer; wait until every decode has ended.
     const ended = () => fs.readFileSync(log, "utf8").split("\n").filter((e) => e === "end").length;
@@ -295,7 +313,7 @@ test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still ans
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("echo 1.0");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.deepEqual(answer, { peaks: Array(10).fill(0), durationSec: 1, sampleRate: 44100 });
+    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1, sampleRate: 44100 } });
   }
 });
 
@@ -303,6 +321,6 @@ test("extractAudioPeaksAsync keeps a slot until ffmpeg exits even when ffprobe f
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("exit 1");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.equal(answer.durationSec, 10, "a failed probe answers with the stand-in peaks");
+    assert.equal(answer.status, "rejected", "a failed probe is an error, not stand-in peaks");
   }
 });
