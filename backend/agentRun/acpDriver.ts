@@ -123,6 +123,12 @@ async function applyModel(
   }
 }
 
+// The maker's own out-of-allowance line when the last message of the turn is (or ends with) one, or null. Only its sign and sentence at the start of the line count; an answer that merely talks about quotas does not.
+function quotaNoticeIn(launch: AcpLaunch, text: string): string | null {
+  const last = text.trim().split("\n").pop()?.trim() ?? "";
+  return launch.quotaNotice?.test(last) ? last : null;
+}
+
 // True when the agent says it can continue a session it kept (`session/resume`).
 function resumeAdvertised(capabilities: unknown): boolean {
   const sessions = (capabilities as { sessionCapabilities?: { resume?: unknown } } | null | undefined)?.sessionCapabilities;
@@ -407,6 +413,9 @@ export const acpDriver: AgentDriver = {
         if (stop === "end_turn" && sawRefusal && (stoppedAtRefusal || !message.text.trim())) {
           return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
         }
+        // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
+        const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice };
         return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
       });
     } catch (error) {

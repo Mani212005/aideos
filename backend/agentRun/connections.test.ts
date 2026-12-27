@@ -591,6 +591,25 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
+  it("reads \"Resets in 8m57s\" and its shorter forms as the time the allowance is back", async () => {
+    await withTempDir(async (dir) => {
+      const now = Date.parse("2026-12-27T10:00:00.000Z");
+      const manager = new ConnectionManager({ configFile: path.join(dir, "connections.json"), env: { PATH: dir }, nowMs: () => now, probe: async () => ({ state: "connected", models: [] }) });
+      await manager.list();
+      const notice = (span: string) => `\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${span}.`;
+      for (const [span, seconds] of [["8m57s", 537], ["1h 5m", 3900], ["45s", 45], ["2d 3h", 183600]] as const) {
+        manager.recordRunFailure("agy", "error", notice(span));
+        const agy = (await manager.list()).find((c) => c.id === "agy")!;
+        assert.equal(agy.state, "allowance_empty", span);
+        assert.equal(agy.refillsAt, new Date(now + seconds * 1000).toISOString(), span);
+        assert.match(agy.message ?? "", /^Allowance empty, back at /, span);
+        manager.recordRunSuccess("agy");
+      }
+      manager.recordRunFailure("agy", "error", "\u26a0 Individual quota reached. Please upgrade your subscription.");
+      assert.equal((await manager.list()).find((c) => c.id === "agy")?.refillsAt, undefined, "no time given, none made up");
+    });
+  });
+
   it("serves all /api/connections routes and keeps check read-only", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
