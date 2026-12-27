@@ -18,7 +18,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
-import { clashAdvice, describeClashes } from "../filmEdits";
+import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
@@ -60,7 +60,7 @@ export interface DesignBuildStatus {
   /** Edits made to the film since the last build that this one kept, by name. */
   kept?: string[];
   /** What this build and an edit to the film both changed; the build was refused and the film stays as it is. */
-  clashes?: string[];
+  clashes?: Array<Pick<EditClash, "part" | "replaceable">>;
   /** What the person who asked for the build should know although it passed. */
   notes?: string[];
 }
@@ -70,6 +70,8 @@ export interface BuildDesignOptions {
   requestId?: string;
   /** Only says whether the design passes: the film and the record of its last build stay as they are. */
   checkOnly?: boolean;
+  /** The parts, as the clashes of an earlier build name them, whose new version the owner chose over their edit. */
+  replace?: readonly string[];
 }
 
 /** The plain canvas-colour backdrop used when a spec names none. */
@@ -366,14 +368,13 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   }
 
   // The rebuild made the film from its script and design alone. Whatever anybody changed in it since the last build goes back in.
-  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash });
+  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash, replace: new Set(options.replace) });
   if (remade.clashes.length > 0) {
-    const clashes = describeClashes(remade.clashes);
     const status = fail([
-      `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
+      `the film was edited since the last design build, and this build changes the same thing: ${describeClashes(remade.clashes).join("; ")}. ` +
         `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
     ], report.findings);
-    return note({ ...status, clashes });
+    return note({ ...status, clashes: remade.clashes.map(({ part, replaceable }) => ({ part, ...(replaceable ? { replaceable } : {}) })) });
   }
   const notes = unsureNotes(filmId, remade);
   if (remade.kept.length > 0) {

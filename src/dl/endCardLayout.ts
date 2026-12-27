@@ -1,7 +1,7 @@
 /**
  * File Description: Pure geometry for the fixed end card: where the card sits in each format (centred
  * in the stage safe area, clear of the caption card and the reel's action-button strip), the sizes of
- * every part of it, which ink reads on the accent fill, and when and how deep the SUBSCRIBE pill presses. A plain module like
+ * every part of it, which ink reads on the accent fill, and when the SUBSCRIBE pill presses. A plain module like
  * fullScreenHeroLayout.ts, with no Remotion imports, so it is unit testable.
  * Inputs and outputs: format, frame size, rectangles to avoid and the card copy -> EndCardLayout (card rect, slot and part sizes).
  * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts, backend/designCheck/pictures.ts and pictureComposition.ts (the WCAG luminance and contrast).
@@ -15,7 +15,6 @@ import {
   REEL_ACTION_ZONE,
 } from "./captionPlacement";
 import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format, type InsetRect } from "./fullScreenHeroLayout";
-import { easeExpo, frames } from "./motion";
 
 /** Authored sizes at each format's reference width (1920 long, 1080 reel), in pixels. */
 const PARTS: Record<Format, {
@@ -192,14 +191,4 @@ const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 export function subscribePressFrame(card: EndCardSpan, cardWords: CardWord[], subscribe: string, fps: number): number {
   const spoken = cardWords.find((w) => bare(w.text) === bare(subscribe));
   return spoken ? spoken.startFrame : card.from + Math.round((SILENT_PRESS_MS / 1000) * fps);
-}
-
-/** One press of the SUBSCRIBE pill: down fast, back on the curve. */
-const PRESS_MS = 360;
-
-// Depth 0..1 of the press at a frame: a quick dip then a release on the expo curve.
-export function pressDepth(frame: number, pressFrame: number, fps: number): number {
-  const t = (frame - pressFrame) / frames(PRESS_MS, fps);
-  if (t < 0 || t > 1) return 0;
-  return t < 0.25 ? easeExpo(t / 0.25) : 1 - easeExpo((t - 0.25) / 0.75);
 }

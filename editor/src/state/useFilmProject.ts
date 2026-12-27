@@ -1,12 +1,12 @@
 /**
  * File Description: Project state for the Aideos editor.
- * Owns the single source of truth for the open film: its contents, the one labelled undo/redo
+ * Owns the single source of truth for the open film: its contents, the one labelled undo
  * history every screen commits through, the project list and active-project persistence, the
  * autosave round trip to the dev server (ordered and revision-checked through the film sync state
  * machine in filmSyncMachine.ts), and the non-blocking toast queue. Screens never mutate the
  * film directly; they call `commit` with a label so one user gesture is always one undo step and
  * the history surface can name what happened.
- * Inputs and outputs: storage key and initial film -> reactive film project state with undo/redo transaction stack.
+ * Inputs and outputs: storage key and initial film -> reactive film project state with its undo history.
  * Used by: editor/src/App.tsx.
  */
 
@@ -41,7 +41,8 @@ const RECONNECT_DELAY_MS = 4000;
 
 export interface HistoryEntry {
   film: Film;
-  label: string;
+  /** What the step did, in the owner's words; null for one that was made elsewhere and so has no name. */
+  label: string | null;
   at: number;
   /** The chat message this step came from; all its film updates are one step. */
   chatMessage?: string;
@@ -74,12 +75,10 @@ export interface FilmProject {
   isDirty: boolean;
   /** Set while the disk film and the studio's film both changed; resolve with keepMine or takeTheirs. */
   conflict: FilmConflict | null;
-  history: HistoryEntry[];
-  historyIndex: number;
-  canUndo: boolean;
-  canRedo: boolean;
-  undoLabel: string | null;
-  redoLabel: string | null;
+  /** The newest step of this session, which Undo takes back; null when there is none. */
+  lastStep: Omit<HistoryEntry, "film"> | null;
+  /** The revision on disk while it holds exactly the open film, otherwise null. */
+  cleanRev: string | null;
   validation: ProjectValidation;
   durationFrames: number;
   durationSec: number;
@@ -92,9 +91,10 @@ export interface FilmProject {
    * route already wrote exactly this film at that revision: it is committed and the revision followed, not saved again.
    */
   saveFilm: (next: Film, label: string, options?: SaveFilmOptions) => Promise<SaveOutcome>;
-  undo: () => void;
-  redo: () => void;
-  jumpTo: (index: number) => void;
+  /** Takes back one step made by hand and saves it, if it is still the newest one; answers with why not. */
+  undoStep: (step: Pick<HistoryEntry, "at">) => Promise<string | null>;
+  /** Lets the chat take a message back on disk, and follows it: that film becomes the open one without a new step. Answers with why not. */
+  undoMessage: (messageId: string, request: () => Promise<string | null>) => Promise<string | null>;
   save: () => Promise<void>;
   /** Saves open edits before the film is left; false, with a message on screen, when it cannot. */
   settleBeforeLeaving: () => Promise<boolean>;
@@ -243,10 +243,11 @@ interface ChatEdit {
 export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
   // The chat message whose changes arrive now, and what Undo calls them.
   const chatEdit = useRef<ChatEdit | null>(null);
+  // The chat message that is being taken back: the film that arrives now is the one from before it.
+  const undoing = useRef<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([
     { film: initialFilm, label: "Opened project", at: Date.now() },
   ]);
-  const [historyIndex, setHistoryIndex] = useState(0);
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -261,11 +262,9 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const inFlightSave = useRef<Promise<SaveOutcome> | null>(null);
 
   const historyRef = useRef(history);
-  const indexRef = useRef(0);
   historyRef.current = history;
-  indexRef.current = historyIndex;
 
-  const film = history[historyIndex]?.film ?? initialFilm;
+  const film = history[history.length - 1].film;
   const filmRef = useRef(film);
   filmRef.current = film;
 
@@ -289,22 +288,17 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  /** Replace the whole history and the cursor together, keeping the refs in step with the rendered state. */
-  const writeHistory = useCallback((entries: HistoryEntry[], index: number) => {
+  /** Replace the whole history, whose last step is the open film, keeping the refs in step with the rendered state. */
+  const writeHistory = useCallback((entries: HistoryEntry[]) => {
     historyRef.current = entries;
-    indexRef.current = index;
-    filmRef.current = entries[index].film;
+    filmRef.current = entries[entries.length - 1].film;
     setHistory(entries);
-    setHistoryIndex(index);
   }, []);
 
   /** Append a film as one labelled history step without telling the sync machine (callers do that). */
   const pushHistory = useCallback(
-    (next: Film, label: string) => {
-      const truncated = historyRef.current.slice(0, indexRef.current + 1);
-      const appended = [...truncated, { film: next, label, at: Date.now() }];
-      const trimmed = appended.length > HISTORY_LIMIT ? appended.slice(appended.length - HISTORY_LIMIT) : appended;
-      writeHistory(trimmed, trimmed.length - 1);
+    (next: Film, label: string | null) => {
+      writeHistory([...historyRef.current, { film: next, label, at: Date.now() }].slice(-HISTORY_LIMIT));
     },
     [writeHistory],
   );
@@ -318,41 +312,41 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
         // Our own write came back with the backend's measurements: fold those in, keep every newer edit.
         const merged = withMeasurements(current, incoming);
         if (JSON.stringify(parseFilm(merged)) === JSON.stringify(parseFilm(current))) return;
-        writeHistory(
-          historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: merged } : entry)),
-          indexRef.current,
-        );
+        writeHistory(historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: merged } : entry)));
         return;
       }
       if (effect.source === "resolved") {
-        pushHistory(incoming, "Used the version saved elsewhere");
+        pushHistory(incoming, null);
+        return;
+      }
+      const steps = historyRef.current, last = steps[steps.length - 1], previous = steps[steps.length - 2];
+      const isPrevious = previous !== undefined && JSON.stringify(parseFilm(previous.film)) === JSON.stringify(incoming);
+      if (undoing.current) {
+        // The step goes, and nothing takes its place: a new step here would be a way to bring back what was undone.
+        const kept = steps.length > 1 && (last.chatMessage === undoing.current || isPrevious) ? steps.slice(0, -1) : steps;
+        writeHistory(kept.map((entry, i) => (i === kept.length - 1 ? { ...entry, film: incoming } : entry)));
+        undoing.current = null;
         return;
       }
       if (JSON.stringify(incoming) === JSON.stringify(parseFilm(current))) return;
       // Backend measurements update the current gesture without adding a second Undo step.
       if (JSON.stringify(parseFilm(withMeasurements(current, incoming))) === JSON.stringify(incoming)) {
-        writeHistory(
-          historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: incoming } : entry)),
-          indexRef.current,
-        );
+        writeHistory(historyRef.current.map((entry) => (entry.film === current ? { ...entry, film: incoming } : entry)));
         return;
       }
-      const steps = historyRef.current.slice(0, indexRef.current + 1);
-      const last = steps[steps.length - 1];
-      // Undo in the chat goes back to the step before the message, so the arrows show it as undone too. The owner may press it
-      // long after the message ended, so this does not wait for the message: the film is again the one before its step.
-      if (last?.chatMessage && (!chatEdit.current || chatEdit.current.messageId === last.chatMessage) && steps.length > 1 && JSON.stringify(parseFilm(steps[steps.length - 2].film)) === JSON.stringify(incoming)) {
-        writeHistory(historyRef.current, indexRef.current - 1);
+      // The same message was taken back in another window of the Studio.
+      if (last.chatMessage && isPrevious && (!chatEdit.current || chatEdit.current.messageId === last.chatMessage)) {
+        writeHistory(steps.slice(0, -1));
         return;
       }
       if (chatEdit.current) {
         // The agent may write the film several times for one message; for the owner that is one change and one Undo.
         const { messageId, label } = chatEdit.current;
-        const kept = last?.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
-        writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }], kept.length);
+        const kept = last.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
+        writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }]);
         return;
       }
-      pushHistory(incoming, "Live sync update");
+      pushHistory(incoming, null);
       notify("info", `⚡ Live update: ${incoming.title || incoming.id} updated`);
     },
     [notify, pushHistory, writeHistory],
@@ -409,31 +403,11 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     (next: Film, rev: string | null, order: number, seq: number) => {
       const result = dispatchSync({ type: "loaded", seq, rev, order });
       if (result.rejected) return false;
-      writeHistory([{ film: next, label: "Opened project", at: Date.now() }], 0);
+      writeHistory([{ film: next, label: "Opened project", at: Date.now() }]);
       return true;
     },
     [dispatchSync, writeHistory],
   );
-
-  const canUndo = historyIndex > 0;
-  const canRedo = historyIndex < history.length - 1;
-
-  /** Move the history cursor and mark the film edited, unless the film is still loading. */
-  const moveCursor = useCallback(
-    (index: number) => {
-      if (syncRef.current.phase === "loading") return;
-      if (index < 0 || index >= historyRef.current.length || index === indexRef.current) return;
-      writeHistory(historyRef.current, index);
-      dispatchSync({ type: "edited" });
-    },
-    [dispatchSync, writeHistory],
-  );
-
-  /** Step back one labelled edit. */
-  const undo = useCallback(() => moveCursor(indexRef.current - 1), [moveCursor]);
-
-  /** Step forward one labelled edit. */
-  const redo = useCallback(() => moveCursor(indexRef.current + 1), [moveCursor]);
 
   /** Send one film through the sync machine: one request in flight at a time, based on the revision it started from. */
   const runSave = useCallback(
@@ -520,6 +494,52 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const keepMine = useCallback(() => {
     dispatchSync({ type: "keep_mine" });
   }, [dispatchSync]);
+
+  /** Get every edit onto the disk; answers with why it is not there. */
+  const settle = useCallback(async (): Promise<string | null> => {
+    if (inFlightSave.current) await inFlightSave.current;
+    if (!hasUnsavedEdits(syncRef.current)) return null;
+    const saved = await saveWhenReady(false);
+    return saved.ok ? null : saved.reason;
+  }, [saveWhenReady]);
+
+  const undoStep = useCallback<FilmProject["undoStep"]>(
+    async (step) => {
+      if (syncRef.current.phase === "loading") return "The film is still loading.";
+      const steps = historyRef.current;
+      if (steps.length < 2 || steps[steps.length - 1].at !== step.at) return "The film was changed again meanwhile.";
+      writeHistory(steps.slice(0, -1));
+      dispatchSync({ type: "edited" });
+      // On disk before the next Undo is asked for, which may be one that the chat has to take back there.
+      if (syncRef.current.phase !== "conflict") await settle();
+      return null;
+    },
+    [dispatchSync, settle, writeHistory],
+  );
+
+  const undoMessage = useCallback<FilmProject["undoMessage"]>(
+    async (messageId, request) => {
+      const unsaved = await settle();
+      if (unsaved) return unsaved;
+      const id = filmRef.current.id;
+      undoing.current = messageId;
+      try {
+        const refusal = await request();
+        if (refusal) return refusal;
+        const remote = await fetchFilm(id);
+        if (!remote || filmRef.current.id !== id) return null;
+        const film = parseFilm(remote.film);
+        dispatchSync({ type: "external_update", remote: { rev: remote.rev, order: remote.order, film, sameAsLocal: sameFilmContent(filmRef.current, film) } });
+        // A change of a drawing leaves film.json as it was, so no film arrives for it.
+        const steps = historyRef.current;
+        if (steps.length > 1 && steps[steps.length - 1].chatMessage === messageId) writeHistory(steps.slice(0, -1));
+        return null;
+      } finally {
+        undoing.current = null;
+      }
+    },
+    [dispatchSync, settle, writeHistory],
+  );
 
   const setChatEdit = useCallback((edit: ChatEdit | null) => {
     chatEdit.current = edit;
@@ -789,12 +809,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     lastSavedAt,
     isDirty: hasUnsavedEdits(sync),
     conflict: sync.phase === "conflict" ? { remoteFilm: sync.remote.film } : null,
-    history,
-    historyIndex,
-    canUndo,
-    canRedo,
-    undoLabel: canUndo ? history[historyIndex].label : null,
-    redoLabel: canRedo ? history[historyIndex + 1].label : null,
+    lastStep: history.length > 1 ? history[history.length - 1] : null,
+    cleanRev: sync.phase === "clean" ? sync.rev : null,
     validation,
     durationFrames,
     durationSec: durationFrames / (film.fps || DEFAULT_FPS),
@@ -803,9 +819,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     toasts,
     commit,
     saveFilm,
-    undo,
-    redo,
-    jumpTo: moveCursor,
+    undoStep,
+    undoMessage,
     save,
     settleBeforeLeaving,
     selectFilm,

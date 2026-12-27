@@ -330,6 +330,7 @@ journey(
         assert.ok(resolveCaptionPlacement(film(), format).y < before.y);
         assert.equal(film().shots[0].captionPlacement?.[format], undefined, "a drag never writes a shot-only position");
         await page.clickButton("Undo");
+        await page.confirmUndo();
         await saved(page);
         assert.equal(resolveCaptionPlacement(film(), format).y, before.y);
         await page.drag("[data-caption-object]", 0, moveDy);

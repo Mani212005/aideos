@@ -1,6 +1,6 @@
 /**
  * File Description: Browser smoke check and scrub-save-reload journey (J3) for the Aideos Studio.
- * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome, enters through the Signal start page to a fully loaded Films home, and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
+ * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome, enters through the Signal start page to a fully loaded Films home, and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, take back a second split, wait for the autosave, reload the page and require the edit to have survived.
  * Unit tests run in Node and cannot see a crash that only happens in the browser bundle (for example a Node-only import leaking into client code, which blanked the studio after #43), so this loads the real page the way a user does.
  * Inputs and outputs: none -> launches dev server and headless Chrome, returns exit code 0 on success.
  * Used by: npm run smoke:studio, npm run ci (journeys job).
@@ -73,8 +73,8 @@ async function waitForClipCount(page: StudioPage, accept: (count: number) => boo
  * between two window listeners, which can hide a second undo handler on the same key; one dispatched event
  * reaches every listener first, so a duplicate handler undoes twice here every time.
  */
-async function pressShortcut(page: StudioPage, key: string, shift: boolean): Promise<void> {
-  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: ${shift}, bubbles: true, cancelable: true }))`);
+async function pressShortcut(page: StudioPage, key: string): Promise<void> {
+  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
 }
 
 /**
@@ -185,18 +185,14 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
   if (fs.statSync(filmFile).mtimeMs <= savedBefore) problems.push("the autosave reported success but film.json on disk did not change");
 
-  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo and redo, one step each.
+  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo.
   for (let i = 0; i < 15; i++) await page.key("ArrowRight");
   await page.key("s");
   const afterSecond = await waitForClipCount(page, (n) => n > after, "the second split to add clips");
-  await pressShortcut(page, "z", false);
+  await pressShortcut(page, "z");
+  await page.confirmUndo();
   const undone = await waitForClipCount(page, (n) => n < afterSecond, "Ctrl+Z to take back the second split");
   if (undone !== after) problems.push(`one Ctrl+Z left ${undone} clips, expected ${after}: it must undo only the second split`);
-  await pressShortcut(page, "z", true);
-  const redone = await waitForClipCount(page, (n) => n > undone, "Ctrl+Shift+Z to redo the second split");
-  if (redone !== afterSecond) problems.push(`one Ctrl+Shift+Z left ${redone} clips, expected ${afterSecond}`);
-  await pressShortcut(page, "z", false);
-  await waitForClipCount(page, (n) => n === after, "Ctrl+Z to return to the first split");
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave after undo", 15000);
 
   await page.reload();

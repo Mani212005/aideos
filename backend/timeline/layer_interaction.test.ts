@@ -3,7 +3,6 @@
  * Asserts L2-1..L2-11 and named negative cases:
  * - Stored position and derived duration.
  * - Dragging between layers.
- * - Transaction-grouped UpdateActions.
  * - Self-ignoring sticky snapping.
  * - Multi-select relative offset preservation.
  * - Pending overrides live preview isolation.
@@ -22,9 +21,6 @@ import {
   deleteLayerClip,
   rippleDeleteLayerClip,
 } from "./layer_engine";
-import {
-  TimelineTransactionManager,
-} from "./updates";
 import {
   collectSnapTargets,
   calculateStickySnap,
@@ -164,45 +160,6 @@ test("L2-7: Multi-select drag preserves relative offsets between all selected cl
   assert.equal(c1.position, 2.0); // 0 + 2.0
   assert.equal(c2.position, 6.0); // 4.0 + 2.0
   assert.equal(c2.position - c1.position, 4.0);
-});
-
-test("L2-8: One gesture rippling N clips produces one undo transaction", () => {
-  const txManager = new TimelineTransactionManager(50);
-  const film = createMockLayeredFilm();
-
-  const { film: multiMoved, actions, transactionId } = moveMultipleLayerClips(film, ["clip-anim-1", "clip-anim-2"], 3.0);
-  assert.equal(actions.length, 2);
-  assert.equal(actions[0].transactionId, transactionId);
-  assert.equal(actions[1].transactionId, transactionId);
-
-  txManager.commit(film, multiMoved, actions, "Multi-move 2 clips", transactionId);
-  assert.equal(txManager.canUndo(), true);
-
-  const undoRes = txManager.undo(multiMoved);
-  assert.ok(undoRes);
-  assert.deepEqual(undoRes.film, film);
-  assert.equal(undoRes.transaction.id, transactionId);
-});
-
-test("L2-9: Undo restores exact prior state; 50 operations then 50 undos returns deep-equal", () => {
-  const txManager = new TimelineTransactionManager(60);
-  const film = createMockLayeredFilm();
-  let current = film;
-
-  for (let i = 0; i < 50; i++) {
-    const delta = (i % 2 === 0 ? 0.1 : -0.1);
-    const { film: nextFilm, actions, transactionId } = trimLayerClipEdge(current, "clip-anim-1", "right", delta);
-    txManager.commit(current, nextFilm, actions, `Step ${i}`, transactionId);
-    current = nextFilm;
-  }
-
-  for (let i = 0; i < 50; i++) {
-    const res = txManager.undo(current);
-    assert.ok(res);
-    current = res.film;
-  }
-
-  assert.deepEqual(current, film);
 });
 
 test("L2-10: Moving a clip past a later clip on the same layer places it at the target position", () => {
@@ -350,12 +307,6 @@ test("Regression: deleting one half of a linked pair removes both and leaves no 
   assert.equal(deleted.clips.find((c) => c.id === "clip-video-1"), undefined);
   assert.equal(deleted.clips.find((c) => c.id === "clip-video-1-audio"), undefined);
   assert.doesNotThrow(() => validateLayeredFilm(deleted));
-
-  // Deleting only the selected clip must still clear the partner's reference.
-  const { film: single } = deleteLayerClip(film, "clip-video-1", { deleteLinked: false });
-  const survivor = single.clips.find((c) => c.id === "clip-video-1-audio")!;
-  assert.equal(survivor.linkedClipId, null, "a surviving partner must not dangle");
-  assert.doesNotThrow(() => validateLayeredFilm(single));
 });
 
 test("Regression: multi-select drag carries linked partners and preserves relative offsets", () => {

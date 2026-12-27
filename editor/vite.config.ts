@@ -38,7 +38,7 @@ import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { StaleFilmError, readFilm, readStoredFilm, readUneditedFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
-import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
 import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
@@ -472,9 +472,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         }
         const { film: requestedFilm, previewFilm, format, shotId, frame } = parsed.data;
         // This local studio route trusts the server's active-film pointer, never a request's package body.
-        const activeFilmFile = path.resolve(__dirname, '../src/dl/activeFilm.ts');
-        const activeFilmSource = fs.existsSync(activeFilmFile) ? fs.readFileSync(activeFilmFile, 'utf8') : '';
-        const activeFilmId = /from\s+["']\.\/films\/([a-z0-9-]+)["']/.exec(activeFilmSource)?.[1];
+        const activeFilmId = readActiveFilmId();
         const activeFilm = activeFilmId ? readFilm(activeFilmId) : null;
         if (!activeFilm) {
           sendJson(res, 409, { error: 'The studio has no active film to check.' });
@@ -1547,15 +1545,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
 
         // Handle /api/active-film (Get or Set the active film ID)
         if (url === '/api/active-film') {
-          const activeFilmFile = path.resolve(__dirname, '../src/dl/activeFilm.ts');
           if (req.method === 'GET') {
-            let activeId = 'kvcache';
-            if (fs.existsSync(activeFilmFile)) {
-              const content = fs.readFileSync(activeFilmFile, 'utf8');
-              const match = content.match(/from\s+["']\.\/films\/([a-zA-Z0-9_-]+)["']/);
-              if (match) activeId = match[1];
-            }
-            sendJson(res, 200, { ok: true, activeId });
+            sendJson(res, 200, { ok: true, activeId: readActiveFilmId() ?? 'kvcache' });
             return;
           }
           if (req.method === 'POST') {

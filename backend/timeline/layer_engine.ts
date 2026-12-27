@@ -7,7 +7,6 @@
  * - Linked video/audio pairs that stay in sync through move, trim, split and delete.
  * - Deterministic non-overlapping collision resolution that never displaces the anchor the user
  *   just dropped, and ripples every other clip on the layer downstream.
- * - Transaction-grouped UpdateAction recording so one gesture is one undo step.
  * Inputs and outputs: LayeredFilm and layer edit actions -> updated LayeredFilm with rippled collision resolution.
  * Used by: editor/src/state/useLayeredTimeline.ts, editor/src/components/TimelineEditor.tsx, editor/src/components/ClipInspector.tsx, backend/editPlanner/interpreter.ts, backend/timeline/voiceover_engine.ts.
  */
@@ -17,7 +16,6 @@ import { CONVERTED_LAYER_IDS, defaultOnDemandLayer } from "../../src/dl/convertF
 
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
 import {
-  type UpdateAction,
   generateUUID,
   uniqueSuffixedId,
 } from "./updates";
@@ -149,47 +147,20 @@ export function importMediaAssetToLayeredFilm(
   targetLayerId?: string,
 ): {
   film: LayeredFilm;
-  actions: UpdateAction[];
-  transactionId: string;
   videoClipId?: string;
   audioClipId?: string;
 } {
   const newLayers = JSON.parse(JSON.stringify(film.layers)) as Layer[];
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
 
   const slug = asset.filename.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 16);
   const dur = Math.max(MIN_CLIP_DURATION, round3(asset.duration));
   const pos = Math.max(0, round3(positionSec));
 
-  /** Append a layer to the working copy and record the insert action for it. */
-  const appendLayer = (layer: Layer, label: string) => {
+  /** Append a layer to the working copy on a free number. */
+  const appendLayer = (layer: Layer) => {
     layer.number = freeLayerNumber(newLayers, layer.number);
     newLayers.push(layer);
-    actions.push({
-      type: "insert",
-      path: ["layers", newLayers.length - 1],
-      oldValue: null,
-      newValue: layer,
-      transactionId: txId,
-      label,
-      timestamp: Date.now(),
-    });
-  };
-
-  /** Append a clip to the working copy and record the insert action for it. */
-  const appendClip = (clip: Clip, label: string) => {
-    newClips.push(clip);
-    actions.push({
-      type: "insert",
-      path: ["clips", newClips.length - 1],
-      oldValue: null,
-      newValue: clip,
-      transactionId: txId,
-      label,
-      timestamp: Date.now(),
-    });
   };
 
   const explicitLayer = targetLayerId ? newLayers.find((l) => l.id === targetLayerId) : undefined;
@@ -204,7 +175,7 @@ export function importMediaAssetToLayeredFilm(
       explicitLayer ?? newLayers.find((l) => l.id === "layer-video" || l.label.toLowerCase().includes("video"));
     if (!videoLayer) {
       videoLayer = defaultOnDemandLayer(CONVERTED_LAYER_IDS.video);
-      appendLayer(videoLayer, "Create video layer");
+      appendLayer(videoLayer);
     }
 
     // Imported footage audio always gets its own lane, never the voiceover spine: sharing the
@@ -213,7 +184,7 @@ export function importMediaAssetToLayeredFilm(
     let audioLayer = newLayers.find((l) => l.id === "layer-audio-footage");
     if (!audioLayer) {
       audioLayer = defaultOnDemandLayer(CONVERTED_LAYER_IDS.footage);
-      appendLayer(audioLayer, "Create footage audio layer");
+      appendLayer(audioLayer);
     }
 
     const videoClipId = uniqueSuffixedId(`clip-video-${slug}`, newClips.map((c) => c.id));
@@ -247,16 +218,14 @@ export function importMediaAssetToLayeredFilm(
       volume: 1,
     };
 
-    appendClip(videoClip, `Import video clip ${videoClip.id}`);
-    appendClip(audioClip, `Import audio clip ${audioClip.id}`);
+    newClips.push(videoClip);
+    newClips.push(audioClip);
 
     const videoIdx = newClips.findIndex((c) => c.id === videoClipId);
     const audioIdx = newClips.findIndex((c) => c.id === audioClipId);
 
     return {
       film: { ...film, layers: newLayers, clips: resolveLayerCollisions(newClips, [videoIdx, audioIdx]) },
-      actions,
-      transactionId: txId,
       videoClipId,
       audioClipId,
     };
@@ -280,7 +249,7 @@ export function importMediaAssetToLayeredFilm(
         muted: false,
         height: 48,
       };
-      appendLayer(audioLayer, "Create music layer");
+      appendLayer(audioLayer);
     }
 
     const isMusicLane = audioLayer.id === "layer-audio-music";
@@ -305,13 +274,11 @@ export function importMediaAssetToLayeredFilm(
       volume: 1,
     };
 
-    appendClip(audioClip, `Import audio clip ${audioClip.id}`);
+    newClips.push(audioClip);
     const idx = newClips.findIndex((c) => c.id === audioClipId);
 
     return {
       film: { ...film, layers: newLayers, clips: resolveLayerCollisions(newClips, idx) },
-      actions,
-      transactionId: txId,
       audioClipId,
     };
   }
@@ -330,13 +297,11 @@ export function importMediaAssetToLayeredFilm(
     volume: 1,
   };
 
-  appendClip(imageClip, `Import image clip ${imageClip.id}`);
+  newClips.push(imageClip);
   const imageIdx = newClips.findIndex((c) => c.id === imageClipId);
 
   return {
     film: { ...film, layers: newLayers, clips: resolveLayerCollisions(newClips, imageIdx) },
-    actions,
-    transactionId: txId,
     videoClipId: imageClipId,
   };
 }
@@ -347,42 +312,22 @@ export function importMediaAssetToLayeredFilm(
 export function unlinkClips(
   film: LayeredFilm,
   clipId: string,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
   const clip = newClips[clipIndex];
   const partnerId = clip.linkedClipId;
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
 
   clip.linkedClipId = null;
-  actions.push({
-    type: "update",
-    path: ["clips", clipIndex, "linkedClipId"],
-    oldValue: partnerId,
-    newValue: null,
-    transactionId: txId,
-    label: `Unlink ${clip.id}`,
-    timestamp: Date.now(),
-  });
 
   if (partnerId) {
     const partnerIdx = newClips.findIndex((c) => c.id === partnerId);
     if (partnerIdx !== -1) {
       newClips[partnerIdx].linkedClipId = null;
-      actions.push({
-        type: "update",
-        path: ["clips", partnerIdx, "linkedClipId"],
-        oldValue: clip.id,
-        newValue: null,
-        transactionId: txId,
-        label: `Unlink partner ${partnerId}`,
-        timestamp: Date.now(),
-      });
     }
   }
 
-  return { film: { ...film, clips: newClips }, actions, transactionId: txId };
+  return { film: { ...film, clips: newClips } };
 }
 
 /**
@@ -393,7 +338,7 @@ export function moveLayerClip(
   clipId: string,
   newPositionSec: number,
   targetLayerId?: string,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   const sourceClip = film.clips[clipIndex];
 
@@ -407,61 +352,20 @@ export function moveLayerClip(
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
   const targetClip = newClips[clipIndex];
 
-  const oldPos = targetClip.position;
-  const oldLayerId = targetClip.layerId;
-  const nextLayerId = targetLayerId || oldLayerId;
-
   targetClip.position = round3(clampedPos);
-  targetClip.layerId = nextLayerId;
-
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [
-    {
-      type: "update",
-      path: ["clips", clipIndex, "position"],
-      oldValue: oldPos,
-      newValue: targetClip.position,
-      transactionId: txId,
-      label: `Move ${targetClip.id} to ${targetClip.position.toFixed(2)}s`,
-      timestamp: Date.now(),
-    },
-  ];
-
-  if (oldLayerId !== nextLayerId) {
-    actions.push({
-      type: "update",
-      path: ["clips", clipIndex, "layerId"],
-      oldValue: oldLayerId,
-      newValue: nextLayerId,
-      transactionId: txId,
-      label: `Move ${targetClip.id} to layer ${nextLayerId}`,
-      timestamp: Date.now(),
-    });
-  }
+  targetClip.layerId = targetLayerId || targetClip.layerId;
 
   const anchors = [clipIndex];
   const linkedIdx = linkedPartnerIndex(newClips, targetClip);
   if (linkedIdx !== -1) {
     const linkedClip = newClips[linkedIdx];
     assertLayerEditable(film, linkedClip.layerId, "Move");
-    const oldLinkedPos = linkedClip.position;
     linkedClip.position = targetClip.position;
     anchors.push(linkedIdx);
-    actions.push({
-      type: "update",
-      path: ["clips", linkedIdx, "position"],
-      oldValue: oldLinkedPos,
-      newValue: linkedClip.position,
-      transactionId: txId,
-      label: `Move linked ${linkedClip.id}`,
-      timestamp: Date.now(),
-    });
   }
 
   return {
     film: { ...film, clips: resolveLayerCollisions(newClips, anchors) },
-    actions,
-    transactionId: txId,
   };
 }
 
@@ -473,9 +377,9 @@ export function moveMultipleLayerClips(
   film: LayeredFilm,
   clipIds: string[],
   deltaSec: number,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   if (clipIds.length === 0) {
-    return { film, actions: [], transactionId: generateUUID() };
+    return { film };
   }
 
   const moveSet = new Set(clipIds);
@@ -486,7 +390,7 @@ export function moveMultipleLayerClips(
 
   const targetClips = film.clips.filter((c) => moveSet.has(c.id));
   if (targetClips.length === 0) {
-    return { film, actions: [], transactionId: generateUUID() };
+    return { film };
   }
 
   for (const clip of targetClips) {
@@ -499,8 +403,6 @@ export function moveMultipleLayerClips(
   const effectiveDelta = Math.max(-minPos, frameDelta);
 
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
   const anchors: number[] = [];
 
   for (const clip of targetClips) {
@@ -511,22 +413,42 @@ export function moveMultipleLayerClips(
     newClips[idx].position = newPos;
     anchors.push(idx);
 
-    actions.push({
-      type: "update",
-      path: ["clips", idx, "position"],
-      oldValue: oldPos,
-      newValue: newPos,
-      transactionId: txId,
-      label: `Move ${clip.id} to ${newPos.toFixed(2)}s`,
-      timestamp: Date.now(),
-    });
   }
 
   return {
     film: { ...film, clips: resolveLayerCollisions(newClips, anchors) },
-    actions,
-    transactionId: txId,
   };
+}
+
+/**
+ * The source range of a clip after moving one edge by `frameDelta`: the out-point clamps at the media's end when its
+ * length is known; a range under the minimum duration, or an in-point before the media's start, is refused.
+ */
+function trimmedRange(clip: Clip, edge: "left" | "right", frameDelta: number): { start: number; end: number } {
+  if (edge === "right") {
+    let proposedEnd = clip.end + frameDelta;
+    if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
+      proposedEnd = clip.sourceDuration;
+    }
+    if (proposedEnd - clip.start < MIN_CLIP_DURATION - EPS) {
+      throw new TimelineEditError(
+        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
+      );
+    }
+    return { start: clip.start, end: round3(proposedEnd) };
+  }
+  const proposedStart = clip.start + frameDelta;
+  if (proposedStart < -EPS) {
+    throw new TimelineEditError(
+      "Trim rejected: in-point cannot move before the start of the source media",
+    );
+  }
+  if (clip.end - proposedStart < MIN_CLIP_DURATION - EPS) {
+    throw new TimelineEditError(
+      `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
+    );
+  }
+  return { start: round3(proposedStart), end: clip.end };
 }
 
 /**
@@ -540,15 +462,13 @@ export function trimLayerClipEdge(
   clipId: string,
   edge: "left" | "right",
   deltaSec: number,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   assertLayerEditable(film, film.clips[clipIndex].layerId, "Trim");
 
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
   const fps = film.fps || DEFAULT_FPS;
   const frameDelta = Math.round(deltaSec * fps) / fps;
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
   const anchors: number[] = [clipIndex];
 
   const linkedIdx = linkedPartnerIndex(newClips, newClips[clipIndex]);
@@ -557,74 +477,23 @@ export function trimLayerClipEdge(
     anchors.push(linkedIdx);
   }
 
-  /** Apply the trim to one clip, validating bounds and recording its update actions. */
+  /** Apply the trim to one clip, validating its bounds. */
   const applyTrim = (index: number) => {
     const clip = newClips[index];
     const oldPos = clip.position;
-    const oldStart = clip.start;
-    const oldEnd = clip.end;
 
     if (edge === "right") {
-      let proposedEnd = oldEnd + frameDelta;
-      if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
-        proposedEnd = clip.sourceDuration;
-      }
-      if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
-        throw new TimelineEditError(
-          `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-        );
-      }
-      clip.end = round3(proposedEnd);
-      actions.push({
-        type: "update",
-        path: ["clips", index, "end"],
-        oldValue: oldEnd,
-        newValue: clip.end,
-        transactionId: txId,
-        label: `Trim ${clip.id} right edge to ${clip.end.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
+      clip.end = trimmedRange(clip, edge, frameDelta).end;
       return;
     }
 
-    const proposedStart = oldStart + frameDelta;
+    // A negative position is refused before the range is, so its reason wins.
     const proposedPos = oldPos + frameDelta;
     if (proposedPos < -EPS) {
       throw new TimelineEditError("Trim rejected: position cannot be negative");
     }
-    if (proposedStart < -EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: in-point cannot move before the start of the source media`,
-      );
-    }
-    if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-      );
-    }
-
-    clip.start = round3(proposedStart);
+    clip.start = trimmedRange(clip, edge, frameDelta).start;
     clip.position = round3(proposedPos);
-    actions.push(
-      {
-        type: "update",
-        path: ["clips", index, "start"],
-        oldValue: oldStart,
-        newValue: clip.start,
-        transactionId: txId,
-        label: `Trim ${clip.id} start to ${clip.start.toFixed(2)}s`,
-        timestamp: Date.now(),
-      },
-      {
-        type: "update",
-        path: ["clips", index, "position"],
-        oldValue: oldPos,
-        newValue: clip.position,
-        transactionId: txId,
-        label: `Trim ${clip.id} position to ${clip.position.toFixed(2)}s`,
-        timestamp: Date.now(),
-      },
-    );
   };
 
   applyTrim(clipIndex);
@@ -632,8 +501,6 @@ export function trimLayerClipEdge(
 
   return {
     film: { ...film, clips: resolveLayerCollisions(newClips, anchors) },
-    actions,
-    transactionId: txId,
   };
 }
 
@@ -646,7 +513,7 @@ export function splitLayerClipAtTime(
   film: LayeredFilm,
   clipId: string,
   playheadSec: number,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   const clip = film.clips[clipIndex];
   assertLayerEditable(film, clip.layerId, "Split");
@@ -678,8 +545,6 @@ export function splitLayerClipAtTime(
     assertLayerEditable(film, partner.layerId, "Split");
   }
 
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
   const suffix = generateUUID().slice(-4);
 
   /**
@@ -727,137 +592,40 @@ export function splitLayerClipAtTime(
     const higherPair = higher === clipIndex ? [leftClip, rightClip] : [partnerLeft, partnerRight];
     const lowerPair = lower === clipIndex ? [leftClip, rightClip] : [partnerLeft, partnerRight];
 
-    actions.push(
-      {
-        type: "delete",
-        path: ["clips", higher],
-        oldValue: newClips[higher],
-        newValue: null,
-        transactionId: txId,
-        label: `Split ${newClips[higher].id}`,
-        timestamp: Date.now(),
-      },
-      {
-        type: "delete",
-        path: ["clips", lower],
-        oldValue: newClips[lower],
-        newValue: null,
-        transactionId: txId,
-        label: `Split ${newClips[lower].id}`,
-        timestamp: Date.now(),
-      },
-    );
-
     newClips.splice(higher, 1, ...higherPair);
     newClips.splice(lower, 1, ...lowerPair);
 
-    for (const inserted of [...lowerPair, ...higherPair]) {
-      actions.push({
-        type: "insert",
-        path: ["clips", newClips.findIndex((c) => c.id === inserted.id)],
-        oldValue: null,
-        newValue: inserted,
-        transactionId: txId,
-        label: `Insert ${inserted.id}`,
-        timestamp: Date.now(),
-      });
-    }
   } else {
     if (partner) {
       partner.linkedClipId = null;
-      actions.push({
-        type: "update",
-        path: ["clips", partnerIdx, "linkedClipId"],
-        oldValue: clip.id,
-        newValue: null,
-        transactionId: txId,
-        label: `Unlink ${partner.id} because its partner was split`,
-        timestamp: Date.now(),
-      });
     }
-
-    actions.push(
-      {
-        type: "delete",
-        path: ["clips", clipIndex],
-        oldValue: clip,
-        newValue: null,
-        transactionId: txId,
-        label: `Split ${clip.id}`,
-        timestamp: Date.now(),
-      },
-      {
-        type: "insert",
-        path: ["clips", clipIndex],
-        oldValue: null,
-        newValue: leftClip,
-        transactionId: txId,
-        label: `Insert ${leftClip.id}`,
-        timestamp: Date.now(),
-      },
-      {
-        type: "insert",
-        path: ["clips", clipIndex + 1],
-        oldValue: null,
-        newValue: rightClip,
-        transactionId: txId,
-        label: `Insert ${rightClip.id}`,
-        timestamp: Date.now(),
-      },
-    );
 
     newClips.splice(clipIndex, 1, leftClip, rightClip);
   }
 
-  return { film: { ...film, clips: newClips }, actions, transactionId: txId };
-}
-
-export interface DeleteLayerClipOptions {
-  /** Delete the linked partner too. Defaults to true so an A/V pair is removed as one unit. */
-  deleteLinked?: boolean;
+  return { film: { ...film, clips: newClips } };
 }
 
 /**
- * Delete a clip from the layered film, never leaving a dangling link behind.
+ * Delete a clip and its linked partner from the layered film, never leaving a dangling link behind.
+ * `action` names the edit in a locked-lane refusal ("Ripple delete" for a ripple delete).
  */
 export function deleteLayerClip(
   film: LayeredFilm,
   clipId: string,
-  options: DeleteLayerClipOptions = {},
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
-  const deleteLinked = options.deleteLinked ?? true;
+  action = "Delete",
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   const deletedClip = film.clips[clipIndex];
-  assertLayerEditable(film, deletedClip.layerId, "Delete");
+  assertLayerEditable(film, deletedClip.layerId, action);
 
   const partnerIndex = linkedPartnerIndex(film.clips, deletedClip);
   const removeIds = new Set<string>([clipId]);
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [
-    {
-      type: "delete",
-      path: ["clips", clipIndex],
-      oldValue: deletedClip,
-      newValue: null,
-      transactionId: txId,
-      label: `Delete ${clipId}`,
-      timestamp: Date.now(),
-    },
-  ];
 
-  if (partnerIndex !== -1 && deleteLinked) {
+  if (partnerIndex !== -1) {
     const partner = film.clips[partnerIndex];
-    assertLayerEditable(film, partner.layerId, "Delete");
+    assertLayerEditable(film, partner.layerId, action);
     removeIds.add(partner.id);
-    actions.push({
-      type: "delete",
-      path: ["clips", partnerIndex],
-      oldValue: partner,
-      newValue: null,
-      transactionId: txId,
-      label: `Delete linked ${partner.id}`,
-      timestamp: Date.now(),
-    });
   }
 
   const newClips = (JSON.parse(JSON.stringify(film.clips)) as Clip[]).filter((c) => !removeIds.has(c.id));
@@ -865,21 +633,11 @@ export function deleteLayerClip(
   // Any surviving clip that pointed at a removed clip loses its link rather than dangling.
   for (let i = 0; i < newClips.length; i++) {
     if (newClips[i].linkedClipId && removeIds.has(newClips[i].linkedClipId as string)) {
-      const oldValue = newClips[i].linkedClipId;
       newClips[i].linkedClipId = null;
-      actions.push({
-        type: "update",
-        path: ["clips", i, "linkedClipId"],
-        oldValue,
-        newValue: null,
-        transactionId: txId,
-        label: `Unlink ${newClips[i].id} after its partner was deleted`,
-        timestamp: Date.now(),
-      });
     }
   }
 
-  return { film: { ...film, clips: newClips }, actions, transactionId: txId };
+  return { film: { ...film, clips: newClips } };
 }
 
 /** Ripple trim a clip edge and shift subsequent clips on affected lanes by the duration delta. */
@@ -888,7 +646,7 @@ export function rippleTrimLayerClipEdge(
   clipId: string,
   edge: "left" | "right",
   deltaSec: number,
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = requireClipIndex(film, clipId);
   const targetClip = film.clips[clipIndex];
   assertLayerEditable(film, targetClip.layerId, "Ripple trim");
@@ -896,8 +654,6 @@ export function rippleTrimLayerClipEdge(
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
   const fps = film.fps || DEFAULT_FPS;
   const frameDelta = Math.round(deltaSec * fps) / fps;
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
   const affectedLaneIds = new Set<string>([targetClip.layerId]);
 
   const linkedIdx = linkedPartnerIndex(newClips, newClips[clipIndex]);
@@ -918,52 +674,13 @@ export function rippleTrimLayerClipEdge(
     const oldDur = oldEnd - oldStart;
 
     if (edge === "right") {
-      let proposedEnd = oldEnd + frameDelta;
-      if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
-        proposedEnd = clip.sourceDuration;
-      }
-      if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
-        throw new TimelineEditError(
-          `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-        );
-      }
-      clip.end = round3(proposedEnd);
+      clip.end = trimmedRange(clip, edge, frameDelta).end;
       durationDelta = round3(clip.end - oldStart - oldDur);
-      actions.push({
-        type: "update",
-        path: ["clips", index, "end"],
-        oldValue: oldEnd,
-        newValue: clip.end,
-        transactionId: txId,
-        label: `Ripple trim ${clip.id} right edge to ${clip.end.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
       return;
     }
 
-    const proposedStart = oldStart + frameDelta;
-    if (proposedStart < -EPS) {
-      throw new TimelineEditError(
-        "Trim rejected: in-point cannot move before the start of the source media",
-      );
-    }
-    if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-      );
-    }
-
-    clip.start = round3(proposedStart);
+    clip.start = trimmedRange(clip, edge, frameDelta).start;
     durationDelta = round3(oldEnd - clip.start - oldDur);
-    actions.push({
-      type: "update",
-      path: ["clips", index, "start"],
-      oldValue: oldStart,
-      newValue: clip.start,
-      transactionId: txId,
-      label: `Ripple trim ${clip.id} start to ${clip.start.toFixed(2)}s`,
-      timestamp: Date.now(),
-    });
   };
 
   applyTrim(clipIndex);
@@ -977,24 +694,12 @@ export function rippleTrimLayerClipEdge(
     if (anchorIndices.has(i)) continue;
     const clip = newClips[i];
     if (affectedLaneIds.has(clip.layerId) && clip.position >= origPos + origOldDur - EPS) {
-      const oldPos = clip.position;
       clip.position = Math.max(0, round3(clip.position + durationDelta));
-      actions.push({
-        type: "update",
-        path: ["clips", i, "position"],
-        oldValue: oldPos,
-        newValue: clip.position,
-        transactionId: txId,
-        label: `Ripple shift ${clip.id} by ${durationDelta > 0 ? "+" : ""}${durationDelta.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
     }
   }
 
   return {
     film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
   };
 }
 
@@ -1002,72 +707,23 @@ export function rippleTrimLayerClipEdge(
 export function rippleDeleteLayerClip(
   film: LayeredFilm,
   clipId: string,
-  options: DeleteLayerClipOptions = {},
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
-  const deleteLinked = options.deleteLinked ?? true;
-  const clipIndex = requireClipIndex(film, clipId);
-  const deletedClip = film.clips[clipIndex];
-  assertLayerEditable(film, deletedClip.layerId, "Ripple delete");
-
-  const partnerIndex = linkedPartnerIndex(film.clips, deletedClip);
-  const removeIds = new Set<string>([clipId]);
-  if (deleteLinked && partnerIndex !== -1) {
-    assertLayerEditable(film, film.clips[partnerIndex].layerId, "Ripple delete");
-    removeIds.add(film.clips[partnerIndex].id);
-  }
-
+): { film: LayeredFilm } {
+  const deletedClip = film.clips[requireClipIndex(film, clipId)];
   const deletedDur = clipDuration(deletedClip);
   const deletedPos = deletedClip.position;
-  const affectedLaneIds = new Set<string>([deletedClip.layerId]);
-  if (deleteLinked && partnerIndex !== -1) {
-    affectedLaneIds.add(film.clips[partnerIndex].layerId);
-  }
+  const { film: removed } = deleteLayerClip(film, clipId, "Ripple delete");
 
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
+  // The lanes of every removed clip: the clip's own and, when its partner went too, the partner's.
+  const kept = new Set(removed.clips.map((c) => c.id));
+  const affectedLaneIds = new Set(film.clips.filter((c) => !kept.has(c.id)).map((c) => c.layerId));
 
-  for (const id of removeIds) {
-    const idx = film.clips.findIndex((c) => c.id === id);
-    if (idx !== -1) {
-      actions.push({
-        type: "delete",
-        path: ["clips", idx],
-        oldValue: film.clips[idx],
-        newValue: null,
-        transactionId: txId,
-        label: `Ripple delete ${id}`,
-        timestamp: Date.now(),
-      });
+  // Shift subsequent clips on affected lanes
+  removed.clips.forEach((clip) => {
+    if (affectedLaneIds.has(clip.layerId) && clip.position >= deletedPos + deletedDur - EPS) {
+      clip.position = Math.max(0, round3(clip.position - deletedDur));
     }
-  }
+  });
 
-  const newClips: Clip[] = [];
-  for (let i = 0; i < film.clips.length; i++) {
-    const clip = film.clips[i];
-    if (removeIds.has(clip.id)) continue;
-    const cloned = JSON.parse(JSON.stringify(clip)) as Clip;
-    if (cloned.linkedClipId && removeIds.has(cloned.linkedClipId)) {
-      cloned.linkedClipId = null;
-    }
-
-    // Shift subsequent clips on affected lanes
-    if (affectedLaneIds.has(cloned.layerId) && cloned.position >= deletedPos + deletedDur - EPS) {
-      const oldPos = cloned.position;
-      cloned.position = Math.max(0, round3(cloned.position - deletedDur));
-      actions.push({
-        type: "update",
-        path: ["clips", newClips.length, "position"],
-        oldValue: oldPos,
-        newValue: cloned.position,
-        transactionId: txId,
-        label: `Ripple shift ${cloned.id} left by ${deletedDur.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
-    }
-
-    newClips.push(cloned);
-  }
-
-  return { film: { ...film, clips: newClips }, actions, transactionId: txId };
+  return { film: removed };
 }
 

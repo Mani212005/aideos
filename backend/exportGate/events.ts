@@ -92,9 +92,9 @@ export function evidenceEvents(evidence: CinemaEvidence): VisualEvent[] {
 // Lists when a new caption phrase appears in a canvas film. Unmeasured text breaks at pauses and punctuation only, so a real 9:16 caption changes at least this often.
 export function filmCaptionTimes(film: Film, format: DeliveryFormat): number[] {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const { width, height } = VIEWPORT[format];
+  const { width } = VIEWPORT[format];
   return buildCaptionPhrases({
-    words: captionWordsForFilm(film), fps: film.fps, width, format, fontSize: Math.round(Math.min(width, height) * 0.042),
+    words: captionWordsForFilm(film), fps: film.fps, width, format,
     placementAt: (frame) => resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id), measure: () => Number.NaN,
   }).map((phrase) => phrase.startFrame / film.fps);
 }

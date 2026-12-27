@@ -137,7 +137,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
       const { out, takenBack } = done;
       if (name === "aideos_write_script" && !out.isError) seen.set(SCRIPT, readScriptText(packageDir(film)));
       if (name !== "aideos_design_build" || !out.isError) return out;
-      return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild, takenBack).map((line) => ({ type: "text" as const, text: line }))] };
+      return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild, takenBack, false).map((line) => ({ type: "text" as const, text: line }))] };
     });
   }) as McpServer["registerTool"];
 

@@ -21,6 +21,8 @@ export interface EditClash {
   remade?: unknown;
   /** What to do about it, when that differs from the usual advice. */
   todo?: string;
+  /** True when the new version can take the place of the edit, if its maker wants that. */
+  replaceable?: true;
 }
 
 /** A newly made film with the edits in it. */
@@ -63,8 +65,46 @@ function isBag(value: unknown): value is Bag {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Chooses between three versions of one value, going into objects and lists of equal length so that edits side by side both stay. Undefined means the value is absent.
-function choose(unedited: unknown, current: unknown, remade: unknown, into: { kept: boolean; clashes: Array<{ at: string; film: unknown; remade: unknown }> }, at = ""): unknown {
+// What the comparison of one part found.
+interface Found {
+  kept: boolean;
+  /** The parts whose new version was chosen over the edit. */
+  replace: ReadonlySet<string>;
+  partOf: (at: string) => string;
+  clashes: Array<{ at: string; film: unknown; remade: unknown }>;
+}
+
+// What tells an entry of a list from the others: its id, or for a sound effect its sound. Music sections have none, because two versions of them put together would play over each other.
+function nameOf(entry: unknown): unknown {
+  return isBag(entry) ? entry.id ?? entry.clipId ?? entry.assetId ?? (entry.timeSec === undefined ? undefined : entry.item) : undefined;
+}
+
+// Finds what each entry of a list became in a changed list: the one that is still the same, else the next one with the same name.
+function sameEntries(before: unknown[], after: unknown[]): Map<unknown, unknown> {
+  const found = new Map<unknown, unknown>(), left = new Set(after);
+  for (const same of [isDeepStrictEqual, (a: unknown, b: unknown) => nameOf(a) === nameOf(b)]) {
+    for (const entry of before) {
+      const match = found.has(entry) ? undefined : [...left].find((one) => same(entry, one));
+      if (match === undefined) continue;
+      found.set(entry, match);
+      left.delete(match);
+    }
+  }
+  return found;
+}
+
+// Brings two changed versions of a list of named entries together: what either side added or took out counts, and an entry both have is compared on its own.
+function chooseEntries(unedited: unknown[], current: unknown[], remade: unknown[], into: Found, at: string): unknown[] {
+  const inCurrent = sameEntries(unedited, current), inRemade = sameEntries(unedited, remade);
+  const settled = new Map(unedited.map((entry) => [inRemade.get(entry) ?? entry, choose(entry, inCurrent.get(entry), inRemade.get(entry), into, `${at} ${String(nameOf(entry))}`)]));
+  const old = new Set(inCurrent.values()), added = current.filter((entry) => !old.has(entry) && !remade.some((one) => !settled.has(one) && isDeepStrictEqual(one, entry)));
+  if (added.length > 0) into.kept = true;
+  const takenOut = unedited.filter((entry) => !inRemade.has(entry));
+  return [...[...remade, ...takenOut].map((entry) => (settled.has(entry) ? settled.get(entry) : entry)).filter((entry) => entry !== undefined), ...added];
+}
+
+// Chooses between three versions of one value, going into objects and lists so that edits side by side both stay. Undefined means the value is absent.
+function choose(unedited: unknown, current: unknown, remade: unknown, into: Found, at = ""): unknown {
   if (isDeepStrictEqual(current, remade) || isDeepStrictEqual(unedited, current)) return remade;
   if (isDeepStrictEqual(unedited, remade)) {
     into.kept = true;
@@ -83,6 +123,8 @@ function choose(unedited: unknown, current: unknown, remade: unknown, into: { ke
   if (Array.isArray(unedited) && Array.isArray(current) && Array.isArray(remade) && unedited.length === current.length && current.length === remade.length) {
     return remade.map((value: unknown, i) => choose(unedited[i], current[i], value, into, `${at} ${i + 1}`));
   }
+  if (Array.isArray(unedited) && Array.isArray(current) && Array.isArray(remade) && [...unedited, ...current, ...remade].every((entry) => nameOf(entry) !== undefined)) return chooseEntries(unedited, current, remade, into, at);
+  if (into.replace.has(into.partOf(at.trim()))) return remade;
   into.clashes.push({ at: at.trim(), film: current, remade });
   return current;
 }
@@ -216,8 +258,9 @@ export function withUncutArtwork(film: Film): { film: Film; uncut: Uncut } {
 /**
  * Puts the edits of the film on disk into a newly made film. `followCut` lets the new artwork, camera and sound follow the cuts of the film on disk, and `uncut` says which parts of that film are given as they were before them. `undesigned` says the new film was made from the script alone:
  * an edit to something a design writes is then kept without a verdict, because the design that follows is what it must be compared with.
+ * `replace` names parts, as a clash names them, whose new version somebody chose over the edit.
  */
-export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Film, { undesigned = false, followCut = false, uncut = { scene: false, captions: false } }: { undesigned?: boolean; followCut?: boolean; uncut?: Uncut } = {}): KeptEdits {
+export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Film, { undesigned = false, followCut = false, uncut = { scene: false, captions: false }, replace = new Set() }: { undesigned?: boolean; followCut?: boolean; uncut?: Uncut; replace?: ReadonlySet<string> } = {}): KeptEdits {
   // Compares what the files hold: an absent key and an undefined one are the same.
   const [unedited, current, remade] = [uneditedFilm, currentFilm, remadeFilm].map((film) => JSON.parse(JSON.stringify(film)) as Film);
   for (const film of [unedited, current]) {
@@ -242,9 +285,9 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
       if (!isDeepStrictEqual(now, next)) kept.push(part);
       return now;
     }
-    const into = { kept: false, clashes: [] as Array<{ at: string; film: unknown; remade: unknown }> };
+    const into: Found = { kept: false, clashes: [], replace, partOf: (at) => (at && !designs ? `${part}: ${at}` : part) };
     const value = choose(before, now, next, into);
-    if (into.clashes.length > 0) clashes.push(...into.clashes.map(({ at, ...clash }) => ({ part: at && !designs ? `${part}: ${at}` : part, ...clash })));
+    if (into.clashes.length > 0) clashes.push(...into.clashes.map(({ at, ...clash }) => ({ part: into.partOf(at), ...clash, replaceable: true as const })));
     else if (into.kept) kept.push(part);
     return value;
   };

@@ -165,6 +165,14 @@ test("the studio's own write coming back over the event stream is absorbed, neve
   assert.deepEqual(echo.effects, [{ kind: "absorb", film: { id: "demo", n: 2 } }]);
 });
 
+test("the studio's own film put back after another writer's is a new film for it: an Undo is shown", () => {
+  const saved = run([{ type: "edited" }, { type: "save_started", seq: 1 }, { type: "save_succeeded", seq: 1, rev: "r2", order: 2 }], loaded("r1"));
+  const agent = transition(saved, { type: "external_update", remote: remote("r3", 3) });
+  const undone = transition(agent.state, { type: "external_update", remote: remote("r2", 4) });
+  assert.equal(undone.effects[0]?.kind, "adopt");
+  assert.equal(baseRevision(undone.state), "r2");
+});
+
 test("an event with the revision the studio already has is ignored", () => {
   const clean = loaded("r1");
   const result = transition(clean, { type: "external_update", remote: remote("r1", 1) });

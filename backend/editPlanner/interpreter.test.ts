@@ -10,53 +10,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
+import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 import { buildEditContext } from "../editContext/buildEditContext";
+import { spokenWords } from "../editContext/spokenWords";
 import type { EditOp } from "./schema";
-
-/**
- * Creates a standard linked video+audio LayeredFilm fixture for interpreter testing.
- */
-function createLinkedFixture(): LayeredFilm {
-  const videoClip: Clip = {
-    id: "clip-video-main",
-    layerId: "layer-video",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "video",
-    payload: { src: "media/interview.mp4" },
-    linkedClipId: "clip-audio-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  const audioClip: Clip = {
-    id: "clip-audio-main",
-    layerId: "layer-audio-footage",
-    position: 0,
-    start: 0,
-    end: 12,
-    kind: "audio",
-    payload: { src: "media/interview.mp4", channel: "external" },
-    linkedClipId: "clip-video-main",
-    opacity: 1,
-    volume: 1,
-  };
-
-  return {
-    id: "test-interpreter-film",
-    title: "Interpreter Test Film",
-    fps: 30,
-    accent: "#635BFF",
-    canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
-    chapters: [],
-    layers: [
-      { id: "layer-video", number: 15, label: "Video Footage", locked: false, hidden: false, muted: false, height: 72 },
-      { id: "layer-audio-footage", number: 5, label: "Footage Audio", locked: false, hidden: false, muted: false, height: 48 },
-    ],
-    clips: [videoClip, audioClip],
-  };
-}
 
 test("interpreter: add_text_overlay adds text clip and creates lane if missing", () => {
   const film = createLinkedFixture();
@@ -304,4 +261,44 @@ test("interpreter: add_caption_track clamps adjacent subtitle cue durations to p
   const subtitles = result.film.clips.filter((c) => c.kind === "subtitle");
   assert.equal(subtitles.length, 2);
   assert.ok(subtitles[0].position + (subtitles[0].end - subtitles[0].start) <= subtitles[1].position, "First subtitle must not overlap second subtitle");
+});
+
+// Two scenes with one voice, whose cut falls into the last word of the first, as in the trial film "Forty years of light".
+const RECORDING = [["in", 5, 6.7], ["a", 6.75, 6.9], ["mistake", 6.96, 7.63], ["One", 7.8, 8], ["foggy", 8, 8.4], ["night", 8.4, 9.9]].map(([word, start, end]) => ({ word: String(word), start: Number(start), end: Number(end) }));
+function spokenFilm(): LayeredFilm {
+  const clip = (id: string, layerId: string, position: number, end: number, rest: Pick<Clip, "kind" | "payload">, start = 0) => ({ id, layerId, position, start, end, opacity: 1, volume: 1, ...rest }) as Clip;
+  const scene = (id: string) => ({ kind: "animation", payload: { shotId: id, look: ["n1"], stage: "none", move: "cut", drift: false, zoom: 1, blocks: [] } }) as unknown as Pick<Clip, "kind" | "payload">;
+  const sound = (channel: "voiceover" | "music" | "sfx") => ({ kind: "audio", payload: { src: `${channel}.wav`, channel } }) as Pick<Clip, "kind" | "payload">;
+  const lane = (id: string, number: number) => ({ id, number, label: id, locked: false, hidden: false, muted: false, height: 48 });
+  return {
+    ...createLinkedFixture(),
+    layers: [lane("layer-animation-main", 10), lane("layer-audio-spine", 1), lane("layer-audio-music", 2), lane("layer-audio-sfx", 3)],
+    clips: [
+      clip("scene-1", "layer-animation-main", 0, 7.43, scene("one")), clip("scene-2", "layer-animation-main", 7.43, 9, scene("two")),
+      clip("voice", "layer-audio-spine", 0, 16.43, sound("voiceover")), clip("music", "layer-audio-music", 0, 16.43, sound("music")),
+      clip("click", "layer-audio-sfx", 7.5, 0.5, sound("sfx")), clip("early", "layer-audio-sfx", 2, 0.5, sound("sfx")),
+    ],
+  };
+}
+const spokenContext = (film: LayeredFilm) => buildEditContext(film, spokenWords(film, RECORDING), [], [], { fps: 30, durationSec: 16.43 }, RECORDING);
+const heard = (film: LayeredFilm) => spokenWords(film, RECORDING).map(({ word, start, end }) => [word, start, Number((end - start).toFixed(3))]);
+
+test("a picture stands one second longer: the voice goes on from its pause, no word is touched, and what belongs to the next scene comes with it", () => {
+  const film = spokenFilm();
+  const { film: held, rejected } = applyEditProgram(film, [{ op: "hold_picture", atSec: 7, seconds: 1 }], spokenContext(film));
+  assert.deepEqual(rejected, []);
+  const at = (id: string) => held.clips.filter((clip) => clip.id.startsWith(id)).map(({ position, start, end }) => [position, Number((end - start).toFixed(3))]);
+  assert.deepEqual([at("scene-1"), at("scene-2")], [[[0, 8.43]], [[8.43, 9]]]);
+  assert.deepEqual(at("voice"), [[0, 7.68], [8.68, 8.75]]);
+  assert.deepEqual([at("music"), at("click"), at("early")], [[[0, 17.43]], [[8.5, 0.5]], [[2, 0.5]]]);
+  assert.deepEqual(heard(held), heard(film).map(([word, start, length], i) => [word, i < 3 ? start : Number(start) + 1, length]));
+});
+
+test("a cut that would fall into a word goes into the pause beside it, also after an earlier step moved the voice, and is refused where the voice does not pause", () => {
+  const film = spokenFilm();
+  const split = applyEditProgram(film, [{ op: "hold_picture", atSec: 7, seconds: 1 }, { op: "split_at", atSec: 8.9 }], spokenContext(film));
+  assert.match(split.warnings.join(), /"One"[^]*pause at 8\.75 s/);
+  assert.equal(heard(split.film).length, RECORDING.length);
+  const { rejected } = applyEditProgram(film, [{ op: "split_at", atSec: 9.2 }], spokenContext(film));
+  assert.match(rejected[0].reason, /no pause near 9\.20 s[^]*7\.75 s and 9\.95 s/);
 });

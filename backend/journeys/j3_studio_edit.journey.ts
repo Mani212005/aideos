@@ -162,6 +162,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
       assert.ok(score >= PREVIEW_SSIM_MIN, `the reloaded preview does not match the native export of the edited film (SSIM ${score}, under ${PREVIEW_SSIM_MIN})`);
 
       await page.eval(`[...${card}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Undo').click()`);
+      await page.confirmUndo();
       await page.waitFor(panelSays("Undone. The film is as it was before."), "the undo to be confirmed");
       assert.equal(accentOnDisk(), accentBefore, "the undo did not reach film.json");
       assertNoErrors(page, serverLog());

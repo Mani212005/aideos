@@ -144,7 +144,7 @@ export function CaptionObject({
   const measured = wordWidths && words.every((word) => wordWidths.widths.has(word.text)) ? wordWidths.widths : null;
   // phraseLayoutKey is the only film-derived input that changes phrase wrapping, so it stands in for the film here.
   const phrases = useMemo(() => measured ? buildCaptionPhrases({
-    words, fps, width: CAPTION_FRAMES[format].width, format, fontSize: 45,
+    words, fps, width: CAPTION_FRAMES[format].width, format,
     placementAt: (startFrame) => resolveCaptionPlacement(shownFilmRef.current, format, shotAt(timeline, startFrame)?.shot.id),
     measure: (text) => measured.get(text) ?? Number.NaN,
     // eslint-disable-next-line react-hooks/exhaustive-deps
