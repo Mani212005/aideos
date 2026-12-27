@@ -99,7 +99,10 @@ aideos channel rule <slug> ending --remove
 
 Changing the sentence of a rule keeps its settings and tools. Two rules cannot fix the same setting differently.
 
-Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate` (0.7 to 1.5), `music` and `sfx` (on, off).
+Settings a rule can fix: `cta` (on, off), `tempo` (quick, free), `narrationRate` (0.7 to 1.5), `music` and `sfx` (on, off),
+and for Cinema films `cadence` (`smooth-60` at 60 fps, `cinema-30` at 30 fps, `on-2s` and `on-3s` at 30 fps holding each
+drawn picture 2 or 3 frames, never across a cut; the manifest must then set that fps):
+`aideos channel rule <slug> motion "Our films move on twos, like drawn animation." --set cadence=on-2s`.
 A rule wins over what a run asks for (`--speed`, `--production`), and the run says so. A film on a channel without a rule, or on no channel, has no
 closing request, no end card, speech at the speed it was spoken and a pace of its own. Films started before this keep theirs, also when
 their owner answers the [vision questions](MAKING_FILMS.md#what-the-film-should-be) later.

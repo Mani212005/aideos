@@ -1,6 +1,6 @@
 /**
  * File Description: Verifiable sidecar evidence writer and hash validator (aideos.cinema-evidence/1) stored alongside every rendered Cinema MP4.
- * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing).
+ * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the film's cadence).
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
@@ -102,6 +102,8 @@ export interface CinemaEvidence {
   camera: EvidenceCameraMoveRecord[];
   pacing: EvidencePacing;
   claims: CinemaClaim[];
+  /** The film's cadence (frame rate and picture hold), from a channel rule or the run; absent when it has none. */
+  cadence?: { id: string; fps: number; holdFrames: number };
   hudCheck: HudCheckSummary;
   audio: {
     sampleRate: number;
@@ -199,8 +201,9 @@ export function writeCinemaEvidence(params: {
   audioMetrics: AudioMasterMetrics;
   renderMetrics: RenderStageMetrics;
   atlasBackend?: "pillow" | "software";
+  cadence?: CinemaEvidence["cadence"];
 }): CinemaEvidence {
-  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend } = params;
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence } = params;
   const mp4Sha256 = computeFileSha256(mp4Path);
 
   const sx = width / timeline.manifest.width;
@@ -295,6 +298,7 @@ export function writeCinemaEvidence(params: {
     captions,
     cues,
     camera,
+    ...(cadence ? { cadence: { id: cadence.id, fps: cadence.fps, holdFrames: cadence.holdFrames } } : {}),
     pacing: measureVisualPacing(timeline),
     claims: timeline.manifest.claims,
     hudCheck,
