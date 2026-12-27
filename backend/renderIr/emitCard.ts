@@ -1,7 +1,7 @@
 /**
  * File Description: What every text card of the Render IR emitter shares: the layout context (the format, the layout tokens, the text measurer and the generated assets), the font asset ids and their weights, whether a film sets text in the italic serif, the shared entrance progress and its dense keyframes, Blink's pixel snapping of text and box edges, Blink's normal line height, and the wrapping of an uppercase mono label.
  * Inputs and outputs: a card's layout context, numbers and strings -> font ids, snapped coordinates, entrance keyframes and the wrapped lines of a label (a label that cannot be wrapped is refused as unsupported).
- * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts and backend/renderIr/emitStatCounter.ts (the layout context, the font ids and the entrance keyframes).
+ * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
  */
 
 import type { Film } from "../../src/dl/schema";
@@ -40,6 +40,9 @@ export const sansId = (weight: number) => `geist-${weight}`;
 export const monoId = (weight: number) => `mono-${weight}`;
 export const SANS_WEIGHTS = [400, 500, 600, 700];
 export const MONO_WEIGHTS = [400, 500, 700];
+
+/** JetBrains Mono's advance for every Latin glyph, in em (600 of 1000 units): a mono run's width needs no measuring. */
+export const MONO_ADVANCE_EM = 0.6;
 
 /** Block kinds whose text is set in the italic serif. */
 const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);

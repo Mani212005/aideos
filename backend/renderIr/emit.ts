@@ -15,7 +15,7 @@ import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
-import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
+import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor } from "../../src/dl/tokens";
 import { DRIFT, MS, frames } from "../../src/dl/motion";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
@@ -32,7 +32,7 @@ import { firstUnsupportedBreakChar } from "./lineBreaks";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
-import { mathChildren, mathLayout, mathTextProblem } from "./emitMath";
+import { mathLayout, mathNodes, mathTextProblem } from "./emitMath";
 import { SERIF_FONT_ID } from "./emitSerifFlow";
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
@@ -40,7 +40,7 @@ import { distributionHeight, distributionNode, distributionNoteRefusal, distribu
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
 import { panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
 import { PANEL_GAP_GRID, stagePanelAt, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
-import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
+import { isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
@@ -54,7 +54,9 @@ import { MONO_WEIGHTS, SANS_WEIGHTS, blinkNormalLineHeight, monoId, motionTrack,
 import { bodyLayout, bodyNodes, bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
 import { overlayTextNodes, textRevealLayout, textRevealNodes } from "./emitTextReveal";
 import { statCounterHeight, statCounterNodes } from "./emitStatCounter";
-import { insetContentRect, insetMotion, insetPanel, panelColumnBox, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
+import { tokenStripLayout, tokenStripNodes, tokenStripTooWide } from "./emitTokenStrip";
+import { layerStackNodes, layerStackTooTall, layerStackTooWide } from "./emitLayerStack";
+import { insetContentRect, insetMotion, insetPanel, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 export { NATIVE_FONT_FILES, NativeUnsupportedError };
@@ -309,345 +311,6 @@ function scaleBarNodes(ctx: LayoutCtx, id: string, block: ScaleBarBlock, start: 
   const grow = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * block.value;
   const colours = { rule: ctx.tokens.rule(2), accent: ctx.accent, tick: ctx.tokens.faint, font: "JetBrains Mono" };
   return svgDeviceNode(ctx, id, from, fit, scaleBarAsset(block, colours, grow, span.from, span.to, fit.viewport));
-}
-
-/** JetBrains Mono's advance for every Latin glyph, in em (600 of 1000 units): a mono run's width needs no measuring. */
-const MONO_ADVANCE_EM = 0.6;
-
-/**
- * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
- * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
- */
-function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
-  if (!block.caption) return undefined;
-  // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
-  if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
-  const available = panelColumnBox(layout, format, stage, captions).w;
-  const size = Number(layout.label().fontSize);
-  const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
-  return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column, which is not measured against Remotion yet` : undefined;
-}
-
-/**
- * Why a LayerStack cannot be laid out natively in its panel, or undefined: the stack plus the 2.5-grid gap and its label column
- * must fit the column (else Remotion shrinks the stack), and a named bar's label and dimension must fit one line in the bar
- * (else the text overflows or wraps). Neither is measured, so both are refused. Uses the mono advance, so it runs before any measuring.
- */
-function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
-  const available = panelColumnBox(layout, format, stage, captions).w;
-  const named = block.layers ?? [];
-  const rows = named.length > 0 ? named.length : block.count ?? 32;
-  const stackW = Math.min(layout.px(named.length > 0 ? 640 : 460), (named.length > 0 ? 0.8 : 0.6) * available);
-  const labelSize = Number(layout.label().fontSize);
-  const labelEm = MONO_ADVANCE_EM + 0.14;
-  const labelColW = Math.max((block.topLabel ?? "").length, (block.bottomLabel ?? "").length, `${rows} / ${rows}`.length) * labelEm * labelSize;
-  const needed = stackW + layout.grid * 2.5 + labelColW;
-  if (needed > available) return `a LayerStack ${Math.round(needed)} px wide (stack, gap and label column) does not fit its ${Math.round(available)} px column, so Remotion shrinks it, which is not measured against Remotion yet`;
-  const barSize = layout.type("body").fontSize * 0.85;
-  const barContentW = stackW - 2 - 3 * layout.grid;
-  for (const layer of named) {
-    const label = typeof layer === "string" ? layer : layer.label;
-    const dim = typeof layer === "string" ? undefined : layer.dim;
-    const textW = (label.length + (dim ? dim.length : 0)) * MONO_ADVANCE_EM * barSize + (dim ? layout.grid : 0);
-    if (textW > barContentW) return `a LayerStack bar ${JSON.stringify(label)} has text ${Math.round(textW)} px wide in a ${Math.round(barContentW)} px bar, which overflows or wraps and is not measured against Remotion yet`;
-  }
-  return undefined;
-}
-
-/**
- * Why a named LayerStack cannot be laid out natively by its height, or undefined: its bars' minimum heights (28 px with a 6 px
- * gap) must fit the panel's content height (else the panel clips the overflow). This is the bound for a stack that has the
- * panel to itself; any stack (named or anonymous, whose bars are 3 px with 3 px gaps) is also checked against its own share
- * when the column is laid out.
- */
-function layerStackTooTall(block: { layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
-  const rows = (block.layers ?? []).length;
-  if (rows === 0) return undefined;
-  const available = panelColumnBox(layout, format, stage, captions).h;
-  const needed = rows * layout.px(28) + (rows - 1) * layout.px(6);
-  return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
-}
-
-/**
- * A TokenStrip's layout (devices.tsx `TokenStrip`, P2.5b): mono chips (0.9 of the body size, padding one grid by 1.5 grid,
- * a 1 px border, the chip radius times 0.6) in a wrapping row with a one-grid gap, and an optional label-style caption two
- * grids below. The block is as wide as its widest content up to the column (`fit-content`) and centred in it; chips wrap
- * greedily and sit at the left of each row; the caption sits at the block's left.
- */
-function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; caption?: string }, rect: { x: number; y: number; w: number; h: number }) {
-  const g = ctx.layout.grid;
-  const size = ctx.layout.type("body").fontSize * 0.9;
-  const font = monoId(400);
-  // Blink's `line-height: normal` is the rounded ascent plus the rounded descent (JetBrains Mono has no line gap): 28 px at the
-  // reel's 21.6 px, where the native line metrics round the sum instead (29).
-  const metrics = ctx.metrics(font, size);
-  const m = { ...metrics, height: Math.round(metrics.ascent) + Math.round(metrics.descent) };
-  const chipH = m.height + 2 * g + 2;
-  const chips = block.tokens.map((text) => {
-    const textW = ctx.width_({ text, font, size, letterSpacing: 0 });
-    return { text, textW, w: textW + 3 * g + 2 };
-  });
-  const labelSize = Number(ctx.layout.label().fontSize);
-  const labelM = ctx.metrics(font, labelSize);
-  const caption = block.caption ? block.caption.toUpperCase() : "";
-  const captionW = caption ? ctx.width_({ text: caption, font, size: labelSize, letterSpacing: 0.14 * labelSize }) : 0;
-  let rowMax = 0;
-  let rowX = 0;
-  for (const c of chips) {
-    rowMax = rowX + c.w;
-    rowX += c.w + g;
-  }
-  const width = Math.min(Math.max(rowMax, captionW), rect.w);
-  const placed: Array<{ text: string; textW: number; w: number; x: number; y: number }> = [];
-  let x = 0;
-  let y = 0;
-  for (const chip of chips) {
-    if (x > 0 && x + chip.w > width) {
-      x = 0;
-      y += chipH + g;
-    }
-    placed.push({ ...chip, x, y });
-    x += chip.w + g;
-  }
-  const rowsH = y + chipH;
-  // A caption wider than the block wraps in it, line by line as Chrome breaks it (a caption that fits is one line as before).
-  const wrapped = caption ? wrapCaption(ctx, caption, width, font, labelSize) : [];
-  const lines = wrapped.length === 1 ? [{ text: caption, width: captionW }] : wrapped;
-  const height = rowsH + (caption ? 2 * g + labelM.height * lines.length : 0);
-  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, captionLines: lines, rowsH, width, height };
-}
-
-/**
- * Lays out a TokenStrip from `top` in `rect`: each chip off (sunken fill, rule border, muted text) until the shot's sweep
- * reaches it (devices.tsx `useSweep`: linear from the entrance's end to a move before the shot's end), then on (an accent
- * fill fading from 0.1 to 0.18 as the sweep crosses it, an accent border at 0.5, ink text); a `lit` chip is on from the
- * start at 0.22. The block enters as one.
- */
-function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: string[]; lit: number[]; caption?: string }, start: number, index: number, top: number, rect: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
-  const L = tokenStripLayout(ctx, block, rect);
-  const x0 = rect.x + (rect.w - L.width) / 2;
-  const radius = ctx.layout.radius.chip * 0.6;
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const head = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * block.tokens.length;
-  const accent = ctx.accent;
-  const children: Node[] = [];
-  // One chip in one state: its fill, its border on the 1 px band, and its text.
-  const chipNodes = (key: string, chip: (typeof L.chips)[number], fill: string, border: string, ink: string, fillTracks: ReturnType<typeof motionTrack>[] = []): Node[] => {
-    const cx = x0 + chip.x;
-    const cy = top + chip.y;
-    // Blink paints a box's background and border pixel-snapped (each edge rounded to a whole pixel), so the 1 px border is one
-    // crisp row; the text inside keeps its fractional position.
-    const bx = Math.round(cx);
-    const by = Math.round(cy);
-    const bw = Math.round(cx + chip.w) - bx;
-    const bh = Math.round(cy + L.chipH) - by;
-    return [
-      { kind: "rect", id: `${key}-fill`, fill, radius, tracks: fillTracks, placement: { [ctx.format]: { x: bx, y: by, w: bw, h: bh } } },
-      { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: border, width: 1 }, placement: { [ctx.format]: { x: bx + 0.5, y: by + 0.5, w: bw - 1, h: bh - 1 } } },
-      {
-        kind: "text", id: `${key}-text`, text: chip.text, font: L.font, color: ink, align: "left", lineHeight: L.m.height / L.size, letterSpacing: 0, tracks: [],
-        placement: { [ctx.format]: { x: cx + 1 + 1.5 * L.g, y: cy + 1 + L.g, w: chip.textW + L.size, h: L.m.height, fontSize: L.size } },
-      },
-    ];
-  };
-  const onBorder = hexAlpha(accent, 0.5);
-  L.chips.forEach((chip, i) => {
-    const key = `${id}-c${i}`;
-    if (block.lit.includes(i)) {
-      children.push(...chipNodes(key, chip, hexAlpha(accent, 0.22), onBorder, rgbHex(ctx.tokens.ink)));
-      return;
-    }
-    let on = span.from;
-    while (on < span.to && !(head(on) > i)) on++;
-    if (on > span.from) {
-      children.push({ kind: "group", id: `${key}-off`, visible: { fromFrame: span.from, toFrame: on }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [],
-        children: chipNodes(`${key}-off`, chip, cssColor(ctx.tokens.sunken), cssColor(ctx.tokens.rule()), rgbHex(ctx.tokens.muted)) });
-    }
-    if (on < span.to) {
-      const landing = (f: number) => 0.1 + Math.max(0, Math.min(1, head(f) - i)) * 0.08;
-      children.push({ kind: "group", id: `${key}-on`, visible: { fromFrame: on, toFrame: span.to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [],
-        children: chipNodes(`${key}-on`, chip, accent, onBorder, rgbHex(ctx.tokens.ink), [motionTrack("opacity", landing, on, Math.min(span.to, Math.ceil(sweepFrom + ((i + 1) / block.tokens.length) * sweepSpan) + 1))]) });
-    }
-  });
-  L.captionLines.forEach((line, k) => {
-    children.push({
-      kind: "text", id: k === 0 ? `${id}-caption` : `${id}-caption-${k}`, text: line.text, font: L.font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: L.labelM.height / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: x0, y: top + L.rowsH + 2 * L.g + k * L.labelM.height, w: line.width + L.labelSize, h: L.labelM.height, fontSize: L.labelSize } },
-    });
-  });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
-}
-
-/** Lays out a Math block (primitives.tsx `MathLine`) from `top`, the row entering as one (rise and fade). */
-function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; w: number }): Node {
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children: mathChildren(ctx, id, block, rect, top),
-  };
-}
-
-/**
- * Lays out a LayerStack (devices.tsx `LayerStack`, P2.5c) in `box`, the height its column leaves it (`flex: 1`): a stack of
- * equal bars (`flex: 1`, a 6 px gap and a 28 px minimum for named layers, 3 px and 3 px otherwise) as wide as 640 px (named) or
- * 460 px, at most 80% or 60% of the box, beside a label column (the top label, the lit step as "k / n" in the accent, the bottom
- * label) spread top to bottom, the two centred together with a 2.5-grid gap. A linear sweep over the shot (devices.tsx
- * `useSweep`) lights one bar at a time (from the bottom for named layers, from the top otherwise), marked by a small accent tab
- * to its left. Named bars carry their label and dimension in mono. Each bar is drawn unlit outside its lit step, lit within it.
- */
-function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bottomLabel?: string; topLabel?: string; prompt?: string; layers?: Array<string | { label: string; dim?: string }> }, start: number, index: number, outer: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
-  const px = ctx.layout.px;
-  const g = ctx.layout.grid;
-  // An optional prompt is a label-style block above the stack (the root column's first item, a grid above the stack row); one too wide for the column wraps.
-  const promptSize = Number(ctx.layout.label().fontSize);
-  const promptLineH = blinkNormalLineHeight(ctx.metrics(monoId(400), promptSize));
-  const promptText = block.prompt ? block.prompt.toUpperCase() : "";
-  const promptLines = promptText ? wrapCaption(ctx, promptText, outer.w, monoId(400), promptSize) : [];
-  const promptH = promptLines.length * promptLineH;
-  const box = promptText ? { x: outer.x, y: outer.y + promptH + g, w: outer.w, h: outer.h - promptH - g } : outer;
-  // Bars have a minimum height (28 px named, 3 px anonymous) and a gap (6 px named, 3 px anonymous): a stack whose share of the column is smaller overflows it, which Chrome draws and this does not.
-  const named = (block.layers ?? []).map((e) => (typeof e === "string" ? { label: e, dim: undefined as string | undefined } : { label: e.label, dim: e.dim }));
-  const rows = named.length > 0 ? named.length : block.count ?? 32;
-  const gapPx = px(named.length > 0 ? 6 : 3);
-  const minH = px(named.length > 0 ? 28 : 3);
-  const needed = rows * minH + Math.max(0, rows - 1) * gapPx;
-  if (needed > box.h) throw new NativeUnsupportedError([`a LayerStack of ${rows} ${named.length > 0 ? "named" : "anonymous"} bars needs ${Math.round(needed)} px of height but its share of the column is ${Math.round(box.h)} px, so its bars overflow it (not drawn natively)`]);
-  const shown = [...named].reverse();
-  // The label column: label-style mono, as wide as its widest line; empty labels take no height.
-  const labelSize = Number(ctx.layout.label().fontSize);
-  const font = monoId(400);
-  const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
-  // Chrome's label advance (letter spacing stays 0.14 em of the real size): the column's width sets where the stack snaps.
-  const labelW = (text: string) => (text ? ctx.width_({ text, font, size: chromeMonoAdvanceSize(labelSize), letterSpacing: 0.14 * labelSize }) : 0);
-  const top = (block.topLabel ?? "").toUpperCase();
-  const bottom = (block.bottomLabel ?? "").toUpperCase();
-  const counterText = (k: number) => `${k} / ${rows}`;
-  const stackW = Math.min(px(named.length > 0 ? 640 : 460), (named.length > 0 ? 0.8 : 0.6) * box.w);
-  const rowGap = g * 2.5;
-  const rowH = Math.max(minH, (box.h - gapPx * (rows - 1)) / rows);
-  const stackH = box.h;
-  const barY = (i: number) => box.y + i * (rowH + gapPx);
-  // The sweep: the lit step, its displayed bar, and the frames each step holds.
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const stepAt = (f: number) => Math.min(rows - 1, Math.floor(Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * rows));
-  const litBar = (step: number) => (named.length > 0 ? rows - 1 - step : step);
-  const steps: Array<{ step: number; from: number; to: number }> = [];
-  for (let f = span.from; f < span.to; f++) {
-    const step = stepAt(f);
-    const last = steps[steps.length - 1];
-    if (last && last.step === step) last.to = f + 1;
-    else steps.push({ step, from: f, to: f + 1 });
-  }
-  // The label column is as wide as its widest line at each step (`flex: none`), so a counter that gains a digit at 10 widens
-  // it and moves the centred stack (P2.5d): the stack is drawn once per column width, each over the frames that width holds.
-  const colW = (step: number) => Math.max(labelW(top), labelW(bottom), labelW(counterText(step + 1)));
-  const variants: Array<{ colW: number; from: number; to: number; steps: typeof steps }> = [];
-  for (const st of steps) {
-    const w = colW(st.step);
-    const last = variants[variants.length - 1];
-    if (last && last.colW === w) {
-      last.to = st.to;
-      last.steps.push(st);
-    } else variants.push({ colW: w, from: st.from, to: st.to, steps: [st] });
-  }
-  const barSize = ctx.layout.type("body").fontSize * 0.85;
-  const barM = ctx.metrics(font, barSize);
-  const barLineH = blinkNormalLineHeight(barM);
-  const accent = ctx.accent;
-  const radius = px(2);
-  const group = (key: string, from: number, to: number, children: Node[]): Node => ({ kind: "group", id: key, visible: { fromFrame: from, toFrame: to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children });
-  // The label column: items spread with space-between over the stack's height.
-  const items = [
-    { key: "top", text: top, color: rgbHex(ctx.tokens.muted) },
-    { key: "counter", text: "", color: accent },
-    { key: "bottom", text: bottom, color: rgbHex(ctx.tokens.muted) },
-  ];
-  const heights = items.map((it) => (it.key === "counter" || it.text ? labelLineH : 0));
-  const free = stackH - heights.reduce((a, b) => a + b, 0);
-  const itemTop = (k: number) => box.y + heights.slice(0, k).reduce((a, b) => a + b, 0) + (free / 2) * k;
-  const children: Node[] = promptLines.map((line, k) => ({
-    kind: "text" as const, id: k === 0 ? `${id}-prompt` : `${id}-prompt-${k}`, text: line.text, font: monoId(400), color: rgbHex(ctx.tokens.muted), align: "left" as const, lineHeight: promptLineH / promptSize, letterSpacing: 0.14, tracks: [],
-    placement: { [ctx.format]: { x: outer.x, y: outer.y + k * promptLineH, w: (promptLines.length === 1 ? ctx.width_({ text: promptText, font: monoId(400), size: promptSize, letterSpacing: 0.14 * promptSize }) : line.width) + promptSize, h: promptLineH, fontSize: promptSize } },
-  }));
-  variants.forEach((v, n) => {
-    // One stack drawn at the left its label column width gives, over that width's frames (the id is unchanged with one width).
-    const pid = variants.length === 1 ? id : `${id}-v${n}`;
-    const left = box.x + (box.w - (stackW + rowGap + v.colW)) / 2;
-    const labelX = left + stackW + rowGap;
-    // One bar in one state: its fill, its 1 px border and, for a named layer, its label and dimension.
-    const bar = (key: string, i: number, lit: boolean): Node[] => {
-      const b = snapBox(left, barY(i), stackW, rowH);
-      const nodes: Node[] = [
-        { kind: "rect", id: `${key}-fill`, fill: lit ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.inkAt(0.03)), radius, tracks: [], placement: { [ctx.format]: b } },
-        { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: lit ? accent : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [ctx.format]: { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1, h: b.h - 1 } } },
-      ];
-      const part = shown[i];
-      if (part) {
-        const textY = barY(i) + 1 + (rowH - 2 - barLineH) / 2;
-        const labelWidth = ctx.width_({ text: part.label, font, size: barSize, letterSpacing: 0 });
-        nodes.push({
-          kind: "text", id: `${key}-label`, text: part.label, font, color: rgbHex(lit ? ctx.tokens.ink : ctx.tokens.muted), align: "left", lineHeight: barLineH / barSize, letterSpacing: 0, tracks: [],
-          placement: { [ctx.format]: { x: left + 1 + 1.5 * g, y: textY, w: labelWidth + barSize, h: barLineH, fontSize: barSize } },
-        });
-        if (part.dim) {
-          const dimW = ctx.width_({ text: part.dim, font, size: barSize, letterSpacing: 0 });
-          nodes.push({
-            kind: "text", id: `${key}-dim`, text: part.dim, font, color: lit ? accent : rgbHex(ctx.tokens.muted), align: "left", lineHeight: barLineH / barSize, letterSpacing: 0, tracks: [],
-            placement: { [ctx.format]: { x: left + stackW - 1 - 1.5 * g - dimW, y: textY, w: dimW + barSize, h: barLineH, fontSize: barSize } },
-          });
-        }
-      }
-      return nodes;
-    };
-    for (let i = 0; i < rows; i++) {
-      // Each bar is lit over the steps that light it (one run of frames) and unlit before and after, within this width's frames.
-      const litSteps = v.steps.filter((st) => litBar(st.step) === i);
-      const litFrom = litSteps.length ? litSteps[0].from : v.to;
-      const litTo = litSteps.length ? litSteps[litSteps.length - 1].to : v.to;
-      if (litFrom > v.from) children.push(group(`${pid}-r${i}-a`, v.from, litFrom, bar(`${pid}-r${i}-a`, i, false)));
-      if (litTo > litFrom) children.push(group(`${pid}-r${i}-lit`, litFrom, litTo, bar(`${pid}-r${i}-lit`, i, true)));
-      if (litTo < v.to) children.push(group(`${pid}-r${i}-b`, litTo, v.to, bar(`${pid}-r${i}-b`, i, false)));
-    }
-    const labelText = (key: string, text: string, color: string, y: number): Node => ({
-      kind: "text", id: key, text, font, color, align: "left", lineHeight: labelLineH / labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: labelX, y, w: labelW(text) + labelSize, h: labelLineH, fontSize: labelSize } },
-    });
-    const fixed: Node[] = [];
-    if (top) fixed.push(labelText(`${pid}-top`, top, items[0].color, itemTop(0)));
-    if (bottom) fixed.push(labelText(`${pid}-bottom`, bottom, items[2].color, itemTop(2)));
-    if (variants.length === 1) children.push(...fixed);
-    else if (fixed.length) children.push(group(`${pid}-labels`, v.from, v.to, fixed));
-    for (const st of v.steps) {
-      const lit = litBar(st.step);
-      children.push(group(`${id}-s${st.from}`, st.from, st.to, [
-        labelText(`${id}-s${st.from}-counter`, counterText(st.step + 1), accent, itemTop(1)),
-        { kind: "rect", id: `${id}-s${st.from}-tab`, fill: accent, radius: px(1), tracks: [], placement: { [ctx.format]: { x: left - px(14), y: box.y + (lit / rows) * stackH, w: px(5), h: px(10) } } },
-      ]));
-    }
-  });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
 }
 
 /**
