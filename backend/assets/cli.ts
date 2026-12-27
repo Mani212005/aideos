@@ -1,13 +1,12 @@
 /**
  * File Description: The `aideos assets` commands. `add` takes video and image files into a film package as assets (original, master, sound, poster, contact sheet, proxy and record; `--rights <class>` notes their rights, and `blocked` keeps them out of every film), `rights` declares or shows the rights of one asset (the rights log), `list` prints the asset cards, `retire` takes an asset out of use without deleting any file, `tag` finds scene cuts and (only after previews are turned on) has the preview sheet described, `consent` records the faces consent note, and `previews` shows or sets the switch for sending preview sheets to Google Gemini. A refusal prints its reason and the command exits 1 when any file was refused.
  * Inputs and outputs: a film id, file paths or an asset id -> assets under videos/<film>/assets/, lines on stdout (or JSON with --json).
- * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire|rights|tag|consent|previews`), backend/clips/commands.ts (callerDirectory).
+ * Used by: backend/cli.ts (registerAssetCommands), bin/aideos (`aideos assets add|list|retire|rights|tag|consent|previews`).
  */
 
 import path from "node:path";
 import type { Command } from "commander";
-import { environment } from "../env";
-import { callerWorkingDirectory } from "../paths";
+import { callerDirectory } from "../paths";
 import { AssetRefusal, formatBytes } from "./limits";
 import type { RightsDeclaration, RightsEntry } from "./rights";
 import { GREEN_BASES, type AssetRecord } from "./schema";
@@ -99,9 +98,15 @@ function describeRightsEntry(entry: RightsEntry): string {
   return `#${entry.seq}  ${entry.class}  by ${entry.by} on ${entry.at}  "${entry.reason}"${source}`;
 }
 
-/** The directory relative file arguments resolve against: the shell directory bin/aideos was started from (AIDEOS_CALLER_CWD), else the process directory. */
-export function callerDirectory(): string {
-  return environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+/** Runs one command body; an asset refusal prints its reason and sets exit code 1, anything else is rethrown. */
+async function refusing(body: () => void | Promise<void>): Promise<void> {
+  try {
+    await body();
+  } catch (error) {
+    if (!(error instanceof AssetRefusal)) throw error;
+    console.error(`refused: ${error.message}`);
+    process.exitCode = 1;
+  }
 }
 
 /** Registers `assets-add`, `assets-list` and `assets-retire` on the backend CLI. */
@@ -115,7 +120,7 @@ export function registerAssetCommands(program: Command): void {
     .action(async (film: string, files: string[], options: RightsOptions & { json?: boolean }) => {
       let failed = 0;
       const { addAsset, declareRights, writablePackageDir } = await loadAssets();
-      try {
+      await refusing(async () => {
         const pkg = writablePackageDir(film);
         // The rights flags are checked before any file is taken in, so a bad flag leaves nothing behind.
         const declaration = await declarationFrom(options);
@@ -133,11 +138,7 @@ export function registerAssetCommands(program: Command): void {
             else console.error(`refused  ${file}: ${error.message}`);
           }
         }
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        failed += 1;
-      }
+      });
       if (failed > 0) process.exitCode = 1;
     });
 
@@ -149,7 +150,7 @@ export function registerAssetCommands(program: Command): void {
     .option("--json", "print the history as JSON")
     .action(async (film: string, assetId: string, options: RightsOptions & { json?: boolean }) => {
       const { declareRights, historyOf, readAsset, readRightsLog, writablePackageDir } = await loadAssets();
-      try {
+      await refusing(async () => {
         const pkg = writablePackageDir(film);
         const declaration = await declarationFrom(options);
         if (declaration) {
@@ -170,11 +171,7 @@ export function registerAssetCommands(program: Command): void {
           if (log.problem) console.error(`problem: the rights log is damaged (${log.problem})`);
         }
         if (log.problem) process.exitCode = 1;
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        process.exitCode = 1;
-      }
+      });
     });
 
   program
@@ -185,7 +182,7 @@ export function registerAssetCommands(program: Command): void {
     .option("--json", "print the records as JSON")
     .action(async (film: string, options: { all?: boolean; json?: boolean }) => {
       const { listAssets, writablePackageDir } = await loadAssets();
-      try {
+      await refusing(async () => {
         const { assets, problems } = listAssets(writablePackageDir(film), { includeRetired: options.all });
         if (options.json) console.log(JSON.stringify({ assets, problems }, null, 2));
         else {
@@ -197,11 +194,7 @@ export function registerAssetCommands(program: Command): void {
           if (assets.length === 0) console.log(`no assets in ${film}`);
         }
         if (problems.length > 0) process.exitCode = 1;
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        process.exitCode = 1;
-      }
+      });
     });
 
   program
@@ -215,7 +208,7 @@ export function registerAssetCommands(program: Command): void {
     .action(async (film: string, assetIds: string[], options: { previews?: boolean; retry?: boolean; json?: boolean }) => {
       const { listAssets, readPreviewSetting, tagAsset, writablePackageDir } = await loadAssets();
       let failed = 0;
-      try {
+      await refusing(async () => {
         const pkg = writablePackageDir(film);
         const ids = assetIds.length > 0 ? assetIds : listAssets(pkg).assets.map((asset) => asset.id);
         if (ids.length === 0) console.log(`no assets in ${film}`);
@@ -239,11 +232,7 @@ export function registerAssetCommands(program: Command): void {
             else console.error(`refused  ${id}: ${error.message}`);
           }
         }
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        failed += 1;
-      }
+      });
       if (failed > 0) process.exitCode = 1;
     });
 
@@ -256,15 +245,11 @@ export function registerAssetCommands(program: Command): void {
     .option("--by <name>", "who writes it (default: the operating system user)")
     .action(async (film: string, assetId: string, options: { note: string; by?: string }) => {
       const { recordFacesConsent, writablePackageDir } = await loadAssets();
-      try {
+      await refusing(async () => {
         const record = recordFacesConsent(writablePackageDir(film), assetId, options.note, options.by);
         console.log(`consent noted  ${describeAsset(record)}`);
         for (const line of describeTags(record)) console.log(line);
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        process.exitCode = 1;
-      }
+      });
     });
 
   program
@@ -291,13 +276,9 @@ export function registerAssetCommands(program: Command): void {
     .argument("<assetId>", "the asset id, a- and 12 hex digits")
     .action(async (film: string, assetId: string) => {
       const { retireAsset, writablePackageDir } = await loadAssets();
-      try {
+      await refusing(async () => {
         const record = retireAsset(writablePackageDir(film), assetId);
         console.log(`retired  ${describeAsset(record)} (its files stay in videos/${film}/assets/${record.id}/)`);
-      } catch (error) {
-        if (!(error instanceof AssetRefusal)) throw error;
-        console.error(`refused: ${error.message}`);
-        process.exitCode = 1;
-      }
+      });
     });
 }
