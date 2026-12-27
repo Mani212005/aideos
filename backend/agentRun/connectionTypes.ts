@@ -70,6 +70,20 @@ export const CONNECTION_LABEL: Record<AgentId, string> = {
   opencode: "OpenCode",
 };
 
+/**
+ * One short line a maker's card shows while it is new here and little tested (no real film change seen with it yet). To take it
+ * out, remove the maker's entry; nothing else refers to it.
+ */
+const NEW_MAKER_NOTE: Partial<Record<AgentId, string>> = {
+  opencode: "New here and little tested.",
+};
+
+/** A connected maker's card line, with the maker's "new and little tested" line after it when it has one. */
+export function withNewMakerNote(id: AgentId, message: string): string {
+  const note = NEW_MAKER_NOTE[id];
+  return note ? `${message} ${note}` : message;
+}
+
 /** Official install page for each maker. */
 export const INSTALL_URLS: Record<AgentId, string> = {
   claude: "https://docs.claude.com/en/docs/claude-code/setup",

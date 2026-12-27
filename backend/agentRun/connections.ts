@@ -20,6 +20,7 @@ import {
   CONNECTION_LABEL,
   INSTALL_URLS,
   SIGN_IN_COMMANDS,
+  withNewMakerNote,
   type AgentAlternative,
   type AgentDecision,
   type AgentId,
@@ -35,6 +36,7 @@ const BLOCK_STALE_MS = 30 * 1000;
 const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
+const BALANCE_ERROR_PATTERN = /insufficient (?:balance|funds|credits?)/i;
 const ALLOWANCE_ERROR_PATTERN = /usage limit|rate limit|quota|allowance|resets at/i;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
 
@@ -581,6 +583,18 @@ export class ConnectionManager {
       this.cache.set(id, next);
       return;
     }
+    if (BALANCE_ERROR_PATTERN.test(output)) {
+      // The account has no money left: it counts as empty like a used-up allowance, and nothing says when it will be back.
+      const next: Connection = {
+        ...current,
+        state: "allowance_empty",
+        message: `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`,
+        checkedAt: this.now(),
+      };
+      delete next.refillsAt;
+      this.cache.set(id, next);
+      return;
+    }
     if (ALLOWANCE_ERROR_PATTERN.test(output)) {
       const refillsAt = extractRefillsAt(output);
       const next: Connection = {
@@ -603,7 +617,7 @@ export class ConnectionManager {
     const next: Connection = {
       ...current,
       state: "connected",
-      message: "Connected.",
+      message: withNewMakerNote(id, "Connected."),
       checkedAt: this.now(),
     };
     delete next.refillsAt;
