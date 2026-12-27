@@ -5,7 +5,7 @@
  * state. Every value is a pure function of the frame index: no wall clock, no CSS transitions and
  * no unseeded randomness, so a scene renders identically on every pass.
  * Inputs and outputs: declarative SVG animation clips and frame index -> compiled per-element animated attributes.
- * Used by: src/dl/scene/compile.ts, src/dl/scene/schema.ts (the property and easing lists), backend/scene/svgAnimation.test.ts.
+ * Used by: src/dl/scene/compile.ts, src/dl/scene/schema.ts (the property and easing lists), backend/renderIr/emitTracks.ts (the clip span, value and slots), backend/scene/svgAnimation.test.ts.
  */
 
 import type { Vec2 } from "./types";
@@ -180,7 +180,7 @@ export function quantize(value: number): number {
 }
 
 /** Computes the inclusive frame span a clip occupies for a given target index. */
-function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start: number; end: number } {
+export function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start: number; end: number } {
   const delay = (clip.staggerFrames ?? 0) * targetIndex;
   const start = clip.startFrame + delay;
   return { start, end: start + clip.durationFrames };
@@ -191,7 +191,7 @@ function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start
  * Before the clip starts the element holds `from`; after it ends it holds `to`. Holding rather
  * than snapping back is what makes a scene evolve continuously instead of cutting between states.
  */
-function evaluateClipValue(clip: SvgAnimationClip, targetIndex: number, frame: number): number {
+export function evaluateClipValue(clip: SvgAnimationClip, targetIndex: number, frame: number): number {
   const { start, end } = clipSpanForTarget(clip, targetIndex);
   if (frame <= start) return clip.from;
   if (frame >= end) return clip.to;
