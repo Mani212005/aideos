@@ -4,6 +4,7 @@
  * Used by: backend/renderIr/emit.ts (nativeSupport refusals, columnTops, textCards).
  */
 
+import { line } from "./emitCards";
 import type { Node } from "./schema";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type Flow, type FlowCtx } from "./emitSerifFlow";
 
@@ -82,9 +83,5 @@ export function mathChildren(ctx: FlowCtx, id: string, block: { text: string }, 
   const L = mathLayout(ctx, block, rect);
   const x0 = rect.x + (rect.w - L.width) / 2;
   const labelH = blinkNormalLineHeight(ctx.metrics("mono-400", L.labelSize));
-  return [{
-    kind: "text", id: `${id}-label`, text: "MATH", font: "mono-400", color: ctx.tokens.muted, align: "left",
-    lineHeight: labelH / L.labelSize, letterSpacing: 0.14, tracks: [],
-    placement: { [ctx.format]: { x: x0, y: top + L.labelTop, w: L.labelW + L.labelSize, h: labelH, fontSize: L.labelSize } },
-  }, ...flowNodes(ctx, id, L.flow, L.fs, L.lineH, x0 + L.labelW + L.gap, top + L.textTop, { base: ctx.tokens.ink, alt: ctx.accent })];
+  return [line(ctx, `${id}-label`, "MATH", "mono-400", L.labelSize, ctx.tokens.muted, x0, top + L.labelTop, labelH, L.labelW, 0.14), ...flowNodes(ctx, id, L.flow, L.fs, L.lineH, x0 + L.labelW + L.gap, top + L.textTop, { base: ctx.tokens.ink, alt: ctx.accent })];
 }
