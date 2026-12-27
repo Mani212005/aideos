@@ -346,7 +346,6 @@ export type SpeedSeries = Array<number | null>;
 /** Moving runs of one series: smoothed flags and the move list. */
 export interface MoveSummary {
   measured: number;
-  movingFrames: number;
   movingShare: number | null;
   medianSpeed: number | null;
   p90Speed: number | null;
@@ -387,7 +386,6 @@ export function summarizeMoves(series: SpeedSeries, fps: number): MoveSummary {
   const movingSpeeds = series.filter((s, idx): s is number => s !== null && keep[idx]);
   return {
     measured,
-    movingFrames: keep.filter(Boolean).length,
     movingShare: measured > 0 ? keep.filter(Boolean).length / measured : null,
     medianSpeed: measured > 0 ? (quantile(movingSpeeds, 0.5) ?? 0) : null,
     p90Speed: measured > 0 ? (quantile(movingSpeeds, 0.9) ?? 0) : null,

@@ -11,24 +11,13 @@
 import React from "react";
 import { cn } from "./cn";
 
-export type PanelTone = "raised" | "flat" | "sunken";
-
-export interface PanelProps extends React.HTMLAttributes<HTMLDivElement> {
-  /** raised and flat = panel surface (kept as two names for existing callers), sunken = recessed ground. */
-  tone?: PanelTone;
-}
-
-const PANEL_TONE: Record<PanelTone, string> = {
-  raised: "bg-paper-2",
-  flat: "bg-paper-2",
-  sunken: "bg-sunken",
-};
+export type PanelProps = React.HTMLAttributes<HTMLDivElement>;
 
 /** Panel surface with a hairline border that carries a named region of the editor. */
-export function Panel({ tone = "raised", className, children, ...rest }: PanelProps) {
+export function Panel({ className, children, ...rest }: PanelProps) {
   return (
     <div
-      className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line text-ink", PANEL_TONE[tone], className)}
+      className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line text-ink bg-paper-2", className)}
       {...rest}
     >
       {children}

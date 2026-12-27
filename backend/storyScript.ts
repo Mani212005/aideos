@@ -84,8 +84,8 @@ function segmentToSection(segment: ScriptSegment): StorySection {
 }
 
 /** Reads a script (tagged, legacy-tagged or plain text) as story sections, dropping sections with no narration. */
-export function scriptToStory(script: string, options?: { speed?: number }): StorySection[] {
-  const segments = hasScreenplayTags(script) ? parseClaudeScript(script) : plainTextToSegments(script, options);
+export function scriptToStory(script: string): StorySection[] {
+  const segments = hasScreenplayTags(script) ? parseClaudeScript(script) : plainTextToSegments(script);
   return segments.map(segmentToSection).filter((section) => section.paragraphs.length > 0);
 }
 

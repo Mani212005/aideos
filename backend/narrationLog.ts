@@ -77,14 +77,7 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   if (changes.length === 0) return [];
 
   let nextId = (log.entries[log.entries.length - 1]?.id ?? 0) + 1;
-  const added: NarrationLogEntry[] = changes.map((change) => ({
-    id: nextId++,
-    at: now.toISOString(),
-    source,
-    kind: change.kind,
-    ...(change.before !== undefined ? { before: change.before } : {}),
-    ...(change.after !== undefined ? { after: change.after } : {}),
-  }));
+  const added: NarrationLogEntry[] = changes.map((change) => ({ id: nextId++, at: now.toISOString(), source, ...change }));
   writeLog(pkgDir, { version: 1, current: lines, entries: [...log.entries, ...added] });
   return added;
 }

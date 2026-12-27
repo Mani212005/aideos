@@ -103,7 +103,7 @@ export function validateScene(scene: Scene): ValidationResult {
 
   // Rule 5: Every present layer value is an integer
   const checkLayer = (layer: number | undefined, entityId: string) => {
-    if (layer !== undefined && (!Number.isInteger(layer) || !Number.isFinite(layer))) {
+    if (layer !== undefined && !Number.isInteger(layer)) {
       errors.push({
         rule: 5,
         entityId,

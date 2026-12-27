@@ -28,26 +28,11 @@ export const MIN_CLIP_DURATION = 0.05;
 /** Tolerance used for every float comparison on the timeline, a tenth of a millisecond. */
 const EPS = 1e-4;
 
-export type TimelineEditErrorCode =
-  | "clip-not-found"
-  | "layer-not-found"
-  | "layer-locked"
-  | "min-duration"
-  | "negative-position"
-  | "media-bounds"
-  | "out-of-range";
-
-/**
- * Error thrown when an edit is rejected by the layer model rather than failing unexpectedly.
- * The editor surfaces `code` to the user instead of logging a stack trace.
- */
+/** Error thrown when the layer model rejects an edit. */
 export class TimelineEditError extends Error {
-  readonly code: TimelineEditErrorCode;
-
-  constructor(code: TimelineEditErrorCode, message: string) {
+  constructor(message: string) {
     super(message);
     this.name = "TimelineEditError";
-    this.code = code;
   }
 }
 
@@ -83,11 +68,10 @@ export function findLayer(film: LayeredFilm, layerId: string): Layer | undefined
 function assertLayerEditable(film: LayeredFilm, layerId: string, action: string): Layer {
   const layer = findLayer(film, layerId);
   if (!layer) {
-    throw new TimelineEditError("layer-not-found", `Layer "${layerId}" not found`);
+    throw new TimelineEditError(`Layer "${layerId}" not found`);
   }
   if (layer.locked) {
     throw new TimelineEditError(
-      "layer-locked",
       `${action} rejected: layer "${layer.label}" is locked. Unlock the layer to edit its clips.`,
     );
   }
@@ -98,7 +82,7 @@ function assertLayerEditable(film: LayeredFilm, layerId: string, action: string)
 function requireClipIndex(film: LayeredFilm, clipId: string): number {
   const index = film.clips.findIndex((c) => c.id === clipId);
   if (index === -1) {
-    throw new TimelineEditError("clip-not-found", `Clip "${clipId}" not found in film`);
+    throw new TimelineEditError(`Clip "${clipId}" not found in film`);
   }
   return index;
 }
@@ -210,7 +194,6 @@ export function importMediaAssetToLayeredFilm(
   const explicitLayer = targetLayerId ? newLayers.find((l) => l.id === targetLayerId) : undefined;
   if (targetLayerId && explicitLayer?.locked) {
     throw new TimelineEditError(
-      "layer-locked",
       `Import rejected: layer "${explicitLayer.label}" is locked. Unlock the layer to drop media on it.`,
     );
   }
@@ -603,7 +586,6 @@ export function trimLayerClipEdge(
       }
       if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
         throw new TimelineEditError(
-          "min-duration",
           `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
         );
       }
@@ -623,17 +605,15 @@ export function trimLayerClipEdge(
     const proposedStart = oldStart + frameDelta;
     const proposedPos = oldPos + frameDelta;
     if (proposedPos < -EPS) {
-      throw new TimelineEditError("negative-position", "Trim rejected: position cannot be negative");
+      throw new TimelineEditError("Trim rejected: position cannot be negative");
     }
     if (proposedStart < -EPS) {
       throw new TimelineEditError(
-        "media-bounds",
         `Trim rejected: in-point cannot move before the start of the source media`,
       );
     }
     if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
       throw new TimelineEditError(
-        "min-duration",
         `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
       );
     }
@@ -690,7 +670,6 @@ export function splitLayerClipAtTime(
   const clipEnd = clip.position + dur;
   if (playheadSec <= clip.position + EPS || playheadSec >= clipEnd - EPS) {
     throw new TimelineEditError(
-      "out-of-range",
       `Playhead at ${playheadSec.toFixed(2)}s is outside clip interior [${clip.position}s..${clipEnd.toFixed(2)}s]`,
     );
   }
@@ -699,7 +678,6 @@ export function splitLayerClipAtTime(
   const rightDur = round3(dur - leftDur);
   if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
     throw new TimelineEditError(
-      "min-duration",
       `Split rejected: resulting segment duration is under minimum ${MIN_CLIP_DURATION * 1000}ms`,
     );
   }
@@ -961,7 +939,6 @@ export function rippleTrimLayerClipEdge(
       }
       if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
         throw new TimelineEditError(
-          "min-duration",
           `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
         );
       }
@@ -982,13 +959,11 @@ export function rippleTrimLayerClipEdge(
     const proposedStart = oldStart + frameDelta;
     if (proposedStart < -EPS) {
       throw new TimelineEditError(
-        "media-bounds",
         "Trim rejected: in-point cannot move before the start of the source media",
       );
     }
     if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
       throw new TimelineEditError(
-        "min-duration",
         `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
       );
     }

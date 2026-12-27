@@ -126,7 +126,7 @@ function CaptionWordEditor({ text, startFrame, endFrame, fps, disabled, onCommit
   };
 
   return (
-    <Panel tone="flat" className="border">
+    <Panel className="border">
       <PanelHeader title="Caption word" actions={<Badge tone="primary">{((endFrame - startFrame) / fps).toFixed(2)}s</Badge>} />
       <PanelBody scroll={false} className="flex flex-col gap-2 p-2">
         <Field label="Word" htmlFor="caption-word" hint={disabled ? "The lane is locked. Unlock it to edit." : undefined}>
@@ -242,7 +242,7 @@ export function ClipInspector({
 
   return (
     <div className="flex flex-col gap-3 p-2">
-      <Panel tone="flat" className="border">
+      <Panel className="border">
         <PanelHeader
           title={clip.kind === "animation" ? sceneNumber(film, clip.payload.shotId) : clip.kind}
           actions={
@@ -280,7 +280,7 @@ export function ClipInspector({
         </PanelBody>
       </Panel>
 
-      <Panel tone="flat" className="border">
+      <Panel className="border">
         <PanelHeader title="Timing" />
         <PanelBody scroll={false} className="flex flex-col gap-2.5 p-2">
           <Field label="Position" aside="seconds on the timeline">
@@ -335,7 +335,7 @@ export function ClipInspector({
       </Panel>
 
       {clip.kind === "audio" || clip.kind === "video" ? (
-        <Panel tone="flat" className="border">
+        <Panel className="border">
           <PanelHeader title="Level" />
           <PanelBody scroll={false} className="flex flex-col gap-1.5 p-2">
             <Field
@@ -358,7 +358,7 @@ export function ClipInspector({
         </Panel>
       ) : null}
 
-      <Panel tone="flat" className="border">
+      <Panel className="border">
         <PanelHeader title="Lane" />
         <PanelBody scroll={false} className="flex flex-col gap-2 p-2">
           <Field label="On lane" htmlFor="clip-lane">

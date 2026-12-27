@@ -190,7 +190,7 @@ function applySingleOp(
         kind: "text",
         payload: {
           text: op.text,
-          size: (op.size || "headline") as "headline" | "body" | "kicker" | "caption",
+          size: op.size || "headline",
           accentWord: op.accentWord,
         },
         opacity: 1,
@@ -225,7 +225,7 @@ function applySingleOp(
           position: "bottom",
           lowerThird: true,
           accentWord: op.accentWord,
-        } as any,
+        },
         opacity: 1,
         volume: 1,
       };
