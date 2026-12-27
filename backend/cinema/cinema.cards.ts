@@ -1,7 +1,7 @@
 /**
  * File Description: Tool cards of the Cinema manifest (backend/cinema/schema.ts): its camera, cuts, lens optics, captions,
- * music and pause grid, the frame cadence a channel rule can fix, and of the Style Scout looks and Darkroom finishes, whose
- * cards are built from their own registries.
+ * music and pause grid, the frame cadence a run or a channel rule can fix, and of the Style Scout looks and Darkroom
+ * finishes, whose cards are built from their own registries.
  * Inputs and outputs: none (data) -> tool cards.
  * Used by: backend/toolbox/catalog.ts.
  */
@@ -47,9 +47,9 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "motion/cadence", name: "Frame cadence",
     does: "Sets the frame rate and holds each drawn picture for 2 or 3 frames, like animation on twos.",
     goodFor: "a hand-made, stepped feel across a whole channel", notFor: "fast camera moves that should glide",
-    use: "a channel rule in motion with --set cadence=<value> (aideos channel rule <slug> motion \"...\" --set cadence=on-2s); cinema/manifest.json then needs that fps",
+    use: "--production {\"cadence\": \"on-2s\"} for one film, or a channel rule in motion for all its films (aideos channel rule <slug> motion \"...\" --set cadence=on-2s); cinema/manifest.json then needs that fps",
     options: Object.keys(CADENCE_SPECS), reach: "film", direction: "cinema",
-    limits: "Only a channel rule sets it. smooth-60 renders twice as many frames.",
+    limits: "A channel rule wins over what a run asks. smooth-60 renders twice as many frames.",
   },
   {
     id: "ground/own-palette", name: "Your own Cinema palette",

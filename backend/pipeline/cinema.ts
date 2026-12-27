@@ -1,7 +1,7 @@
 /**
  * File Description: Preflights narration-bound Cinema drafts and independent reel programs, records the film's music
  * choice in its manifest, and holds a manifest to the Style Scout look preset of the film's approved style recipe and to
- * the frame rate of the cadence a channel rule set.
+ * the frame rate of the film's cadence.
  * Inputs and outputs: package inputs, requested format and approved look preset -> authoring instructions or validated
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
@@ -70,17 +70,17 @@ export function cinemaPresetIssues(
   return issues;
 }
 
-// Returns the frame rate and picture hold a channel rule fixed for the film, or undefined when no rule set a cadence.
+// Returns the frame rate and picture hold of the film's cadence (a channel rule's, or the run's), or undefined without one.
 export function filmCadence(controls: ProductionControls | undefined): { id: Cadence; fps: number; holdFrames: number } | undefined {
   return controls?.cadence ? { id: controls.cadence, ...CADENCE_SPECS[controls.cadence] } : undefined;
 }
 
-// Tells the author the cadence a channel rule fixed, or nothing when no rule set one.
+// Tells the author the film's cadence, or nothing when the film has none.
 function cadenceSection(controls: ProductionControls | undefined): string {
   const cadence = filmCadence(controls);
   if (!cadence) return "";
   const hold = cadence.holdFrames > 1 ? `, and each drawn picture is held ${cadence.holdFrames} frames` : "";
-  return `\nThe channel's rule fixes the cadence ${cadence.id}: set \`"fps": ${cadence.fps}\` in the manifest${hold}. The check refuses another frame rate.\n`;
+  return `\nThis film's cadence is fixed at ${cadence.id}: set \`"fps": ${cadence.fps}\` in the manifest${hold}. The check refuses another frame rate.\n`;
 }
 
 // Lists what the export gate will hold this film to, or nothing when its channel asks for none of it.
@@ -161,7 +161,7 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   }
   const cadence = filmCadence(controls);
   if (cadence && manifest.fps !== cadence.fps) {
-    throw new Error(`${manifestPath} sets fps ${manifest.fps}, but this film's channel rule sets cadence ${cadence.id}, which renders at ${cadence.fps} fps. Set "fps": ${cadence.fps}.`);
+    throw new Error(`${manifestPath} sets fps ${manifest.fps}, but this film's cadence is ${cadence.id}, which renders at ${cadence.fps} fps. Set "fps": ${cadence.fps}.`);
   }
   const presetIssues = preset ? cinemaPresetIssues(manifest, preset) : [];
   if (presetIssues.length) {

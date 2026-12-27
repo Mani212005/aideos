@@ -20,7 +20,7 @@ const narratorSchema = z.enum(["cloned", "other", "owner"]);
 export type Narrator = z.infer<typeof narratorSchema>;
 
 /**
- * Frame cadences a channel rule can fix for its Cinema films: the frame rate, and how many frames each drawn picture is
+ * Frame cadences a Cinema film can have, set by a channel rule or asked by a run: the frame rate, and how many frames each drawn picture is
  * held (2 is animation on twos). A held picture always starts on a shot's first frame, so a cut never inherits one.
  */
 export const CADENCE_SPECS = {

@@ -50,7 +50,7 @@ function answers(channel: string): VisionAnswers {
   return { channel, voice: "cloned-voice", feeling: YOU_DECIDE, audience: YOU_DECIDE, style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE };
 }
 
-test("owner decision 2026-12-27: only a channel rule sets the cadence; a profile's visual.cadence imposes nothing", () => {
+test("owner decision 2026-12-27: a channel sets the cadence only through a rule; a profile's visual.cadence imposes nothing", () => {
   assert.equal(settleFilm(answers("drawn"), undefined).controls?.cadence, "on-2s");
   assert.equal(settleFilm(answers("horror"), undefined).controls?.cadence, undefined, "a suggestion became a silent default");
   assert.equal(settleFilm(answers("none"), undefined).controls?.cadence, undefined);
@@ -86,11 +86,11 @@ test("owner decision 2026-12-27: a cadence on twos holds each drawn picture for 
   assert.notEqual(smooth[0], smooth[1], "without a rule every frame moves");
 });
 
-test("owner decision 2026-12-27: the Cinema brief names the cadence only when a rule set one", () => {
+test("owner decision 2026-12-27: the Cinema brief names the cadence only when the film has one", () => {
   const withRule = fs.readFileSync(cinemaBrief(path.join(scratch, "with-rule"), ["reel"], undefined, { cadence: "on-2s" }), "utf8");
-  assert.match(withRule, /fixes the cadence on-2s: set `"fps": 30` in the manifest, and each drawn picture is held 2 frames/);
+  assert.match(withRule, /cadence is fixed at on-2s: set `"fps": 30` in the manifest, and each drawn picture is held 2 frames/);
   const without = fs.readFileSync(cinemaBrief(path.join(scratch, "without"), ["reel"], undefined, {}), "utf8");
-  assert.doesNotMatch(without, /fixes the cadence/);
+  assert.doesNotMatch(without, /cadence is fixed/);
 });
 
 test("owner decision 2026-12-27: a Cinema render refuses a manifest at another frame rate than the rule's cadence", async () => {

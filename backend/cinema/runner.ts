@@ -1,5 +1,5 @@
 /**
- * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. A cadence a channel rule set holds each drawn picture for its frame count.
+ * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. The film's cadence holds each drawn picture for its frame count.
  * Inputs and outputs: Cinema manifest path, word timings, optional narration WAV, and render options -> MP4, WAV stems, contact sheets, and cinema-evidence.json.
  * Used by: backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -57,7 +57,7 @@ export interface CinemaRenderOptions {
   height?: number;
   preferSoftwareAtlas?: boolean;
   generateSheets?: boolean;
-  /** The film's cadence from a channel rule: frame rate and picture hold. Without it every frame is drawn. */
+  /** The film's cadence (a channel rule's, or the run's): frame rate and picture hold. Without it every frame is drawn. */
   cadence?: { id: Cadence; fps: number; holdFrames: number };
 }
 
@@ -96,7 +96,7 @@ export function heldFrame(frame: number, shotStartFrame: number, holdFrames: num
   return frame - ((frame - shotStartFrame) % holdFrames);
 }
 
-// A picture hold above 1 (a channel rule's cadence on twos or threes) draws each frame from its held frame's context,
+// A picture hold above 1 (a cadence on twos or threes) draws each frame from its held frame's context,
 // while the stage grain still changes every frame.
 export function buildPackedFrames(
   timeline: ResolvedCinemaTimeline,

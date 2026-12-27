@@ -1,6 +1,6 @@
 /**
  * File Description: Verifiable sidecar evidence writer and hash validator (aideos.cinema-evidence/1) stored alongside every rendered Cinema MP4.
- * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the cadence a channel rule set).
+ * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the film's cadence).
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
@@ -102,7 +102,7 @@ export interface CinemaEvidence {
   camera: EvidenceCameraMoveRecord[];
   pacing: EvidencePacing;
   claims: CinemaClaim[];
-  /** The cadence a channel rule set for the film (frame rate and picture hold); absent when no rule set one. */
+  /** The film's cadence (frame rate and picture hold), from a channel rule or the run; absent when it has none. */
   cadence?: { id: string; fps: number; holdFrames: number };
   hudCheck: HudCheckSummary;
   audio: {
