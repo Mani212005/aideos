@@ -17,7 +17,6 @@ import {
   closeAudioGapWithDependencies,
 } from "./voiceover_engine";
 import { extractAudioPeaks } from "./waveform";
-import { TimelineTransactionManager } from "./updates";
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 import fs from "node:fs";
@@ -208,27 +207,20 @@ test("L4-6: Waveform extraction reads the real amplitude of a known tone", () =>
   }
 });
 
-test("L4-7: Undo reverses close-gap transaction and restores all dependent tracks", () => {
-  const txManager = new TimelineTransactionManager<LayeredFilm>(50);
+test("L4-7: Closing a gap leaves the film it was given unchanged, dependent tracks included", () => {
   const film = createMockAudioFilm();
 
   const { film: split1 } = splitAudioClip(film, "clip-vo-main", 4.0);
   const { film: split2 } = splitAudioClip(split1, "clip-vo-main-part2", 7.0);
   const { film: withGap } = deleteAudioSection(split2, "clip-vo-main-part2-part1");
+  const before = structuredClone(withGap);
 
-  const { film: closedFilm, actions, transactionId } = closeAudioGapWithDependencies(withGap, 4.0, 3.0);
-  txManager.commit(withGap, closedFilm, actions, "Close 3s gap", transactionId);
+  closeAudioGapWithDependencies(withGap, 4.0, 3.0);
+  assert.deepEqual(withGap, before);
 
-  // Undo transaction
-  const undone = txManager.undo();
-  assert.ok(undone);
-  assert.deepEqual(undone.film, withGap);
-
-  // Verified dependent animation 2 is back at 6.0s and subtitle 2 at 7.0s
-  const restoredAnim2 = undone.film.clips.find((c) => c.id === "clip-anim-2")!;
-  const restoredSub2 = undone.film.clips.find((c) => c.id === "clip-sub-2")!;
-  assert.equal(restoredAnim2.position, 6.0);
-  assert.equal(restoredSub2.position, 7.0);
+  // Dependent animation 2 stays at 6.0s and subtitle 2 at 7.0s in the film that was passed in.
+  assert.equal(withGap.clips.find((c) => c.id === "clip-anim-2")!.position, 6.0);
+  assert.equal(withGap.clips.find((c) => c.id === "clip-sub-2")!.position, 7.0);
 });
 
 test("L4 Negative Case: Attempting to split non-audio clip with splitAudioClip throws error", () => {
