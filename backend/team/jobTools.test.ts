@@ -145,6 +145,30 @@ test("Tools of a job: another film is refused, and so is a file somebody else is
   assert.equal((await flow.call("aideos_write_file", { ...drawing, content: "<svg>flow</svg>" })).isError, false);
 });
 
+test("Tools of a job: nobody builds the film with a design somebody else is still writing", async (t) => {
+  const { folder, give, until } = await studio(t, "tools-build");
+  const flow = await give("flow", "let it turn");
+  const pictures = await give("pictures", "draw the lighthouse");
+  const filmId = "tools-build";
+  const status = path.join(folder, "design/status.json");
+  assert.equal((await flow.call("aideos_write_file", { filmId, path: "design/design.json", content: "{}" })).isError, false);
+  assert.equal((await pictures.call("aideos_write_file", { filmId, path: "visuals/lighthouse.svg", content: "<svg/>" })).isError, false);
+
+  const refused = await pictures.call("aideos_design_build", { filmId });
+  assert.ok(refused.isError);
+  assert.match(refused.text, /^Nothing was changed: the flow job is writing design\/design\.json now \("let it turn"\)/);
+  assert.ok(!fs.existsSync(status), "no build ran");
+  assert.equal(fs.readFileSync(path.join(folder, "film.json"), "utf8"), "{}");
+
+  await flow.call("aideos_design_build", { filmId });
+  assert.ok(fs.existsSync(status), "whoever writes the design builds it");
+  fs.rmSync(status);
+  flow.turn.end("Half done.");
+  await until((all) => all[0].state === "done");
+  await pictures.call("aideos_design_build", { filmId });
+  assert.ok(fs.existsSync(status), "and so does the other one afterwards");
+});
+
 test("Work addresses: text goes to the Lead, a question comes to the page, the answer goes on, and stop ends it", async (t) => {
   const { owner, post, give, until, turns } = await studio(t, "work-page");
   const lead = await give(undefined, "Make it calmer.");

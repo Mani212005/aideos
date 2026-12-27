@@ -158,15 +158,19 @@ export class TeamRunner {
     if (task?.abort) task.asked = question;
   }
 
-  /** Takes a file of the film for running work until that work ends. Returns the work that already has it, or null when it is taken now. */
-  takeFile(id: string, file: string): Work | null {
+  /** The other work that is writing a file of the film now, or null. */
+  writerOf(id: string, file: string): Work | null {
     const task = this.find(id);
     if (!task?.abort) throw new Error("this work is over");
-    const key = `${task.film}/${path.normalize(file)}`;
-    const holder = this.files.get(key);
-    if (holder && holder !== id) return { ...this.find(holder)!.work };
-    this.files.set(key, id);
-    return null;
+    const holder = this.files.get(fileKey(task.film, file));
+    return holder && holder !== id ? { ...this.find(holder)!.work } : null;
+  }
+
+  /** Takes a file of the film for running work until that work ends. Returns the work that already has it, or null when it is taken now. */
+  takeFile(id: string, file: string): Work | null {
+    const other = this.writerOf(id, file);
+    if (!other) this.files.set(fileKey(this.find(id)!.film, file), id);
+    return other;
   }
 
   /** Looks again at work that waits for its maker: the owner changed the team, or time went by. */
@@ -309,6 +313,11 @@ export class TeamRunner {
     }
     for (const told of this.listeners.get(film) ?? []) told(work);
   }
+}
+
+// One file of one film, however its path is written.
+function fileKey(film: string, file: string): string {
+  return `${film}/${path.normalize(file)}`;
 }
 
 // Cuts an agent's last words to what one job hands to the next.
