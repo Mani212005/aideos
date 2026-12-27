@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <radialGradient id="pglow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FF6B00" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#FF6B00" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="phantom-light-all" opacity="0">
+    <circle id="phantom-glow" cx="0" cy="0" r="30" fill="url(#pglow)"/>
+    <circle id="phantom-lamp" cx="0" cy="0" r="5" fill="#FF6B00"/>
+  </g>
+</svg>
