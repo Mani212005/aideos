@@ -101,7 +101,6 @@ export function resolveCaptionSvgSource(svgSource: string, packageSlug: string):
   }
 }
 
-// Reads an element's authored opacity, defaulting to opaque.
 // Flattens an asset document into its drawn elements, recording each one's chain of ancestors.
 function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   const file = packageSlug ? resolveCaptionSvgSource(svgSource, packageSlug) : resolveRepoAssetPath(svgSource);
@@ -134,7 +133,6 @@ function rasterLeaves(entity: CompiledEntity): Leaf[] {
   return box ? [{ name: entity.entityId, box, strokeOnly: false, chain: [{ id: entity.entityId, transform: IDENTITY, opacity: 1 }] }] : [];
 }
 
-// The matrix an element's animated state adds on top of its authored transform (the renderer's order).
 /**
  * Composes an element's ancestor chain from `base`: each link's authored transform, then its animated state's matrix, with
  * opacity multiplied the same way (the state's opacity, else the authored one). drawOn is the least draw-on along the chain.
@@ -159,6 +157,7 @@ export function placeChain(
   return { m, opacity, drawOn };
 }
 
+// The matrix an element's animated state adds on top of its authored transform (the renderer's order).
 export function stateMatrix(state: NonNullable<CompiledEntity["elementStates"]>[string]): Affine {
   let m = IDENTITY;
   if (state.translateX !== 0 || state.translateY !== 0) m = multiply(m, translation(state.translateX, state.translateY));
