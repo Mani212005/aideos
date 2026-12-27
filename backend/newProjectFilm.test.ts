@@ -9,6 +9,7 @@ import test from "node:test";
 import { parseFilm } from "../src/dl/schema";
 import { newProjectFilmTheme } from "../src/projectTheme";
 import { buildNewProjectFilm } from "./newProjectFilm";
+import { buildFilmPartsFromScript, sceneCanvas } from "./scriptIntake";
 
 const SENTENCE = "A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by the traffic that arrives every second.";
 
@@ -35,6 +36,13 @@ test("a story with one long section gets an end node and compiles", () => {
   const film = buildNewProjectFilm(input(story(1, 3)));
   assert.equal(film.canvas.nodes.length, 2);
   assert.ok(film.shots.length >= 1);
+  assert.doesNotThrow(() => parseFilm(film));
+});
+
+test("building the scenes again from a story of one paragraph gives a film that can be saved", () => {
+  const parts = buildFilmPartsFromScript(story(1, 3));
+  assert.equal(parts.nodes.length, 1, "one paragraph is one scene on the canvas");
+  const film = { ...buildNewProjectFilm(input(story(1, 3))), canvas: sceneCanvas(parts), shots: parts.shots };
   assert.doesNotThrow(() => parseFilm(film));
 });
 
