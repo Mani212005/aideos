@@ -6,6 +6,7 @@
  * Used by: `npx tsx --test backend/agentRun/acpEmptyTurn.test.ts`, CI test suite.
  */
 
+import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,6 +14,9 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { acpDriver } from "./acpDriver";
 import type { RunEvent } from "./driver";
+import { VIDEOS_DIR } from "../pipeline/filmStore";
+import { sendMessage, viewChat } from "../studioChat/chat";
+import type { AgentRunner } from "./runner";
 
 function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-acp-empty-"));
@@ -160,5 +164,58 @@ process.stdin.on("data", (d) => {
       assert.equal(outcome.ok, false);
       assert.match(outcome.output, /without an answer/i);
     });
+  });
+
+  it("appends the empty-turn reminder to the full chatPrompt when no session is resumed, and sends only the reminder when resuming", async () => {
+    const src = path.resolve(__dirname, "../../test_fixtures/packages/speculative-decoding-designed");
+    const makeFilm = (id: string) => {
+      const dst = path.join(VIDEOS_DIR, id);
+      fs.mkdirSync(VIDEOS_DIR, { recursive: true });
+      fs.cpSync(src, dst, { recursive: true });
+      const filmFile = path.join(dst, "film.json");
+      fs.writeFileSync(filmFile, fs.readFileSync(filmFile, "utf8").split("speculative-decoding-designed").join(id));
+      return dst;
+    };
+
+    const runCase = async (filmId: string, withSession: boolean) => {
+      const dst = makeFilm(filmId);
+      try {
+        const prompts: string[] = [];
+        const fakeRunner = {
+          chatAgent: () => ({ agent: "claude" as const }),
+          hasAsyncDecide: () => false,
+          installed: () => ["claude" as const],
+          status: () => ({ installed: ["claude" as const], queued: 0, activity: [] }),
+          enqueue: (task: { conversation?: { begin: (a: "claude") => { prompt: string; folder: string; session?: string }; onEvent: (e: RunEvent) => void; end: (r: unknown, a: string) => void } }) => {
+            const conv = task.conversation!;
+            const begun = conv.begin("claude");
+            prompts.push(begun.prompt);
+            if (withSession && prompts.length === 1) conv.onEvent({ type: "session", id: "sess-1" });
+            conv.end({ taskId: "m-1", ok: true, exitCode: 0, summary: "", endedAt: new Date().toISOString() }, "");
+            return true;
+          },
+        } as unknown as AgentRunner;
+
+        sendMessage(filmId, { id: "m-empty-00001", text: "Turn the captions green please.", pictures: [] }, fakeRunner);
+        const view = viewChat(filmId, fakeRunner);
+        const msg = view.messages[view.messages.length - 1];
+        return { prompts, state: msg?.state, error: msg?.error };
+      } finally {
+        fs.rmSync(dst, { recursive: true, force: true });
+      }
+    };
+
+    const noSession = await runCase(`empty-nosess-${process.pid}`, false);
+    assert.equal(noSession.prompts.length, 2);
+    assert.match(noSession.prompts[1], /Turn the captions green please\./, "fresh retry must keep the owner's request");
+    assert.match(noSession.prompts[1], /shell is not available/i);
+    assert.equal(noSession.state, "failed");
+    assert.match(noSession.error ?? "", /without an answer/i);
+
+    const withSess = await runCase(`empty-sess-${process.pid}`, true);
+    assert.equal(withSess.prompts.length, 2);
+    assert.doesNotMatch(withSess.prompts[1], /Turn the captions green please\./, "resumed retry sends only the short reminder");
+    assert.match(withSess.prompts[1], /shell is not available/i);
+    assert.equal(withSess.state, "failed");
   });
 });

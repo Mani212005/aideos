@@ -165,8 +165,12 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
           const cut = contents.slice(0, options.maxReadBytes);
           const breakAt = cut.lastIndexOf("\n");
           const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
-          const nextLine = chunk.split("\n").length + 1;
-          return text(`${chunk}\n(file continues past ${Buffer.byteLength(chunk, "utf8")} of ${Buffer.byteLength(contents, "utf8")} bytes. Call aideos_find_in_file with "find" or fromLine: ${nextLine} to read more.)`);
+          const totalBytes = Buffer.byteLength(contents, "utf8");
+          const shownBytes = Buffer.byteLength(chunk, "utf8");
+          const next = breakAt > 0
+            ? `Call aideos_find_in_file with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
+            : `Call aideos_find_in_file with "find" to search inside it.`;
+          return text(`${chunk}\n(file continues past ${shownBytes} of ${totalBytes} bytes. ${next})`);
         }
         return text(contents);
       } catch (err) {

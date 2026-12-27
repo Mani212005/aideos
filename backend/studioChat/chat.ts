@@ -132,7 +132,15 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
       live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
-      return { prompt: retryPrompt ?? chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
+      return {
+        prompt: retryPrompt
+          ? session !== undefined
+            ? retryPrompt
+            : `${chatPrompt(stored.film, message, conversation.messages.slice(0, index), false)}\n\n${retryPrompt}`
+          : chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined),
+        folder: agentFolder(filmId),
+        session,
+      };
     },
     onEvent: (event) => hear(event),
     end: (result, answer) => finish(filmId, messageId, runner, result, answer),
