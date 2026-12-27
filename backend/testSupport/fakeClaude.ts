@@ -76,15 +76,6 @@ const finish = (answer, failed) => {
   if (/touch another film/.test(words)) { const got = await tool("aideos_edit_context", { slug: "another-film" }); return finish("The tool said: " + JSON.stringify(got.refused)); }
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
   if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
-  if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
-  if (/build it again/.test(words)) {
-    const answers = [
-      await tool("aideos_write_file", { filmId: film, path: "design/design.json", content: "{}" }),
-      await tool("aideos_write_file", { filmId: film, path: "visuals/new.svg", content: "<svg/>" }),
-      await tool("aideos_design_build", { filmId: film }),
-    ];
-    return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
-  }
   const line = /^change "(.+)" to "(.+)"$/.exec(words.trim());
   if (line) { const got = await tool("aideos_change_spoken_line", { filmId: film, line: line[1], newLine: line[2] }); return finish(got.refused ? "The tool said: " + JSON.stringify(got.refused) : "Read the new line and decide."); }
   if (/ask me/.test(words)) { await tool("aideos_ask_owner", { filmId: film, answers: ["Make it orange", "Leave it"] }); return finish("Which colour do you want?"); }

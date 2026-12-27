@@ -184,13 +184,17 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
+      const statusFile = path.join(VIDEOS_DIR, filmId, "design/status.json");
+      const hadPassing = (() => {
+        try { return (JSON.parse(fs.readFileSync(statusFile, "utf8")) as { state?: string }).state === "passed"; } catch { return false; }
+      })();
       const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
       const body = formatBuildStatus(filmId, status);
       if (status.state === "passed") return text(body, false);
       if (status.clashes?.length) {
         return text(`${body}\nNothing was written because the owner also changed the same thing. Show both versions plainly and call aideos_ask_owner so they can choose which to keep, then stop.`, true);
       }
-      return text(`${body}\n${OLDER_FILM_NOTE}`, true);
+      return text(hadPassing ? body : `${body}\n${OLDER_FILM_NOTE}`, true);
     },
   );
 

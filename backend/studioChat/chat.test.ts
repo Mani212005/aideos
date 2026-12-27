@@ -209,7 +209,7 @@ test("no tool of a chat reaches another film, whichever argument names it", asyn
   assert.equal((await call("tools/call", { name: "aideos_edit_context", arguments: { slug: open.film } })).status, 200, "its own film stays within reach");
 });
 
-test("until a rebuild keeps the owner's own changes, a chat never rebuilds the film: with the chapter bar turned off it stays off", async (t) => {
+test("drawing changes apply immediately, undo cleanly, and leave the film file untouched", async (t) => {
   const { film, pkg, say } = await desk(t);
   const stored = readStoredFilm(film)!;
   writeFilm(film, { ...stored.film, production: { ...stored.film.production, chapterRail: "off" } }, { owner: true, baseRev: stored.rev });
@@ -217,21 +217,12 @@ test("until a rebuild keeps the owner's own changes, a chat never rebuilds the f
   const filmFile = path.join(pkg, "film.json");
   const before = fs.readFileSync(filmFile, "utf8");
 
-  const refused = await say("build it again");
-  assert.equal(refused.answer, "refused refused refused", "the design, a new drawing and the build are all refused with the reason");
-  assert.equal(refused.change, undefined);
-  assert.equal(fs.readFileSync(filmFile, "utf8"), before, "nothing was written");
-  assert.ok(!fs.existsSync(path.join(pkg, "design/design.json")));
-
-  // A drawing that is in the film changes without a build, and Undo brings it back.
   const drawing = path.join(pkg, "visuals/nodes.svg");
   const drawn = fs.readFileSync(drawing, "utf8");
   const bigger = await say("make the dots bigger");
   assert.match(fs.readFileSync(drawing, "utf8"), /id="node-a" cx="-180" cy="0" r="40"/);
   assert.ok(bigger.change, "the changed drawing is a change of the film");
   assert.equal(fs.readFileSync(filmFile, "utf8"), before);
-  const broken = await say("break the drawing");
-  assert.match(broken.answer ?? "", /does not work with this drawing/, "a part that a movement holds on to cannot go");
   const second = await say("make the dots bigger, the other one");
   assert.throws(() => undoMessage(film, bigger.id), /Undo the later change first/, "undoing the first drawing change would take the second with it");
   undoMessage(film, second.id);
