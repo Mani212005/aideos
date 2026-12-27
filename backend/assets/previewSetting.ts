@@ -1,7 +1,7 @@
 /**
  * File Description: The owner's switch for sending preview sheets of their clips to Google Gemini. It is one small file on this computer (`~/.aideos/settings/asset-previews.json`, or under AIDEOS_SETTINGS_DIR), shared by every checkout and film so turning it off anywhere stops every send. It is off by default: nothing leaves this computer until the owner turns it on once in the Studio (or with `aideos assets previews on`). A missing, old-version, unversioned or unreadable file counts as off, so an earlier default or a broken setting never sends anything.
  * Inputs and outputs: nothing or a new on/off value -> the current setting ({ allowed, changedAt, changedBy, source }).
- * Used by: backend/assets/tagging.ts, backend/assets/cli.ts (`aideos assets previews`), the studio asset routes in editor/vite.config.ts, the tagging tests.
+ * Used by: backend/assets/tagging.ts, backend/assets/cli.ts (`aideos assets previews`), the studio asset routes in backend/server/routes/assets.ts, the tagging tests.
  */
 
 import crypto from "node:crypto";
