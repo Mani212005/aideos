@@ -12,9 +12,9 @@ import { writeJsonAtomic } from "../fsAtomic";
 import { JOBS, type Work } from "./types";
 
 /** How many finished pieces of work one film keeps. */
+const KEEP_FINISHED = 40;
 /** What stands with work that ended because the Studio was closed. */
 export const STUDIO_CLOSED = "The Studio was closed while this was not finished. What is in the film stays.";
-const KEEP_FINISHED = 40;
 const UNFINISHED: ReadonlySet<string> = new Set(["waiting", "working", "needs_you"]);
 
 const workSchema = z.object({
