@@ -21,6 +21,7 @@ import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { acpDriver } from "./acpDriver";
 import { claudeChatDriver } from "./claudeChatDriver";
+import { codexChatDriver } from "./codexChatDriver";
 import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { removeStaleAgyServerOnce } from "./agyMigration";
@@ -28,6 +29,8 @@ import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunA
 import type { AgentDriver, RunEvent, RunStop } from "./driver";
 import { acpLaunchFor } from "./launchTable";
 import { oneShotDriver } from "./oneShotDriver";
+
+const CHAT_DRIVERS: Partial<Record<RunAgent, AgentDriver>> = { claude: claudeChatDriver, codex: codexChatDriver };
 
 /** Longest a single task may run before it is stopped. */
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
@@ -411,7 +414,7 @@ export class AgentRunner {
     const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
     const chat = task.conversation;
-    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : chat && choice.agent === "claude" ? claudeChatDriver : oneShotDriver;
+    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : (chat && CHAT_DRIVERS[choice.agent]) || oneShotDriver;
     const trace = this.traceFor(task);
     let scratch: string | undefined;
     let result: RunResult;
