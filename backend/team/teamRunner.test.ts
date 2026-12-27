@@ -30,6 +30,16 @@ interface Turn {
 // Lets everything that is ready to go on do so.
 const settled = () => new Promise<void>((resolve) => setImmediate(() => setImmediate(resolve)));
 
+// How many of the three places are free now.
+async function freePlaces(): Promise<number> {
+  const look = new AbortController();
+  let waited = 0;
+  const asked = [1, 2, 3].map(() => takeProgramSlot(look.signal, { onWait: () => waited++ }));
+  look.abort();
+  for (const leave of await Promise.all(asked)) leave();
+  return 3 - waited;
+}
+
 // A film with a team of stand-ins.
 function team(t: test.TestContext, film: string) {
   const folder = path.join(TEST_VIDEOS_DIR, film);
@@ -89,6 +99,25 @@ test("Team at work: three agents at once with the other Studio tasks counted in,
   assert.equal(runner.stopAll("work-three"), 2);
 });
 
+test("Team at work: the owner's own chat message goes before waiting work, and is told that it waits", async (t) => {
+  const { turns, start, state } = team(t, "work-chat-first");
+  const jobs = [];
+  for (const what of ["one", "two", "three", "four"]) jobs.push(await start("pictures", what));
+  assert.equal(state(jobs[3]).state, "waiting");
+  const order: string[] = [];
+  const signal = new AbortController().signal;
+  let told = 0;
+  const messages = ["first message", "second message"].map((name) => takeProgramSlot(signal, { first: true, onWait: () => told++ }).then((leave) => { order.push(name); return leave; }));
+  assert.equal(told, 2);
+  await turns[0].end({});
+  await turns[1].end({});
+  assert.deepEqual([order, state(jobs[3]).state], [["first message", "second message"], "waiting"], "both messages came after the fourth job and before it");
+  (await messages[0])();
+  await settled();
+  assert.equal(state(jobs[3]).state, "working");
+  (await messages[1])();
+});
+
 test("Team at work: a file has one writer, and is free again however that work ended", async (t) => {
   const { runner, turns, start, state } = team(t, "work-files");
   const file = "design/design.json";
@@ -114,9 +143,13 @@ test("Team at work: work whose maker runs out waits with the reason, keeps its p
   const { runner, teams, turns, refused, start, state } = team(t, "work-empty");
   const id = await start("pictures", "draw the lighthouse");
   turns[0].say({ type: "session", id: "claude-session" });
+  assert.equal(runner.takeFile(id, "visuals/house.svg"), null);
   const empty = { message: "Allowance empty, back at 09:30.", alternatives: [{ id: "agy" as const, name: "Gemini" }] };
   refused.set("claude", empty);
+  assert.equal(runner.takeFile(id, "visuals/house.svg"), null);
+  assert.equal(await freePlaces(), 2);
   await turns[0].end({ ok: false, stop: "error", hint: empty.message, alternatives: empty.alternatives });
+  assert.equal(await freePlaces(), 3, "work that waits for its maker holds no place");
   assert.deepEqual({ state: state(id).state, now: state(id).now, alternatives: state(id).alternatives }, { state: "waiting", now: empty.message, alternatives: empty.alternatives });
 
   runner.reconsider();
@@ -130,6 +163,9 @@ test("Team at work: work whose maker runs out waits with the reason, keeps its p
   await settled();
   assert.deepEqual([state(id).state, state(id).seat, state(id).alternatives], ["working", { agent: "agy", model: "flash" }, undefined]);
   assert.deepEqual([turns[1].options.agent, turns[1].options.model, turns[1].options.conversation?.session, turns[1].options.prompt], ["agy", "flash", undefined, "ORDER draw the lighthouse"], "the new maker gets the whole order and not the other one's session");
+  refused.clear();
+  const other = await start("flow", "move it");
+  assert.equal(runner.takeFile(other, "visuals/house.svg"), null, "the file was free while the first one waited");
   await turns[1].end({ output: "Drawn." });
   assert.equal(state(id).result, "Drawn.");
 });
@@ -143,16 +179,22 @@ test("Team at work: a question waits for the owner without holding a place, and 
   turns[0].say({ type: "tool", id: "1", title: "aideos_write_file", status: "in_progress", input: { sceneId: "beat-04" } });
   assert.deepEqual([state(id).now, state(id).sceneId], ["Drawing", "beat-04"]);
   runner.ask(id, "Short or long?");
+  assert.equal(runner.takeFile(id, "design/design.json"), null);
   await turns[0].end({});
+  assert.equal(await freePlaces(), 3, "a question holds no place");
+  const other = await start("flow", "move it");
+  assert.equal(runner.takeFile(other, "design/design.json"), null, "and no file");
+  runner.stop("work-asks", other);
+  await settled();
   assert.deepEqual([state(id).state, state(id).question, runner.running(id)], ["needs_you", "Short or long?", null]);
   assert.ok(fs.existsSync(turns[0].options.scratch));
 
   assert.throws(() => runner.answer("work-asks", "nobody", "Short."), /no such work/);
   runner.answer("work-asks", id, "Short.");
   await settled();
-  assert.deepEqual([turns[1].options.conversation?.session, turns[1].options.scratch], ["s1", turns[0].options.scratch]);
-  assert.match(turns[1].options.prompt, /Short or long\?[^]*Short\./);
-  await turns[1].end({});
+  assert.deepEqual([turns[2].options.conversation?.session, turns[2].options.scratch], ["s1", turns[0].options.scratch]);
+  assert.match(turns[2].options.prompt, /Short or long\?[^]*Short\./);
+  await turns[2].end({});
   assert.ok(!fs.existsSync(turns[0].options.scratch), "its folder is removed at the end");
   assert.deepEqual([...new Set(heard.map((work) => work[0].state))], ["waiting", "working", "needs_you", "done"]);
   deaf();

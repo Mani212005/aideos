@@ -33,7 +33,7 @@ export interface TeamRunnerDeps {
   teams: Pick<TeamStore, "read" | "folder">;
   runSeat: typeof runSeat;
   /** The settings every turn has in common: environment, time limits. */
-  turn: Omit<Parameters<typeof runSeat>[0], "agent" | "model" | "effort" | "prompt" | "mcpUrl" | "scratch" | "conversation">;
+  turn: Omit<Parameters<typeof runSeat>[0], "agent" | "model" | "effort" | "prompt" | "mcpUrl" | "scratch" | "onWorkDir" | "conversation">;
   /** The address of the aideos tools for one piece of work, or null while the Studio does not know its own address. */
   toolsUrl: (workId: string) => string | null;
   /** Says why the maker of a seat cannot work: not ticked, not connected, no allowance. Null when it can. */
@@ -59,6 +59,8 @@ interface Task {
   session?: { agent: Seat["agent"]; id: string };
   /** What to say when it goes on, instead of the whole order. */
   next?: string;
+  /** Where the agent really works and leaves the pictures it made; the driver says so when it is another folder. */
+  workDir?: string;
   /** Its own empty folder, the same for every turn because an agent finds its session by folder. */
   folder?: string;
   /** The question it asked in this turn. */
@@ -138,10 +140,10 @@ export class TeamRunner {
     return { ...task.work };
   }
 
-  /** The film, the job and the seat of work that runs now, for its tools; null once it is over. */
-  running(id: string): { film: string; work: Work } | null {
+  /** The film, the job and the folder of work that runs now, for its tools; null once it is over. */
+  running(id: string): { film: string; work: Work; folder: string } | null {
     const task = this.find(id);
-    return task?.abort && task.work.state === "working" ? { film: task.film, work: { ...task.work } } : null;
+    return task?.abort && task.folder && task.work.state === "working" ? { film: task.film, work: { ...task.work }, folder: task.workDir ?? task.folder } : null;
   }
 
   /** Notes what running work asks the owner; it stops there and goes on with the answer. */
@@ -237,13 +239,14 @@ export class TeamRunner {
     task.folder ??= fs.mkdtempSync(path.join(this.deps.tmpDir ?? os.tmpdir(), "aideos-job-"));
     delete work.alternatives;
     delete task.asked;
+    delete task.workDir;
     Object.assign(work, { state: "working", now: "Thinking", startedAt: work.startedAt ?? new Date().toISOString() } satisfies Partial<Work>);
     this.changed(film);
 
     const order = this.deps.prompt(film, work);
     const prompt = !task.next ? order : task.session ? task.next : `${order}\n\n${task.next}`;
     const ran = await this.deps.runSeat(
-      { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, conversation: { session: task.session?.id } },
+      { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, onWorkDir: (dir) => { task.workDir = dir; }, conversation: { session: task.session?.id } },
       (event) => this.hear(task, event),
       () => {},
       signal,
@@ -299,7 +302,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "session", "next", "asked", "held"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "held"] as const) delete task[key];
     this.changed(task.film);
   }
 

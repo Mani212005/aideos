@@ -23,7 +23,7 @@ import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { RunEvent, RunStop } from "./driver";
-import { takeProgramSlot } from "./programSlots";
+import { MAX_AGENT_PROGRAMS, takeProgramSlot } from "./programSlots";
 import { runSeat } from "./seatRun";
 
 /** Longest a single task may run before it is stopped. */
@@ -94,7 +94,7 @@ export interface RunnerStatus {
   /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
   chatAgent?: RunAgent;
   chatAgentLabel?: string;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
+  running?: { taskId: string; eventType: string; filmId: string; startedAt: string; agentLabel: string };
   queued: number;
   lastResult?: RunResult;
   activity: RunActivity[];
@@ -139,6 +139,7 @@ function studioHost(address: string): string {
 // The task being run, the signal that stops its agent and whether the owner cancelled it.
 interface Running {
   task: RunTask;
+  agent: RunAgent;
   startedAt: string;
   abort: AbortController;
   cancelled: boolean;
@@ -287,7 +288,7 @@ export class AgentRunner {
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } : {}),
       ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
       ...(this.current
-        ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
+        ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt, agentLabel: RUN_AGENT_LABEL[this.current.agent] } }
         : {}),
       // A task still waits while it is decided who takes it.
       queued: this.queue.length + (this.decidingTask ? 1 : 0),
@@ -405,7 +406,7 @@ export class AgentRunner {
       return this.pump();
     }
     const startedAt = new Date().toISOString();
-    const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
+    const current: Running = { task, agent: choice.agent, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
     const chat = task.conversation;
     const trace = this.traceFor(task);
@@ -421,16 +422,16 @@ export class AgentRunner {
       current.workDir = begun?.folder ?? scratch;
       // A chat may touch only the film it is about; the endpoint holds the agent to it.
       const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
-      // With the team at work the task may have to wait here for one of its agents to end.
-      const freeSlot = await takeProgramSlot(current.abort.signal);
+      // Tells the trace, and the chat when the task is one of its messages.
+      const hear = (event: RunEvent): void => {
+        trace.onEvent(event);
+        chat?.onEvent(event);
+      };
+      // With the team at work the task may have to wait here for one of its agents to end; what the owner writes themselves goes first.
+      const freeSlot = await takeProgramSlot(current.abort.signal, { first: Boolean(chat), onWait: () => hear({ type: "note", text: `Waiting for a free place, ${MAX_AGENT_PROGRAMS} are working` }) });
       const ran = await runSeat(
         { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
-        chat
-          ? (event) => {
-              trace.onEvent(event);
-              chat.onEvent(event);
-            }
-          : trace.onEvent,
+        hear,
         (note) => this.record(note),
         current.abort.signal,
       ).finally(freeSlot);
