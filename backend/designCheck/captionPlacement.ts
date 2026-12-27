@@ -6,9 +6,9 @@
 import type { Film } from "../../src/dl/schema";
 import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
-import { buildCaptionPhrases, captionPhraseAtFrame } from "../../src/dl/captionPhrases";
+import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { measureCaptionWords, measureCaptionWordsAsync } from "../review/captionMeasurements";
+import { measureCaptionWordsAsync, measuredCaptionPhrases } from "../review/captionMeasurements";
 import {
   CAPTION_FRAMES,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
@@ -19,7 +19,7 @@ import {
   clampCaptionPlacement,
   migrateLegacyReelPlacement,
 } from "../../src/dl/captionPlacement";
-import { getInsetRegion } from "../../src/dl/fullScreenHeroLayout";
+import { getInsetRegion, subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
 import { prepareSvgProjection } from "./insetRegion";
 import type { DesignFinding } from "./types";
 // Applies draft placement fields to the active disk film without accepting request-owned scene data.
@@ -93,19 +93,7 @@ export function checkCaptionPlacements(
             "caption card is outside the format bounds or width limits; reset it or move and resize it inside the safe area.",
         });
     }
-    const fontSize = Math.round(Math.min(width, height) * 0.042);
-    const hasCustomWidth = timeline.some((t) => resolveCaptionCardWidth(resolveCaptionPlacement(film, format, t.shot.id), width, format).fixed);
-    const wordWidths = hasCustomWidth
-      ? measureCaptionWords(words.map((word) => word.text), fontSize)
-      : {};
-    const phrases = buildCaptionPhrases({
-      words,
-      fps: timingFilm.fps,
-      width,
-      format,
-      placementAt: (startFrame) => resolveCaptionPlacement(film, format, shotAt(timeline, startFrame)?.shot.id),
-      measure: (text) => wordWidths[text],
-    });
+    const phrases = measuredCaptionPhrases({ film, timeline, words, fps: timingFilm.fps, format, width, height });
     for (const phrase of phrases) {
       if (!phrase.unfittableWords.length) continue;
       const shotId = shotAt(timeline, phrase.startFrame)?.shot.id;
@@ -201,7 +189,7 @@ export async function checkCaptionPlacementsAsync(
       );
     });
     if (needsMeasurement)
-      await measureCaptionWordsAsync(words.map((word) => word.text), 45);
+      await measureCaptionWordsAsync(words.map((word) => word.text), subtitleFontSize(CAPTION_FRAMES.long.width, CAPTION_FRAMES.long.height));
   }
   return checkCaptionPlacements(film, scene, sample, timingFilm);
 }

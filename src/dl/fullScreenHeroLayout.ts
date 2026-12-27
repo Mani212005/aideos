@@ -120,6 +120,9 @@ export const SUBTITLE_BAND_TOP_RATIO = 0.78;
 
 /** Caption font size as a fraction of the frame's short side, shared by `Film` and the card-height maths. */
 export const SUBTITLE_FONT_RATIO = 0.042;
+
+/** The caption font size (render px) of a frame: its short side times the shared caption ratio. */
+export const subtitleFontSize = (width: number, height: number): number => Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO);
 /** Line height (a multiple of font size) and vertical padding (px, each side) of the burned-in subtitle card. */
 export const SUBTITLE_LINE_HEIGHT = 1.35;
 export const SUBTITLE_CARD_PADDING_Y = 12;
@@ -132,7 +135,7 @@ export const subtitleCardHeight = (
   height: number,
   lines = SUBTITLE_MAX_LINES,
 ): number => {
-  const fontSize = Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO);
+  const fontSize = subtitleFontSize(width, height);
   return SUBTITLE_CARD_PADDING_Y * 2 + 2 + (fontSize * SUBTITLE_LINE_HEIGHT + 8) * lines;
 };
 
