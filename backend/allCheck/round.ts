@@ -233,7 +233,7 @@ export async function measureVideo(
 }
 
 // Measures one format in one round and saves the record.
-export async function runFormatRound(req: RoundRequest, round: number, _config: AllCheckConfig, deps: RoundDeps): Promise<FormatRoundRecord> {
+export async function runFormatRound(req: RoundRequest, round: number, deps: RoundDeps): Promise<FormatRoundRecord> {
   const { slug, format } = req;
   if (format === "reel" && req.skipRender) reelForRender(slug);
   const pkg = resolvePackageDir(slug);
@@ -301,7 +301,7 @@ export async function runRound(
   const formats = req.format === "both" ? selected : [req.format];
   const records: FormatRoundRecord[] = [];
   for (const format of formats) {
-    records.push(await runFormatRound({ ...req, format }, round, config, deps));
+    records.push(await runFormatRound({ ...req, format }, round, deps));
   }
   return records;
 }

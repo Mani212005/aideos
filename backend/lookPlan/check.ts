@@ -75,14 +75,7 @@ function lookCheckPassed(findings: LookCheckFinding[]): boolean {
 // Checks a LookPlan against all deterministic look-plan rules.
 export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context: LookCheckContext = {}): LookCheckReport {
   const removedError = removedCharacterLookError(plan);
-  if (removedError) {
-    return {
-      filmId,
-      ok: false,
-      findings: [{ rule: "schema", severity: "error", where: "schema", message: removedError }],
-      stats: { shots: 0, castCount: 0, cameraPoses: 0 },
-    };
-  }
+  if (removedError) return unreadableLook(filmId, removedError, "schema");
   const parsed = safeParseLookPlan(plan);
   if (!parsed.success) {
     const findings: LookCheckFinding[] = fieldIssues(parsed.error, plan).map((iss) => ({
@@ -189,7 +182,6 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
       message: "caption position must match the film's explicit production controls" });
   }
 
-  // 2. Check shots: ids, carries and devices
   const shotIds = new Set<string>();
   const shotCount = look.shots.length;
 
@@ -244,12 +236,12 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
   };
 }
 
-// Reports a missing or unreadable look.json.
-function unreadableLook(filmId: string, message: string): LookCheckReport {
+// Reports a missing or unreadable look.json, or a plan that cannot be read as one (`where` names the place).
+function unreadableLook(filmId: string, message: string, where = "design/look.json"): LookCheckReport {
   return {
     filmId,
     ok: false,
-    findings: [{ rule: "schema", severity: "error", where: "design/look.json", message }],
+    findings: [{ rule: "schema", severity: "error", where, message }],
     stats: { shots: 0, castCount: 0, cameraPoses: 0 },
   };
 }

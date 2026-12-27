@@ -469,14 +469,7 @@ export async function compileFilmFromScreenplayAsync(
       if (planned?.treatment !== "device") return;
     }
     if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
-    candidateStates.set(i, {
-      visual: beat.visual,
-      narration: beat.narration,
-      onscreen: beat.onscreen,
-      sceneTitle: beat.sectionTitle,
-      durationSec: dur,
-      wantsFootage: false,
-    });
+    candidateStates.set(i, { narration: beat.narration });
   });
   const candidateOrder = [...candidateStates.keys()];
 
@@ -523,15 +516,7 @@ export async function compileFilmFromScreenplayAsync(
 
     let deviceBlocks: Block[] | null = null;
     if (deviceEligible) {
-      const state: ShotVisualState = {
-        visual: beat.visual,
-        narration: beat.narration,
-        onscreen: beat.onscreen,
-        activeVisuals: [...activeVisuals],
-        sceneTitle: beat.sectionTitle,
-        durationSec: dur,
-        wantsFootage,
-      };
+      const state: ShotVisualState = { narration: beat.narration, activeVisuals: [...activeVisuals] };
       const namedVisual = planned?.device;
       const decision: ShotVisualResult = options.lookPlan
         ? { rawChoice: namedVisual, visual: choiceKindForReport(namedVisual), source: "look-plan", fallbackReason: "device named by look plan" }

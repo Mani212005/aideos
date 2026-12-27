@@ -280,12 +280,7 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
 // Runs an injected visual judge on a finished design, or explicitly records "skipped" (not judged).
 async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignFilmOptions): Promise<DesignOutcome> {
   if (!opts.judgeRunner) {
-    const reason = "not judged";
-    return {
-      ...outcome,
-      judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
-      note: `${outcome.note}; visual judgment unavailable: ${reason}`,
-    };
+    return { ...outcome, judge: "skipped", note: `${outcome.note}; visual judgment unavailable: not judged` };
   }
   const judge = await opts.judgeRunner(filmId);
   const judgment = judgeBuiltDesign({ state: "built" }, judge);

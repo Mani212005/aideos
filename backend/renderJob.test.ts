@@ -13,13 +13,13 @@ import os from "node:os";
 import path from "node:path";
 import {
   createRenderJob,
-  renderFilmHash,
   RENDER_PROFILES,
   transitionRenderJob,
   type Renderer,
   type RenderServices,
   type RenderState,
 } from "./renderJob";
+import { renderFilmHash } from "./renderFilmHash";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
 /** Provides a tiny encoder and observable domain services without rendering a real film. */
