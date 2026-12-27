@@ -24,6 +24,7 @@ import {
   clipDuration,
   moveLayerClip,
   resolveLayerCollisions,
+  round3,
   splitLayerClipAtTime,
 } from "../timeline/layer_engine";
 import {
@@ -48,11 +49,6 @@ export interface EditProgramResult {
   applied: EditOp[];
   rejected: Array<{ op: EditOp; reason: string }>;
   warnings: string[];
-}
-
-/** Round to millisecond precision to prevent floating point inaccuracies. */
-function round3(val: number): number {
-  return Number(val.toFixed(3));
 }
 
 /** Generates a short random ID suffix. */
@@ -167,6 +163,15 @@ function titleSpot({ x, y, position }: Extract<EditOp, { op: "add_text_overlay" 
   const height = y ?? (position && TITLE_HEIGHT[position]);
   if (x === undefined && height === undefined) return {};
   return { x: Math.min(0.7, Math.max(0.15, x ?? 0.5)), y: Math.min(0.9, Math.max(0.1, height ?? 0.5)) };
+}
+
+/** Adjusts the clip's source range and records its playback speed. */
+function retimeClip(clip: Clip, factor: number): Clip {
+  return {
+    ...clip,
+    end: round3(clip.start + (clip.end - clip.start) / factor),
+    payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
+  };
 }
 
 /**
@@ -442,17 +447,7 @@ function applySingleOp(
         ]);
         const updatedClips: Clip[] = working.clips.map((c) => {
           if (baseLayerIds.has(c.layerId)) {
-            const currentDur = c.end - c.start;
-            const newEnd = round3(c.start + currentDur / op.factor);
-            return {
-              ...c,
-              position: round3(c.position / op.factor),
-              end: newEnd,
-              payload: {
-                ...(c.payload as Record<string, unknown>),
-                speed: op.factor,
-              } as any,
-            };
+            return { ...retimeClip(c, op.factor), position: round3(c.position / op.factor) };
           }
           return c;
         });
@@ -464,32 +459,13 @@ function applySingleOp(
         const clipIdx = working.clips.findIndex((c) => c.id === op.clipId);
         if (clipIdx === -1) throw new Error(`Clip "${op.clipId}" not found for set_clip_speed`);
         const target = working.clips[clipIdx];
-        const currentDur = target.end - target.start;
-        const newEnd = round3(target.start + currentDur / op.factor);
         const updatedClips: Clip[] = [...working.clips];
-        updatedClips[clipIdx] = {
-          ...target,
-          end: newEnd,
-          payload: {
-            ...(target.payload as Record<string, unknown>),
-            speed: op.factor,
-          } as any,
-        };
+        updatedClips[clipIdx] = retimeClip(target, op.factor);
         const anchors: number[] = [clipIdx];
         if (target.linkedClipId) {
           const partnerIdx = working.clips.findIndex((c) => c.id === target.linkedClipId);
           if (partnerIdx !== -1) {
-            const partner = working.clips[partnerIdx];
-            const partnerDur = partner.end - partner.start;
-            const partnerNewEnd = round3(partner.start + partnerDur / op.factor);
-            updatedClips[partnerIdx] = {
-              ...partner,
-              end: partnerNewEnd,
-              payload: {
-                ...(partner.payload as Record<string, unknown>),
-                speed: op.factor,
-              } as any,
-            };
+            updatedClips[partnerIdx] = retimeClip(working.clips[partnerIdx], op.factor);
             anchors.push(partnerIdx);
           }
         }
