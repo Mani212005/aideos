@@ -339,12 +339,12 @@ test("a title over a drawn film is emitted as a document that the renderer reads
   }
 });
 
-// Builds the measured inset form (scene film, counter shot 2 as an inset on a cut) and applies one change to the inset shot.
-function insetFilm(change: (shot: Record<string, unknown>) => void, noScene = false) {
+// Builds the measured inset form (scene film, counter shot 2 as an inset on a cut, or the shot at `index`) and applies one change to the inset shot.
+function insetFilm(change: (shot: Record<string, unknown>) => void, noScene = false, index = 2) {
   const film = nativeSceneFilm();
   const shots = film.shots.map((s) => ({ ...s })) as unknown as Record<string, unknown>[];
-  shots[2].stage = "inset";
-  change(shots[2]);
+  shots[index].stage = "inset";
+  change(shots[index]);
   const out = { ...film, shots: shots as unknown as typeof film.shots };
   if (noScene) delete (out as { scene?: unknown }).scene;
   return out;
@@ -352,11 +352,7 @@ function insetFilm(change: (shot: Record<string, unknown>) => void, noScene = fa
 
 test("an inset panel is drawn natively only in the measured forms, every other form is refused by name (P2.6a, P2.6b)", () => {
   assert.deepEqual(nativeSupport(insetFilm(() => {}), "long"), []);
-  const first = nativeSceneFilm();
-  const firstShots = first.shots.map((s) => ({ ...s })) as unknown as Record<string, unknown>[];
-  firstShots[0].stage = "inset";
-  firstShots[0].blocks = [{ c: "StatCounter", to: 22, label: "transmitter power", format: "plain", suffix: " watts" }];
-  const firstReasons = nativeSupport({ ...first, shots: firstShots as unknown as typeof first.shots }, "long");
+  const firstReasons = nativeSupport(insetFilm((s) => { s.blocks = [{ c: "StatCounter", to: 22, label: "transmitter power", format: "plain", suffix: " watts" }]; }, false, 0), "long");
   // P2.6b measured the first-shot inset (drawn still, as a cut) behind the inset_panel journey: it is native.
   assert.deepEqual(firstReasons, []);
   const emptyReasons = nativeSupport(insetFilm((s) => { s.blocks = []; }), "long");
