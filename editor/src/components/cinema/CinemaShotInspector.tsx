@@ -4,121 +4,14 @@
  * Used by: editor/src/screens/EditStage.tsx.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Clapperboard, Film as FilmIcon, Loader2, Play, Sparkles, Volume2, X, Zap } from "lucide-react";
 import type { Film } from "../../../../src/dl/schema";
-import { rgbTupleToCss } from "../../../../src/dl/cinemaPresets";
+import { rgbTupleToCss, withCinemaManifest } from "../../../../src/dl/cinemaPresets";
 import type { Format } from "../../formats";
+import type { CinemaManifest, CueRef } from "../../../../backend/cinema/schema";
+import type { CinemaProjectSnapshot } from "../../../../backend/preview/cinemaPreview";
 import { Badge, Button, PanelBody, PanelHeader, cn } from "../ui";
-
-/** Subset of Cinema manifest data manipulated by the browser inspector (kept free of Node imports). */
-export interface BrowserCinemaCue {
-  kind: "word" | "phrase" | "beat" | "time" | "afterShot" | "shotStart" | "shotEnd";
-  word?: string;
-  phrase?: string;
-  occurrence?: number;
-  anchor?: "start" | "end";
-  offsetSec?: number;
-  sec?: number;
-  beat?: number;
-  shotId?: string;
-}
-
-export interface BrowserCinemaShotManifest {
-  id: string;
-  startCue: BrowserCinemaCue;
-  endCue?: BrowserCinemaCue;
-  ground: string;
-  cameraIntent: string;
-  subject: string;
-  flashOnCut: boolean;
-  params: Record<string, unknown>;
-}
-
-export interface BrowserCinemaAudioCue {
-  id: string;
-  cue: BrowserCinemaCue;
-  kind: string;
-  gain: number;
-  pan: number;
-}
-
-export interface BrowserCinemaCaption {
-  id: string;
-  startCue: BrowserCinemaCue;
-  endCue: BrowserCinemaCue;
-  text: string;
-  extendTailSec: number;
-}
-
-export interface BrowserCinemaManifest {
-  schema: "aideos.cinema/1";
-  id: string;
-  title: string;
-  scene: string;
-  fps: number;
-  width: number;
-  height: number;
-  palette: Record<string, [number, number, number] | string>;
-  shots: BrowserCinemaShotManifest[];
-  contacts: Array<{ id: string; shotId: string; cue: BrowserCinemaCue; description: string }>;
-  audioCues: BrowserCinemaAudioCue[];
-  captions: BrowserCinemaCaption[];
-  claims: Array<{ id: string; text: string; value: string; unit?: string; shotId?: string }>;
-  score: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-/** Resolved inspection payload returned by POST /api/cinema/project. */
-export interface CinemaInspectResponse {
-  available: boolean;
-  slug: string;
-  format: Format;
-  lookPreset: string | null;
-  manifest: BrowserCinemaManifest | null;
-  timeline: {
-    fps: number;
-    width: number;
-    height: number;
-    frameCount: number;
-    durationSec: number;
-    shots: Array<{
-      id: string;
-      index: number;
-      ground: string;
-      cameraIntent: string;
-      subject: string;
-      flashOnCut: boolean;
-      startSec: number;
-      endSec: number;
-      durationSec: number;
-      startFrame: number;
-      endFrame: number;
-      startCue: BrowserCinemaCue;
-    }>;
-    captions: Array<{
-      id: string;
-      text: string;
-      startSec: number;
-      endSec: number;
-      startFrame: number;
-      endFrame: number;
-    }>;
-    audioCues: Array<{
-      id: string;
-      kind: string;
-      timeSec: number;
-      frame: number;
-      gain: number;
-      pan: number;
-    }>;
-  } | null;
-  hudCheck: {
-    passed: boolean;
-    captionCollisions: number;
-    focalCollisions: number;
-  } | null;
-}
 
 interface ShotClipResult {
   url: string;
@@ -142,7 +35,7 @@ export interface CinemaShotInspectorProps {
 }
 
 // Formats a CueRef into a concise readable label for the shot inspector.
-function formatCueLabel(cue: BrowserCinemaCue): string {
+function formatCueLabel(cue: CueRef): string {
   switch (cue.kind) {
     case "word": {
       const off = cue.offsetSec ?? 0;
@@ -175,16 +68,11 @@ function swatchCss(entry: [number, number, number] | string | undefined): string
 function commitCinemaManifest(
   film: Film,
   format: Format,
-  nextManifest: BrowserCinemaManifest,
+  nextManifest: CinemaManifest,
   label: string,
   onCommit: (nextFilm: Film, label: string) => void,
 ): void {
-  const prevCinema = film.cinema ?? {};
-  const nextCinema =
-    format === "reel"
-      ? { ...prevCinema, reelManifest: nextManifest as Record<string, unknown> }
-      : { ...prevCinema, manifest: nextManifest as Record<string, unknown> };
-  onCommit({ ...film, direction: "cinema", cinema: nextCinema }, label);
+  onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, nextManifest) }, label);
 }
 
 // Shot-level Minute Tweaks panel for cue-bound Cinema films.
@@ -198,17 +86,12 @@ export function CinemaShotInspector({
   onOpenLookScout,
   onClose,
 }: CinemaShotInspectorProps) {
-  const [snapshot, setSnapshot] = useState<CinemaInspectResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<CinemaProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedShotId, setSelectedShotId] = useState<string>("");
   const [renderingShot, setRenderingShot] = useState(false);
   const [shotClip, setShotClip] = useState<ShotClipResult | null>(null);
-
-  const activeManifestOverride = useMemo(
-    () => (format === "reel" ? film.cinema?.reelManifest ?? film.cinema?.manifest : film.cinema?.manifest),
-    [film.cinema, format],
-  );
 
   // Loads resolved cue timings and HUD metrics whenever the film, format, or undo state changes.
   useEffect(() => {
@@ -217,11 +100,11 @@ export function CinemaShotInspector({
     fetch("/api/cinema/project", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug: film.id, format, film, manifest: activeManifestOverride }),
+      body: JSON.stringify({ slug: film.id, format, film }),
       signal: abort.signal,
     })
       .then(async (res) => {
-        const data = (await res.json()) as CinemaInspectResponse & { error?: string };
+        const data = (await res.json()) as CinemaProjectSnapshot & { error?: string };
         if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
         setSnapshot(data);
         setError(null);
@@ -238,7 +121,7 @@ export function CinemaShotInspector({
         setLoading(false);
       });
     return () => abort.abort();
-  }, [film, format, activeManifestOverride]);
+  }, [film, format]);
 
   const manifest = snapshot?.manifest ?? null;
   const timeline = snapshot?.timeline ?? null;
@@ -262,9 +145,9 @@ export function CinemaShotInspector({
     : [];
 
   // Applies a pure updater to the Cinema manifest and commits it as one Studio undo step.
-  const mutateManifest = (label: string, updater: (draft: BrowserCinemaManifest) => BrowserCinemaManifest) => {
+  const mutateManifest = (label: string, updater: (draft: CinemaManifest) => CinemaManifest) => {
     if (!manifest || readOnly) return;
-    const cloned = JSON.parse(JSON.stringify(manifest)) as BrowserCinemaManifest;
+    const cloned = JSON.parse(JSON.stringify(manifest)) as CinemaManifest;
     const next = updater(cloned);
     commitCinemaManifest(film, format, next, label, onCommit);
   };
