@@ -9,16 +9,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { clearChat, leaveLine, resendMessage, sayLine, sendComments, sendMessage, stopMessage, undoMessage, viewChat } from "./chat";
 import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
+import type { StudioRouteDeps } from "../server/http";
 import { ChatRefusal } from "./refusal";
 import { picturePath, pictureType } from "./store";
 import { MAX_CHAT_PICTURES, MAX_CHAT_TEXT, MAX_COMMENT_TEXT, MAX_COMMENTS_SENT } from "./types";
-
-/** What the routes borrow from the Studio server. */
-export interface ChatRouteDeps {
-  readBody: (req: IncomingMessage) => Promise<unknown>;
-  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
-  isLocal: (req: IncomingMessage) => boolean;
-}
 
 const fraction = z.number().min(0).max(1);
 const messageId = z.string().regex(/^m-[a-z0-9-]{6,60}$/);
@@ -54,7 +48,7 @@ const ROUTE = /^\/api\/chat\/([a-z0-9-]+)(?:\/picture\/([a-z0-9.]+)|\/(m-[a-z0-9
 const COMMENT_ROUTE = /^\/api\/chat\/([a-z0-9-]+)\/comments(?:\/(send)|\/(c-[a-z0-9-]+)(?:\/(reopen|done))?)?$/;
 
 /** Handles a film chat request; returns false for any other URL so the server keeps routing. */
-export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: ChatRouteDeps): boolean {
+export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: StudioRouteDeps): boolean {
   if (!url.startsWith("/api/chat/")) return false;
   // Answers a refusal with its own sentence, anything else as a server fault.
   const fail = (error: unknown) => deps.sendJson(res, error instanceof ChatRefusal ? error.status : 500, { error: error instanceof Error ? error.message : String(error) });
@@ -63,7 +57,7 @@ export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: 
 }
 
 // Carries out one request and answers it.
-async function answer(req: IncomingMessage, res: ServerResponse, url: string, deps: ChatRouteDeps): Promise<void> {
+async function answer(req: IncomingMessage, res: ServerResponse, url: string, deps: StudioRouteDeps): Promise<void> {
   const route = ROUTE.exec(url), onComments = COMMENT_ROUTE.exec(url);
   if (!route && !onComments) throw new ChatRefusal(400, "There is no such chat address.");
   if (!deps.isLocal(req)) throw new ChatRefusal(403, "The chat works only in the Studio on your own machine.");
@@ -93,14 +87,14 @@ async function answer(req: IncomingMessage, res: ServerResponse, url: string, de
 }
 
 // Reads a request's body in its shape, or refuses it with what is wrong.
-async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: ChatRouteDeps, shape: T, refusal: string): Promise<z.infer<T>> {
+async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: StudioRouteDeps, shape: T, refusal: string): Promise<z.infer<T>> {
   const parsed = shape.safeParse(await deps.readBody(req));
   if (parsed.success) return parsed.data;
   throw new ChatRefusal(400, `${refusal}: ${parsed.error.issues[0].path.join(".")} ${parsed.error.issues[0].message}`);
 }
 
 // Carries out one request about the comments on a film and answers with the conversation and the comments.
-async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: ChatRouteDeps): Promise<void> {
+async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: StudioRouteDeps): Promise<void> {
   if (send && req.method === "POST") {
     const { id, comments, text, references } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
     sendComments(filmId, id, comments, undefined, { words: text, references });

@@ -19,7 +19,7 @@ import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
 import { isHandEdited, packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, undoFilm, writeFilm, type StoredFilm } from "./pipeline/filmStore";
 import { heardLines } from "./pipeline/recordedNarration";
-import { changeScriptLine, scriptLines } from "./storyScript";
+import { changeScriptLine, oneLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { resampleLinear } from "./voiceLines";
@@ -33,8 +33,7 @@ export interface SpokenAt {
   toSec: number;
 }
 
-const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
-const tokensOf = (text: string): string[] => plain(text).split(" ").filter(Boolean);
+const tokensOf = (text: string): string[] => oneLine(text).split(" ").filter(Boolean);
 const wordText = (word: TimedWord): string => word.punctuated_word ?? word.word;
 
 /** Whether a film has a voice already, made or recorded, so that its words can no longer change without it. */
@@ -46,7 +45,7 @@ export function hasVoice(filmId: string): boolean {
 /** The lines of the script that the voice of a film does not say. */
 export function unspokenLines(filmId: string): string[] {
   const pkgDir = packageDir(filmId), lines = scriptLines(readScriptText(pkgDir)), heard = heardLines(pkgDir, lines);
-  return lines.filter((_, i) => !heard[i]).map((line) => plain(stripSpokenMarkup(line)));
+  return lines.filter((_, i) => !heard[i]).map((line) => oneLine(stripSpokenMarkup(line)));
 }
 
 // The film with its folder, its spoken lines and its timed words; a film that has none of them cannot change one line.
@@ -72,13 +71,13 @@ type OpenFilm = ReturnType<typeof open>;
 
 // The place of a line in the script.
 function indexOfLine({ lines }: OpenFilm, said: string): number {
-  const same = (line: string) => [line, stripSpokenMarkup(line)].some((text) => plain(text) === plain(said));
+  const same = (line: string) => [line, stripSpokenMarkup(line)].some((text) => oneLine(text) === oneLine(said));
   const at = lines.flatMap((line, i) => (same(line) ? [i] : []));
   if (at.length === 1) return at[0];
   if (at.length > 1) throw new RespeakError("The film says this line more than once, so it is not clear which one to change.");
-  const part = lines.filter((line) => plain(stripSpokenMarkup(line)).toLowerCase().includes(plain(said).toLowerCase()));
+  const part = lines.filter((line) => oneLine(stripSpokenMarkup(line)).toLowerCase().includes(oneLine(said).toLowerCase()));
   throw new RespeakError(part.length > 0
-    ? `Give the whole line. ${part.slice(0, 3).map((line) => `The film says: "${plain(stripSpokenMarkup(line))}"`).join(" ")}`
+    ? `Give the whole line. ${part.slice(0, 3).map((line) => `The film says: "${oneLine(stripSpokenMarkup(line))}"`).join(" ")}`
     : "No line of the film says exactly that. Read script.md and give the line as it is there.");
 }
 
@@ -95,7 +94,7 @@ function wordsOfLine({ lines, words }: OpenFilm, index: number): { first: number
 
 // The changed line as the scenes of the film write it, with or without its pronunciation marks.
 function linePair(film: Film, before: string, after: string): { before: string; after: string } | null {
-  const holds = (text: string) => film.shots.some((shot) => plain(shot.scriptText ?? "").includes(plain(text)));
+  const holds = (text: string) => film.shots.some((shot) => oneLine(shot.scriptText ?? "").includes(oneLine(text)));
   if (holds(before)) return { before, after };
   const shown = stripSpokenMarkup(before);
   return holds(shown) ? { before: shown, after: stripSpokenMarkup(after) } : null;
@@ -167,8 +166,8 @@ function writeAlong(stored: StoredFilm, { film, ...others }: ReturnType<typeof m
 export function planSpokenLine(filmId: string, said: string, text: string): SpokenLinePlan {
   const now = open(filmId);
   const index = indexOfLine(now, said);
-  const [before, after] = [now.lines[index], plain(text)];
-  if (!after || plain(before) === after) throw new RespeakError("The new line says the same as the old one.");
+  const [before, after] = [now.lines[index], oneLine(text)];
+  if (!after || oneLine(before) === after) throw new RespeakError("The new line says the same as the old one.");
   scriptWith(now.pkgDir, index, after);
   const pair = linePair(now.film, before, after);
   if (!pair) throw new RespeakError("No scene of the film has this line as its words, so it cannot be changed by itself.");
@@ -231,8 +230,8 @@ function recordWith(pkgDir: string, now: OpenFilm, index: number, text: string, 
   } catch {
     return null;
   }
-  const shown = now.lines.map((line) => plain(stripSpokenMarkup(line)));
-  if (!Array.isArray(record.segments) || plain(record.segments.map((segment) => segment.text).join(" ")) !== shown.join(" ")) return null;
+  const shown = now.lines.map((line) => oneLine(stripSpokenMarkup(line)));
+  if (!Array.isArray(record.segments) || oneLine(record.segments.map((segment) => segment.text).join(" ")) !== shown.join(" ")) return null;
   const by = track.totalSec - now.totalSec;
   // A line too short for a scene of its own shares a segment with its neighbour.
   let line = 0, word = 0;
@@ -240,13 +239,13 @@ function recordWith(pkgDir: string, now: OpenFilm, index: number, text: string, 
   const segments = record.segments.map((segment, i): SegmentAudioInfo => {
     const held: string[] = [];
     let mine = false;
-    while (line < shown.length && plain(held.join(" ")) !== plain(segment.text)) {
+    while (line < shown.length && oneLine(held.join(" ")) !== oneLine(segment.text)) {
       mine ||= line === index;
       held.push(shown[line]);
       line += 1;
     }
     if (mine) changed = i;
-    const next = mine ? held.map((one, k) => (line - held.length + k === index ? plain(stripSpokenMarkup(text)) : one)).join(" ") : segment.text;
+    const next = mine ? held.map((one, k) => (line - held.length + k === index ? oneLine(stripSpokenMarkup(text)) : one)).join(" ") : segment.text;
     const startOffset = segment.startOffset + (changed >= 0 && i > changed ? by : 0), duration = segment.duration + (mine ? by : 0);
     const words = track.words.slice(word, word += tokensOf(next).length).map((one) => ({ word: one.word, punctuated_word: wordText(one), start: Number((one.start - startOffset).toFixed(3)), end: Number((one.end - startOffset).toFixed(3)) }));
     return { ...segment, text: next, duration, startOffset, words, ...(mine ? { utterances: [{ start: 0, end: duration, transcript: next }] } : {}) };
@@ -290,7 +289,7 @@ export async function speakLine(
     const along = moveAlong(now.film, respoken), builds = designProblem(filmId, now.pkgDir) === null;
     const record = recordWith(now.pkgDir, now, index, change.after, track, spoken);
     beforeWriting();
-    return whereNow(changeVoice(now.pkgDir, now.film, [{ before: now.lines[index], after: plain(change.after) }], () => {
+    return whereNow(changeVoice(now.pkgDir, now.film, [{ before: now.lines[index], after: oneLine(change.after) }], () => {
       replaceVoice(now.pkgDir, wav);
       writeNarrationTimings(now.pkgDir, [...track.words]);
       if (record) writeJsonAtomic(path.join(now.pkgDir, "narration.json"), record);
@@ -324,7 +323,7 @@ export function waitForRecording(filmId: string, change: { before: string; after
 export function stopWaiting(filmId: string, change: { before: string; after: string }): void {
   const pkgDir = resolvePackageDir(filmId);
   const lines = scriptLines(readScriptText(pkgDir));
-  const index = lines.findIndex((line) => plain(stripSpokenMarkup(line)) === plain(change.after));
+  const index = lines.findIndex((line) => oneLine(stripSpokenMarkup(line)) === oneLine(change.after));
   // Somebody changed the line again meanwhile: theirs stays.
   if (index >= 0) writeScriptWithLog(pkgDir, scriptWith(pkgDir, index, change.before));
 }
@@ -348,7 +347,7 @@ export function respeakFromRecording(filmId: string, texts: readonly string[] = 
   const respoken: Respoken = {
     before: { words: earlier.words, totalSec: earlier.totalAudioDuration },
     after: { words: next.words, totalSec: next.totalSec },
-    lines: next.segments.flatMap(({ text }, i) => (plain(text) === plain(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
+    lines: next.segments.flatMap(({ text }, i) => (oneLine(text) === oneLine(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
     version: Date.now().toString(),
   };
   try {

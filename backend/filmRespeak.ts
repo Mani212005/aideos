@@ -10,6 +10,7 @@ import type { Film } from "../src/dl/schema";
 import { placeClips } from "./beatTiming/apply";
 import { withoutBeatTiming } from "./beatTiming/record";
 import type { TimedWord } from "./pcm";
+import { oneLine } from "./storyScript";
 
 /** A narration's words and its length. */
 export interface SpokenTrack {
@@ -35,8 +36,6 @@ const SAME_SEC = 0.003;
 
 const textOf = (word: TimedWord): string => word.punctuated_word ?? word.word;
 const round3 = (sec: number): number => Math.round(sec * 1000) / 1000;
-/** Text with single spaces, to compare a line with a scene's words. */
-const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** Where the narration changed, and where each of its moments is now. */
 interface Change {
@@ -240,7 +239,7 @@ function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number)
 function followShots(film: Film, follow: (sec: number) => number, lines: Respoken["lines"], totalSec: number): Film["shots"] {
   // Scenes move from the frames they play on: a film and its record without edits write the same cut a hair apart, and must still agree on it afterwards.
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const says = (text: string | undefined) => lines.reduce((now, { before, after }) => (now && plain(now).includes(plain(before)) ? plain(now).replace(plain(before), () => plain(after)) : now), text);
+  const says = (text: string | undefined) => lines.reduce((now, { before, after }) => (now && oneLine(now).includes(oneLine(before)) ? oneLine(now).replace(oneLine(before), () => oneLine(after)) : now), text);
   return film.shots.map((shot, i) => {
     const [from, to] = [timeline[i].from / film.fps, timeline[i].to / film.fps];
     // Unplaced scenes are laid end to end, so their sum has to stay exact to the last one.
@@ -255,7 +254,7 @@ function followShots(film: Film, follow: (sec: number) => number, lines: Respoke
       ...(shot.startSec === undefined ? {} : { startSec: start }),
       ...(shot.start !== undefined && shot.end !== undefined && shot.end > shot.start ? { end: round3(shot.start + length) } : {}),
       ...(shot.scriptText === undefined ? {} : { scriptText: says(shot.scriptText) }),
-      blocks: shot.blocks.map((block) => ("text" in block && typeof block.text === "string" && lines.some(({ before }) => plain(before) === plain(block.text as string)) ? { ...block, text: says(block.text) } as typeof block : block)),
+      blocks: shot.blocks.map((block) => ("text" in block && typeof block.text === "string" && lines.some(({ before }) => oneLine(before) === oneLine(block.text as string)) ? { ...block, text: says(block.text) } as typeof block : block)),
     };
   });
 }
@@ -316,6 +315,6 @@ export function respeakFilm(current: Film, respoken: Respoken): Film {
 /** Where the changed words are in a film that already follows them, in seconds. */
 export function respokenSpan(film: Film, lines: Respoken["lines"]): { scene: number; fromSec: number; toSec: number } | null {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const index = film.shots.findIndex((shot) => lines.some(({ after }) => plain(shot.scriptText ?? "").includes(plain(after))));
+  const index = film.shots.findIndex((shot) => lines.some(({ after }) => oneLine(shot.scriptText ?? "").includes(oneLine(after))));
   return index < 0 ? null : { scene: index + 1, fromSec: timeline[index].from / film.fps, toSec: timeline[index].to / film.fps };
 }
