@@ -1,7 +1,7 @@
 /**
  * File Description: Keeps a film's chat in its own package (videos/<film>/chat/): the messages, the pictures sent with them, and a copy of the film and its design files as they were before each message, which Undo puts back. The owner's comments on the film lie beside it (videos/<film>/comments/), because a new conversation does not forget them.
  * Inputs and outputs: a film id and messages, pictures or snapshots -> files under the film's chat folder and what they hold.
- * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, backend/mcp/chatTools.ts.
+ * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/team/studioTeam.ts.
  */
 
 import crypto from "node:crypto";
@@ -31,6 +31,11 @@ export interface Conversation {
 // A path inside the film's chat folder.
 function chatPath(filmId: string, ...rest: string[]): string {
   return path.join(filmFolder(filmId), "chat", ...rest);
+}
+
+/** The note of what the running message has written and no build has used yet. */
+export function unbuiltOfChat(filmId: string): string {
+  return chatPath(filmId, "unbuilt.json");
 }
 
 /** Reads a film's conversation; a film nobody talked about yet has an empty one. */

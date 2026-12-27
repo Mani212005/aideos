@@ -100,6 +100,37 @@ test("the Lead's whole wish is taken back at once, and what the owner edited mea
   assert.equal((await post(`work/${lead.work.id}/answer`, { done: true })).body.work.state, "done", "a plain yes needs no words");
 });
 
+test("one job is taken back first and then the whole wish: what the owner edited in between stays", async (t) => {
+  const { pkg, give, redraw, moveCamera, end, post, read, zoomed, save, stored, until, turns, runner } = await desk(t);
+  const chip = read(CHIP), backdrop = "visuals/road.svg";
+  const lead = await give(undefined, "calmer");
+  const jobs = [];
+  for (const job of ["pictures", "flow"] as const) {
+    const { id } = await runner.give(lead.work.id, job, job);
+    await until((all) => all.some((one) => one.id === id && one.state === "working"));
+    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+    jobs.push({ work: runner.given(lead.work.id, id)!, turn, call: turn.call });
+  }
+  const [pictures, flow] = jobs;
+  await redraw(pictures);
+  await moveCamera(flow);
+  await end(pictures);
+  await end(flow);
+  lead.turn.end("All given.");
+  await until((all) => all[0].state === "working" && turns.length === 4);
+  turns[3].end("Finished.");
+  await until((all) => all[0].state === "needs_you");
+
+  save({ accent: "#123456" });
+  const owners = read(backdrop).replace("</svg>", "<!-- the owner's --></svg>");
+  fs.writeFileSync(path.join(pkg, backdrop), owners);
+  assert.equal((await post(`work/${pictures.work.id}/undo`)).status, 200);
+  assert.deepEqual([read(CHIP), zoomed(), stored().film.accent, read(backdrop)], [chip, true, "#123456", owners]);
+  const { status, body } = await post(`work/${lead.work.id}/undo`);
+  assert.equal(status, 200, body.error);
+  assert.deepEqual([read(CHIP), zoomed(), stored().film.accent, read(backdrop)], [chip, false, "#123456", owners]);
+});
+
 test("a caption place the team moved goes back, although the owner changed the title since", async (t) => {
   const { film, give, end, post, runner, stored, save } = await desk(t);
   const place = stored().film.captionPlacement;
