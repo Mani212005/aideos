@@ -1,7 +1,7 @@
 /**
  * File Description: Studio export registry mapping the shared RenderJob lifecycle to the existing UI snapshots. The native renderer draws every export; a film it cannot draw fails the export with the reason.
  * Inputs and outputs: film snapshots and cancel calls -> export progress (from the native renderer's frame counts), notices and download locations.
- * Used by: editor/vite.config.ts export routes, backend/filmCheck/ and backend/exportJobs.test.ts.
+ * Used by: backend/server/routes/export.ts, backend/filmCheck/ and backend/exportJobs.test.ts.
  */
 
 import path from "node:path";
