@@ -1,7 +1,7 @@
 /**
  * File Description: Background tagging for the Studio. A route starts tagging one asset and answers at once; the run goes on in this process and its state (running, done, failed, with what was sent) is kept per film and asset for the asset list to show. Starting an asset that is already running joins that run instead of starting a second one.
  * Inputs and outputs: a package, its film slug, an asset id and tagging options -> a started (or joined) run; a film slug -> the state of its runs.
- * Used by: the studio asset routes in editor/vite.config.ts.
+ * Used by: the studio asset routes in backend/server/routes/assets.ts.
  */
 
 import { tagAsset, type TagOptions, type TagOutcome } from "./tagging";

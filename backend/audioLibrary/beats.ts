@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { writeJsonAtomic } from "../fsAtomic";
 import { getAudioItemCachePath, verifyAudioItem } from "./library";
 import type { AudioItem } from "./schema";
 
@@ -310,8 +311,6 @@ export async function trackBeat(item: AudioItem): Promise<TrackBeat | null> {
   const cached = verifyAudioItem(item);
   if (cached.status !== "valid") throw new Error(`${item.id} is not in the audio cache; run "aideos audio fetch --item ${item.id}"`);
   const beat = findBeat(await decode(getAudioItemCachePath(item)));
-  const staged = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staged, `${JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }, null, 2)}\n`);
-  fs.renameSync(staged, file);
+  writeJsonAtomic(file, { schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat });
   return beat;
 }

@@ -910,17 +910,7 @@ export const stage3dNodeSchemaV13 = stage3dNodeSchema.extend({
   lit: stageLitSchema.optional(),
 });
 
-const groupNodeSchemaV13 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  clip: perFormat(box).optional(),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV13); },
-});
+const groupNodeSchemaV13 = groupSchemaOf(() => nodeSchemaV13, { clip: perFormat(box).optional() });
 
 /** Any `/13` node: `/12`'s with the Three stage that may be lit. */
 export const nodeSchemaV13: z.ZodType<Node> = z.discriminatedUnion("kind", [

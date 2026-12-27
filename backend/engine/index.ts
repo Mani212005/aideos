@@ -3,7 +3,7 @@
  * VideoEngine instance so callers (CLI, future pipeline stages) never import
  * concrete adapters directly.
  * Inputs and outputs: engine name -> registered VideoEngine instance.
- * Used by: backend/pipeline/run.ts, backend/cli.ts.
+ * Used by: backend/pipeline/run.ts, backend/cli.ts, backend/server/routes/broll.ts.
  */
 import { NullEngine } from "./nullEngine";
 import { SshWanGPEngine } from "./sshWanGPEngine";
