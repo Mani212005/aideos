@@ -36,7 +36,7 @@ import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
 import { mathChildren, mathLayout, mathTextProblem } from "./emitMath";
-import { SERIF_FONT_ID } from "./emitSerifFlow";
+import { blinkNormalLineHeight, SERIF_FONT_ID } from "./emitSerifFlow";
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
 import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
@@ -53,7 +53,7 @@ import { videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
 import { audioReasons, resolveAudio } from "./emitAudio";
 import { elementTracks } from "./emitTracks";
-import { MONO_WEIGHTS, SANS_WEIGHTS, blinkNormalLineHeight, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_WEIGHTS, SANS_WEIGHTS, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
 import { insetContentRect, insetMotion, insetPanel, panelColumnBox, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 

@@ -22,7 +22,7 @@ export interface FlowCtx {
   metrics: (font: string, size: number) => LineMetrics;
 }
 
-/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent. */
+/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent (the vendored fonts have no line gap). */
 export function blinkNormalLineHeight(m: { ascent: number; descent: number }): number {
   return Math.round(m.ascent) + Math.round(m.descent);
 }
