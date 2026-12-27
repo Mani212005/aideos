@@ -267,6 +267,19 @@ export function noteCarriedOut(filmId: string, numbers: number[]): void {
   if (message) update(filmId, message.id, { carriedOut: numbers });
 }
 
+/** Notes where the last build of the running message met an edit; none when it met none. */
+export function noteClashes(filmId: string, clashes: string[]): void {
+  const message = currentMessage(filmId);
+  if (message) update(filmId, message.id, { clashes: clashes.length > 0 ? clashes : undefined });
+}
+
+/** The parts the owner was last asked about, before the message that runs now: only for those can their answer put the new version in the place of an edit. */
+export function askedAbout(filmId: string): readonly string[] {
+  const running = currentMessage(filmId);
+  const earlier = readConversation(filmId).messages.filter((one) => one.id !== running?.id && one.choices && one.clashes?.length);
+  return earlier.pop()?.clashes ?? [];
+}
+
 /** Shows the owner the new words the agent prepared; the film stays as it is until they decide. */
 export function offerSpokenLine(filmId: string, plan: SpokenLinePlan): void {
   const message = currentMessage(filmId);
