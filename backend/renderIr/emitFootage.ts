@@ -1,7 +1,7 @@
 /**
  * File Description: Footage in the Render IR emitter (native Phase 2 steps P2.7 and P2.7c): which shots hold a footage hero (the full-screen AnalogyInset `footageWiring.ts` wires a finished B-roll or an imported clip into) on a `frame` or `anchor` stage, why a hero form is not drawn natively (a hero on an `inset` stage is not a valid film), the panel Film.tsx's `Stage` gives the hero at a film frame (the whole frame, or the anchored panel growing from its seed, with its open and close fade), how Blink lays out and pixel-snaps that panel and the hero's `object-fit: cover` frame image inside it (LayoutUnit arithmetic and pixel snapping), which source frame Remotion's `<OffthreadVideo>` shows at a film frame (its time, then the compositor's nearest presentation time), and the video asset a probed clip becomes. Pure functions; the clip's probe comes from the caller.
  * Inputs and outputs: shots, films, timelines, frame sizes and a clip's probe -> refusal reasons, the hero block, the hero's panel at a frame, pixel-snapped panel and media rects, source frame indices and the `/9` video asset.
- * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/renderIr/emitTypes.ts (the prober type), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
+ * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/renderIr/emitTypes.ts and backend/renderIr/emitCard.ts (the prober type), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
  */
 
 import type { Block, Film, Shot } from "../../src/dl/schema";
