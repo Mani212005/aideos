@@ -12,7 +12,6 @@ import { deliverReel } from '../backend/reelCut/writer.ts';
 import { loadReelContext, readStudioReelInputs, reelPackageDir } from '../backend/reelCut/brief.ts';
 import { checkReelCut } from '../backend/reelCut/check.ts';
 import { reelBudgetFor, reelSourceFingerprint } from '../backend/reelCut/store.ts';
-import { buildNewProjectFilm } from '../backend/newProjectFilm.ts';
 import { REEL_MAX_SEC, reelCutSchema } from '../backend/reelCut/schema.ts';
 import { deliveryTimeline, DELIVERY_CONFIG } from '../src/dl/delivery.ts';
 import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backend/designSpec/soundtrackStudio.ts';
@@ -27,13 +26,11 @@ import path from 'node:path'
 import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
-import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
-import { decideSave } from '../backend/filmRevision.ts';
-import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
-import { getVideosDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
+import { readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
+import { getVideosDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
-import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
+import { readActiveFilmId } from '../backend/pipeline/generatedFiles.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute, keepOwnRecording } from '../backend/preview/voiceBoothRoutes.ts';
@@ -41,24 +38,21 @@ import { assertFilmTakes, giveVoice, VoiceNotUsedError } from '../backend/filmRe
 import { holdVoice } from '../backend/voiceVersions.ts';
 import { ownVoiceState } from '../backend/ownVoice.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
-import { checkVision, saveVision } from '../backend/vision/store.ts';
-import { listChannelProfiles } from '../backend/channels/store.ts';
-import { settleFilm } from '../backend/filmSettings.ts';
-import { sharedCinemaPreviewEngine } from '../backend/preview/cinemaPreview.ts';
 import { agentRunner } from '../backend/agentRun/runner.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
 import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
+import { handleFilmsRoute, handleProjectsRoute } from '../backend/server/routes/projects.ts'
 import { handleAgentRoute, handleTraceRoute } from '../backend/server/routes/agent.ts'
 import { DEFAULT_VOICE_KEY, filmNarrationRate, studioLineCacheKey } from '../backend/server/studioVoice.ts'
 import { handleScriptsRoute } from '../backend/server/routes/scripts.ts'
 import { handleBrollRoute } from '../backend/server/routes/broll.ts'
 import { handleExportRoute, stopExportsOnExit } from '../backend/server/routes/export.ts'
-import { startFilmWatcher, writeFilm } from '../backend/server/studioFilms.ts'
+import { startFilmWatcher } from '../backend/server/studioFilms.ts'
 import { handleMediaRoute } from '../backend/server/routes/media.ts'
 import { handleAssetsRoute } from '../backend/server/routes/assets.ts'
-import { readBody, sendFilmReadError, sendJson, sendStaleFilm, serveFileWithRange } from '../backend/server/http.ts'
+import { readBody, sendFilmReadError, sendJson, serveFileWithRange } from '../backend/server/http.ts'
 import {
   applyStudioCorsHeaders,
   guardStudioApiRequest,
@@ -84,7 +78,6 @@ import {
   vcdVoiceCacheKey,
   type VcdLanguagePreference,
 } from '../backend/vcdClient.ts'
-import { assertFilmWriteAssetsExist } from '../backend/timeline/layerAssetCheck.ts'
 import {
   extractSpokenBlocks as extractSpokenVoiceoverBlocks,
   plainTextToTaggedScript,
@@ -92,10 +85,9 @@ import {
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
 import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, SAFE_ID } from '../backend/studioRequest.ts'
-import { syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
+import { writeScriptWithLog } from '../backend/narrationLog.ts'
 import { synthesizeLines, resampleLinear, lineSpeakerKeys, narratingVoiceKey, type SpokenLine } from '../backend/voiceLines.ts'
 import { narrationGapsAt } from '../src/dl/pacingProfile.ts'
-import { DEFAULT_KOKORO_SPEED } from '../backend/tts.ts'
 import {
   assembleSegments,
   decodeWav,
@@ -114,11 +106,8 @@ dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true })
 
 const captionCheckRequest = z.object({ film: filmSchema, previewFilm: filmSchema, format: z.enum(['long', 'reel']), shotId: z.string(), frame: z.number().finite().min(0) }).strict();
 
-const filmsDir = path.resolve(__dirname, '../src/dl/films');
 // The owner's personal, gitignored videos (AIDEOS_VIDEOS_DIR moves it); examples/ is the read-only fallback.
 const videosDir = getVideosDir();
-// Media sources in a film are relative to public/ (what staticFile() resolves against).
-const PUBLIC_DIR = path.resolve(__dirname, '../public')
 // Studio Kokoro runs in its own worker process (backend/kokoroWorker.mjs), shared by every voiceover request.
 const studioKokoro = kokoroWorkerSynthesizer();
 stopExportsOnExit();
@@ -615,115 +604,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // The channels the Start box offers when it asks what the owner wants.
-        if (url === '/api/vision/channels' && req.method === 'GET') {
-          sendJson(res, 200, { channels: listChannelProfiles().map(({ slug, displayName }) => ({ slug, displayName })) });
-          return;
-        }
-
-        // Handle /api/projects/new (Create fresh video project and auto-compile film)
-        if (url === '/api/projects/new' && req.method === 'POST') {
-          void readBody(req).then((body: any) => {
-            const {
-              title,
-              id,
-              script = '',
-              theme: chosenTheme,
-              accent: chosenAccent,
-              voice: _voice = 'kokoro-am_adam',
-              voiceSpeed,
-              autoCompile = false,
-              vision
-            } = body || {};
-            // The theme and accent chosen in the dialog bind the project: every film below carries them.
-            const filmTheme = newProjectFilmTheme(chosenTheme, chosenAccent);
-            const accent = filmTheme.accent;
-
-            if (!title || !title.trim()) {
-              sendJson(res, 400, { error: 'Project title is required.' });
-              return;
-            }
-            const cleanId = (id || title)
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/^-+|-+$/g, '');
-
-            if (!FILM_ID.test(cleanId)) {
-              sendJson(res, 400, { error: `"${cleanId}" is not a valid project ID (lowercase alphanumeric and hyphens).` });
-              return;
-            }
-
-            // No film starts before its owner said what it should be.
-            let answers: ReturnType<typeof checkVision>;
-            try {
-              answers = checkVision(vision ?? {});
-            } catch (error) {
-              sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
-              return;
-            }
-
-            // 1. Create videos/<id>/script.md. A plain-text story (paragraphs, optional #Start / #Conclusion
-            // markers) is converted here by Aideos itself, deterministically and with no agent, so nobody
-            // downstream reformats what the user wrote. A tagged script and an empty project stay as they are.
-            const newPkgDir = path.join(videosDir, cleanId);
-            if (fs.existsSync(path.join(newPkgDir, 'film.json')) || fs.existsSync(path.join(newPkgDir, 'script.md'))) {
-              sendJson(res, 409, { error: `A film named "${cleanId}" exists.` });
-              return;
-            }
-            const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
-
-            // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
-            const newFilm: Film = {
-              ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
-              production: settleFilm(answers, undefined).controls,
-            };
-
-            fs.mkdirSync(newPkgDir, { recursive: true });
-            saveVision(cleanId, answers, 'the owner in the Studio');
-            fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
-            syncNarrationLog(newPkgDir, 'user');
-
-            // 2. Create videos/<id>/film.json (authoritative, read by the editor Player) and
-            // its generated src/dl/films/<id>.ts shadow in one store write.
-            const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
-
-            // 3. Point activeFilm.ts to new film
-            setActiveFilm(cleanId);
-
-            sendJson(res, 200, {
-              ok: true,
-              id: cleanId,
-              film: createdFilm,
-              script: storyScript,
-            });
-          }).catch(err => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // Handle /api/active-film (Get or Set the active film ID)
-        if (url === '/api/active-film') {
-          if (req.method === 'GET') {
-            sendJson(res, 200, { ok: true, activeId: readActiveFilmId() ?? 'kvcache' });
-            return;
-          }
-          if (req.method === 'POST') {
-            void readBody(req).then((body: any) => {
-              const { id } = body || {};
-              if (!id || !FILM_ID.test(id)) {
-                sendJson(res, 400, { error: `"${id}" is not a valid film ID.` });
-                return;
-              }
-              const filmFile = path.join(filmsDir, `${id}.ts`);
-              if (!fs.existsSync(filmFile)) {
-                sendJson(res, 404, { error: `Film "${id}" not found on disk.` });
-                return;
-              }
-              setActiveFilm(id);
-              sendJson(res, 200, { ok: true, activeId: id });
-            }).catch(err => sendJson(res, 500, { error: String(err) }));
-            return;
-          }
-        }
+        // The channels list, a new project and the active film (backend/server/routes/projects.ts). An unanswered /api/active-film request goes on.
+        if (handleProjectsRoute(req, res, url)) return;
 
         // Propose a checked sound-only rebuild; the normal owner commit/autosave persists it.
         const soundtrackRoute = url.match(/^\/api\/soundtrack\/([a-z0-9-]+)$/);
@@ -799,120 +681,9 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        if (url !== '/api/films' && !url.startsWith('/api/films/')) return next();
-
-        if (url === '/api/films' && req.method === 'GET') {
-          const set = new Set<string>();
-          if (fs.existsSync(filmsDir)) {
-            fs.readdirSync(filmsDir)
-              .filter(f => f.endsWith('.ts') && f !== 'index.ts')
-              .forEach(f => set.add(f.replace(/\.ts$/, '')));
-          }
-          for (const slug of listVideoPackages()) {
-            if (fs.existsSync(path.join(resolvePackageDir(slug), 'film.json'))) set.add(slug);
-          }
-          sendJson(res, 200, Array.from(set).sort());
-          return;
-        }
-
-        const id = url.slice('/api/films/'.length);
-        if (!id) {
-          sendJson(res, 400, { error: 'Film ID is required.' });
-          return;
-        }
-        if (!FILM_ID.test(id)) {
-          sendJson(res, 400, { error: `"${id}" is not a film id (lowercase letters, digits and dashes)` });
-          return;
-        }
-
-        // Support GET /api/films/:id to fetch any film definition dynamically
-        if (req.method === 'GET') {
-          let stored: ReturnType<typeof readStoredFilm>;
-          try {
-            stored = readStoredFilm(id);
-          } catch (error) {
-            sendFilmReadError(res, error);
-            return;
-          }
-          if (!stored) {
-            sendJson(res, 404, { error: `Film "${id}" not found` });
-            return;
-          }
-          sendJson(res, 200, { ok: true, film: stored.film, rev: stored.rev, order: traceBus.getFilmUpdateOrder(id) });
-          return;
-        }
-
-        if (req.method !== 'POST') {
-          sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
-          return;
-        }
-
-        // The film is parsed here rather than trusted: the editor is the only
-        // writer of src/dl/films, so anything that reaches disk has to be
-        // something `npm run validate` and the render would accept.
-        void readBody(req)
-          .then(body => {
-            const raw = body as any;
-            const film = raw?.film || raw;
-            const parsed = filmSchema.safeParse(film);
-            if (!parsed.success) {
-              sendJson(res, 400, {
-                error: 'invalid film',
-                issues: parsed.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`),
-              });
-              return;
-            }
-            if (parsed.data.id !== id) {
-              sendJson(res, 400, { error: `film id "${parsed.data.id}" does not match /api/films/${id}` });
-              return;
-            }
-            const file = path.join(filmsDir, `${id}.ts`);
-            // A save names the revision it started from; a stale one is refused with the film now on
-            // disk so the studio can keep both versions instead of the last writer silently winning.
-            let currentRev: string | null;
-            try {
-              currentRev = readStoredFilm(id)?.rev ?? null;
-            } catch (error) {
-              sendFilmReadError(res, error);
-              return;
-            }
-            if (decideSave(raw?.baseRev, currentRev) === 'stale') {
-              sendStaleFilm(res, id);
-              return;
-            }
-            // A save may not introduce a media source that is missing on disk (Rule 6); sources the film on disk already has are left alone.
-            try {
-              assertFilmWriteAssetsExist(parsed.data, readFilm(id), { baseDir: PUBLIC_DIR });
-            } catch (error) {
-              sendJson(res, 422, { error: error instanceof Error ? error.message : String(error), code: 'missing_asset' });
-              return;
-            }
-            // This studio save endpoint is the trusted owner path; placement locks bind agents and rebuilds.
-            const { film: written, rev } = writeFilm(id, parsed.data, { owner: true, baseRev: raw?.baseRev || null });
-
-            // Keep Cinema manifests on disk synchronized with Studio undoable minute tweaks and look picks.
-            const manifests = [
-              ['long', parsed.data.cinema?.manifest, 'cinema/manifest.json'],
-              ['reel', parsed.data.cinema?.reelManifest, 'reel/cinema/manifest.json'],
-            ] as const;
-            for (const [format, manifest, manifestFile] of manifests) {
-              if (!manifest) continue;
-              try {
-                sharedCinemaPreviewEngine().saveManifest(id, format, manifest);
-              } catch (syncErr) {
-                console.warn(`[Cinema] Could not sync ${manifestFile} for ${id}:`, syncErr);
-              }
-            }
-
-            setActiveFilm(id);
-
-            // The film as written (caption placement carried, soundtrack prepared), so the studio holds exactly the bytes `rev` names.
-            sendJson(res, 200, { ok: true, file: path.relative(path.resolve(__dirname, '..'), file), film: written, rev, order: traceBus.getFilmUpdateOrder(id) });
-          })
-          .catch((e: unknown) => {
-            if (e instanceof StaleFilmError) sendStaleFilm(res, id);
-            else sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
-          });
+        // The films list, reading and saving a film (backend/server/routes/projects.ts); anything else goes to the next middleware.
+        if (handleFilmsRoute(req, res, url)) return;
+        return next();
       });
 }
 

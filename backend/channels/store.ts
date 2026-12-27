@@ -1,7 +1,7 @@
 /**
  * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers, the lens a channel really uses (never a stub), and the tested style recipes a channel allows and proposes by default.
  * Inputs and outputs: Channel slugs and template options -> stored channel.json files, ChannelProfile listings, and resolved pipeline/review defaults.
- * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts.
+ * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts, backend/server/routes/projects.ts.
  */
 
 import fs from "node:fs";

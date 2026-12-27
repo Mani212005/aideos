@@ -1,7 +1,7 @@
 /**
  * File Description: Persistent warm Metal/software Cinema preview engine for Studio scrubbing, single-shot previews, and 3-Way Look Test generation. A film's cadence holds its pictures in the preview as in the film.
  * Inputs and outputs: Cinema films/manifests, frame indices, and look presets -> PNG/JPEG preview frames, mixed audio stems, shot clips, and look-test cards.
- * Used by: backend/preview/previewRoutes.ts, backend/preview/cinemaRoutes.ts, backend/preview/cinemaPreview.test.ts.
+ * Used by: backend/preview/previewRoutes.ts, backend/preview/cinemaRoutes.ts, backend/server/routes/projects.ts, backend/preview/cinemaPreview.test.ts.
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
