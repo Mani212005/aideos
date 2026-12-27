@@ -344,12 +344,6 @@ impl Stage3dScene {
                     dr.id, dr.node
                 )
             })?;
-            let part = part_ids.iter().position(|p| *p == dr.part).ok_or_else(|| {
-                format!(
-                    "stage3d {id}: drawable {} names the unknown mesh part {}",
-                    dr.id, dr.part
-                )
-            })?;
             let (shading, side, offset, ink_width) = match &dr.material {
                 StageMaterial::Toon(m) => {
                     let diffuse = rgb32(m.color);
@@ -389,12 +383,11 @@ impl Stage3dScene {
                     Some(m.width as f32),
                 ),
             };
-            let part_checked = part_index(
+            let part = part_index(
                 &format!("drawable {}", dr.id),
                 &dr.part,
                 MeshPartKind::Triangles,
             )?;
-            debug_assert_eq!(part_checked, part);
             let group = match &dr.group {
                 None => None,
                 Some(g) => Some(*group_index.get(g.as_str()).ok_or_else(|| {
