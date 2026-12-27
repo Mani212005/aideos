@@ -8,7 +8,7 @@
  * endpoint of one job of a film's team, as long as that work runs.
  * Inputs and outputs: an HTTP request with an MCP JSON-RPC body -> the MCP response, and one activity line per tool call
  * for the running task.
- * Used by: editor/vite.config.ts, backend/agentRun/agentRun.test.ts.
+ * Used by: backend/server/routes/agent.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
