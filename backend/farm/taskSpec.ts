@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { canonicalJson } from "../canonicalJson";
 import type { RenderProfile } from "../renderJob";
 import type { ProductionFormat } from "../pipeline/types";
 
@@ -49,20 +50,6 @@ export function priorityRank(cls: PriorityClass): number {
 /** True when the value is a lowercase hex SHA-256 digest. */
 export function isDigest(value: unknown): value is Digest {
   return typeof value === "string" && DIGEST.test(value);
-}
-
-/** Serializes any JSON value with object keys sorted, so equal content gives equal text. */
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner) => {
-    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-      return Object.fromEntries(
-        Object.keys(inner)
-          .sort()
-          .map((key) => [key, (inner as Record<string, unknown>)[key]]),
-      );
-    }
-    return inner;
-  });
 }
 
 /** True for a package-relative path that stays inside the package. */

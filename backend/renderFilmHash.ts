@@ -5,20 +5,9 @@
  */
 import { createHash } from "node:crypto";
 import type { Film } from "../src/dl/schema";
+import { canonicalJson } from "./canonicalJson";
 
 /** Hashes canonical film content so object key order does not change provenance. */
 export function renderFilmHash(film: Film): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify(film, (_key, value) => {
-        if (value && typeof value === "object" && !Array.isArray(value))
-          return Object.fromEntries(
-            Object.keys(value)
-              .sort()
-              .map((key) => [key, value[key]]),
-          );
-        return value;
-      }),
-    )
-    .digest("hex");
+  return createHash("sha256").update(canonicalJson(film)).digest("hex");
 }
