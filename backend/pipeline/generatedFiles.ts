@@ -79,9 +79,9 @@ function writeIfChanged(file: string, text: string): boolean {
 export function ensureGenerated(): { shadows: number; svgAssets: number; activeFilm: string } {
   const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
   const source = fs.existsSync(activeFile) ? fs.readFileSync(activeFile, "utf8") : "";
-  const m = /from "\.\/films\/([a-z0-9-]+)"/.exec(source);
+  const activeId = readActiveFilmId();
   const protectedSlug = !environment.AIDEOS_VIDEOS_DIR && source.startsWith("// AIDEOS_VIDEOS_DIR\n")
-    ? m?.[1] : undefined;
+    ? activeId ?? undefined : undefined;
   let shadows = 0;
   let firstPersonal: string | null = null;
   let firstExample: string | null = null;
@@ -121,13 +121,20 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
   const svgAssets = buildSvgSources();
 
   let activeFilm = "";
-  if (!protectedSlug && m && fs.existsSync(path.join(FILMS_DIR, `${m[1]}.ts`))) {
-    activeFilm = m[1];
+  if (!protectedSlug && activeId && fs.existsSync(path.join(FILMS_DIR, `${activeId}.ts`))) {
+    activeFilm = activeId;
   } else if (firstPersonal ?? firstExample) {
     activeFilm = (firstPersonal ?? firstExample) as string;
   }
   if (activeFilm && !protectedSlug) setActiveFilm(activeFilm);
   return { shadows, svgAssets, activeFilm };
+}
+
+/** The film id src/dl/activeFilm.ts points at, or null when the file or its import line is missing. */
+export function readActiveFilmId(): string | null {
+  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
+  if (!fs.existsSync(activeFile)) return null;
+  return /from\s+["']\.\/films\/([a-z0-9-]+)["']/.exec(fs.readFileSync(activeFile, "utf8"))?.[1] ?? null;
 }
 
 /** Points src/dl/activeFilm.ts at a package so Remotion's CLI render bundles that film. */

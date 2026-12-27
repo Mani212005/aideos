@@ -152,7 +152,7 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     // The owner's own step has its name, and after it there is nothing left, neither back nor forward.
     await page.eval(`${ARROW}.click()`);
     await page.waitFor(WINDOW, "the window for the cut");
-    assert.match(await windowText(), /^Undo "[^"]*split[^"]*"\?/i);
+    assert.match(await windowText(), /^Undo "Split at \d:\d\d"\?/);
     await page.confirmUndo();
     assert.deepEqual(readFilm(SLUG), untouched);
     assert.equal(await page.eval(`${ARROW}.disabled`), true);

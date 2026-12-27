@@ -1,7 +1,7 @@
 /**
  * File Description: Says where in a film something is, the way its owner would: scenes by number, clips by what they show or say.
  * Inputs and outputs: a film with a frame or selected clips -> a scene number, or short descriptions an agent can match to the film.
- * Used by: editor/src/App.tsx, editor/src/state/useUndo.ts.
+ * Used by: editor/src/App.tsx, editor/src/state/useUndo.ts, editor/src/state/useLayeredTimeline.ts.
  */
 
 import { buildTimeline } from "../../../../src/dl/camera";
@@ -56,6 +56,17 @@ export function describeSelection(film: Film, clips: Clip[], ids: string[]): str
         return [`the ${clip.kind === "audio" ? "sound" : clip.kind} "${clip.payload.src.split("/").pop()}" ${from}`];
     }
   });
+}
+
+/** What a clip is, as the owner sees it on the timeline: a scene by its number, anything else by its kind and time. */
+export function clipName(film: Film, clip: Clip | undefined): string {
+  if (!clip) return "a clip";
+  if (clip.kind === "animation") {
+    const shotId = clip.payload.shotId;
+    return `scene ${film.shots.findIndex((shot) => shot.id === shotId) + 1}`;
+  }
+  const names = { video: "clip", image: "picture", text: "title", subtitle: "caption", voiceover: "voice", music: "music", sfx: "sound", external: "sound" } as const;
+  return `the ${names[clip.kind === "audio" ? clip.payload.channel : clip.kind]} at ${clock(clip.position)}`;
 }
 
 /** Formats seconds as m:ss. */

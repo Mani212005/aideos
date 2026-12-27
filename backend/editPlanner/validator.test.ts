@@ -10,52 +10,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateEditProgram } from "./validator";
 import { buildEditContext } from "../editContext/buildEditContext";
-import type { LayeredFilm } from "../../src/dl/layeredSchema";
-
-/**
- * Creates a standard LayeredFilm fixture for validator testing.
- */
-function createTestLayeredFilm(): LayeredFilm {
-  return {
-    id: "test-val-film",
-    title: "Validation Test Film",
-    fps: 30,
-    accent: "#635BFF",
-    canvas: { nodes: [{ id: "n1", label: "Scene", x: 0, y: 0, w: 190, h: 62 }], edges: [] },
-    chapters: [],
-    layers: [
-      { id: "layer-video", number: 15, label: "Video", locked: false, hidden: false, muted: false, height: 72 },
-      { id: "layer-audio-spine", number: 0, label: "Audio", locked: false, hidden: false, muted: false, height: 48 },
-    ],
-    clips: [
-      {
-        id: "clip-video-1",
-        layerId: "layer-video",
-        position: 0,
-        start: 0,
-        end: 10,
-        kind: "video",
-        payload: { src: "media/video.mp4" },
-        opacity: 1,
-        volume: 1,
-      },
-      {
-        id: "clip-audio-1",
-        layerId: "layer-audio-spine",
-        position: 0,
-        start: 0,
-        end: 10,
-        kind: "audio",
-        payload: { src: "media/audio.wav", channel: "voiceover" },
-        opacity: 1,
-        volume: 1,
-      },
-    ],
-  };
-}
+import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 
 test("validator: accepts a valid edit program and returns parsed operations", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const ops = [
@@ -80,7 +38,7 @@ test("validator: accepts a valid edit program and returns parsed operations", ()
 });
 
 test("validator: rejects inverted time ranges (startSec >= endSec)", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const ops = [
@@ -98,7 +56,7 @@ test("validator: rejects inverted time ranges (startSec >= endSec)", () => {
 });
 
 test("validator: rejects negative start timestamps", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const ops = [
@@ -115,7 +73,7 @@ test("validator: rejects negative start timestamps", () => {
 });
 
 test("validator: rejects referenced clipId that does not exist in context", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const ops = [
@@ -132,7 +90,7 @@ test("validator: rejects referenced clipId that does not exist in context", () =
 });
 
 test("validator: rejects invalid accent hex formats", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const ops = [
@@ -148,7 +106,7 @@ test("validator: rejects invalid accent hex formats", () => {
 });
 
 test("validator: rejects invalid add_lower_third timing or empty title", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const invertedTiming = validateEditProgram(
@@ -167,7 +125,7 @@ test("validator: rejects invalid add_lower_third timing or empty title", () => {
 });
 
 test("validator: accepts valid add_lower_third and set_theme operations", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const result = validateEditProgram(
@@ -183,7 +141,7 @@ test("validator: accepts valid add_lower_third and set_theme operations", () => 
 });
 
 test("validator: rejects empty edit program", () => {
-  const film = createTestLayeredFilm();
+  const film = createLinkedFixture();
   const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10 });
 
   const result = validateEditProgram([], context);
