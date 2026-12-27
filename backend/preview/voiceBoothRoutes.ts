@@ -926,7 +926,7 @@ export function handleVoiceBoothRoute(
     return true;
   }
 
-  // The lines of a film's script that the owner's own voice does not have yet; none for a film another voice speaks.
+  // The lines of a film's script that the owner's own voice does not have yet; none for a film another voice speaks. And whether the film has a narration at all, which a take could replace.
   if (pathname === "/api/voice-booth/lines" && req.method === "GET") {
     const filmId = new URL(req.url ?? url, "http://localhost").searchParams.get("filmId") ?? "";
     if (!isSafeId(filmId)) {
@@ -934,7 +934,7 @@ export function handleVoiceBoothRoute(
       return true;
     }
     const pkgDir = resolvePackageDir(filmId);
-    deps.sendJson(res, 200, { linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [] });
+    deps.sendJson(res, 200, { linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [], voiced: fs.existsSync(path.join(pkgDir, "voiceover.wav")) });
     return true;
   }
 
