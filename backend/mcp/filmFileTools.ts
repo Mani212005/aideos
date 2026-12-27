@@ -145,10 +145,6 @@ export function registerFilmFileTools(server: McpServer): void {
           break;
         }
         const chunk = numberedBounded(lines, from, Math.min(to - from, remainingLines), remainingBytes);
-        if (chunk.count === 0) {
-          parts.push(`(more matches follow; ${hits.length} in all. Search for something more exact.)`);
-          break;
-        }
         parts.push(chunk.text);
         shown += chunk.count;
         bytes += Buffer.byteLength(chunk.text, "utf8") + 5;

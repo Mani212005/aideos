@@ -19,7 +19,7 @@ import type { TimedWord } from "../pcm";
 import { resolveCue } from "./cues";
 import { designSpecSchema, type DesignSpec } from "./spec";
 import { bindDesignLook, checkDesignAgainstLook } from "./build";
-import { type LegacyLookPlan, parseLookPlan } from "../lookPlan/schema";
+import { parseLookPlan } from "../lookPlan/schema";
 
 const PKG = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
 const base = () => parseFilm(JSON.parse(fs.readFileSync(path.join(PKG, "design/base-film.json"), "utf8")));
@@ -54,7 +54,7 @@ test("DesignSpec: the demo design compiles into a scene film that passes the des
 });
 
 test("DesignSpec: planned scene motion must start within 0.4s of its spoken cue", () => {
-  const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(PKG, "design/look.json"), "utf8"))) as LegacyLookPlan;
+  const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(PKG, "design/look.json"), "utf8")));
   const shot = plan.shots.find((candidate) => candidate.treatment === "scene")!;
   const focusedPlan = { ...plan, film: { ...plan.film, camera: [], cast: plan.film.cast.map((item) => ({ ...item, changes: item.changes.filter((change) => change.at === shot.id) })) }, shots: [shot] };
   const design = spec();
@@ -175,7 +175,7 @@ test("DesignSpec camera: the schema wants two poses inside the scene and a sane 
 
 // Keeps omitted-shot intentions enforceable when a caller supplies an incomplete design.
 test("DesignSpec ledger: unfulfilled cast changes in omitted shots are individually dropped", () => {
-  const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(PKG, "design/look.json"), "utf8"))) as LegacyLookPlan;
+  const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(PKG, "design/look.json"), "utf8")));
   const shot = plan.shots.find((candidate) => candidate.treatment === "scene")!;
   const partialPlan = { ...plan, film: { ...plan.film, camera: [] }, shots: [shot] };
   const design = spec();

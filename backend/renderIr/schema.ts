@@ -904,8 +904,6 @@ export const stageLitSchema = z.strictObject({
   exposure: z.number().gt(0).max(8),
 });
 
-export type StageLit = z.infer<typeof stageLitSchema>;
-
 /** The `/13` Three stage: `/2`'s node plus the optional lit look. */
 export const stage3dNodeSchemaV13 = stage3dNodeSchema.extend({
   /** The opt-in lit look; absent means the stage draws exactly as before. */

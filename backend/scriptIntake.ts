@@ -741,7 +741,6 @@ export function buildFilmPartsFromScript(
           visual: group.visual,
           narration: group.narration,
           onscreen: group.onscreen,
-          sceneTitle: seg.title,
         };
         const primitive = heuristicPrimitiveSelection(state);
         blocks = buildBlocksForPrimitive(primitive, group, seg.title || shotId);
