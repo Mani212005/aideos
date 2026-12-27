@@ -30,7 +30,7 @@ fn staged(name: &str) -> (PathBuf, PathBuf) {
     let package = common::scratch_dir(name);
     copy_dir(&fixture().join("pictures"), &package.join("pictures"));
     copy_dir(&fixture().join("visuals"), &package.join("visuals"));
-    let fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+    let fonts = common::fonts_dir();
     std::fs::create_dir_all(package.join("fonts")).expect("fonts directory");
     for font in ["Geist-latin.ttf", "JetBrainsMono-latin.ttf"] {
         std::fs::copy(fonts.join(font), package.join("fonts").join(font))

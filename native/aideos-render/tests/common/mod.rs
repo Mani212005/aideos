@@ -14,6 +14,11 @@ pub fn package_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/package")
 }
 
+/// The repository's vendored fonts directory.
+pub fn fonts_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts")
+}
+
 /// The fixture IR file.
 pub fn tiny_scene_path() -> PathBuf {
     package_dir().join("tiny-scene.json")
@@ -84,4 +89,27 @@ pub fn assert_gpu_matches_cpu(label: &str, gpu: &RenderedFrame, cpu: &RenderedFr
         far * 100.0
     );
     (mean, far)
+}
+
+/// Writes a synthetic stage package (the IR and its mesh file) into a scratch directory; returns the IR path and the package directory.
+pub fn write_stage_package(
+    name: &str,
+    mesh: Vec<u8>,
+    ir: &serde_json::Value,
+) -> (PathBuf, PathBuf) {
+    let dir = scratch_dir(name);
+    std::fs::create_dir_all(dir.join("meshes")).expect("create meshes");
+    std::fs::write(dir.join("meshes/stage.mesh"), mesh).expect("write the mesh");
+    let ir_path = dir.join("render.json");
+    std::fs::write(&ir_path, serde_json::to_vec(ir).expect("serialize")).expect("write the IR");
+    (ir_path, dir)
+}
+
+/// The frame pixel of a world point: the scene is covered at 1/6, so world (x, y) lands at (160 + x / 6, 90 - y / 6).
+pub fn at(frame: &RenderedFrame, wx: f32, wy: f32) -> [u8; 4] {
+    pixel(
+        frame,
+        (160.0 + wx / 6.0).floor() as u32,
+        (90.0 - wy / 6.0).floor() as u32,
+    )
 }
