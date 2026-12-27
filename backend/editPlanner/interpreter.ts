@@ -28,6 +28,7 @@ import {
   resolveLayerCollisions,
   round3,
   splitLayerClipAtTime,
+  TimelineEditError,
 } from "../timeline/layer_engine";
 import {
   setLayerProperty,
@@ -106,9 +107,10 @@ function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFil
           current = splitResult.film;
           foundCrosser = true;
           break; // Break and restart scan with new clips list
-        } catch {
-          // If split is rejected (e.g. min duration), continue with next clip
-          continue;
+        } catch (err) {
+          // A piece under the minimum duration is skipped; any other refusal (a locked lane) ends the program.
+          if (err instanceof TimelineEditError && err.code === "min-duration") continue;
+          throw err;
         }
       }
     }
