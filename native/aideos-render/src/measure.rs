@@ -107,7 +107,7 @@ pub fn measure(request: &MeasureRequest, base: &Path) -> Result<MeasureReport, S
             .map_err(|e| format!("font {:?}: cannot read {}: {e}", f.id, path.display()))?;
         files.push((f.id.clone(), f.family.clone(), f.weight, bytes));
     }
-    let fonts = Fonts::load(files).map_err(|e| e.0)?;
+    let fonts = Fonts::load(files)?;
     let known = |id: &str| -> Result<(), String> {
         fonts
             .face(id)
