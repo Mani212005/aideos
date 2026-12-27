@@ -30,9 +30,25 @@ function failure(error: unknown) {
   throw error;
 }
 
+const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// Reads only the first 8 bytes of a candidate PNG file to verify its real signature without loading the whole file.
+function hasPngSignature(file: string): boolean {
+  const fd = fs.openSync(file, "r");
+  try {
+    const header = Buffer.alloc(PNG_SIGNATURE.length);
+    const read = fs.readSync(fd, header, 0, PNG_SIGNATURE.length, 0);
+    return read === PNG_SIGNATURE.length && header.equals(PNG_SIGNATURE);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Checks the file an agent names and returns its real path: it must be an absolute path to a regular file (a link is refused, so
- * a hand-over can never reach a file the agent did not name) with an extension of the allowed kind.
+ * a hand-over can never reach a file the agent did not name) with an extension of the allowed kind. For PNGs it also checks
+ * non-empty size (<= 20 MB) and the real 8-byte PNG signature.
  */
 export function resolveHandoverFile(file: string, kind: "video" | "png"): string {
   if (!path.isAbsolute(file)) throw new Error(`file must be an absolute path, got "${file}"`);
@@ -47,6 +63,13 @@ export function resolveHandoverFile(file: string, kind: "video" | "png"): string
   const extension = path.extname(file).slice(1).toLowerCase();
   const allowed: readonly string[] = kind === "video" ? VIDEO_EXTENSIONS : ["png"];
   if (!allowed.includes(extension)) throw new Error(`${path.basename(file)} is not a ${kind === "video" ? "video" : "PNG"} file (allowed: ${allowed.join(", ")})`);
+  if (kind === "png") {
+    if (stats.size === 0) throw new Error(`${path.basename(file)} is empty`);
+    if (stats.size > MAX_PICTURE_BYTES) {
+      throw new Error(`${path.basename(file)} is larger than ${Math.round(MAX_PICTURE_BYTES / (1024 * 1024))} MB`);
+    }
+    if (!hasPngSignature(file)) throw new Error(`${path.basename(file)} is not a valid PNG file (bad signature)`);
+  }
   return file;
 }
 
