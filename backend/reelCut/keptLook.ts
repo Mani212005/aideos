@@ -127,12 +127,13 @@ export function resolvePackageLookPlan(options: {
   const hasCutFile = fs.existsSync(cutPath);
   const statusPath = path.join(packageDir, "reel", "status.json");
   let statusObj: { state?: unknown; mode?: unknown; fingerprint?: unknown } | null = null;
+  let statusUnreadable = false;
   if (fs.existsSync(statusPath)) {
     try {
       const raw = JSON.parse(fs.readFileSync(statusPath, "utf8"));
       if (raw && typeof raw === "object") statusObj = raw as { state?: unknown; mode?: unknown; fingerprint?: unknown };
     } catch {
-      statusObj = null;
+      statusUnreadable = true;
     }
   }
 
@@ -193,7 +194,9 @@ export function resolvePackageLookPlan(options: {
   if (extraHashIds.length) {
     staleReasons.push(`unknown long hash shot(s): ${extraHashIds.slice(0, 4).join(", ")}`);
   }
-  if (statusObj && statusObj.state === "failed") {
+  if (statusUnreadable) {
+    staleReasons.push("reel/status.json is unreadable, so the reel build cannot be checked");
+  } else if (statusObj && statusObj.state === "failed") {
     staleReasons.push("reel/status.json records a failed reel build");
   } else if (statusObj && statusObj.state === "passed" && typeof statusObj.fingerprint === "string") {
     const currentFingerprint = reelSourceFingerprintForDir(packageDir);
