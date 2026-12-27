@@ -46,6 +46,7 @@ test("the review sees how far the check is, gets the faults, and says what the s
   fs.writeFileSync(sheet, "picture");
   drawn[0].end({ faults: ["captions: cut off at 0:12"], sheet: { file: sheet, seconds: [2, 7.5] } });
   assert.match((await call("aideos_check_film", { filmId })).text, /captions: cut off at 0:12[^]*these seconds, row by row: 2, 7\.5\./);
+  assert.equal(runner.list(filmId)[1].now, "Reading what the check found");
   assert.match((await call("aideos_note_stills", { filmId, faults: [{ atSec: 4, what: "text over the lamp" }] })).text, /2 faults are open/);
   await call("aideos_check_film", { filmId });
   assert.equal(drawn.length, 1, "the same film is not drawn twice");

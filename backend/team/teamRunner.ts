@@ -389,6 +389,7 @@ export class TeamRunner {
     const { percent: _done, ...judged } = check;
     work.check = { ...judged, state: "done", faults: outcome.faults };
     task.sheet = outcome.sheet;
+    work.now = "Reading what the check found";
     this.changed(film);
     return null;
   }

@@ -1,5 +1,5 @@
 /**
- * File Description: The whole check of a film for the Studio's agents: the film is drawn and judged by the same checks as all-check, in a program of its own. One at a time in the whole Studio, an export of the owner always goes first, and nothing it draws is ever an export: it lies in the film's own check folder, the newest only.
+ * File Description: The whole check of a film for the Studio's agents: the film is drawn and judged by the same checks as all-check, in a program of its own. One at a time in the whole Studio, an export of the owner always goes first, and nothing it draws is ever an export: it lies in the film's own check folder, where only the stills of the newest check stay.
  * Inputs and outputs: a film, a format, a round and a signal to stop -> how far it is, then the faults and a sheet of stills, or a sentence why it did not happen.
  * Used by: backend/team/studioTeam.ts, backend/team/teamRunner.ts.
  */
@@ -69,6 +69,8 @@ export async function checkFilm({ film, format, round, signal, onPercent }: Chec
     return { refused: whyNot(last && "error" in last ? last.error : "the checking program ended without a word") };
   } finally {
     untrack();
+    // A drawn film takes hundreds of megabytes, and once it is judged only its stills are looked at.
+    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (name !== SHEET) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
     running = false;
   }
 }
