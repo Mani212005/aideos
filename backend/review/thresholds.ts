@@ -2,7 +2,7 @@
  * File Description: The thresholds `aideos review` holds a video to.
  * Every number here was set from the calibration videos (see scripts/calibrate_review.ts and the
  * table in the review README), not guessed. Change a value only by re-running the calibration and
- * keeping the recorded reference ordering. The pace numbers (pacing.deadAirMaxSec, the pacing wpm window,
+ * keeping the recorded reference ordering. The pace numbers (pacing.deadAirMaxSec, the default pace window in pacingProfiles,
  * pacing.meanBeatMaxSec and the story hold) are the exception: they come from the house pacing
  * profile (src/dl/pacingProfile.ts), the captain's 2026-11-21 pace decision, not from calibration.
  * Inputs and outputs: none -> calibrated threshold constants for review criteria.
@@ -102,9 +102,6 @@ export const THRESHOLDS = {
     staticDiff: 0.05,
     /** Silence longer than this inside narrated speech is dead air, seconds (house pace). */
     deadAirMaxSec: HOUSE_PACE.deadAirMaxSec,
-    /** Narration pace window, words per minute (house pace: 1.2x the 120 to 180 window before 2026-11-21). */
-    wpmMin: HOUSE_PACE.wpmWindow[0],
-    wpmMax: HOUSE_PACE.wpmWindow[1],
     /** Longest the mean shot (beat) length may be, seconds (house pace); shorter is fine. */
     meanBeatMaxSec: HOUSE_PACE.meanBeatMaxSec,
     /** Hard cuts (frame difference above this at 10 fps) allowed per minute. */
@@ -125,8 +122,8 @@ export const THRESHOLDS = {
     firstWordMaxSec: HOUSE_PACE.hookFirstWordMaxSec,
   },
   /**
-   * Named narration pace windows for criterion 9. `default` mirrors `pacing.wpmMin`/`wpmMax` and is what
-   * every review uses. `reel-fast` is opt-in (a reel review that names it) and only raises the upper bound to
+   * Named narration pace windows for criterion 9, in words per minute. `default` is the house pace window (1.2x the 120 to
+   * 180 window before 2026-11-21) and is what every review uses. `reel-fast` is opt-in (a reel review that names it) and only raises the upper bound to
    * 240 words per minute (the 200 it allowed before the 2026-11-21 house pace, scaled by the narration rate);
    * the lower bound is the house floor, not loosened. It never applies to a long review.
    */

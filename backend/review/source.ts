@@ -149,13 +149,10 @@ function projectedCameraMoves(scene: Scene, fps: number, viewport: ReviewViewpor
   return { available: true, kind: "scene-track", moves, driftOnly, maxSpeed: Math.max(0, ...moves.map((m) => m.speed)) };
 }
 
-// Reads a loosely shaped camera track from a scene (step 5 defines the real one): keyed frames with centre and zoom.
+// Reads a scene's camera track (keyed frames with centre and zoom) as moves.
 function sceneCameraMoves(scene: Scene, fps: number): CameraFacts {
-  const raw = (scene as unknown as { camera?: unknown }).camera;
-  const keys = (Array.isArray(raw) ? raw : (raw as { keys?: unknown; keyframes?: unknown } | undefined)?.keys ?? (raw as { keyframes?: unknown } | undefined)?.keyframes) as
-    | Array<{ frame: number; center?: { x?: number; y?: number }; x?: number; y?: number; cx?: number; cy?: number; zoom?: number; scale?: number }>
-    | undefined;
-  if (!Array.isArray(keys) || keys.length < 2) return { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 };
+  const keys = scene.camera?.keyframes;
+  if (!keys || keys.length < 2) return { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 };
   const sceneWidth = (scene as { sceneSize?: { w?: unknown } }).sceneSize?.w;
   const windowWidth = typeof sceneWidth === "number" && sceneWidth > 0 ? sceneWidth : FRAME.width;
   const moves: CameraMove[] = [];
@@ -163,16 +160,10 @@ function sceneCameraMoves(scene: Scene, fps: number): CameraFacts {
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1];
     const b = keys[i];
-    const ax = a.center?.x ?? a.x ?? a.cx ?? 0;
-    const ay = a.center?.y ?? a.y ?? a.cy ?? 0;
-    const bx = b.center?.x ?? b.x ?? b.cx ?? 0;
-    const by = b.center?.y ?? b.y ?? b.cy ?? 0;
-    const dx = bx - ax;
-    const dy = by - ay;
+    const dx = b.center.x - a.center.x;
+    const dy = b.center.y - a.center.y;
     const shiftWidth = Math.hypot(dx, dy) / windowWidth;
-    const za = a.zoom ?? a.scale ?? 1;
-    const zb = b.zoom ?? b.scale ?? 1;
-    const zoomRatio = Math.max(za / zb, zb / za);
+    const zoomRatio = Math.max(a.zoom / b.zoom, b.zoom / a.zoom);
     const dur = Math.max(1 / fps, (b.frame - a.frame) / fps);
     if (shiftWidth >= THRESHOLDS.camera.minShiftWidth || zoomRatio >= THRESHOLDS.camera.minZoomRatio) {
       moves.push({ t: a.frame / fps, shiftWidth, zoomRatio, speed: Math.max(shiftWidth, Math.log(zoomRatio)) / dur, note: "scene camera track" });
@@ -357,9 +348,7 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
       });
       return { id: shot.id, startSec, endSec, stage: shot.stage, visibleAtStart, visibleAtEnd, motions };
     });
-    const rawCam = scene.camera as { keys?: unknown; keyframes?: unknown } | unknown[] | undefined;
-    const keyList = (Array.isArray(rawCam) ? rawCam : rawCam?.keyframes ?? rawCam?.keys) as Array<{ frame: number }> | undefined;
-    const cameraKeyframes = Array.isArray(keyList) ? keyList.map((keyframe) => keyframe.frame / fps) : [];
+    const cameraKeyframes = (scene.camera?.keyframes ?? []).map((keyframe) => keyframe.frame / fps);
     return {
       filmId: film.id, kind: "scene", stageSpans: stageTime.spans, durationSec: total, fps, shotBoundaries, shotDurations: durations,
       camera: three ? projectedCameraMoves(scene, fps, viewport) : sceneCameraMoves(scene, fps), boundaries: carry,

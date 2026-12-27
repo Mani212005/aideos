@@ -484,6 +484,16 @@ export function extractSpokenBlocks(raw: string): string[] {
   return splitPlainStory(raw).flatMap((section) => section.paragraphs);
 }
 
+/** The most chapters a film has; more sections than this are grouped evenly into chapters. */
+export const MAX_CHAPTERS = 12;
+
+// Maps each used section index (sorted, unique) to its chapter: one chapter per section up to MAX_CHAPTERS, else evenly grouped.
+// The film compiler (pipeline/design.ts) and the chapter breaths of the narration both use it, so their chapters agree.
+export function chaptersBySection(usedSections: readonly number[]): Map<number, number> {
+  const count = Math.min(MAX_CHAPTERS, usedSections.length);
+  return new Map(usedSections.map((sIdx, i): [number, number] => [sIdx, Math.min(count - 1, Math.floor((i * count) / usedSections.length))]));
+}
+
 /** Identifies which spoken narration beats mark the beginning of a new chapter in a Claude screenplay. */
 export function detectChapterStartsFromScript(raw: string): boolean[] {
   const sections = parseClaudeScript(raw);
@@ -496,21 +506,12 @@ export function detectChapterStartsFromScript(raw: string): boolean[] {
     }
   });
 
-  const MAX_CHAPTERS = 12;
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
   if (usedSections.length <= 1) {
     return new Array(beats.length).fill(false);
   }
 
-  const chapterIndexBySection = new Map<number, number>();
-  if (usedSections.length <= MAX_CHAPTERS) {
-    usedSections.forEach((sIdx, i) => chapterIndexBySection.set(sIdx, i));
-  } else {
-    usedSections.forEach((sIdx, i) => {
-      const cIdx = Math.min(MAX_CHAPTERS - 1, Math.floor((i * MAX_CHAPTERS) / usedSections.length));
-      chapterIndexBySection.set(sIdx, cIdx);
-    });
-  }
+  const chapterIndexBySection = chaptersBySection(usedSections);
 
   let lastChapterIdx = -1;
   return beats.map((b, i) => {
