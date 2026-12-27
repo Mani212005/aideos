@@ -276,8 +276,16 @@ export function serializeSegmentsToScript(segments: ScriptSegment[]): string {
   return lines.join("\n") + "\n";
 }
 
+/** The fewest words by which a title taken from the opening of a paragraph is told apart from a heading the narrator would read aloud. */
+const DERIVED_TITLE_MIN_WORDS = 4;
+
+/** True when a title is the opening of its own paragraph: a section of a plain story that has no heading of its own. */
+function isDerivedHeadline(title: string, narration: string): boolean {
+  return title.trim().split(/\s+/).length >= DERIVED_TITLE_MIN_WORDS && title.trim() === deriveHeadlineFromText(narration);
+}
+
 /** Extracts a short, punchy summary headline for a paragraph (2-8 words). */
-function deriveHeadlineFromText(text: string, maxLength = 40): string {
+function deriveHeadlineFromText(text: string, maxLength = 36): string {
   const clean = text
     .replace(/^#+\s*/, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -286,7 +294,9 @@ function deriveHeadlineFromText(text: string, maxLength = 40): string {
     .replace(/\s+/g, " ")
     .trim();
 
-  const firstSentence = clean.split(/[.?!]\s+/)[0] || clean;
+  const opening = clean.split(/[.?!]\s+/)[0] || clean;
+  // A very short first sentence reads like a heading that leaked into the narration, so the title goes on into the next one.
+  const firstSentence = opening.split(/\s+/).length < DERIVED_TITLE_MIN_WORDS ? clean : opening;
   if (firstSentence.length <= maxLength) return firstSentence;
 
   const words = firstSentence.split(/\s+/);
@@ -387,7 +397,7 @@ export function checkScriptIntake(raw: string): ScriptIssue[] {
   }
   for (const seg of segments) {
     for (const beat of seg.beats) {
-      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text)) {
+      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text) && !isDerivedHeadline(seg.title, beat.text)) {
         issues.push({
           kind: "narration-starts-with-title",
           severity: "error",
@@ -424,7 +434,7 @@ export function plainTextToSegments(raw: string, options?: { speed?: number }): 
   let clock = 0;
 
   splitPlainStory(raw).forEach((section, idx) => {
-    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0], 36) || `Part ${idx + 1}`;
+    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0]) || `Part ${idx + 1}`;
     const base = slugify(title) || `part-${idx + 1}`;
     let id = base;
     for (let n = 2; usedIds.has(id); n++) id = `${base}-${n}`;
