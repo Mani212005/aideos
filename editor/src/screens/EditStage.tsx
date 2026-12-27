@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, Maximize, Mic, Minimize, PanelBottomOpen, Shrink, Subtitles, X } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { buildTimeline } from "../../../src/dl/camera";
+import { whyNotShown } from "../../../src/dl/whyNotShown";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
 import { useIsCinemaFilm } from "../state/useIsCinemaFilm";
@@ -168,6 +169,9 @@ export function EditStage({
   const words = useMemo(() => comments?.words ?? wordParts(film), [comments?.words, film]);
   const scenes = useMemo(() => comments?.scenes ?? sceneParts(film, words), [comments?.scenes, film, words]);
 
+  // A voice does not repair this, so it is said before one is made.
+  const fault = useMemo(() => (film.voiceover?.src ? null : whyNotShown(film)), [film]);
+
   if (!film.voiceover?.src) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col bg-sunken xl:flex-row">
@@ -175,6 +179,7 @@ export function EditStage({
           <GoldfishMini className="h-24 w-24" />
           <h2 className="font-title text-lg font-semibold">Your film shows up here</h2>
           <p className="max-w-sm font-sans text-base text-ink-soft">{teamMakes ? "Your team is making it." : "No voiceover yet. The voice sets the time of the film, so it comes first."}</p>
+          {fault && !teamMakes ? <p role="alert" className="max-w-sm font-sans text-base text-ink">With a voice this film still cannot be shown. {fault}</p> : null}
           {teamMakes ? null : <div className="mt-2 flex flex-wrap justify-center gap-2">
             <Button tone="primary" size="lg" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
             <Button size="lg" disabled={readOnly} onClick={onRecord}><Mic className="h-4 w-4" aria-hidden /> Record it yourself</Button>
