@@ -17,6 +17,7 @@ import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 import { encodePng, sha256Hex } from "../pictures/png";
 import type { DeclaredPictures } from "../pictures/cache";
+import { resolveHandoverFile } from "./takeTools";
 
 let work: string;
 
@@ -168,4 +169,43 @@ test("an agent hands over a picture, replaces it with a second try and pins eith
     assert.equal(wrongTool.isError, true);
     assert.match(wrongTool.text, /fingerprint/);
   });
+});
+
+const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+test("resolveHandoverFile accepts a regular non-empty PNG with a valid signature", () => {
+  const dir = fs.mkdtempSync(path.join(work, "png-ok-"));
+  const file = path.join(dir, "good.png");
+  fs.writeFileSync(file, PNG_HEADER);
+  assert.equal(resolveHandoverFile(file, "png"), file);
+});
+
+test("resolveHandoverFile refuses relative paths, symlinks, wrong extension, empty files, oversized files, and fake PNGs", () => {
+  const dir = fs.mkdtempSync(path.join(work, "png-bad-"));
+  const good = path.join(dir, "good.png");
+  fs.writeFileSync(good, PNG_HEADER);
+
+  assert.throws(() => resolveHandoverFile("good.png", "png"), /absolute path/i);
+
+  const link = path.join(dir, "link.png");
+  fs.symlinkSync(good, link);
+  assert.throws(() => resolveHandoverFile(link, "png"), /is a link/i);
+
+  const wrongExt = path.join(dir, "pic.jpg");
+  fs.writeFileSync(wrongExt, PNG_HEADER);
+  assert.throws(() => resolveHandoverFile(wrongExt, "png"), /not a PNG/i);
+
+  const empty = path.join(dir, "empty.png");
+  fs.writeFileSync(empty, Buffer.alloc(0));
+  assert.throws(() => resolveHandoverFile(empty, "png"), /empty/i);
+
+  const fake = path.join(dir, "fake.png");
+  fs.writeFileSync(fake, "not a png at all");
+  assert.throws(() => resolveHandoverFile(fake, "png"), /bad signature/i);
+
+  // Sparse file > 20 MB checks size limit without allocating 21 MB of disk blocks.
+  const huge = path.join(dir, "huge.png");
+  fs.writeFileSync(huge, PNG_HEADER);
+  fs.truncateSync(huge, 21 * 1024 * 1024);
+  assert.throws(() => resolveHandoverFile(huge, "png"), /larger than 20 MB/i);
 });
