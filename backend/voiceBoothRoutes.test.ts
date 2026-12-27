@@ -23,6 +23,7 @@ import { resolvePackageDir } from "./videoPackageLoader";
 import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
+import { processAlive } from "./proc";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
 function makeTestVoiceWav(): Buffer {
@@ -487,15 +488,6 @@ async function recordTake(filmId: string, recogniser: BoothChild): Promise<{ tak
   return { takeId, takeDir: path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId) };
 }
 
-// Whether a process still exists.
-function isRunning(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-}
-
 // Waits for a condition another process brings about.
 async function until(what: string, condition: () => boolean): Promise<void> {
   const deadline = Date.now() + 30_000;
@@ -582,7 +574,7 @@ test("Killing the server stops its running recognition and leaves no words behin
   await until("the recognition to start", () => recogniser.starts() > 0);
   const pid = recogniser.pid();
   server.kill("SIGKILL");
-  await until("the recognition to stop", () => !isRunning(pid));
+  await until("the recognition to stop", () => !processAlive(pid));
   assert.deepEqual(fs.readdirSync(takeDir), ["master.wav"]);
 });
 
