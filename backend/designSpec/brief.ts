@@ -26,6 +26,7 @@ import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
 import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
+import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
 
 
@@ -145,6 +146,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film)));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(filmToPlan(filmId, film))));
   return file;
 }

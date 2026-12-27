@@ -20,13 +20,13 @@ import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
-import { buildTimeline } from "../../src/dl/camera";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
 import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
 import { DEFAULT_BACKGROUND_FILE, designSpecSchema, removedCharacterDesignError, type DesignSpec } from "./spec";
 import { checkLookPlan } from "../lookPlan/check";
+import { startingFilm } from "./startingFilm";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
 import { createCues, narrationTimingForFilm } from "../sceneKit";
@@ -164,20 +164,6 @@ function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
   return status;
 }
 
-// Moves the film a design starts from onto a narration that was recorded again in the Studio, so the design is timed to the voice the film has now.
-function onCurrentNarration(base: Film, current: Film): Film {
-  const recordedAgain = current.voiceover !== undefined && (current.voiceover.src !== base.voiceover?.src || current.voiceover.version !== base.voiceover?.version);
-  const sameScenes = base.shots.length === current.shots.length && base.shots.every((shot, i) => shot.id === current.shots[i].id);
-  const whole = !current.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover");
-  if (!recordedAgain || !sameScenes || !whole) return base;
-  const playing = buildTimeline(current, current.voiceover?.durationSec);
-  return {
-    ...base,
-    voiceover: current.voiceover,
-    shots: base.shots.map((shot, i) => ({ ...shot, dur: (playing[i].to - playing[i].from) / current.fps, scriptText: current.shots[i].scriptText })),
-  };
-}
-
 // Says what a build without a record of the last one replaced, because the old version may have been an edit.
 function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
   if (replaced.length === 0) return [];
@@ -255,7 +241,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   let keptScore: Film["soundtrack"];
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
-    const baseFilm = onCurrentNarration(fs.existsSync(baseFile) ? parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))) : activeFilm, activeFilm);
+    const baseFilm = startingFilm(filmId, activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     if (!spec.soundtrack && activeFilm.soundtrack?.defaultScore) keptScore = activeFilm.soundtrack;
