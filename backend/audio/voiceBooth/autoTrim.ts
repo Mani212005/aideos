@@ -13,12 +13,13 @@ import type { VoiceEngine } from "./neuralEnhance";
 import { readSamples, writeFloatWav } from "./sampleFiles";
 import { findPauses, hushPauses } from "./speechPauses";
 import { studioPolish, type PolishMode } from "./studioPolish";
-import { planTrim, RATE, transcriptWords, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
+import { planTrim, RATE, transcriptWords, type CleanupStep, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export type { TrimReport, Transcript, KeptSegment } from "./trimPlan";
 export { readSamples } from "./sampleFiles";
 export interface TrimOptions {
+  onStep?: (step: CleanupStep) => void;
   transcript?: Transcript;
   expectedLines?: string[];
   restoredStarts?: number[];
@@ -97,11 +98,13 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const decoded = path.join(work, "source.wav");
     const { duration, silence } = scan(source, decoded);
     const autoWhisper = options.transcript === undefined && options.whisper !== false;
+    options.onStep?.("words");
     const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     const words = transcriptWords(transcript, duration);
     const { samples, channels } = readSamples(decoded);
     options.onTranscript?.(words);
+    options.onStep?.("cuts");
     const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
     // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
     const report = options.keepTiming ? planTrim(duration, [], [])
@@ -136,6 +139,7 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     runAudio(["-v", "error", "-i", wav, ...filters,
       "-map", `[mix${report.keptSegments.length - 1}]`, "-c:a", ...codec, edit]);
     if (options.polish) {
+      options.onStep?.("sound");
       // Shortened pauses hide the room and change the R128 windows: measure both on the uncut take.
       const original = report.trimmedSilenceSec > 0 ? analyzeRoom(wav) : undefined;
       const polished = studioPolish(edit, target, options.mode, original?.lraLu, options.engine, original, options.narration);
@@ -161,7 +165,7 @@ export interface BoothCleanResult {
 export function cleanBoothTake(
   input: string,
   output: string,
-  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts"> & { room: "quiet" | "busy" },
+  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts" | "onStep"> & { room: "quiet" | "busy" },
 ): BoothCleanResult {
   if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
   const target = path.resolve(output);
@@ -171,6 +175,7 @@ export function cleanBoothTake(
       polish: true, narration: true, engine: "auto", mode: options.room === "busy" ? "max-dry" : "clean",
       ...options,
     });
+    options.onStep?.("check");
     runAudio(["-v", "error", "-y", "-i", cleaned, "-af", "aresample=48000:dither_method=triangular",
       "-ac", "1", "-c:a", "pcm_s16le", target]);
     const breaths = report.breaths ?? [];

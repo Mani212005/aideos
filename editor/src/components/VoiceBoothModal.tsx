@@ -1,5 +1,5 @@
 /**
- * File Description: Guided 4-step Long-to-Short Voice Booth pop-up modal with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
+ * File Description: Voice Booth pop-up modal: one script and one recording, and a second one for the Short of a film that has its voice already, with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
  * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
@@ -18,13 +18,14 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { CleaningSteps } from "./CleaningSteps";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
   type DeliveryCue,
   type TeleprompterLine,
   type VoiceBoothDecks,
-} from "../utils/voiceBoothSplitter";
+} from "../../../backend/audio/voiceBooth/teleprompterDecks";
 import { followVoiceOnDevice, getReadyToFollow, readFollowStatus, type FollowStatus } from "../utils/followVoice";
 import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
@@ -119,6 +120,8 @@ export interface VoiceBoothModalProps {
   filmId: string;
   filmTitle: string;
   shortOnly?: boolean;
+  /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
+  withShort?: boolean;
   initialScript: string;
   readOnly: boolean;
   onClose: () => void;
@@ -165,12 +168,13 @@ function formatSec(sec: number): string {
   return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`;
 }
 
-// Guided 4-step Long-to-Short Voice Booth modal with continuous hands-free karaoke teleprompter and A/B polish preview.
+// The Voice Booth modal with continuous hands-free karaoke teleprompter and A/B polish preview.
 export function VoiceBoothModal({
   open,
   filmId,
   filmTitle,
   shortOnly = false,
+  withShort = false,
   initialScript,
   readOnly,
   onClose,
@@ -738,7 +742,7 @@ export function VoiceBoothModal({
                 { n: 1, label: "1. Script" },
                 { n: 2, label: "2. Record" },
                 { n: 3, label: "3. Polish" },
-                ...(shortOnly ? [] : [{ n: 4, label: "4. Short" }]),
+                ...(!withShort ? [] : [{ n: 4, label: "4. Short" }]),
               ].map((item) => (
                 <Badge
                   key={item.n}
@@ -787,7 +791,7 @@ export function VoiceBoothModal({
                 {processing ? <Spinner /> : <Sparkles className="h-4 w-4" />}
                 <span>Clean current narration</span>
               </Button>
-              {!shortOnly && (<Button
+              {withShort && (<Button
                 size="sm"
                 tone="ghost"
                 disabled={readOnly || processing}
@@ -822,7 +826,7 @@ export function VoiceBoothModal({
               </Button>
             </div>
           )}
-          {step === "setup" && (
+          {step === "setup" && !processing && (
             <div className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
@@ -836,7 +840,7 @@ export function VoiceBoothModal({
                     disabled={splitting || !scriptText.trim()}
                   >
                     {splitting ? <Spinner /> : <Sparkles className="h-4 w-4" />}
-                    <span>{shortOnly ? "Prepare script" : "Prepare both scripts"}</span>
+                    <span>{withShort ? "Prepare both scripts" : "Prepare script"}</span>
                   </Button>
                 </div>
                 <textarea
@@ -853,7 +857,7 @@ export function VoiceBoothModal({
               </div>
 
               {decks && decks.longDeck.length > 0 ? (
-                <div className={shortOnly ? "grid gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2"}>
+                <div className={withShort ? "grid grid-cols-1 gap-4 md:grid-cols-2" : "grid gap-4"}>
                   <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
@@ -876,7 +880,7 @@ export function VoiceBoothModal({
                     </ol>
                   </div>
 
-                  {!shortOnly && (<div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
+                  {withShort && (<div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
                     <div className="flex items-center justify-between">
                       <div>
                         <h3 className="text-sm font-semibold text-ink">{shortScript}</h3>
@@ -906,7 +910,9 @@ export function VoiceBoothModal({
             </div>
           )}
 
-          {(step === "record-long" || step === "record-short") && (
+          {processing && restoring === null && <CleaningSteps filmId={filmId} />}
+
+          {(step === "record-long" || step === "record-short") && !processing && (
             <div className="flex flex-col gap-4">
               {/* Top status strip: Take indicator + Room Noise + Tracking Mode + Live VU Meter */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
@@ -1006,6 +1012,12 @@ export function VoiceBoothModal({
                 </div>
               )}
 
+              {micError && (
+                <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">
+                  {micError}
+                </div>
+              )}
+
               {/* Continuous full-script hands-free karaoke teleprompter */}
               <div
                 aria-label="Continuous teleprompter script"
@@ -1079,59 +1091,6 @@ export function VoiceBoothModal({
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Reset to Top</span>
                 </Button>
-              </div>
-
-              {micError && (
-                <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">
-                  {micError}
-                </div>
-              )}
-
-              {/* Primary Record / Stop controls + Upload Audio fallback */}
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                {processing ? (
-                  <div className="flex items-center gap-2 text-sm font-medium text-ink">
-                    <Spinner />
-                    <span>Running auto-trim and Studio Polish...</span>
-                  </div>
-                ) : (
-                  <>
-                    <Button
-                      size="lg"
-                      tone={isRecording ? "danger" : "primary"}
-                      disabled={readOnly}
-                      onClick={() => {
-                        if (isRecording) stopRecording();
-                        else void startRecording();
-                      }}
-                    >
-                      {isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                      <span>{isRecording ? "Stop & Polish Take" : "Start Recording (R)"}</span>
-                    </Button>
-
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="audio/*"
-                      className="hidden"
-                      onChange={(ev) => {
-                        const file = ev.target.files?.[0];
-                        if (file) void uploadAndProcessTake(file, activeTakeKind);
-                        ev.target.value = "";
-                      }}
-                    />
-                    <Button
-                      size="md"
-                      tone="ghost"
-                      disabled={readOnly || isRecording}
-                      onClick={() => fileInputRef.current?.click()}
-                      title="Upload a pre-recorded audio file instead of using the microphone"
-                    >
-                      <Upload className="h-4 w-4" />
-                      <span>Upload Audio File</span>
-                    </Button>
-                  </>
-                )}
               </div>
             </div>
           )}
@@ -1396,9 +1355,6 @@ export function VoiceBoothModal({
               <Button tone="ghost" disabled={isRecording || processing} onClick={() => setStep("setup")}>
                 Back to script
               </Button>
-              <span className="text-xs text-ink-soft">
-                {readOnly ? "Local Studio required to record." : "Recording automatically advances to Studio Polish."}
-              </span>
             </>
           )}
 
@@ -1416,7 +1372,7 @@ export function VoiceBoothModal({
                 <RotateCcw className="h-4 w-4" />
                 <span>{shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
               </Button>
-              {shortOnly ? <Button tone="primary" onClick={() => setStep("done")}>Finish</Button> : (<Button
+              {!withShort ? <Button tone="primary" onClick={() => setStep("done")}>Finish</Button> : (<Button
                 tone="primary"
                 onClick={() => {
                   lastScrolledLineRef.current = -1;
@@ -1439,10 +1395,47 @@ export function VoiceBoothModal({
               >
                 Back
               </Button>
-              <span className="text-xs text-ink-soft">
-                {shortScript} ready ({decks?.shortDeck.length ?? 0} lines).
-              </span>
             </>
+          )}
+
+          {/* Always in view, however small the window: Record or Stop, and a file instead of the microphone */}
+          {(step === "record-long" || step === "record-short") && !processing && (
+            <div className="flex flex-row-reverse flex-wrap items-center gap-3">
+              <Button
+                size="lg"
+                tone={isRecording ? "danger" : "primary"}
+                disabled={readOnly}
+                onClick={() => {
+                  if (isRecording) stopRecording();
+                  else void startRecording();
+                }}
+              >
+                {isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                <span>{isRecording ? "Stop & Polish Take" : "Start Recording (R)"}</span>
+              </Button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(ev) => {
+                  const file = ev.target.files?.[0];
+                  if (file) void uploadAndProcessTake(file, activeTakeKind);
+                  ev.target.value = "";
+                }}
+              />
+              <Button
+                size="md"
+                tone="ghost"
+                disabled={readOnly || isRecording}
+                onClick={() => fileInputRef.current?.click()}
+                title="Upload a pre-recorded audio file instead of using the microphone"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Upload Audio File</span>
+              </Button>
+            </div>
           )}
 
           {step === "preview-short" && !processing && (

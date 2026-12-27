@@ -28,6 +28,7 @@ import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacem
 import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
 import { newProjectFilmTheme } from '../src/projectTheme.ts';
+import { askedFormat } from '../src/vision.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave } from '../backend/filmRevision.ts';
 import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
@@ -777,10 +778,12 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             }
             const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
 
+            // A film asked for in one shape is made in that one, so it has one script and one recording.
+            const oneFormat = askedFormat(answers);
             // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
             const newFilm: Film = {
               ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
-              production: settleFilm(answers, undefined).controls,
+              production: settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls,
             };
 
             fs.mkdirSync(newPkgDir, { recursive: true });

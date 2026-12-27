@@ -54,6 +54,8 @@ export function registerVoicePolish(program: Command): void {
           onTranscript: (transcript) => {
             if (file && edits && !edits.transcript) fs.writeFileSync(file, JSON.stringify({ ...edits, transcript }));
           },
+          // Plain lines before the one JSON report.
+          onStep: (step) => console.log(`step ${step}`),
           room: options.boothRoom, whisper: options.whisper, keepTiming: options.keepTiming,
         });
         console.log(JSON.stringify(booth));
