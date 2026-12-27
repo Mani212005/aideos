@@ -1,7 +1,7 @@
 /**
  * File Description: The coding agents the studio can run for a task, and how to run each one-shot agent headless and confined
  * to the studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a
- * run fails for a model or credential reason. Antigravity does not run as a command line: its launch row is in launchTable.ts.
+ * run fails for a model or credential reason. Antigravity and OpenCode do not run as a command line: their launch rows are in launchTable.ts.
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
  * filtered child environments, the installed agent list and failure hints.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/launchTable.ts,
@@ -66,7 +66,7 @@ export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv, option
 }
 
 /** The agents run as one headless command (the rest are driven over ACP, see launchTable.ts). */
-export type OneShotAgent = Exclude<RunAgent, "agy">;
+export type OneShotAgent = Exclude<RunAgent, "agy" | "opencode">;
 
 /** True for a known agent id. */
 export function isRunAgent(value: unknown): value is RunAgent {
@@ -113,18 +113,11 @@ export function agentCommand(agent: OneShotAgent, prompt: string, options: Agent
       env: {},
     };
   }
-  if (agent === "codex") {
-    return {
-      cmd: "codex",
-      args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...modelArgs, prompt],
-      env: {},
-    };
-  }
-  const config = writeConfig(scratch, "opencode.json", {
-    mcp: { aideos: { type: "remote", url: mcpUrl, enabled: true } },
-    permission: { edit: "deny", bash: "deny", webfetch: "deny" },
-  });
-  return { cmd: "opencode", args: ["run", ...modelArgs, "--dir", scratch, prompt], env: { OPENCODE_CONFIG: config } };
+  return {
+    cmd: "codex",
+    args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...modelArgs, prompt],
+    env: {},
+  };
 }
 
 /** The agents whose program is on PATH, in the studio's display order. */

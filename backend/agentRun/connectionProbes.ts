@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { agentEnvironment, installedAgents } from "./agents";
 import { CONNECTION_LABEL, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
 
@@ -496,10 +497,11 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   return { ...acpResult, ...(version ? { version } : {}) };
 }
 
-// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new`, filtering out opencode/*-free models.
+// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new` under the permission file a run gets, filtering out the models that work only inside its own app.
 async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const env = withoutBrowserEnv(agentEnvironment("opencode", options.env));
+  const launch = acpLaunchFor("opencode");
   const authRes = await execCommand("opencode", ["auth", "list"], env, Math.min(timeoutMs, 4000));
   if (authRes.timedOut) {
     return { state: "problem", message: "OpenCode did not answer in time.", models: [] };
@@ -507,11 +509,14 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
   const storedLabels = authRes.code === 0 ? parseOpencodeAuthList(authRes.stdout) : [];
   try {
     return await withScratchDir("aideos-opencode-probe-", (cwd) => {
-      const configFile = path.join(cwd, "opencode.json");
-      fs.writeFileSync(configFile, JSON.stringify({ permission: { edit: "deny", bash: "deny", webfetch: "deny" } }), { mode: 0o600 });
-      return runJsonRpcProbe(CONNECTION_LABEL.opencode, "opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
+      const ruled = { ...env, ...(launch ? writeLaunchConfig(launch, cwd) : {}) };
+      return runJsonRpcProbe(CONNECTION_LABEL.opencode, "opencode", ["acp"], ruled, cwd, timeoutMs, async (send, waitFor) => {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
-        await waitFor((m) => m.id === 1);
+        const init = await waitFor((m) => m.id === 1);
+        const version = (init.result as { agentInfo?: { version?: unknown } } | undefined)?.agentInfo?.version;
+        if (launch && typeof version === "string" && isOlderThan(version, launch.minVersion)) {
+          return { state: "problem" as const, message: `OpenCode is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
+        }
         send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });
         const sess = await waitFor((m) => m.id === 2);
         if (isAcpSignInError(sess)) {
@@ -528,7 +533,7 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
           };
         }
         const label = storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.";
-        return { state: "connected" as const, message: label, models: usable };
+        return { state: "connected" as const, message: label, models: usable, ...(typeof version === "string" ? { version } : {}) };
       });
     });
   } catch (err) {
