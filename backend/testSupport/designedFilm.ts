@@ -1,7 +1,7 @@
 /**
  * File Description: A designed film for tests that build a film again: a copy of the fixture with narration that can be read, built once with today's rules, and every file a rebuild can touch.
  * Inputs and outputs: a test -> the film's id and folder, removed after the test; a film's folder -> its files by path.
- * Used by: backend/studioChat/chatRebuild.test.ts, backend/team/teamChanges.test.ts.
+ * Used by: backend/studioChat/chatRebuild.test.ts, backend/team/teamChanges.test.ts, backend/team/scriptJob.test.ts.
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { filmFrom } from "./fixtureFilms";
 
 /** Narration that can be read: quiet, or a steady tone in place of somebody who speaks all the time. */
 export function voiceWav(seconds: number, level = 0): Buffer {
-  const samples = Buffer.alloc(seconds * 16000);
+  const samples = Buffer.alloc(Math.round(seconds * 8000) * 2);
   for (let at = 0; at < samples.length; at += 2) samples.writeInt16LE(at % 32 < 16 ? level : -level, at);
   const wav = Buffer.alloc(44);
   wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length, 4); wav.write("WAVEfmt ", 8);
