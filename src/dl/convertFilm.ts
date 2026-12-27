@@ -26,6 +26,7 @@ import {
   type VideoPayload,
 } from "./layeredSchema";
 import { computeShotStartTimes } from "./shotTiming";
+import { followCut } from "./scene/followCut";
 import { generateWordsFromFilm } from "./captionsParser";
 import { DEFAULT_PROJECT_ACCENT } from "../projectTheme";
 
@@ -167,6 +168,8 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
         position: ac.position,
         start: ac.start ?? 0,
         end: ac.end,
+        // Without the length of the recording, a voice that was only made shorter would look untouched and play in full after the next edit.
+        ...(ac.id === SPINE_CLIP_ID && film.voiceover?.src === ac.src ? { sourceDuration: film.voiceover.durationSec } : {}),
         kind: "audio",
         payload: {
           src: ac.src,
@@ -685,5 +688,5 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     ...(sfx ? { sfx } : {}),
     ...(soundtrack ? { soundtrack } : {}),
   };
-  return keepEffectRules(film, base);
+  return keepEffectRules(base ? followCut(base, film) : film, base);
 }
