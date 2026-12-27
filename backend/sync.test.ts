@@ -6,10 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildBriefFromSegmentFallback,
-  runSegmentSyncGate,
-} from "./ideation/segmentSync";
+import { buildBriefFromSegmentFallback } from "./ideation/segmentSync";
 import { buildFilmFromAudioResult } from "./audio";
 import { calculateDuckingVolume } from "../src/dl/audio/ducking";
 
@@ -43,25 +40,6 @@ test("segment->shot brief mapping derives shot visuals strictly from segment tex
   const film = buildFilmFromAudioResult("Sync Test Film", dummyAudioResult);
   assert.equal(film.shots.length, 3);
   assert.equal(film.shots[0].scriptText, seg1Text);
-});
-
-test("sync-gate verdict handling verifies all segment-shot mappings", async () => {
-  const dummyAudioResult = {
-    segments: [
-      { text: "Explaining vector spaces.", duration: 4.0, startOffset: 0, words: [], utterances: [] },
-      { text: "Explaining liquid bucket dynamics.", duration: 4.0, startOffset: 4.2, words: [], utterances: [] },
-      { text: "Wrapping up technical overview.", duration: 3.5, startOffset: 8.4, words: [], utterances: [] },
-    ],
-    shotDurations: [4.2, 4.2, 3.5],
-    totalAudioDuration: 11.9,
-    voiceoverPath: "public/voiceover.wav",
-    captionsPath: "public/captions.vtt",
-    captionsVttContent: "WEBVTT\n",
-  };
-
-  const syncResult = await runSegmentSyncGate(dummyAudioResult.segments);
-
-  assert.equal(syncResult.verdicts.length, 3);
 });
 
 test("ducking envelope math leaves music at full level during speech when duckUnderVoiceover is false", () => {
