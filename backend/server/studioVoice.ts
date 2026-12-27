@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's narration voice: the default voice, the recording key shared by cache lookups, status checks and synthesis, the film's narration rate, and the voice an existing project chose before.
  * Inputs and outputs: voice ids, film ids and package folders -> voice keys, rates and the detected voice id or null.
- * Used by: editor/vite.config.ts, backend/server/routes/scripts.ts.
+ * Used by: backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts.
  */
 
 import fs from "node:fs";

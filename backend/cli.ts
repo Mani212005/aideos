@@ -6,7 +6,7 @@
  * Used by: bin/aideos (which leaves the channel banner of a backend command to this process), npm run backend (entry point), backend/pipeline/pipeline.test.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "./paths";
+import { REPO_ROOT as ROOT } from "./paths";
 
 import { Command, Option } from "commander";
 import dotenv from "dotenv";
@@ -20,9 +20,6 @@ import type { VcdLanguagePreference } from "./vcdClient";
 import { ALL_CHECK_SUBCOMMANDS, rewriteAllCheckArgv } from "./allCheck/cli";
 import { environment } from "./env";
 import { AIDEOS_VERSION } from "./version";
-
-/** Resolved from the module, not the shell, so the CLI works from any cwd. */
-const ROOT = repositoryRoot;
 
 // Builds the root Commander program with its name, description and version, before any subcommands are registered.
 function createBaseProgram(): Command {

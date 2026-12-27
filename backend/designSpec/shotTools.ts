@@ -1,6 +1,6 @@
 /**
  * File Description: The studio's design tools.
- * `designOverview` gathers the film's design, look plan, artwork, motion and shot visuals for the
+ * `designOverview` gathers the film's design, look plan, artwork and the pictures each shot moves for the
  * Look stage. `approveLookPlan` records the owner's approval. `requestFilmDesign` sends the
  * connected agent a whole-film design task.
  * Inputs and outputs: shot tool command and parameters -> tool execution result.
@@ -16,20 +16,9 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { errorMessage } from "../fsErrors";
 import { lookPlanSchema, parseLookPlan, safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { readVisualChoices, type VisualChoice } from "../pipeline/visualChoices";
 import { dispatchTask } from "../agentBridge/dispatcher";
 import { readDesignStatus, type DesignBuildStatus } from "./build";
 import { writeDesignBrief } from "./brief";
-
-/** One animated change, placed in the shot where it starts. */
-export interface MotionBeat {
-  asset: string;
-  clip: string;
-  property: string;
-  targets: string[];
-  startSec: number;
-  endSec: number;
-}
 
 /** Everything the studio shows about one film's design. */
 export interface DesignOverview {
@@ -37,7 +26,8 @@ export interface DesignOverview {
   artwork: Array<{ id: string; src: string }>;
   look: { plan: LookPlan } | null;
   lookError: string | null;
-  shots: Array<{ id: string; startSec: number; endSec: number; says: string; shown: string[]; motion: MotionBeat[]; choice?: VisualChoice }>;
+  /** Each shot with the artwork its animation clips move, one entry per clip starting in that shot, in time order. */
+  shots: Array<{ id: string; assets: string[] }>;
   status: DesignBuildStatus | null;
 }
 
@@ -77,33 +67,15 @@ export function approveLookPlan(filmId: string): LookPlan {
 export function designOverview(film: Film): DesignOverview {
   const lookResult = readLookOverview(film.id);
   const fps = film.scene?.fps ?? film.fps ?? DEFAULT_FPS;
-  const motion: MotionBeat[] = [];
-  for (const prop of film.scene?.props ?? []) {
-    for (const clip of prop.animation?.clips ?? []) {
-      motion.push({
-        asset: prop.assetId,
-        clip: clip.clipId,
-        property: clip.property,
-        targets: clip.targets,
-        startSec: clip.startFrame / fps,
-        endSec: (clip.startFrame + clip.durationFrames) / fps,
-      });
-    }
-  }
-  const choices = readVisualChoices(film.id)?.shots ?? {};
+  const clips = (film.scene?.props ?? []).flatMap((prop) =>
+    (prop.animation?.clips ?? []).map((clip) => ({ asset: prop.assetId, startSec: clip.startFrame / fps })),
+  );
   let t = 0;
   const shots = film.shots.map((shot) => {
     const startSec = t;
     t += shot.dur;
-    return {
-      id: shot.id,
-      startSec,
-      endSec: t,
-      says: shot.scriptText ?? "",
-      shown: shot.blocks.map((b) => b.c),
-      motion: motion.filter((m) => m.startSec >= startSec - 1e-6 && m.startSec < t - 1e-6).sort((a, b) => a.startSec - b.startSec),
-      ...(choices[shot.id] ? { choice: choices[shot.id] } : {}),
-    };
+    const moved = clips.filter((c) => c.startSec >= startSec - 1e-6 && c.startSec < t - 1e-6).sort((a, b) => a.startSec - b.startSec);
+    return { id: shot.id, assets: moved.map((c) => c.asset) };
   });
   return {
     design: film.design ?? null,

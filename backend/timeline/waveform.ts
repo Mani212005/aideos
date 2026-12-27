@@ -21,8 +21,6 @@ const execFileAsync = promisify(execFile);
 const MAX_PCM_BYTES = 50 * 1024 * 1024;
 /** Sample rate of the decoded PCM that the peaks are read from. */
 const DECODE_SAMPLE_RATE = 8000;
-/** Reported sample rate field kept identical for every waveform response. */
-const WAVEFORM_SAMPLE_RATE = 44100;
 /** Most async peak decodes (each one ffprobe plus one ffmpeg of up to MAX_PCM_BYTES) that run at once; the rest wait in order. */
 const PEAKS_DECODE_SLOTS = 2;
 const peaksDecodeLimit = createConcurrencyLimit(PEAKS_DECODE_SLOTS);
@@ -31,7 +29,6 @@ export interface WaveformData {
   /** Normalised amplitude peaks in the range 0 to 1. */
   peaks: number[];
   durationSec: number;
-  sampleRate: number;
 }
 
 /** Reduces an 8-bit unsigned mono PCM stream to `numPeaks` normalized amplitude buckets (0..1). */
@@ -125,14 +122,13 @@ export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): Wavefo
   return {
     peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
     durationSec: lengthSec(durOutput, rawPcm),
-    sampleRate: WAVEFORM_SAMPLE_RATE,
   };
 }
 
 /**
  * Non-blocking twin of `extractAudioPeaks` for HTTP handlers so decoding long audio never stalls the server event loop.
  * At most PEAKS_DECODE_SLOTS decodes run at once, so a timeline asking for many clips cannot start many ffmpeg processes together.
- * Produces byte-for-byte identical peaks, durationSec and sampleRate as `extractAudioPeaks`; a file that cannot be read rejects, as it throws in the sync one.
+ * Produces byte-for-byte identical peaks and durationSec as `extractAudioPeaks`; a file that cannot be read rejects, as it throws in the sync one.
  */
 export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 100): Promise<WaveformData> {
   // allSettled keeps the slot until both processes have exited, even when one of them fails early.
@@ -153,6 +149,5 @@ export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 1
   return {
     peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
     durationSec: lengthSec(probe.value.stdout, rawPcm),
-    sampleRate: WAVEFORM_SAMPLE_RATE,
   };
 }

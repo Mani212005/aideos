@@ -4,7 +4,7 @@
  * The videos directory is personal and gitignored (AIDEOS_VIDEOS_DIR moves it anywhere); the
  * committed examples/ directory is a read-only fallback so a fresh clone always has a film.
  * Inputs and outputs: slug identifier and filesystem paths -> loaded video package manifest and asset paths.
- * Used by: backend/pipeline/filmStore.ts, editor/vite.config.ts, backend/server/studioFilms.ts, backend/server/routes/media.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/routes/scripts.ts, backend/server/routes/design.ts, backend/pipeline/run.ts.
+ * Used by: backend/pipeline/filmStore.ts, editor/vite.config.ts, backend/server/studioFilms.ts, backend/server/routes/media.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/pipeline/run.ts.
  */
 
 import { environment } from "./env";

@@ -10,6 +10,7 @@ import path from "node:path";
 import type test from "node:test";
 import type { Film } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
+import { pcm16ToWav } from "../voiceSynthesis";
 import { FILMS_DIR } from "../pipeline/filmStore";
 import { filmFrom } from "./fixtureFilms";
 
@@ -17,12 +18,7 @@ import { filmFrom } from "./fixtureFilms";
 export function voiceWav(seconds: number, level = 0): Buffer {
   const samples = Buffer.alloc(Math.round(seconds * 8000) * 2);
   for (let at = 0; at < samples.length; at += 2) samples.writeInt16LE(at % 32 < 16 ? level : -level, at);
-  const wav = Buffer.alloc(44);
-  wav.write("RIFF", 0); wav.writeUInt32LE(36 + samples.length, 4); wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
-  wav.write("data", 36); wav.writeUInt32LE(samples.length, 40);
-  return Buffer.concat([wav, samples]);
+  return pcm16ToWav(samples, 8000);
 }
 
 /** Copies the designed fixture film under its own id, with narration that can be read, and builds it once with today's rules. */

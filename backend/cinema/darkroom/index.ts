@@ -1,31 +1,13 @@
 /**
  * File Description: Composable FFmpeg Darkroom post-processing pass applying unified grade, grain, and vignette across mixed-lens MP4 shots.
- * Inputs and outputs: Input MP4 path + DarkroomPresetId -> finished H.264 MP4 preserving audio stream + DarkroomPassResult metadata.
+ * Inputs and outputs: Input MP4 path + DarkroomPresetId -> finished H.264 MP4 preserving audio stream + DarkroomPassResult metadata; a lens's raw MP4 and its request -> the path of the finished MP4.
  * Used by: backend/cinema/lenses/live-stage/runner.ts, painters-desk/runner.ts, expressive-2d/runner.ts, and lenses.test.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSyncBounded } from "../../proc";
-import {
-  buildDarkroomFiltergraph,
-  DARKROOM_PRESETS,
-  getDarkroomPreset,
-  listDarkroomPresets,
-  type DarkroomFilterOptions,
-  type DarkroomPresetId,
-  type DarkroomPresetSpec,
-} from "./presets";
-
-export {
-  buildDarkroomFiltergraph,
-  DARKROOM_PRESETS,
-  getDarkroomPreset,
-  listDarkroomPresets,
-  type DarkroomFilterOptions,
-  type DarkroomPresetId,
-  type DarkroomPresetSpec,
-};
+import { buildDarkroomFiltergraph, type DarkroomFilterOptions, type DarkroomPresetId } from "./presets";
 
 /** Options for applying a Darkroom finishing pass to a rendered MP4 clip. */
 export interface DarkroomPassOptions extends DarkroomFilterOptions {
@@ -87,4 +69,27 @@ export async function applyDarkroomPass(opts: DarkroomPassOptions): Promise<Dark
     outputMp4: resolvedOut,
     filtergraph,
   };
+}
+
+/** What a lens render request says about its output file; the raw name is a stand-in while a preset still has to grade it. */
+export interface LensOutputRequest {
+  outDir: string;
+  mp4Name?: string;
+  darkroomPreset?: DarkroomPresetId;
+}
+
+/** The file name a lens writes before finishing: a `-raw` name when a preset will grade it into the final name. */
+export function rawLensMp4Name(request: LensOutputRequest, defaultName: string): string {
+  return request.darkroomPreset ? defaultName.replace(/\.mp4$/, "-raw.mp4") : (request.mp4Name ?? defaultName);
+}
+
+/** Finishes a lens's raw MP4: graded into the requested name when a preset is set, else the raw file as it is. */
+export async function finishLensMp4(request: LensOutputRequest, rawMp4: string, defaultName: string): Promise<string> {
+  if (!request.darkroomPreset) return rawMp4;
+  const graded = await applyDarkroomPass({
+    inputMp4: rawMp4,
+    outputMp4: path.join(request.outDir, request.mp4Name ?? defaultName),
+    preset: request.darkroomPreset,
+  });
+  return graded.outputMp4;
 }

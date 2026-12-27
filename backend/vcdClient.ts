@@ -7,7 +7,7 @@
  * its wait, polling and the audio download. A line's deadline defaults to 5 minutes and can be raised
  * with AIDEOS_VCD_LINE_TIMEOUT_SECONDS (a bad value is reported, never ignored).
  * Inputs and outputs: loopback URL, enrolled voice id, language and text -> WAV audio buffer and provenance, or a plain-language VcdUnavailableError.
- * Used by: backend/tts.ts, backend/voiceSynthesis.ts, backend/aideosConfig.ts, editor/vite.config.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts.
+ * Used by: backend/tts.ts, backend/voiceSynthesis.ts, backend/aideosConfig.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts.
  */
 
 import { environment } from "./env";
