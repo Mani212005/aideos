@@ -11,7 +11,7 @@ import { smoothstep } from "../../craft/math3d";
 import { applyDarkroomPass } from "../../darkroom";
 import { heldFrameIndex, streamRgbaFramesToMp4 } from "../ffmpegPipe";
 import type { LensAdapter, LensAvailability, LensRenderRequest, LensRenderResult } from "../types";
-import { drawStickFigure, StrokeCanvas, type Point2 } from "./kit";
+import { drawStickFigure, StrokeCanvas } from "./kit";
 
 const pointSchema = z.tuple([z.number(), z.number()]);
 
@@ -163,8 +163,7 @@ async function renderExpressive2D(request: LensRenderRequest<Expressive2DSpec>):
             { progress, timeSec, boilStep, boilAmp: parsed.boilAmp, seed },
           );
         } else if (el.kind === "polyline") {
-          const pts: Point2[] = el.points.map(([x, y]) => [x, y] as const);
-          canvas.drawPolyline(pts, { color, width: el.strokeWidth, progress, boilStep, boilAmp: parsed.boilAmp, seed });
+          canvas.drawPolyline(el.points, { color, width: el.strokeWidth, progress, boilStep, boilAmp: parsed.boilAmp, seed });
         } else if (el.kind === "circle") {
           canvas.drawCircle(el.cx, el.cy, el.radius, { color, width: el.strokeWidth, progress, boilStep, boilAmp: parsed.boilAmp, seed });
         } else if (el.kind === "box") {

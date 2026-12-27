@@ -4,6 +4,6 @@
  * Used by: backend/cinema/lenses/expressive-2d/runner.ts and tests.
  */
 
-export { layoutHandText, type Point2 } from "./handFont";
+export { layoutHandText } from "./handFont";
 export { StrokeCanvas, type ExpressiveSurfaceStyle } from "./strokeCanvas";
 export { drawStickFigure } from "./stickFigure";

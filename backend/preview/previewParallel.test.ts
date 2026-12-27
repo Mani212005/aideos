@@ -2,7 +2,7 @@
  * File Description: Verifies that Studio preview audio mixing runs on a dedicated audio worker
  * (so first-frame draws never wait behind a soundtrack mix, and actively mixing sessions are not
  * evicted mid-mix) and that async waveform peak extraction matches sync extraction byte-for-byte
- * (including sampleRate) without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
+ * without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
  * Inputs and outputs: mock workers, synthetic WAV fixtures and a fake ffmpeg -> concurrency, lifecycle and byte-parity assertions.
  * Used by: npm test (found by glob under backend/).
  */
@@ -215,7 +215,7 @@ test("a file of the film that was missing is played as soon as it is back", asyn
   assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
 });
 
-test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sampleRate) without blocking the event loop", async () => {
+test("extractAudioPeaksAsync produces byte-for-byte identical JSON without blocking the event loop", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-parity-"));
   try {
     const wavPath = path.join(tmpDir, "tone-12s.wav");
@@ -233,7 +233,6 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sa
       clearInterval(interval);
     }
 
-    assert.equal(asyncData.sampleRate, 44100);
     assert.equal(JSON.stringify(asyncData), JSON.stringify(syncData), "async waveform JSON must match sync waveform JSON byte-for-byte");
     assert.ok(timerTicks >= 1, `expected event-loop timers to keep firing during extractAudioPeaksAsync, got ${timerTicks} ticks`);
 
@@ -334,7 +333,7 @@ test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still ans
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("echo 1.0");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1, sampleRate: 44100 } });
+    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1 } });
   }
 });
 

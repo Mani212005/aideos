@@ -123,7 +123,7 @@ function shapeVoice(recorded: string, clean: string, work: string, denoised: boo
 
 // Verify the decoded delivery file, compensating for lossy overshoot before publishing it.
 // originalRoom is the analysis of the uncut take: shortened pauses hide the room, so its noise floor and strength come from the take as recorded.
-export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", originalLraLu?: number, engine: VoiceEngine = "auto", originalRoom?: RoomAnalysis, narration = false) {
+export function studioPolish(input: string, output: string, mode: PolishMode = "adaptive", engine: VoiceEngine = "auto", originalRoom?: RoomAnalysis, narration = false) {
   const source = fs.realpathSync(input);
   const target = path.resolve(output);
   if (fs.existsSync(target) && fs.realpathSync(target) === source) throw new Error("Choose a separate output file");
@@ -156,7 +156,7 @@ export function studioPolish(input: string, output: string, mode: PolishMode = "
     let bestError = Infinity;
     let masterSource = clean;
     // Shortening breaths changes the three-second R128 windows. Reference the uncut take when available.
-    const targetRange = Math.min(10, originalLraLu ?? before.lraLu);
+    const targetRange = Math.min(10, room.lraLu);
     // Always re-encode from the float source. Prefer a safe master over forcing more compression.
     for (let attempt = 0; attempt < 4; attempt++) {
       runAudio(["-v", "error", "-y", "-i", masterSource, "-af", masterFilters(gain, ceiling, softenPeaks), "-c:a", ...codec, encoded]);

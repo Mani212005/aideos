@@ -1,7 +1,7 @@
 /**
  * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks), so the native emitter, the design check and the editor read the same tokens in plain Node; the React theme context lives in src/dl/theme.ts.
  * Inputs and outputs: theme presets, colours and frame sizes -> font family names, theme tokens and layouts.
- * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx, src/dl/accent.ts and src/dl/theme.ts.
+ * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx and src/dl/theme.ts.
  */
 
 import { getFrameMargins } from "./fullScreenHeroLayout";
