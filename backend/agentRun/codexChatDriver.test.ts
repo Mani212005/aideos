@@ -26,9 +26,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     assert.equal(method, process.env.RESUME ? "thread/resume" : "thread/start");
     assert.equal(params.threadId, process.env.RESUME);
     assert.equal(params.sandbox, "read-only");
+    assert.equal(params.config["mcp_servers.other.enabled"], false);
     reply({ thread: { id: "thread" } });
   } else if (method === "mcpServerStatus/list") {
-    reply({ data: [{ name: "aideos", tools: { aideos_edit_film: {} } }] });
+    reply({ data: [{ name: "other", runtimeStatus: params.threadId ? "disabled" : "connected", tools: {} },
+      { name: "aideos", tools: { aideos_edit_film: {} } }] });
   } else if (method === "turn/start") {
     assert.equal(params.model, "picked");
     assert.equal(params.effort, "low");
@@ -49,6 +51,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     assert.deepEqual(params, {threadId:"thread", turnId:"turn"});
     require("node:fs").writeFileSync("interrupt", "yes");
     reply({});
+    event("turn/completed", {turn:{status:"interrupted"}});
   }
 });`;
 

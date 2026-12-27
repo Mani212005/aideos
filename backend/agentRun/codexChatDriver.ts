@@ -29,18 +29,18 @@ interface Packet {
     itemId?: string;
     item?: Item;
     turn?: { status: string; error?: { message: string } };
-    rateLimits?: { primary?: Window; secondary?: Window };
+    rateLimits?: { primary?: RateWindow; secondary?: RateWindow };
   };
   result?: {
     thread?: { id: string };
     turn?: { id: string };
-    data?: { name: string; tools: Record<string, unknown> }[];
+    data?: { name: string; httpUrl?: string; runtimeStatus?: string; tools: Record<string, unknown> }[];
     nextCursor?: string;
   };
   error?: { message: string };
 }
 
-interface Window { usedPercent: number; resetsAt?: number }
+interface RateWindow { usedPercent: number; resetsAt?: number }
 
 // No command, file edit, external form or permission grant is needed by the film tools.
 function refusal(method: string): object {
@@ -77,6 +77,7 @@ export const codexChatDriver: AgentDriver = {
       let interruptTimer: NodeJS.Timeout | undefined;
       let killTimer: NodeJS.Timeout | undefined;
       const streamed = new Set<string>();
+      let lastMessage = "";
       const untrack = trackAgentStop(() => signalTree(child, "SIGKILL"));
       const lines = createInterface({ input: child.stdout });
       function send(packet: object): void {
@@ -122,14 +123,20 @@ export const codexChatDriver: AgentDriver = {
           return send({ id, ...refusal(method) });
         }
         if (stopping) {
-          if (method === "turn/completed" || id === 5) finish(stopping);
+          if (method === "turn/completed") finish(stopping);
           return;
         }
-        if (error) return finish("error", error.message, true);
+        if (error) return finish("error", error.message + (refill ? " " + refill : ""), true);
         if (id === 1) {
           send({ method: "initialized", params: {} });
+          return send({ id: 6, method: "mcpServerStatus/list", params: {} });
+        }
+        if (id === 6) {
+          // Config tables merge with the user's own servers. Disable each other entry for this thread only.
+          const config = Object.fromEntries((result?.data ?? []).filter(server => server.name !== "aideos")
+            .map(server => [`mcp_servers.${server.name}.enabled`, false]));
           return send({ id: 2, method: session ? "thread/resume" : "thread/start", params: {
-            threadId: session, cwd: options.scratch, model: options.model, sandbox: "read-only", approvalPolicy: "untrusted",
+            config, threadId: session, cwd: options.scratch, model: options.model, sandbox: "read-only", approvalPolicy: "untrusted",
             developerInstructions: "Use only the supplied aideos tools for this film. Refuse shell, filesystem and unrelated requests.",
           } });
         }
@@ -140,9 +147,10 @@ export const codexChatDriver: AgentDriver = {
           return send({ id: 3, method: "mcpServerStatus/list", params: { threadId } });
         }
         if (id === 3) {
-          const servers = result?.data ?? [];
+          const servers = (result?.data ?? []).filter(server => server.runtimeStatus !== "disabled");
           const tools = Object.keys(servers[0]?.tools ?? {});
-          if (result?.nextCursor || servers.length !== 1 || servers[0].name !== "aideos" || !tools.length || tools.some((name) => !/^aideos_[a-z0-9_]+$/.test(name)))
+          if (result?.nextCursor || servers.length !== 1 || servers[0].name !== "aideos" ||
+              (servers[0].httpUrl && servers[0].httpUrl !== options.mcpUrl) || !tools.length || tools.some((name) => !/^aideos_[a-z0-9_]+$/.test(name)))
             return finish("error", "Codex could not isolate this film's aideos tools.");
           return send({ id: 4, method: "turn/start", params: { threadId, model: options.model, effort: options.effort,
             input: [{ type: "text", text: options.prompt }] } });
@@ -160,8 +168,10 @@ export const codexChatDriver: AgentDriver = {
         const item = params.item;
         if (method === "item/agentMessage/delta" && params.delta) {
           streamed.add(params.itemId ?? "");
-          output += params.delta;
-          emit({ type: "text", text: params.delta });
+          const text = lastMessage && lastMessage !== params.itemId ? "\n" + params.delta : params.delta;
+          lastMessage = params.itemId ?? "";
+          output += text;
+          emit({ type: "text", text });
         } else if (method === "item/reasoning/summaryTextDelta" && params.delta) {
           emit({ type: "thought", text: params.delta });
         } else if (item && (method === "item/started" || method === "item/completed")) {
