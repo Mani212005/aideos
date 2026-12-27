@@ -89,7 +89,7 @@ export function registerEditTools(server: McpServer): void {
       title: "Edit an Aideos film",
       description:
         "Applies edit steps to a film's timeline in one write, so they are one change and one undo; if one step does not fit, nothing is changed and the answer says why. " +
-        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place, accent colour, theme. " +
+        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place, the title of the film, accent colour, theme. " +
         "Call aideos_edit_context first, for the times, the ids and the rev this tool needs. Text on screen never has long dashes.",
       inputSchema: {
         slug: slugSchema,

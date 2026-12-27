@@ -59,10 +59,20 @@ fn fit_word(text: &str, inner: f64, measure: &dyn Fn(&str) -> f64) -> (f64, Opti
 
 /// Word indices (within `words`) that start a new row when the words are laid greedily into `inner` pixels.
 pub fn word_rows(words: &[CaptionWord], inner: f64, measure: &dyn Fn(&str) -> f64) -> Vec<usize> {
+    greedy_breaks(
+        words
+            .iter()
+            .map(|word| fit_word(&word.text, inner, measure).0),
+        inner,
+    )
+}
+
+/// Indices that start a new row when items of these sizes are laid greedily into `inner` pixels: a row breaks before the
+/// item that would overflow it, unless the row is still empty.
+pub fn greedy_breaks(sizes: impl IntoIterator<Item = f64>, inner: f64) -> Vec<usize> {
     let mut breaks = Vec::new();
     let mut used = 0.0;
-    for (i, word) in words.iter().enumerate() {
-        let (size, _) = fit_word(&word.text, inner, measure);
+    for (i, size) in sizes.into_iter().enumerate() {
         if used > 0.0 && used + size > inner {
             breaks.push(i);
             used = 0.0;

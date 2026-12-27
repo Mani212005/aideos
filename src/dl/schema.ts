@@ -317,6 +317,8 @@ export const themeSchema = z.object({
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
   accentChosen: z.boolean().optional(),
+  /** The accents the design was made with, once the owner picked another: the film then draws these colours in the new accent (src/projectTheme.ts). A colour that was only tried is not here. */
+  drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 
 /** An owner-controlled caption placement; absent w keeps the content-sized auto card. */

@@ -9,8 +9,8 @@ import { buildTimeline } from "../src/dl/camera";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm, isSoundtrackClipId } from "../src/dl/convertFilm";
 import { isLibrarySource } from "../src/dl/audio/sectionMixer";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
-import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
-import { clockOf, hasOwnTimes, placeQuiet, sameValue, timeMap, uncutArtwork, withPlacedArtwork, type TimeMap } from "../src/dl/scene/followCut";
+import { soundtrackMixSchema, type ArtworkBeforeCut, type Film, type SoundtrackMix } from "../src/dl/schema";
+import { clockOf, hasOwnTimes, placeQuiet, sameValue, timeMap, uncutArtwork, withPlacedArtwork, type Clock, type TimeMap } from "../src/dl/scene/followCut";
 import { withoutBeatTiming } from "./beatTiming/record";
 
 /** One part that an edit and the newly made film changed in different ways. */
@@ -199,8 +199,15 @@ function withOldTimesMoved(current: Scene, old: Scene, moved: Scene): Scene {
   };
 }
 
+/** Which parts of a film are given as they were before its cuts. With a `clock` every version is, and the merged film is placed from it. */
+interface Uncut {
+  scene: boolean;
+  captions: boolean;
+  clock?: Clock;
+}
+
 /** Returns a film with its artwork and captions as they were before the cuts, and which of the two are. What somebody changed since a cut stands as it is. */
-export function withUncutArtwork(film: Film): { film: Film; uncut: { scene: boolean; captions: boolean } } {
+export function withUncutArtwork(film: Film): { film: Film; uncut: Uncut } {
   const kept = uncutArtwork(film), { artworkBeforeCut: _kept, ...rest } = film;
   const captions = kept?.captions === undefined ? {} : { captions: kept.captions };
   return { film: { ...rest, ...(kept?.scene ? { scene: kept.scene } : {}), ...captions }, uncut: { scene: kept !== null, captions: kept?.captions !== undefined } };
@@ -210,7 +217,7 @@ export function withUncutArtwork(film: Film): { film: Film; uncut: { scene: bool
  * Puts the edits of the film on disk into a newly made film. `followCut` lets the new artwork, camera and sound follow the cuts of the film on disk, and `uncut` says which parts of that film are given as they were before them. `undesigned` says the new film was made from the script alone:
  * an edit to something a design writes is then kept without a verdict, because the design that follows is what it must be compared with.
  */
-export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Film, { undesigned = false, followCut = false, uncut = { scene: false, captions: false } }: { undesigned?: boolean; followCut?: boolean; uncut?: { scene: boolean; captions: boolean } } = {}): KeptEdits {
+export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Film, { undesigned = false, followCut = false, uncut = { scene: false, captions: false } }: { undesigned?: boolean; followCut?: boolean; uncut?: Uncut } = {}): KeptEdits {
   // Compares what the files hold: an absent key and an undefined one are the same.
   const [unedited, current, remade] = [uneditedFilm, currentFilm, remadeFilm].map((film) => JSON.parse(JSON.stringify(film)) as Film);
   for (const film of [unedited, current]) {
@@ -258,7 +265,7 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   const map = followCut && !remadeTimes ? timeMap(clockOf(unedited), clockOf(current)) : null;
   // A film cut before the artwork followed a cut still has the artwork of the uncut one.
   const asUncut = uncut.scene || sameValue(current.scene, unedited.scene);
-  const ownCaptions = map && (uncut.captions || current.captions === unedited.captions) && hasOwnTimes(current.captions);
+  const ownCaptions = (map || uncut.clock) && (uncut.captions || current.captions === unedited.captions) && hasOwnTimes(current.captions);
   const inPlace = (scene: Scene) => withPlacedArtwork(current, { scene, clock: clockOf(unedited) }).scene!;
   if (map && !asUncut && unedited.scene && remade.scene && current.scene) {
     // Somebody placed artwork by hand since the cut: that stands, and the rest is compared at the times of the cut film.
@@ -325,9 +332,27 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
     }
   }
   let made = film as unknown as Film;
-  if (map && (asUncut || ownCaptions)) made = withPlacedArtwork(made, { ...(asUncut && made.scene ? { scene: made.scene } : {}), ...(ownCaptions && made.captions !== undefined ? { captions: made.captions } : {}), ...(remadeFilm.soundtrack?.quiet ? { quiet: remadeFilm.soundtrack.quiet } : {}), clock: clockOf(unedited) });
-  if (map && !undesigned) clashes.push(...lostInCut(uneditedFilm, remadeFilm, made, map));
+  if ((map || uncut.clock) && (asUncut || ownCaptions)) made = withPlacedArtwork(made, { ...(asUncut && made.scene ? { scene: made.scene } : {}), ...(ownCaptions && made.captions !== undefined ? { captions: made.captions } : {}), ...(remadeFilm.soundtrack?.quiet ? { quiet: remadeFilm.soundtrack.quiet } : {}), clock: uncut.clock ?? clockOf(unedited) });
+  if (map && !undesigned && !uncut.clock) clashes.push(...lostInCut(uneditedFilm, remadeFilm, made, map));
   return { film: made, kept: [...new Set(kept)], clashes };
+}
+
+/**
+ * Takes one piece of work out of a film that others edited since: `left` is the film as the work left it, `without` the film without it.
+ * When they cut the film, the artwork from before the work goes to the same words in the cut film.
+ */
+export function withoutWork(left: Film, now: Film, without: Film): KeptEdits {
+  const films = [left, now, without];
+  const artwork = films.map((film): ArtworkBeforeCut => uncutArtwork(film) ?? { ...(film.scene ? { scene: film.scene } : {}), ...(hasOwnTimes(film.captions) ? { captions: film.captions } : {}), clock: clockOf(film) });
+  const [{ clock }] = artwork;
+  const moved = (a: Clock, b: Clock) => timeMap(a, b) !== null || timeMap(b, a) !== null;
+  // Artwork that was made for different times has no common form to compare; nor is there anything to place when nobody cut the film.
+  if (!moved(clockOf(left), clockOf(now)) || moved(clockOf(left), clockOf(without)) || artwork.some((one) => moved(clock, one.clock))) return keepEdits(left, now, without);
+  const [was, is, back] = films.map((film, i): Film => {
+    const { artworkBeforeCut: _kept, ...rest } = film, { scene, captions, quiet } = artwork[i];
+    return { ...rest, ...(scene ? { scene } : {}), ...(captions === undefined ? {} : { captions }), ...(rest.soundtrack && quiet ? { soundtrack: { ...rest.soundtrack, quiet } } : {}) };
+  });
+  return keepEdits(was, is, back, { followCut: true, uncut: { scene: true, captions: artwork[1].captions !== undefined, clock } });
 }
 
 /**
