@@ -71,7 +71,12 @@ pub struct MeasureReport {
 }
 
 /// A white run spec for measuring (colour does not affect metrics).
-fn spec<'a>(text: &'a str, font: &'a str, size: f64, letter_spacing: f64) -> TextSpec<'a> {
+pub(crate) fn spec<'a>(
+    text: &'a str,
+    font: &'a str,
+    size: f64,
+    letter_spacing: f64,
+) -> TextSpec<'a> {
     TextSpec {
         text,
         font,
