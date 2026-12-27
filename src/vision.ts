@@ -64,6 +64,12 @@ export const visionAnswersSchema = z.strictObject({
 } satisfies Record<VisionQuestionId | "ground", z.ZodType>);
 export type VisionAnswers = z.infer<typeof visionAnswersSchema>;
 
+/** The one format the owner's answer about the shape asks for, or undefined when it names both or neither. */
+export function askedFormat({ shape }: Pick<VisionAnswers, "shape">): "long" | "reel" | undefined {
+  const tall = /\b(tall|vertical|portrait|upright|9:16|shorts|reels?)\b/i.test(shape), wide = /\b(wide|horizontal|landscape|16:9)\b/i.test(shape);
+  return tall === wide ? undefined : tall ? "reel" : "long";
+}
+
 // Lists questions as one numbered message, so the owner can answer them in one go.
 export function questionList(ids: readonly VisionQuestionId[] = VISION_QUESTION_IDS): string {
   return ids.map((id, index) => {
