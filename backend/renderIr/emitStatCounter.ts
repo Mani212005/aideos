@@ -1,7 +1,7 @@
 /**
  * File Description: The StatCounter block of the Render IR emitter (primitives.tsx `StatCounter`): the block's height (a number line, a one-grid gap and its label line) and its nodes, one group per displayed value (number, suffix, label) inside the block's entrance.
  * Inputs and outputs: a card's layout context, the block's target value, label, format and suffix and the box it is laid out in -> the block's height and its entering group of value groups visible over the frames each value is on screen.
- * Used by: backend/renderIr/emit.ts (the block column, the text cards and the counter text of the cards).
+ * Used by: backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { MS, frames } from "../../src/dl/motion";

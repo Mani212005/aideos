@@ -1,7 +1,7 @@
 /**
  * File Description: The chrome of an anchored stage panel in the Render IR emitter (native Phase 2, P2.4): at one frame of its shot, the panel Film.tsx's `Stage` lays out (src/dl/stagePanel.ts) is painted in Blink's pixel-snapped border box: its CSS drop shadow (`0 16px 40px rgba(0, 0, 0, 0.35)`, blurred, offset and cut out of the rounded box as Chrome paints an outer `box-shadow`) as a generated SVG asset, its surface fill and its 1 px hairline border as rects, and its content is clipped (`overflow: hidden`) to the snapped padding box by a `/12` group clip. A scene film's panel also puts its text scrim (a gradient band across the middle of the padding box) behind the type.
  * Inputs and outputs: the panel's unsnapped border box, the theme, the card radius and the format -> the panel's chrome nodes, the shadow's generated asset and file, the clip box and the scrim node.
- * Used by: backend/renderIr/emit.ts (the anchored panels of the text cards).
+ * Used by: backend/renderIr/emitTextCards.ts (the anchored panels of the text cards).
  */
 
 import type { BackgroundTheme } from "../../src/dl/tokens";

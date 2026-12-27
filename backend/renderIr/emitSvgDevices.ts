@@ -1,7 +1,7 @@
 /**
  * File Description: The devices of the Render IR emitter that are drawn as their own generated SVG (Plot, AttentionArcs, VectorSpace and ScaleBar, devices.tsx and primitives.tsx): the meet fit of a device's units in its box, the group that places the generated asset in a card with the block's entrance, and each device's layout (its asset's colours, the draw-on or sweep progress and, for AttentionArcs, its note under the picture).
  * Inputs and outputs: a card's layout context, the block, its box, start and index, the shot's duration and frame span -> the block's entering group holding the svg node, and the asset and package file it registers in the context.
- * Used by: backend/renderIr/emit.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { SERIF } from "../../src/dl/tokens";
