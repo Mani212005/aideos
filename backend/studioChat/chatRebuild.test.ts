@@ -17,11 +17,13 @@ import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoun
 import { buildDesign } from "../designSpec/build";
 import { rebuildStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { createChatMcpServer } from "../mcp/chatTools";
+import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
 import { encodePng } from "../pictures/png";
 import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
 import { filmFrom } from "../testSupport/fixtureFilms";
+import { PICTURES_STAGE, picturesFilm, pngFile, writeFixturePictures } from "../testSupport/pictureFixtures";
 import { addComment } from "./comments";
 import { readConversation, writeConversation } from "./store";
 import { sendComments, sendMessage, undoMessage, viewChat } from "./chat";
@@ -270,6 +272,82 @@ test("a comment can ask for a camera change: it is done when the film shows it t
   assert.equal(viewChat(film, runner).comments[0].state, "done", viewChat(film, runner).messages[0].answer ?? "");
   undoMessage(film, "m-camera");
   assert.equal(viewChat(film, runner).comments[0].state, "open");
+});
+
+// The desk with a film that shows pictures, whose orb has a second take that is not the chosen one.
+async function pictureDesk(t: test.TestContext) {
+  const desk = await chatDesk(t, () => {
+    const { id, pkg } = picturesFilm(t, "chat-takes");
+    const file = path.join(pkg, "film.json");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("pictures-stage").join(id));
+    writeFixturePictures(pkg, PICTURES_STAGE);
+    addPicture(id, "orb", pngFile(t, "chip").file, { seconds: 1, replace: true });
+    pinPictureTake(id, "orb", 1);
+    const built = buildDesign(id, "agent");
+    assert.equal(built.state, "passed", built.errors.join("\n"));
+    return { film: id, pkg };
+  });
+  const takes = () => pictureTakes(desk.film, "orb").map(({ take, current, pinned }) => ({ take, current, pinned }));
+  return { ...desk, takes, use: (...steps: Step[]) => desk.say(`use the tools ${JSON.stringify(steps)}`) };
+}
+const picturesOf = (pkg: string) => Object.fromEntries(Object.entries(filesOf(pkg)).filter(([name]) => name.startsWith("visuals/generated/")));
+// An image nobody has stored yet.
+const otherImage = (pkg: string): string => {
+  const file = path.join(pkg, "other.png");
+  fs.writeFileSync(file, encodePng({ width: 2, height: 2, rgba: new Uint8Array(16) }));
+  return file;
+};
+
+test("the chosen take goes back after a failed build, after a stopped run and after one that never built", async (t) => {
+  const { film, pkg, bin, runner, use, takes } = await pictureDesk(t);
+  const first = [{ take: 1, current: true, pinned: true }, { take: 2, current: false, pinned: false }];
+  assert.deepEqual(takes(), first);
+  const pin: Step = ["aideos_pin_take", { pictureId: "orb", take: 2 }];
+  const design = fs.readFileSync(path.join(pkg, "design/design.json"), "utf8");
+  const failed = await use(pin, ["aideos_write_file", { path: "design/design.json", content: design.replace('"at": "orb@0.5"', '"at": "no-such-beat"') }], ["aideos_design_build", {}]);
+  assert.match(failed.answer ?? "", /FAIL[^]*also the choice of a picture, were taken back/);
+  assert.deepEqual(takes(), first);
+  await use(pin);
+  assert.deepEqual(takes(), first);
+  sendMessage(film, { id: "m-stopped", text: `use the tools ${JSON.stringify([pin, ["wait for", "never"]])}`, pictures: [] }, runner);
+  while (!fs.existsSync(path.join(bin, "waiting-for-never"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(takes()[1].current, true);
+  runner.cancel("m-stopped");
+  await runner.whenIdle();
+  assert.deepEqual(takes(), first);
+  assert.equal(buildDesign(film, "agent", { checkOnly: true }).state, "passed", "the film can still be drawn and built");
+});
+
+test("Undo brings the chosen take back and deletes no picture, also one that came from outside meanwhile", async (t) => {
+  const { film, pkg, use, takes } = await pictureDesk(t);
+  const before = filesOf(pkg);
+  const message = await use(["aideos_pin_take", { pictureId: "orb", take: 2 }], ["aideos_design_build", {}]);
+  assert.match(message.answer ?? "", /PASS/);
+  assert.deepEqual(takes().map(({ current }) => current), [false, true]);
+  addPicture(film, "orb", otherImage(pkg), { seconds: 1, replace: true });
+  fs.writeFileSync(path.join(pkg, "visuals/generated/from-elsewhere.png"), "x");
+  fs.rmSync(path.join(pkg, "visuals/generated", Object.keys(before).find((name) => name.includes("generated/"))!.split("/").pop()!));
+  const present = Object.keys(picturesOf(pkg));
+  undoMessage(film, message.id);
+  const after = filesOf(pkg);
+  for (const [name, bytes] of Object.entries(before)) assert.equal(after[name], bytes, name);
+  for (const name of present) assert.ok(name in after, name);
+  assert.deepEqual(takes(), [{ take: 1, current: true, pinned: true }, { take: 2, current: false, pinned: false }, { take: 3, current: false, pinned: false }]);
+});
+
+test("Undo with a copy an earlier Studio made leaves the pictures and both records as they are", async (t) => {
+  const { film, pkg, say, accent } = await pictureDesk(t);
+  const colour = accent();
+  const message = await say("make it orange");
+  const copy = path.join(pkg, "chat/before", message.id);
+  const { text, handEdited } = JSON.parse(fs.readFileSync(path.join(copy, "before.json"), "utf8"));
+  fs.writeFileSync(path.join(copy, "before.json"), JSON.stringify({ text, handEdited }));
+  for (const rel of ["visuals/generated", "design/unedited-film.json", "design/status.json"]) fs.rmSync(path.join(copy, rel), { recursive: true });
+  const now = filesOf(pkg);
+  undoMessage(film, message.id);
+  assert.equal(accent(), colour);
+  const { "film.json": _changed, ...rest } = now, { "film.json": _back, ...after } = filesOf(pkg);
+  assert.deepEqual(after, rest);
 });
 
 test("the chat takes painted pictures only from its run's folder, and no video clips", async (t) => {

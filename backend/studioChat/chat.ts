@@ -14,6 +14,7 @@ import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { RespeakError } from "../filmRespeak";
 import { isDrawingInFilm } from "../mcp/designTools";
+import { showPinnedTakes } from "../pictures/cli";
 import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
@@ -78,6 +79,8 @@ interface Live {
   goodDesign: Map<string, Buffer>;
   /** Files modified by design/picture tools since `goodDesign`, mapped to the bytes the agent wrote (null when deleted). */
   pendingDesign: Map<string, Buffer | null>;
+  /** True while a picture take was stored or chosen that no build has used yet: the image under a picture's own name changes with it. */
+  pendingTake: boolean;
   /** What each tool call changed, for when the owner edited the film meanwhile: comparing the whole film would call their edit the agent's. */
   steps: Array<Omit<ChatChange, "afterRev">>;
 }
@@ -143,7 +146,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const paints = AGENT_PAINTS[agent];
       const rulesHash = chatRulesHash(paints);
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, agentRev: stored.rev, ownerEdited: false, goodDesign: readDesignState(filmId), pendingDesign: new Map(), steps: [] };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, agentRev: stored.rev, ownerEdited: false, goodDesign: readDesignState(filmId), pendingDesign: new Map(), pendingTake: false, steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt
@@ -198,11 +201,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     if (run?.session && agent) conversation.session = { agent, id: run.session, ...(run.rulesHash ? { rulesHash: run.rulesHash } : {}) };
     // A stopped or failed run must not leave half-written design edits or unbuilt pins behind.
     // Only files this run wrote (matching the agent's own bytes) go back, so owner edits and earlier good steps stay untouched.
-    if (run && run.pendingDesign.size > 0) {
-      restoreAgentDesignWrites(filmId, run.goodDesign, run.pendingDesign);
-      run.pendingDesign.clear();
-      buildSvgSources();
-    }
+    if (run) takeUnbuiltBack(run);
     const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
     const text = (answer || run?.said || "").trim();
     // An ok turn with no words and no change is not an answer: ask once more in the same session, then fail plainly.
@@ -237,6 +236,17 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
   }
 }
 
+// Puts what the agent wrote and no build used back to the last state that belongs to the film. A painted picture stays as an unused take; the image the film shows is the pinned one again.
+function takeUnbuiltBack(run: Live): void {
+  if (run.pendingDesign.size > 0) {
+    restoreAgentDesignWrites(run.filmId, run.goodDesign, run.pendingDesign);
+    run.pendingDesign.clear();
+    buildSvgSources();
+  }
+  if (run.pendingTake) showPinnedTakes(run.filmId);
+  run.pendingTake = false;
+}
+
 /** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. True when a failed build took the agent's design files back. */
 export function watchFilm(filmId: string, moment: "before" | "after", outcome: { tool?: string; failed?: boolean } = {}): boolean {
   if (live?.filmId !== filmId) return false;
@@ -266,17 +276,15 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome: {
     if (outcome.tool === "aideos_design_build" && !outcome.failed) {
       // A passing build brings design files and film.json back in step.
       live.pendingDesign.clear();
+      live.pendingTake = false;
       live.goodDesign = nowDesign;
     } else if (outcome.tool === "aideos_design_build") {
-      takenBack = live.pendingDesign.size > 0;
+      takenBack = live.pendingDesign.size > 0 || live.pendingTake;
       // A failed build reverts only files this run wrote since the last good state (including any pin from a failed rebuild).
       for (const rel of touchedFiles) live.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
-      if (live.pendingDesign.size > 0) {
-        restoreAgentDesignWrites(filmId, live.goodDesign, live.pendingDesign);
-        live.pendingDesign.clear();
-        buildSvgSources();
-      }
+      takeUnbuiltBack(live);
     } else {
+      if (outcome.tool === "aideos_add_picture" || outcome.tool === "aideos_pin_take") live.pendingTake = true;
       // Any drawing already used by the film shows immediately regardless of which tool wrote it; new drawings and design files stay pending until a passing build.
       for (const rel of touchedFiles) {
         if (!outcome.failed && isDrawingInFilm(stored.film, filmId, rel)) {

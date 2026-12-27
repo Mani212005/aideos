@@ -1,7 +1,7 @@
 /**
  * File Description: The `aideos pictures status` and `add` implementation of the illustrated stage (the commands are registered in commands.ts). `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It also records the model, seed, take number and the exact prompt the agent gave its tool when they are passed, `takes` lists every stored image of a picture as Try 1, Try 2 and so on, and `pin-take` makes a chosen take the pinned one. It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record. Nothing here generates an image or calls an image service.
  * Inputs and outputs: a film id, a picture id and a PNG file -> the cache entry and record, an optional pin, and a status table on stdout.
- * Used by: backend/pictures/commands.ts (the `aideos pictures status|add|takes|pin-take` commands, which bin/aideos runs), backend/mcp/takeTools.ts (`aideos_add_picture`, `aideos_list_takes`, `aideos_pin_take`).
+ * Used by: backend/pictures/commands.ts (the `aideos pictures status|add|takes|pin-take` commands, which bin/aideos runs), backend/mcp/takeTools.ts (`aideos_add_picture`, `aideos_list_takes`, `aideos_pin_take`), backend/studioChat/{chat,store}.ts.
  */
 
 import fs from "node:fs";
@@ -145,4 +145,22 @@ export function pinPictureTake(film: string, pictureId: string, take: number): s
   const chosen = selectPictureTake(pkg, request, take);
   pinInDesign(designFile, raw, pictureId, chosen.record.sha256);
   return `pinned take ${chosen.take} of ${pictureId} (sha256 ${chosen.record.sha256}) in design.json`;
+}
+
+/** Makes the take each declared picture is pinned to the current one again, after a design went back to earlier pins. True when a take changed; every other take stays stored. */
+export function showPinnedTakes(film: string): boolean {
+  let declared: ReturnType<typeof readDeclaredPictures>;
+  try {
+    declared = readDeclaredPictures(film);
+  } catch {
+    // A design without pictures, or one today's reader refuses, pins nothing.
+    return false;
+  }
+  return declared.pictures.items.filter((item) => {
+    const request = requestFor(declared.pictures, item, declared.plateId);
+    const pinned = item.sha256 && listPictureTakes(declared.pkg, request).find((take) => take.record.sha256 === item.sha256);
+    if (!pinned || pinned.current) return false;
+    selectPictureTake(declared.pkg, request, pinned.take);
+    return true;
+  }).length > 0;
 }

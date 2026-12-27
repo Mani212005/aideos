@@ -70,7 +70,7 @@ type ToolRun = (args: Record<string, unknown>, extra: unknown) => Promise<Return
 
 // What the agent has to know after a build that did not pass: which of its files went back, and what to tell the owner.
 function afterFailedBuild(film: string, status: DesignBuildStatus | undefined, takenBack: boolean): string[] {
-  const back = takenBack ? ["Your changes to the design since the last build that passed were taken back, so film and design still belong together. Make them again with the fault repaired."] : [];
+  const back = takenBack ? ["Your changes to the design since the last build that passed, also the choice of a picture, were taken back, so film and design still belong together. Make them again with the fault repaired."] : [];
   if (status?.clashes?.length) return [...back, "The owner changed the same thing. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop."];
   // The design that belongs to the film is back in place: only when that one does not pass either is the film too old, and not the change wrong.
   const before = buildDesign(film, "agent", { checkOnly: true });

@@ -133,7 +133,7 @@ export const PICTURE_CALLOUTS = {
 export const FIXTURE_DATE = new Date("2026-11-20T00:00:00.000Z");
 
 /** Stores a fixture film's pictures in a package through the picture cache and returns each record by picture id. */
-function writeFixturePictures(pkgDir: string, fixture: typeof PICTURES_STAGE | typeof PICTURE_CALLOUTS): Record<string, PictureRecord> {
+export function writeFixturePictures(pkgDir: string, fixture: typeof PICTURES_STAGE | typeof PICTURE_CALLOUTS): Record<string, PictureRecord> {
   const out: Record<string, PictureRecord> = {};
   for (const item of fixture.items) {
     const request: PictureRequest = { style: fixture.style, prompt: item.prompt, aspect: item.aspect, tool: fixture.tool, cutout: item.cutout };
