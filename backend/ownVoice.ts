@@ -1,7 +1,7 @@
 /**
  * File Description: The owner's own recording as the voice of a film. Finds each written line in a Voice Booth take, remembers which part of which take speaks it, and puts the narration together from those parts, so a changed line needs only that line recorded again and the rest stays exactly as it was spoken.
  * Inputs and outputs: a package folder, the script's lines, a take and the words recognised in it -> voice-booth/own-voice.json, the lines still to record, and the joined samples with the timing of every line and word.
- * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, editor/vite.config.ts.
+ * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, backend/server/routes/voiceover.ts.
  */
 import fs from "node:fs";
 import os from "node:os";

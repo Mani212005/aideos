@@ -7,7 +7,7 @@
  * shot duration spine the film timeline is locked to. Script-to-synthesis callers share the
  * script-intake assertion, with this boundary covering pipeline resumes and Studio /api/generate-voiceover.
  * Inputs and outputs: screenplay text and audio options -> voiceover.wav, captions.vtt, voiceover_words.json, and shot duration spine.
- * Used by: backend/pipeline/run.ts, backend/cli.ts, editor/vite.config.ts, backend/server/routes/media.ts, backend/server/studioVoice.ts.
+ * Used by: backend/pipeline/run.ts, backend/cli.ts, backend/server/routes/media.ts, backend/server/studioVoice.ts, backend/server/routes/voiceover.ts.
  *
  * Assembly happens on samples rather than on encoded files on purpose: the old ffmpeg concat
  * path could stitch together chunks with different sample rates or channel layouts, left the
