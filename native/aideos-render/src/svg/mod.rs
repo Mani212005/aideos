@@ -602,18 +602,22 @@ pub fn parse_transform(value: &str) -> Result<Matrix, SvgError> {
     Ok(m)
 }
 
-/// Parses a gradient coordinate: a fraction or percentage in bounding-box units, user units otherwise.
-fn gradient_coord(
+/// Parses a gradient or filter region coordinate: a fraction or percentage in bounding-box units, user units otherwise.
+fn bbox_coord(
     attrs: &BTreeMap<String, String>,
     name: &str,
     default: f64,
     bbox_units: bool,
+    in_filter: bool,
 ) -> Result<f64, SvgError> {
     let Some(v) = attrs.get(name) else {
         return Ok(default);
     };
     match v.trim().strip_suffix('%') {
         Some(p) if bbox_units => Ok(number(p, name)? / 100.0),
+        Some(_) if in_filter => err(format!(
+            "filter {name}: percentages in userSpaceOnUse filters are not supported"
+        )),
         Some(_) => err(format!(
             "{name}: percentages in userSpaceOnUse gradients are not supported"
         )),
@@ -632,14 +636,9 @@ fn gradient_stops(node: roxmltree::Node) -> Result<Vec<Stop>, SvgError> {
             ));
         }
         let attrs = attributes(child);
-        let offset = match attrs.get("offset").map(|s| s.trim()) {
-            Some(v) => match v.strip_suffix('%') {
-                Some(p) => number(p, "offset")? / 100.0,
-                None => number(v, "offset")?,
-            },
-            None => 0.0,
-        }
-        .clamp(0.0, 1.0);
+        let offset = attrs
+            .get("offset")
+            .map_or(Ok(0.0), |v| opacity_value(v, "offset"))?;
         let offset = stops.last().map_or(offset, |s| offset.max(s.offset));
         let base = match attrs.get("stop-color") {
             Some(c) => parse_color(c)
@@ -726,7 +725,7 @@ fn resolve_gradient(
     let bbox_units = attrs
         .get("gradientUnits")
         .is_none_or(|units| units.trim() != "userSpaceOnUse");
-    let coord = |name: &str, default: f64| gradient_coord(&attrs, name, default, bbox_units);
+    let coord = |name: &str, default: f64| bbox_coord(&attrs, name, default, bbox_units, false);
     let geometry = if raw.linear {
         GradientGeometry::Linear {
             x1: coord("x1", 0.0)?,

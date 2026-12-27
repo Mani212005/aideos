@@ -11,6 +11,7 @@
  * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
  */
 
+import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";
 import { linearKeyframes } from "./irValues";
 import type { Keyframe } from "./schema";
 
@@ -51,27 +52,17 @@ export interface ScaleBarElementTrack {
   keyframes: Keyframe[];
 }
 
-/** Escapes text for an SVG text node. */
-function escapeText(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** Escapes a value for a double-quoted SVG attribute. */
-function escapeAttr(value: string): string {
-  return escapeText(value).replace(/"/g, "&quot;");
-}
-
 /**
  * The scale bar's SVG asset and its tracks over `[from, to]`: `grow(f)` is the component's `useSweep(...) * value` at frame f,
  * the bar's width as a fraction of the axis.
  */
 export function scaleBarAsset(block: ScaleBarBlock, colours: ScaleBarColours, grow: (f: number) => number, from: number, to: number, viewport: { x: number; y: number; w: number; h: number }): { svg: string; elementIds: string[]; tracks: ScaleBarElementTrack[] } {
-  const font = escapeAttr(colours.font);
+  const font = escapeXmlAttr(colours.font);
   const ticks = block.ticks.map((tick, i) => {
     const x = LEFT + (i / (block.ticks.length - 1)) * SPAN;
     return [
       `<path id="scale-tick-${i}" d="M${x} ${AXIS - 7} V${AXIS + 7}" fill="none" stroke="${colours.rule}" stroke-width="1"/>`,
-      `<text id="scale-tick-label-${i}" x="${x}" y="${AXIS + 26}" font-family="${font}" font-size="12" fill="${colours.tick}" text-anchor="middle">${escapeText(tick)}</text>`,
+      `<text id="scale-tick-label-${i}" x="${x}" y="${AXIS + 26}" font-family="${font}" font-size="12" fill="${colours.tick}" text-anchor="middle">${escapeXmlText(tick)}</text>`,
     ];
   }).flat();
   // The pill between the cap centres: its dash shows `grow * SPAN - BAR_HEIGHT` of the line, the round caps add the ends.
@@ -83,7 +74,7 @@ export function scaleBarAsset(block: ScaleBarBlock, colours: ScaleBarColours, gr
     `<path id="scale-axis" d="M${LEFT} ${AXIS} H${RIGHT}" fill="none" stroke="${colours.rule}" stroke-width="1"/>`,
     ...ticks,
     `<path id="${BAR_ID}" d="M${LEFT + CAP} ${BAR_TOP + CAP} H${RIGHT - CAP}" fill="none" stroke="${colours.accent}" stroke-width="${BAR_HEIGHT}" stroke-linecap="round" stroke-dasharray="${reach} ${reach + BAR_HEIGHT}" stroke-dashoffset="${reach}"/>`,
-    ...(block.label ? [`<text id="${LABEL_ID}" x="${LEFT}" y="${AXIS - 34}" font-family="${font}" font-size="12" fill="${colours.accent}" text-anchor="middle">${escapeText(block.label)}</text>`] : []),
+    ...(block.label ? [`<text id="${LABEL_ID}" x="${LEFT}" y="${AXIS - 34}" font-family="${font}" font-size="12" fill="${colours.accent}" text-anchor="middle">${escapeXmlText(block.label)}</text>`] : []),
     "</g>",
     "</svg>",
   ];

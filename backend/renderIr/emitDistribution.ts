@@ -7,7 +7,7 @@
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type FlowCtx } from "./emitSerifFlow";
-import { chromeMonoAdvanceSize } from "./emitCards";
+import { chromeMonoAdvanceSize, line } from "./emitCards";
 import { wrapLabel } from "./labelWrap";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
@@ -162,17 +162,10 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
     const valueY = rowTop + (L.rowH - L.valueN) / 2;
     const label = item.label;
     const labelW = ctx.width_({ text: label, font: MONO, size: L.caption, letterSpacing: 0 });
-    children.push({
-      kind: "text", id: `${id}-r${i}-label`, text: label, font: MONO, color: winner ? accent : cssColor(ctx.tokens.faint), align: "left",
-      lineHeight: L.labelN / L.caption, letterSpacing: 0, tracks: [],
-      placement: { [fmt]: { x: box.x + px(LABEL_COLUMN) - labelW, y: labelY, w: labelW + L.caption, h: L.labelN, fontSize: L.caption } },
-    });
+    children.push(line(ctx, `${id}-r${i}-label`, label, MONO, L.caption, winner ? accent : cssColor(ctx.tokens.faint), box.x + px(LABEL_COLUMN) - labelW, labelY, L.labelN, labelW));
     const valueText = item.p.toFixed(2);
-    children.push({
-      kind: "text", id: `${id}-r${i}-value`, text: valueText, font: MONO, color: winner ? accent : cssColor(ctx.tokens.faint), align: "left",
-      lineHeight: L.valueN / L.valueSize, letterSpacing: 0, tracks: [],
-      placement: { [fmt]: { x: valueX, y: valueY, w: ctx.width_({ text: valueText, font: MONO, size: L.valueSize, letterSpacing: 0 }) + L.valueSize, h: L.valueN, fontSize: L.valueSize } },
-    });
+    const valueW = ctx.width_({ text: valueText, font: MONO, size: L.valueSize, letterSpacing: 0 });
+    children.push(line(ctx, `${id}-r${i}-value`, valueText, MONO, L.valueSize, winner ? accent : cssColor(ctx.tokens.faint), valueX, valueY, L.valueN, valueW));
     const trackBox = snap(trackX, rowTop + (L.rowH - px(TRACK_HEIGHT)) / 2, trackW, px(TRACK_HEIGHT));
     children.push({ kind: "rect", id: `${id}-r${i}-track`, fill: cssColor(ctx.tokens.inkAt(0.05)), radius: px(2), tracks: [], placement: place(trackBox) });
     // The fill's width is a percentage of the track: Blink snaps its right edge each frame, so one rect per distinct snapped width.
@@ -204,13 +197,9 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   });
   children.push(...chipNodes(ctx, id, L, timing, box, top));
   if (block.note) {
-    L.noteLines.forEach((line, k) => {
-      const noteW = L.noteLines.length === 1 ? ctx.width_({ text: line.text, font: MONO, size: L.labelSize, letterSpacing: 0.14 * L.labelSize }) : line.width;
-      children.push({
-        kind: "text", id: k === 0 ? `${id}-note` : `${id}-note-${k}`, text: line.text, font: MONO, color: ctx.tokens.muted, align: "left",
-        lineHeight: L.noteLineH / L.labelSize, letterSpacing: 0.14, tracks: [],
-        placement: { [fmt]: { x: box.x, y: top + L.noteTop + k * L.noteLineH, w: noteW + L.labelSize, h: L.noteLineH, fontSize: L.labelSize } },
-      });
+    L.noteLines.forEach((note, k) => {
+      const noteW = L.noteLines.length === 1 ? ctx.width_({ text: note.text, font: MONO, size: L.labelSize, letterSpacing: 0.14 * L.labelSize }) : note.width;
+      children.push(line(ctx, k === 0 ? `${id}-note` : `${id}-note-${k}`, note.text, MONO, L.labelSize, ctx.tokens.muted, box.x, top + L.noteTop + k * L.noteLineH, L.noteLineH, noteW, 0.14));
     });
   }
   const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
@@ -250,16 +239,8 @@ function chipNodes(ctx: FlowCtx, id: string, L: ReturnType<typeof distributionLa
   const children: Node[] = [
     { kind: "rect", id: `${id}-chip-fill`, fill: hexAlpha(ctx.accent, 0.1), radius: ctx.layout.radius.chip, tracks: [], placement: { [fmt]: b } },
     { kind: "rect", id: `${id}-chip-border`, radius: ctx.layout.radius.chip - 0.5, tracks: [], stroke: { color: ctx.accent, width: 1 }, placement: { [fmt]: { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1, h: b.h - 1 } } },
-    {
-      kind: "text", id: `${id}-chip-label`, text: sampled, font: MONO, color: ctx.accent, align: "left",
-      lineHeight: labelH / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [fmt]: { x: innerX, y: innerTop + (L.chipBaseline - Math.round(L.chipLabelM.ascent)), w: sampledW + L.labelSize, h: labelH, fontSize: L.labelSize } },
-    },
-    {
-      kind: "text", id: `${id}-chip-winner`, text: winner, font: SERIF_FONT_ID, color: ctx.tokens.ink, align: "left",
-      lineHeight: winnerH / L.winnerSize, letterSpacing: 0, tracks: [],
-      placement: { [fmt]: { x: x + box.w - 1 - 2 * g - winnerW, y: innerTop + (L.chipBaseline - Math.round(L.winnerM.ascent)), w: winnerW + L.winnerSize, h: winnerH, fontSize: L.winnerSize } },
-    },
+    line(ctx, `${id}-chip-label`, sampled, MONO, L.labelSize, ctx.accent, innerX, innerTop + (L.chipBaseline - Math.round(L.chipLabelM.ascent)), labelH, sampledW, 0.14),
+    line(ctx, `${id}-chip-winner`, winner, SERIF_FONT_ID, L.winnerSize, ctx.tokens.ink, x + box.w - 1 - 2 * g - winnerW, innerTop + (L.chipBaseline - Math.round(L.winnerM.ascent)), winnerH, winnerW),
   ];
   return [{
     kind: "group", id: `${id}-chip`, visible: { fromFrame: on, toFrame: timing.span.to }, x: 0, y: 0, scale: 1, rotation: 0,

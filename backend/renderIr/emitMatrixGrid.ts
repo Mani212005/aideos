@@ -8,6 +8,7 @@ import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifFlow";
 import type { DistributionTiming } from "./emitDistribution";
+import { line } from "./emitCards";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -79,11 +80,7 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
   const fmt = ctx.format;
   const accent = ctx.accent;
   const x0 = rect.x + (rect.w - L.width) / 2;
-  const children: Node[] = [{
-    kind: "text", id: `${id}-a`, text: "A", font: SERIF_FONT_ID, color: ctx.tokens.muted, align: "left",
-    lineHeight: L.aN / L.aSize, letterSpacing: 0, tracks: [],
-    placement: { [fmt]: { x: x0, y: top + (L.height - L.aN) / 2, w: L.aW + L.aSize, h: L.aN, fontSize: L.aSize } },
-  }];
+  const children: Node[] = [line(ctx, `${id}-a`, "A", SERIF_FONT_ID, L.aSize, ctx.tokens.muted, x0, top + (L.height - L.aN) / 2, L.aN, L.aW)];
   const gridX = x0 + L.aW + L.gap;
   const gridY = top + (L.height - L.gridH) / 2;
   const border = cssColor(ctx.tokens.rule(2));
@@ -111,11 +108,7 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
           kind: "group", id: `${key}-${name}`, visible: { fromFrame: from, toFrame: to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [],
           children: [
             { kind: "rect", id: `${key}-${name}-fill`, fill, radius: px(3), tracks: [], placement: { [fmt]: box } },
-            {
-              kind: "text", id: `${key}-${name}-text`, text, font: MONO, color: ink, align: "left",
-              lineHeight: L.cellN / L.cellSize, letterSpacing: 0, tracks: [],
-              placement: { [fmt]: { x: cx + (L.cellW - textW) / 2, y: cy + px(7), w: textW + L.cellSize, h: L.cellN, fontSize: L.cellSize } },
-            },
+            line(ctx, `${key}-${name}-text`, text, MONO, L.cellSize, ink, cx + (L.cellW - textW) / 2, cy + px(7), L.cellN, textW),
           ],
         });
       };
@@ -133,11 +126,7 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
   present.forEach((text, i) => {
     if (!text) return;
     const entry = L.labels[seen++];
-    children.push({
-      kind: "text", id: `${id}-label-${i}`, text: entry.text, font: MONO, color: i === 0 ? accent : ctx.tokens.muted, align: "left",
-      lineHeight: L.labelN / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [fmt]: { x: labelX, y: ly, w: entry.width + L.labelSize, h: L.labelN, fontSize: L.labelSize } },
-    });
+    children.push(line(ctx, `${id}-label-${i}`, entry.text, MONO, L.labelSize, i === 0 ? accent : ctx.tokens.muted, labelX, ly, L.labelN, entry.width, 0.14));
     ly += L.labelN + L.g;
   });
   const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);

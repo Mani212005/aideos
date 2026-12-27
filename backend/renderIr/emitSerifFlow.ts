@@ -5,7 +5,7 @@
  */
 
 import type { DLLayout } from "../../src/dl/tokens";
-import type { LineMetrics, MeasureRun } from "./emit";
+import type { LineMetrics, MeasureRun } from "./emitTypes";
 import type { Node } from "./schema";
 
 /** The font asset id of the vendored italic serif (one variable face, set at weight 400 by every serif block). */

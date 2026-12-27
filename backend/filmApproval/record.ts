@@ -1,13 +1,13 @@
 /**
  * File Description: Stores the owner's per-film channel, style recipe and music approval (videos/<slug>/approval.json)
  * and enforces it at production intake. Anyone can propose a record; only stampOwnerApproval, called from the owner's
- * interactive terminal, marks it approved.
+ * interactive terminal or from their click in the Studio, marks it approved.
  * A channel that allows none of the tested recipes is proposed the legacy channel default (no recipe: the channel's own
  * lens and defaults), which the owner approves the same way. A custom-track music choice names one background-music
  * file in public/. A new proposal replaces a record that fails to read and names its problem.
  * Inputs and outputs: Film slug and channel/recipe/music selections -> package-local approval record or actionable
  * error; an approved record and a built canvas film -> the film with the approved theme and music.
- * Used by: backend/filmApproval/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/cli.ts (produce),
+ * Used by: backend/filmApproval/cli.ts, backend/filmApproval/routes.ts, backend/filmApproval/view.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/cli.ts (produce),
  * backend/mcp/server.ts (aideos_propose_film_approval).
  */
 import fs from "node:fs";
@@ -204,14 +204,14 @@ export function requireFilmApproval(slug: string, request: ApprovalRequest) {
       `Film "${slug}" has no approved channel, style recipe or music, so authoring cannot start. ` +
       `See the tested styles with: aideos approval recipes --channel ${request.channel ?? "<channel>"}. ` +
       `Propose with: aideos approval propose ${slug} --channel ${request.channel ?? "<channel>"} [--recipe <id>] [--music engine-score|off|custom-track --music-file <file in public/>]. ` +
-      `Then the owner confirms in their own terminal with: aideos approval approve ${slug}.`,
+      `Then the owner approves it beside the chat in the Studio, or in their own terminal with: aideos approval approve ${slug}.`,
     );
   }
   const style = approvalStyleName(record);
   if (!record.approval) {
     throw intakeError(
       `Film "${slug}" is missing the owner's approval of channel "${record.channel}", style "${style}" and music "${record.music}", ` +
-      `so authoring cannot start. The owner confirms in their own terminal with: aideos approval approve ${slug}.`,
+      `so authoring cannot start. The owner approves it beside the chat in the Studio, or in their own terminal with: aideos approval approve ${slug}.`,
     );
   }
   const wanted = readVision(slug)?.answers.channel ?? NO_CHANNEL;

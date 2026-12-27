@@ -185,6 +185,11 @@ export function isLocalStudioRequest(req: StudioGuardRequest): boolean {
   return isLoopbackHostname(requestOrigin.hostname) && origin.origin === requestOrigin.origin;
 }
 
+// True for a request the browser itself says comes from the Studio's own page here. Programs that call the Studio, as agents do, send none of this.
+export function isOwnerClick(req: StudioGuardRequest): boolean {
+  return isLocalStudioRequest(req) && singleHeader(req.headers, "sec-fetch-site")?.toLowerCase() === "same-origin";
+}
+
 // Resolves the exact allowlisted CORS origin to echo for a request, or null when no CORS grant applies.
 export function resolveAllowedCorsOrigin(
   req: StudioGuardRequest,
