@@ -1,7 +1,7 @@
 /**
  * File Description: What the owner's yes to a script means at this moment: which words it belongs to, and what is missing before the team may go on. The team never makes a voice; the owner reads the words and starts it, or records it.
  * Inputs and outputs: a film -> the mark of its script, whether the voice says it, and what the owner does first.
- * Used by: backend/team/teamRunner.ts, editor/vite.config.ts.
+ * Used by: backend/team/teamRunner.ts, backend/server/routes/scripts.ts.
  */
 
 import crypto from "node:crypto";

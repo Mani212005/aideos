@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio server's own film writes and the watcher that tells the Studio about outside edits. A save goes through the film store and is remembered by its revision, so the watcher never replays a Studio save as an outside edit.
  * Inputs and outputs: film ids, films and finished B-roll clips -> films written through backend/pipeline/filmStore.ts; outside film edits in the videos folder -> film updates on the trace bus.
- * Used by: editor/vite.config.ts, backend/server/routes/broll.ts.
+ * Used by: editor/vite.config.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts.
  */
 
 import fs from "node:fs";
