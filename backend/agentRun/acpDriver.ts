@@ -24,6 +24,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type { McpServer, NewSessionResponse, SessionNotification } from "@agentclientprotocol/sdk";
 import { decidePermission } from "./acpPolicy";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
+import { CONNECTION_LABEL } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome, RunStop } from "./driver";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
@@ -121,6 +122,12 @@ async function applyModel(
   } catch (error) {
     return { note: `the model ${model} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`, configOptions: session.configOptions };
   }
+}
+
+// The maker's own out-of-allowance line when the last message of the turn is (or ends with) one, or null. Only its sign and sentence at the start of the line count; an answer that merely talks about quotas does not.
+function quotaNoticeIn(launch: AcpLaunch, text: string): string | null {
+  const last = text.trim().split("\n").pop()?.trim() ?? "";
+  return launch.quotaNotice?.test(last) ? last : null;
 }
 
 // True when the agent says it can continue a session it kept (`session/resume`).
@@ -331,7 +338,7 @@ export const acpDriver: AgentDriver = {
         const entry = mcpEntry(launch, options.mcpUrl, init.agentCapabilities?.mcpCapabilities?.http === true);
         if (!entry) return { ok: false, stop: "error", exitCode: null, output: `${label} does not take an HTTP MCP server and no stdio relay is built yet` };
 
-        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `Run \`${launch.signInHint}\` in a terminal, then run the task again.` };
+        const signedOut: RunOutcome = { ok: false, stop: "needs_sign_in", exitCode: null, output: `${label} is signed out`, hint: `Sign in to ${CONNECTION_LABEL[options.agent]} on the Connect screen of the Studio, then send this again.` };
         if (AUTHENTICATE_WITHOUT_BROWSER && launch.authMethodId && init.authMethods?.some((method) => method.id === launch.authMethodId)) {
           try {
             await ctx.request("authenticate", { methodId: launch.authMethodId });
@@ -407,6 +414,9 @@ export const acpDriver: AgentDriver = {
         if (stop === "end_turn" && sawRefusal && (stoppedAtRefusal || !message.text.trim())) {
           return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
         }
+        // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
+        const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice };
         return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
       });
     } catch (error) {

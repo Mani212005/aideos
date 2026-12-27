@@ -119,7 +119,6 @@ test("TaskQueue lifecycle keeps one trace step per task that shows its current s
     prompt: "Prompt content",
     context: { filmId: "film-trace-test", filmTitle: "Trace Test Film" },
     dispatchedChannels: ["mcp_queue", "firstmate_inbox"],
-    timeoutMs: 10000,
   });
 
   let steps = traceBus.getRecentSteps({ filmId: "film-trace-test" });

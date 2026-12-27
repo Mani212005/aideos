@@ -1,9 +1,9 @@
 /**
  * File Description: The launch table of the agents the studio drives over the Agent Client Protocol (ACP): for each one the
- * program and arguments that start its ACP server, the oldest version the driver trusts, how it takes the aideos MCP entry and
- * what to tell the owner when it is signed out. Adding an ACP agent is adding a row. Antigravity is the first row; its quirks
+ * program and arguments that start its ACP server, the oldest version the driver trusts, and how it takes the aideos
+ * MCP entry. Adding an ACP agent is adding a row. Antigravity is the first row; its quirks
  * (HTTP MCP accepted, session mode kept at "default", the stored sign-in loaded with `oauth-personal`, a login left to
- * `agy login`) are fields, not branches in the driver. OpenCode is the second: it reads its own sign-in, keeps its sessions for
+ * the Connect screen) are fields, not branches in the driver. OpenCode is the second: it reads its own sign-in, keeps its sessions for
  * a chat to resume, offers some models only inside its own app, and obeys a permission file the driver writes for each run.
  * Inputs and outputs: an agent id -> its launch row, or undefined when the agent is not driven over ACP.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/acpDriver.ts.
@@ -25,12 +25,12 @@ export interface AcpLaunch {
   aideosServerName: RegExp;
   /** The ACP auth method that loads the owner's stored sign-in; sent only when the agent advertises it, and never a login. Left out for an agent that reads its own stored sign-in by itself. */
   authMethodId?: string;
-  /** The one command the owner runs to sign in, shown when a run finds the agent signed out. */
-  signInHint: string;
   /** True when the driver should pass an empty temp folder as `--gemini-dir` so global MCP servers never launch. */
   isolatedGeminiDir?: boolean;
   /** The session mode to run in; the driver switches a session that opened in another mode to it and never to a more permissive one. */
   sessionMode: string;
+  /** Matches the line an agent ends a turn with when its account has run out (Antigravity says it as a normal answer): the maker's own sign and sentence at the start of the line, never a word somewhere in an answer. */
+  quotaNotice?: RegExp;
   /** True when a chat message continues the agent's own session with `session/resume` (which replays nothing), and a session the agent no longer has starts the conversation anew. */
   resumesSession?: boolean;
   /** Matches the models the agent offers only inside its own app; a run that would use one is refused before anything is asked of it. */
@@ -52,9 +52,10 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     acceptsHttpMcpUnadvertised: true,
     aideosServerName: /^aideos(_[0-9a-f]{8})?$/,
     authMethodId: "oauth-personal",
-    signInHint: "agy login",
     isolatedGeminiDir: true,
     sessionMode: "default",
+    // "\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 8m57s."
+    quotaNotice: /^\u26a0\ufe0f?\s*Individual quota reached\./,
   },
   opencode: {
     command: "opencode",
@@ -63,7 +64,6 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     minVersion: "2.5.1",
     acceptsHttpMcpUnadvertised: false,
     aideosServerName: /^aideos$/,
-    signInHint: "opencode auth login",
     sessionMode: "build",
     resumesSession: true,
     // Its own free models (opencode/...) answer only inside its own app.

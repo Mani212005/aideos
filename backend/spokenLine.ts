@@ -10,13 +10,14 @@ import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
-import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
+import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
 import { respeakFilm, RespeakError, respokenSpan, type Respoken, type SpokenTrack } from "./filmRespeak";
 import { writeJsonAtomic } from "./fsAtomic";
 import { readScriptText, writeScriptWithLog } from "./narrationLog";
 import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
 import { packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { heardLines } from "./pipeline/recordedNarration";
 import { changeScriptLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
@@ -41,17 +42,10 @@ export function hasVoice(filmId: string): boolean {
   return Boolean(readPackageFilm(filmId)?.voiceover) || fs.existsSync(path.join(pkgDir, "voiceover.wav")) || ownVoiceState(pkgDir) !== null;
 }
 
-/** Whether the voice of a film says exactly what its script says now. */
-export function speaksScript(filmId: string): boolean {
-  const pkgDir = packageDir(filmId);
-  try {
-    const { words } = JSON.parse(fs.readFileSync(path.join(pkgDir, "voiceover_words.json"), "utf8")) as { words: TimedWord[] };
-    const said = words.map(wordText).join(" "), lines = scriptLines(readScriptText(pkgDir));
-    return [stripSpokenMarkup, (text: string) => text].some((read) => plain(lines.map(read).join(" ")) === said);
-  } catch {
-    // Without readable timings nobody can say what the voice says.
-    return false;
-  }
+/** The lines of the script that the voice of a film does not say. */
+export function unspokenLines(filmId: string): string[] {
+  const pkgDir = packageDir(filmId), lines = scriptLines(readScriptText(pkgDir)), heard = heardLines(pkgDir, lines);
+  return lines.filter((_, i) => !heard[i]).map((line) => plain(stripSpokenMarkup(line)));
 }
 
 // The film with its folder, its spoken lines and its timed words; a film that has none of them cannot change one line.
@@ -115,10 +109,7 @@ function scriptWith(pkgDir: string, index: number, text: string): string {
 
 /** The voice that speaks a film with a computer voice, or the reason why it cannot say one more line. */
 function computerVoice({ film, pkgDir }: OpenFilm): NarrationVoice {
-  const chosen = film.voiceover?.voice, recorded = readNarrationVoice(pkgDir);
-  // A voice chosen in the Studio is named in the film; narration.json may still tell of the one before it.
-  const voice = chosen?.startsWith("kokoro-") ? { backend: "kokoro" as const, voice: chosen.slice("kokoro-".length), speed: null }
-    : !chosen || (chosen.startsWith("vcd-") && recorded?.backend === "vcd") ? recorded : null;
+  const voice = filmNarrationVoice(film, pkgDir);
   if (!voice) throw new RespeakError("The voice of this film cannot speak a single line. Change the words in the script and generate the whole voice again.");
   const paced = pacedVoice(voice, film.production);
   const language = film.voiceover?.language;

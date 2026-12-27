@@ -1,5 +1,5 @@
 /**
- * File Description: Signal entrance and Relay workspace. Studio retains the project, undo stack,
+ * File Description: Relay workspace. Studio retains the project, undo stack,
  * timeline and playback across navigation. Each lens receives the shared editing actions.
  * Inputs and outputs: application props and state -> rendered single-page studio application with navigation.
  * Used by: editor/src/main.tsx.
@@ -35,7 +35,6 @@ import { FilmChat } from "./components/chat/FilmChat";
 import { clock } from "./components/chat/filmWords";
 import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
-import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
@@ -58,6 +57,8 @@ import { usePreviewController } from "./preview/previewController";
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
+/** What the Words page puts into the chat once the scenes are built. */
+const DESIGN_REQUEST = "The scenes are built. Please design them.";
 /** Remembers whether the owner hid the chat panel. */
 const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
 /** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
@@ -78,10 +79,10 @@ const STAGES: Array<{ id: Stage; label: string; icon: typeof FileText; title: st
 /** Old links that now open the lens that took over their work: Edit became Cut. */
 const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
 
-// Read current and legacy deep links. The bare URL opens Signal.
+// Read current and legacy deep links. The bare address has no view: editor/index.html sends it to the front page.
 function readView(): View | null {
   const hash = window.location.hash.slice(1);
-  if (!hash) return null;
+  if (!hash) return new URLSearchParams(window.location.search).has("film") ? "films" : null;
   if (hash === "films") return hash;
   return STAGES.find((stage) => stage.id === (LEGACY_STAGE_HASH[hash] ?? hash))?.id ?? "script";
 }
@@ -90,39 +91,37 @@ function linkedBoothFilm(): string | null {
   return window.location.hash === "#voice-booth" ? new URLSearchParams(window.location.search).get("film") : null;
 }
 
-// Delay project loading until first entry. Keep Studio mounted when the logo returns to Signal.
+// Opens the front page: the bare address leads there.
+function openFrontPage(): void {
+  window.location.assign(window.location.pathname);
+}
+
+// Follow the view in the address and keep Studio mounted from view to view.
 export default function App() {
   const [stage, setView] = useState(readView);
-  const [entered, setEntered] = useState(stage !== null);
 
   // A reload after an agent build must reopen the same lens.
-  const setStage = useCallback((next: View | null) => {
-    if (next) setEntered(true);
+  const setStage = useCallback((next: View) => {
     setView(next);
-    window.history.replaceState(null, "", next ? `#${next}` : window.location.pathname + window.location.search);
+    window.history.replaceState(null, "", `#${next}`);
   }, []);
 
   useEffect(() => {
     // Follow same-document links without rewriting the incoming hash.
     const followLink = () => {
       const next = readView();
-      if (next) setEntered(true);
-      setView(next);
+      if (next) setView(next);
+      else openFrontPage();
     };
     window.addEventListener("hashchange", followLink);
     return () => window.removeEventListener("hashchange", followLink);
   }, []);
 
-  return (
-    <>
-      {!stage && <Signal onExplore={() => setStage("films")} />}
-      {entered && <Studio stage={stage} setStage={setStage} />}
-    </>
-  );
+  return stage && <Studio stage={stage} setStage={setStage} />;
 }
 
 // Keep the project, playback and shortcut owners together for the entire editing session.
-function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View | null) => void }) {
+function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => void }) {
   const [local, setLocal] = useState<boolean | null>(null);
   // A failed status poll must not unmount a local editor and discard unsaved input.
   const updateAccess = useCallback((confirmed: boolean | null) => {
@@ -224,7 +223,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
 
   // Global shortcuts that are not timeline-specific.
   useEffect(() => {
-    if (!stage || boothFilm === film.id) return;
+    if (boothFilm === film.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (project.isLoading) return;
@@ -302,6 +301,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const [pointing, setPointing] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const clearPoint = useCallback(() => setPoint(null), []);
+  // Words another page of the Studio puts into the chat's field; the owner still sends them.
+  const [readyWords, setReadyWords] = useState<string | null>(null);
   // A spot belongs to the picture it was chosen in.
   useEffect(() => clearPoint(), [currentFrame, format, film.id, clearPoint]);
   useEffect(() => {
@@ -376,7 +377,6 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     [project, setStage],
   );
 
-  if (!stage) return null;
 
   return (
     <StudioReadOnly.Provider value={readOnly}>
@@ -386,7 +386,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
         <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
           <header className="flex min-h-[68px] shrink-0 flex-wrap items-center justify-between gap-2 py-2 sm:flex-nowrap border-b border-line bg-paper-2 px-3 sm:px-panel">
             <div className="flex min-w-0 items-center">
-              <Button tone="ghost" aria-label="Back to start" title="Back to start" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => setStage(null)}>
+              <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => void project.settleBeforeLeaving().then((settled) => settled && openFrontPage())}>
                 <Brand />
               </Button>
               <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.id}>
@@ -511,7 +511,9 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 ) : (
                   <>
                     {stage === "script" && (
-                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")} />
+                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")}
+                        designer={status?.chatAgent ? name : null}
+                        onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
                     )}
                     {stage === "look" && (
                       <LookStage
@@ -597,6 +599,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                   pointing,
                   onPointingChange: startPointing,
                   onPointClear: clearPoint,
+                  readyWords,
+                  onReadyWordsTaken: () => setReadyWords(null),
                 }}
                 onSee={lookAt}
                 onRecord={openBooth}

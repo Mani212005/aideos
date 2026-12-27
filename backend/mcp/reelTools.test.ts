@@ -83,7 +83,7 @@ describe("reelTools and reel_cut runner integration", () => {
       });
       runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       const blockedId = `rc-blocked-${Date.now()}`;
-      taskQueue.createTask({ id: blockedId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"], timeoutMs: 1000 });
+      taskQueue.createTask({ id: blockedId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"] });
       assert.equal(runner.enqueue({ id: blockedId, eventType: "reel_cut", filmId: "demo", prompt: "cut" }), true);
       await runner.whenIdle();
       assert.equal(taskQueue.getTask(blockedId)!.status, "failed");
@@ -102,7 +102,7 @@ describe("reelTools and reel_cut runner integration", () => {
       });
       runner2.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       const cancelId = `rc-cancel-${Date.now()}`;
-      taskQueue.createTask({ id: cancelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"], timeoutMs: 1000 });
+      taskQueue.createTask({ id: cancelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"] });
       runner2.enqueue({ id: cancelId, eventType: "reel_cut", filmId: "demo", prompt: "cut" });
       await new Promise((r) => setImmediate(r));
       assert.equal(runner2.cancel(cancelId), true);

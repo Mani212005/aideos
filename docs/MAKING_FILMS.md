@@ -18,7 +18,7 @@ The first command builds the renderer, which draws the preview and the export. T
 ```bash
 aideos vision my-film                                   # say what the film should be
 aideos approval propose my-film --channel my-channel   # choose channel, style and music
-aideos approval approve my-film                        # you confirm, in your own terminal
+aideos approval approve my-film                        # you confirm, here or with Approve in the Studio
 aideos film --script-file script.md --title "My film" --slug my-film
 aideos film --script-file script.md --title "My film" --slug my-film --final-export
 ```
@@ -145,7 +145,7 @@ To learn from a video you like, measure it. `aideos study reference.mp4` and `ai
 
 ## Working with an agent
 
-Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Codex, Antigravity or OpenCode for you: choose one in the Agent sheet. The main tools:
+Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Codex, Antigravity or OpenCode for you: tick it on the Connect screen. The main tools:
 
 | Tool | Use |
 | --- | --- |

@@ -12,7 +12,7 @@ function generateTaskId(): string {
   return `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export type TaskLifecycleEvent = "created" | "claimed" | "completed" | "failed" | "timed_out";
+export type TaskLifecycleEvent = "created" | "claimed" | "completed" | "failed";
 export type TaskLifecycleListener = (event: TaskLifecycleEvent, task: AgentTask) => void;
 
 export interface CreateTaskParams {
@@ -23,7 +23,6 @@ export interface CreateTaskParams {
   prompt: string;
   context: AgentTaskContext;
   dispatchedChannels: DispatchChannel[];
-  timeoutMs: number;
 }
 
 /** In-memory task queue managing life cycles of agent tasks across all dispatch channels. */
@@ -63,7 +62,6 @@ export class TaskQueue {
       updatedAt: now,
       status: "pending",
       dispatchedChannels: params.dispatchedChannels,
-      timeoutMs: params.timeoutMs,
     };
     this.tasks.set(id, task);
     this.emit("created", task);
@@ -139,21 +137,6 @@ export class TaskQueue {
     return task;
   }
 
-  /** Transitions an unclaimed pending task to timed_out status. */
-  timeoutTask(id: string): AgentTask {
-    const task = this.tasks.get(id);
-    if (!task) {
-      throw new Error(`Task with id "${id}" was not found.`);
-    }
-    if (task.status === "pending") {
-      const now = new Date().toISOString();
-      task.status = "timed_out";
-      task.updatedAt = now;
-      this.emit("timed_out", task);
-    }
-    return task;
-  }
-
   /** Clears all tasks from the queue (used for resets and isolated testing). */
   clear(): void {
     this.tasks.clear();
@@ -164,7 +147,7 @@ export class TaskQueue {
 export const taskQueue = new TaskQueue();
 
 // Reports each task on the unified trace bus as one step that moves through its lifecycle (dispatched, claimed, then
-// completed, failed or timed out), so the studio shows its current state rather than a stale row per transition.
+// completed or failed), so the studio shows its current state rather than a stale row per transition.
 taskQueue.addListener((event, task) => {
   if (event === "created") {
     traceBus.recordStep({
@@ -183,7 +166,7 @@ taskQueue.addListener((event, task) => {
       source: "agent",
       filmId: task.filmId,
       title: `Task Claimed by ${task.claimedBy || "Agent"}`,
-      description: `Active coding agent claimed task [${task.id}] (hybrid fallback timer defused)`,
+      description: `Active coding agent claimed task [${task.id}]`,
       status: "running",
     });
   } else if (event === "completed") {
@@ -196,16 +179,6 @@ taskQueue.addListener((event, task) => {
       description: `Task [${task.id}] completed successfully by coding agent`,
       status: "done",
       details: task.result ? [`Result: ${typeof task.result === "object" ? JSON.stringify(task.result).slice(0, 120) : String(task.result)}`] : [],
-    });
-  } else if (event === "timed_out") {
-    traceBus.recordStep({
-      id: `task-${task.id}`,
-      phase: "dispatch",
-      source: "bridge",
-      filmId: task.filmId,
-      title: "Task Timed Out (Fallback Triggered)",
-      description: `No external coding agent claimed task [${task.id}] within ${(task.timeoutMs / 1000).toFixed(0)}s; falling back to in-process execution`,
-      status: "corrected",
     });
   } else if (event === "failed") {
     traceBus.recordStep({

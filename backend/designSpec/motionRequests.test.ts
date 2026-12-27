@@ -90,7 +90,7 @@ test("MotionRequests: with no agent it uses the server model, or says it was not
   try {
     const none = await requestMotion(film, "beat-02", "pulse it", { dispatch: nobody, llmCaller: null });
     assert.equal(none.state, "undelivered");
-    assert.match(none.message ?? "", /Agent button in the header/);
+    assert.match(none.message ?? "", /Connect a subscription in the Studio/);
 
     let told = "";
     let finishModel!: (result: { state: string; errors: string[] }) => void;

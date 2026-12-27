@@ -62,7 +62,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
   const [sent, setSent] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [approvalError, setApprovalError] = useState<{ filmId: string; message: string } | null>(null);
-  const [localApproval, setLocalApproval] = useState<{ filmId: string; approvedBy: string } | null>(null);
+  const [approvedFilm, setApprovedFilm] = useState<string | null>(null);
 
   if (error) {
     return (
@@ -104,8 +104,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
       needsFootage: Boolean(shot.needsFootage),
     };
   });
-  const currentApproval =
-    (localApproval?.filmId === film.id ? localApproval.approvedBy : null) ?? overview.look?.plan.approval?.captain ?? null;
+  const approved = approvedFilm === film.id || Boolean(overview.look?.plan.approval?.captain);
   const bespoke = design && design.source !== "templates" && overview.artwork.length > 0;
 
   // Sends a template film to the connected agent for a design of its own.
@@ -113,7 +112,9 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
     setSending(true);
     try {
       const out = await postDesignAction<{ channels: string[] }>(film.id, { film });
-      setSent(`Sent (${out.channels.join(", ")}). The film reloads when the build passes.`);
+      setSent(out.channels.some((channel) => channel === "agent_run" || channel === "firstmate_inbox")
+        ? "The design is being made. The film changes here when it is ready."
+        : "Not sent. Nobody is connected who could design it. Connect a subscription, then ask again.");
     } catch (err) {
       setSent(`Not sent. ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -121,13 +122,13 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
     }
   };
 
-  // Persists the captain's approval in the package look plan.
+  // Persists the owner's approval in the package look plan.
   const approveLook = async () => {
     setApproving(true);
     setApprovalError(null);
     try {
-      const out = await postDesignAction<{ approval: string }>(`${film.id}/approve-look`, {});
-      setLocalApproval({ filmId: film.id, approvedBy: out.approval });
+      await postDesignAction(`${film.id}/approve-look`, {});
+      setApprovedFilm(film.id);
     } catch (err) {
       setApprovalError({ filmId: film.id, message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -176,10 +177,10 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
                   </ul>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {currentApproval ? (
-                    <Badge tone="success" title={`Approved by ${currentApproval}`}>
+                  {approved ? (
+                    <Badge tone="success">
                       <Check className="mr-1 inline h-3 w-3" />
-                      Approved
+                      Approved by you
                     </Badge>
                   ) : (
                     <Button tone="primary" size="xs" onClick={() => void approveLook()} disabled={readOnly || approving}>

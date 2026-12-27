@@ -9,20 +9,13 @@
 
 import type { CardWord, EndCardSpan } from "./delivery";
 import {
+  captionRectsOverlap,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
   REEL_ACTION_ZONE,
 } from "./captionPlacement";
-import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format } from "./fullScreenHeroLayout";
+import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format, type InsetRect } from "./fullScreenHeroLayout";
 import { easeExpo, frames } from "./motion";
-
-/** A rectangle in render pixels. */
-export type CardRect = { x: number; y: number; w: number; h: number };
-
-/**
- * The Shorts/Reels/TikTok action-button strip (like, comment, share), shared with `captionPlacement.ts`.
- */
-export const END_CARD_REEL_ACTION_ZONE = REEL_ACTION_ZONE;
 
 /** Authored sizes at each format's reference width (1920 long, 1080 reel), in pixels. */
 const PARTS: Record<Format, {
@@ -44,7 +37,7 @@ const MIN_SCALE = 0.6;
 
 /** Everything the card needs to draw itself, in render pixels. */
 export interface EndCardLayout {
-  card: CardRect;
+  card: InsetRect;
   /** Where the card ended up: centred in the stage, or moved above or below the captions. */
   slot: "centre" | "upper" | "lower";
   /** How much the card shrank to fit its slot (1 when it did not). */
@@ -62,7 +55,7 @@ export interface EndCardLayoutInput {
   width: number;
   height: number;
   /** Rectangles the card must not touch. Defaults to the bottom caption card the last shot shows. */
-  avoid?: CardRect[];
+  avoid?: InsetRect[];
   /** Whether a handle line is drawn under the chips. */
   hasHandle: boolean;
   /** The headline copy, so a longer headline is set smaller rather than overflowing. */
@@ -70,7 +63,7 @@ export interface EndCardLayoutInput {
 }
 
 // The caption card a shot shows by default: format-specific safe band, as wide as the subtitles may run.
-export function defaultCaptionRect(width: number, height: number): CardRect {
+export function defaultCaptionRect(width: number, height: number): InsetRect {
   const format: Format = width < height ? "reel" : "long";
   const placement = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
   const cardWidth = width * DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
@@ -81,11 +74,6 @@ export function defaultCaptionRect(width: number, height: number): CardRect {
     w: cardWidth,
     h: subtitleCardBottom(width, height, format) - top,
   };
-}
-
-// Whether two rectangles share any area.
-export function rectsIntersect(a: CardRect, b: CardRect): boolean {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 // The card's natural height at a given scale, from the stacked parts.
@@ -112,7 +100,7 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
 
   // Half the width the card may take either side of its centre.
   let half = Math.min(cx - Math.max(region.x0, margin.left), Math.min(region.x1, width - margin.right) - cx);
-  if (format === "reel") half = Math.min(half, width * END_CARD_REEL_ACTION_ZONE.x - gutter - cx);
+  if (format === "reel") half = Math.min(half, width * REEL_ACTION_ZONE.x - gutter - cx);
   const fullWidth = Math.min(p.maxWidth * k, half * 2);
 
   // A headline longer than the default is set smaller so it never overflows the card.
@@ -138,7 +126,7 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
 
   const natural = build(1, 0, "centre");
   const centred = build(1, (region.y0 + region.y1) / 2 - natural.card.h / 2, "centre");
-  const blockers = avoid.filter((r) => rectsIntersect(centred.card, { x: r.x - gutter, y: r.y - gutter, w: r.w + gutter * 2, h: r.h + gutter * 2 }));
+  const blockers = avoid.filter((r) => captionRectsOverlap(centred.card, { x: r.x - gutter, y: r.y - gutter, w: r.w + gutter * 2, h: r.h + gutter * 2 }));
   if (blockers.length === 0) return centred;
 
   // Fit the card into the band above the highest blocker, else the band below the lowest one.

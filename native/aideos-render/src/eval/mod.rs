@@ -129,6 +129,21 @@ pub struct NodeTransform {
     pub opacity: f64,
 }
 
+impl NodeTransform {
+    /// A node placed at `(x, y)` with a uniform scale and a rotation: no per-axis factor, fully opaque.
+    pub fn placed(x: f64, y: f64, scale: f64, rotation: f64) -> Self {
+        Self {
+            x,
+            y,
+            scale,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation,
+            opacity: 1.0,
+        }
+    }
+}
+
 /// The value of the node track driving `property`, if one does.
 fn node_track_value(
     tracks: &[NodeTrack],

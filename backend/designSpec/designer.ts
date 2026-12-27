@@ -90,7 +90,7 @@ async function tryAgent<T>(
     ? `Plan the look before making any picture. Read ${path.join(designDir(filmId), "LOOK_BRIEF.md")}, write design/look.json, and run aideos look check ${filmId}. Do not build the design yet.`
     : `Build the picture from design/look.json and design/BRIEF.md. This task answers request ${request!.requestId}: build with \`aideos design build ${filmId} --source agent --request ${request!.requestId}\` (over MCP, aideos_design_build with requestId "${request!.requestId}").`;
   const dispatch = await (opts.dispatch ?? dispatchTask)({
-    eventType: "design_film", filmId, filmTitle: film?.title, enableFallback: false,
+    eventType: "design_film", filmId, filmTitle: film?.title,
     customInstruction: `${task}${instruction ? `\n${instruction}` : ""}`,
     ...(request ? { metadata: { requestId: request.requestId } } : {}),
   });

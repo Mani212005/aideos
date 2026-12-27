@@ -2,7 +2,7 @@
  * File Description: The `aideos approval` commands: list the three tested style recipes, propose a film's channel,
  * style and music (the legacy channel default when the channel allows no tested recipe; a custom track names its file
  * in public/), show the record, and confirm it in the owner's own terminal. Approval needs an interactive terminal and
- * the typed phrase "approve <film>"; no flag, script or MCP tool can supply that consent.
+ * the typed phrase "approve <film>"; no flag, script or MCP tool can supply that consent. The Studio has a button for the same.
  * Inputs and outputs: film and channel arguments plus terminal confirmation -> printed choices and approval receipt.
  * Used by: backend/cli.ts (registerFilmApprovalCommands).
  */
@@ -29,7 +29,7 @@ function printRecord(record: FilmApproval, recordPath: string, atApprovePrompt =
   }
   console.log(`Music: ${MUSIC_CHOICE_INFO[record.music].label} (${record.music}${record.musicFile ? `: public/${record.musicFile}` : ""})`);
   if (record.approval) console.log(`Approved by ${record.approval.by} at ${record.approval.at}`);
-  else if (!atApprovePrompt) console.log(`Waiting for the owner. The owner confirms in their own terminal with: aideos approval approve ${record.film}`);
+  else if (!atApprovePrompt) console.log(`Waiting for the owner. The owner approves it beside the chat in the Studio, or in their own terminal with: aideos approval approve ${record.film}`);
   console.log(`Record: ${recordPath}`);
 }
 

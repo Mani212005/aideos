@@ -23,6 +23,7 @@ import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backe
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { studioAddress } from './vite.front.config.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
@@ -55,7 +56,7 @@ import { connectionManager } from '../backend/agentRun/connections.ts';
 import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
-import { closeLeftWork } from '../backend/team/studioTeam.ts';
+import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
 import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
@@ -95,10 +96,7 @@ import {
   extractSpokenBlocks as extractSpokenVoiceoverBlocks,
   buildFilmPartsFromScript,
   plainTextToTaggedScript,
-  generateAgentPrompt,
-  generateDirectorTaskDocument,
   screenplayFromFilmShots,
-  type DirectorTaskOptions,
 } from '../backend/scriptIntake.ts'
 import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
@@ -126,8 +124,6 @@ import {
   DEFAULT_ASSEMBLE_OPTIONS,
 } from '../backend/pcm.ts'
 import {
-  dispatchTask,
-  paneDelivery,
   traceBus,
 } from '../backend/agentBridge/index.ts'
 import dotenv from 'dotenv'
@@ -180,14 +176,6 @@ function mapStoredVoiceToStudioId(raw: string): string | null {
   if (head.startsWith('kokoro:')) return `kokoro-${head.slice('kokoro:'.length)}`;
   if (head.startsWith('say:')) return `macos-${head.slice('say:'.length).toLowerCase()}`;
   return null;
-}
-
-// Writes the director task to videos/<id>/director_task.md and .aideos_task.md, and returns the prompt for the coding agent.
-function writeDirectorTask(pkgDir: string, taskOpts: DirectorTaskOptions): string {
-  const taskDoc = generateDirectorTaskDocument(taskOpts);
-  fs.writeFileSync(path.join(pkgDir, 'director_task.md'), taskDoc, 'utf8');
-  fs.writeFileSync(path.resolve(__dirname, '../.aideos_task.md'), taskDoc, 'utf8');
-  return generateAgentPrompt(taskOpts);
 }
 
 // Detects the voice an existing project previously chose, or null for a new project without prior narration.
@@ -566,13 +554,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           sendJson(res, 403, { error: 'Example films are read-only. Open a film in your videos folder to rebuild its reel.' });
           return;
         }
-        void deliverReel(slug, { mode: 'inline' }).then((outcome) => {
-          if (outcome.status === 'needs_reel_cut') {
-            sendJson(res, 422, { error: `${outcome.note}\n${outcome.nextSteps.join('\n')}` });
-            return;
-          }
-          respond();
-        }).catch((error) => sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) }));
+        void deliverReel(slug).then(respond).catch((error) => sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) }));
       }
       return;
     }
@@ -969,7 +951,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // Handle /api/parse-script-scenes (Intelligently construct shots, visual directions & nodes from screenplay)
         if (url === '/api/parse-script-scenes' && req.method === 'POST') {
           void readBody(req).then(async (body: any) => {
-            const { script, filmTitle = "Film", targetDurationSec, projectId = "kvcache" } = body || {};
+            const { script, targetDurationSec, projectId = "kvcache" } = body || {};
             if (!projectId || !FILM_ID.test(projectId)) {
               sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
               return;
@@ -997,29 +979,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
 
-            const pkgDir = path.join(videosDir, projectId);
-            writeScriptWithLog(pkgDir, scriptToBuild);
-
-            // Generate Creative Director directive & prompt for terminal coding agent
-            const taskOpts = {
-              projectId,
-              filmTitle,
-              shotCount: shots.length,
-              durationSec,
-              spokenWordCount: wordCount,
-            };
-            const agentPrompt = writeDirectorTask(pkgDir, taskOpts);
-
-            // Automatically prompt and dispatch to connected coding agent across channels
-            const dispatch = await dispatchTask({
-              eventType: "auto_build_scenes",
-              filmId: projectId,
-              filmTitle,
-              scriptText: scriptToBuild,
-              durationSec,
-              shotCount: shots.length,
-            });
-
             traceBus.recordStep({
               phase: "authoring",
               source: "pipeline",
@@ -1045,41 +1004,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               durationSec,
               script: transformed ? scriptToBuild : undefined,
               transformed,
-              agentPrompt,
-              taskFile: `videos/${projectId}/director_task.md`,
-              dispatch,
             });
           }).catch(err => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // Handle /api/prompt-agent (Directly auto-prompts active terminal agent)
-        if (url === '/api/prompt-agent' && req.method === 'POST') {
-          void readBody(req).then(async (body: any) => {
-            const { filmId = "kvcache", filmTitle = "Film", event = "custom_directive", customInstruction, script } = body || {};
-            const dispatch = await dispatchTask({
-              eventType: event || "custom_directive",
-              filmId,
-              filmTitle,
-              customInstruction,
-              scriptText: script,
-              // A second click (or a client retry) while this task is open reuses it instead of adding another.
-              idempotent: true,
-            });
-            sendJson(res, 200, { ok: true, dispatch, prompt: dispatch.prompt });
-          }).catch(err => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
-
-        // Handle /api/prompt-agent/queue (where a prompt stands in the agent's terminal: queued, sending, sent or failed)
-        if (url === '/api/prompt-agent/queue' && req.method === 'GET') {
-          const id = new URL(req.url ?? '', 'http://localhost').searchParams.get('id');
-          const entry = id ? paneDelivery.get(id) : undefined;
-          if (!entry) {
-            sendJson(res, 404, { error: 'Unknown prompt delivery' });
-            return;
-          }
-          sendJson(res, 200, { ok: true, entry });
           return;
         }
 
@@ -1482,31 +1408,13 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 console.warn('[TTS] Automatic shot duration scaling error:', syncErr);
               }
 
-              const taskOpts = {
-                projectId,
-                filmTitle: updatedFilm?.title || projectId,
-                shotCount: updatedShots?.length || (updatedFilm?.shots?.length ?? 0),
-                durationSec: measuredDuration,
-                spokenWordCount: cleanText.split(/\s+/).filter(Boolean).length,
-              };
-              const agentPrompt = writeDirectorTask(pkgDir, taskOpts);
-
-              // Automatically prompt and dispatch to connected coding agent across channels
-              const dispatch = await dispatchTask({
-                eventType: "voiceover_ready",
-                filmId: projectId,
-                filmTitle: taskOpts.filmTitle,
-                voiceoverFile: `videos/${projectId}/${outFilename}`,
-                durationSec: measuredDuration,
-                shotCount: taskOpts.shotCount,
-              });
-
+              teamRunner().reconsider(projectId);
               sendJson(res, 200, {
                 ok: true,
                 filename: outFilename,
                 audioSrc: `/videos/${projectId}/${outFilename}?t=${Date.now()}`,
                 scriptFile: `videos/${projectId}/script.md`,
-                spokenWordCount: taskOpts.spokenWordCount,
+                spokenWordCount: cleanText.split(/\s+/).filter(Boolean).length,
                 estimatedDurationSec: Math.round(measuredDuration),
                 actualDurationSec: measuredDuration,
                 ...(isClonedVoice ? { voice, voiceKey: cacheVoiceKey } : {}),
@@ -1517,9 +1425,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 shots: updatedShots,
                 film: updatedFilm,
                 ...(updatedRev ? { rev: updatedRev, order: traceBus.getFilmUpdateOrder(projectId) } : {}),
-                agentPrompt,
-                taskFile: `videos/${projectId}/director_task.md`,
-                dispatch,
               });
             } else if (narrationError) {
               sendJson(res, 503, { error: narrationError.message, code: narrationError.name });
@@ -1889,7 +1794,8 @@ function publicDirWithoutVideosPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), filmApiPlugin(), audioLibraryOverridePlugin(), publicDirWithoutVideosPlugin()],
+  // The front page is served at /front/ from editor/front; its links lead back to this server.
+  plugins: [react(), studioAddress('/#films'), filmApiPlugin(), audioLibraryOverridePlugin(), publicDirWithoutVideosPlugin()],
   publicDir: path.resolve(__dirname, '../public'),
   build: {
     // publicDirWithoutVideosPlugin copies public/ instead, without the video packages.

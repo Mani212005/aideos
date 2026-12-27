@@ -1,7 +1,7 @@
 /**
  * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
  * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
- * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts, editor/vite.config.ts.
  */
 
 import fs from "node:fs";

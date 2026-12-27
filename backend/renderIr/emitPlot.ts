@@ -10,6 +10,7 @@
  * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
  */
 
+import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";
 import { spline, type Pt } from "../../src/dl/plotSpline";
 import { linearKeyframes } from "./irValues";
 import type { Keyframe } from "./schema";
@@ -47,16 +48,6 @@ export interface PlotElementTrack {
   keyframes: Keyframe[];
 }
 
-/** Escapes text for an SVG text node. */
-function escapeText(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** Escapes a value for a double-quoted SVG attribute. */
-function escapeAttr(value: string): string {
-  return escapeText(value).replace(/"/g, "&quot;");
-}
-
 /** The plot's points mapped into its own units (origin top left), as the component maps them. */
 function mappedPoints(block: PlotBlock): Pt[] {
   return block.points.map(([x, y]) => ({
@@ -75,7 +66,7 @@ export function plotAsset(block: PlotBlock, colours: PlotColours, progress: (f: 
   const { d, at, length } = spline(mapped);
   const start = at(0);
   const text = (id: string, x: number, y: number, anchor: "start" | "end", value: string) =>
-    `<text id="${id}" x="${x}" y="${y}" font-family="${escapeAttr(colours.font)}" font-size="11" fill="${colours.label}" text-anchor="${anchor}">${escapeText(value)}</text>`;
+    `<text id="${id}" x="${x}" y="${y}" font-family="${escapeXmlAttr(colours.font)}" font-size="11" fill="${colours.label}" text-anchor="${anchor}">${escapeXmlText(value)}</text>`;
   const grid = [0.25, 0.5, 0.75].map((f, i) => `<path id="plot-grid-${i}" d="M${PAD.l} ${PAD.t + f * (PLOT_HEIGHT - PAD.t - PAD.b)} H${PLOT_WIDTH - PAD.r}" fill="none" stroke="${colours.grid}" stroke-width="1"/>`);
   // Chrome clips an svg element's content to its own box (`overflow: hidden`): a label left of the axis (x < 0 in plot units)
   // is cut where a width-limited plot's box starts. The box, in plot units, is the clip of everything drawn.

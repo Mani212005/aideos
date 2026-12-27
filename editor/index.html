@@ -1,6 +1,6 @@
 <!--
   File Description: HTML shell of the editor single-page app.
-  Inputs and outputs: none -> document metadata, pre-paint Studio theme, the #root mount point and the module entry.
+  Inputs and outputs: none -> the way to the front page, document metadata, pre-paint Studio theme, the #root mount point and the module entry.
   Used by: Vite (dev server and production build).
 -->
 <!doctype html>
@@ -12,6 +12,12 @@
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      // The bare address is the front page: at / when hosted, where the Studio is /studio/, and at /front/ in a local Studio.
+      if (!location.hash && !new URLSearchParams(location.search).has("film")) {
+        location.replace(location.pathname.startsWith("/studio") ? "/" : "/front/");
+      }
+    </script>
     <script>
       // Resolve the first frame before loading CSS or React. Only explicit choices persist.
       {
