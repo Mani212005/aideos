@@ -9,60 +9,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ANIMATED_PRIMITIVES,
-  heuristicPrimitiveSelection,
   heuristicShotVisualSelection,
-  type PrimitiveSelectionState,
 } from "./shotVisualHeuristic";
 import { readQuantity } from "./shotVisualCues";
-import { buildBlocksForPrimitive, buildFilmPartsFromScript } from "./scriptIntake";
-import { shotSchema } from "../src/dl/schema";
-
-test("PrimitiveHeuristic: maps all 7 primitives deterministically", () => {
-  const statState: PrimitiveSelectionState = {
-    narration: "Our throughput jumped by 4.5x with 99.9% uptime across all clusters.",
-    onscreen: ["4.5x Throughput Gain"],
-  };
-  assert.equal(heuristicPrimitiveSelection(statState), "StatCounter");
-
-  const codeState: PrimitiveSelectionState = {
-    visual: "Terminal prompt executing bash command",
-    narration: "Run git checkout -b feature to start your new branch.",
-    onscreen: ["`git checkout -b feature`"],
-  };
-  assert.equal(heuristicPrimitiveSelection(codeState), "CodeBlock");
-
-  const progressState: PrimitiveSelectionState = {
-    visual: "Progress indicator filling across the frame",
-    narration: "Step 3 of 5 is now complete, validating the intermediate checksums.",
-    onscreen: ["Step 3 of 5: Validation"],
-  };
-  assert.equal(heuristicPrimitiveSelection(progressState), "ProgressBar");
-
-  const dividerState: PrimitiveSelectionState = {
-    visual: "A thin hairline rule separating the two major phases",
-    narration: "With the intake phase complete, we cross into the synthesis pipeline.",
-    onscreen: ["Phase Shift"],
-  };
-  assert.equal(heuristicPrimitiveSelection(dividerState), "Divider");
-
-  const iconState: PrimitiveSelectionState = {
-    visual: "A compact status pill with an icon badge",
-    onscreen: ["Status: Verified"],
-  };
-  assert.equal(heuristicPrimitiveSelection(iconState), "IconLabel");
-
-  const cardState: PrimitiveSelectionState = {
-    visual: "A glassmorphic container card grouping configuration flags",
-    onscreen: ["Config Overview", "Timeout: 400ms", "Retries: 3"],
-  };
-  assert.equal(heuristicPrimitiveSelection(cardState), "Card");
-
-  const textState: PrimitiveSelectionState = {
-    narration: "The core principle of distributed consensus is fault tolerance.",
-    onscreen: ["Distributed Consensus"],
-  };
-  assert.equal(heuristicPrimitiveSelection(textState), "TextReveal");
-});
+import { buildBlocksForPrimitive } from "./scriptIntake";
 
 test("PrimitiveHeuristic: buildBlocksForPrimitive builds valid blocks for all 7 primitives", () => {
   const group = {
@@ -79,24 +29,6 @@ test("PrimitiveHeuristic: buildBlocksForPrimitive builds valid blocks for all 7 
       `Blocks for ${prim} must contain a block with c = "${prim}"`,
     );
   }
-});
-
-test("PrimitiveHeuristic: buildFilmPartsFromScript uses deterministic heuristic and conforms to schema", () => {
-  const script = `## 0:00-0:10 - Hook
-[VISUAL]
-A numerical counter showing rapid gain.
-[NARRATION]
-Throughput increased by 10x in tests.
-[ON SCREEN]
-10x Speedup
-`;
-
-  const parts = buildFilmPartsFromScript(script, 10, { usePrimitives: true });
-  assert.equal(parts.shots.length, 1);
-  const shot = parts.shots[0];
-
-  assert.doesNotThrow(() => shotSchema.parse(shot), "Shot must conform to shotSchema");
-  assert.ok(shot.blocks.some((b) => b.c === "StatCounter"));
 });
 
 test("PrimitiveHeuristic: buildBlocksForPrimitive never invents a counter, snippet or bar the beat does not carry", () => {

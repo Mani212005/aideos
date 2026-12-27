@@ -11,11 +11,7 @@
 
 import type { CanvasEdge, CanvasNode, Film } from "../src/dl/schema";
 import { formatDurationSec } from "./formatDurationSec";
-import {
-  type AnimatedPrimitive,
-  type PrimitiveSelectionState,
-  heuristicPrimitiveSelection,
-} from "./shotVisualHeuristic";
+import type { AnimatedPrimitive } from "./shotVisualHeuristic";
 import {
   type BeatType,
   type ScriptIssue,
@@ -727,7 +723,6 @@ export function withBuiltScenes(film: Film, built: Parameters<typeof sceneFilmPa
 export function buildFilmPartsFromScript(
   raw: string,
   targetDurationSec?: number,
-  options?: { usePrimitives?: boolean },
 ): {
   shots: GeneratedShot[];
   nodes: CanvasNode[];
@@ -763,18 +758,7 @@ export function buildFilmPartsFromScript(
       const isVeryFirstShot = shots.length === 0;
       const move: GeneratedShot["move"] = isVeryFirstShot ? "cut" : gi % 2 === 0 ? "pan" : "zoom-out";
 
-      let blocks: GeneratedBlock[];
-      if (options?.usePrimitives) {
-        const state: PrimitiveSelectionState = {
-          visual: group.visual,
-          narration: group.narration,
-          onscreen: group.onscreen,
-        };
-        const primitive = heuristicPrimitiveSelection(state);
-        blocks = buildBlocksForPrimitive(primitive, group, seg.title || shotId);
-      } else {
-        blocks = buildBlocksForPrimitive("TextReveal", group, seg.title || shotId);
-      }
+      const blocks = buildBlocksForPrimitive("TextReveal", group, seg.title || shotId);
 
       // A [VISUAL] beat is a direction to the renderer, not copy for the viewer. It travels
       // on the shot's visualDirection field instead.
