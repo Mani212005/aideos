@@ -12,7 +12,7 @@ const SPEECH_FLOOR_DB = -40;
 export const ACTIVITY_FRAME_SEC = 0.01;
 // Silence shorter than this is a pause inside a phrase (music stays down); silence this long or longer is a gap (music may rise).
 export const HOLD_SEC = 0.6;
-export type VoiceState = "speech" | "pause" | "gap";
+type VoiceState = "speech" | "pause" | "gap";
 
 export interface VoiceSegment extends SpeechInterval {
   state: "speech" | "pause";
