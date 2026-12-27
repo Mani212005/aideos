@@ -16,6 +16,7 @@ import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
 import { clock } from "./filmWords";
 import { CommentList } from "../comments/CommentList";
+import { ApprovalCard } from "./ApprovalCard";
 import { Composer, type FilmInView } from "./Composer";
 
 /** Requests that need no typing. */
@@ -289,6 +290,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
         {problem ?? chat.unreadable ? <p role="alert" className="font-sans text-sm text-danger-text">{problem ?? chat.unreadable}</p> : null}
       </div>
 
+      <ApprovalCard filmId={film.id} />
       <CommentList key={`comments-${film.id}`} comments={comments} busy={busy} disabled={!status || missing} />
       <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} onSend={chat.send}
         picker={seat ? <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} /> : null}
