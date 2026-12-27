@@ -11,6 +11,8 @@ import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
+import { takeBackAfterKill } from "../filmWatch/agentWrites";
+import { unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
 import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
@@ -63,13 +65,15 @@ export function teamRunner(): TeamRunner {
   return runner;
 }
 
-/** At the start of the Studio: closes the work an earlier Studio left open, in every film that has a team, before anybody reads a design it left half done. */
+/** At the start of the Studio: takes back the design a message of the chat left half done, and closes the work a team left open, before anybody reads that design. */
 export function closeLeftWork(): void {
   for (const film of listVideoPackages()) {
     try {
-      if (fs.existsSync(path.join(resolvePackageDir(film), "work.json"))) teamRunner().list(film);
+      const folder = resolvePackageDir(film);
+      if (fs.existsSync(path.join(folder, "chat"))) takeBackAfterKill(film, unbuiltOfChat(film));
+      if (fs.existsSync(path.join(folder, "work.json"))) teamRunner().list(film);
     } catch (error) {
-      console.error(`[team] could not look at the work of ${film}`, error);
+      console.error(`[Studio] could not close what was left open in ${film}`, error);
     }
   }
 }

@@ -25,7 +25,7 @@ import { commentsToSend, markSent, settleComments, showComments } from "./commen
 import { chatPrompt, chatRulesHash, clock } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
-import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
+import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
@@ -143,7 +143,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const paints = AGENT_PAINTS[agent];
       const rulesHash = chatRulesHash(paints);
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, writes: new AgentWrites(filmId) };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)) };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt

@@ -294,6 +294,10 @@ export class TeamRunner {
     if (working) throw new TeamRefusal(409, `${working} Take this back when they are ready, or stop them first.`);
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
+    // What the owner changed since the Lead's last change is theirs, so the Lead's work must know it before this job's change goes.
+    const lead = work.by ? this.find(work.by) : undefined;
+    const whole = lead?.work.change && !lead.work.change.undone ? lead.record ?? this.recordOf(lead) : undefined;
+    if (whole?.isWhole()) whole.before();
     const inTheWay = this.recordOf(task).undo();
     if (inTheWay.length > 0) {
       throw new TeamRefusal(409, `Nothing was taken back, because this was changed by somebody else too, and that change would be lost: ${inTheWay.join("; ")}. ${work.by ? "Take the later change back first, or take back the whole wish of the Lead." : "Take the later change back first."}`);
@@ -301,8 +305,7 @@ export class TeamRunner {
     work.change = { ...work.change, undone: true };
     for (const job of this.jobsOf(id)) if (job.work.change) job.work.change = { ...job.work.change, undone: true };
     // What the Lead's work holds as a whole is smaller now.
-    const lead = work.by ? this.find(work.by) : undefined;
-    if (lead?.work.change && !lead.work.change.undone) this.note(lead);
+    if (lead && whole?.isWhole()) this.note(lead, whole);
     for (const one of [task, ...(lead ? [lead] : [])]) if (isUnfinished(one.work)) one.next = [one.next, `The owner took back what the job "${work.job}" had changed in the film.`].filter(Boolean).join("\n\n");
     this.changed(film);
     return { ...work };
@@ -347,7 +350,7 @@ export class TeamRunner {
       const holders = this.holdersOf(task).map((one) => ({ one, record: this.recordOf(one) })).filter(({ record }) => record.isWhole());
       for (const { record } of holders) record.before();
       if (!takeBackAfterKill(film, unbuilt)) return;
-      for (const { one } of holders) this.note(one);
+      for (const { one, record } of holders) this.note(one, record);
       work.result = [work.result, TAKEN_BACK].filter(Boolean).join(" ");
       this.changed(film);
     } catch (error) {
@@ -396,8 +399,8 @@ export class TeamRunner {
   }
 
   // Tells what a piece of work has changed so far.
-  private note(task: Task): void {
-    const { work } = task, change = (task.record ?? this.recordOf(task)).after();
+  private note(task: Task, record = task.record ?? this.recordOf(task)): void {
+    const { work } = task, change = record.after();
     if (change) work.change = change;
     else delete work.change;
   }

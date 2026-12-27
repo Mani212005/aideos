@@ -24,6 +24,7 @@ import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/fil
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
 import { designedFilm, filesOf, voiceWav } from "../testSupport/designedFilm";
+import { closeLeftWork } from "../team/studioTeam";
 import { filmFrom } from "../testSupport/fixtureFilms";
 import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
 import { describeChange } from "./changes";
@@ -133,6 +134,25 @@ test("a design written but never built does not stay behind", async (t) => {
   const message = await use(write("design/design.json", designWith(closer)), write("visuals/new-one.svg", "<svg/>"));
   assert.equal(message.change, undefined);
   assert.deepEqual(filesOf(pkg), before);
+});
+
+test("a Studio that was killed in the middle of a message: the next one takes the unbuilt design back", async (t) => {
+  const { film, pkg, runner, read, designWith, write } = await rebuildDesk(t);
+  const good = read("design/design.json"), half = designWith(closer), killed = `${pkg}-killed`;
+  t.after(() => fs.rmSync(killed, { recursive: true, force: true }));
+  sendMessage(film, { id: "m-killed", text: `use the tools ${JSON.stringify([write("design/design.json", half), ["wait for", "never"]])}`, pictures: [] }, runner);
+  while (!fs.existsSync(path.join(pkg, "chat/unbuilt.json"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  // What the disk holds at the moment of the kill.
+  fs.cpSync(pkg, killed, { recursive: true });
+  runner.cancel("m-killed");
+  await runner.whenIdle();
+  assert.deepEqual([read("design/design.json"), fs.existsSync(path.join(pkg, "chat/unbuilt.json"))], [good, false]);
+
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.cpSync(killed, pkg, { recursive: true });
+  assert.equal(read("design/design.json"), half);
+  closeLeftWork();
+  assert.equal(read("design/design.json"), good);
 });
 
 test("a drawing of the film shows at once with either tool, and one that would break the film is refused with either", async (t) => {
