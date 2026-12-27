@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Film, filmSchema } from "../../../src/dl/schema";
 import { newProjectFilmTheme } from "../../../src/projectTheme";
+import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
 import { hasFilm, readFilm, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
@@ -107,10 +108,12 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       }
       const storyScript = plainTextToTaggedScript(script, { speed: Number(voiceSpeed) > 0 ? Number(voiceSpeed) : DEFAULT_KOKORO_SPEED });
 
+      // A film asked for in one shape is made in that one, so it has one script and one recording.
+      const oneFormat = askedFormat(answers);
       // The first film: compiled from the story, or one title shot when the story is under the minimum film length (backend/newProjectFilm.ts).
       const newFilm: Film = {
         ...buildNewProjectFilm({ id: cleanId, title: title.trim(), accent, theme: filmTheme, storyScript, autoCompile: Boolean(autoCompile) }),
-        production: settleFilm(answers, undefined).controls,
+        production: settleFilm(answers, oneFormat && { formats: [oneFormat] }).controls,
       };
 
       fs.mkdirSync(newPkgDir, { recursive: true });

@@ -6,15 +6,7 @@
 
 import { environment, resolveStudioPort } from "../backend/env.ts";
 
-import { z } from 'zod';
 import { releaseChannel } from '../backend/releaseChannel.ts';
-import { deliverReel } from '../backend/reelCut/writer.ts';
-import { loadReelContext, readStudioReelInputs, reelPackageDir } from '../backend/reelCut/brief.ts';
-import { checkReelCut } from '../backend/reelCut/check.ts';
-import { reelBudgetFor, reelSourceFingerprint } from '../backend/reelCut/store.ts';
-import { REEL_MAX_SEC, reelCutSchema } from '../backend/reelCut/schema.ts';
-import { deliveryTimeline, DELIVERY_CONFIG } from '../src/dl/delivery.ts';
-import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backend/designSpec/soundtrackStudio.ts';
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -23,8 +15,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
 import path from 'node:path'
-import { applyCaptionPlacementDraft } from '../backend/designCheck/captionPlacement.ts';
-import { checkCaptionPlacementDraftAsync } from '../backend/designCheck/captionPlacementDraft.ts';
 import { filmSchema } from '../src/dl/schema.ts'
 import type { Film } from '../src/dl/schema.ts'
 import { readFilm } from '../backend/pipeline/filmStore.ts';
@@ -42,6 +32,7 @@ import { closeLeftWork } from '../backend/team/studioTeam.ts';
 import { handleFilmsRoute, handleProjectsRoute } from '../backend/server/routes/projects.ts'
 import { handleAgentRoute, handleTraceRoute } from '../backend/server/routes/agent.ts'
 import { handleVoiceoverRoute } from '../backend/server/routes/voiceover.ts'
+import { handleCaptionCheckRoute, handleDesignRoute, handleReelRoute } from '../backend/server/routes/design.ts'
 import { handleScriptsRoute } from '../backend/server/routes/scripts.ts'
 import { handleBrollRoute } from '../backend/server/routes/broll.ts'
 import { handleExportRoute, stopExportsOnExit } from '../backend/server/routes/export.ts'
@@ -60,20 +51,12 @@ import { bodyLimitFor, declaredBodyTooLarge } from '../backend/studioRequest.ts'
 import dotenv from 'dotenv'
 dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true })
 
-const captionCheckRequest = z.object({ film: filmSchema, previewFilm: filmSchema, format: z.enum(['long', 'reel']), shotId: z.string(), frame: z.number().finite().min(0) }).strict();
 
 // The owner's personal, gitignored videos (AIDEOS_VIDEOS_DIR moves it); examples/ is the read-only fallback.
 const videosDir = getVideosDir();
 stopExportsOnExit();
 
 
-// Dispatch accepts an editor draft or a personal package only.
-function loadDispatchFilm(filmId: string, posted: unknown): Film | null {
-  const parsed = posted ? filmSchema.safeParse(posted) : null;
-  if (parsed?.success) return parsed.data;
-  const file = path.join(videosDir, filmId, 'film.json');
-  return fs.existsSync(file) ? filmSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null;
-}
 
 // Vite plugin to provide simple read/write API for films and video rendering
 function filmApiPlugin(): Plugin {
@@ -137,39 +120,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
       return;
     }
 
-    // Measures the draft card against the same compiled art geometry as the design gate.
-    if (url === '/api/caption-placement/check' && req.method === 'POST') {
-      void readBody(req).then((body) => {
-        const parsed = captionCheckRequest.safeParse(body);
-        if (!parsed.success) {
-          sendJson(res, 400, { error: 'Expected a valid film, format, shotId and frame' });
-          return;
-        }
-        const { film: requestedFilm, previewFilm, format, shotId, frame } = parsed.data;
-        // This local studio route trusts the server's active-film pointer, never a request's package body.
-        const activeFilmId = readActiveFilmId();
-        const activeFilm = activeFilmId ? readFilm(activeFilmId) : null;
-        if (!activeFilm) {
-          sendJson(res, 409, { error: 'The studio has no active film to check.' });
-          return;
-        }
-        if (previewFilm.id !== activeFilm.id) {
-          sendJson(res, 409, { error: 'Caption placement preview must match the studio active film.' });
-          return;
-        }
-        let film: Film;
-        try {
-          film = applyCaptionPlacementDraft(requestedFilm, activeFilm);
-        } catch (error) {
-          sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
-          return;
-        }
-        void checkCaptionPlacementDraftAsync(film, film.scene, { format, shotId, frame: Math.round(frame) }, previewFilm)
-          .then((findings) => sendJson(res, 200, { findings }))
-          .catch((error) => sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) }));
-      }).catch((error) => sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) }));
-      return;
-    }
+    // The caption placement check (backend/server/routes/design.ts).
+    if (handleCaptionCheckRoute(req, res, url)) return;
 
     // Handle /api/health (Service health check for Render and cloud hosting deployments)
     if (url === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -182,56 +134,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
       return;
     }
 
-    // Returns the current reel cut, backend checks and a preview film only when its build is current.
-    const reelStudioMatch = /^\/api\/reel\/([a-z0-9-]+)$/.exec(url);
-    if (reelStudioMatch && (req.method === 'GET' || req.method === 'POST')) {
-      const slug = reelStudioMatch[1];
-      // Packages in examples/ are served for exploration and must never receive owner rebuild writes.
-      const respond = () => {
-        const film = readFilm(slug);
-        if (!film) {
-          sendJson(res, 404, { error: `No film found for ${slug}.` });
-          return;
-        }
-        const pkg = reelPackageDir(slug);
-        const writable = path.resolve(pkg).startsWith(`${path.resolve(videosDir)}${path.sep}`);
-        const reelFilmPath = path.join(pkg, 'reel/film.json');
-        const { status, cut } = readStudioReelInputs(slug);
-        const identity = deliveryTimeline(film, 'reel').totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec && !film.soundtrack?.defaultScore;
-        const current = status?.state === 'passed' && 'fingerprint' in status && status.fingerprint === reelSourceFingerprint(slug);
-        // The reel's shorter end card moves the music, so cuts on the beat are timed for each format.
-        const previewFilm = identity && !film.beatTiming ? film : current && fs.existsSync(reelFilmPath)
-          ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
-        const report = identity ? null : checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film));
-        const durationSec = previewFilm
-          ? deliveryTimeline(previewFilm, 'reel').totalFrames / previewFilm.fps
-          : report?.estimate?.totalSec ?? null;
-        sendJson(res, 200, {
-          filmId: slug,
-          maxSec: REEL_MAX_SEC,
-          writable,
-          identity,
-          cut: reelCutSchema.safeParse(cut).success ? reelCutSchema.parse(cut) : null,
-          report,
-          status,
-          current: Boolean(previewFilm),
-          durationSec,
-          previewFilm,
-          sourceShots: film.shots.map((shot) => ({ id: shot.id, narration: shot.scriptText ?? '' })),
-        });
-      };
-      if (req.method === 'GET') {
-        try { respond(); } catch (error) { sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) }); }
-      } else {
-        const pkg = reelPackageDir(slug);
-        if (!path.resolve(pkg).startsWith(`${path.resolve(videosDir)}${path.sep}`)) {
-          sendJson(res, 403, { error: 'Example films are read-only. Open a film in your videos folder to rebuild its reel.' });
-          return;
-        }
-        void deliverReel(slug).then(respond).catch((error) => sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) }));
-      }
-      return;
-    }
+    // The reel cut of a film and its rebuild (backend/server/routes/design.ts).
+    if (handleReelRoute(req, res, url)) return;
 
     // Handle /api/agent (the agent the studio runs for its tasks) and /api/mcp (the aideos tools that agent works
     // through), and /api/chat (the film chat, whose messages that agent answers). See backend/agentRun/runner.ts and
@@ -272,79 +176,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
         // The channels list, a new project and the active film (backend/server/routes/projects.ts). An unanswered /api/active-film request goes on.
         if (handleProjectsRoute(req, res, url)) return;
 
-        // Propose a checked sound-only rebuild; the normal owner commit/autosave persists it.
-        const soundtrackRoute = url.match(/^\/api\/soundtrack\/([a-z0-9-]+)$/);
-        if (soundtrackRoute) {
-          if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST to edit the soundtrack.' });
-          void readBody(req).then(async (body: unknown) => {
-            const request = studioSoundtrackRequestSchema.safeParse(body);
-            if (!request.success) throw new Error(request.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n'));
-            const { film, edit } = request.data;
-            if (film.id !== soundtrackRoute[1]) throw new Error('Soundtrack film does not match the open project.');
-            const rebuilt = await rebuildStudioSoundtrack(film, edit, 'long');
-            sendJson(res, 200, { film: rebuilt });
-          }).catch((error: unknown) => sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) }));
-          return;
-        }
-
-        // Handle /api/design/:id/approve-look (Look stage: captain approval recorded to look.json)
-        // Handle /api/design/:id (the Look stage's design overview and full-film design dispatch)
-        // Handle /api/design/:id/motion (the Look stage's Ask: requests to the agent for a shot, their outcomes, undo)
-        const approveLookRoute = url.match(/^\/api\/design\/([a-z0-9-]+)\/approve-look$/);
-        if (approveLookRoute) {
-          if (req.method !== 'POST') {
-            sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
-            return;
-          }
-          void import('../backend/designSpec/shotTools.ts').then(({ approveLookPlan }) => {
-            const plan = approveLookPlan(approveLookRoute[1]);
-            sendJson(res, 200, { ok: true, approval: plan.approval?.captain ?? null });
-          }).catch(err => sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) }));
-          return;
-        }
-
-        const motionRoute = url.match(/^\/api\/design\/([a-z0-9-]+)\/(?:motion(?:\/([A-Za-z0-9-]+)\/revert)?|shots\/([A-Za-z0-9_-]+)\/motion)$/);
-        if (motionRoute) {
-          const [, filmId, revertId, shotId] = motionRoute;
-          void (async () => {
-            const motion = await import('../backend/designSpec/motionRequests.ts');
-            if (req.method === 'GET' && !revertId && !shotId) return sendJson(res, 200, { ok: true, requests: motion.listMotionRequests(filmId) });
-            if (req.method !== 'POST') return sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
-            if (revertId) return sendJson(res, 200, { ok: true, request: motion.revertMotion(filmId, revertId) });
-            const body = (await readBody(req)) as { prompt?: string; film?: unknown };
-            const film = loadDispatchFilm(filmId, body?.film);
-            if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
-            const { serverDesignCaller } = await import('../backend/designSpec/designer.ts');
-            const request = await motion.requestMotion(film, shotId, String(body?.prompt ?? ''), { llmCaller: await serverDesignCaller(filmId) });
-            sendJson(res, 200, { ok: true, request });
-          })().catch((err) => sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) }));
-          return;
-        }
-
-        const designRoute = url.match(/^\/api\/design\/([a-z0-9-]+)$/);
-        if (designRoute) {
-          const [, filmId] = designRoute;
-          if (req.method === 'GET') {
-            void import('../backend/designSpec/shotTools.ts').then(({ designOverview }) => {
-              const film = readFilm(filmId);
-              if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
-              sendJson(res, 200, { ok: true, overview: designOverview(filmSchema.parse(film)) });
-            }).catch(err => sendFilmReadError(res, err));
-            return;
-          }
-          if (req.method === 'POST') {
-            void readBody(req).then(async (body: any) => {
-              const film = loadDispatchFilm(filmId, body?.film);
-              if (!film) return sendJson(res, 404, { error: `Film "${filmId}" not found` });
-              const { requestFilmDesign } = await import('../backend/designSpec/shotTools.ts');
-              const dispatch = await requestFilmDesign(film);
-              sendJson(res, 200, { ok: true, channels: dispatch.channels, taskId: dispatch.taskId, message: dispatch.message });
-            }).catch(err => sendJson(res, 500, { error: String(err) }));
-            return;
-          }
-          sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
-          return;
-        }
+        // The soundtrack rebuild and the Look stage's design routes (backend/server/routes/design.ts).
+        if (handleDesignRoute(req, res, url)) return;
 
         // The films list, reading and saving a film (backend/server/routes/projects.ts); anything else goes to the next middleware.
         if (handleFilmsRoute(req, res, url)) return;

@@ -39,6 +39,8 @@ const END_WITH_SERVER = '(read -r x; rm -rf "$0"; kill -9 0) <&3 >/dev/null 2>&1
 
 export interface RunLimits {
   timeoutMs: number;
+  /** Hears each piece of stdout while the program still runs. */
+  onOutput?: (text: string) => void;
   /** Stops the run and everything it started. */
   signal?: AbortSignal;
   /** Ends the run, and removes this folder, when the Studio server ends for any reason (not on Windows). */
@@ -68,7 +70,10 @@ export function runAsync(program: string, args: string[], limits: RunLimits, lab
     };
     limits.signal?.addEventListener("abort", stop, { once: true });
     if (limits.signal?.aborted) stop();
-    child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout.push(chunk);
+      limits.onOutput?.(chunk.toString("utf8"));
+    });
     child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.on("exit", () => child.stdio[3]?.destroy());
     child.on("error", (err) => {

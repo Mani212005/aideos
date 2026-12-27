@@ -527,6 +527,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             key={film.id}
             open={boothFilm === film.id && !project.isLoading && !readOnly}
             shortOnly={shortOnly}
+            withShort={made && !shortOnly && film.production?.formats?.length !== 1}
             filmId={film.id}
             filmTitle={film.title}
             initialScript=""

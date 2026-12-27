@@ -1,9 +1,9 @@
 /**
  * File Description: Verifies that Studio preview audio mixing runs on a dedicated audio worker
  * (so first-frame draws never wait behind a soundtrack mix, and actively mixing sessions are not
- * evicted mid-mix) and that async waveform peak extraction matches sync extraction byte-for-byte
- * without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
- * Inputs and outputs: mock workers, synthetic WAV fixtures and a fake ffmpeg -> concurrency, lifecycle and byte-parity assertions.
+ * evicted mid-mix) and that waveform peak extraction does not block the server event loop and runs
+ * at most 2 ffmpeg decodes at once.
+ * Inputs and outputs: mock workers, synthetic WAV fixtures and a fake ffmpeg -> concurrency, lifecycle and waveform assertions.
  * Used by: npm test (found by glob under backend/).
  */
 
@@ -16,7 +16,7 @@ import type { Film } from "../../src/dl/schema";
 import { encodeWav } from "../pcm";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { EmitResult } from "../renderIr/emit";
-import { extractAudioPeaks, extractAudioPeaksAsync } from "../timeline/waveform";
+import { extractAudioPeaksAsync } from "../timeline/waveform";
 import { createPreviewEngine } from "./previewEngine";
 import type { PreviewWorker, WorkerReply } from "./previewWorker";
 
@@ -192,13 +192,12 @@ test("a file of the film that was missing is played as soon as it is back", asyn
   assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
 });
 
-test("extractAudioPeaksAsync produces byte-for-byte identical JSON without blocking the event loop", async () => {
+test("extractAudioPeaksAsync reads a 12 s tone without blocking the event loop", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-parity-"));
   try {
     const wavPath = path.join(tmpDir, "tone-12s.wav");
     writeSineWav(wavPath, 12);
 
-    const syncData = extractAudioPeaks(wavPath, 200);
     let timerTicks = 0;
     const interval = setInterval(() => {
       timerTicks += 1;
@@ -210,7 +209,9 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON without block
       clearInterval(interval);
     }
 
-    assert.equal(JSON.stringify(asyncData), JSON.stringify(syncData), "async waveform JSON must match sync waveform JSON byte-for-byte");
+    assert.equal(asyncData.peaks.length, 200);
+    assert.ok(Math.abs(asyncData.durationSec - 12) < 0.05, `duration ${asyncData.durationSec}`);
+    assert.ok(asyncData.peaks.some((peak) => peak > 0.3), "the tone reads loud, not silent");
     assert.ok(timerTicks >= 1, `expected event-loop timers to keep firing during extractAudioPeaksAsync, got ${timerTicks} ticks`);
 
   } finally {
@@ -232,10 +233,8 @@ test("a waveform that cannot be read is an error, never an invented wave", async
 
     // ffmpeg and ffprobe fail on a file that exists: the route answers 500 so the editor decodes it in the browser.
     await assert.rejects(extractAudioPeaksAsync(broken, 20));
-    assert.throws(() => extractAudioPeaks(broken, 20));
     // A file that is not there fails too, instead of answering a 10 s sine wave.
     await assert.rejects(extractAudioPeaksAsync(path.join(tmpDir, "missing.wav"), 20));
-    assert.throws(() => extractAudioPeaks(path.join(tmpDir, "missing.wav"), 20));
   } finally {
     process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -256,7 +255,6 @@ test("when ffprobe prints no length the length is read from the decoded samples,
     process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
 
     assert.equal((await extractAudioPeaksAsync(clip, 10)).durationSec, 2);
-    assert.equal(extractAudioPeaks(clip, 10).durationSec, 2);
   } finally {
     process.env.PATH = prevPath;
     fs.rmSync(tmpDir, { recursive: true, force: true });

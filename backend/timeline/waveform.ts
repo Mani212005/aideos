@@ -2,7 +2,7 @@
  * File Description: PCM waveform peak extraction for Aideos audio clips.
  * Shells out to ffprobe and ffmpeg to reduce an audio file to normalised amplitude peaks for
  * the Studio server (/api/audio/peaks, asynchronously so the server event loop never stalls, with at
- * most PEAKS_DECODE_SLOTS decodes at once) and offline tooling/tests. It lives apart from
+ * most PEAKS_DECODE_SLOTS decodes at once) and tests. It lives apart from
  * voiceover_engine.ts because it depends on Node built-ins, and voiceover_engine.ts has to stay
  * importable from the browser bundle. When it throws, the route answers 500 and the editor decodes the waveform in the browser instead
  * (see editor/src/components/timeline/useAudioPeaks.ts).
@@ -13,7 +13,7 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createConcurrencyLimit } from "../concurrencyLimit";
-import { defaultTimeoutMs, execFileSyncBounded } from "../proc";
+import { defaultTimeoutMs } from "../proc";
 
 const execFileAsync = promisify(execFile);
 
@@ -102,33 +102,10 @@ function decodeU8PcmAsync(audioFilePath: string): Promise<Buffer> {
 }
 
 /**
- * Extracts normalized peak amplitude buckets from an audio file synchronously using ffprobe and ffmpeg.
- * Produces exactly `numPeaks` float values in the range 0..1 for rendering a waveform canvas.
- */
-export function extractAudioPeaks(audioFilePath: string, numPeaks = 100): WaveformData {
-  // Measure duration via ffprobe without shell interpolation
-  const durOutput = execFileSyncBounded(
-    "ffprobe",
-    ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioFilePath],
-    { encoding: "utf8" },
-  ).trim();
-  // Extract raw 8-bit mono PCM stream without truncated head limit
-  const rawPcm = execFileSyncBounded(
-    "ffmpeg",
-    ["-i", audioFilePath, "-ac", "1", "-ar", String(DECODE_SAMPLE_RATE), "-f", "u8", "-"],
-    { maxBuffer: MAX_PCM_BYTES, stdio: ["ignore", "pipe", "ignore"] },
-  );
-
-  return {
-    peaks: computePeaksFromU8Pcm(rawPcm, numPeaks),
-    durationSec: lengthSec(durOutput, rawPcm),
-  };
-}
-
-/**
- * Non-blocking twin of `extractAudioPeaks` for HTTP handlers so decoding long audio never stalls the server event loop.
+ * Extracts normalized peak amplitude buckets (exactly `numPeaks` values in 0..1) from an audio file with ffprobe and ffmpeg, without
+ * blocking the server event loop while it decodes long audio.
  * At most PEAKS_DECODE_SLOTS decodes run at once, so a timeline asking for many clips cannot start many ffmpeg processes together.
- * Produces byte-for-byte identical peaks and durationSec as `extractAudioPeaks`; a file that cannot be read rejects, as it throws in the sync one.
+ * A file that cannot be read rejects.
  */
 export async function extractAudioPeaksAsync(audioFilePath: string, numPeaks = 100): Promise<WaveformData> {
   // allSettled keeps the slot until both processes have exited, even when one of them fails early.

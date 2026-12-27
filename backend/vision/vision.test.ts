@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import "../testSupport/fixtureVideosDir";
-import { VISION_QUESTIONS, YOU_DECIDE } from "../../src/vision";
+import { askedFormat, VISION_QUESTIONS, YOU_DECIDE } from "../../src/vision";
 import { initChannelProfile } from "../channels/store";
 import { environment } from "../env";
 import { filmContextText } from "../filmContext";
@@ -68,6 +68,12 @@ test("the owner may leave a choice to the agent, except the channel and the voic
   saveVision(slug, { music: "slow piano" }, "an agent");
   assert.equal(readVision(slug)?.answers.channel, "story-lab", "changing one answer lost another");
   assert.match(filmContextText(slug), /slow piano/, "agents are not told the answer");
+});
+
+// The owner's wish (2026-12-27): a film planned tall has one script and one recording, so it is made in that shape alone.
+test("the answer about the shape says when a film has only one", () => {
+  const asked = ["About 2 minutes, tall", "60 seconds, vertical", "3 minutes, wide", "90 seconds, wide and tall", "a short film", "You decide"].map((shape) => askedFormat({ shape }));
+  assert.deepEqual(asked, ["reel", "reel", "long", undefined, undefined, undefined]);
 });
 
 test("a run cannot use another voice than the one the owner chose", () => {
