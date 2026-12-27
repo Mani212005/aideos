@@ -247,16 +247,23 @@ export type Node =
   | z.infer<typeof endCardNodeSchema>
   | GroupNode;
 
-const groupNodeSchema = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchema); },
-});
+// The group node of one Render IR version: its children are that version's nodes, and `extra` adds fields before them
+// (`/12`'s clip), in the order the committed JSON Schemas list them.
+function groupSchemaOf<E extends z.ZodRawShape = Record<never, never>>(children: () => z.ZodType<Node>, extra: E = {} as E) {
+  return z.strictObject({
+    kind: z.literal("group"),
+    ...nodeBase,
+    x: z.number(),
+    y: z.number(),
+    scale: z.number().gt(0),
+    rotation: z.number(),
+    tracks: z.array(nodeTrackSchema),
+    ...extra,
+    get children(): z.ZodArray<z.ZodType<Node>> { return z.array(children()); },
+  });
+}
+
+const groupNodeSchema = groupSchemaOf(() => nodeSchema);
 
 /** Any node; `kind` selects the variant. */
 export const nodeSchema: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -484,16 +491,7 @@ export type Stage3dNode = z.infer<typeof stage3dNodeSchemaV13>;
 export type StageMaterial = z.infer<typeof stageMaterialSchema>;
 export type MeshAsset = z.infer<typeof meshAssetSchema>;
 
-const groupNodeSchemaV2 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV2); },
-});
+const groupNodeSchemaV2 = groupSchemaOf(() => nodeSchemaV2);
 
 /** Any `/2` node; the stage3d node is allowed only at the top of the stage (a cross-reference rule). */
 export const nodeSchemaV2: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -516,17 +514,11 @@ export const assetSchemaV2 = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/2` document: `/1` plus the stage3d node and the mesh asset. */
-export const renderIrSchemaV2 = z.strictObject({
+export const renderIrSchemaV2 = renderIrSchema.extend({
   schema: z.literal(RENDER_IR_VERSION_2),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
   assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV2),
   overlay: z.array(nodeSchemaV2),
-  audio: z.array(audioClipSchema),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -563,16 +555,7 @@ export const imageNodeSchema = z.strictObject({
 
 export type ImageNode = z.infer<typeof imageNodeSchema>;
 
-const groupNodeSchemaV3 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV3); },
-});
+const groupNodeSchemaV3 = groupSchemaOf(() => nodeSchemaV3);
 
 /** Any `/3` node; an image node is drawn only on the stage (a cross-reference rule). */
 export const nodeSchemaV3: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -588,26 +571,15 @@ export const nodeSchemaV3: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/3` document: `/2` plus the image node. Its assets are `/2`'s (the image asset already exists in `/1`). */
-export const renderIrSchemaV3 = z.strictObject({
+export const renderIrSchemaV3 = renderIrSchemaV2.extend({
   schema: z.literal(RENDER_IR_VERSION_3),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
-  assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV3),
   overlay: z.array(nodeSchemaV3),
-  audio: z.array(audioClipSchema),
 });
 
 
 // /4 adds an opt-in shutter and per-glyph tracks, preserving older closed schemas.
-const groupNodeSchemaV4 = z.strictObject({
-  kind: z.literal("group"), ...nodeBase, x: z.number(), y: z.number(), scale: z.number().gt(0),
-  rotation: z.number(), tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV4); },
-});
+const groupNodeSchemaV4 = groupSchemaOf(() => nodeSchemaV4);
 
 /** Nodes supported by /4, including text with shaped-glyph tracks. */
 export const nodeSchemaV4: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -616,12 +588,10 @@ export const nodeSchemaV4: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The /4 document, with a bounded number of evenly spaced shutter samples. */
-export const renderIrSchemaV4 = z.strictObject({
+export const renderIrSchemaV4 = renderIrSchemaV3.extend({
   schema: z.literal(RENDER_IR_VERSION_4),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size, formats: perFormat(size), background: color, assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(), stage: z.array(nodeSchemaV4), overlay: z.array(nodeSchemaV4),
-  audio: z.array(audioClipSchema),
+  stage: z.array(nodeSchemaV4),
+  overlay: z.array(nodeSchemaV4),
   shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
 });
 
@@ -682,16 +652,7 @@ export const svgNodeSchemaV5 = z.strictObject({
   colorTracks: z.array(colorTrackSchema).optional(),
 });
 
-const groupNodeSchemaV5 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV5); },
-});
+const groupNodeSchemaV5 = groupSchemaOf(() => nodeSchemaV5);
 
 /** Any `/5` node: `/4`'s (text with glyph tracks) with the `/5` svg node. */
 export const nodeSchemaV5: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -707,18 +668,10 @@ export const nodeSchemaV5: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/5` document: `/4` (glyph tracks, the optional shutter) plus colour tracks and the dash offset track on svg nodes. */
-export const renderIrSchemaV5 = z.strictObject({
+export const renderIrSchemaV5 = renderIrSchemaV4.extend({
   schema: z.literal(RENDER_IR_VERSION_5),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
-  assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV5),
   overlay: z.array(nodeSchemaV5),
-  audio: z.array(audioClipSchema),
-  shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
 });
 
 /** Optional native-only effects. A transition reveals or covers the scene with a solid colour. */
@@ -817,16 +770,7 @@ export const textShadowSchema = z.strictObject({ dx: z.number(), dy: z.number(),
 /** A `/9` text node: `/4`'s plus an optional text shadow. */
 export const textNodeSchemaV9 = textNodeSchemaV4.extend({ shadow: textShadowSchema.optional() });
 
-const groupNodeSchemaV9 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV9); },
-});
+const groupNodeSchemaV9 = groupSchemaOf(() => nodeSchemaV9);
 
 /** Any `/9` node: `/5`'s with the video node and the shadowed text node; a video node is drawn only in frame space (a cross-reference rule). */
 export const nodeSchemaV9: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -899,16 +843,7 @@ export type ProjectionLayer = z.infer<typeof projectionLayerSchema>;
 /** A `/10` svg node: `/5`'s plus the optional projection (a cross-reference rule keeps it on the stage). */
 export const svgNodeSchemaV10 = svgNodeSchemaV5.extend({ projection: projectionSchema.optional() });
 
-const groupNodeSchemaV10 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV10); },
-});
+const groupNodeSchemaV10 = groupSchemaOf(() => nodeSchemaV10);
 
 /** Any `/10` node: `/9`'s with the `/10` svg node. */
 export const nodeSchemaV10: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -949,17 +884,9 @@ export const renderIrSchemaV11 = renderIrSchemaV10.extend({
 // cover` frame image and its caption with `overflow: hidden`).
 // ---------------------------------------------------------------------------------------------
 
-const groupNodeSchemaV12 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
+const groupNodeSchemaV12 = groupSchemaOf(() => nodeSchemaV12, {
   /** The box, per format and in the group's own coordinates (after its placement and tracks), outside which its children are not drawn. */
   clip: perFormat(box).optional(),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV12); },
 });
 
 /** Any `/12` node: `/10`'s with the group that may clip. */
