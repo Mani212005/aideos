@@ -1,7 +1,7 @@
 /**
  * File Description: Voiceover synthesis for the studio's /api/generate-voiceover route.
  * Inputs and outputs: narration text and voice preferences -> synthesized WAV audio buffer via provider chain.
- * Used by: editor/vite.config.ts (api/generate-voiceover, api/narration), backend/voiceSynthesis.test.ts.
+ * Used by: editor/vite.config.ts (api/generate-voiceover), backend/server/routes/scripts.ts (api/narration), backend/voiceSynthesis.test.ts.
  *
  * A vcd studio voice (My voice) goes only to the local vcd service and never falls through to
  * another provider. Other voices try providers in order: local Kokoro (for kokoro-* voices when

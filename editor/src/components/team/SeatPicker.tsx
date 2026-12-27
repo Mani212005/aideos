@@ -8,11 +8,8 @@ import { useId, type ReactNode } from "react";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { cn } from "../ui";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
-import { effortWord, inSentence, seatWords, whyNot } from "./teamWords";
+import { effortWord, inSentence, MAKERS_OWN, seatWords, whyNot } from "./teamWords";
 import { onArrows, usePopover } from "./usePopover";
-
-/** The model id some makers list for their own choice; the first row says that already. */
-const MAKERS_OWN = "default";
 
 interface Choice {
   key: string;

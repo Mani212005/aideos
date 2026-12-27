@@ -4,6 +4,7 @@
  * Used by: backend/audio/voiceBooth/autoTrim.ts, backend/preview/voiceBoothRoutes.ts and backend/audio/voiceBooth/voiceContinuity.test.ts.
  */
 
+import { biquad, section } from "./biquad";
 import type { Span } from "./trimPlan";
 
 /** Analysis frame length in seconds: 10 ms resolves breaths, onsets and digital gaps. */
@@ -124,26 +125,8 @@ function assertPcm(samples: Float32Array, rate: number, channels: number): void 
 
 // Low-passes the mono mix at 2.5 kHz with two cascaded Butterworth biquads (24 dB per octave), so each frame's low-band share can be measured.
 function lowBand(mono: Float32Array, rate: number): Float32Array {
-  const w = (2 * Math.PI * 2500) / rate;
-  const alpha = Math.sin(w) / Math.SQRT2;
-  const a0 = 1 + alpha;
-  const b0 = (1 - Math.cos(w)) / 2 / a0;
-  const b1 = (1 - Math.cos(w)) / a0;
-  const a1 = (-2 * Math.cos(w)) / a0;
-  const a2 = (1 - alpha) / a0;
-  let out = mono;
-  for (let pass = 0; pass < 2; pass++) {
-    const input = out;
-    out = new Float32Array(input.length);
-    let [x1, x2, y1, y2] = [0, 0, 0, 0];
-    for (let i = 0; i < input.length; i++) {
-      const x = input[i];
-      const y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
-      [x2, x1, y2, y1] = [x1, x, y1, y];
-      out[i] = y;
-    }
-  }
-  return out;
+  const low = section("low", 2500, Math.SQRT1_2, rate);
+  return biquad(biquad(mono, low), low);
 }
 
 // Cuts the mono mix into 10 ms frames with level, low-band energy share and a digital-silence flag.

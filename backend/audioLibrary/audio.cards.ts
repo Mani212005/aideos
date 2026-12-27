@@ -35,7 +35,6 @@ function itemCard(item: AudioItem): ToolCard {
   };
 }
 
-// Lists the cards of every item in the library.
 export function audioItemCards(library: AudioLibrary): ToolCard[] {
   return library.items.map(itemCard);
 }

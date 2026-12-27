@@ -1,7 +1,7 @@
 /**
  * File Description: The one-shot driver: runs one task as a single headless command (Claude and Codex today), waits
- * for the process group to exit and keeps the tail of its output. It is the temporary driver for the agents that have no
- * streaming driver yet; each agent leaves it when its own driver lands.
+ * for the process group to exit and keeps the tail of its output. It drives the Studio tasks outside a conversation and is the
+ * process runner under claudeChatDriver.
  * Inputs and outputs: a prompt, scratch folder, environment and abort signal -> one outcome (exit code and output tail).
  * Used by: backend/agentRun/runner.ts, backend/agentRun/claudeChatDriver.ts.
  */

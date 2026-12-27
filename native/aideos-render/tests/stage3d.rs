@@ -9,7 +9,7 @@ use std::sync::Arc;
 use aideos_render::{Format, RenderError, Renderer, StageBackend};
 use serde_json::{json, Value};
 
-use common::pixel;
+use common::{at, pixel};
 
 /// The film background, #0B0D10.
 const BACKGROUND: [u8; 4] = [0x0B, 0x0D, 0x10, 0xFF];
@@ -158,14 +158,7 @@ impl Scene {
 
     /// Writes the package (IR, mesh file) into a scratch directory and returns the IR path and package directory.
     fn write(&self, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = common::scratch_dir(name);
-        std::fs::create_dir_all(dir.join("meshes")).expect("create meshes");
-        std::fs::write(dir.join("meshes/stage.mesh"), mesh_bytes(&self.parts))
-            .expect("write the mesh");
-        let ir = dir.join("render.json");
-        std::fs::write(&ir, serde_json::to_vec(&self.ir()).expect("serialize"))
-            .expect("write the IR");
-        (ir, dir)
+        common::write_stage_package(name, mesh_bytes(&self.parts), &self.ir())
     }
 
     /// Opens a renderer over the scene.
@@ -229,15 +222,6 @@ fn cube(id: &'static str, h: f32) -> Part {
         uvs: None,
         indices,
     }
-}
-
-/// The 320 x 180 frame's pixel for a world point: the scene is covered at 1/6, so world (x, y) lands at (160 + x / 6, 90 - y / 6).
-fn at(frame: &aideos_render::RenderedFrame, wx: f32, wy: f32) -> [u8; 4] {
-    pixel(
-        frame,
-        (160.0 + wx / 6.0).floor() as u32,
-        (90.0 - wy / 6.0).floor() as u32,
-    )
 }
 
 /// A big triangle around the origin: 600 units is 100 px.

@@ -250,12 +250,13 @@ function placeScene(scene: Scene, map: TimeMap, end: number): Scene {
   };
 }
 
-/** Compares two values as a file holds them, whatever the order of their fields. */
-export function sameValue(a: unknown, b: unknown): boolean {
+/** Compares two values as a file holds them, whatever the order of their fields. `room` says how far apart the numbers of a field may be. */
+export function sameValue(a: unknown, b: unknown, room?: (field: string) => number, field = ""): boolean {
   if (Object.is(a, b)) return true;
+  if (room && typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= room(field);
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
   const [x, y] = [a, b] as Array<Record<string, unknown>>;
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => sameValue(x[key], y[key]));
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((key) => sameValue(x[key], y[key], room, key));
 }
 
 /** Moves the moments a design left without a sound; one that was cut out goes with its picture. */

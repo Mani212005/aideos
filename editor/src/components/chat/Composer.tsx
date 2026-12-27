@@ -38,6 +38,8 @@ interface ComposerProps {
   /** True while a message is being worked on; comments wait until then. */
   busy: boolean;
   comments: FilmComments;
+  /** What the field says for the team, which gets the words alone, without a moment or pictures; null when one agent gets them. */
+  forTeam: string | null;
   /** Who works on the message, and the way to change it. */
   picker: React.ReactNode;
   onSend: (draft: DraftMessage) => Promise<string | null>;
@@ -67,7 +69,7 @@ function Chip({ children, onRemove, removeLabel }: { children: React.ReactNode; 
 }
 
 /** The message field with everything that goes along. */
-export function Composer({ film, agentName, disabled, busy, comments, picker, onSend }: ComposerProps) {
+export function Composer({ film, agentName, disabled, busy, comments, forTeam, picker, onSend }: ComposerProps) {
   const [text, setText] = useState(() => storedDraft(film.id));
   const [references, setReferences] = useState<string[]>([]);
   const [withMoment, setWithMoment] = useState(true);
@@ -126,12 +128,12 @@ export function Composer({ film, agentName, disabled, busy, comments, picker, on
     if (!ready || sending || disabled) return;
     setSending(true);
     setProblem(null);
-    const picture = withMoment && going.length === 0 ? filmPicture(film.picture()) : null;
+    const picture = withMoment && !forTeam && going.length === 0 ? filmPicture(film.picture()) : null;
     const refused = going.length > 0
       ? await comments.send(going.map(({ id }) => id), { text: words, references })
       : await onSend({
         text: words,
-        ...(withMoment ? { moment: film.moment } : {}),
+        ...(withMoment && !forTeam ? { moment: film.moment } : {}),
         pictures: [...(picture ? [{ kind: "moment" as const, dataUrl: picture }] : []), ...references.map((dataUrl) => ({ kind: "reference" as const, dataUrl }))],
       });
     setSending(false);
@@ -168,12 +170,12 @@ export function Composer({ film, agentName, disabled, busy, comments, picker, on
         <textarea
           ref={field}
           data-testid="chat-field"
-          aria-label={`Write to ${agentName}`}
+          aria-label={forTeam ? "Write to your team" : `Write to ${agentName}`}
           rows={going.length > 0 ? 1 : 2}
           maxLength={MAX_CHAT_TEXT}
           readOnly={sending}
           value={text}
-          placeholder={going.length > 0 ? "Add something, or just send" : comments.all.length > 0 ? `Tell ${agentName} what to change...` : "Say what to change, or click the film"}
+          placeholder={forTeam ?? (going.length > 0 ? "Add something, or just send" : comments.all.length > 0 ? `Tell ${agentName} what to change...` : "Say what to change, or click the film")}
           onChange={(event) => {
             if (!text) film.onWrite();
             write(event.target.value);
@@ -203,7 +205,7 @@ export function Composer({ film, agentName, disabled, busy, comments, picker, on
             ))}
           </ul>
         ) : null}
-        {going.length > 0 ? null : (
+        {going.length > 0 || forTeam ? null : (
           <div className="flex min-w-0 flex-wrap gap-1">
             {withMoment ? (
               <Chip onRemove={() => setWithMoment(false)} removeLabel="Leave out this moment">
@@ -217,9 +219,11 @@ export function Composer({ film, agentName, disabled, busy, comments, picker, on
         {going.length > 0 && busy ? <p role="status" className="px-1 font-sans text-xs text-ink-soft">{agentName} is still working. You can send this when it is done.</p> : null}
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">{picker}</div>
-          <Button tone="ghost" size="sm" iconOnly onClick={() => files.current?.click()} title="Add a picture" aria-label="Add a picture">
-            <ImagePlus className="h-4 w-4" aria-hidden />
-          </Button>
+          {forTeam ? null : (
+            <Button tone="ghost" size="sm" iconOnly onClick={() => files.current?.click()} title="Add a picture" aria-label="Add a picture">
+              <ImagePlus className="h-4 w-4" aria-hidden />
+            </Button>
+          )}
           <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => { void addPictures([...(event.target.files ?? [])]); event.target.value = ""; }} />
           <Button type="submit" tone="primary" size="md" iconOnly={going.length === 0} className={going.length > 0 ? "px-3" : undefined} disabled={disabled || sending || !ready}
             title={going.length === 0 ? "Send (Enter)" : busy ? `Waits until ${agentName} is done` : "Send your comments (Cmd+Enter)"} aria-label={going.length === 0 ? "Send" : undefined}>

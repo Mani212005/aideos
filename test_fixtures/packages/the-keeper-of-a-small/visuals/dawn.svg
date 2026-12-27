@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <linearGradient id="dawng" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3a3a" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#6b6b6b" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#a8a8a8" stop-opacity="0.8"/>
+    </linearGradient>
+  </defs>
+  <g id="dawnAll" opacity="0">
+    <rect x="-300" y="-200" width="600" height="283.3" fill="url(#dawng)"/>
+  </g>
+</svg>

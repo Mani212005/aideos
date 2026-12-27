@@ -1,0 +1,949 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "the-keeper-of-a-small",
+  "title": "Forty years of light",
+  "fps": 30,
+  "accent": "#10B981",
+  "theme": {
+    "background": "smooth-dark",
+    "fontFamily": "geist",
+    "storyStyle": "script-metaphor",
+    "cameraAngle": "isometric",
+    "accent": "#10B981",
+    "drawnWith": [
+      "#FF6B00"
+    ]
+  },
+  "chapters": [
+    "The keeper of a small li",
+    "One foggy night he count",
+    "Then he read the log aga"
+  ],
+  "canvas": {
+    "nodes": [
+      {
+        "id": "the-keeper-of-a-small-lighthouse",
+        "label": "The keeper of a small li",
+        "sub": "Key concept",
+        "x": -200,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      },
+      {
+        "id": "one-foggy-night-he-counted-a-ship",
+        "label": "One foggy night he count",
+        "sub": "Key concept",
+        "x": 60,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      },
+      {
+        "id": "then-he-read-the-log-again",
+        "label": "Then he read the log aga",
+        "sub": "Key concept",
+        "x": 320,
+        "y": -100,
+        "w": 230,
+        "h": 68
+      }
+    ],
+    "edges": [
+      {
+        "from": "the-keeper-of-a-small-lighthouse",
+        "to": "one-foggy-night-he-counted-a-ship",
+        "dashed": false
+      },
+      {
+        "from": "one-foggy-night-he-counted-a-ship",
+        "to": "then-he-read-the-log-again",
+        "dashed": false
+      }
+    ]
+  },
+  "scene": {
+    "schemaVersion": "1.0.0",
+    "sceneId": "the-keeper-of-a-small",
+    "fps": 30,
+    "durationFrames": 737,
+    "audioSource": "videos/the-keeper-of-a-small/voiceover.wav",
+    "audioDurationMs": 24565,
+    "sceneSize": {
+      "w": 1920,
+      "h": 1920
+    },
+    "camera": {
+      "keyframes": [
+        {
+          "frame": 0,
+          "center": {
+            "x": 900,
+            "y": 900
+          },
+          "zoom": 1,
+          "rotation": 0
+        },
+        {
+          "frame": 160,
+          "center": {
+            "x": 1080,
+            "y": 930
+          },
+          "zoom": 1.2,
+          "rotation": 0
+        },
+        {
+          "frame": 235,
+          "center": {
+            "x": 1090,
+            "y": 960
+          },
+          "zoom": 1.2,
+          "rotation": 0
+        },
+        {
+          "frame": 292,
+          "center": {
+            "x": 1130,
+            "y": 1030
+          },
+          "zoom": 1.3,
+          "rotation": 0
+        },
+        {
+          "frame": 408,
+          "center": {
+            "x": 1130,
+            "y": 1030
+          },
+          "zoom": 1.3,
+          "rotation": 0
+        },
+        {
+          "frame": 465,
+          "center": {
+            "x": 1050,
+            "y": 1000
+          },
+          "zoom": 1,
+          "rotation": 0
+        },
+        {
+          "frame": 505,
+          "center": {
+            "x": 1050,
+            "y": 1000
+          },
+          "zoom": 1,
+          "rotation": 0
+        },
+        {
+          "frame": 549,
+          "center": {
+            "x": 1090,
+            "y": 900
+          },
+          "zoom": 1.15,
+          "rotation": 0
+        },
+        {
+          "frame": 615,
+          "center": {
+            "x": 1090,
+            "y": 900
+          },
+          "zoom": 1.15,
+          "rotation": 0
+        },
+        {
+          "frame": 677,
+          "center": {
+            "x": 1000,
+            "y": 930
+          },
+          "zoom": 1.1,
+          "rotation": 0
+        },
+        {
+          "frame": 736,
+          "center": {
+            "x": 960,
+            "y": 930
+          },
+          "zoom": 1,
+          "rotation": 0
+        }
+      ]
+    },
+    "background": {
+      "assetId": "background",
+      "svgSource": "videos/the-keeper-of-a-small/visuals/ground.svg",
+      "layer": 0,
+      "position": {
+        "x": 960,
+        "y": 960
+      },
+      "scale": 4.8,
+      "rotation": 0,
+      "opacity": 1
+    },
+    "props": [
+      {
+        "assetId": "dawn",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/dawn.svg",
+        "layer": 1,
+        "position": {
+          "x": 960,
+          "y": 760
+        },
+        "scale": 4.8,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "dawn-motion",
+          "clips": [
+            {
+              "clipId": "dawn-in",
+              "targets": [
+                "dawnAll"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 0.8,
+              "startFrame": 428,
+              "durationFrames": 77
+            },
+            {
+              "clipId": "dawn-out",
+              "targets": [
+                "dawnAll"
+              ],
+              "property": "opacity",
+              "from": 0.8,
+              "to": 0,
+              "startFrame": 505,
+              "durationFrames": 46
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "beam",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/beam.svg",
+        "layer": 2,
+        "position": {
+          "x": 960,
+          "y": 900
+        },
+        "scale": 3,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "beam-motion",
+          "clips": [
+            {
+              "clipId": "beam-slide-in",
+              "targets": [
+                "beam-slide"
+              ],
+              "property": "translateX",
+              "from": -500,
+              "to": 0,
+              "startFrame": 0,
+              "durationFrames": 35,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "beam-sway",
+              "targets": [
+                "beamAll"
+              ],
+              "property": "rotate",
+              "from": -1,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 737,
+              "easing": "linear",
+              "origin": {
+                "x": -120,
+                "y": -53.3
+              }
+            },
+            {
+              "clipId": "lamp-off-beam",
+              "targets": [
+                "beamAll"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0,
+              "startFrame": 615,
+              "durationFrames": 25
+            },
+            {
+              "clipId": "lamp-on-beam",
+              "targets": [
+                "beamAll"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 658,
+              "durationFrames": 19
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "passers",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/passers.svg",
+        "layer": 3,
+        "position": {
+          "x": 1150,
+          "y": 1100
+        },
+        "scale": 1,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "passers-motion",
+          "clips": [
+            {
+              "clipId": "a-in",
+              "targets": [
+                "passerA"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 0,
+              "durationFrames": 12
+            },
+            {
+              "clipId": "a-move",
+              "targets": [
+                "passerA"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": -440,
+              "startFrame": 0,
+              "durationFrames": 106,
+              "easing": "linear"
+            },
+            {
+              "clipId": "a-out",
+              "targets": [
+                "passerA"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0,
+              "startFrame": 89,
+              "durationFrames": 17
+            },
+            {
+              "clipId": "b-in",
+              "targets": [
+                "passerB"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 47,
+              "durationFrames": 12
+            },
+            {
+              "clipId": "b-move",
+              "targets": [
+                "passerB"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": -440,
+              "startFrame": 47,
+              "durationFrames": 94,
+              "easing": "linear"
+            },
+            {
+              "clipId": "b-out",
+              "targets": [
+                "passerB"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0,
+              "startFrame": 125,
+              "durationFrames": 16
+            },
+            {
+              "clipId": "c-in",
+              "targets": [
+                "passerC"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 82,
+              "durationFrames": 12
+            },
+            {
+              "clipId": "c-move",
+              "targets": [
+                "passerC"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": -440,
+              "startFrame": 82,
+              "durationFrames": 94,
+              "easing": "linear"
+            },
+            {
+              "clipId": "c-out",
+              "targets": [
+                "passerC"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0,
+              "startFrame": 160,
+              "durationFrames": 16
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "phantom",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/phantom.svg",
+        "layer": 4,
+        "position": {
+          "x": 1326,
+          "y": 1128
+        },
+        "scale": 2,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "phantom-motion",
+          "clips": [
+            {
+              "clipId": "hull-appears",
+              "targets": [
+                "hullAll"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 0.75,
+              "startFrame": 292,
+              "durationFrames": 34
+            },
+            {
+              "clipId": "lamp-off-hull",
+              "targets": [
+                "hullAll"
+              ],
+              "property": "opacity",
+              "from": 0.75,
+              "to": 0,
+              "startFrame": 640,
+              "durationFrames": 8
+            },
+            {
+              "clipId": "lamp-on-hull",
+              "targets": [
+                "hullAll"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 0.75,
+              "startFrame": 677,
+              "durationFrames": 10
+            },
+            {
+              "clipId": "hull-fades",
+              "targets": [
+                "hullAll"
+              ],
+              "property": "opacity",
+              "from": 0.75,
+              "to": 0,
+              "startFrame": 712,
+              "durationFrames": 25
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "fog",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/fog.svg",
+        "layer": 5,
+        "position": {
+          "x": 960,
+          "y": 1050
+        },
+        "scale": 3.2,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "fog-motion",
+          "clips": [
+            {
+              "clipId": "fog-in",
+              "targets": [
+                "fogAll"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 235,
+              "durationFrames": 23
+            },
+            {
+              "clipId": "fog-drift-ac",
+              "targets": [
+                "fogA",
+                "fogC"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": -40,
+              "startFrame": 235,
+              "durationFrames": 502,
+              "easing": "linear"
+            },
+            {
+              "clipId": "fog-drift-b",
+              "targets": [
+                "fogB"
+              ],
+              "property": "translateX",
+              "from": 0,
+              "to": 40,
+              "startFrame": 235,
+              "durationFrames": 502,
+              "easing": "linear"
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "phantom-light",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/phantomlight.svg",
+        "layer": 6,
+        "position": {
+          "x": 1290,
+          "y": 1080
+        },
+        "scale": 2,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "phantom-light-motion",
+          "clips": [
+            {
+              "clipId": "lamp-appears",
+              "targets": [
+                "phantom-light-all"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 275,
+              "durationFrames": 17
+            },
+            {
+              "clipId": "lamp-swells",
+              "targets": [
+                "phantom-glow"
+              ],
+              "property": "scale",
+              "from": 1,
+              "to": 1.6,
+              "startFrame": 344,
+              "durationFrames": 26,
+              "origin": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "clipId": "lamp-off-ship",
+              "targets": [
+                "phantom-light-all"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0,
+              "startFrame": 640,
+              "durationFrames": 8
+            },
+            {
+              "clipId": "lamp-on-ship",
+              "targets": [
+                "phantom-light-all"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 677,
+              "durationFrames": 10
+            },
+            {
+              "clipId": "pulse-ship-up",
+              "targets": [
+                "phantom-lamp"
+              ],
+              "property": "scale",
+              "from": 1,
+              "to": 1.3,
+              "startFrame": 718,
+              "durationFrames": 19,
+              "origin": {
+                "x": 0,
+                "y": 0
+              }
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "lighthouse",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/lighthouse.svg",
+        "layer": 7,
+        "position": {
+          "x": 600,
+          "y": 860
+        },
+        "scale": 2,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "lighthouse-motion",
+          "clips": [
+            {
+              "clipId": "lighthouse-slide-in",
+              "targets": [
+                "lighthouse-slide"
+              ],
+              "property": "translateX",
+              "from": -500,
+              "to": 0,
+              "startFrame": 0,
+              "durationFrames": 35,
+              "easing": "expoOut"
+            },
+            {
+              "clipId": "lamp-off-core",
+              "targets": [
+                "lamp-core",
+                "lamp-glow"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0.08,
+              "startFrame": 615,
+              "durationFrames": 25
+            },
+            {
+              "clipId": "lamp-on-core",
+              "targets": [
+                "lamp-core",
+                "lamp-glow"
+              ],
+              "property": "opacity",
+              "from": 0.08,
+              "to": 1,
+              "startFrame": 658,
+              "durationFrames": 19
+            },
+            {
+              "clipId": "pulse-keeper-up",
+              "targets": [
+                "lamp-core"
+              ],
+              "property": "scale",
+              "from": 1,
+              "to": 1.3,
+              "startFrame": 718,
+              "durationFrames": 19,
+              "origin": {
+                "x": 0,
+                "y": -60
+              }
+            }
+          ]
+        }
+      },
+      {
+        "assetId": "logbook",
+        "svgSource": "videos/the-keeper-of-a-small/visuals/logbook.svg",
+        "layer": 8,
+        "position": {
+          "x": 1250,
+          "y": 700
+        },
+        "scale": 2,
+        "rotation": 0,
+        "opacity": 1,
+        "animation": {
+          "timelineId": "logbook-motion",
+          "clips": [
+            {
+              "clipId": "tally-1",
+              "targets": [
+                "r1"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 114,
+              "durationFrames": 11
+            },
+            {
+              "clipId": "tally-2",
+              "targets": [
+                "r2"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 125,
+              "durationFrames": 10
+            },
+            {
+              "clipId": "tally-3",
+              "targets": [
+                "r3"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 135,
+              "durationFrames": 22
+            },
+            {
+              "clipId": "tally-rest",
+              "targets": [
+                "r4",
+                "r5",
+                "r6",
+                "r7"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 160,
+              "durationFrames": 23,
+              "staggerFrames": 5
+            },
+            {
+              "clipId": "log-rule",
+              "targets": [
+                "logRule"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 189,
+              "durationFrames": 40
+            },
+            {
+              "clipId": "entry-4",
+              "targets": [
+                "p4"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 292,
+              "durationFrames": 34
+            },
+            {
+              "clipId": "entry-6-7",
+              "targets": [
+                "p6",
+                "p7"
+              ],
+              "property": "drawOn",
+              "from": 0,
+              "to": 1,
+              "startFrame": 549,
+              "durationFrames": 25,
+              "staggerFrames": 6
+            },
+            {
+              "clipId": "fog-dots",
+              "targets": [
+                "f4",
+                "f6",
+                "f7"
+              ],
+              "property": "opacity",
+              "from": 0,
+              "to": 1,
+              "startFrame": 593,
+              "durationFrames": 22,
+              "staggerFrames": 6
+            },
+            {
+              "clipId": "log-dims",
+              "targets": [
+                "logAll"
+              ],
+              "property": "opacity",
+              "from": 1,
+              "to": 0.25,
+              "startFrame": 718,
+              "durationFrames": 19
+            }
+          ]
+        }
+      }
+    ],
+    "actors": []
+  },
+  "plainGround": {
+    "reason": "A drawn night coast: dark sky with a few stars, a black sea and a thin horizon, so every orange light is the brightest thing in the frame."
+  },
+  "direction": "canvas",
+  "design": {
+    "source": "agent",
+    "brief": {
+      "concept": "A keeper counts ships for forty years and finds that the one ship nobody else saw was his own lamp, answered by the fog.",
+      "throughLine": "One orange point of light, then the same point again at the far end of its own beam.",
+      "motifs": [
+        "the lamp",
+        "the beam that ends at the ship",
+        "the log with its orange entries",
+        "the fog"
+      ]
+    }
+  },
+  "shots": [
+    {
+      "id": "the-keeper-of-a-small-lighthouse",
+      "position": 0,
+      "start": 0,
+      "end": 7.429,
+      "startSec": 0,
+      "dur": 7.429,
+      "stage": "none",
+      "look": "the-keeper-of-a-small-lighthouse",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "The keeper of a small lighthouse counted every ship that passed at night. He wrote each one in a log. Forty years, and never a mistake.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "one-foggy-night-he-counted-a-ship",
+      "position": 7.429,
+      "start": 0,
+      "end": 9.408,
+      "startSec": 7.429,
+      "dur": 9.408,
+      "stage": "none",
+      "look": "one-foggy-night-he-counted-a-ship",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "One foggy night he counted a ship that nobody else saw. It had one bright lamp, and it stood still. He waited until morning, but it never came closer.",
+      "speed": 1,
+      "blocks": []
+    },
+    {
+      "id": "then-he-read-the-log-again",
+      "position": 16.837,
+      "start": 0,
+      "end": 7.728,
+      "startSec": 16.837,
+      "dur": 7.728,
+      "stage": "none",
+      "look": "then-he-read-the-log-again",
+      "move": "cut",
+      "drift": true,
+      "zoom": 1,
+      "scriptText": "Then he read the log again. The ship came only when the fog was thick, and only when his own lamp was lit. He had been counting his own light.",
+      "speed": 1,
+      "blocks": []
+    }
+  ],
+  "production": {
+    "cta": "off",
+    "narrationRate": 1,
+    "tempo": "free",
+    "narrator": "other"
+  },
+  "voiceover": {
+    "src": "videos/the-keeper-of-a-small/voiceover.wav",
+    "volume": 1,
+    "speed": 1,
+    "version": "1798375058838",
+    "durationSec": 24.565,
+    "voice": "macos-daniel"
+  },
+  "captionPlacement": {
+    "long": {
+      "x": 0.5,
+      "y": 0.7,
+      "locked": false
+    }
+  },
+  "captions": "WEBVTT\n\n00:00:00.000 --> 00:00:01.843\nThe keeper of a small lighthouse counted\n\n00:00:01.843 --> 00:00:03.704\nevery ship that passed at night.\n\n00:00:03.814 --> 00:00:05.222\nHe wrote each one in a log.\n\n00:00:05.332 --> 00:00:07.629\nForty years without a mistake.\n\n00:00:07.829 --> 00:00:09.532\nOne foggy night he counted a ship\n\n00:00:09.532 --> 00:00:10.876\nthat nobody else saw.\n\n00:00:10.986 --> 00:00:12.835\nIt had one bright lamp, and it\n\n00:00:12.835 --> 00:00:13.594\nstood still.\n\n00:00:13.704 --> 00:00:15.868\nHe waited until morning, but it never\n\n00:00:15.868 --> 00:00:16.637\ncame closer.\n\n00:00:16.837 --> 00:00:18.201\nThen he read the log again.\n\n00:00:18.311 --> 00:00:19.964\nThe ship came only when the fog\n\n00:00:19.964 --> 00:00:21.731\nwas thick, and only when his own\n\n00:00:21.731 --> 00:00:22.579\nlamp was lit.\n\n00:00:22.689 --> 00:00:24.565\nHe had been counting his own light.\n",
+  "soundtrack": {
+    "library": "776ec91a957268ad1c48921afc717106a21233d192aec91e34e06de0f3a84812",
+    "sections": [
+      {
+        "role": "explain",
+        "item": "mk-184",
+        "sha256": "3ffae7ccd5ea6f612f75efdf9a8318ccce79a5e4f355b26e233631330a57660f",
+        "from": 0,
+        "to": 24.567,
+        "offsetSec": 205.253,
+        "crossfadeSec": 3,
+        "sourceChannels": 2,
+        "volume": 0.4,
+        "duckUnderVoiceover": true
+      }
+    ],
+    "speech": [
+      {
+        "startSec": 0.01,
+        "endSec": 24.55
+      }
+    ],
+    "speechSource": "694546295d89f2f2cfed25f94afcd118b6bb7372f6a5f5a8a935df69a3f12276",
+    "narrationPeakDb": -4.022389956639812,
+    "mix": {
+      "targetLufs": -16,
+      "duckDb": -18,
+      "transitionDuckDb": 0,
+      "pauseGainDb": -10,
+      "musicOnlyGainDb": -8,
+      "maxTruePeakDb": -1,
+      "masterGainDb": 0,
+      "effectCutsFrom": "played",
+      "effectStart": "onset"
+    },
+    "sfx": [
+      {
+        "item": "hit-soft",
+        "sha256": "6097c4b9350beb3f6af7cc078bc81c0dd28ba381315eca066063a1cf85507db2",
+        "timeSec": 23.933,
+        "gainDb": -8,
+        "event": "visual-event",
+        "volume": 1
+      }
+    ],
+    "quiet": [
+      {
+        "timeSec": 24.567,
+        "why": "After the line the two lights hold alone: nothing is added to the last image."
+      }
+    ],
+    "credits": []
+  }
+}

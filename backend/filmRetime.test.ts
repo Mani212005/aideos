@@ -9,13 +9,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { buildTimeline } from "../src/dl/camera";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { encodeWav } from "./pcm";
-import { FILMS_DIR, readFilm, readUneditedFilm } from "./pipeline/filmStore";
+import { retimeFilm } from "./filmRetime";
+import { ensureGenerated, FILMS_DIR, readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
 import { attachVoiceBoothTake } from "./preview/voiceBoothRoutes";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { startEditor } from "./testSupport/studioDriver";
 import { writeFixtureFilm } from "./testSupport/writeFixtureFilm";
+import { trimLayerClipEdge } from "./timeline/layer_engine";
 import { getVideosDir } from "./videoPackageLoader";
 
 const RATE = 48000;
@@ -31,6 +35,8 @@ function spokenFilm(t: test.TestContext, slug: string) {
   t.after(() => {
     fs.rmSync(pkg, { recursive: true, force: true });
     fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    // A save in the Studio made this film the open one.
+    ensureGenerated();
   });
   const shots = [0, 1, 2].map((i) => ({ ...base.shots[Math.min(i, base.shots.length - 1)], id: `s${i}`, dur: 6, scriptText: `Old line ${i}.`, ...(i === 0 ? { move: "cut" as const } : {}) }));
   const film = { ...base, id: slug, shots, voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: 18 } };
@@ -75,6 +81,35 @@ test("the Studio's voice button gives the scenes the new words, and refuses a vo
   assert.equal((await speak(["cup", "dog", "plate"].map(line))).status, 200);
   assert.deepEqual(words(), [line("cup"), line("dog"), "By hand."]);
   assert.deepEqual(readUneditedFilm(slug)!.shots.map((shot) => shot.scriptText), [line("cup"), line("dog"), "Old line 2."]);
+
+  // The owner moves the last scene away from the others, then makes a new voice: every scene fits it, and Undo, which saves the film from before, brings the voice of that film back.
+  const { film: still, rev } = readStoredFilm(slug)!, moved = convertFilmToLayeredFilm(still);
+  moved.clips.find(({ id }) => id === "clip-anim-s2")!.position += 2;
+  writeFilm(slug, convertLayeredFilmToFilm(moved, still), { owner: true, baseRev: rev });
+  const byHand = readStoredFilm(slug)!.film, then = files();
+  assert.equal((await speak(["lamp that nobody ever lit", "dog", "plate"].map(line))).status, 200);
+  const film = readStoredFilm(slug)!, spoken = buildTimeline(film.film);
+  assert.ok(Math.abs(spoken[2].to / film.film.fps - film.film.voiceover!.durationSec!) < 0.05, JSON.stringify(spoken.map(({ from, to }) => [from, to])));
+  assert.deepEqual(spoken.slice(1).map(({ from }) => from), spoken.slice(0, 2).map(({ to }) => to), "the scenes do not follow each other");
+  const undo = await fetch(new URL(`/api/films/${slug}`, server.url), { method: "POST", headers: { "content-type": "application/json", origin: new URL(server.url).origin }, body: JSON.stringify({ film: byHand, baseRev: film.rev }) });
+  assert.equal(undo.status, 200, await undo.text());
+  assert.deepEqual(FILES.filter((_, i) => files()[i] !== then[i]), []);
+});
+
+test("a scene trimmed at its left or its right edge lasts as long as its line in a whole new voice, also after the next edit", () => {
+  const base = loadFixtureFilm("fixture-canvas-a");
+  const film = { ...base, voiceover: undefined, shots: [0, 1, 2].map((i) => ({ ...base.shots[Math.min(i, base.shots.length - 1)], id: `s${i}`, dur: 6 })) };
+  const spine = { lines: ["One.", "Two.", "Three."], startOffsets: [0, 5, 12], shotDurations: [5, 7, 4], totalSec: 16 };
+  for (const [edge, by] of [["left", 1.5], ["right", -1.5]] as const) {
+    const trimmed = convertLayeredFilmToFilm(trimLayerClipEdge(convertFilmToLayeredFilm(film), "clip-anim-s1", edge, by).film, film);
+    const { start, end } = trimmed.shots[1];
+    assert.equal(end! - start!, 4.5, `the ${edge} edge was not trimmed`);
+    const timed = retimeFilm(trimmed, spine, { src: "voiceover.wav", volume: 1 }).film;
+    // Any edit by hand writes every place and edge again.
+    for (const one of [timed, convertLayeredFilmToFilm(convertFilmToLayeredFilm(timed), timed)]) {
+      assert.deepEqual(buildTimeline(one).map(({ from, to }) => [from / one.fps, to / one.fps]), [[0, 5], [5, 12], [12, 16]], `${edge} edge`);
+    }
+  }
 });
 
 test("the owner's own recording: the scenes get its words, and one too short for a film leaves the voice before it", async (t) => {
