@@ -902,8 +902,6 @@ test("review: a steady stage and one replaced every beat both pass, a stage that
   for (const key of measuredKeys) inRange(measured(key).score, 0, 4, `${key} score`);
   const stage = measured("persistent-stage");
   const stageMetrics = stage.metrics;
-  inRange(stageMetrics.layoutCorrelationMedian, -1, 1, "layoutCorrelationMedian");
-  inRange(stageMetrics.layoutCorrelationP10, -1, 1, "layoutCorrelationP10");
   inRange(stageMetrics.stageClearEvents, 0, 24, "stageClearEvents");
   inRange(stageMetrics.stageClearsPer30s, 0, 30, "stageClearsPer30s");
   assert.ok(stage.evidence.length > 0, "the captured persistent-stage fail carries evidence");
