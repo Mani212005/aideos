@@ -64,17 +64,6 @@ function swatchCss(entry: [number, number, number] | string | undefined): string
   return rgbTupleToCss(entry);
 }
 
-// Commits an updated Cinema manifest into the open Film so Studio's global Undo tracks every tweak.
-function commitCinemaManifest(
-  film: Film,
-  format: Format,
-  nextManifest: CinemaManifest,
-  label: string,
-  onCommit: (nextFilm: Film, label: string) => void,
-): void {
-  onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, nextManifest) }, label);
-}
-
 // Shot-level Minute Tweaks panel for cue-bound Cinema films.
 export function CinemaShotInspector({
   film,
@@ -152,7 +141,7 @@ export function CinemaShotInspector({
     if (!manifest || readOnly) return;
     const cloned = JSON.parse(JSON.stringify(manifest)) as CinemaManifest;
     const next = updater(cloned);
-    commitCinemaManifest(film, format, next, label, onCommit);
+    onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, next) }, label);
   };
 
   // Updates the selected shot's cue offset in seconds.

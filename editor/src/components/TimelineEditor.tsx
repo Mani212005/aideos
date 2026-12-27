@@ -44,13 +44,6 @@ import {
 import type { Film } from "../../../src/dl/schema";
 import type { Clip } from "../../../src/dl/layeredSchema";
 import { isSoundtrackClipId } from "../../../src/dl/convertFilm";
-import type {
-  AnimationPayload,
-  AudioPayload,
-  SubtitlePayload,
-  TextPayload,
-  VideoPayload,
-} from "../../../src/dl/layeredSchema";
 import {
   IDLE_DRAG,
   autoScrollVelocity,
@@ -143,11 +136,11 @@ export interface TimelineEditorProps {
 export function clipLabel(film: Film, clip: Clip): string {
   switch (clip.kind) {
     case "animation": {
-      const shotId = (clip.payload as AnimationPayload).shotId;
+      const shotId = clip.payload.shotId;
       return shotId ? sceneName(film, shotId) : clip.id;
     }
     case "audio": {
-      const payload = clip.payload as AudioPayload;
+      const payload = clip.payload;
       const file = (payload.src ?? "").split("/").pop() ?? "";
       // After a cut a piece of the music knows only its file, which has the name of the library's item.
       const title = library.items.find((item) => item.id === (payload.itemId ?? file.replace(/\.\w+$/, "")))?.title ?? payload.itemId;
@@ -156,13 +149,13 @@ export function clipLabel(film: Film, clip: Clip): string {
       return title || file || clip.id;
     }
     case "video": {
-      const src = (clip.payload as VideoPayload).src ?? "";
+      const src = clip.payload.src ?? "";
       return src.split("/").pop() || clip.id;
     }
     case "text":
-      return (clip.payload as TextPayload).text ?? clip.id;
+      return clip.payload.text ?? clip.id;
     case "subtitle":
-      return (clip.payload as SubtitlePayload).text ?? clip.id;
+      return clip.payload.text ?? clip.id;
     default:
       return clip.id;
   }
@@ -171,7 +164,7 @@ export function clipLabel(film: Film, clip: Clip): string {
 /** Audio source a clip should draw a waveform from, when it has one. */
 function waveformSourceFor(clip: Clip): string | undefined {
   if (clip.kind !== "audio") return undefined;
-  const src = (clip.payload as AudioPayload).src;
+  const src = clip.payload.src;
   if (!src) return undefined;
   return src.startsWith("http") || src.startsWith("/") ? src : `/${src}`;
 }

@@ -99,24 +99,20 @@ export function useFilmChat(filmId: string | null): FilmChat {
     };
   }, [filmId, open, request]);
 
-  const send = useCallback(
-    (draft: DraftMessage) =>
-      request("", json("POST", { ...draft, id: newId("m") })),
-    [request],
-  );
-  const stop = useCallback((messageId: string) => request(`/${messageId}/stop`, { method: "POST" }), [request]);
+  const send = (draft: DraftMessage) => request("", json("POST", { ...draft, id: newId("m") }));
+  const stop = (messageId: string) => request(`/${messageId}/stop`, { method: "POST" });
   const undo = useCallback((messageId: string) => request(`/${messageId}/undo`, { method: "POST" }), [request]);
-  const again = useCallback((messageId: string) => request(`/${messageId}/again`, { method: "POST" }), [request]);
-  const sayLine = useCallback((messageId: string) => request(`/${messageId}/say`, { method: "POST" }), [request]);
-  const leaveLine = useCallback((messageId: string) => request(`/${messageId}/leave`, { method: "POST" }), [request]);
+  const again = (messageId: string) => request(`/${messageId}/again`, { method: "POST" });
+  const sayLine = (messageId: string) => request(`/${messageId}/say`, { method: "POST" });
+  const leaveLine = (messageId: string) => request(`/${messageId}/leave`, { method: "POST" });
   const refresh = useCallback(() => void request(""), [request]);
-  const clear = useCallback(() => request("", { method: "DELETE" }), [request]);
+  const clear = () => request("", { method: "DELETE" });
 
-  const addComment = useCallback<FilmChat["addComment"]>((comment) => request("/comments", json("POST", comment)), [request]);
-  const editComment = useCallback((id: string, text: string) => request(`/comments/${id}`, json("PUT", { text })), [request]);
-  const deleteComment = useCallback((id: string) => request(`/comments/${id}`, { method: "DELETE" }), [request]);
-  const setCommentDone = useCallback((id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" }), [request]);
-  const sendComments = useCallback((ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside })), [request]);
+  const addComment: FilmChat["addComment"] = (comment) => request("/comments", json("POST", comment));
+  const editComment = (id: string, text: string) => request(`/comments/${id}`, json("PUT", { text }));
+  const deleteComment = (id: string) => request(`/comments/${id}`, { method: "DELETE" });
+  const setCommentDone = (id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" });
+  const sendComments = (ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside }));
 
   return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }
