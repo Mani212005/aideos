@@ -60,10 +60,12 @@ function numberedBounded(lines: string[], from: number, maxLines: number, maxByt
   return { text: out.join("\n"), count: out.length };
 }
 
-/** What the agent has to know after a build that did not pass: which of its files went back, and what to tell the owner. */
-export function afterFailedBuild(film: string, status: DesignBuildStatus | undefined, takenBack: boolean): string[] {
+/** What the agent has to know after a build that did not pass: which of its files went back, and what to tell the owner. `canReplace`: its build can put the new version in the place of an edit when the owner wants that. */
+export function afterFailedBuild(film: string, status: DesignBuildStatus | undefined, takenBack: boolean, canReplace: boolean): string[] {
   const back = takenBack ? ["Your changes to the design since the last build that passed, also the choice of a picture, were taken back, so film and design still belong together. Make them again with the fault repaired."] : [];
-  if (status?.clashes?.length) return [...back, "The owner changed the same thing. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop."];
+  if (status?.clashes?.length) return [...back, canReplace && status.clashes.every(({ replaceable }) => replaceable)
+    ? "The film was changed at the same place since the last build, by the owner or at their wish. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop. If they choose the new one, make your changes again and call aideos_design_build with ownerChoseNew: true."
+    : "The film was changed at the same place since the last build, by the owner or at their wish. That version stays, and yours cannot take its place, so do not offer it. Do what goes without it, and tell the owner in one sentence what stands in the way."];
   // The design that belongs to the film is back in place: only when that one does not pass either is the film too old, and not the change wrong.
   const before = buildDesign(film, "agent", { checkOnly: true });
   return before.state === "passed" || before.clashes?.length ? back
