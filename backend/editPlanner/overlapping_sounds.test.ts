@@ -216,3 +216,22 @@ test("set_accent on a film with close sfx and unrounded shot durations keeps dur
   assert.ok(change.toSec > 0);
   assert.deepEqual(change.stretches, []);
 });
+
+test("moving a scene later or changing a trim start at the same length is still named by describeChange", () => {
+  const base = filmWithCloseSfx();
+  const moved = parseFilm({
+    ...base,
+    shots: base.shots.map((shot, i) => (i === 1 ? { ...shot, position: (shot.position ?? base.shots[0].dur) + 1 } : shot)),
+  });
+  const movedChange = describeChange(base, moved, []);
+  assert.ok(movedChange);
+  assert.match(movedChange.title, /Scene 2/);
+
+  const retrimmed = parseFilm({
+    ...base,
+    shots: base.shots.map((shot, i) => (i === 1 ? { ...shot, start: 1, end: 1 + shot.dur } : shot)),
+  });
+  const retrimmedChange = describeChange(base, retrimmed, []);
+  assert.ok(retrimmedChange);
+  assert.match(retrimmedChange.title, /Scene 2/);
+});

@@ -41,7 +41,7 @@ export const DERIVED_SOUND_FIELDS = ["speech", "speechSource", "narrationPeakDb"
 /** How the effects of a film play, which AIDeos records in the mix when it scores or saves a film (keepEffectRules). Nobody edits it. */
 export const DERIVED_MIX_FIELDS = ["effectCutsFrom", "effectStart"] as const;
 /** Fields that say when a scene plays. The Studio restates them on every scene, so scenes are compared by when they play. */
-export const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
+const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 
 const FIELD_WORDS: Record<string, string> = {
   title: "the title", accent: "the accent colour", scene: "the artwork and its motion", captions: "the captions", soundtrack: "the music and effects",

@@ -7,7 +7,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
-import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS, TIMING_FIELDS } from "../filmEdits";
+import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import type { ChatChange } from "./types";
 
 /** A stretch of the film in frames. */
@@ -84,14 +84,14 @@ function withDefaults(film: Film): Film {
   return JSON.parse(JSON.stringify(filled)) as Film;
 }
 
-// Strips restated scene timing fields (position, start, end, startSec) while keeping dur so a genuine scene length change still shows.
+// The scenes with their place told by the gap before them. A cut writes each scene's place out, and shortening one scene moves all later ones; neither is a change of those scenes.
 function withoutPlaces(shots: Film["shots"]): Film["shots"] {
+  let reached = 0;
   return shots.map((shot) => {
-    const cleaned: Record<string, unknown> = { ...shot };
-    for (const key of TIMING_FIELDS) {
-      if (key !== "dur") delete cleaned[key];
-    }
-    return cleaned as Film["shots"][number];
+    const at = shot.position ?? reached;
+    const gap = Math.round((at - reached) * 1000) / 1000;
+    reached = at + shot.dur;
+    return { ...shot, position: gap, startSec: undefined, start: shot.start ?? 0, end: shot.end ?? shot.dur };
   });
 }
 
