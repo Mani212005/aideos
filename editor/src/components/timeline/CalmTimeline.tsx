@@ -233,7 +233,7 @@ export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, play
             </div>
             {part ? (
               <span data-film-part className={cn("pointer-events-none absolute bottom-0 top-[30px] z-10 rounded-md border-2", marking ? "border-marking bg-marking/20" : "border-select bg-select/15", "data-[going]:border-danger data-[going]:[background:repeating-linear-gradient(135deg,color-mix(in_srgb,var(--nb-danger)_45%,transparent)_0_6px,transparent_6px_12px)]")} style={{ left: part.fromSec * pxPerSec, width: Math.max(4, (part.toSec - part.fromSec) * pxPerSec) }}>
-                <span className={cn("absolute bottom-1 right-1 rounded px-1.5 font-sans text-xs font-semibold leading-[18px] tabular-nums", marking ? "bg-marking text-pin-ink" : "bg-select text-select-ink")}>{(part.toSec - part.fromSec).toFixed(1)} s</span>
+                <span className={cn("absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded px-1.5 font-sans text-xs font-semibold leading-[18px] tabular-nums", marking ? "bg-marking text-pin-ink" : "bg-select text-select-ink")}>{(part.toSec - part.fromSec).toFixed(1)} s</span>
               </span>
             ) : null}
             {changed ? <span key={changed.id} aria-hidden className="nb-glow pointer-events-none absolute bottom-0 top-[30px] z-10 rounded-md bg-now opacity-0" style={place(changed)} /> : null}

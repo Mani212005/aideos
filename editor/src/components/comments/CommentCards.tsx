@@ -44,7 +44,7 @@ function anchorOf(comments: FilmComments): { node: Element; above: boolean } | n
     return node && node.getClientRects().length > 0 ? node : null;
   };
   if (about.spot.kind === "point") {
-    const pin = find(comments.draft ? "[data-comment-draft]" : `[data-comment-pin="${about.number}"]`);
+    const pin = find(comments.draft ? "[data-comment-draft]" : `[data-comment-pin="${about.number}"] button`);
     if (pin) return { node: pin, above: false };
   }
   const node = about.toSec !== undefined ? find("[data-film-part]") : comments.draft ? find("[data-film-now]") : find(`[data-comment-mark="${about.number}"]`);

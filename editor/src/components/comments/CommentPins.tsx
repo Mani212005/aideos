@@ -1,5 +1,5 @@
 /**
- * File Description: The comments on the picture of the film: a click anywhere on the picture starts one there, and the numbered pins stand at their moment.
+ * File Description: The comments on the picture of the film: a click anywhere on the picture starts one there, and the numbered pins stand at their moment, each with its tip on the spot, so it does not hide what it is about.
  * Inputs and outputs: the film's comments -> the layer over the preview; the card beside a pin is CommentCards.
  * Used by: editor/src/screens/EditStage.tsx.
  */
@@ -24,6 +24,7 @@ export function CommentPins({ comments, moving }: { comments: FilmComments; movi
         onPointerMove={(event) => {
           if (!hint.current || event.pointerType === "touch") return;
           const box = event.currentTarget.getBoundingClientRect();
+          hint.current.style.opacity = "1";
           hint.current.style.transform = `translate(${event.clientX - box.left + 14}px, ${event.clientY - box.top + 12}px)`;
         }}
         onClick={(event) => {
@@ -35,17 +36,16 @@ export function CommentPins({ comments, moving }: { comments: FilmComments; movi
         }}
       >
         {draft || opened || comments.marking ? null : (
-          <span ref={hint} aria-hidden className="pointer-events-none absolute left-0 top-0 hidden whitespace-nowrap rounded-md bg-matte px-2 py-1 font-sans text-xs font-semibold text-matte-text [@media(hover:hover)]:group-hover:block">Click to comment</span>
+          <span ref={hint} aria-hidden className="pointer-events-none absolute left-0 top-0 hidden whitespace-nowrap rounded-md bg-matte opacity-0 px-2 py-1 font-sans text-xs font-semibold text-matte-text [@media(hover:hover)]:group-hover:block">Click to comment</span>
         )}
       </button>
       {moving ? null : here.map((comment) => comment.spot.kind === "whole" ? null : (
-        <div key={comment.id} className="absolute z-30 h-0 w-0" style={{ left: `${comment.spot.x * 100}%`, top: `${comment.spot.y * 100}%` }}>
+        <div key={comment.id} data-comment-pin={comment.number} className="absolute z-30 h-0 w-0" style={{ left: `${comment.spot.x * 100}%`, top: `${comment.spot.y * 100}%` }}>
           <button
             type="button"
-            data-comment-pin={comment.number}
             aria-label={`Comment ${comment.number}: ${comment.text}`}
             title={comment.text}
-            className={cn("absolute h-7 w-7 -translate-x-1/2 -translate-y-1/2 shadow-float", pinClass(comment.state))}
+            className={cn("absolute bottom-0 left-0 h-7 w-7 shadow-float", pinClass(comment.state))}
             onClick={(event) => {
               event.stopPropagation();
               if (opened === comment) comments.close();
@@ -58,7 +58,7 @@ export function CommentPins({ comments, moving }: { comments: FilmComments; movi
       ))}
       {draft?.spot.kind === "point" ? (
         <div className="absolute z-30 h-0 w-0" style={{ left: `${draft.spot.x * 100}%`, top: `${draft.spot.y * 100}%` }}>
-          <span key={`${draft.spot.x} ${draft.spot.y}`} aria-hidden data-comment-draft className={cn("nb-drop absolute h-7 w-7 -translate-x-1/2 -translate-y-1/2 shadow-float", pinClass("open"))}>{draft.number}</span>
+          <span key={`${draft.spot.x} ${draft.spot.y}`} aria-hidden data-comment-draft className={cn("nb-drop absolute bottom-0 left-0 h-7 w-7 shadow-float", pinClass("open"))}>{draft.number}</span>
         </div>
       ) : null}
     </>

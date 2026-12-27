@@ -214,6 +214,7 @@ export function Composer({ film, agentName, disabled, busy, comments, picker, on
             )}
           </div>
         )}
+        {going.length > 0 && busy ? <p role="status" className="px-1 font-sans text-xs text-ink-soft">{agentName} is still working. You can send this when it is done.</p> : null}
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">{picker}</div>
           <Button tone="ghost" size="sm" iconOnly onClick={() => files.current?.click()} title="Add a picture" aria-label="Add a picture">

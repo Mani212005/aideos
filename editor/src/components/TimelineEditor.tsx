@@ -148,11 +148,12 @@ export function clipLabel(film: Film, clip: Clip): string {
     }
     case "audio": {
       const payload = clip.payload as AudioPayload;
-      const title = library.items.find((item) => item.id === payload.itemId)?.title ?? payload.itemId;
+      const file = (payload.src ?? "").split("/").pop() ?? "";
+      // After a cut a piece of the music knows only its file, which has the name of the library's item.
+      const title = library.items.find((item) => item.id === (payload.itemId ?? file.replace(/\.\w+$/, "")))?.title ?? payload.itemId;
       if (payload.channel === "music" && payload.role && title) return `${payload.role}: ${title}`;
       if (payload.channel === "sfx" && payload.event) return payload.event;
-      const src = payload.src ?? "";
-      return src.split("/").pop() || clip.id;
+      return title || file || clip.id;
     }
     case "video": {
       const src = (clip.payload as VideoPayload).src ?? "";
