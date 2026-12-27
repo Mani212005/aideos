@@ -21,6 +21,7 @@ import {
   NARRATION_CLEANUP_CMD_ENV,
   NARRATION_CLEANUP_ENV,
   resolveNarrationCleanupConfig,
+  voiceErrorInWords,
 } from "./narrationCleanup";
 import { loadAideosConfig } from "./aideosConfig";
 import { produceAudioPipeline } from "./audio";
@@ -58,6 +59,9 @@ test("narration cleanup: ON by default fails plainly when unconfigured; off swit
         assert.match(err.message, new RegExp(NARRATION_CLEANUP_CMD_ENV));
         assert.match(err.message, /narrationCleanup\.command/);
         assert.match(err.message, new RegExp(`${NARRATION_CLEANUP_ENV}=off`));
+        // An owner who reads it in the Studio gets words, not the names of settings.
+        assert.match(voiceErrorInWords(err), /not set up on this computer/);
+        assert.doesNotMatch(voiceErrorInWords(err), /AIDEOS_|\{in\}|narrationCleanup/);
         return true;
       },
     );

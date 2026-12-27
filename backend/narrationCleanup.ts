@@ -89,6 +89,20 @@ export class NarrationCleanupError extends Error {
   }
 }
 
+const CLEANUP_IN_WORDS: Record<NarrationCleanupError["code"], string> = {
+  not_configured: "The step that cleans the voice is not set up on this computer. Whoever set up this Studio can add it or turn it off.",
+  invalid_config: "The step that cleans the voice is set up wrongly on this computer. Whoever set up this Studio can put it right or turn it off.",
+  command_failed: "The step that cleans the voice stopped with an error.",
+  invalid_output: "The step that cleans the voice gave back a sound that cannot be used.",
+  timeout: "The step that cleans the voice took too long and was stopped.",
+};
+
+/** Why a voice could not be made, as the owner reads it in the Studio. The names of settings and commands stay in the error itself, for the log and the command line. */
+export function voiceErrorInWords(error: unknown): string {
+  if (error instanceof NarrationCleanupError) return CLEANUP_IN_WORDS[error.code];
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Parses a boolean toggle string ("on"/"1"/"true" vs "off"/"0"/"false"), throwing on invalid values.
 function parseToggle(raw: string, label: string): boolean {
   const norm = raw.trim().toLowerCase();
