@@ -46,10 +46,9 @@ function speak(film: string, folder: string): string[] {
 async function desk(t: test.TestContext, film: string) {
   const team = await teamDesk(t, film);
   const giveScript = async (lead: Awaited<ReturnType<typeof team.give>>) => {
-    const { id } = await team.runner.give(lead.work.id, "script", "the words");
+    const { turn } = await team.giveFor(lead, "script", "the words");
     lead.turn.end("Given.");
-    await team.until((all) => all.some((one) => one.id === id && one.state === "working"));
-    return team.turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+    return turn;
   };
   return { ...team, giveScript };
 }
@@ -107,7 +106,7 @@ test("a script goes back with one press, and not when the owner changed it since
 });
 
 test("once the voice says the new words, the script stays with them; a drawing of the same wish still goes back", async (t) => {
-  const filmId = "words-voiced", { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId);
+  const filmId = "words-voiced", { folder, give, giveFor, giveScript, until, post, runner } = await desk(t, filmId);
   const lines = readStoredFilm(filmId)!.film.shots.map((shot) => shot.scriptText!), script = path.join(folder, "script.md"), drawing = path.join(folder, "visuals/query.svg");
   fs.writeFileSync(script, scriptOf("The old words."));
   const drawn = fs.readFileSync(drawing, "utf8");
@@ -119,9 +118,8 @@ test("once the voice says the new words, the script stays with them; a drawing o
   speak(filmId, folder);
   assert.equal((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).status, 200);
   await until((all) => all[0].state === "working");
-  const { id } = await runner.give(lead.work.id, "pictures", "draw");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  assert.equal((await turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!.call("aideos_change_file", { filmId, path: "visuals/query.svg", changes: [{ old: "</svg>", new: "<!-- new --></svg>" }] })).isError, false);
+  const { work: { id }, call: draw } = await giveFor(lead, "pictures", "draw");
+  assert.equal((await draw("aideos_change_file", { filmId, path: "visuals/query.svg", changes: [{ old: "</svg>", new: "<!-- new --></svg>" }] })).isError, false);
   runner.stopAll(filmId);
   await runner.whenIdle();
 
@@ -141,7 +139,7 @@ test("new words, a voice and a cut: the wish that wrote the words is refused for
   const { film: filmId } = designedFilm(t), stored = () => readStoredFilm(filmId)!;
   const { voiceover: _voice, ...silent } = stored().film;
   writeFilm(filmId, silent, { owner: false, baseRev: stored().rev });
-  const { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId), script = path.join(folder, "script.md"), design = path.join(folder, "design/design.json");
+  const { folder, give, giveFor, giveScript, until, post, runner } = await desk(t, filmId), script = path.join(folder, "script.md"), design = path.join(folder, "design/design.json");
   fs.writeFileSync(script, scriptOf("The old words."));
   const lead = await give(undefined, "write it, then come closer"), job = await giveScript(lead);
   await job.call("aideos_read_file", { filmId, path: "script.md" });
@@ -153,9 +151,7 @@ test("new words, a voice and a cut: the wish that wrote the words is refused for
   await until((all) => all[0].state === "working");
   const spoken = stored().film;
 
-  const { id } = await runner.give(lead.work.id, "flow", "come closer");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  const { call } = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, closer = JSON.parse(fs.readFileSync(design, "utf8")) as { camera: Array<{ zoom?: number }> };
+  const { work: { id }, call } = await giveFor(lead, "flow", "come closer"), closer = JSON.parse(fs.readFileSync(design, "utf8")) as { camera: Array<{ zoom?: number }> };
   closer.camera[2].zoom = 1.06;
   assert.equal((await call("aideos_write_file", { filmId, path: "design/design.json", content: JSON.stringify(closer, null, 2) })).isError, false);
   assert.match((await call("aideos_design_build", { filmId })).text, /PASS/);
