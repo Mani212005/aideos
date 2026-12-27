@@ -4,7 +4,7 @@
  * every part of it, which ink reads on the accent fill, and when and how deep the SUBSCRIBE pill presses. A plain module like
  * fullScreenHeroLayout.ts, with no Remotion imports, so it is unit testable.
  * Inputs and outputs: format, frame size, rectangles to avoid and the card copy -> EndCardLayout (card rect, slot and part sizes).
- * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts.
+ * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts, backend/designCheck/pictures.ts and pictureComposition.ts (the WCAG luminance and contrast).
  */
 
 import type { CardWord, EndCardSpan } from "./delivery";
@@ -144,16 +144,29 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
   return build(scale, band.y0 + Math.max(0, (room - sized.card.h) / 2), useAbove ? "upper" : "lower");
 }
 
+// Linearises one sRGB channel (0 to 255), as the WCAG luminance needs.
+function linearChannel(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+/** Relative luminance (WCAG) of an sRGB colour with 0 to 255 channels. */
+export function relativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
+}
+
+/** The WCAG contrast ratio of two relative luminances. */
+export function luminanceContrast(l1: number, l2: number): number {
+  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 // Relative luminance of a #RRGGBB colour (WCAG 2), or null when it is not one.
 function luminance(hex: string): number | null {
   const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return null;
   const n = parseInt(m[1], 16);
-  const channel = (v: number) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255);
+  return relativeLuminance((n >> 16) & 255, (n >> 8) & 255, n & 255);
 }
 
 // WCAG contrast ratio between two #RRGGBB colours (1 when either cannot be read).
@@ -161,7 +174,7 @@ export function contrastRatio(a: string, b: string): number {
   const la = luminance(a);
   const lb = luminance(b);
   if (la === null || lb === null) return 1;
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  return luminanceContrast(la, lb);
 }
 
 // The candidate ink that reads best on a fill, so a light accent gets dark type and a dark one light type.

@@ -18,7 +18,8 @@ import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { pictureLocalBox } from "../pictures/bounds";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, num, numbers, parseTransform, pathPoints, styleValue, type Affine, type Box } from "./svgBounds";
 import { placeChain, sceneToFrame, stateMatrix } from "./insetRegion";
-import { canvasChannels, channels, composite, contrastRatio, drawnOpacity, drawnPictures, invert, placement, PICTURE_THRESHOLDS, relativeLuminance, type DrawnPicture } from "./pictures";
+import { luminanceContrast, relativeLuminance } from "../../src/dl/endCardLayout";
+import { canvasChannels, channels, composite, drawnOpacity, drawnPictures, invert, placement, PICTURE_THRESHOLDS, type DrawnPicture } from "./pictures";
 import type { DesignFinding } from "./types";
 
 /** The attribute that marks an SVG group as a callout of one picture; its value is the picture's asset id. */
@@ -333,7 +334,7 @@ export function checkLeaderContrast(film: Film, scene: Scene, compiled: Compiled
           const ratios: number[] = [];
           for (const [x, y] of samples) {
             const rgb = composite(x, y, below, canvas);
-            if (rgb) ratios.push(contrastRatio(lum, relativeLuminance(...rgb)));
+            if (rgb) ratios.push(luminanceContrast(lum, relativeLuminance(...rgb)));
           }
           if (ratios.length < 8) continue;
           ratios.sort((p, q) => p - q);

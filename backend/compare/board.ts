@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { round, type StudyBible } from "../study/types";
 import { blit, drawText, fillRect, newCanvas, textWidth, type Canvas, type Rgb } from "./font";
-import { encodePng } from "./png";
+import { encodeRawPng } from "../pictures/png";
 import { COMPARE, type SheetCell, type SheetManifest, type Side } from "./types";
 import { spawnSyncBounded } from "../proc";
 
@@ -175,6 +175,6 @@ export function renderContactSheet(input: { ours: { file: string; bible: StudyBi
     }
   }
   fs.mkdirSync(path.dirname(input.outFile), { recursive: true });
-  fs.writeFileSync(input.outFile, encodePng(width, height, canvas.data));
+  fs.writeFileSync(input.outFile, encodeRawPng(width, height, canvas.data, 3, 6));
   return { file: path.basename(input.outFile), width, height, heading: headingLines, cells, cutPointsOmitted: { ref: plans.ref.cutsOmitted, ours: plans.ours.cutsOmitted } };
 }

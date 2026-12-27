@@ -219,21 +219,7 @@ export const cinemaManifestSchema = z.object({
   captions: z.array(cinemaCaptionSchema).default([]),
   claims: z.array(cinemaClaimSchema).default([]),
   music: cinemaMusicSchema.optional(),
-  score: cinemaScoreSchema.default({
-    bpm: 128,
-    seed: 576,
-    chords: [
-      [38, 57, 60, 64, 65, 69],
-      [34, 53, 57, 60, 62, 65],
-      [41, 57, 60, 64, 67, 72],
-      [36, 55, 58, 62, 64, 67],
-    ],
-    targetLufs: -16,
-    maxTruePeakDbtp: -1.0,
-    autoCutSwish: true,
-    quantizePauses: false,
-    pauseGridSubdivision: 2,
-  }),
+  score: cinemaScoreSchema.prefault({}),
 });
 
 export type ColorSpec = z.infer<typeof colorSpecSchema>;

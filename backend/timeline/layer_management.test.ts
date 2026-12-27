@@ -100,12 +100,14 @@ function createMockMultiLayerFilm(): LayeredFilm {
 
 test("L6-1: Adding a user-created layer persists with unique number and validates", () => {
   const film = createMockMultiLayerFilm();
-  const { film: withNewLayer, newLayerId } = addLayer(film, "Lower Thirds", 40);
+  const { film: withNewLayer, newLayerId } = addLayer(film, "Lower Thirds");
 
   const layer = withNewLayer.layers.find((l) => l.id === newLayerId)!;
   assert.ok(layer);
   assert.equal(layer.label, "Lower Thirds");
-  assert.equal(layer.number, 40);
+  // A new layer goes ten above the topmost one, on a number no other layer has.
+  assert.equal(layer.number, Math.min(100, Math.max(...film.layers.map((l) => l.number)) + 10));
+  assert.equal(withNewLayer.layers.filter((l) => l.number === layer.number).length, 1);
 
   assert.doesNotThrow(() => validateLayeredFilm(withNewLayer));
 });
@@ -147,7 +149,9 @@ test("L6-4: A hidden layer's clips are excluded from getRenderableClipsAtFrame",
 test("L6-5: Multiple text layers with overlapping times both render in ascending z-order", () => {
   const film = createMockMultiLayerFilm();
   // Add a second text layer for subtitles / lower-third
-  const { film: withLayer, newLayerId } = addLayer(film, "Lower Third", 25);
+  const { film: withLayer, newLayerId } = addLayer(film, "Lower Third");
+  // Placed at 25, between the existing layers, as a user would drag it there.
+  withLayer.layers.find((l) => l.id === newLayerId)!.number = 25;
   withLayer.clips.push({
     id: "clip-lower-third",
     layerId: newLayerId,

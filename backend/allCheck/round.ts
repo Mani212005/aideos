@@ -5,13 +5,14 @@
  * agent reads (with an explicit advisory `judge: { status: "not-judged", advisory: true }` slot).
  * Every step is injectable so the logic runs in tests without rendering.
  * Inputs and outputs: film slug, format, and round index -> executed review round facts and checks.
- * Used by: backend/allCheck/index.ts.
+ * Used by: backend/allCheck/index.ts, backend/filmCheck/worker.ts, backend/filmCheck/studioCheck.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { renderVideoForSlug, assertSlugDeliverable } from "./render";
+import { backupPath } from "./best";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
@@ -161,7 +162,7 @@ function writeRecord(slug: string, rec: FormatRoundRecord): void {
 }
 
 // Extracts stills every few seconds for the agent's frame check.
-function extractStills(video: string, framesDir: string, everySec: number, deps: RoundDeps): string[] {
+function extractStills(video: string, framesDir: string, everySec: number, deps: Pick<RoundDeps, "durationOf" | "still">): string[] {
   const duration = deps.durationOf(video);
   const names: string[] = [];
   for (let t = everySec / 2; t < duration; t += everySec) {
@@ -183,43 +184,12 @@ export interface RoundRequest {
   skipRender?: boolean;
 }
 
-// Measures one format in one round and saves the record.
-export async function runFormatRound(req: RoundRequest, round: number, _config: AllCheckConfig, deps: RoundDeps): Promise<FormatRoundRecord> {
-  const { slug, format } = req;
-  if (format === "reel" && req.skipRender) reelForRender(slug);
-  const pkg = resolvePackageDir(slug);
-  const inputs = formatInputs(slug, format);
-  const filmFile = inputs.film;
-  const dir = roundDir(slug, round);
-  fs.mkdirSync(dir, { recursive: true });
-
-  const backup = path.join(allCheckDir(slug), "backups", `film.round-${round}.json`);
-  if (!fs.existsSync(backup)) {
-    fs.mkdirSync(path.dirname(backup), { recursive: true });
-    fs.copyFileSync(path.join(pkg, "film.json"), backup);
-    const reelDir = path.join(pkg, "reel");
-    if (fs.existsSync(reelDir)) fs.cpSync(reelDir, path.join(path.dirname(backup), `reel.round-${round}`), { recursive: true });
-  }
-
-  deps.onProgress(`[round ${round} ${format}] rendering ${slug}`);
-  let rendered: string;
-  if (req.skipRender) {
-    const found = findSlugVideo(slug, format);
-    if (!found) {
-      throw new AllCheckError(`no rendered video for "${slug}": checked the title library, ${path.join(pkg, "renders")} and fallback out/`);
-    }
-    rendered = found;
-  } else {
-    rendered = await deps.render(slug, format);
-  }
-  if (!fs.existsSync(rendered)) throw new AllCheckError(`no rendered video at ${rendered}`);
-  const videoPath = path.join(dir, `${format}.mp4`);
-  fs.copyFileSync(rendered, videoPath);
-  const renderSidecar = `${rendered}.render.json`;
-  if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
-  else fs.rmSync(`${videoPath}.render.json`, { force: true });
-  const filmHash = hashBytes(fs.readFileSync(filmFile));
-
+/** Judges one drawn video of a film: the measured review, the export gate and the stills for the frame check. Every check of a film goes through here, so all of them judge the same. */
+export async function measureVideo(
+  { slug, format, round, dir, videoPath, filmHash, stillEverySec }: { slug: string; format: CheckFormat; round: number; dir: string; videoPath: string; filmHash: string; stillEverySec?: number },
+  deps: Omit<RoundDeps, "render">,
+): Promise<FormatRoundRecord> {
+  const inputs = formatInputs(slug, format), filmFile = inputs.film;
   const wordsFile = inputs.words;
   const measuredDir = path.join(dir, `${format}-measured`);
   const measured: FormatRoundRecord["measured"] = { passed: null, gateFailures: [], softFailures: [], recommendations: [], reportPath: null };
@@ -248,7 +218,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
 
   const framesDir = path.join(dir, `${format}-frames`);
   fs.rmSync(framesDir, { recursive: true, force: true });
-  const stills = extractStills(videoPath, framesDir, Math.max(2, req.stillEverySec ?? 4), deps);
+  const stills = extractStills(videoPath, framesDir, Math.max(2, stillEverySec ?? 4), deps);
 
   const base: Omit<FormatRoundRecord, "passed" | "failing"> = {
     schema: "aideos.all-check.round/1",
@@ -262,7 +232,46 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
     ...(exportGate ? { exportGate } : {}),
     frameCheck: { status: "pending", issues: [], stillsDir: framesDir, stills },
   };
-  const record: FormatRoundRecord = { ...base, ...evaluateRecord(base) };
+  return { ...base, ...evaluateRecord(base) };
+}
+
+// Measures one format in one round and saves the record.
+export async function runFormatRound(req: RoundRequest, round: number, _config: AllCheckConfig, deps: RoundDeps): Promise<FormatRoundRecord> {
+  const { slug, format } = req;
+  if (format === "reel" && req.skipRender) reelForRender(slug);
+  const pkg = resolvePackageDir(slug);
+  const inputs = formatInputs(slug, format);
+  const filmFile = inputs.film;
+  const dir = roundDir(slug, round);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const backup = backupPath(slug, round);
+  if (!fs.existsSync(backup)) {
+    fs.mkdirSync(path.dirname(backup), { recursive: true });
+    fs.copyFileSync(path.join(pkg, "film.json"), backup);
+    const reelDir = path.join(pkg, "reel");
+    if (fs.existsSync(reelDir)) fs.cpSync(reelDir, path.join(path.dirname(backup), `reel.round-${round}`), { recursive: true });
+  }
+
+  deps.onProgress(`[round ${round} ${format}] rendering ${slug}`);
+  let rendered: string;
+  if (req.skipRender) {
+    const found = findSlugVideo(slug, format);
+    if (!found) {
+      throw new AllCheckError(`no rendered video for "${slug}": checked the title library, ${path.join(pkg, "renders")} and fallback out/`);
+    }
+    rendered = found;
+  } else {
+    rendered = await deps.render(slug, format);
+  }
+  if (!fs.existsSync(rendered)) throw new AllCheckError(`no rendered video at ${rendered}`);
+  const videoPath = path.join(dir, `${format}.mp4`);
+  fs.copyFileSync(rendered, videoPath);
+  const renderSidecar = `${rendered}.render.json`;
+  if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
+  else fs.rmSync(`${videoPath}.render.json`, { force: true });
+
+  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: hashBytes(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
   writeRecord(slug, record);
   recordRoundAcceptance(slug, record);
   return record;
@@ -270,7 +279,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
 
 // Runs a measured round for one format or both, enforcing the round budget.
 export async function runRound(
-  req: { slug: string; format: CheckFormat | "both"; round?: number; stillEverySec?: number; skipRender?: boolean },
+  req: Omit<RoundRequest, "format"> & { format: CheckFormat | "both" },
   deps: RoundDeps,
 ): Promise<FormatRoundRecord[]> {
   const config = readConfig(req.slug);

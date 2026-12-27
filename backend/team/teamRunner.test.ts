@@ -59,6 +59,7 @@ function team(t: test.TestContext, film: string) {
     toolsUrl: (id) => `http://tools/?work=${id}`,
     refuseSeat: async (seat) => refused.get(seat.agent) ?? null,
     busyWith: () => world.busy,
+    checkFilm: async () => ({ refused: "no film is drawn in this test" }),
     prompt: (_film, work) => `ORDER ${work.what}`,
     tmpDir: folder,
   });

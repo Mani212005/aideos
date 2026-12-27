@@ -5,6 +5,7 @@
  */
 
 import { environment } from "../env";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { generationCallerOrNull } from "../aideosConfig";
@@ -53,6 +54,12 @@ function cutFault(error: unknown, mode: ReelDeliveryMode): string {
   return (error instanceof Error ? error.message : String(error)).replace(/^\[reel\] /, "");
 }
 
+// What the cut file holds: null when there is none, else the hash of its bytes. The agent wrote a cut when this changed since the task was sent.
+// Its content, never its time: a file written right after Date.now() is often stamped up to a few milliseconds before it.
+function cutFileState(file: string): string | null {
+  return fs.existsSync(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : null;
+}
+
 // Builds an existing or identity reel, then asks the selected writer to repair exact check, cap or design failures.
 export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): Promise<ReelOutcome> {
   const pkg = reelPackageDir(slug), cutFile = path.join(pkg, "reel/cut.json");
@@ -86,7 +93,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
   if (mode === "agent") {
     if (opts.skipAgent || (environment.NODE_TEST_CONTEXT && !opts.dispatch)) throw new ProductionError("reel", "agent reel delivery is disabled");
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const requestedAt = Date.now();
+      const before = cutFileState(cutFile);
       const dispatch = await (opts.dispatch ?? dispatchTask)({ eventType: "reel_cut", filmId: slug, filmTitle: long.title,
         customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
@@ -102,7 +109,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
           throw new ProductionError("reel", task.error || "the agent could not deliver a reel cut");
         }
         const ended = task?.status === "completed";
-        if ((ended || !ends) && fs.existsSync(cutFile) && fs.statSync(cutFile).mtimeMs >= requestedAt) {
+        if ((ended || !ends) && fs.existsSync(cutFile) && cutFileState(cutFile) !== before) {
           try { JSON.parse(fs.readFileSync(cutFile, "utf8")); received = true; break; }
           catch { /* A write still in progress is not an agent's finished answer. */ }
         }

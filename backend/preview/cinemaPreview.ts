@@ -5,11 +5,9 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import { CADENCE_SPECS } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
@@ -34,73 +32,13 @@ import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
 import { savedProductionControls } from "../pipeline/runState";
+import { encodeRawPng } from "../pictures/png";
 import type { NativeFormat } from "../renderIr/emit";
-import type { FrameEncoding, PreviewFrame, PreviewSessionInfo } from "./previewEngine";
+import { keyOf, type FrameEncoding, type PreviewFrame, type PreviewSessionInfo } from "./previewEngine";
 
 const MAX_CINEMA_SESSIONS = 6;
 const MAX_WARM_WORKERS = 3;
 const MAX_SHOT_CLIPS = 8;
-
-// Precomputed IEEE 802.3 CRC32 table for fast dependency-free PNG encoding.
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-// Computes CRC32 over one or more Buffer slices for PNG chunk framing.
-function crc32(parts: readonly Buffer[]): number {
-  let crc = 0xffffffff;
-  for (const part of parts) {
-    for (let i = 0; i < part.length; i++) {
-      crc = CRC_TABLE[(crc ^ part[i]) & 0xff] ^ (crc >>> 8);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-// Wraps one PNG chunk with big-endian length, 4-byte ASCII type, payload, and CRC32.
-function pngChunk(type: string, data: Buffer): Buffer {
-  const lenBuf = Buffer.allocUnsafe(4);
-  lenBuf.writeUInt32BE(data.length, 0);
-  const typeBuf = Buffer.from(type, "ascii");
-  const crcBuf = Buffer.allocUnsafe(4);
-  crcBuf.writeUInt32BE(crc32([typeBuf, data]), 0);
-  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
-}
-
-// Encodes raw RGBA8 pixels directly to PNG in pure TypeScript without spawning ffmpeg.
-export function encodeRgbaToPng(rgba: Buffer, width: number, height: number): Buffer {
-  const stride = width * 4;
-  const raw = Buffer.allocUnsafe((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    const dstOff = y * (stride + 1);
-    raw[dstOff] = 0; // filter type None
-    rgba.copy(raw, dstOff + 1, y * stride, (y + 1) * stride);
-  }
-  const compressed = zlib.deflateSync(raw, { level: 1 });
-  const ihdr = Buffer.allocUnsafe(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA color type
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", compressed),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-}
 
 // Downscales an RGBA buffer cleanly using fast nearest-box sampling for scaled preview thumbnails.
 function scaleRgba(src: Buffer, srcW: number, srcH: number, dstW: number, dstH: number): Buffer {
@@ -331,11 +269,6 @@ export interface CinemaProjectSnapshot {
   hudCheck: HudCheckSummary | null;
 }
 
-// Hashes a JSON-serializable object into a 32-character lowercase hex identifier.
-function hashKey(value: unknown): string {
-  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
-}
-
 // Resolves a film's Cinema manifest override (stored in Studio undo history) or disk package manifest.
 function resolveManifestAndWords(
   slug: string,
@@ -485,7 +418,7 @@ export function createCinemaPreviewEngine() {
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const timeline = resolveCinemaTimeline(manifest, words);
     const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
 
     // Render interactive preview at crisp half-res (e.g. 540x960 or 960x540) so Metal seeks land in ~3-15 ms.
@@ -493,7 +426,7 @@ export function createCinemaPreviewEngine() {
     const previewHeight = manifest.height >= 1080 ? Math.round(manifest.height / 2) : manifest.height;
 
     const holdFrames = filmHoldFrames(film.id);
-    const sessionId = hashKey({
+    const sessionId = keyOf({
       v: "cinema-preview-1",
       slug: film.id,
       format,
@@ -523,7 +456,7 @@ export function createCinemaPreviewEngine() {
 
     // Synthesize audio once per unique audio content key (music choice and effect plan included).
     const soundAssets = loadCinemaSoundAssets(timeline);
-    const audioKey = hashKey({
+    const audioKey = keyOf({
       v: "cinema-audio-2",
       music: soundAssets.music.source === "library" ? { ...soundAssets.music.choice, sha256: soundAssets.music.item.sha256 } : soundAssets.music,
       effects: soundAssets.effects,
@@ -611,7 +544,7 @@ export function createCinemaPreviewEngine() {
         ? session.previewHeight
         : Math.max(64, Math.round((outW * session.previewHeight) / session.previewWidth));
     const scaled = scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH);
-    const pngBytes = encodeRgbaToPng(scaled, outW, outH);
+    const pngBytes = encodeRawPng(outW, outH, scaled, 4, 1);
 
     const captions =
       ctx.activeCaption && packed.captionRect
@@ -683,7 +616,7 @@ export function createCinemaPreviewEngine() {
     const timeline = resolveCinemaTimeline(manifest, words);
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
     const { captionRects, focalRects } = buildPackedFrames(
       timeline,
@@ -780,7 +713,7 @@ export function createCinemaPreviewEngine() {
     );
     const holdFrames = filmHoldFrames(slug);
     const pauses = savedProductionControls(slug)?.pauses;
-    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
+    const key = keyOf({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
     const outDir = path.join(rootDir, "shots", key);
     fs.mkdirSync(outDir, { recursive: true });
     const tmpManifestPath = path.join(outDir, "manifest.json");
@@ -836,7 +769,7 @@ export function createCinemaPreviewEngine() {
     const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
     const baseTimeline = resolveCinemaTimeline(manifest, words);
     const atlasSpec = scene.buildAtlasSpec(baseTimeline);
-    const atlasKey = hashKey({ atlasSpec, sceneHash });
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
     const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
 
     const isWide = manifest.width > manifest.height;
@@ -877,7 +810,7 @@ export function createCinemaPreviewEngine() {
 
         const rendered = await renderOneRgba(packed, atlas, atlasKey, thumbW, thumbH);
         usedBackend = rendered.backend;
-        const png = encodeRgbaToPng(rendered.rgba, thumbW, thumbH);
+        const png = encodeRawPng(thumbW, thumbH, rendered.rgba, 4, 1);
         sampleFrames.push({
           slot: slotDef.slot,
           label: slotDef.label,
