@@ -4,16 +4,20 @@
  * process on this machine (a loopback peer, or the studio's own address when it binds a network interface) that sends no
  * browser Origin and no proxy forwarding headers. That is the trust boundary the local studio's other writes already have,
  * and its URL never changes, so an agent's MCP config never goes stale. A hosted deployment refuses it. With ?film=<id> it
- * is the endpoint of that film's chat: the chat's tools, and no call that names another film.
+ * is the endpoint of that film's chat: the chat's tools, and no call that names another film. With ?work=<id> it is the
+ * endpoint of one job of a film's team, as long as that work runs.
  * Inputs and outputs: an HTTP request with an MCP JSON-RPC body -> the MCP response, and one activity line per tool call
  * for the running task.
  * Used by: editor/vite.config.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createChatMcpServer, FILM_ARGUMENTS } from "../mcp/chatTools";
 import { createMcpServer } from "../mcp/server";
+import { createJobMcpServer, type RunningTeam } from "../team/jobTools";
+import { teamRunner } from "../team/studioTeam";
 import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
 import type { AgentRunner } from "./runner";
 
@@ -82,7 +86,7 @@ function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 /** Serves one MCP request from an agent on this machine. */
-export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse, runner: AgentRunner): Promise<void> {
+export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse, runner: AgentRunner, team: () => RunningTeam = teamRunner): Promise<void> {
   if (!isSameMachineAgentRequest(req)) {
     return refuse(res, 403, "the aideos MCP endpoint serves only coding agents on the studio's own machine");
   }
@@ -93,16 +97,26 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   } catch (err) {
     return refuse(res, 400, err instanceof Error ? err.message : String(err));
   }
+  const asked = new URL(req.url ?? "", "http://localhost").searchParams;
+  const work = asked.get("work");
+  if (work !== null) {
+    const tools = createJobMcpServer(work, team());
+    return tools ? serve(req, res, body, tools) : refuse(res, 403, "this work is over");
+  }
   const call = describeToolCall(body);
   if (call) runner.recordToolCall(call);
-  const film = new URL(req.url ?? "", "http://localhost").searchParams.get("film");
+  const film = asked.get("film");
   // Several calls in one request would hide the later ones from the check below.
   if (film && Array.isArray(body)) return refuse(res, 400, "send one call per request");
   const other = film ? otherFilm(body, film) : null;
   if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
   const handoverDir = runner.handoverDir();
   const handoverDirs = handoverDir ? [handoverDir] : [];
-  const server = film ? createChatMcpServer(film) : createMcpServer({ remote: true, handoverDirs });
+  return serve(req, res, body, film ? createChatMcpServer(film) : createMcpServer({ remote: true, handoverDirs }));
+}
+
+// Answers one request with a server of its own.
+async function serve(req: IncomingMessage, res: ServerResponse, body: unknown, server: McpServer): Promise<void> {
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

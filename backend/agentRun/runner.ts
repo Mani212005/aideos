@@ -33,6 +33,8 @@ const CANCEL_WAIT_MS = 10 * 1000;
 /** Longest an ACP agent may stay silent before it is treated as dead. */
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const KILL_GRACE_MS = 5000;
+/** The limits every agent of the Studio has, whoever starts it. */
+export const RUN_LIMITS = { timeoutMs: RUN_TIMEOUT_MS, killGraceMs: KILL_GRACE_MS, cancelWaitMs: CANCEL_WAIT_MS, idleTimeoutMs: IDLE_TIMEOUT_MS };
 const ACTIVITY_KEEP = 60;
 const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film", "studio_chat", "reel_cut"]);
 /** How many characters of the agent's own words one trace step keeps. */
