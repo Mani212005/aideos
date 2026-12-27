@@ -337,16 +337,18 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
         );
         return;
       }
+      const steps = historyRef.current.slice(0, indexRef.current + 1);
+      const last = steps[steps.length - 1];
+      // Undo in the chat goes back to the step before the message, so the arrows show it as undone too. The owner may press it
+      // long after the message ended, so this does not wait for the message: the film is again the one before its step.
+      if (last?.chatMessage && (!chatEdit.current || chatEdit.current.messageId === last.chatMessage) && steps.length > 1 && JSON.stringify(parseFilm(steps[steps.length - 2].film)) === JSON.stringify(incoming)) {
+        writeHistory(historyRef.current, indexRef.current - 1);
+        return;
+      }
       if (chatEdit.current) {
         // The agent may write the film several times for one message; for the owner that is one change and one Undo.
         const { messageId, label } = chatEdit.current;
-        const steps = historyRef.current.slice(0, indexRef.current + 1);
-        // Undo in the chat goes back to the step before the message, so the arrows show it as undone too.
-        if (steps[steps.length - 1]?.chatMessage === messageId && steps.length > 1 && JSON.stringify(parseFilm(steps[steps.length - 2].film)) === JSON.stringify(incoming)) {
-          writeHistory(historyRef.current, indexRef.current - 1);
-          return;
-        }
-        const kept = steps[steps.length - 1]?.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
+        const kept = last?.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
         writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }], kept.length);
         return;
       }
