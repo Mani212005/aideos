@@ -126,7 +126,7 @@ ${schemaText(designSpecSchema)}
 ## Pictures
 
 People, faces and photos from the internet or the owner are welcome. Never make a fake realistic picture of a real person doing something they did not do.
-Declare a picture you want made under \`pictures\`, place it as an asset with \`picture\`, and store the file with \`aideos pictures add\`. \`aideos pictures status ${film.id}\` prints the exact prompt of each one still to make. Words in a picture are fine when you list them under \`words\`. A supplied photo or chart is an exhibit: \`aideos pictures exhibit\`.
+Declare a picture you want made under \`pictures\`, place it as an asset with \`picture\` (and \`shot\` when it belongs to one beat, so the build shows it exactly from cut to cut), and store the file with \`aideos pictures add\`. \`aideos pictures status ${film.id}\` prints the exact prompt of each one still to make. Words in a picture are fine when you list them under \`words\`. A supplied photo or chart is an exhibit: \`aideos pictures exhibit\`.
 
 ${CALLOUTS}
 
