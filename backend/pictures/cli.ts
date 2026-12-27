@@ -1,15 +1,17 @@
 /**
  * File Description: The `aideos pictures status` and `add` implementation of the illustrated stage (the commands are registered in commands.ts). `status` lists every picture a film's design declares with its fingerprint and whether its image is cached, pinned (approved) or still to make, and prints the exact prompt for each one still to make. `add` stores a PNG made elsewhere (on the captain's Mac through Codex image generation) under the fingerprint of its current prompt, byte for byte with its provenance data, writes its record, and with `--pin` pins its sha256 in design.json (the approval). It also records the model, seed, take number and the exact prompt the agent gave its tool when they are passed, `takes` lists every stored image of a picture as Try 1, Try 2 and so on, and `pin-take` makes a chosen take the pinned one. It refuses a different image for a fingerprint that already has one unless `--replace` is given; then the previous PNG and record are kept under sha256-suffixed names. `exhibit` stores a supplied original PNG byte for byte with its source record. Nothing here generates an image or calls an image service.
  * Inputs and outputs: a film id, a picture id and a PNG file -> the cache entry and record, an optional pin, and a status table on stdout.
- * Used by: backend/pictures/commands.ts (the `aideos pictures status|add|takes|pin-take` commands, which bin/aideos runs), backend/mcp/takeTools.ts (`aideos_add_picture`, `aideos_list_takes`, `aideos_pin_take`).
+ * Used by: backend/pictures/commands.ts (the `aideos pictures status|add|takes|pin-take` commands, which bin/aideos runs), backend/mcp/takeTools.ts (`aideos_add_picture`, `aideos_list_takes`, `aideos_pin_take`), backend/studioChat/{chat,store}.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { designSpecSchema } from "../designSpec/spec";
+import { ALPHA_FLOOR } from "./bounds";
 import { archivedPictureFiles, listPictureTakes, pictureFingerprint, pictureFiles, readCachedPicture, requestFor, selectPictureTake, storedPictureSha256, storePicture, type DeclaredPictures, type PictureTake } from "./cache";
 import { composePicturePrompt, promptProblems } from "./policy";
+import { decodePng } from "./png";
 
 /** Reads a film's design.json, its `pictures` block and the id of its plate (`background.picture`), or throws naming what is missing. */
 function readDeclaredPictures(film: string): { pkg: string; designFile: string; raw: Record<string, unknown>; pictures: DeclaredPictures; plateId?: string } {
@@ -72,6 +74,13 @@ function declaredPicture(film: string, pictureId: string) {
   return { ...declared, item, request: requestFor(declared.pictures, item, declared.plateId) };
 }
 
+// Whether an image has a pixel that lets the stage show through.
+function hasSeeThroughPixels(png: Buffer): boolean {
+  const { rgba } = decodePng(png);
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] <= ALPHA_FLOOR) return true;
+  return false;
+}
+
 /** What `addPicture` did. */
 export interface AddPictureResult {
   /** What it did, one line per step. */
@@ -90,8 +99,11 @@ export function addPicture(film: string, pictureId: string, file: string, option
   if (options.tool !== undefined && options.tool.trim() !== request.tool) {
     throw new Error(`the design declares the tool "${request.tool}" for picture "${pictureId}", not "${options.tool.trim()}"; the tool is part of the picture's fingerprint, so name the real tool in design.json (pictures.tool, or the picture's own "tool") and add the picture again`);
   }
-  const previousSha = storedPictureSha256(pkg, pictureFingerprint(request));
-  const record = storePicture(pkg, request, fs.readFileSync(file), {
+  const previousSha = storedPictureSha256(pkg, pictureFingerprint(request)), png = fs.readFileSync(file);
+  if (request.cutout !== "none" && !hasSeeThroughPixels(png)) {
+    throw new Error(`the design declares picture "${pictureId}" as cut out ("${request.cutout}"), but this image has no see-through pixel and would stand in the film as a bare box. Give an image with real transparency, or set its cutout to "none" in design.json and let it fill the whole frame or sit in a drawn frame`);
+  }
+  const record = storePicture(pkg, request, png, {
     seconds: options.seconds, model: options.model, seed: options.seed, take: options.take, givenPrompt: options.givenPrompt,
   }, { replace: options.replace });
   const out = [`stored ${pictureId} as take ${record.take} at videos/${film}/${pictureFiles(record.fingerprint).png} (${record.width} x ${record.height}, sha256 ${record.sha256})`];
@@ -133,4 +145,22 @@ export function pinPictureTake(film: string, pictureId: string, take: number): s
   const chosen = selectPictureTake(pkg, request, take);
   pinInDesign(designFile, raw, pictureId, chosen.record.sha256);
   return `pinned take ${chosen.take} of ${pictureId} (sha256 ${chosen.record.sha256}) in design.json`;
+}
+
+/** Makes the take each declared picture is pinned to the current one again, after a design went back to earlier pins. True when a take changed; every other take stays stored. */
+export function showPinnedTakes(film: string): boolean {
+  let declared: ReturnType<typeof readDeclaredPictures>;
+  try {
+    declared = readDeclaredPictures(film);
+  } catch {
+    // A design without pictures, or one today's reader refuses, pins nothing.
+    return false;
+  }
+  return declared.pictures.items.filter((item) => {
+    const request = requestFor(declared.pictures, item, declared.plateId);
+    const pinned = item.sha256 && listPictureTakes(declared.pkg, request).find((take) => take.record.sha256 === item.sha256);
+    if (!pinned || pinned.current) return false;
+    selectPictureTake(declared.pkg, request, pinned.take);
+    return true;
+  }).length > 0;
 }

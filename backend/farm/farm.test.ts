@@ -512,32 +512,14 @@ test("a transient queue error in a pass is reported and the worker keeps running
   const { id } = await f.submit(1);
   const events: string[] = [];
   let failures = 1;
-  const flaky: TaskQueue = new Proxy(f.queue, {
-    get(target, prop, receiver) {
-      if (prop === "claim") {
-        return async (...args: Parameters<TaskQueue["claim"]>) => {
-          if (failures-- > 0) throw new Error("SQLITE_BUSY: database is locked");
-          return target.claim(...args);
-        };
-      }
-      const value = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+  const flaky: TaskQueue = {
+    ...f.queue,
+    claim: async (...args) => {
+      if (failures-- > 0) throw new Error("SQLITE_BUSY: database is locked");
+      return f.queue.claim(...args);
     },
-  });
-  const worker = createWorker({
-    id: "w1",
-    queue: flaky,
-    store: f.store,
-    cache: f.cache,
-    workRoot: f.workRoot,
-    executor: createRenderJobExecutor({ makeRenderer: createStubRendererFactory({}), services: stubServices }),
-    leaseMs: 5_000,
-    pollMs: 10,
-    diskReserveBytes: 0,
-    budget: { diskBytes: 50 * 1024 ** 2, memoryBytes: 8 * 1024 ** 3 },
-    freeMemory: () => Number.MAX_SAFE_INTEGER,
-    onEvent: (line) => events.push(line),
-  });
+  };
+  const worker = f.worker("w1", {}, { queue: flaky, onEvent: (line) => events.push(line) });
   const running = worker.run();
   await until(async () => (await f.queue.get(id))?.state === "done", "the task to finish after the transient error");
   worker.stop();
@@ -551,17 +533,12 @@ test("a sweep does not fail when a worker directory vanishes during it", async (
   await f.queue.registerWorker("w-gone", { pid: 1, host: "h" });
   const attempt = path.join(f.workRoot, "w-gone", "attempt-0123456789abcdef-a1");
   fs.mkdirSync(attempt, { recursive: true });
-  const queue: TaskQueue = new Proxy(f.queue, {
-    get(target, prop, receiver) {
-      if (prop === "liveLeases") {
-        return async () => {
-          fs.rmSync(path.join(f.workRoot, "w-gone"), { recursive: true, force: true });
-          return target.liveLeases();
-        };
-      }
-      const value = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+  const queue: TaskQueue = {
+    ...f.queue,
+    liveLeases: async () => {
+      fs.rmSync(path.join(f.workRoot, "w-gone"), { recursive: true, force: true });
+      return f.queue.liveLeases();
     },
-  });
+  };
   await assert.doesNotReject(() => createJanitor({ workRoot: f.workRoot, queue, workerStaleMs: 60_000 }).sweep());
 });

@@ -49,13 +49,21 @@ export const CONVERTED_LAYER_IDS = {
   image: "layer-image-overlay",
 } as const;
 
-/** Lane ids that are only ever created on demand (never part of the always-present default set). */
-const ON_DEMAND_LAYER_IDS: readonly string[] = [
-  CONVERTED_LAYER_IDS.footage,
-  CONVERTED_LAYER_IDS.video,
-  CONVERTED_LAYER_IDS.text,
-  CONVERTED_LAYER_IDS.image,
-];
+/** Default lane settings added only when a clip needs them. */
+const ON_DEMAND_LAYERS = {
+  [CONVERTED_LAYER_IDS.footage]: { number: 5, label: "Footage Audio", height: 48 },
+  [CONVERTED_LAYER_IDS.video]: { number: 15, label: "Video Footage", height: 72 },
+  [CONVERTED_LAYER_IDS.text]: { number: 16, label: "Text Overlays", height: 48 },
+  [CONVERTED_LAYER_IDS.image]: { number: 17, label: "Image Overlays", height: 56 },
+};
+type OnDemandLayerId = keyof typeof ON_DEMAND_LAYERS;
+const ON_DEMAND_LAYER_IDS = Object.keys(ON_DEMAND_LAYERS) as OnDemandLayerId[];
+
+/** Creates a fresh lane so edits can change its number and flags. */
+export function defaultOnDemandLayer(id: OnDemandLayerId): Layer {
+  const { number, label, height } = ON_DEMAND_LAYERS[id];
+  return { id, number, label, locked: false, hidden: false, muted: false, height };
+}
 
 /** Resolve which audio lane a channel belongs on. */
 function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
@@ -111,6 +119,11 @@ export function defaultTimelineLayers(): Layer[] {
   ];
 }
 
+// The file a soundtrack effect plays.
+function effectSrc(effect: Soundtrack["sfx"][number]): string {
+  return effect.src || (effect.sha256 ? soundtrackItemSrc(soundtrackItem(effect.item, effect.sha256)) : effect.item);
+}
+
 /**
  * Converts a legacy/generated Film manifest into an OpenShot-grade LayeredFilm.
  * When the film carries its own `layers` list that list is used verbatim, with any lane a clip
@@ -128,57 +141,10 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
   /** Guarantee a lane exists before a clip is routed onto it, appending a default when missing. */
   const ensureLayer = (layerId: string): string => {
     if (layers.some((l) => l.id === layerId)) return layerId;
-    const fallback = defaultTimelineLayers().find((l) => l.id === layerId);
+    const fallback = [...defaultTimelineLayers(), ...ON_DEMAND_LAYER_IDS.map(defaultOnDemandLayer)]
+      .find((l) => l.id === layerId);
     if (fallback) {
       layers.push(fallback);
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.footage) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.footage,
-        number: 5,
-        label: "Footage Audio",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 48,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.video) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.video,
-        number: 15,
-        label: "Video Footage",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 72,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.text) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.text,
-        number: 16,
-        label: "Text Overlays",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 48,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.image) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.image,
-        number: 17,
-        label: "Image Overlays",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 56,
-      });
       return layerId;
     }
     // A lane referenced by a clip but missing from the manifest falls back to the scenes lane.
@@ -300,7 +266,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
           end: SFX_CLIP_DURATION,
           kind: "audio",
           payload: {
-            src: sfx.src || (sfx.sha256 ? soundtrackItemSrc(soundtrackItem(sfx.item, sfx.sha256)) : sfx.item),
+            src: effectSrc(sfx),
             channel: "sfx",
             event: sfx.event,
             itemId: sfx.item,
@@ -483,7 +449,7 @@ function isDefaultLayerSet(layers: Layer[]): boolean {
   const byId = new Map(defaults.map((l) => [l.id, l]));
   // Lanes created on demand (footage audio, video, text/image overlays) do not count as a user
   // change: their presence only reflects that an import or an AI edit used them.
-  const meaningful = layers.filter((l) => !ON_DEMAND_LAYER_IDS.includes(l.id));
+  const meaningful = layers.filter((l) => !ON_DEMAND_LAYER_IDS.some((id) => id === l.id));
   if (meaningful.length !== defaults.length) return false;
   return meaningful.every((l) => {
     const d = byId.get(l.id);
@@ -640,6 +606,14 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       }))
     : undefined;
 
+  // Effects that nobody touched keep what only the scorer writes (`generated`), so AIDeos still knows them as its own.
+  const effects = sfxClips.filter(isSoundtrackSfxClip);
+  const before = base?.soundtrack?.sfx ?? [];
+  const effectsUntouched = effects.length === before.length && effects.every((c) => {
+    const was = before[Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1])], p = c.payload as AudioPayload | undefined;
+    return was && c.position === was.timeSec && (c.volume ?? 1) === (was.volume ?? 1) && p?.itemId === was.item && p.src === effectSrc(was) && (p.gainDb ?? 0) === (was.gainDb ?? 0);
+  });
+
   const soundtrack: Soundtrack | undefined = base?.soundtrack
     ? {
         ...base.soundtrack,
@@ -667,7 +641,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
           };
         }),
-        sfx: sfxClips.filter(isSoundtrackSfxClip).map((c) => {
+        sfx: effectsUntouched ? before : effects.map((c) => {
           const p = c.payload as AudioPayload | undefined;
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);

@@ -6,7 +6,7 @@
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
 import { filmSchema, filmUnderFloorMessage, parseFilm, type Film, type ThemeConfig } from "../src/dl/schema";
-import { buildFilmPartsFromScript, hasScreenplayTags, sceneCanvas } from "./scriptIntake";
+import { buildFilmPartsFromScript, hasScreenplayTags, sceneFilmParts } from "./scriptIntake";
 
 /** What the first film is made from. */
 export interface NewProjectFilmInput {
@@ -59,16 +59,13 @@ function titleOnlyFilm(input: NewProjectFilmInput): Film {
 export function buildNewProjectFilm(input: NewProjectFilmInput): Film {
   if (!input.autoCompile || !hasScreenplayTags(input.storyScript)) return titleOnlyFilm(input);
   const parts = buildFilmPartsFromScript(input.storyScript);
-  const { nodes, edges } = sceneCanvas(parts);
   const compiled = {
     id: input.id,
     title: input.title.trim(),
     fps: 30,
     accent: input.accent,
     theme: input.theme,
-    chapters: nodes.map((n) => n.label),
-    canvas: { nodes, edges },
-    shots: parts.shots,
+    ...sceneFilmParts(parts),
   } as Film;
   const checked = filmSchema.safeParse(compiled);
   if (checked.success) return compiled;

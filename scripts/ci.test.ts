@@ -130,12 +130,16 @@ test("each job is run by at least one workflow, so nothing in the table is dead"
   for (const job of JOBS) assert.ok(invoked.has(job.id), `no workflow runs job ${job.id}`);
 });
 
+// Only the hand-started Mac engine build needs another image: it makes the binaries for Apple silicon Macs.
+const RUNNER_IMAGE: Record<string, string> = { "mac-engine.yml": "macos-26" };
+
 test("workflows are least-privilege and pin a runner image", () => {
   for (const file of workflows) {
     const doc = YAML.parse(fs.readFileSync(path.join(workflowDir, file), "utf8")) as WorkflowDocument;
     assert.ok(doc.permissions, `${file} must declare top-level permissions`);
+    const image = RUNNER_IMAGE[file] ?? "ubuntu-24.04";
     for (const [jobKey, job] of Object.entries(doc.jobs ?? {})) {
-      assert.equal(job["runs-on"], "ubuntu-24.04", `${file} job ${jobKey} must pin ubuntu-24.04`);
+      assert.equal(job["runs-on"], image, `${file} job ${jobKey} must pin ${image}`);
       assert.ok(!job["continue-on-error"], `${file} job ${jobKey} must not set continue-on-error`);
       for (const step of job.steps ?? []) {
         assert.ok(!step["continue-on-error"], `${file} job ${jobKey} step "${step.name ?? "unnamed"}" must not set continue-on-error`);

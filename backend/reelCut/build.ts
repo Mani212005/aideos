@@ -26,6 +26,8 @@ import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
+import { VcdUnavailableError } from "../vcdClient";
+import { voiceTrouble } from "../voiceTrouble";
 import { writeJsonAtomic } from "../fsAtomic";
 import { renumberReelChapters } from "./chapters";
 import { lookPlanForKeptShots } from "./keptLook";
@@ -312,8 +314,9 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     const unedited = readUneditedFilm(slug), made = setBeatCuts(compiled.film, wantsBeatCuts(long));
     return await finish(unedited ? withLongEdits(unedited, long, made) : made, prepareDefaultSoundtrack);
   } catch (error) {
-    status.errors = [error instanceof Error ? error.message : String(error)];
+    const message = error instanceof Error ? error.message : String(error);
+    status.errors = [error instanceof VcdUnavailableError ? voiceTrouble(error.code) : message];
     recordReelStatus(slug, { ...status, ...(error instanceof ShortClashError ? { stop: error.stop } : {}) });
-    throw error instanceof ProductionError ? error : new ProductionError("reel", status.errors.join("\n"), error);
+    throw error instanceof ProductionError ? error : new ProductionError("reel", message, error);
   }
 }

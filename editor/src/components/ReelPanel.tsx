@@ -37,7 +37,8 @@ interface ReelPanelData {
 async function responseError(response: Response): Promise<string> {
   try {
     const body = await response.json() as { error?: unknown };
-    if (typeof body.error === "string") return body.error;
+    // The stage in brackets is for the command line.
+    if (typeof body.error === "string") return body.error.replace(/^\[\w+\] /, "");
   } catch { /* The HTTP status remains useful when a proxy returns non-JSON. */ }
   return `Reel request failed (${response.status}).`;
 }
@@ -75,8 +76,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
       if (!response.ok) throw new Error(await responseError(response));
       setData(await response.json() as ReelPanelData);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
       await refresh();
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
@@ -164,11 +165,11 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           <section aria-label="Reel checks" className="space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-semibold">Checks</h3>
-            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report ? <p className="flex items-center gap-1.5 text-xs">
+            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report && data.cut ? <p className="flex items-center gap-1.5 text-xs">
               {report.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <CircleAlert className="h-3.5 w-3.5 text-danger" />}
               Reel cut check: {report.ok ? "pass" : "needs attention"}
             </p> : <p className="text-xs text-ink-mute">Cut checks are unavailable until a reel cut exists.</p>}
-            {report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
+            {data.cut && report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{finding.rule}{finding.shotId ? ` · ${finding.shotId}` : ""}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
@@ -176,7 +177,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">Design · {finding.rule} · {finding.where}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
-            {errors.map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
+            {errors.filter((message) => !error.includes(message)).map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
             {!report?.findings.length && !designFindings.length && !errors.length && report?.ok ? <p className="text-xs text-ink-mute">No reel cut or design findings.</p> : null}
           </section>
         </> : null}

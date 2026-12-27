@@ -30,12 +30,13 @@ import {
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import type { VcdErrorCode } from "../../../backend/vcdClient";
+import { voiceTrouble } from "../../../backend/voiceTrouble";
 import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
-import { sceneCanvas } from "../../../backend/scriptIntake";
+import { sceneFilmParts } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -52,6 +53,8 @@ interface ScriptEditorProps {
 }
 
 const DEFAULT_VOICE_ID = "vcd-my-voice";
+/** The most chapters the film schema takes. */
+const MAX_CHAPTERS = 12;
 
 const VOICES = [
   // OWNER CLONED VOICE (LOCAL VCD SERVICE)
@@ -186,19 +189,6 @@ interface VoiceServiceStatus {
   voiceName: string | null;
   message: string | null;
   problem: VcdErrorCode | null;
-}
-
-/** Why the owner's own voice cannot speak, in words for the owner. */
-function voiceTrouble(problem: VcdErrorCode | null): string {
-  switch (problem) {
-    case "unreachable":
-    case "timeout":
-      return "The program that speaks with your own voice is not running on this computer. Lines that are recorded stay as they are.";
-    case "no_voice_enrolled":
-      return "Your own voice is not set up on this computer yet.";
-    default:
-      return "Your own voice is not set up correctly on this computer.";
-  }
 }
 
 /** The server's view of the narration: the change list plus which lines already have a recording. */
@@ -645,11 +635,10 @@ export function ScriptEditor({
         return;
       }
 
-      const updatedFilm: Film = {
-        ...film,
-        canvas: sceneCanvas(data),
-        shots: data.shots,
-      };
+      const parts = sceneFilmParts(data);
+      // A film has room for so many chapters; a story with more sections keeps the ones it had.
+      const chapters = parts.chapters.length > MAX_CHAPTERS ? film.chapters : parts.chapters;
+      const updatedFilm = { ...film, ...parts, chapters } as Film;
 
       onUpdateFilm(updatedFilm);
 

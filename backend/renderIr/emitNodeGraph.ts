@@ -8,6 +8,7 @@ import { camAt, cameraAngleView, edgePath, nodeArrivals, shotAt, type CameraAngl
 import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { stageCenterY } from "../../src/dl/fullScreenHeroLayout";
 import type { Film, Shot } from "../../src/dl/schema";
+import { accentAt } from "../../src/dl/tokens";
 import { cssColor, linearKeyframes } from "./irValues";
 import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
 
@@ -135,12 +136,6 @@ function mixColors(t: number, a: string, b: string): string {
   return `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${Number(c[3].toFixed(3))})`;
 }
 
-/** `accentAt` of tokens.ts: the accent at an alpha. */
-function accentAt(accent: string, alpha: number): string {
-  const [r, g, b] = parseColor(accent);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
 /** Whether a shot looks at a node (CanvasGraph's `looksAt`). */
 function looksAt(shot: Shot, id: string): boolean {
   return shot.look !== "all" && (Array.isArray(shot.look) ? shot.look.includes(id) : shot.look === id);
@@ -164,7 +159,7 @@ function xml(text: string): string {
 }
 
 /** Rounds a coordinate for the SVG source (a thousandth of a canvas unit). */
-function n(v: number): string {
+export function n(v: number): string {
   return String(Math.round(v * 1000) / 1000);
 }
 

@@ -42,7 +42,7 @@ export interface FrameRegion {
 }
 
 // Finds the median gray level from a 256-bin histogram of `counted` pixels.
-function histogramMedian(bins: Uint32Array, counted: number): number {
+export function histogramMedian(bins: Uint32Array, counted: number): number {
   const half = counted / 2;
   let seen = 0;
   for (let v = 0; v < 256; v++) {
@@ -162,15 +162,7 @@ export function layoutPersistence(grids: Float32Array[], fps: number, lagSec = 2
     const c = correlation(grids[i], grids[i - lag]);
     if (c !== null) samples.push({ t: i / fps, corr: c });
   }
-  if (samples.length === 0) return null;
-  const corrs = samples.map((s) => s.corr);
-  return {
-    median: percentile(corrs, 50),
-    p10: percentile(corrs, 10),
-    min: Math.min(...corrs),
-    weakest: [...samples].sort((a, b) => a.corr - b.corr).slice(0, 5),
-    samples: samples.length,
-  };
+  return summarizePersistence(samples);
 }
 
 // Finds stage-clear events: moments ink coverage drops below `ratio` of its trailing 3 s median within the next second.
@@ -273,7 +265,7 @@ export function classifyPixelSpikes(
 }
 
 // Finds a quantile (0..1) gray level from a 256-bin pixel histogram.
-function histogramQuantile(bins: Uint32Array, counted: number, q: number): number {
+export function histogramQuantile(bins: Uint32Array, counted: number, q: number): number {
   if (counted <= 0) return 0;
   const target = counted * q;
   let seen = 0;
@@ -288,9 +280,9 @@ function histogramQuantile(bins: Uint32Array, counted: number, q: number): numbe
 export function blankFrameRuns(
   frames: ReadonlyArray<Pick<FrameFeatures, "coverage" | "levels" | "measured">>,
   fps: number,
-  maxCoverage = 0.0005,
-  maxSpread = 8,
-  minRunSec = 0.2,
+  maxCoverage: number = THRESHOLDS.cinema.blankFrameCoverageMax,
+  maxSpread: number = THRESHOLDS.cinema.blankFrameSpreadMax,
+  minRunSec: number = THRESHOLDS.cinema.blankFrameRunMinSec,
 ): StaticRun[] {
   const runs: StaticRun[] = [];
   let startIdx = -1;
@@ -312,6 +304,19 @@ export function blankFrameRuns(
   }
   close(frames.length);
   return runs;
+}
+
+// Summarizes correlation samples: median, 10th percentile, minimum and the five weakest; null when there are none.
+function summarizePersistence(samples: Array<{ t: number; corr: number }>): PersistenceResult | null {
+  if (samples.length === 0) return null;
+  const corrs = samples.map((s) => s.corr);
+  return {
+    median: percentile(corrs, 50),
+    p10: percentile(corrs, 10),
+    min: Math.min(...corrs),
+    weakest: [...samples].sort((a, b) => a.corr - b.corr).slice(0, 5),
+    samples: samples.length,
+  };
 }
 
 // Measures intra-shot layout stability strictly inside shots by excluding pairs that cross or touch a declared edit boundary.
@@ -336,15 +341,7 @@ export function intraShotPersistence(
     const c = correlation(grids[i], grids[i - lag]);
     if (c !== null) samples.push({ t: tCur, corr: c });
   }
-  if (samples.length === 0) return null;
-  const corrs = samples.map((s) => s.corr);
-  return {
-    median: percentile(corrs, 50),
-    p10: percentile(corrs, 10),
-    min: Math.min(...corrs),
-    weakest: [...samples].sort((a, b) => a.corr - b.corr).slice(0, 5),
-    samples: samples.length,
-  };
+  return summarizePersistence(samples);
 }
 
 /** A stretch where the picture did not change. */

@@ -7,6 +7,7 @@
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
+import { holdsAnyClip } from "../../../src/dl/footageWiring";
 import { deliveryGaps } from "../../../backend/deliveryGate";
 import type { CheckResult, CheckView } from "../../../backend/filmAcceptance/checkView";
 import type { ProjectValidation } from "../state/useFilmProject";
@@ -62,7 +63,7 @@ const RESULT_TEXT_CLASS: Record<CheckResult, string> = {
 export function shotsNeedingFootage(film: Film): number[] {
   const waiting: number[] = [];
   film.shots.forEach((s, i) => {
-    if (s.needsFootage && !s.blocks.some((b) => b.c === "AnalogyInset" && Boolean((b as { src?: string }).src))) waiting.push(i + 1);
+    if (s.needsFootage && !holdsAnyClip(s.blocks)) waiting.push(i + 1);
   });
   return waiting;
 }

@@ -395,25 +395,17 @@ export async function compileFilmFromScreenplayAsync(
 
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
 
-  // Chapter clustering to guarantee chapters <= 12
-  let chapterNames: string[];
-  const chapterIndexBySection = new Map<number, number>();
-
-  if (usedSections.length <= MAX_CHAPTERS) {
-    chapterNames = usedSections.map((sIdx, i) => fitText(sections[sIdx]?.title || `Chapter ${i + 1}`, 30));
-    usedSections.forEach((sIdx, i) => chapterIndexBySection.set(sIdx, i));
-  } else {
-    chapterNames = [];
-    for (let c = 0; c < MAX_CHAPTERS; c++) {
-      const startIdx = Math.floor((c * usedSections.length) / MAX_CHAPTERS);
-      const sIdx = usedSections[startIdx];
-      chapterNames.push(fitText(sections[sIdx]?.title || `Part ${c + 1}`, 30));
-    }
-    usedSections.forEach((sIdx, i) => {
-      const cIdx = Math.min(MAX_CHAPTERS - 1, Math.floor((i * MAX_CHAPTERS) / usedSections.length));
-      chapterIndexBySection.set(sIdx, cIdx);
-    });
+  // Chapter clustering to guarantee chapters <= 12: one chapter per section up to 12, else sections grouped evenly.
+  const chapterCount = Math.min(MAX_CHAPTERS, usedSections.length);
+  const chapterNames: string[] = [];
+  for (let c = 0; c < chapterCount; c++) {
+    const sIdx = usedSections[Math.floor((c * usedSections.length) / chapterCount)];
+    chapterNames.push(fitText(sections[sIdx]?.title || `Chapter ${c + 1}`, 30));
   }
+  const chapterIndexBySection = new Map<number, number>();
+  usedSections.forEach((sIdx, i) => {
+    chapterIndexBySection.set(sIdx, Math.min(chapterCount - 1, Math.floor((i * chapterCount) / usedSections.length)));
+  });
 
   // Ensure unique chapter strings
   const uniqueChapters: string[] = [];

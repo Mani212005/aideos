@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { buildDesign, type DesignBuildStatus } from "../designSpec/build";
 import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
@@ -14,8 +15,9 @@ import { currentMessage, noteCarriedOut, offerChoices, offerSpokenLine, watchFil
 import { planSpokenLine } from "../spokenLine";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
-import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
+import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile } from "./designTools";
 import { registerEditTools } from "./editTools";
+import { registerTakeTools } from "./takeTools";
 
 /** The width of a still in each format: enough to judge a picture, small enough to look at several. */
 const STILL_WIDTH = { long: 1280, reel: 720 } as const;
@@ -61,38 +63,56 @@ function numberedBounded(lines: string[], from: number, maxLines: number, maxByt
   return { text: out.join("\n"), count: out.length };
 }
 
-/** Until a rebuild keeps what the owner changed by hand, a chat changes only drawings and what the edit tools can. */
-const DESIGN: DesignToolOptions = { drawingsOnly: true, maxReadBytes: MAX_FIND_BYTES };
-
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
 
+type ToolRun = (args: Record<string, unknown>, extra: unknown) => Promise<ReturnType<typeof reply>> | ReturnType<typeof reply>;
+
+// What the agent has to know after a build that did not pass: which of its files went back, and what to tell the owner.
+function afterFailedBuild(film: string, status: DesignBuildStatus | undefined, takenBack: boolean): string[] {
+  const back = takenBack ? ["Your changes to the design since the last build that passed, also the choice of a picture, were taken back, so film and design still belong together. Make them again with the fault repaired."] : [];
+  if (status?.clashes?.length) return [...back, "The owner changed the same thing. Tell them both versions plainly and call aideos_ask_owner so they can choose, then stop."];
+  // The design that belongs to the film is back in place: only when that one does not pass either is the film too old, and not the change wrong.
+  const before = buildDesign(film, "agent", { checkOnly: true });
+  return before.state === "passed" || before.clashes?.length ? back
+    : [...back, "The film's own design does not pass today's check either. Tell the owner in one sentence that this film was made with an older version, and that its drawings, cuts, titles, colours, captions and spoken words can still be changed."];
+}
+
 // Holds every tool of a server to one film. A tool that does not say by a known argument which film it works on cannot be held to it, so it is refused when the server is built.
-function holdToFilm(server: McpServer, film: string): void {
-  const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: (args: Record<string, unknown>, extra: unknown) => unknown) => unknown;
-  server.registerTool = ((name: string, config: { inputSchema?: object }, run: (args: Record<string, unknown>, extra: unknown) => unknown) => {
+function holdToFilm(server: McpServer, film: string, lastBuild: () => DesignBuildStatus | undefined): void {
+  const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: ToolRun) => unknown;
+  server.registerTool = ((name: string, config: { inputSchema?: object }, run: ToolRun) => {
     const names = FILM_ARGUMENTS.filter((argument) => argument in (config.inputSchema ?? {}));
     if (names.length === 0) throw new Error(`the chat tool ${name} does not say which film it works on (${FILM_ARGUMENTS.join(", ")})`);
     return register(name, config, async (args, extra) => {
       const other = names.find((argument) => args[argument] !== film);
       if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
       watchFilm(film, "before");
+      let failed = true;
+      let takenBack = false;
+      let out: ReturnType<typeof reply>;
       try {
-        return await run(args, extra);
+        out = await run(args, extra);
+        failed = out.isError === true;
       } finally {
         // At once, before a save of the owner can come in between: the film as it is now is the agent's own work.
-        watchFilm(film, "after");
+        takenBack = watchFilm(film, "after", { tool: name, failed });
       }
+      if (name !== "aideos_design_build" || !failed) return out;
+      return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild(), takenBack).map((line) => ({ type: "text" as const, text: line }))] };
     });
   }) as McpServer["registerTool"];
 }
 
 /** Builds the server of one film's chat; none of its tools works on another film. */
-export function createChatMcpServer(film: string): McpServer {
+export function createChatMcpServer(film: string, options: { handoverDirs?: readonly string[] } = {}): McpServer {
   const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for the film its owner is looking at." });
-  holdToFilm(server, film);
-  registerDesignTools(server, DESIGN);
+  let lastBuild: DesignBuildStatus | undefined;
+  holdToFilm(server, film, () => lastBuild);
+  // Replies are capped, because some agents put a long one in a file they then may not read.
+  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; } });
   registerEditTools(server);
+  registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
 
   server.registerTool(
     "aideos_get_pictures",
@@ -197,8 +217,8 @@ export function createChatMcpServer(film: string): McpServer {
   server.registerTool(
     "aideos_change_file",
     {
-      title: "Change lines of a drawing",
-      description: "Replaces exact pieces of text in a drawing of the film (visuals/<name>.svg). Each old text must occur exactly once (add a neighbouring line to make it unique). All replacements are made, or none. The change is in the film at once.",
+      title: "Change lines of a design file or drawing",
+      description: "Replaces exact pieces of text in a drawing (visuals/<name>.svg) or design file (design/design.json, design/look.json). Each old text must occur exactly once (add a neighbouring line to make it unique). All replacements are made, or none. Drawings show at once; design.json changes apply after aideos_design_build passes.",
       inputSchema: {
         filmId: z.string(),
         path: z.string(),
@@ -213,7 +233,7 @@ export function createChatMcpServer(film: string): McpServer {
         if (found !== 1) return reply(`Nothing was changed. The old text of change ${index + 1} occurs ${found} times in ${rel}; it must occur exactly once.`, true);
         contents = contents.replace(change.old, () => change.new);
       }
-      writeDesignFile(filmId, rel, contents, DESIGN);
+      writeDesignFile(filmId, rel, contents);
       return reply(`Changed ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${rel}.`);
     }),
   );

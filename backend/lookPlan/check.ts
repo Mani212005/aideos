@@ -243,24 +243,22 @@ export function checkLookPlan(plan: unknown, filmId: string = "unnamed", context
   };
 }
 
+// Reports a missing or unreadable look.json.
+function unreadableLook(filmId: string, message: string): LookCheckReport {
+  return {
+    filmId,
+    ok: false,
+    findings: [{ rule: "schema", severity: "error", where: "design/look.json", message }],
+    stats: { shots: 0, castCount: 0, cameraPoses: 0 },
+  };
+}
+
 // Checks look.json for a film package by slug or path.
 export function checkLookPlanById(filmId: string): LookCheckReport {
   const pkgDir = resolvePackageDir(filmId);
   const lookFile = path.join(pkgDir, "design", "look.json");
   if (!fs.existsSync(lookFile)) {
-    return {
-      filmId,
-      ok: false,
-      findings: [
-        {
-          rule: "schema",
-          severity: "error",
-          where: "design/look.json",
-          message: `no look.json file found at ${lookFile}`,
-        },
-      ],
-      stats: { shots: 0, castCount: 0, cameraPoses: 0 },
-    };
+    return unreadableLook(filmId, `no look.json file found at ${lookFile}`);
   }
 
   let raw: unknown;
@@ -268,19 +266,7 @@ export function checkLookPlanById(filmId: string): LookCheckReport {
     raw = JSON.parse(fs.readFileSync(lookFile, "utf8"));
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    return {
-      filmId,
-      ok: false,
-      findings: [
-        {
-          rule: "schema",
-          severity: "error",
-          where: "design/look.json",
-          message: `failed to parse look.json: ${msg}`,
-        },
-      ],
-      stats: { shots: 0, castCount: 0, cameraPoses: 0 },
-    };
+    return unreadableLook(filmId, `failed to parse look.json: ${msg}`);
   }
 
   const auxiliaryFindings: LookCheckFinding[] = [];
