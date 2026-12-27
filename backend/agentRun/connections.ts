@@ -314,7 +314,6 @@ export class ConnectionManager {
         state: "connected",
         message: `Looking at ${CONNECTION_LABEL[id]}...`,
         models: [],
-        ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
       }),
       checking: true,
     };
@@ -326,7 +325,6 @@ export class ConnectionManager {
       state: "problem",
       message: `Checking ${CONNECTION_LABEL[id]}...`,
       models: [],
-      ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
     });
   }
 
@@ -360,7 +358,6 @@ export class ConnectionManager {
               resolve({
                 state: "problem",
                 message: `${CONNECTION_LABEL[id]} did not answer in time.`,
-                ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
                 models: this.cache.get(id)?.models ?? [],
               });
             }, this.timeoutMs + PROBE_HARD_MARGIN_MS);
@@ -370,7 +367,6 @@ export class ConnectionManager {
         result = {
           state: "problem",
           message: redactProbeText(err instanceof Error ? err.message : String(err)),
-          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
           models: this.cache.get(id)?.models ?? [],
         };
       } finally {
@@ -464,9 +460,6 @@ export class ConnectionManager {
 
   /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
   async setClaudeAuthMode(mode: ClaudeAuthMode): Promise<Connection> {
-    if (!isClaudeAuthMode(mode)) {
-      throw new Error('authMode must be "plan" or "key".');
-    }
     this.config = { ...this.config, claudeAuthMode: mode };
     this.saveConfig();
     return this.runProbe("claude", false, true);
@@ -511,7 +504,6 @@ export class ConnectionManager {
           state: "problem",
           message: redactProbeText(err instanceof Error ? err.message : String(err)),
           models: base.models,
-          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
         });
         this.cache.set(id, failed);
         return failed;
