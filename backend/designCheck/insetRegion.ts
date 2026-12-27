@@ -33,6 +33,7 @@ import {
   multiply,
   NON_DRAWING_TAGS,
   num,
+  paintOf,
   paintsNothing,
   parseTransform,
   rotation,
@@ -40,6 +41,7 @@ import {
   translation,
   type Affine,
   type Box,
+  type Paint,
 } from "./svgBounds";
 
 /** How far art may reach into the region before it counts, in render pixels (anti-alias fringe). */
@@ -112,17 +114,17 @@ function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   if (cached) return cached;
   const leaves: Leaf[] = [];
   const doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
-  const visit = (node: SvgNode, chain: Leaf["chain"], nearestId: string | undefined): void => {
+  const visit = (node: SvgNode, chain: Leaf["chain"], nearestId: string | undefined, around: Paint): void => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
     const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: num(node, "opacity", 1) }];
-    const name = node.attrs.id ?? nearestId;
+    const name = node.attrs.id ?? nearestId, paint = paintOf(node, around);
     const box = leafBounds(node);
     if (box && !paintsNothing(node)) {
-      leaves.push({ name: name ?? node.tag, box, strokeOnly: isStrokeOnly(node), chain: here });
+      leaves.push({ name: name ?? node.tag, box, strokeOnly: isStrokeOnly(paint), chain: here });
     }
-    for (const child of node.children) visit(child, here, name);
+    for (const child of node.children) visit(child, here, name, paint);
   };
-  for (const child of doc.children) visit(child, [], undefined);
+  for (const child of doc.children) visit(child, [], undefined, {});
   LEAF_CACHE.set(key, leaves);
   return leaves;
 }
