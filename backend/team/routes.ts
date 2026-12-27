@@ -1,14 +1,15 @@
 /**
- * File Description: The addresses of the team: read and save who does which job in a film, where the team waits for the owner, and the owner's usual team. They answer only the Studio on the owner's own machine.
- * Inputs and outputs: requests to /api/films/:film/team and /api/team/usual -> JSON with the team, or a plain { error } sentence.
+ * File Description: The addresses of the team: who does which job in a film, where the team waits for the owner, the owner's usual team, and the work itself: give it, watch it, answer it, stop it. They answer only the Studio on the owner's own machine.
+ * Inputs and outputs: requests to /api/films/:film/team, /api/films/:film/work and /api/team/usual -> JSON with the team or the work, a stream of the work list, or a plain { error } sentence.
  * Used by: editor/vite.config.ts, backend/team/team.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { connectionManager } from "../agentRun/connections";
-import { agentRunner } from "../agentRun/runner";
-import { stopsSchema, TeamRefusal, teamSchema, TeamStore } from "./teamStore";
+import { teamRunner, teamStore } from "./studioTeam";
+import type { TeamRunner } from "./teamRunner";
+import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
+import { JOBS } from "./types";
 
 /** What the team routes borrow from the Studio server. */
 interface TeamRouteDeps {
@@ -16,48 +17,111 @@ interface TeamRouteDeps {
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
   isLocal: (req: IncomingMessage) => boolean;
   store?: TeamStore;
+  runner?: TeamRunner;
 }
 
-const FILM_TEAM = /^\/api\/films\/([^/]+)\/team$/;
+type Reply = [status: number, body: unknown];
+
+/** One address of the team, with what each method does there. */
+interface Address {
+  path: RegExp;
+  methods: Partial<Record<string, (request: { film: string; id: string; body: () => Promise<unknown>; store: TeamStore; runner: () => TeamRunner }) => Promise<Reply> | Reply>>;
+}
+
+/** How often a quiet stream says that it is still there. */
+const HEARTBEAT_MS = 25_000;
+const EVENTS = /^\/api\/films\/([^/]+)\/work\/events$/;
+
+const words = z.string().trim().min(1).max(8000);
 const usualBody = z.strictObject({ team: teamSchema });
 // `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });
+const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional() });
+const answerBody = z.strictObject({ text: words });
 
-let shared: TeamStore | null = null;
-
-/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job. */
-function teamStore(): TeamStore {
-  shared ??= new TeamStore({
-    everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
-    refuseChoice: (seat) => connectionManager().validateChoice(seat.agent, seat.model, seat.effort),
-  });
-  return shared;
-}
+const ADDRESSES: Address[] = [
+  {
+    path: /^\/api\/team\/usual$/,
+    methods: {
+      GET: ({ store }) => [200, { team: store.usual() }],
+      PUT: async ({ body, store, runner }) => {
+        const team = await store.saveUsual(understood(usualBody, await body()).team);
+        runner().reconsider();
+        return [200, { team }];
+      },
+    },
+  },
+  {
+    path: /^\/api\/films\/([^/]+)\/team$/,
+    methods: {
+      GET: ({ film, store }) => [200, store.read(film)],
+      PUT: async ({ film, body, store, runner }) => {
+        const { team, usual, stops } = understood(filmBody, await body());
+        if (!team && !usual && !stops) throw new TeamRefusal(400, "Nothing to save: send the team, the stops or both.");
+        const saved = await store.save(film, { ...(team ? { team } : usual ? { usual } : {}), ...(stops ? { stops } : {}) });
+        runner().reconsider(film);
+        return [200, saved];
+      },
+    },
+  },
+  {
+    path: /^\/api\/films\/([^/]+)\/work$/,
+    methods: {
+      GET: ({ film, runner }) => [200, { work: runner().list(film) }],
+      POST: async ({ film, body, runner }) => {
+        const { text, job } = understood(workBody, await body());
+        return [200, { work: await runner().start(film, job ?? "orchestrator", text) }];
+      },
+    },
+  },
+  { path: /^\/api\/films\/([^/]+)\/work\/stop$/, methods: { POST: ({ film, runner }) => [200, { stopped: runner().stopAll(film) }] } },
+  {
+    path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/stop$/,
+    // Stopping what is over already is no mistake of the owner: it ended while they reached for the button.
+    methods: { POST: ({ film, id, runner }) => [200, { stopped: runner().stop(film, id) ? 1 : 0 }] },
+  },
+  {
+    path: /^\/api\/films\/([^/]+)\/work\/([^/]+)\/answer$/,
+    methods: { POST: async ({ film, id, body, runner }) => [200, { work: runner().answer(film, id, understood(answerBody, await body()).text) }] },
+  },
+];
 
 /** Handles the team addresses; returns false for any other URL so the server keeps routing. */
 export function handleTeamRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: TeamRouteDeps): boolean {
-  const film = FILM_TEAM.exec(url)?.[1];
-  if (!film && url !== "/api/team/usual") return false;
-  void answer(req, film, deps).then(
-    ([status, body]) => deps.sendJson(res, status, body),
+  const streamed = EVENTS.exec(url)?.[1];
+  const address = ADDRESSES.find(({ path }) => path.test(url));
+  if (!streamed && !address) return false;
+  const runner = () => deps.runner ?? teamRunner();
+  // Carries out the request; the stream answers by itself.
+  const answer = async (): Promise<Reply | null> => {
+    if (!deps.isLocal(req)) return [403, { error: "The team works only in the Studio on your own machine." }];
+    if (streamed) return req.method === "GET" ? stream(res, streamed, runner()) : [405, { error: "Use GET." }];
+    const method = address!.methods[req.method ?? ""];
+    if (!method) return [405, { error: `Use ${Object.keys(address!.methods).join(" or ")}.` }];
+    const [, film = "", id = ""] = address!.path.exec(url)!;
+    return method({ film, id, body: () => deps.readBody(req), store: deps.store ?? teamStore(), runner });
+  };
+  void answer().then(
+    (reply) => reply && deps.sendJson(res, ...reply),
     (error) => deps.sendJson(res, error instanceof TeamRefusal ? error.status : 500, { error: error instanceof Error ? error.message : String(error) }),
   );
   return true;
 }
 
-// Carries out one request; without a film it is about the usual team.
-async function answer(req: IncomingMessage, film: string | undefined, deps: TeamRouteDeps): Promise<[number, unknown]> {
-  if (!deps.isLocal(req)) return [403, { error: "The team works only in the Studio on your own machine." }];
-  const store = deps.store ?? teamStore();
-  if (req.method === "GET") return [200, film ? store.read(film) : { team: store.usual() }];
-  if (req.method !== "PUT") return [405, { error: "Use GET or PUT." }];
-  if (!film) {
-    const { team } = understood(usualBody, await deps.readBody(req));
-    return [200, { team: await store.saveUsual(team) }];
-  }
-  const { team, usual, stops } = understood(filmBody, await deps.readBody(req));
-  if (!team && !usual && !stops) throw new TeamRefusal(400, "Nothing to save: send the team, the stops or both.");
-  return [200, await store.save(film, { ...(team ? { team } : usual ? { usual } : {}), ...(stops ? { stops } : {}) })];
+// Sends a film's work list now and at every change, until the page goes away.
+function stream(res: ServerResponse, film: string, runner: TeamRunner): null {
+  const now = runner.list(film);
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
+  // Writes one piece, unless the page is gone already.
+  const write = (text: string) => void (res.destroyed || res.writableEnded || res.write(text));
+  const deaf = runner.listen(film, (work) => write(`data: ${JSON.stringify({ work })}\n\n`));
+  const heartbeat = setInterval(() => write(": still here\n\n"), HEARTBEAT_MS);
+  res.on("close", () => {
+    clearInterval(heartbeat);
+    deaf();
+  });
+  write(`data: ${JSON.stringify({ work: now })}\n\n`);
+  return null;
 }
 
 // Checks a request body and names the first thing that is wrong with it.
@@ -65,5 +129,5 @@ function understood<T>(schema: z.ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body);
   if (parsed.success) return parsed.data;
   const [issue] = parsed.error.issues;
-  throw new TeamRefusal(400, `The team could not be saved: ${issue.path.join(".") || "the request"}: ${issue.message}`);
+  throw new TeamRefusal(400, `This could not be understood: ${issue.path.join(".") || "the request"}: ${issue.message}`);
 }

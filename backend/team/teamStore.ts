@@ -17,10 +17,10 @@ import { JOBS, type FilmTeam, type Seat, type Stops, type Team } from "./types";
 
 /** The owner asked for something that cannot be done; the message is a sentence for them. */
 export class TeamRefusal extends Error {
-  readonly status: 400 | 404;
+  readonly status: 400 | 404 | 409;
 
   // Keeps the HTTP status beside the sentence.
-  constructor(status: 400 | 404, message: string) {
+  constructor(status: 400 | 404 | 409, message: string) {
     super(message);
     this.name = "TeamRefusal";
     this.status = status;
@@ -59,6 +59,11 @@ export class TeamStore {
   constructor(deps: TeamStoreDeps) {
     this.deps = deps;
     this.usualFile = deps.usualFile ?? path.join(os.homedir(), ".aideos", "team.json");
+  }
+
+  /** The folder of a film the owner has. */
+  folder(film: string): string {
+    return filmFolder(film);
   }
 
   /** The team of every film that has none of its own. */
