@@ -1,7 +1,7 @@
 /**
  * File Description: The Body block of the Render IR emitter (primitives.tsx `Body`, P2.5a): the body size of a format and the size Chrome's advances are measured at, the paragraph's white space collapsing and its first character whose line breaks are not measured, its layout (Chrome's `text-wrap: pretty` line breaking on Chrome's advances, words placed one by one) and its text nodes with the block's entrance.
  * Inputs and outputs: a card's layout context, the block's text and the box it is laid out in -> the paragraph's lines, its height and one text node per word inside the entering group; the first unmeasured character of a text.
- * Used by: backend/renderIr/emit.ts (nativeSupport, the block column and the text cards).
+ * Used by: backend/renderIr/emit.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import type { DLLayout } from "../../src/dl/tokens";

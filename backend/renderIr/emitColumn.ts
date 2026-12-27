@@ -1,7 +1,7 @@
 /**
  * File Description: Lays out the blocks of one panel (a `frame` shot's stage card or an inset panel) as Film.tsx's CSS flex column does: a column centred in the panel (`justify-content: center`), `gap` 2.5 grid between the blocks, a block of natural height keeping it, and a growing block (`flex: 1` with `min-height: 0`: a LayerStack, a Plot, an AttentionArcs, a VectorSpace and a ScaleBar, which also has a `max-height`) sharing what the others leave, equally, up to its cap. Any number of blocks, in any order. A column whose natural blocks do not fit the panel is reported, since Chrome overflows it both ways and that is not drawn natively. Pure: no I/O.
  * Inputs and outputs: the panel's rect, the gap and each block's natural height or growth -> each block's top and height, and whether the column overflows.
- * Used by: backend/renderIr/emit.ts (textCards, the shot's block column).
+ * Used by: backend/renderIr/emitTextCards.ts (the shot's block column).
  */
 
 /** One block of the column: a natural height, or `grow` (with an optional cap) for a `flex: 1` block. */

@@ -1,7 +1,7 @@
 /**
  * File Description: Lays out the Math primitive (src/dl/primitives.tsx `MathLine`, native serif slice) for the Render IR: a flex row that baseline-aligns the mono "math" label with the italic serif equation, the equation wrapped greedily where it overruns the column and its `*accent*` tokens drawn in the accent colour. Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: a Math block, the frame layout and measured widths and font metrics -> the row's size, its wrapped lines and the text nodes placed at Chrome's positions, and the block's entering group (rise and fade) around them.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals, columnTops, textCards).
+ * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { MS, frames } from "../../src/dl/motion";
