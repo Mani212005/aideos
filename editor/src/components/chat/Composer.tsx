@@ -1,13 +1,15 @@
 /**
- * File Description: Where the owner writes to the agent: a field that grows with the text, the moment of the film that goes along, a way to point at a spot in the picture, and reference pictures by button, paste or drop. The text is kept per film until the Studio has taken it, so an error or a reload never loses it.
- * Inputs and outputs: the film's moment and selection, typed text and added pictures -> one message through `onSend`.
+ * File Description: Where the owner writes to the agent: a field that grows with the text, the comments that wait to go out, the moment of the film that goes along when there are none, and reference pictures by button, paste or drop. The text is kept per film until the Studio has taken it, so an error or a reload never loses it.
+ * Inputs and outputs: the film's moment, selection and comments, typed text and added pictures -> one message.
  * Used by: editor/src/components/chat/FilmChat.tsx.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Crosshair, ImagePlus, X } from "lucide-react";
-import { MAX_CHAT_PICTURES, MAX_CHAT_TEXT, type ChatMoment } from "../../../../backend/studioChat/types";
+import { ArrowUp, ImagePlus, X } from "lucide-react";
+import { MAX_CHAT_PICTURES, MAX_CHAT_TEXT, MAX_COMMENTS_SENT, type ChatMoment } from "../../../../backend/studioChat/types";
 import type { DraftMessage } from "../../state/useFilmChat";
+import type { FilmComments } from "../../state/useFilmComments";
+import { CommentTray } from "../comments/CommentTray";
 import { Button, Spinner, cn } from "../ui";
 import { filmPicture, referencePicture } from "./pictures";
 
@@ -24,9 +26,6 @@ export interface FilmInView {
   picture: () => HTMLElement | null;
   /** Called when the owner starts to write, so the film waits at the moment they write about. */
   onWrite: () => void;
-  pointing: boolean;
-  onPointingChange: (pointing: boolean) => void;
-  onPointClear: () => void;
   /** Words to put into the field for the owner to read and send. */
   readyWords: string | null;
   onReadyWordsTaken: () => void;
@@ -36,6 +35,9 @@ interface ComposerProps {
   film: FilmInView;
   agentName: string;
   disabled: boolean;
+  /** True while a message is being worked on; comments wait until then. */
+  busy: boolean;
+  comments: FilmComments;
   /** Who works on the message, and the way to change it. */
   picker: React.ReactNode;
   onSend: (draft: DraftMessage) => Promise<string | null>;
@@ -65,7 +67,7 @@ function Chip({ children, onRemove, removeLabel }: { children: React.ReactNode; 
 }
 
 /** The message field with everything that goes along. */
-export function Composer({ film, agentName, disabled, picker, onSend }: ComposerProps) {
+export function Composer({ film, agentName, disabled, busy, comments, picker, onSend }: ComposerProps) {
   const [text, setText] = useState(() => storedDraft(film.id));
   const [references, setReferences] = useState<string[]>([]);
   const [withMoment, setWithMoment] = useState(true);
@@ -104,14 +106,6 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
     node.style.height = `${Math.min(FIELD_MAX_PX, node.scrollHeight)}px`;
   }, [text]);
 
-  // Pointing at something is part of writing about it: the spot is chosen, so the words come next.
-  const point = film.moment.point;
-  useEffect(() => {
-    if (!point) return;
-    setWithMoment(true);
-    field.current?.focus();
-  }, [point]);
-
   /** Adds pictures the owner chose, pasted or dropped. */
   const addPictures = async (list: Iterable<File>) => {
     setProblem(null);
@@ -123,24 +117,28 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
     }
   };
 
+  // Waiting comments go out with whatever is written, and say themselves which moments they are about.
+  const going = comments.waiting.slice(0, MAX_COMMENTS_SENT);
+  const ready = going.length > 0 ? !busy : text.trim() !== "";
   /** Sends the message; the text goes away only once the Studio has it. */
   const send = async () => {
     const words = text.trim();
-    if (!words || sending || disabled) return;
+    if (!ready || sending || disabled) return;
     setSending(true);
     setProblem(null);
-    const picture = withMoment ? filmPicture(film.picture(), point) : null;
-    const refused = await onSend({
-      text: words,
-      ...(withMoment ? { moment: film.moment } : {}),
-      pictures: [...(picture ? [{ kind: "moment" as const, dataUrl: picture }] : []), ...references.map((dataUrl) => ({ kind: "reference" as const, dataUrl }))],
-    });
+    const picture = withMoment && going.length === 0 ? filmPicture(film.picture()) : null;
+    const refused = going.length > 0
+      ? await comments.send(going.map(({ id }) => id), { text: words, references })
+      : await onSend({
+        text: words,
+        ...(withMoment ? { moment: film.moment } : {}),
+        pictures: [...(picture ? [{ kind: "moment" as const, dataUrl: picture }] : []), ...references.map((dataUrl) => ({ kind: "reference" as const, dataUrl }))],
+      });
     setSending(false);
     if (refused) return setProblem(refused);
     write("");
     setReferences([]);
     setWithMoment(true);
-    film.onPointClear();
   };
 
   // The scene the film stands in is named already; choosing it on the timeline does not name it twice.
@@ -165,16 +163,17 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
       }}
     >
       {problem ? <p role="alert" className="font-sans text-sm text-danger-text">{problem}</p> : null}
-      <div className={cn("flex flex-col gap-2 rounded-lg border bg-paper-2 p-2 focus-within:border-select", dropping ? "border-select bg-select-tint" : "border-line")}>
+      <div data-testid="comment-list" className={cn("flex flex-col gap-2 rounded-lg border bg-paper-2 p-2 focus-within:border-select", dropping ? "border-select bg-select-tint" : "border-line")}>
+        <CommentTray key={film.id} comments={comments} />
         <textarea
           ref={field}
           data-testid="chat-field"
           aria-label={`Write to ${agentName}`}
-          rows={3}
+          rows={going.length > 0 ? 1 : 2}
           maxLength={MAX_CHAT_TEXT}
           readOnly={sending}
           value={text}
-          placeholder={`Tell ${agentName} what to change...`}
+          placeholder={going.length > 0 ? "Add something, or just send" : comments.all.length > 0 ? `Tell ${agentName} what to change...` : "Say what to change, or click the film"}
           onChange={(event) => {
             if (!text) film.onWrite();
             write(event.target.value);
@@ -204,25 +203,26 @@ export function Composer({ film, agentName, disabled, picker, onSend }: Composer
             ))}
           </ul>
         ) : null}
-        <div className="flex min-w-0 flex-wrap gap-1">
-          {withMoment ? (
-            <Chip onRemove={() => { setWithMoment(false); film.onPointClear(); }} removeLabel="Leave out this moment">
-              {film.label}{point ? ", this spot" : ""}{selected.length === 1 ? `, ${selected[0]}` : selected.length > 1 ? `, ${selected.length} selected` : ""}
-            </Chip>
-          ) : (
-            <button type="button" onClick={() => setWithMoment(true)} className="h-6 rounded-lg px-2 font-sans text-xs text-ink-soft hover:bg-sunken">Add this moment</button>
-          )}
-        </div>
+        {going.length > 0 ? null : (
+          <div className="flex min-w-0 flex-wrap gap-1">
+            {withMoment ? (
+              <Chip onRemove={() => setWithMoment(false)} removeLabel="Leave out this moment">
+                {film.label}{selected.length === 1 ? `, ${selected[0]}` : selected.length > 1 ? `, ${selected.length} selected` : ""}
+              </Chip>
+            ) : (
+              <button type="button" onClick={() => setWithMoment(true)} className="h-6 rounded-lg px-2 font-sans text-xs text-ink-soft hover:bg-sunken">Add this moment</button>
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">{picker}</div>
-          <Button tone={film.pointing ? "select" : "ghost"} size="sm" iconOnly aria-pressed={film.pointing} onClick={() => film.onPointingChange(!film.pointing)} title="Point at something in the film" aria-label="Point at something in the film">
-            <Crosshair className="h-4 w-4" aria-hidden />
-          </Button>
           <Button tone="ghost" size="sm" iconOnly onClick={() => files.current?.click()} title="Add a picture" aria-label="Add a picture">
             <ImagePlus className="h-4 w-4" aria-hidden />
           </Button>
           <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => { void addPictures([...(event.target.files ?? [])]); event.target.value = ""; }} />
-          <Button type="submit" tone="primary" size="sm" iconOnly disabled={disabled || sending || !text.trim()} title="Send (Enter)" aria-label="Send">
+          <Button type="submit" tone="primary" size="md" iconOnly={going.length === 0} className={going.length > 0 ? "px-3" : undefined} disabled={disabled || sending || !ready}
+            title={going.length === 0 ? "Send (Enter)" : busy ? `Waits until ${agentName} is done` : "Send your comments (Cmd+Enter)"} aria-label={going.length === 0 ? "Send" : undefined}>
+            {going.length > 0 ? <span>Send {going.length} to {agentName}</span> : null}
             {sending ? <Spinner /> : <ArrowUp className="h-4 w-4" aria-hidden />}
           </Button>
         </div>

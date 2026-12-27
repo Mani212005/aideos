@@ -7,6 +7,7 @@
 import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
+import { generateWordsFromFilm } from "../../src/dl/captionsParser";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
 
 /** How many earlier messages an agent without a session of its own is told about. */
@@ -56,7 +57,7 @@ ${pictureRule}
 - Cuts, pauses, filler words, the title of the film, titles over the picture, volume, muting, the accent colour and the place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
 - When they ask for more or less of something (closer, bigger, faster, louder), compare with the film as it was at the same moments and go clearly beyond it at every one of them, not only at the end.
 - Keep everything they did not ask about as it is.
-- They can pin comments to a spot of the picture at a moment. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment and spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
+- They can pin comments to a spot of the picture at a moment, or mark a part of the film from one moment to another. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment or part and at its own spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
 - Other spoken words: aideos_change_spoken_line, one line for each message. It changes nothing by itself. It shows the owner the old and the new words with a button, and only that button changes the film. So never say the line is changed; ask them to read it and decide. When they gave you the exact words, use exactly those. When a picture in that scene shows a word or a number of the old line, say so and offer to change it too.`;
 }
 
@@ -65,10 +66,20 @@ function plays(atSec: number, from: number, lasts: number): boolean {
   return atSec >= from && atSec < from + lasts;
 }
 
+// The words the voice says in a part of the film.
+function saidBetween(film: Film, fromSec: number, toSec: number): string {
+  const said = generateWordsFromFilm(film).filter(({ startFrame, endFrame }) => {
+    const middle = (startFrame + endFrame) / 2 / film.fps;
+    return middle >= fromSec && middle < toSec;
+  }).map(({ text }) => text).join(" ");
+  return said ? `The voice says there: "${said}"` : "The voice says nothing there.";
+}
+
 // Where a comment is and what is there.
-function describeComment(film: Film, { number, atSec, format, spot, scene, picture, filmChanged }: SentComment): string {
+function describeComment(film: Film, { number, atSec, toSec, format, spot, scene, picture, filmChanged }: SentComment): string {
   return [
-    describeMoment(film, { atSec, format, point: { x: spot.x, y: spot.y } }, `COMMENT ${number} is at`),
+    describeMoment(film, { atSec, format, ...(spot.kind === "point" ? { point: { x: spot.x, y: spot.y } } : {}) }, `COMMENT ${number} ${toSec === undefined ? "is at" : "starts at"}`),
+    ...(toSec === undefined ? [] : [`It is about the whole part from second ${atSec.toFixed(2)} to second ${toSec.toFixed(2)} (frame ${Math.round(toSec * film.fps)}). ${saidBetween(film, atSec, toSec)}`]),
     ...(filmChanged ? [`The film has changed since this comment was placed, so that second may show something else now. ${scene ? `It was placed ${scene.atSec.toFixed(2)} seconds into what was scene ${scene.number} (id "${scene.id}"). ` : ""}${picture ? "Its picture shows what they saw then: find that in the film as it is now." : "If it is not clear what they meant, ask."}`] : []),
   ].join("\n");
 }

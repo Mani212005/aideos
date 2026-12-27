@@ -571,11 +571,9 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
       if (!(await settleBeforeLeaving())) return null;
       if (!(await loadFilm(id, null))) return null;
       await rememberActiveFilm(id, readOnly);
-      const opened = filmRef.current;
-      notify("info", `Opened ${opened.title || id}`);
-      return opened;
+      return filmRef.current;
     },
-    [loadFilm, notify, readOnly, settleBeforeLeaving],
+    [loadFilm, readOnly, settleBeforeLeaving],
   );
 
   /** Add a newly created project to the switcher and open it. */

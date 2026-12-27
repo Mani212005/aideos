@@ -1,41 +1,41 @@
 /**
- * File Description: Relay colours, type, geometry and motion for Studio chrome only.
+ * File Description: Colours, type, geometry and motion for Studio chrome only: warm paper and one blue by day, a painted night and warm gold in the dark.
  * Inputs and outputs: document theme and viewport width -> editor custom properties.
  * Used by: editor/src/index.css, editor/tailwind.config.js and the editor UI primitives.
  */
 
 :root {
   color-scheme: light;
-  /* Ink, secondary, selection, success and warning on ground or panel: at least 4.92:1. */
-  --nb-paper: #f4f5fa;
+  /* Ink, secondary, selection, success, warning and danger on ground or panel: at least 5.58:1. */
+  --nb-paper: #fcfbf8;
   --nb-paper-2: #ffffff;
   --nb-paper-3: var(--nb-paper-2);
-  --nb-sunken: #eef0f7;
-  --nb-sunken-2: #e4e7f2;
-  --nb-sunken-3: #cdd1e1;
-  --nb-ink: #19192b;
-  --nb-ink-soft: #595e77;
+  --nb-sunken: #f3f0ea;
+  --nb-sunken-2: #ebe7de;
+  --nb-sunken-3: #cfc9be;
+  --nb-ink: #1f1a24;
+  --nb-ink-soft: #67616c;
   --nb-ink-mute: var(--nb-ink-soft);
-  --nb-line: #dcdfea;
+  --nb-line: #e5e1d9;
 
-  /* The primary fill stays violet with white text (6.14:1) in both themes. */
-  --nb-primary: #583bfa;
+  /* The one blue of the day; at night the same places turn to warm gold. */
+  --nb-primary: #3452ae;
   --nb-primary-ink: #ffffff;
   --nb-on-bright: #000000;
-  --nb-select: #5133dd;
+  --nb-select: #3452ae;
   --nb-select-text: var(--nb-select);
   --nb-select-ink: #ffffff;
-  --nb-select-tint: color-mix(in srgb, var(--nb-primary) 11%, var(--nb-paper-2));
-  --nb-success: #007965;
+  --nb-select-tint: #e9eefb;
+  --nb-success: #226c4e;
   --nb-warn: #a44d00;
-  --nb-danger: #b42318;
+  --nb-danger: #b3382c;
   --nb-danger-text: var(--nb-danger);
   --nb-info: #1d5fa8;
 
   /* Timeline tracks use editor ink. The native picture and its matte never change theme. */
-  --nb-clip-anim: #dcd9ff;
+  --nb-clip-anim: #dbe3fa;
   --nb-clip-video: #d3e6f5;
-  --nb-clip-audio: #cdeedd;
+  --nb-clip-audio: #d8ebe2;
   --nb-clip-text: #f5e2bd;
   --nb-clip-subtitle: #f2d9e6;
   --nb-clip-image: #e4edc8;
@@ -46,6 +46,22 @@
   --nb-hud-safe: #2deb6e;
   --nb-hud-scrim: rgba(14, 14, 18, 0.78);
   --nb-shadow-frame: 0 1px 2px rgba(0, 0, 0, 0.12);
+  /* What floats over the page: a comment card, a small menu. */
+  --nb-shadow-float: 0 12px 36px rgba(31, 26, 36, 0.14);
+  /* The moment on screen, a part being marked, and the light that shows where something changed. */
+  --nb-now: #f0a91c;
+  --nb-marking: #b3382c;
+  /* A numbered comment: the same blue with a white rim on every picture and in both themes. */
+  --nb-pin: #3452ae;
+  --nb-pin-done: #226c4e;
+  --nb-pin-ink: #ffffff;
+  --nb-music: #1e5c43;
+  --nb-glass: radial-gradient(circle, #cfe0ff33 45%, #9db9f59e 100%);
+  --nb-bubble: #86a5ea;
+  /* The painted goldfish keeps his own colours in both themes. */
+  --nb-fish-skin: #ee9430;
+  --nb-fish-dark: #1c1716;
+  --nb-fish-glint: #ffffff;
 
   --nb-space-1: 4px;
   --nb-space-2: 8px;
@@ -69,6 +85,7 @@
 
   --nb-font-sans: system-ui, sans-serif;
   --nb-font-title: "Geist", var(--nb-font-sans);
+  --nb-font-brand: "Newsreader", Georgia, serif;
   --nb-font-mono: ui-monospace, "Liberation Mono", monospace;
   --nb-text-xs: 12px;
   --nb-text-sm: 13px;
@@ -80,28 +97,35 @@
 :root[data-theme="dark"],
 [data-film-host][data-watching="true"] {
   color-scheme: dark;
-  /* The same five foregrounds on ground or panel: at least 8.50:1. */
-  --nb-paper: #0e1019;
-  --nb-paper-2: #181b28;
-  --nb-sunken: #252a40;
-  --nb-sunken-2: #202437;
-  --nb-sunken-3: #454b66;
-  --nb-ink: #f6f6ff;
-  --nb-ink-soft: #b0b6ce;
-  --nb-line: #32364b;
-  --nb-select: #b9adff;
-  --nb-select-ink: #0e1019;
-  --nb-select-tint: #302958;
-  --nb-success: #47e2bf;
+  /* The same six foregrounds on ground or panel: at least 8.14:1. */
+  --nb-paper: #0c1230;
+  --nb-paper-2: #141c46;
+  --nb-sunken: #1d2759;
+  --nb-sunken-2: #182150;
+  --nb-sunken-3: #46528f;
+  --nb-ink: #f8f0de;
+  --nb-ink-soft: #b4bde2;
+  --nb-line: #263069;
+  --nb-primary: #ffc85a;
+  --nb-primary-ink: #24170a;
+  --nb-select: #ffc85a;
+  --nb-select-ink: #24170a;
+  --nb-select-tint: #28336f;
+  --nb-success: #94dcb6;
   --nb-warn: #ffb775;
-  --nb-danger: #ff988f;
+  --nb-danger: #ff9d8c;
   --nb-info: #90caff;
-  --nb-clip-anim: #41396a;
+  --nb-clip-anim: #2f3d80;
   --nb-clip-video: #234365;
-  --nb-clip-audio: #164b45;
+  --nb-clip-audio: #1d4a4a;
   --nb-clip-text: #57432e;
   --nb-clip-subtitle: #58334d;
   --nb-clip-image: #354929;
+  --nb-shadow-float: 0 18px 50px rgba(4, 7, 26, 0.8);
+  --nb-now: #ffc85a;
+  --nb-music: #b5e6cf;
+  --nb-glass: radial-gradient(circle, #24408c55 40%, #6f94ea66 100%);
+  --nb-bubble: #a9bdf2aa;
 }
 
 @media (max-width: 1160px) {

@@ -1,5 +1,5 @@
 /**
- * File Description: How the space of the Cut lens is shared between the film and the timeline: the dragged split and whether the timeline is folded, remembered in this browser. The tall film starts with the timeline folded, because it needs the height.
+ * File Description: How the space of the film page is shared between the film and the timeline: the dragged split, whether the timeline is folded and whether it is the full one to edit by hand, remembered in this browser.
  * Inputs and outputs: the format on screen and the element both sit in -> the timeline's height, its fold, and the handlers of the split.
  * Used by: editor/src/screens/EditStage.tsx.
  */
@@ -13,8 +13,9 @@ const foldedKey = (format: Format) => `aideos_timeline_folded_${format}`;
 const MIN_TIMELINE_PX = 160;
 /** The least the film keeps (px). */
 const MIN_FILM_PX = 240;
-/** Its height until the owner drags the split: a third of a small window, and no more than its first lanes need. */
-const DEFAULT_TIMELINE = "min(240px, 30%)";
+/** Its height until the owner drags the split: a third of a small window, and no more than its four rows need. */
+const DEFAULT_TIMELINE = "min(264px, 36%)";
+const BY_HAND_KEY = "aideos_timeline_by_hand";
 /** One press of an arrow key on the split (px). */
 const KEY_STEP_PX = 24;
 
@@ -38,8 +39,7 @@ function remember(key: string, value: string): void {
 
 // Whether the timeline is folded for a format.
 function isFolded(format: Format): boolean {
-  const stored = remembered(foldedKey(format));
-  return stored === null ? format === "reel" : stored === "1";
+  return remembered(foldedKey(format)) === "1";
 }
 
 // The timeline's height on screen, measured from the split above it.
@@ -47,10 +47,11 @@ function heightNow(split: Element): number {
   return split.nextElementSibling?.getBoundingClientRect().height ?? MIN_TIMELINE_PX;
 }
 
-/** The timeline's share of the Cut lens. `area` holds the film, the split and the timeline. */
+/** The timeline's share of the film page. `area` holds the film, the split and the timeline. */
 export function useTimelinePane(format: Format, area: RefObject<HTMLElement | null>) {
   const [wanted, setWanted] = useState(() => Number(remembered(HEIGHT_KEY)) || null);
   const [folded, setFoldedState] = useState(() => isFolded(format));
+  const [byHand, setByHandState] = useState(() => remembered(BY_HAND_KEY) === "1");
   const [resizing, setResizing] = useState(false);
   useEffect(() => setFoldedState(isFolded(format)), [format]);
 
@@ -59,6 +60,12 @@ export function useTimelinePane(format: Format, area: RefObject<HTMLElement | nu
     setFoldedState(next);
     remember(foldedKey(format), next ? "1" : "0");
   }, [format]);
+
+  /** Shows the full timeline, or the calm one again. */
+  const setByHand = useCallback((next: boolean) => {
+    setByHandState(next);
+    remember(BY_HAND_KEY, next ? "1" : "0");
+  }, []);
 
   /** Sets the height within what leaves room for the film. */
   const setHeight = useCallback((next: number) => {
@@ -94,6 +101,9 @@ export function useTimelinePane(format: Format, area: RefObject<HTMLElement | nu
     height: `max(${MIN_TIMELINE_PX}px, min(${wanted === null ? DEFAULT_TIMELINE : `${wanted}px`}, 100% - ${MIN_FILM_PX}px))`,
     folded,
     setFolded,
+    /** True while the full timeline is shown. */
+    byHand,
+    setByHand,
     resizing,
     /** Takes hold of the split. */
     onGrab: (event: React.PointerEvent) => {

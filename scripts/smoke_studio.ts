@@ -24,7 +24,8 @@ installVoiceOfChoiceForTests();
 const ROOT = repositoryRoot;
 const SLUG = "smoke-studio";
 // An element that only exists once the React app has rendered its shell.
-const RENDERED_SELECTOR = 'nav[aria-label="Production stages"]';
+// Owner decision 2026-12-27: the bar with the production stages is gone; the header is on every page.
+const RENDERED_SELECTOR = 'header [aria-label="Front page"]';
 const SCRIPT = [
   "## 0:00 - Idea",
   "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
@@ -137,6 +138,9 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.reload();
   await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
   await page.waitFor(`document.querySelector('header [title=${JSON.stringify(SLUG)}]')`, "the opened film in the header");
+  // Owner decision 2026-12-27: the calm timeline comes first; cutting by hand is one press away.
+  await page.clickButton("Edit by hand", { exact: true });
+  await page.waitFor(`document.querySelector('[data-testid="cut-footer"]')`, "the timeline to edit by hand");
   const { total } = await readFrames(page, fps);
   if (total < fps * 5) problems.push(`the opened film is only ${total} frames; the narrated fixture should be longer`);
   await expectFrame(page, fps, 0, "a freshly opened film starts at frame 0");

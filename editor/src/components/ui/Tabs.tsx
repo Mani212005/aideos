@@ -15,6 +15,8 @@ export interface SegmentedTabItem<T extends string> {
   /** Optional count or state suffix rendered in mono after the label. */
   suffix?: React.ReactNode;
   title?: string;
+  /** Says more than the label where the label is short. */
+  ariaLabel?: string;
 }
 
 export interface SegmentedTabsProps<T extends string> {
@@ -26,7 +28,7 @@ export interface SegmentedTabsProps<T extends string> {
   ariaLabel?: string;
 }
 
-/** Horizontal segmented switcher where the active segment is filled with the accent. */
+/** Horizontal segmented switcher where the active segment is a light key on a quiet ground. */
 export function SegmentedTabs<T extends string>({
   items,
   value,
@@ -39,9 +41,9 @@ export function SegmentedTabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={cn("inline-flex shrink-0 items-stretch rounded-lg border border-line bg-paper-3", className)}
+      className={cn("inline-flex shrink-0 items-stretch gap-0.5 rounded-lg bg-sunken p-1", className)}
     >
-      {items.map((item, idx) => {
+      {items.map((item) => {
         const isActive = item.value === value;
         return (
           <button
@@ -49,14 +51,14 @@ export function SegmentedTabs<T extends string>({
             role="tab"
             type="button"
             aria-selected={isActive}
+            aria-label={item.ariaLabel}
             title={item.title ?? item.label}
             onClick={() => onChange(item.value)}
             className={cn(
-              "inline-flex items-center gap-2 first:rounded-l-lg last:rounded-r-lg whitespace-nowrap font-sans font-semibold leading-none",
+              "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-sans font-semibold leading-none",
               "transition-colors duration-nb ease-nb",
-              size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-2 text-xs",
-              idx > 0 && "border-l border-line",
-              isActive ? "bg-select text-select-ink" : "text-ink-soft hover:bg-sunken hover:text-ink",
+              size === "sm" ? "min-h-7 px-3 text-xs" : "min-h-8 px-4 text-sm",
+              isActive ? "bg-paper-2 text-ink shadow-frame" : "text-ink-soft hover:text-ink",
             )}
           >
             {item.icon}

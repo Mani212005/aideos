@@ -57,6 +57,9 @@ journey("legacy sfx with durationSec: the studio preview plays past more effects
     await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(SLUG)})`);
     await page.goto(`${server.url}#cut`);
     await page.reload();
+    // Owner decision 2026-12-27: the calm timeline comes first; this play button is in the one to edit by hand.
+    await page.waitFor(`document.querySelector('[data-testid="calm-timeline"]')`, "the calm timeline");
+    await page.clickButton("Edit by hand", { exact: true });
     await page.waitFor(`document.querySelector('button[title="Play (Space)"]')`, "Edit stage play button");
     // A real pointer press gives the page the user activation Chrome requires before audio may play.
     await page.drag('button[title="Play (Space)"]', 0, 0);

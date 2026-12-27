@@ -417,8 +417,8 @@ function take(filmId: string, message: ChatMessage, runner: AgentRunner): void {
   hand(filmId, message.id, runner);
 }
 
-/** Sends open comments on the film as one message, each with its moment, its spot and its still. */
-export function sendComments(filmId: string, messageId: string, ids: readonly string[], agent: AgentRunner = agentRunner()): void {
+/** Sends open comments on the film as one message, each with its moment, its spot and its still, and what the owner wrote and showed beside them. */
+export function sendComments(filmId: string, messageId: string, ids: readonly string[], agent: AgentRunner = agentRunner(), { words = "", references = [] }: { words?: string; references?: readonly string[] } = {}): void {
   const { messages } = viewChat(filmId, agent);
   if (messages.some((one) => one.id === messageId)) return;
   leaveToTeam(filmId);
@@ -426,14 +426,15 @@ export function sendComments(filmId: string, messageId: string, ids: readonly st
   const runner = ready(agent);
   const pictures = comments.flatMap(({ picture, number }): ChatPicture[] => (picture ? [{ kind: "moment", file: picture, comment: number }] : []));
   for (const { file } of pictures) sendCommentPicture(filmId, file);
+  pictures.push(...references.map((dataUrl): ChatPicture => ({ kind: "reference", file: savePicture(filmId, dataUrl) })));
   // Marked first, so a comment is never open and on its way at the same time.
   markSent(filmId, ids, messageId);
-  take(filmId, { id: messageId, at: new Date().toISOString(), text: comments.map(asLine).join("\n"), comments, pictures, state: "waiting" }, runner);
+  take(filmId, { id: messageId, at: new Date().toISOString(), text: [...comments.map(asLine), ...(words ? [words] : [])].join("\n"), ...(words ? { words } : {}), comments, pictures, state: "waiting" }, runner);
 }
 
 // A comment as one line of the message it goes out with.
-function asLine({ number, atSec, text }: SentComment): string {
-  return `Comment ${number} at ${clock(atSec)}: ${text}`;
+function asLine({ number, atSec, toSec, text }: SentComment): string {
+  return `Comment ${number} at ${clock(atSec)}${toSec === undefined ? "" : ` to ${clock(toSec)}`}: ${text}`;
 }
 
 /** Sends a message that failed or was stopped once more, with its pictures and its moment. */
@@ -443,9 +444,9 @@ export function resendMessage(filmId: string, messageId: string, agent: AgentRun
   const conversation = readConversation(filmId);
   const message = conversation.messages.find((one) => one.id === messageId);
   if (!message || message.team || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
-  const { id, at, text, moment, comments, pictures } = message;
+  const { id, at, text, words, moment, comments, pictures } = message;
   // It moves to the end: what was said meanwhile came before this try.
-  conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(moment ? { moment } : {}), ...(comments ? { comments } : {}), pictures, state: "waiting" }];
+  conversation.messages = [...conversation.messages.filter((one) => one !== message), { id, at, text, ...(words ? { words } : {}), ...(moment ? { moment } : {}), ...(comments ? { comments } : {}), pictures, state: "waiting" }];
   writeConversation(filmId, conversation);
   hand(filmId, messageId, runner);
 }
