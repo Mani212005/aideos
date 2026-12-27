@@ -9,13 +9,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { Film } from "../../src/dl/schema";
 import { publishOwnNarration, splitScriptIntoSegments, writeNarrationTimings } from "../audio";
 import { buildDesign } from "../designSpec/build";
-import { assertFilmTakes, retimeFilm, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
+import { assertFilmTakes, giveVoice, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
 import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownNarration, ownVoiceState, type LineToRecord } from "../ownVoice";
 import type { SegmentAudioInfo } from "../pcm";
-import { changeFilm, readStoredFilm, readUneditedFilm } from "../pipeline/filmStore";
+import { readStoredFilm } from "../pipeline/filmStore";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
@@ -29,6 +28,7 @@ import { respeakFromRecording } from "../spokenLine";
 import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
+import { holdVoice } from "../voiceVersions";
 import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
@@ -615,12 +615,11 @@ function refusedRecording(filmId: string, pkgDir: string, texts: string[]): stri
 }
 
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
-async function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): Promise<string> {
-  const stored = readStoredFilm(filmId);
-  if (!stored) return "";
-  const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration), unedited = readUneditedFilm(filmId);
-  const follow = (now: Film) => retimeFilm(now, spine, { src: `videos/${filmId}/voiceover.wav`, volume: now.voiceover?.volume ?? 1, speed: 1 }, unedited);
-  const film = await changeFilm(filmId, (now) => follow(now).film, { owner: false, from: stored, uneditedFilm: follow(stored.film).uneditedFilm });
+function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): string {
+  const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration);
+  const written = giveVoice(filmId, spine, { src: `videos/${filmId}/voiceover.wav`, volume: readStoredFilm(filmId)?.film.voiceover?.volume ?? 1, speed: 1 });
+  if (!written) return "";
+  const { film } = written;
   if (film.shots.length !== spine.shotDurations.length) return " The film has other scenes than the script has lines, so they were stretched evenly: check the cuts.";
   if (!film.design || film.design.source === "templates" || !fs.existsSync(path.join(resolvePackageDir(filmId), "design", "design.json"))) return "";
   const built = buildDesign(filmId, film.design.source);
@@ -679,14 +678,22 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
   if (respoken) awaited?.done(respoken.at);
   const refusal = respoken ? null : refusedRecording(opts.filmId, pkgDir, texts);
   if (refusal) return { captions: { status: "waiting", message: refusal }, keptDir: null };
+  const putVoiceBack = respoken ? null : holdVoice(pkgDir, readStoredFilm(opts.filmId)?.film);
   const narration = respoken?.narration ?? publishOwnNarration(pkgDir, texts, keep);
   const left = linesToRecord(pkgDir, forShort).map((entry) => ({ ...entry, short: true as const }));
   const shortNote = left.length > 0 ? ` The Short words some lines differently, so it needs ${describeLines(left)}.` : "";
-  const note = `${respoken ? "" : await followNarration(opts.filmId, narration)}${shortNote}`;
+  let timed = "";
+  try {
+    if (!respoken) timed = followNarration(opts.filmId, narration);
+  } catch (error) {
+    // A film must never play to a voice it is not timed to.
+    putVoiceBack?.();
+    throw error;
+  }
   const poor = refused.filter(({ why }) => !/not heard|missing/.test(why));
   const again = poor.length > 0 ? ` The earlier recording was kept for ${describeLines(poor)}.` : "";
   return {
-    captions: { status: "retimed", wordCount: narration.words.length, message: `The film is timed to your recording: its captions, cuts and effects follow your ${narration.words.length} words.${again}${note}` },
+    captions: { status: "retimed", wordCount: narration.words.length, message: `The film is timed to your recording: its captions, cuts and effects follow your ${narration.words.length} words.${again}${timed}${shortNote}` },
     keptDir,
   };
 }

@@ -1,7 +1,7 @@
 /**
  * File Description: Keeps the narration of a film together with the film. When a line is spoken again, the narration before it and after it are kept under the voice version their films name. A film that goes back to an earlier version (Undo in the chat or with the arrow of the Studio) takes the narration of that version with it, so the picture never plays to another voice than its own.
  * Inputs and outputs: a package folder and the film's voice version -> copies in voiceover_versions/, and the narration files, the script line and the films beside the design put back from them.
- * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts, backend/studioChat/chat.ts, editor/vite.config.ts (api/generate-voiceover).
+ * Used by: backend/spokenLine.ts, backend/filmRetime.ts, backend/pipeline/filmStore.ts, backend/studioChat/chat.ts, editor/vite.config.ts (api/generate-voiceover).
  */
 
 import fs from "node:fs";
@@ -54,8 +54,8 @@ function scriptOf(pkgDir: string, film: Film): string | null {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
 }
 
-// Keeps the narration a package has now as the one of this film, with the script it speaks. A version that was kept before keeps its script: the one of today may hold lines nobody spoke yet.
-function keepVoiceVersion(pkgDir: string, film: Film, script: string): void {
+/** Keeps the narration a package has now as the one of this film, with the script it speaks. A version that was kept before keeps its script: the one of today may hold lines nobody spoke yet. */
+export function keepVoiceVersion(pkgDir: string, film: Film, script = readScriptText(pkgDir)): void {
   const dir = dirOf(pkgDir, film), [spoken, kept] = [pkgDir, dir].map((at) => path.join(at, "voiceover_words.json"));
   const known = fs.existsSync(path.join(dir, SCRIPT)) && fs.existsSync(spoken) && fs.existsSync(kept) && fs.readFileSync(spoken).equals(fs.readFileSync(kept));
   for (const name of [...FILES, ...CUED]) copyFile(path.join(pkgDir, name), path.join(dir, name));
@@ -83,8 +83,9 @@ export function changeVoice(pkgDir: string, from: Film, changes: readonly LineCh
   }
 }
 
-/** Holds the narration and the script of a package as they are now. The returned function puts them back, for a new voice the film did not take after all. */
-export function holdVoice(pkgDir: string): () => void {
+/** Holds the narration and the script of a package as they are now, and keeps them as the ones of this film, so an Undo finds them. The returned function puts them back, for a new voice the film did not take after all. */
+export function holdVoice(pkgDir: string, film?: Film): () => void {
+  if (film?.voiceover && fs.existsSync(path.join(pkgDir, "voiceover.wav"))) keepVoiceVersion(pkgDir, film);
   const held = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json", SCRIPT].map((name) => {
     const file = path.join(pkgDir, name);
     return { file, bytes: fs.existsSync(file) ? fs.readFileSync(file) : null };
