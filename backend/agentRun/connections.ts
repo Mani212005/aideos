@@ -16,6 +16,7 @@ import { agentEnvironment, installedAgents, RUN_AGENTS } from "./agents";
 import { formatRefillTime, PROBE_TIMEOUT_MS, probeAgent, redactProbeText, type ProbeOptions, type ProbeResult } from "./connectionProbes";
 import {
   AGENT_JOBS,
+  AGENT_PAINTS,
   CONNECTION_LABEL,
   INSTALL_URLS,
   SIGN_IN_COMMANDS,
@@ -291,6 +292,7 @@ export class ConnectionManager {
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
       models: result.models,
       can: [...AGENT_JOBS[id]],
+      paints: AGENT_PAINTS[id],
       checkedAt: this.now(),
     };
   }
