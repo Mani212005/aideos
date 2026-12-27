@@ -16,22 +16,10 @@ import type { Film } from "../../../../src/dl/schema";
 import type { Format } from "../../formats";
 import { Badge, Button, cn } from "../ui";
 import type { BrowserCinemaManifest } from "./CinemaShotInspector";
-
-interface LookTestCardData {
-  preset: CinemaLookPreset;
-  hudPassed: boolean;
-  captionCollisions: number;
-  frames: Array<{
-    slot: number;
-    label: string;
-    timeSec: number;
-    frame: number;
-    dataUrl: string;
-  }>;
-}
+import type { CinemaLookTestCard } from "../../../../backend/preview/cinemaPreview";
 
 interface LookTestsApiResponse {
-  cards: LookTestCardData[];
+  cards: CinemaLookTestCard[];
   totalMs: number;
   backend: "metal" | "software";
 }

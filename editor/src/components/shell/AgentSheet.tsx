@@ -9,16 +9,7 @@ import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { AgentStatusApi } from "../../state/useAgentStatus";
-
-/** One step the agent or the pipeline reported on the trace stream. */
-interface TraceStep {
-  id: string;
-  title: string;
-  status: "pending" | "running" | "done" | "corrected" | "failed";
-  source?: string;
-  timestamp: string;
-  error?: string;
-}
+import type { TraceStep } from "../../../../backend/agentBridge/traceBus";
 
 const STEP_WORD: Record<TraceStep["status"], string> = {
   pending: "Queued",
