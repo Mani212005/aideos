@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme, inFilmAccent, sameColour } from "../../src/projectTheme";
+import { boundTheme, DEFAULT_SYSTEM_ACCENT, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
 import {
@@ -65,9 +65,6 @@ export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from
 
 /** The locked design-system palette; a film may add its own accent. */
 export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101013"] as const;
-
-/** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */
-const DEFAULT_SYSTEM_ACCENT = "#635BFF";
 
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);

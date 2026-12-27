@@ -29,7 +29,7 @@ test("a film started with a chosen colour can be recoloured and still take a new
     const file = path.join(pkg, "visuals", name);
     if (name.endsWith(".svg")) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/#635BFF/gi, first));
   }
-  fs.writeFileSync(drawing, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect id="r" width="10" height="10" fill="${first}"/></svg>`);
+  fs.writeFileSync(drawing, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect id="r" width="10" height="10" fill="${first}"/><circle id="paper" r="2" fill="#F5F5F5"/></svg>`);
   const stored = readStoredFilm(id)!;
   writeFilm(id, { ...stored.film, accent: first, theme: { ...stored.film.theme, ...chosen, background: "smooth-dark" } }, { owner: true, baseRev: stored.rev });
   const asMade = buildDesign(id, "agent");
@@ -44,6 +44,21 @@ test("a film started with a chosen colour can be recoloured and still take a new
   assert.match(inFilmAccent(fs.readFileSync(drawing, "utf8"), film), /fill="#2A9D8F"/);
   assert.match(fs.readFileSync(drawing, "utf8"), new RegExp(first), "the file itself is not touched");
 
+  // White is tried and built with, then a drawing is made in blue, then the owner picks green: both accents follow, the white shape stays white.
+  const pick = (accent: string) => { const { film: now, rev } = readStoredFilm(id)!; writeFilm(id, withAccent(now, accent), { owner: true, baseRev: rev }); };
+  const build = () => { const status = buildDesign(id, "agent"); assert.equal(status.state, "passed", [...status.errors, ...status.findings.map((one) => one.message)].join("\n")); };
+  pick("#F5F5F5");
+  build();
+  pick("#3A86FF");
+  const orange = fs.readFileSync(drawing, "utf8");
+  fs.writeFileSync(drawing, orange.replace("</svg>", '<path id="new" d="M0 0h1v1z" fill="#3A86FF"/></svg>'));
+  build();
+  pick("#10B981");
+  build();
+  const shown = inFilmAccent(fs.readFileSync(drawing, "utf8"), readStoredFilm(id)!.film);
+  assert.deepEqual([...shown.matchAll(/fill="([^"]+)"/g)].map(([, colour]) => colour), ["#10B981", "#F5F5F5", "#10B981"]);
+  fs.writeFileSync(drawing, orange);
+
   // A film recoloured before it noted what its drawings were made with gets the note with its next build.
   const { drawnWith: _note, ...older } = film.theme!;
   const record = path.join(pkg, "design/unedited-film.json");
@@ -53,13 +68,21 @@ test("a film started with a chosen colour can be recoloured and still take a new
   assert.deepEqual(readStoredFilm(id)!.film.theme!.drawnWith, [first]);
 });
 
+test("a colour that was only tried is never drawn over: white and a red cross stay what they are", () => {
+  const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
+  const drawing = 'fill="#FF6B00" stroke="#FFFFFF" color="#D62828"';
+  for (const tried of ["#FFFFFF", "#D62828", "#000000", "#2A9D8F"]) {
+    assert.equal(inFilmAccent(drawing, withAccent(withAccent(film, tried), "#10B981")), 'fill="#10B981" stroke="#FFFFFF" color="#D62828"', tried);
+  }
+  // Drawings made with a white accent: which white is paper and which the accent nobody can tell, so white stays.
+  const white = { accent: "#F5F5F5", theme: { ...film.theme, accent: "#F5F5F5" } } as typeof film;
+  assert.equal(inFilmAccent('fill="#F5F5F5"', withAccent(white, "#10B981")), 'fill="#F5F5F5"');
+});
+
 test("drawings follow however often the colour is changed, and a colour is only replaced where it stands alone", () => {
   const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
   const twice = withAccent(withAccent(film, "#2A9D8F"), "#10B981");
-  // The second colour counts too: a drawing may have been made while the film had it.
-  assert.equal(inFilmAccent('fill="#FF6B00" stroke="#2a9d8f"', twice), 'fill="#10B981" stroke="#10B981"');
-  assert.equal(inFilmAccent('fill="#FF6B00" stroke="#2a9d8f"', withAccent(twice, "#FF6B00")), 'fill="#FF6B00" stroke="#FF6B00"');
-  assert.deepEqual(withAccent(film, "#ff6b00").theme?.drawnWith, undefined);
+  assert.deepEqual(withAccent(twice, "#FF6B00"), film, "the first colour picked again gives the film back");
   assert.equal(inFilmAccent('fill="#ff6b00" stroke="#FF6B0080" id="#ff6b00a"', twice), 'fill="#10B981" stroke="#10B98180" id="#ff6b00a"');
   // Recoloured before the note existed: the drawings still have the colour of the theme.
   const older = withAccent({ ...film, accent: "#FF5500" }, "#10B981");
