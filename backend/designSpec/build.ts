@@ -33,6 +33,7 @@ import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { resolveSoundtrack } from "./soundtrack";
+import { scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
@@ -222,11 +223,16 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (!fs.existsSync(baseFile)) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
+  let defaultScoreFormat: "long" | "reel" | undefined;
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
     const baseFilm = onCurrentNarration(parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))), activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
+    const hasAuthoredSoundtrack = Boolean(activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore);
+    defaultScoreFormat = !spec.soundtrack && !hasAuthoredSoundtrack
+      ? (activeFilm.soundtrack?.defaultScore?.format ?? baseFilm.soundtrack?.defaultScore?.format)
+      : undefined;
     buildFilm = {
       // The switch in the Studio lives on the open film, which the saved base may predate.
       ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
@@ -324,8 +330,23 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // The end card's spoken line comes from the narration, not the design (base-film.json may predate
   // it), so a rebuild keeps the line the current film carries.
   const endCardVoice = stored.film.endCardVoice;
-  const finalFilm = endCardVoice && builtFilm.production?.cta !== "off" && builtFilm.production?.voice !== "off"
+  const voicedFilm = endCardVoice && builtFilm.production?.cta !== "off" && builtFilm.production?.voice !== "off"
     ? { ...builtFilm, endCardVoice } as typeof builtFilm : builtFilm;
+  // Re-score a default soundtrack for the new timing so effects and music never disappear or play late;
+  // authored or owner-touched soundtracks (no defaultScore marker) stay untouched.
+  let finalFilm = voicedFilm;
+  if (defaultScoreFormat) {
+    try {
+      finalFilm = scoreDefaultSoundtrack(voicedFilm, defaultScoreFormat);
+    } catch (error) {
+      report.findings.push({
+        rule: "soundtrack",
+        severity: "warning",
+        where: "soundtrack",
+        message: `could not re-score the default soundtrack: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
 
   // A film.json no tool wrote is a hand edit (for example a fix made in an all-check round). The rebuild starts from the
   // base film, so it would drop that edit without a word.

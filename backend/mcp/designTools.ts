@@ -13,9 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Film } from "../../src/dl/schema";
-import { FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
-import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
+import { FILM_ID, VIDEOS_DIR } from "../pipeline/filmStore";
 import { buildDesign, formatBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
 import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCheck";
@@ -30,15 +28,11 @@ export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|loo
 /** Largest file an agent may write. */
 const MAX_WRITE_BYTES = 300_000;
 
-/** The one sentence for a wish that only a new build of the film can carry out. */
-export const NEEDS_REBUILD = "This needs the film to be built again, and your own changes could be lost; that is being fixed.";
-/** A drawing already in the film. Its new content shows without a build. */
-const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
+/** Plain sentence shown when an older film cannot pass today's design check. */
+const OLDER_FILM_NOTE = "This film was made with an older version and cannot be rebuilt here; drawings, cuts, titles, colours, captions, and spoken words can still be changed.";
 
 /** How an agent may change a film's design. */
 export interface DesignToolOptions {
-  /** Only the drawings already in the film can change: a build makes the whole film anew and can lose what the owner changed by hand. */
-  drawingsOnly?: boolean;
   /** Cap aideos_read_file output (bytes) so agents like Antigravity never spill long replies to a file and try to grep them. */
   maxReadBytes?: number;
 }
@@ -58,30 +52,13 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   return path.join(pkg, clean);
 }
 
-// What is wrong with a film's scene as its files are now.
-function sceneProblems(film: Film | null): string[] {
-  return film?.scene ? validateSceneWithNodeAssets(film.scene).errors.map((error) => error.message) : [];
-}
-
-/** Writes one design file whole. With `drawingsOnly`, anything but a drawing in the film is refused, and so is a drawing the film's own scene no longer works with. */
-export function writeDesignFile(filmId: string, rel: string, contents: string, { drawingsOnly = false }: DesignToolOptions = {}): void {
+/** Writes one design file whole (design.json, look.json, or a drawing under visuals/). */
+export function writeDesignFile(filmId: string, rel: string, contents: string): void {
   const file = resolveFilmFile(filmId, rel, WRITABLE);
   const name = path.relative(path.join(VIDEOS_DIR, filmId), file);
-  const film = drawingsOnly ? readFilm(filmId) : null;
-  if (drawingsOnly) {
-    const drawn = [film?.scene?.background, ...(film?.scene?.props ?? [])].some((asset) => asset && "svgSource" in asset && asset.svgSource?.endsWith(`/${filmId}/${name}`));
-    if (!DRAWING.test(name) || !drawn) throw new Error(`Nothing was changed. Only drawings that are in the film can change now. Tell the owner: "${NEEDS_REBUILD}"`);
-  }
   if (name.endsWith(".json")) JSON.parse(contents);
-  const known = new Set(sceneProblems(film));
-  const before = drawingsOnly ? fs.readFileSync(file) : null;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   replaceFile(file, contents);
-  if (!before) return;
-  const problems = sceneProblems(film).filter((problem) => !known.has(problem));
-  if (problems.length === 0) return;
-  replaceFile(file, before);
-  throw new Error(`Nothing was changed. The film does not work with this drawing: ${problems.join("; ")}`);
 }
 
 // Swaps a file in one step, so the preview never reads half of it.
@@ -189,7 +166,7 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, path: rel, content }) => {
       try {
-        writeDesignFile(filmId, rel, content, options);
+        writeDesignFile(filmId, rel, content);
         return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
@@ -207,9 +184,13 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
     },
     async ({ filmId, requestId }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      if (options.drawingsOnly) return text(`The film was not built. Tell the owner: "${NEEDS_REBUILD}"`, true);
       const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
-      return text(formatBuildStatus(filmId, status), status.state !== "passed");
+      const body = formatBuildStatus(filmId, status);
+      if (status.state === "passed") return text(body, false);
+      if (status.clashes?.length) {
+        return text(`${body}\nNothing was written because the owner also changed the same thing. Show both versions plainly and call aideos_ask_owner so they can choose which to keep, then stop.`, true);
+      }
+      return text(`${body}\n${OLDER_FILM_NOTE}`, true);
     },
   );
 

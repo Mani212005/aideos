@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
 import type { RunAgent } from "../agentRun/agents";
-import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
+import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { RespeakError } from "../filmRespeak";
 import { readFilm, readStoredFilm, undoFilm, type StoredFilm } from "../pipeline/filmStore";
@@ -21,7 +21,7 @@ import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, clock } from "./prompt";
 import { ChatRefusal } from "./refusal";
-import { changedDrawings, forgetChat, readConversation, readDrawings, readSnapshot, restoreDesign, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
+import { changedDrawings, forgetChat, readConversation, readDesignState, readDrawings, readSnapshot, restoreAgentDesignWrites, restoreDesign, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
@@ -45,7 +45,7 @@ const DOING: Record<string, string> = {
   aideos_look_brief: "Reading how the film is made",
   aideos_change_file: "Changing the picture",
   aideos_write_file: "Drawing",
-  aideos_design_build: "Putting the change into the film",
+  aideos_design_build: "Building the film",
   aideos_design_check: "Checking the film",
   aideos_look_check: "Checking the film",
   aideos_edit_context: "Listening to the film",
@@ -67,7 +67,11 @@ interface Live {
   agentRev: string | null;
   ownerEdited: boolean;
   /** The film and its drawings when the agent's present tool call began. */
-  before?: { stored: StoredFilm; drawings: Map<string, string> };
+  before?: { stored: StoredFilm; drawings: Map<string, string>; design: Map<string, Buffer> };
+  /** Last design/drawing bytes known to belong to film.json on disk (updated after each good step). */
+  goodDesign: Map<string, Buffer>;
+  /** Files modified by design/picture tools since `goodDesign`, mapped to the bytes the agent wrote (null when deleted). */
+  pendingDesign: Map<string, Buffer | null>;
   /** What each tool call changed, for when the owner edited the film meanwhile: comparing the whole film would call their edit the agent's. */
   steps: Array<Omit<ChatChange, "afterRev">>;
 }
@@ -130,14 +134,15 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       if (!message || !stored) throw new Error("the film or the message is gone");
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, goodDesign: readDesignState(filmId), pendingDesign: new Map(), steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
+      const paints = AGENT_PAINTS[agent];
       return {
         prompt: retryPrompt
           ? session !== undefined
             ? retryPrompt
-            : `${chatPrompt(stored.film, message, conversation.messages.slice(0, index), false)}\n\n${retryPrompt}`
-          : chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined),
+            : `${chatPrompt(stored.film, message, conversation.messages.slice(0, index), false, { paints })}\n\n${retryPrompt}`
+          : chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined, { paints }),
         folder: agentFolder(filmId),
         session,
       };
@@ -183,6 +188,13 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     }
     const agent = run?.agent ?? runner.chatAgent()?.agent;
     if (run?.session && agent) conversation.session = { agent, id: run.session };
+    // A stopped or failed run must not leave half-written design edits or unbuilt pins behind.
+    // Only files this run wrote (matching the agent's own bytes) go back, so owner edits and earlier good steps stay untouched.
+    if (run && run.pendingDesign.size > 0) {
+      restoreAgentDesignWrites(filmId, run.goodDesign, run.pendingDesign);
+      run.pendingDesign.clear();
+      buildSvgSources();
+    }
     const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
     const text = (answer || run?.said || "").trim();
     // An ok turn with no words and no change is not an answer: ask once more in the same session, then fail plainly.
@@ -218,15 +230,45 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
 }
 
 /** Notes which film writes are the agent's own: called around each of its tool calls, so an edit the owner made in between is seen. */
-export function watchFilm(filmId: string, moment: "before" | "after"): void {
+export function watchFilm(filmId: string, moment: "before" | "after", outcome?: { tool?: string; isError?: boolean }): void {
   if (live?.filmId !== filmId) return;
   const stored = readStoredFilm(filmId);
   if (moment === "before") {
     if (stored?.rev !== live.agentRev) live.ownerEdited = true;
-    live.before = stored ? { stored, drawings: readDrawings(filmId) } : undefined;
+    live.before = stored ? { stored, drawings: readDrawings(filmId), design: readDesignState(filmId) } : undefined;
   } else if (stored && live.before) {
     const { before } = live;
     const now = readDrawings(filmId);
+    const nowDesign = readDesignState(filmId);
+    const tool = outcome?.tool;
+    const isError = outcome?.isError === true;
+    const touchedFiles = [...new Set([...before.design.keys(), ...nowDesign.keys()])].filter((rel) => {
+      const a = before.design.get(rel);
+      const b = nowDesign.get(rel);
+      return a === undefined ? b !== undefined : b === undefined || !a.equals(b);
+    });
+    if (tool === "aideos_design_build" && !isError) {
+      // A passing build brings design files and film.json back in step.
+      live.pendingDesign.clear();
+      live.goodDesign = nowDesign;
+    } else if (tool === "aideos_design_build" && isError) {
+      // A failed build reverts only files this run wrote since the last good state (including any pin from a failed rebuild).
+      for (const rel of touchedFiles) live.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
+      if (live.pendingDesign.size > 0) {
+        restoreAgentDesignWrites(filmId, live.goodDesign, live.pendingDesign);
+        live.pendingDesign.clear();
+        buildSvgSources();
+      }
+    } else if (tool === "aideos_change_file" && !isError && touchedFiles.every((rel) => rel.endsWith(".svg"))) {
+      // A drawing change shows immediately without a build, so it becomes part of the last good state.
+      for (const rel of touchedFiles) {
+        const bytes = nowDesign.get(rel);
+        if (bytes) live.goodDesign.set(rel, bytes);
+        else live.goodDesign.delete(rel);
+      }
+    } else {
+      for (const rel of touchedFiles) live.pendingDesign.set(rel, nowDesign.get(rel) ?? null);
+    }
     const redrawn = [...new Set([...before.drawings.keys(), ...now.keys()])].filter((name) => before.drawings.get(name) !== now.get(name));
     const step = stored.rev === before.stored.rev && redrawn.length === 0 ? null : describeChange(before.stored.film, stored.film, redrawn);
     if (step) live.steps.push(step);

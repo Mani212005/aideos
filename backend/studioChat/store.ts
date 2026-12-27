@@ -19,8 +19,13 @@ import type { ChatMessage, FilmComment } from "./types";
 
 /** How many messages keep the copy of the film that Undo needs. */
 const SNAPSHOTS_KEPT = 20;
-/** The files a change can touch besides film.json: the design and its drawings. */
-const DESIGN_FILES = ["design.json", "look.json", "base-film.json"];
+/** The files a change can touch besides film.json: the design, its rebuild records, and its drawings. */
+const DESIGN_FILES = ["design.json", "look.json", "base-film.json", "unedited-film.json", "status.json"];
+/** Folders inside a film package whose files a rebuild/picture step can change. */
+const VISUAL_SUBDIRS: Array<{ rel: string; endings: readonly string[] }> = [
+  { rel: "visuals", endings: [".svg"] },
+  { rel: "visuals/generated", endings: [".png", ".json"] },
+];
 
 /** The largest still of a comment. */
 const MAX_STILL_BYTES = 10 * 1024 * 1024;
@@ -158,6 +163,11 @@ function filesIn(dir: string, ending: string): string[] {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(ending)) : [];
 }
 
+// The files of a folder with one of the given endings, or none when it does not exist.
+function filesWithEndings(dir: string, endings: readonly string[]): string[] {
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => endings.some((ending) => name.endsWith(ending))) : [];
+}
+
 // Replaces one file by a copy, atomically, or removes it when the copy has none.
 function mirrorFile(from: string, to: string): void {
   if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
@@ -168,11 +178,55 @@ function mirrorFile(from: string, to: string): void {
   fs.renameSync(temp, to);
 }
 
-// Makes the design files and drawings of one folder equal to those of another.
+// Makes the design files, rebuild records, drawings, and generated pictures of one folder equal to those of another.
 function mirrorDesign(from: string, to: string): void {
   for (const name of DESIGN_FILES) mirrorFile(path.join(from, "design", name), path.join(to, "design", name));
-  const drawings = new Set([...filesIn(path.join(from, "visuals"), ".svg"), ...filesIn(path.join(to, "visuals"), ".svg")]);
-  for (const name of drawings) mirrorFile(path.join(from, "visuals", name), path.join(to, "visuals", name));
+  for (const { rel, endings } of VISUAL_SUBDIRS) {
+    const names = new Set([...filesWithEndings(path.join(from, rel), endings), ...filesWithEndings(path.join(to, rel), endings)]);
+    for (const name of names) mirrorFile(path.join(from, rel, name), path.join(to, rel, name));
+  }
+}
+
+/** Reads every design file and SVG drawing of a film into memory for per-step rollback checks (generated pictures stay as unused takes on failure). */
+export function readDesignState(filmId: string): Map<string, Buffer> {
+  const pkg = filmFolder(filmId);
+  const out = new Map<string, Buffer>();
+  for (const name of DESIGN_FILES) {
+    const rel = path.join("design", name);
+    const full = path.join(pkg, rel);
+    if (fs.existsSync(full)) out.set(rel, fs.readFileSync(full));
+  }
+  for (const name of filesIn(path.join(pkg, "visuals"), ".svg")) {
+    const rel = path.join("visuals", name);
+    out.set(rel, fs.readFileSync(path.join(pkg, rel)));
+  }
+  return out;
+}
+
+/** Restores only the design/drawing files that this run wrote (matching `written` bytes) so concurrent owner edits and earlier good steps stay untouched. */
+export function restoreAgentDesignWrites(
+  filmId: string,
+  baseline: Map<string, Buffer>,
+  written: Map<string, Buffer | null>,
+): void {
+  const pkg = filmFolder(filmId);
+  for (const [rel, agentBytes] of written.entries()) {
+    const full = path.join(pkg, rel);
+    const nowExists = fs.existsSync(full);
+    const nowBytes = nowExists ? fs.readFileSync(full) : null;
+    // Never overwrite a newer owner edit made after the agent's own write.
+    const stillAgentVersion = agentBytes === null ? nowBytes === null : nowBytes !== null && nowBytes.equals(agentBytes);
+    if (!stillAgentVersion) continue;
+    const prev = baseline.get(rel);
+    if (!prev) {
+      fs.rmSync(full, { force: true });
+    } else {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      const temp = `${full}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, prev);
+      fs.renameSync(temp, full);
+    }
+  }
 }
 
 /** The film and the drawings as they were before a message. */

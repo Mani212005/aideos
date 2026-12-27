@@ -61,8 +61,8 @@ function numberedBounded(lines: string[], from: number, maxLines: number, maxByt
   return { text: out.join("\n"), count: out.length };
 }
 
-/** Until a rebuild keeps what the owner changed by hand, a chat changes only drawings and what the edit tools can. */
-const DESIGN: DesignToolOptions = { drawingsOnly: true, maxReadBytes: MAX_FIND_BYTES };
+/** Design tool options for film chat: full rebuild allowed, reply size capped so agents do not spill long reads. */
+const DESIGN: DesignToolOptions = { maxReadBytes: MAX_FIND_BYTES };
 
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
@@ -77,11 +77,17 @@ function holdToFilm(server: McpServer, film: string): void {
       const other = names.find((argument) => args[argument] !== film);
       if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
       watchFilm(film, "before");
+      let isError = false;
       try {
-        return await run(args, extra);
+        const out = await run(args, extra) as { isError?: boolean } | undefined;
+        isError = out?.isError === true;
+        return out;
+      } catch (err) {
+        isError = true;
+        throw err;
       } finally {
         // At once, before a save of the owner can come in between: the film as it is now is the agent's own work.
-        watchFilm(film, "after");
+        watchFilm(film, "after", { tool: name, isError });
       }
     });
   }) as McpServer["registerTool"];
@@ -197,8 +203,8 @@ export function createChatMcpServer(film: string): McpServer {
   server.registerTool(
     "aideos_change_file",
     {
-      title: "Change lines of a drawing",
-      description: "Replaces exact pieces of text in a drawing of the film (visuals/<name>.svg). Each old text must occur exactly once (add a neighbouring line to make it unique). All replacements are made, or none. The change is in the film at once.",
+      title: "Change lines of a design file or drawing",
+      description: "Replaces exact pieces of text in a drawing (visuals/<name>.svg) or design file (design/design.json, design/look.json). Each old text must occur exactly once (add a neighbouring line to make it unique). All replacements are made, or none. Drawings show at once; design.json changes apply after aideos_design_build passes.",
       inputSchema: {
         filmId: z.string(),
         path: z.string(),
@@ -213,7 +219,7 @@ export function createChatMcpServer(film: string): McpServer {
         if (found !== 1) return reply(`Nothing was changed. The old text of change ${index + 1} occurs ${found} times in ${rel}; it must occur exactly once.`, true);
         contents = contents.replace(change.old, () => change.new);
       }
-      writeDesignFile(filmId, rel, contents, DESIGN);
+      writeDesignFile(filmId, rel, contents);
       return reply(`Changed ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${rel}.`);
     }),
   );
