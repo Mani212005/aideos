@@ -32,10 +32,10 @@ import { slugify } from "./filmStore";
 import {
   heuristicShotVisualSelection,
   SHOT_COMPLEX_VISUALS,
-  type ShotVisual,
   type ShotVisualResult,
   type ShotVisualState,
 } from "../shotVisualHeuristic";
+import type { ShotVisual } from "../shotVisualTypes";
 import { narrationSupportsVisual, readQuantity } from "../shotVisualCues";
 import { authorDeviceData, AUTHORED_DEVICES, type AuthoredDevices, type DeviceLlmCaller, type DeviceReport } from "./deviceData";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";

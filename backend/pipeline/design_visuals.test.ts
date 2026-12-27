@@ -15,7 +15,7 @@ import {
   flattenScreenplay,
 } from "./design";
 import { parseClaudeScript } from "../scriptIntake";
-import { SHOT_VISUALS, type ShotVisual } from "../shotVisualHeuristic";
+import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
 import type { SegmentAudioInfo } from "../audio";
 
 const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)

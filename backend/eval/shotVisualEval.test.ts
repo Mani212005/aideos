@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { SHOT_VISUALS, heuristicShotVisualSelection, type ShotVisual } from "../shotVisualHeuristic";
+import { heuristicShotVisualSelection } from "../shotVisualHeuristic";
+import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
 
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "shot_visual_cases.json"), "utf8")) as {
   narration: string;
