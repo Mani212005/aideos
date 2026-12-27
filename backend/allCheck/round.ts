@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { renderVideoForSlug, assertSlugDeliverable } from "./render";
+import { renderVideoForSlug } from "./render";
 import { backupPath } from "./best";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
@@ -44,11 +44,8 @@ export interface RoundDeps {
 
 export function realRoundDeps(onProgress: (message: string) => void): RoundDeps {
   return {
-    render: (slug, format) => {
-      // The final videos come from this render, so refuse before it starts when music, sound effects or the end card is missing.
-      assertSlugDeliverable(slug, format);
-      return renderVideoForSlug(slug, format, onProgress);
-    },
+    // The render job refuses a film without music, sound effects or the end card before it draws a frame.
+    render: (slug, format) => renderVideoForSlug(slug, format, onProgress),
     measure: (req) => measuredReview({ target: req.target, film: req.film, words: req.words, outDir: req.outDir, onProgress }),
     gate: async (slug, format) => (await runExportGate({ target: slug, format, onProgress }))[0],
     durationOf: (video) => probeVideo(video).durationSec,

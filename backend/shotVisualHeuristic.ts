@@ -9,9 +9,6 @@
 import { narrationSupportsVisual } from "./shotVisualCues";
 import type { ShotVisual } from "./shotVisualTypes";
 
-export { SHOT_VISUALS } from "./shotVisualTypes";
-export type { ShotVisual } from "./shotVisualTypes";
-
 /** The 7 animated primitives in the design system closed set. */
 export const ANIMATED_PRIMITIVES = [
   "TextReveal",
