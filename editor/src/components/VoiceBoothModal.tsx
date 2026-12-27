@@ -100,6 +100,8 @@ export interface VoiceBoothModalProps {
   filmId: string;
   filmTitle: string;
   shortOnly?: boolean;
+  /** The film speaks already, so a take could replace something. */
+  hasVoice: boolean;
   /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
   withShort?: boolean;
   initialScript: string;
@@ -172,6 +174,7 @@ export function VoiceBoothModal({
   filmId,
   filmTitle,
   shortOnly = false,
+  hasVoice,
   withShort = false,
   initialScript,
   readOnly,
@@ -183,6 +186,8 @@ export function VoiceBoothModal({
   const [scriptText, setScriptText] = useState(initialScript);
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
   const [splitting, setSplitting] = useState(false);
+  /** The film was asked for a script and has none. */
+  const [noScript, setNoScript] = useState(false);
 
   const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
   // Scrolls at a set speed until the Studio says whether it can listen on this computer, so no audio leaves by default meanwhile.
@@ -226,7 +231,9 @@ export function VoiceBoothModal({
 
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
-  const primaryScript = `${filmName} (${primaryFormat})`;
+  // A film that gets its first voice has one script and one recording: only its lines and Start are shown.
+  const firstVoice = !hasVoice && !shortOnly && !noScript;
+  const primaryScript = firstVoice ? filmName : `${filmName} (${primaryFormat})`;
   const shortScript = `${filmName} (Short)`;
   const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
   const activeDeck: TeleprompterLine[] = useMemo(
@@ -252,6 +259,7 @@ export function VoiceBoothModal({
     setMicError(null);
     setCompareMode("master");
     setCadencePaused(false);
+    setNoScript(false);
     setLinesToRecord([]);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -268,10 +276,13 @@ export function VoiceBoothModal({
         .then((data: { script?: string } | null) => {
           const text = typeof data?.script === "string" ? data.script : "";
           setScriptText(text);
-          if (text.trim()) setDecks(splitScriptIntoDecks(text));
+          const read = text.trim() ? splitScriptIntoDecks(text) : null;
+          if (read) setDecks(read);
+          setNoScript(!read?.longDeck.length);
         })
         .catch(() => {
-          // Ignore script fetch errors when starting from a blank project.
+          // Without a script from the Studio the owner can still paste one.
+          setNoScript(true);
         });
     }
   }, [open, filmId, initialScript]);
@@ -744,7 +755,7 @@ export function VoiceBoothModal({
                 Voice Booth - {filmTitle || filmId}
               </h2>
               <p className="truncate text-xs text-ink-soft">
-                {primaryFormat} script and recording
+                {firstVoice ? "Read your lines, and the film gets your voice" : `${primaryFormat} script and recording`}
               </p>
             </div>
           </div>
@@ -781,8 +792,8 @@ export function VoiceBoothModal({
           </div>
         </header>
 
-        {/* Open-film strip: shown on every step so it is clear which film a take could be attached to, and that recording alone changes nothing */}
-        <div
+        {/* Open-film strip: shown on every step of a film that has a voice, so it is clear which film a take could be attached to, and that recording alone changes nothing */}
+        {firstVoice ? null : <div
           data-testid="vb-open-film"
           className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-sunken px-6 py-2 text-xs text-ink"
         >
@@ -815,7 +826,7 @@ export function VoiceBoothModal({
               </Button>)}
             </span>
           )}
-        </div>
+        </div>}
 
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
@@ -839,7 +850,12 @@ export function VoiceBoothModal({
               </Button>
             </div>
           )}
-          {step === "setup" && !processing && (
+          {step === "setup" && !processing && firstVoice && (
+            <ol data-testid="vb-lines" aria-label="Your lines" className="mx-auto flex max-w-2xl flex-col gap-3 font-sans text-lg leading-relaxed text-ink">
+              {decks?.longDeck.map((line) => <li key={line.id}>{line.text}</li>)}
+            </ol>
+          )}
+          {step === "setup" && !processing && !firstVoice && (
             <div className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
@@ -1321,14 +1337,14 @@ export function VoiceBoothModal({
           {step === "setup" && (
             <>
               <span className="text-xs text-ink-soft">
-                Your recording is saved as a separate take.
+                {firstVoice && decks ? `About ${formatSec(decks.stats.estimatedLongSec)} to read.` : "Your recording is saved as a separate take."}
               </span>
               <Button
                 tone="primary"
                 disabled={readOnly || !decks || decks.longDeck.length === 0}
                 onClick={() => beginReading("record-long")}
               >
-                <span>Start Take 1 ({primaryFormat})</span>
+                <span>{firstVoice ? "Start" : `Start Take 1 (${primaryFormat})`}</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </>
@@ -1350,7 +1366,7 @@ export function VoiceBoothModal({
                 onClick={() => beginReading("record-long")}
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>{shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
+                <span>{firstVoice ? "Record again" : shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
               </Button>
               {!withShort ? null : (<Button
                 tone="ghost"
