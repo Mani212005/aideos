@@ -18,6 +18,7 @@ import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
+import { earlierFaults, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
@@ -87,6 +88,8 @@ interface Task {
   folder?: string;
   /** The question it asked in this turn. */
   asked?: string;
+  /** The faults the owner may leave as they are with their answer to that question. */
+  mayStay?: SeenFault[];
   /** Of a job a Lead gave: the Lead has read how it ended. */
   told?: boolean;
   /** Of a Lead: it ended its turn and is called again when its jobs are over. */
@@ -101,8 +104,12 @@ interface Task {
   changedFilm?: boolean;
   /** Of the piece of work a wish began with: how many whole checks were made since the owner last said something. */
   checks?: number;
+  /** Of that same piece of work: every fault somebody saw in the film. */
+  faults?: SeenFault[];
   /** The whole check that runs now, and what stops it. */
   checking?: { stop: AbortController; over: Promise<string | null> };
+  /** What the tools found in the last check. */
+  measured?: string[];
   /** The sheet with the stills of the last check. */
   sheet?: Sheet;
   /** What this turn writes into the film. */
@@ -111,6 +118,18 @@ interface Task {
   seen: Map<string, string>;
   /** What the whole work changed, to take it back. */
   record?: WorkRecord;
+}
+
+/** A check as the agent that asked for it sees it. */
+interface CheckNow {
+  check: FilmCheck;
+  sheet?: Sheet;
+  /** What the tools found. */
+  measured: string[];
+  /** The faults seen earlier in this wish that the agent has to answer for. */
+  earlier: SeenFault[];
+  /** The faults the owner leaves as they are. */
+  left: SeenFault[];
 }
 
 /** The teams at work. */
@@ -212,7 +231,8 @@ export class TeamRunner {
     const task = this.of(film).find((one) => one.work.id === id);
     if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
     if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
-    task.next = `${task.next ? `${task.next}\n\n` : ""}The owner was asked: ${task.work.question}\nThe owner answered: ${text}`;
+    task.next = `${task.next ? `${task.next}\n\n` : ""}The owner was asked: ${task.work.question}\nThe owner answered: ${text}${task.mayStay ? `\n${ownerLeaves(task.mayStay, text)}` : ""}`;
+    delete task.mayStay;
     this.goOn(task);
     return { ...task.work };
   }
@@ -282,10 +302,18 @@ export class TeamRunner {
     this.changed(task.film);
   }
 
-  /** Notes what running work asks the owner; it stops there and goes on with the answer. */
-  ask(id: string, question: string): void {
+  /** Notes what running work asks the owner; it stops there and goes on with the answer. `mayStay` are the numbers of faults the owner may leave as they are. Returns a number that is no open fault, and then nothing is asked. */
+  ask(id: string, question: string, mayStay: number[] = []): number | null {
     const task = this.find(id);
-    if (task?.abort) task.asked = question;
+    if (!task?.abort) return null;
+    const open = (this.wishOf(task).faults ?? []).filter(({ state }) => state === "open");
+    const unknown = mayStay.find((number) => !open.some((fault) => fault.id === number));
+    if (unknown !== undefined) return unknown;
+    const named = open.filter((fault) => mayStay.includes(fault.id));
+    task.asked = named.length ? leaveQuestion(question, named) : question;
+    if (named.length) task.mayStay = named;
+    else delete task.mayStay;
+    return null;
   }
 
   /** The other work that is writing a file of the film now, or null. */
@@ -331,15 +359,15 @@ export class TeamRunner {
     }
   }
 
-  /** Has the whole film drawn and judged for running work. It takes minutes, so this returns after a while with how far it is, and the next call goes on waiting. A film that was judged and not changed since is not drawn again. Returns the check with its sheet of stills, or why there is none. */
-  async check(id: string, format: FilmCheck["format"]): Promise<{ check: FilmCheck; sheet?: Sheet } | string> {
+  /** Has the whole film drawn and judged for running work. It takes minutes, so this returns after a while with how far it is, and the next call goes on waiting. A film that was judged and not changed since is not drawn again. Returns the check with its sheet of stills, what the tools found and the faults seen earlier in this wish, or why there is none. */
+  async check(id: string, format: FilmCheck["format"]): Promise<CheckNow | string> {
     const task = this.find(id);
     if (!task?.abort || task.abort.signal.aborted) throw new Error("this work is over");
     const { film, work } = task;
     if (!task.checking) {
       const known = work.check && asOfNow(film, work.check);
-      if (known?.state === "done" && known.format === format) return { check: known, sheet: task.sheet };
-      const wish = (work.by ? this.find(work.by) : undefined) ?? task;
+      if (known?.state === "done" && known.format === format) return this.checkNow(task, known);
+      const wish = this.wishOf(task);
       if ((wish.checks ?? 0) >= CHECKS_PER_WISH) return `The film was checked ${CHECKS_PER_WISH} times for this wish. Do not check again. End and say what is still open, with the seconds, so the owner can decide whether it goes on.`;
       wish.checks = (wish.checks ?? 0) + 1;
       const stop = new AbortController();
@@ -351,16 +379,34 @@ export class TeamRunner {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refused = await Promise.race([over, new Promise<null>((resolve) => { timer = setTimeout(resolve, this.deps.checkWaitMs ?? CHECK_WAIT_MS, null); })]);
     clearTimeout(timer);
-    return refused ?? (work.check ? { check: asOfNow(film, work.check), sheet: task.sheet } : "The check was stopped.");
+    return refused ?? (work.check ? this.checkNow(task, asOfNow(film, work.check)) : "The check was stopped.");
   }
 
-  /** Notes what running work saw on the stills of its last check: the faults with their seconds, or none. Returns the check, or null when there is none of the film as it is now. */
-  looked(id: string, faults: string[]): FilmCheck | null {
+  // The piece of work a wish began with: the Lead of a job, or the work itself.
+  private wishOf(task: Task): Task {
+    return (task.work.by ? this.find(task.work.by) : undefined) ?? task;
+  }
+
+  // A check with everything its agent needs to judge the film.
+  private checkNow(task: Task, check: FilmCheck): CheckNow {
+    const faults = this.wishOf(task).faults ?? [];
+    return { check, sheet: task.sheet, measured: task.measured ?? [], earlier: earlierFaults(faults, check), left: faults.filter(({ state }) => state === "left") };
+  }
+
+  /** Notes what running work saw: new faults with their seconds, and for each fault seen earlier in this wish whether it is gone. The film passes only when nothing is open. `same` are the faults that cannot be gone because the film did not change. Without a check of the film as it is now, faults in the format that is named are kept for the next check, and the check is null. */
+  looked(id: string, seen: Seen, format?: FilmCheck["format"]): { check: FilmCheck | null; same: number[] } {
     const task = this.find(id), check = task?.work.check;
-    if (!task?.abort || !check || asOfNow(task.film, check).state !== "done") return null;
-    task.work.check = { ...check, faults: [...check.faults, ...faults], looked: true, passed: check.faults.length + faults.length === 0 };
+    if (!task?.abort) return { check: null, same: [] };
+    const all = (this.wishOf(task).faults ??= []);
+    if (!check || asOfNow(task.film, check).state !== "done") {
+      if (format) noteSeen(all, { faults: seen.faults, earlier: [] }, { format, mark: filmMark(task.film, format) });
+      return { check: null, same: [] };
+    }
+    const same = noteSeen(all, seen, check);
+    const faults = [...(task.measured ?? []), ...openLines(all, check)];
+    task.work.check = { ...check, faults, looked: true, passed: faults.length === 0 };
     this.changed(task.film);
-    return task.work.check;
+    return { check: task.work.check, same };
   }
 
   // Carries out one whole check. Returns why it did not happen, or null when the film was judged; only that counts as one of the wish.
@@ -401,7 +447,8 @@ export class TeamRunner {
       return "refused" in outcome ? outcome.refused : "The check was stopped.";
     }
     const { percent: _done, waits: _waited, ...judged } = check;
-    work.check = { ...judged, state: "done", faults: outcome.faults };
+    work.check = { ...judged, state: "done", faults: [...outcome.faults, ...openLines(wish.faults ?? [], check)] };
+    task.measured = outcome.faults;
     task.sheet = outcome.sheet;
     work.now = "Reading what the check found";
     this.changed(film);
@@ -610,6 +657,7 @@ export class TeamRunner {
     task.folder ??= fs.mkdtempSync(path.join(this.deps.tmpDir ?? os.tmpdir(), "aideos-job-"));
     for (const key of ["alternatives", "result", "readyToExport"] as const) delete work[key];
     delete task.asked;
+    delete task.mayStay;
     delete task.workDir;
     Object.assign(work, { state: "working", now: "Thinking", startedAt: work.startedAt ?? new Date().toISOString() } satisfies Partial<Work>);
     this.changed(film);
@@ -714,7 +762,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "script", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record", "sheet"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record", "sheet", "measured", "mayStay"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;

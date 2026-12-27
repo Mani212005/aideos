@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the whole check of a film in the hands of its team: the review has it drawn only when the cheap look is clean, sees how far it is, gets the faults, and says what the stills show; three checks for one wish, one at a time, waiting while the owner exports, and none of a film that changed since. Real tools over HTTP; the drawing itself is a stand-in, or the real program where nothing has to be drawn.
+ * File Description: Tests for the whole check of a film in the hands of its team: the review has it drawn only when the cheap look is clean, sees how far it is, gets the faults, and says what the stills show; three checks for one wish, one at a time, waiting while the owner exports, and none of a film that changed since. A fault seen once stays open until it is seen to be gone or the owner leaves it. Real tools over HTTP; the drawing itself is a stand-in, or the real program where nothing has to be drawn.
  * Inputs and outputs: review jobs on a small film -> assertions on the answers, the work list and what is stopped.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -53,7 +53,7 @@ test("the review sees how far the check is, gets the faults, and says what the s
   turn.end("Two faults.");
   await until((all) => all[1].state === "done");
   const kept = loadWork(folder, "later").find(({ id }) => id === work.id)!.check!;
-  assert.deepEqual([kept.state, kept.passed, kept.looked, kept.faults], ["done", false, true, ["captions: cut off at 0:12", "Second 4: text over the lamp"]]);
+  assert.deepEqual([kept.state, kept.passed, kept.looked, kept.faults], ["done", false, true, ["captions: cut off at 0:12", "Second 4: text over the lamp (fault 1)"]]);
 
   const { film, rev } = readStoredFilm(filmId)!;
   writeFilm(filmId, { ...film, title: "Another title" }, { owner: true, baseRev: rev });
@@ -128,6 +128,85 @@ test("the Lead is told every fault of the check, also when the review's note is 
   assert.match(calls()[1].prompt, /- captions: cut off at 0:12\n- Second 6\.6: a line is cut off at both edges/);
   assert.match(calls()[1].prompt, /Fault 1, the worst/, "empty lines do not push the start of a short note out");
   assert.match((await calls()[1].call("aideos_job_result", { filmId, id })).text, /- Second 6\.6: a line is cut off at both edges/);
+});
+
+test("a fault seen earlier in a wish stays open until a check of the changed film sees it gone, whatever else the check says", async (t) => {
+  const filmId = "check-again", { give, runner, drawn, until, turns } = await desk(t, filmId);
+  const lead = await give(undefined, "check it");
+  // Has the Lead give a review that checks the film; returns what the check told it.
+  const review = async () => {
+    const { id } = await runner.give(lead.work.id, "review", "check");
+    await until((all) => all.some((one) => one.id === id && one.state === "working"));
+    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, before = drawn.length;
+    await turn.call("aideos_check_film", { filmId });
+    drawn[before].end({ faults: [], sheet: NONE });
+    const told = (await turn.call("aideos_check_film", { filmId })).text;
+    const note = async (answer: object) => {
+      const { text } = await turn.call("aideos_note_stills", { filmId, faults: [], ...answer });
+      return { text, check: runner.list(filmId).find((one) => one.id === id)!.check! };
+    };
+    return { told, note, end: async () => { turn.end("Checked."); await until((all) => all.some((one) => one.id === id && one.state === "done")); } };
+  };
+  const first = await review();
+  assert.equal((await first.note({ faults: [{ atSec: 6.6, what: "a line is cut off" }, { atSec: 9, what: "an empty picture" }] })).check.passed, false);
+  await first.end();
+
+  const second = await review();
+  assert.match(second.told, /- Second 6\.6: a line is cut off \(fault 1\)\n- Second 9: an empty picture \(fault 2\)/);
+  const silent = await second.note({});
+  assert.equal(silent.check.passed, false, "a fault without an answer is open");
+  assert.match(silent.check.faults.join("\n"), /fault 1\), seen earlier and nobody has said/);
+  const same = await second.note({ earlier: [{ fault: 1, now: "gone" }, { fault: 2, now: "gone" }] });
+  assert.match(same.text, /1 and 2 cannot be gone: the film is the same/);
+  assert.equal(same.check.passed, false);
+  await second.end();
+
+  const { film, rev } = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...film, title: "Repaired" }, { owner: true, baseRev: rev });
+  const third = await review();
+  const half = await third.note({ earlier: [{ fault: 1, now: "gone" }, { fault: 2, now: "still there" }] });
+  assert.deepEqual([half.check.passed, half.check.faults], [false, ["Second 9: an empty picture (fault 2), still there"]]);
+  await third.end();
+});
+
+test("only an answer of the owner to a question that names a fault leaves it as it is", async (t) => {
+  const filmId = "check-left", { give, drawn, until, runner, post, turns } = await desk(t, filmId);
+  const { work, call, turn } = await give("review", "check");
+  await call("aideos_check_film", { filmId });
+  drawn[0].end({ faults: [], sheet: NONE });
+  await call("aideos_check_film", { filmId });
+  await call("aideos_note_stills", { filmId, faults: [{ atSec: 4, what: "small letters" }] });
+  assert.match((await call("aideos_ask_owner", { filmId, question: "May it stay?", mayStay: [7] })).text, /no open fault 7/);
+  // Asks the owner, gives their answer, and says what the film's next check finds open.
+  const asked = async (from: typeof turn, mayStay: number[], text: string) => {
+    await from.call("aideos_ask_owner", { filmId, question: "What shall we do?", mayStay });
+    from.end("");
+    const question = (await until((all) => all[0].state === "needs_you"))[0].question!;
+    await post(`work/${work.id}/answer`, { text });
+    await until((all) => all[0].state === "working");
+    return question;
+  };
+  const now = () => turns.filter(({ mcpUrl }) => mcpUrl.endsWith(work.id)).slice(-1)[0];
+  const open = () => runner.list(filmId)[0].check!.faults.length;
+  assert.doesNotMatch(await asked(turn, [], "Leave them."), /fault 1/);
+  await now().call("aideos_note_stills", { filmId, faults: [] });
+  assert.equal(open(), 1, "a question that names no fault leaves none");
+  assert.match(await asked(now(), [1], "Do what you think is right."), /Second 4: small letters \(fault 1\)/);
+  assert.match(now().prompt, /did not leave these/);
+  await now().call("aideos_note_stills", { filmId, faults: [] });
+  assert.equal(open(), 1, "a general answer leaves none");
+  await asked(now(), [1], "Leave them.");
+  assert.match((await now().call("aideos_note_stills", { filmId, faults: [] })).text, /passes the check/);
+});
+
+test("a fault from the cheap look is asked for by the first check of the whole film", async (t) => {
+  const filmId = "check-cheap-look", { give, drawn } = await desk(t, filmId);
+  const { call } = await give("review", "look");
+  assert.match((await call("aideos_note_stills", { filmId, faults: [{ atSec: 5, what: "cut off" }], format: "long" })).text, /Noted for the next check/);
+  await call("aideos_check_film", { filmId });
+  drawn[0].end({ faults: [], sheet: NONE });
+  assert.match((await call("aideos_check_film", { filmId })).text, /Second 5: cut off \(fault 1\)/);
+  assert.match((await call("aideos_note_stills", { filmId, faults: [] })).text, /1 fault is open/);
 });
 
 test("Stop ends a check at once", async (t) => {
