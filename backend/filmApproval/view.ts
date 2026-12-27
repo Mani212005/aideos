@@ -65,8 +65,8 @@ function musicToHear(record: FilmApproval, film: Film | null): Pick<WaitingAppro
   return { tracks: own ?? exampleMusic(), exact: own !== null };
 }
 
-/** A film's proposal as the owner reads it; null when nothing waits. */
-export function waitingApproval(slug: string): WaitingApproval | null {
+// A film's proposal as the owner reads it; null when nothing waits.
+function waitingApproval(slug: string): WaitingApproval | null {
   const record = readFilmApproval(slug);
   if (!record || record.approval) return null;
   const film = readPackageFilm(slug), channels = channelChoices(record), recipe = record.recipe ? findStyleRecipe(record.recipe)! : null;
