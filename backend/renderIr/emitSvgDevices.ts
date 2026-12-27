@@ -6,7 +6,7 @@
 
 import { SERIF } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
-import type { Node } from "./schema";
+import type { Keyframe, Node } from "./schema";
 import { rgbHex } from "./irValues";
 import { monoId, motionTrack, progressAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
