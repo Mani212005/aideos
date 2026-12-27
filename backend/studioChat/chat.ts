@@ -244,7 +244,16 @@ export function watchFilm(filmId: string, moment: "before" | "after", outcome: {
   const stored = readStoredFilm(filmId);
   if (moment === "before") {
     if (stored?.rev !== live.agentRev) live.ownerEdited = true;
-    live.before = stored ? { stored, drawings: readDrawings(filmId), design: readDesignState(filmId) } : undefined;
+    const design = readDesignState(filmId);
+    // A design file that is not as the agent left it was saved by the owner: that version is the one to go back to.
+    for (const rel of new Set([...live.goodDesign.keys(), ...live.pendingDesign.keys(), ...design.keys()])) {
+      const known = live.pendingDesign.has(rel) ? live.pendingDesign.get(rel) ?? undefined : live.goodDesign.get(rel), now = design.get(rel);
+      if (known === now || (known && now?.equals(known))) continue;
+      live.pendingDesign.delete(rel);
+      if (now) live.goodDesign.set(rel, now);
+      else live.goodDesign.delete(rel);
+    }
+    live.before = stored ? { stored, drawings: readDrawings(filmId), design } : undefined;
   } else if (stored && live.before) {
     const { before } = live;
     const now = readDrawings(filmId);

@@ -139,18 +139,21 @@ test("a build that fails in the second step takes back only that step", async (t
 
 test("an edit the owner saves while a build fails is never taken back", async (t) => {
   const { film, pkg, bin, runner, read, write, build, designWith, stored, last } = await rebuildDesk(t);
-  const steps: Step[] = [write("design/design.json", designWith((design) => { design.camera[1].at = "no-such-beat"; })), ["wait for", "go-on"], build];
+  const bad = designWith((design) => { design.brief.concept = "The owner's idea."; design.camera[1].at = "no-such-beat"; });
+  const steps: Step[] = [["wait for", "go-on"], write("design/design.json", bad), build];
   sendMessage(film, { id: "m-owner-meanwhile", text: `use the tools ${JSON.stringify(steps)}`, pictures: [] }, runner);
   while (!fs.existsSync(path.join(bin, "waiting-for-go-on"))) await new Promise((resolve) => setTimeout(resolve, 20));
   const own = read("visuals/chip.svg").replace("</svg>", "<!-- the owner's --></svg>");
   writeFilm(film, { ...stored().film, title: "Saved meanwhile" }, { owner: true, baseRev: stored().rev });
   fs.writeFileSync(path.join(pkg, "visuals/chip.svg"), own);
+  const ownDesign = designWith((design) => { design.brief.concept = "The owner's idea."; });
+  fs.writeFileSync(path.join(pkg, "design/design.json"), ownDesign);
   fs.writeFileSync(path.join(bin, "go-on"), "");
   await runner.whenIdle();
   assert.match(last().answer ?? "", /FAIL[^]*were taken back/);
   assert.equal(stored().film.title, "Saved meanwhile");
   assert.equal(read("visuals/chip.svg"), own);
-  assert.doesNotMatch(read("design/design.json"), /no-such-beat/);
+  assert.equal(read("design/design.json"), ownDesign);
 });
 
 test("a design written but never built does not stay behind", async (t) => {
