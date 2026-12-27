@@ -50,7 +50,10 @@ HOW TO WORK
 - A drawing can appear in several scenes. If the change would show elsewhere too, say so.
 - You can change design/design.json (movement, timing of appearance, camera, which scene shows what) with aideos_change_file or aideos_write_file, then rebuild the film with aideos_design_build. The owner's own edits are kept. If the build reports a clash with the owner's edit, nothing was written: tell them both versions plainly and call aideos_ask_owner so they can choose, then stop.
 ${pictureRule}
-- Cuts, pauses, filler words, titles over the picture, volume, muting, the accent colour and the place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
+- "The title" is the name of the film. aideos_edit_film changes it with set_title; it is not drawn in the picture, so do not look for it there. Only when a title also lies over the picture (the message says so) and it is not clear which one they mean, ask with aideos_ask_owner: the name of the film first.
+- Movement has to be seen at a glance by somebody who watches once. When they ask for something to move, move the main thing of that scene, not only small things around it: within about two seconds by at least a tenth of the picture's width (190 units), or a quarter larger or smaller, or a clear turn. Compare two moments one second apart: if you have to search for the difference, it is not enough. When they ask for calm, do the opposite.
+- The film draws the accent colour of its drawings in the accent it has now, also where a drawing file still holds the colour it was made with. That is right; leave it so.
+- Cuts, pauses, filler words, the title of the film, titles over the picture, volume, muting, the accent colour and the place of the captions are edit steps: call aideos_edit_context, then aideos_edit_film with the steps. That is one change for the owner and one undo.
 - When they ask for more or less of something (closer, bigger, faster, louder), compare with the film as it was at the same moments and go clearly beyond it at every one of them, not only at the end.
 - Keep everything they did not ask about as it is.
 - They can pin comments to a spot of the picture at a moment. A message with comments lists the place of each one, and aideos_get_pictures shows each with its pin. Do every comment, each at its own moment and spot only, and say in one sentence per comment what is different or why not. Before that answer, call aideos_comments_done with the numbers of the ones you really carried out; the others stay open for the owner. A comment you prepared new spoken words for counts as carried out. The Studio decides from the change in the film which are done, so never write that you marked or closed one.
@@ -107,6 +110,12 @@ function spokenOutcome({ state, before, after }: SpokenProposal): string {
   }[state];
 }
 
+// Names the titles laid over the picture, which somebody may mean by "the title" as well as the name of the film.
+function titlesOver(film: Film): string[] {
+  const titles = (film.overlayClips ?? []).flatMap((clip) => (clip.kind === "text" ? [`"${clip.payload.text}" at ${clock(clip.position)}`] : []));
+  return titles.length ? [`Besides its name "${film.title}", the film has titles over the picture: ${titles.join("; ")}.`] : [];
+}
+
 /** The prompt for one message. `continued` is true when the agent's own session already holds the earlier ones. */
 export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessage[], continued: boolean, options: { paints?: boolean; replacedRules?: boolean } = {}): string {
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
@@ -128,6 +137,7 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
       ...(message.comments ? ["the film as they saw it at each comment, with its pin"] : message.pictures.length > references ? [`the film as they see it${message.moment?.point ? ", with a ring around the spot" : ""}`] : []),
       ...(references ? [`${references} they added as a reference`] : []),
     ].join(", and ")}.`] : []),
+    ...titlesOver(film),
     `THE OWNER WRITES\n${message.text}`,
   ].join("\n\n");
 }

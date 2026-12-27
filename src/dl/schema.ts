@@ -317,6 +317,8 @@ export const themeSchema = z.object({
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
   accentChosen: z.boolean().optional(),
+  /** The accents the design was made with, once the owner picked another: the film then draws these colours in the new accent (src/projectTheme.ts). A colour that was only tried is not here. */
+  drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 
 /** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
@@ -564,6 +566,30 @@ export const beatTimingSchema = z.strictObject({
   captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
 });
 export type BeatTiming = z.infer<typeof beatTimingSchema>;
+
+/**
+ * The artwork of a film as it was before the timeline was cut, and the clock it was timed to: which part of the voice or of a
+ * scene played when. src/dl/scene/followCut.ts writes it with the first cut and places the artwork from it after every later one.
+ */
+const artworkBeforeCutSchema = z.strictObject({
+  scene: sceneSchema.optional(),
+  /** Captions with times of their own (WebVTT), which move with the voice. */
+  captions: z.string().optional(),
+  /** The picture moments left without a sound, which move with the pictures. */
+  quiet: soundtrackSchema.shape.quiet,
+  clock: z.array(z.strictObject({
+    line: z.enum(["voice", "scene"]),
+    /** The voice file, or the scene as it was before it was split. */
+    key: z.string(),
+    /** When it plays in the film and for how long, in seconds. */
+    at: z.number(),
+    length: z.number(),
+    /** Where it starts in the voice file or in the scene, in seconds at the normal speed. */
+    from: z.number(),
+    speed: z.number().positive(),
+  })),
+});
+export type ArtworkBeforeCut = z.infer<typeof artworkBeforeCutSchema>;
 
 export type SpeechInterval = z.infer<typeof speechIntervalSchema>;
 export type SoundtrackSection = z.infer<typeof soundtrackSectionSchema>;
@@ -876,6 +902,8 @@ export const filmBaseSchema = z.object({
   production: productionControlsSchema.optional(),
   /** Record of `production.cutOnBeat` at work; absent when the option is off or has not run yet. */
   beatTiming: beatTimingSchema.optional(),
+  /** The artwork before the timeline was cut; absent while the artwork plays at the times it was made for. */
+  artworkBeforeCut: artworkBeforeCutSchema.optional(),
   audio: z.object({ src: z.string().min(1), trimBefore: z.number().min(0).default(0) }).optional(),
   voiceover: z
     .object({

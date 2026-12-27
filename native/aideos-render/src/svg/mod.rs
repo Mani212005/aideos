@@ -118,12 +118,7 @@ impl Default for ComputedStyle {
     /// The SVG initial values: black fill, no stroke, 1px stroke width, 16px sans-serif text.
     fn default() -> Self {
         ComputedStyle {
-            fill: Paint::Color(Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            }),
+            fill: Paint::Color(Rgba::from_u8(0, 0, 0, 255)),
             fill_opacity: 1.0,
             fill_rule_even_odd: false,
             clip_rule_even_odd: None,
@@ -135,12 +130,7 @@ impl Default for ComputedStyle {
             stroke_miterlimit: 4.0,
             stroke_dasharray: Vec::new(),
             stroke_dashoffset: 0.0,
-            color: Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            },
+            color: Rgba::from_u8(0, 0, 0, 255),
             font_family: "sans-serif".to_string(),
             font_size: 16.0,
             font_weight: 400,
@@ -485,6 +475,27 @@ fn opacity_value(value: &str, what: &str) -> Result<f64, SvgError> {
     Ok(n.clamp(0.0, 1.0))
 }
 
+/// Parses a colour attribute and its opacity attribute (stop-color and stop-opacity, flood-color and flood-opacity) into one
+/// colour: opaque black when the colour is absent, the opacity folded into its alpha.
+fn color_with_opacity(
+    attrs: &BTreeMap<String, String>,
+    color_name: &str,
+    opacity_name: &str,
+) -> Result<Rgba, SvgError> {
+    let base = match attrs.get(color_name) {
+        Some(c) => parse_color(c).map_or_else(
+            || err(format!("{color_name}: unsupported colour {c:?}")),
+            Ok,
+        )?,
+        None => Rgba::from_u8(0, 0, 0, 255),
+    };
+    let alpha = match attrs.get(opacity_name) {
+        Some(v) => opacity_value(v, opacity_name)?,
+        None => 1.0,
+    };
+    Ok(base.with_alpha_scaled(alpha))
+}
+
 /// Parses a CSS font-weight keyword or number.
 fn font_weight(value: &str) -> Result<u32, SvgError> {
     match value.trim() {
@@ -640,23 +651,9 @@ fn gradient_stops(node: roxmltree::Node) -> Result<Vec<Stop>, SvgError> {
             .get("offset")
             .map_or(Ok(0.0), |v| opacity_value(v, "offset"))?;
         let offset = stops.last().map_or(offset, |s| offset.max(s.offset));
-        let base = match attrs.get("stop-color") {
-            Some(c) => parse_color(c)
-                .map_or_else(|| err(format!("stop-color: unsupported colour {c:?}")), Ok)?,
-            None => Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            },
-        };
-        let alpha = match attrs.get("stop-opacity") {
-            Some(v) => opacity_value(v, "stop-opacity")?,
-            None => 1.0,
-        };
         stops.push(Stop {
             offset,
-            color: base.with_alpha_scaled(alpha),
+            color: color_with_opacity(&attrs, "stop-color", "stop-opacity")?,
         });
     }
     Ok(stops)

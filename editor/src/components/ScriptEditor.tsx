@@ -717,6 +717,10 @@ export function ScriptEditor({
         setAskToReplace(data.error);
         return;
       }
+      if (data.code === "voice_not_used") {
+        setStatusMsg({ type: "error", text: data.error });
+        return;
+      }
       if (!res.ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
 
       setAudioUrl(data.audioSrc);

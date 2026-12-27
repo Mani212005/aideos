@@ -142,12 +142,12 @@ const SERVICES: RenderServices = {
   probe: describeVideo,
 };
 
-// Verifies that this complete native export came from the film whose controls are being reviewed.
-export async function matchesProductionRender(film: Film, file: string, format: ProductionFormat): Promise<boolean> {
+// Verifies that this complete native export came from the film whose controls are being reviewed. `forms` are the same film as it stands in its file, which is what a render records, and with its defaults filled in: they differ when the file was last written by hand or before a default existed.
+export async function matchesProductionRender(forms: readonly Film[], file: string, format: ProductionFormat): Promise<boolean> {
   try {
     const record = JSON.parse(await fs.promises.readFile(`${file}.render.json`, "utf8"));
     return record.renderer === "native" && record.output?.format === format && record.frames === undefined &&
-      record.filmHash === renderFilmHash(film) && typeof record.outputHash === "string" &&
+      forms.some((film) => record.filmHash === renderFilmHash(film)) && typeof record.outputHash === "string" &&
       record.outputHash === await hashFile(file);
   } catch {
     return false;

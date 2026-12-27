@@ -30,7 +30,7 @@ import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
 import { registerReelTools } from "./reelTools";
 import { registerBlockingTools } from "./blockingTools";
-import { registerTakeTools } from "./takeTools";
+import { json as jsonResult, registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
 import { registerToolboxTools } from "./toolboxTools";
 import { registerVisionTools } from "./visionTools";
@@ -94,7 +94,6 @@ function startRun(request: ProductionRequest, produce: typeof runProduction): Ru
 
 /** Formats a run record as the JSON payload a polling caller reads. */
 function describeRun(record: RunRecord, eventLimit: number) {
-  const events = record.events.slice(-eventLimit);
   const latest = record.events[record.events.length - 1];
   return {
     runId: record.runId,
@@ -106,13 +105,7 @@ function describeRun(record: RunRecord, eventLimit: number) {
     currentStage: latest?.stage,
     stageProgress: latest?.progress,
     lastMessage: latest?.message,
-    events: events.map((e) => ({
-      stage: e.stage,
-      status: e.status,
-      message: e.message,
-      progress: e.progress,
-      elapsedMs: e.elapsedMs,
-    })),
+    events: record.events.slice(-eventLimit),
     ...(record.error ? { error: record.error } : {}),
     ...(record.result
       ? {
@@ -143,11 +136,6 @@ function describeRun(record: RunRecord, eventLimit: number) {
 /** The few task fields an agent needs back after claiming or completing (the full context is large). */
 function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string }) {
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
-}
-
-/** Wraps a JSON payload in the content shape MCP tool results use. */
-function jsonResult(payload: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] };
 }
 
 /** Options for building the server. */
@@ -513,16 +501,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       },
     },
     async (input) => {
-      const step = traceBus.recordStep({
-        title: input.title,
-        description: input.description || "",
-        phase: input.phase || "authoring",
-        status: input.status || "done",
-        details: input.details,
-        source: input.source || "agent",
-        filmId: input.filmId,
-        durationMs: input.durationMs,
-      });
+      // recordStep fills the missing phase, description and status; only the source default differs here.
+      const step = traceBus.recordStep({ ...input, source: input.source || "agent" });
       return jsonResult({ ok: true, stepId: step.id, step });
     },
   );

@@ -1,7 +1,7 @@
 /**
  * File Description: Keeps the narration of a film together with the film. When a line is spoken again, the narration before it and after it are kept under the voice version their films name. A film that goes back to an earlier version (Undo in the chat, the Undo arrow of the Studio, Redo) takes the narration of that version with it, so the picture never plays to another voice than its own.
  * Inputs and outputs: a package folder and the film's voice version -> copies in voiceover_versions/, and the narration files, the script line and the films beside the design put back from them.
- * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts.
+ * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts, editor/vite.config.ts (api/generate-voiceover).
  */
 
 import fs from "node:fs";
@@ -74,6 +74,20 @@ export function changeVoice(pkgDir: string, from: Film, changes: readonly LineCh
     fs.writeFileSync(path.join(pkgDir, SCRIPT), script, "utf8");
     throw error;
   }
+}
+
+/** Holds the narration and the script of a package as they are now. The returned function puts them back, for a new voice the film did not take after all. */
+export function holdVoice(pkgDir: string): () => void {
+  const held = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json", SCRIPT].map((name) => {
+    const file = path.join(pkgDir, name);
+    return { file, bytes: fs.existsSync(file) ? fs.readFileSync(file) : null };
+  });
+  return () => {
+    for (const { file, bytes } of held) {
+      if (bytes) fs.writeFileSync(file, bytes);
+      else fs.rmSync(file, { force: true });
+    }
+  };
 }
 
 // Puts the kept narration of a film back into its package.

@@ -263,7 +263,7 @@ journey("Rebuild: a film from before edits were recorded names everything the de
   }, DESIGNED);
 });
 
-journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork timed to the uncut film is refused", async () => {
+journey("Rebuild: a scene the owner cut in the Studio stays cut, and new artwork lands at the same words in the cut film", async () => {
   await withTwoWriters("rebuild-cut", async (desk) => {
     assert.ok((await desk.agentRebuilds((design) => design)).passed);
     await desk.ownerSaves((film) => {
@@ -280,11 +280,19 @@ journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork tim
     assert.deepEqual(film.audioClips, owners.audioClips);
     assert.deepEqual(sceneOf(film, DESIGNED_SCENE).blocks, heading("Check all five together"));
 
-    const before = fs.readFileSync(desk.filmFile, "utf8");
-    const retimed = await desk.agentRebuilds((design) => ({ ...design, clips: design.clips.slice(0, -1) }));
-    assert.equal(retimed.passed, false, retimed.said);
-    assert.match(retimed.said, /cut|timing/i);
-    assert.match(retimed.said, /To get the new artwork, undo the cut in the Studio, build again, and then make the cut once more\./, "the message says what to do");
-    assert.equal(fs.readFileSync(desk.filmFile, "utf8"), before);
+    assert.deepEqual(film.scene, owners.scene, "an unchanged design leaves the artwork where the cut put it");
+
+    const redesigned = await desk.agentRebuilds((design) => ({ ...design, clips: design.clips.slice(0, -1) }));
+    assert.ok(redesigned.passed, redesigned.said);
+    const made = onDisk(desk.filmFile), uncut = onDisk(path.join(path.dirname(desk.filmFile), "design/unedited-film.json"));
+    assert.deepEqual(made.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })), "the cut stays");
+    assert.notDeepEqual(made.scene, owners.scene, "the new artwork is in the film");
+    const starts = (scene: Film["scene"]) => new Map([scene!.background, ...scene!.props].flatMap((asset) => (asset.animation?.clips ?? []).map((clip) => [`${asset.assetId}/${clip.clipId}`, clip.startFrame] as const)));
+    const now = starts(made.scene);
+    for (const [name, start] of starts(uncut.scene)) if (start >= 11 * uncut.fps) assert.equal(now.get(name), start - 2 * uncut.fps, name);
+
+    const text = fs.readFileSync(desk.filmFile, "utf8");
+    assert.ok((await desk.agentRebuilds((design) => design)).passed);
+    assert.equal(fs.readFileSync(desk.filmFile, "utf8"), text, "building the same design again changes nothing");
   }, DESIGNED);
 });

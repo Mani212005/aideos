@@ -112,6 +112,8 @@ export interface ChatMessage {
   id: string;
   at: string;
   text: string;
+  /** The piece of the team's work that wrote this message; without it the owner did. */
+  team?: string;
   moment?: ChatMoment;
   /** The comments on the film this message carries; its text lists them too. */
   comments?: SentComment[];

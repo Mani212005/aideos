@@ -63,6 +63,17 @@ fn number(v: &Value, key: &str) -> Option<f64> {
     }
 }
 
+/// Reads a child's pipe to its end on a thread of its own, so stdout and stderr drain together and neither can fill and block.
+fn read_in_thread<R: Read + Send + 'static>(
+    mut pipe: R,
+) -> thread::JoinHandle<(io::Result<usize>, Vec<u8>)> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe.read_to_end(&mut bytes);
+        (result, bytes)
+    })
+}
+
 /// Runs `ffprobe` (the given binary) on `path` and parses its JSON.
 pub fn probe(ffprobe: &Path, path: &Path) -> Result<MediaFacts, String> {
     probe_cancellable(ffprobe, path, None)?.ok_or_else(|| "ffprobe was cancelled".to_string())
@@ -83,18 +94,10 @@ pub(crate) fn command_output(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stdout = child.stdout.take().expect("stdout was piped");
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    let stdout_reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stdout.read_to_end(&mut bytes);
-        (result, bytes)
-    });
-    let stderr_reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stderr.read_to_end(&mut bytes);
-        (result, bytes)
-    });
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let stdout_reader = read_in_thread(stdout);
+    let stderr_reader = read_in_thread(stderr);
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();

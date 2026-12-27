@@ -214,7 +214,7 @@ function assignSlot(state: SvgElementState, slot: SvgStateSlot, value: number): 
 }
 
 /** The element state slots a property writes, used to detect conflicting overlapping clips. */
-function propertySlots(property: SvgAnimatableProperty): SvgStateSlot[] {
+export function propertySlots(property: SvgAnimatableProperty): SvgStateSlot[] {
   if (property === "scale") return ["scaleX", "scaleY"];
   return [property as SvgStateSlot];
 }

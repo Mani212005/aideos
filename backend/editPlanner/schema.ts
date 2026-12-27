@@ -145,6 +145,12 @@ export const setCaptionPlacementOpSchema = z.object({
   label: z.string().optional(),
 }).strict();
 
+const setTitleOpSchema = z.object({
+  op: z.literal("set_title"),
+  title: z.string().trim().min(1).max(120).describe("The new name of the film. It is not drawn in the picture; words over the picture are add_text_overlay."),
+  label: z.string().optional().describe("Human-readable label for this edit operation"),
+});
+
 export const setAccentOpSchema = z.object({
   op: z.literal("set_accent"),
   hex: z.string().regex(/^#[0-9a-fA-F]{6}$/).describe("Six-digit hexadecimal color code for the accent color"),
@@ -182,6 +188,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
   muteLaneOpSchema,
   hideLaneOpSchema,
   setCaptionPlacementOpSchema,
+  setTitleOpSchema,
   setAccentOpSchema,
   setThemeOpSchema,
   reorderSegmentsOpSchema,

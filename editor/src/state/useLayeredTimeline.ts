@@ -116,7 +116,8 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     // A film with no shots at all cannot be built into a timeline, so the original shot list is
     // kept and the caller shows an explicit "everything is hidden" state instead.
     if (!visible.some((c) => c.kind === "animation")) return film;
-    return convertLayeredFilmToFilm({ ...layered, clips: visible }, film);
+    // Hiding a lane is no cut, so the artwork stays where it is.
+    return { ...convertLayeredFilmToFilm({ ...layered, clips: visible }, film), scene: film.scene };
   }, [film, hiddenLayerIds, layered, mutedLayerIds]);
 
   /**

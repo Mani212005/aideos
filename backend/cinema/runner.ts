@@ -1,5 +1,5 @@
 /**
- * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export.
+ * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. The film's cadence holds each drawn picture for its frame count.
  * Inputs and outputs: Cinema manifest path, word timings, optional narration WAV, and render options -> MP4, WAV stems, contact sheets, and cinema-evidence.json.
  * Used by: backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -24,6 +24,7 @@ import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
 import { loadCinemaScene, type CinemaSceneProgram } from "./sceneProgram";
+import type { Cadence } from "../../src/dl/productionControls";
 
 // Reads word timings from a JSON file accepting either `{ words: [...] }` or a bare TimedWord[].
 export function loadTimedWords(wordsPath: string): TimedWord[] {
@@ -56,6 +57,8 @@ export interface CinemaRenderOptions {
   height?: number;
   preferSoftwareAtlas?: boolean;
   generateSheets?: boolean;
+  /** The film's cadence (a channel rule's, or the run's): frame rate and picture hold. Without it every frame is drawn. */
+  cadence?: { id: Cadence; fps: number; holdFrames: number };
 }
 
 /** Complete artifact bundle produced by renderCinemaFilm. */
@@ -85,12 +88,29 @@ function unionRect(a: ScreenRect | undefined, b: ScreenRect): ScreenRect {
   };
 }
 
+// Returns the frame whose picture a frame shows under a picture hold: each held picture starts on the shot's first frame,
+// so a cut lands on its own frame and never shows the previous shot's picture.
+export function heldFrame(frame: number, shotStartFrame: number, holdFrames: number): number {
+  if (holdFrames <= 1 || frame <= shotStartFrame) return frame;
+  return frame - ((frame - shotStartFrame) % holdFrames);
+}
+
+// Resolves what a frame shows under a picture hold: the context of its held frame (the frame itself without a hold).
+export function heldFrameContext(timeline: ResolvedCinemaTimeline, frameIndex: number, holdFrames: number): ReturnType<typeof resolveFrameContext> {
+  const own = resolveFrameContext(timeline, frameIndex);
+  const held = heldFrame(frameIndex, own.shot.startFrame, holdFrames);
+  return held === frameIndex ? own : resolveFrameContext(timeline, held);
+}
+
 // Evaluates a list of frame indices through the scene program and captures caption/focal screen rects.
+// A picture hold above 1 (a cadence on twos or threes) draws each frame from its held frame's context,
+// while the stage grain still changes every frame.
 export function buildPackedFrames(
   timeline: ResolvedCinemaTimeline,
   scene: CinemaSceneProgram,
   atlas: BuiltAtlas,
   frameIndices: readonly number[],
+  holdFrames = 1,
 ): {
   frames: PackedFrame[];
   captionRects: Record<string, ScreenRect>;
@@ -101,7 +121,7 @@ export function buildPackedFrames(
   const focalRects: Record<string, ScreenRect> = {};
 
   for (const frameIndex of frameIndices) {
-    const ctx = resolveFrameContext(timeline, frameIndex);
+    const ctx = heldFrameContext(timeline, frameIndex, holdFrames);
     const stage = new CinemaStageBuilder(atlas.meta, frameIndex, timeline.manifest.width, timeline.manifest.height);
     stage.setCameraMove(ctx.camera);
     scene.renderFrame(ctx, stage, atlas.meta);
@@ -178,6 +198,10 @@ export function prepareNarration(
 // Runs the complete Cinema production pipeline: cues -> atlas -> audio stems -> MP4 -> contact/HUD sheets -> evidence.
 export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<CinemaRenderResult> {
   const manifest = loadCinemaManifest(options.manifestPath);
+  const cadence = options.cadence;
+  if (cadence && manifest.fps !== cadence.fps) {
+    throw new Error(`The film's cadence ${cadence.id} renders at ${cadence.fps} fps, but ${options.manifestPath} sets fps ${manifest.fps}.`);
+  }
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = options.wordsOverride ?? loadTimedWords(wordsPath);
   const scene = options.sceneProgram ?? (await loadCinemaScene(options.manifestPath, manifest.scene)).program;
@@ -194,7 +218,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   });
 
   const allFrameIndices = Array.from({ length: timeline.frameCount }, (_, i) => i);
-  const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allFrameIndices);
+  const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allFrameIndices, cadence?.holdFrames ?? 1);
 
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
@@ -276,6 +300,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     audioMetrics,
     renderMetrics,
     atlasBackend: atlas.backend,
+    cadence,
   });
 
   return {
@@ -303,6 +328,8 @@ export async function renderCinemaShot(options: {
   backend?: CinemaRenderBackend;
   width?: number;
   height?: number;
+  /** Frames each drawn picture is held (the film's cadence); 1 draws every frame. */
+  holdFrames?: number;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -327,7 +354,7 @@ export async function renderCinemaShot(options: {
 
   const atlas = buildCinemaAtlas(scene.buildAtlasSpec(timeline), path.join(outDir, "atlas"));
   const indices = Array.from({ length: shot.frameCount }, (_, i) => shot.startFrame + i);
-  const { frames } = buildPackedFrames(timeline, scene, atlas, indices);
+  const { frames } = buildPackedFrames(timeline, scene, atlas, indices, options.holdFrames ?? 1);
 
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
