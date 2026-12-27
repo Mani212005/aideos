@@ -10,13 +10,15 @@ import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
+import { buildDesign, buildFaults } from "./designSpec/build";
+import { followWords } from "./designSpec/followWords";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
 import { respeakFilm, RespeakError, respokenSpan, type Respoken, type SpokenTrack } from "./filmRespeak";
 import { writeJsonAtomic } from "./fsAtomic";
 import { readScriptText, writeScriptWithLog } from "./narrationLog";
 import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
-import { packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { isHandEdited, packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, undoFilm, writeFilm, type StoredFilm } from "./pipeline/filmStore";
 import { heardLines } from "./pipeline/recordedNarration";
 import { changeScriptLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
@@ -143,6 +145,31 @@ function moveAlong(film: Film, respoken: Respoken): { film: Film; uneditedFilm?:
   return { film: respeakFilm(film, respoken), ...(uneditedFilm ? { uneditedFilm } : {}), ...(baseFilm ? { baseFilm } : {}) };
 }
 
+// Whether the design of a film builds; a film without one has nothing that could break.
+function designProblem(filmId: string, pkgDir: string): string | null {
+  if (!fs.existsSync(path.join(pkgDir, "design/design.json"))) return null;
+  const status = buildDesign(filmId, "agent", { checkOnly: true });
+  return status.state === "passed" || status.clashes?.length ? null : buildFaults(status).join("\n");
+}
+
+/** Writes a film that follows a new line, with its design on the new words. A design that built before and does not build with them any more would stop every later change, so then the film goes back and the line is refused. */
+function writeAlong(stored: StoredFilm, { film, ...others }: ReturnType<typeof moveAlong>, pkgDir: string, builtBefore: boolean): Film {
+  const says = (one: Film) => new Map(one.shots.map(({ id, scriptText }) => [id, stripSpokenMarkup(scriptText ?? "")]));
+  const [before, after] = [says(stored.film), says(film)];
+  const scenes = new Map([...after].filter(([id, text]) => before.has(id) && before.get(id) !== text).map(([id, text]) => [id, { before: before.get(id)!, after: text }]));
+  for (const file of ["design/design.json", "design/look.json"].map((name) => path.join(pkgDir, name)).filter((one) => fs.existsSync(one))) {
+    const design: unknown = JSON.parse(fs.readFileSync(file, "utf8")), followed = followWords(design, scenes);
+    if (JSON.stringify(followed) !== JSON.stringify(design)) writeJsonAtomic(file, followed);
+  }
+  const handEdited = isHandEdited(film.id);
+  const written = writeFilm(film.id, film, { owner: false, baseRev: stored.rev, ...others });
+  const problem = builtBefore ? designProblem(film.id, pkgDir) : null;
+  if (problem === null) return written;
+  undoFilm(film.id, { text: stored.text!, handEdited }, readStoredFilm(film.id)!.rev);
+  console.error(`[spoken line] The design of ${film.id} does not build with the new line:\n${problem}`);
+  throw new RespeakError("The pictures of this film cannot follow the new line, so nothing was changed. Words closer to the old ones may work.");
+}
+
 /** Says what changing a line would do. Nothing is written; a line that cannot be changed is refused with the reason. */
 export function planSpokenLine(filmId: string, said: string, text: string): SpokenLinePlan {
   const now = open(filmId);
@@ -267,7 +294,7 @@ export async function speakLine(
     const script = scriptWith(now.pkgDir, index, change.after);
     const pair = linePair(now.film, now.lines[index], change.after) ?? change;
     const respoken: Respoken = { before: now, after: track, lines: [pair], version: Date.now().toString() };
-    const { film, ...others } = moveAlong(now.film, respoken);
+    const along = moveAlong(now.film, respoken), builds = designProblem(filmId, now.pkgDir) === null;
     const record = recordWith(now.pkgDir, now, index, change.after, track, spoken);
     beforeWriting();
     return whereNow(changeVoice(now.pkgDir, now.film, [{ before: now.lines[index], after: plain(change.after) }], () => {
@@ -275,7 +302,7 @@ export async function speakLine(
       writeNarrationTimings(now.pkgDir, [...track.words]);
       if (record) writeJsonAtomic(path.join(now.pkgDir, "narration.json"), record);
       writeScriptWithLog(now.pkgDir, script);
-      return writeFilm(filmId, film, { owner: false, baseRev: now.stored.rev, ...others });
+      return writeAlong(now.stored, along, now.pkgDir, builds);
     }), respoken);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -330,11 +357,11 @@ export function respeakFromRecording(filmId: string, texts: readonly string[] = 
     lines: next.segments.flatMap(({ text }, i) => (plain(text) === plain(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
     version: Date.now().toString(),
   };
-  const { film, ...others } = moveAlong(stored.film, respoken);
+  const along = moveAlong(stored.film, respoken), builds = designProblem(filmId, pkgDir) === null;
   let narration!: ProduceAudioResult;
   const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
     narration = publishOwnNarration(pkgDir, texts, beforeReplacing);
-    return film === stored.film ? film : writeFilm(filmId, film, { owner: false, baseRev: stored.rev, ...others });
+    return along.film === stored.film ? along.film : writeAlong(stored, along, pkgDir, builds);
   });
   return { narration, at: whereNow(written, respoken) };
 }
