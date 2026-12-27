@@ -193,6 +193,29 @@ test("painters-desk renders multi-plane 2.5D parallax with shadows, brush reveal
   }
 });
 
+test("expressive-2d refuses to render when the requested audio file is missing", async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-expressive-2d-missing-audio-"));
+  try {
+    const lens = getLens<Expressive2DSpec>("expressive-2d");
+    const audioPath = path.join(outDir, "missing.wav");
+    await assert.rejects(lens.render({
+      spec: {
+        id: "missing-audio",
+        width: 64,
+        height: 64,
+        fps: 15,
+        durationSec: 0.5,
+        elements: [{ kind: "label", text: "HI", x: 20, y: 20, height: 10, startSec: 0, durationSec: 0.4 }],
+      },
+      audioPath,
+      outDir,
+    }), { message: `Audio file does not exist: ${audioPath}` });
+    assert.equal(fs.existsSync(path.join(outDir, "missing-audio.mp4")), false);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 test("expressive-2d renders animated stick-figure and progressive doodle draw-on with darkroom finishing", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-expressive-2d-"));
   try {

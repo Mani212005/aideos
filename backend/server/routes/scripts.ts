@@ -17,6 +17,7 @@ import { heardLines } from "../../pipeline/recordedNarration";
 import { buildFilmPartsFromScript, plainTextToTaggedScript, screenplayFromFilmShots } from "../../scriptIntake";
 import { narrationLines } from "../../storyScript";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
+import { scriptMark } from "../../team/scriptStop";
 import { isVcdStudioVoice, probeVcdService, vcdStudioVoiceLanguage, vcdVoiceCacheKey } from "../../vcdClient";
 import { getVideosDir } from "../../videoPackageLoader";
 import { recordedStatus } from "../../voiceLines";
@@ -102,7 +103,7 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
           // A fresh checkout can have only the film. A corrupt film must never open as an empty draft.
           script = screenplayFromFilmShots(readFilm(scriptId)?.shots ?? []);
         }
-        sendJson(res, 200, { ok: true, script });
+        sendJson(res, 200, { ok: true, script, mark: scriptMark(script) });
       } catch (error) {
         sendFilmReadError(res, error);
       }
@@ -113,8 +114,9 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
       void readBody(req).then((body) => {
         const { script } = (body as { script?: string } | null) || {};
         // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
-        writeScriptWithLog(pkgDir, plainTextToTaggedScript(script || ''));
-        sendJson(res, 200, { ok: true, file: `videos/${scriptId}/script.md` });
+        const saved = plainTextToTaggedScript(script || '');
+        writeScriptWithLog(pkgDir, saved);
+        sendJson(res, 200, { ok: true, mark: scriptMark(saved), file: `videos/${scriptId}/script.md` });
       }).catch(err => sendJson(res, 500, { error: String(err) }));
       return true;
     }

@@ -7,7 +7,7 @@
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type FlowCtx } from "./emitSerifFlow";
-import { chromeMonoAdvanceSize, line } from "./emitCards";
+import { chromeMonoAdvanceSize, entering, line } from "./emitCards";
 import { wrapLabel } from "./labelWrap";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
@@ -202,14 +202,7 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
       children.push(line(ctx, k === 0 ? `${id}-note` : `${id}-note-${k}`, note.text, MONO, L.labelSize, ctx.tokens.muted, box.x, top + L.noteTop + k * L.noteLineH, L.noteLineH, noteW, 0.14));
     });
   }
-  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const enter = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [track("opacity", enter, from, from + enterFrames), track("y", (f) => (1 - enter(f)) * px(12), from, from + enterFrames)],
-    children,
-  };
+  return entering(ctx, id, timing, children);
 }
 
 /** The sampled chip: its fill and border from the frame the sweep passes 5%, rising as the sweep's first sixth passes. */

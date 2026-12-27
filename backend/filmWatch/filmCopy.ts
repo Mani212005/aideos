@@ -34,22 +34,14 @@ function filesIn(dir: string, ending: string): string[] {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(ending)) : [];
 }
 
-// Copies a file, as a clone that takes no room where the file system can do that.
-function copyFileClone(from: string, to: string): void {
-  try {
-    fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE);
-  } catch {
-    fs.copyFileSync(from, to);
-  }
-}
-
 /** Replaces one file by a copy, atomically, or removes it when the copy has none. */
 export function mirrorFile(from: string, to: string): void {
   if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
   if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) return;
   fs.mkdirSync(path.dirname(to), { recursive: true });
   const temp = `${to}.${process.pid}.tmp`;
-  copyFileClone(from, temp);
+  // A clone that takes no room where the file system can do that, a plain copy elsewhere.
+  fs.copyFileSync(from, temp, fs.constants.COPYFILE_FICLONE);
   fs.renameSync(temp, to);
 }
 

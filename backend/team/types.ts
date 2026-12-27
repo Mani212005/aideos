@@ -89,6 +89,10 @@ export interface Work {
   alternatives?: AgentAlternative[];
   /** What it asks the owner, while it needs them. */
   question?: string;
+  /** Ready answers to that question, shown as buttons; the owner can also write something else. */
+  choices?: string[];
+  /** What the owner answered in their own words, or with a ready answer, oldest first. */
+  said?: Array<{ at: string; text: string }>;
   /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
   script?: ScriptStop;
   sceneId?: string;
@@ -105,7 +109,7 @@ export interface Work {
 }
 
 /** What the owner calls each job. */
-export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Idea and script", pictures: "Pictures", flow: "Flow", review: "Final review" };
+export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Words", pictures: "Pictures", flow: "Movement", review: "Check" };
 
 /** The jobs in the order a film needs them. */
 export const JOBS = ["orchestrator", "script", "pictures", "flow", "review"] as const satisfies readonly Job[];
