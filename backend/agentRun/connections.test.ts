@@ -31,6 +31,7 @@ import type { AgentId } from "./connectionTypes";
 import { acpDriver } from "./acpDriver";
 import { oneShotDriver } from "./oneShotDriver";
 import { AgentRunner } from "./runner";
+import { installFakeCodex } from "../testSupport/fakeClaude";
 
 function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-conn-test-"));
@@ -903,7 +904,8 @@ describe("ConnectionManager and routes", () => {
       let storedSession: { agent: AgentId; id: string } | undefined = { agent: "claude", id: "sess-claude-1" };
       const runnerFile = path.join(dir, "agent.json");
       writeExecutable(dir, "claude", "exit 0");
-      writeExecutable(dir, "codex", "exit 0");
+      // A chat turn with ChatGPT goes through its app-server, so the stand-in speaks it.
+      installFakeCodex(dir);
       const runner = new AgentRunner(runnerFile, {
         env: { PATH: `${dir}:${process.env.PATH}` },
         tmpDir: dir,
