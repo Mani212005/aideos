@@ -79,6 +79,12 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
   return { status, refresh, choose };
 }
 
+/** Who answers in the chat, with the model and the thinking level; those belong to the maker they were chosen for. */
+export function chatSeat(status: AgentStatus | null): Seat | null {
+  if (!status?.chatAgent) return null;
+  return { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) };
+}
+
 /** The name of who answers in the chat, as the owner knows it: "Claude" rather than "Claude Code". */
 export function agentName(status: AgentStatus | null): string {
   return status?.chatAgent ? CONNECTION_LABEL[status.chatAgent] : "Agent";

@@ -104,7 +104,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 if (args[0] !== "app-server") process.exit(1);
-const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
+const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] }] }, "account/rateLimits/read": {} };
 const threads = path.join(__dirname, "codex-threads.txt");
 const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
 let thread = "";
@@ -121,7 +121,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   }
   if (method === "turn/start") {
     const prompt = params.input[0].text;
-    fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+    fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd(), model: params.model, effort: params.effort }) + "\\n");
     say({ id, result: { turn: { id: "turn-1" } } });
     const answer = "ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop();
     const at = { threadId: thread, turnId: "turn-1" };
@@ -196,6 +196,9 @@ export interface FakeClaudeCall {
   args: string[];
   prompt: string;
   cwd: string;
+  /** What the stand-in codex was asked to answer with; claude is told on its command line. */
+  model?: string;
+  effort?: string;
 }
 
 /** Puts the stand-in into a folder and returns a reader of the times it was started. The first line names the runtime of this process, so no other one is needed. */

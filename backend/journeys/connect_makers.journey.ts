@@ -1,5 +1,5 @@
 /**
- * File Description: Journey of the owner's makers: the very first start asks once who makes the films, a sign-in turns to Connected by itself, a tick decides who works and stays after a reload, the keyboard alone is enough, and the model chosen under the message is the one that answers. When a maker is out of allowance the chat says so and another one takes over.
+ * File Description: Journey of the owner's makers: the very first start asks once who makes the films, a sign-in turns to Connected by itself, a tick decides who works and stays after a reload, the keyboard alone is enough, and the model chosen under the message is the one that answers. A model and its thinking level can be chosen for the team, in the Start box and by an exact name, and reach the program that starts. When a maker is out of allowance the chat says so and another one takes over.
  * Inputs and outputs: a stand-in claude that is signed out and an empty home folder -> assertions on the page, on the saved ticks and on how claude is started.
  * Used by: scripts/run_node_tests.ts.
  */
@@ -194,6 +194,97 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
     await send("third");
     await page.waitFor(says("You said: third"), "Claude's answer after the change back");
     assert.deepEqual(await lines(), ["ChatGPT answers from here", "Claude answers from here"]);
+  } finally {
+    await page.close();
+    server.stop();
+    choiceBack();
+  }
+});
+
+journey("Model and thinking level: chosen for the team and in the Start box, kept after a reload, and told to the program that starts", async (ctx) => {
+  const chrome = findChromeBinary();
+  if (!chrome) throw new Error("Chrome is needed for this journey");
+  const bin = path.join(ctx.workDir, "bin");
+  const claudeRuns = installFakeClaude(bin), codexRuns = installFakeCodex(bin);
+  const realMakersBack = onlyFakeClaude(bin);
+  fs.mkdirSync(path.join(bin, "home/.aideos"), { recursive: true });
+  fs.writeFileSync(path.join(bin, "home/.aideos/connections.json"), JSON.stringify({ enabled: { claude: true, codex: true } }));
+  const choiceBack = withoutChoice();
+  const server = await startEditor(getVideosDir());
+  realMakersBack();
+  const page = await StudioPage.open(chrome);
+  // Presses the button of a part of the page by its whole text or its spoken name.
+  const press = async (part: string, name: string) => {
+    const button = `[...document.querySelectorAll(${JSON.stringify(`${part} button`)})].find((one) => one.innerText.trim() === ${JSON.stringify(name)} || one.ariaLabel?.startsWith(${JSON.stringify(name)}))`;
+    await page.waitFor(`${button} && !${button}.disabled`, `the button ${name}`);
+    await page.eval(`${button}.click()`);
+  };
+  const levels = () => page.eval<string[]>(`[...document.querySelectorAll('[aria-label="Thinking"] button')].map((one) => one.innerText.trim())`);
+  const picker = (part: string) => `document.querySelector('${part} [aria-haspopup="dialog"]')`;
+  const home = '[data-testid="films-home"] form', chat = '[data-testid="film-chat"] form';
+  const say = async (text: string) => {
+    await page.focus('[data-testid="chat-field"]');
+    await page.typeText(text);
+    await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
+    await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
+  };
+  try {
+    await page.goto(`${server.url}#films`);
+    // Another film than the journeys before, whose conversations are still there.
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "distributions")`);
+    await page.reload();
+    const openTeam = async () => {
+      await press(home, "The team. Change");
+      await press(home, "Who does what");
+    };
+    await openTeam();
+    await press('[role="dialog"]', "Words:");
+    await press('[role="dialog"]', "GPT");
+    await page.waitFor(`document.querySelector('[role="dialog"] [aria-label="Thinking"]')`, "the thinking levels of GPT");
+    assert.deepEqual(await levels(), ["Usual", "Low", "High"]);
+    await press('[role="dialog"]', "High");
+    await page.waitFor(`document.querySelector('[role="dialog"] [aria-label="Thinking"] [aria-pressed="true"]')?.innerText.trim() === "High"`, "High to be chosen");
+    // Haiku thinks as it does, so there is nothing to choose, and the level of GPT does not go along.
+    await press('[role="dialog"]', "Haiku");
+    await page.waitFor(`!document.querySelector('[role="dialog"] [aria-label="Thinking"]')`, "the levels to go");
+    await press('[role="dialog"]', "Opus");
+    await press('[role="dialog"]', "High");
+    await press('[role="dialog"]', "Done");
+    await page.waitFor(`document.querySelector('[role="dialog"] [aria-label^="Words: Claude Opus, High"]')`, "the team to show the choice");
+    await page.reload();
+    await openTeam();
+    await page.waitFor(`document.querySelector('[role="dialog"] [aria-label^="Words: Claude Opus, High"]')`, "the choice to stay after a reload");
+    const { team } = JSON.parse(fs.readFileSync(path.join(bin, "home/.aideos/team.json"), "utf8")) as { team: Record<string, unknown> };
+    assert.deepEqual(team.script, { agent: "claude", model: "opus", effort: "high" });
+    await press('[role="dialog"]', "Done");
+
+    // One agent alone in the Start box: the same choice works in the chat.
+    await press(home, "The team. Change");
+    await page.eval(`[...document.querySelectorAll('${home} [role="radio"]')].find((one) => one.innerText.includes("alone")).click()`);
+    await page.waitFor(picker(home), "the choice beside the one agent");
+    await page.eval(`${picker(home)}.click()`);
+    for (const name of ["ChatGPT", "GPT", "High"]) await press(home, name);
+    await page.waitFor(`${picker(home)}.innerText.includes("GPT, High")`, "the choice to be taken");
+    await page.goto(`${server.url}#cut`);
+    await page.reload();
+    await page.waitFor(`${picker(chat)}?.innerText.includes("GPT, High")`, "the chat to have the same choice");
+    await say("hello there");
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("ChatGPT heard: hello there")`, "the answer of ChatGPT");
+    assert.deepEqual([codexRuns()[0].model, codexRuns()[0].effort], ["gpt", "high"]);
+
+    // A model the list does not carry: its exact name goes to the program as it was typed.
+    await page.eval(`${picker(chat)}.click()`);
+    await press(chat, "Claude");
+    await page.waitFor(`${picker(chat)}.innerText.trim() === "Claude"`, "Claude to be chosen");
+    await press(chat, "Another model...");
+    await page.typeText("claude-opus-5-6");
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await page.waitFor(`${picker(chat)}.innerText.includes("claude-opus-5-6")`, "the typed name to be chosen");
+    await say("and now you");
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("You said: and now you")`, "the answer of Claude");
+    const { args } = claudeRuns().slice(-1)[0];
+    assert.equal(args[args.indexOf("--model") + 1], "claude-opus-5-6");
+    assert.equal(args.includes("--effort"), false, "a level nobody chose was named");
   } finally {
     await page.close();
     server.stop();

@@ -1,14 +1,16 @@
 /**
  * File Description: The control that says who works, and changes it: a button with the maker and the model, and a small window with makers, models and thinking levels beside each other. A choice counts at once. Arrow keys move, Enter chooses, Escape closes.
  * Inputs and outputs: the seat and the makers -> the changed seat.
- * Used by: editor/src/components/chat/FilmChat.tsx.
+ * Used by: editor/src/components/chat/FilmChat.tsx, editor/src/components/shell/StartBox.tsx.
  */
 
 import { useId, type ReactNode } from "react";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { cn } from "../ui";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
-import { effortWord, inSentence, MAKERS_OWN, seatWords, whyNot } from "./teamWords";
+import { effortsFor } from "../../../../backend/agentRun/connectionTypes";
+import { OtherModel } from "./OtherModel";
+import { effortWord, inSentence, modelsToShow, seatWords, whyNot, withEffort, withModel } from "./teamWords";
 import { onArrows, usePopover } from "./usePopover";
 
 interface Choice {
@@ -58,23 +60,25 @@ export interface Seat {
   effort?: string;
 }
 
-interface SeatPickerProps {
+export interface SeatPickerProps {
   seat: Seat;
   /** Why the maker in the seat cannot work now, such as "Back at 09:30". */
   trouble: string | null;
   connections: Connection[];
+  /** Where the window opens. */
+  below?: boolean;
   onChange: (seat: Seat) => void;
   /** Opens the screen where makers are connected. */
   onConnect: () => void;
 }
 
 /** Shows who works and lets the owner change it. */
-export function SeatPicker({ seat, trouble, connections, onChange, onConnect }: SeatPickerProps) {
+export function SeatPicker({ seat, trouble, connections, below = false, onChange, onConnect }: SeatPickerProps) {
   const { open, setOpen, root, button, pane, onKeyDown, onBlur } = usePopover();
   const id = useId();
   const { name, detail } = seatWords(seat, connections);
   const maker = connections.find((one) => one.id === seat.agent);
-  const model = maker?.models.find((one) => one.id === seat.model);
+  const efforts = effortsFor(maker?.models ?? [], seat.model);
 
   return (
     <div
@@ -104,7 +108,7 @@ export function SeatPicker({ seat, trouble, connections, onChange, onConnect }: 
           aria-label="Who does this"
           onKeyDown={onArrows}
           className={cn(
-            "absolute bottom-full left-0 z-50 mb-2 grid w-[500px] max-w-[calc(100vw-24px)] grid-cols-[158px_1fr_136px] sm:h-[276px] max-sm:max-h-[60vh] max-sm:w-64 max-sm:grid-cols-1 max-sm:overflow-y-auto sm:overflow-hidden rounded-lg border border-line bg-paper-2 shadow-frame",
+            "absolute left-0 z-50 grid w-[500px] max-w-[calc(100vw-24px)] grid-cols-[158px_1fr_136px] sm:h-[276px] max-sm:max-h-[60vh] max-sm:w-64 max-sm:grid-cols-1 max-sm:overflow-y-auto sm:overflow-hidden rounded-lg border border-line bg-paper-2 shadow-frame", below ? "top-full mt-1" : "bottom-full mb-2",
           )}
         >
           <Column
@@ -122,20 +126,20 @@ export function SeatPicker({ seat, trouble, connections, onChange, onConnect }: 
           <Column
             title="Model"
             choices={[
-              { key: "", label: `${name} chooses`, note: "The model it uses when nobody picks one", chosen: !seat.model, onChoose: () => onChange({ agent: seat.agent }) },
-              ...(maker?.models ?? []).filter(({ id: one }) => one !== MAKERS_OWN).map((one) => ({
-                key: one.id, label: one.name, chosen: one.id === seat.model,
-                onChoose: () => onChange({ agent: seat.agent, model: one.id, ...(seat.effort && one.efforts.includes(seat.effort) ? { effort: seat.effort } : {}) }),
-              })),
+              { key: "", label: `${name} chooses`, note: "The model it uses when nobody picks one", chosen: !seat.model, onChoose: () => onChange(maker ? withModel(seat, maker) : { agent: seat.agent }) },
+              ...(maker ? modelsToShow(maker).map((one) => ({ key: one.id, label: one.name, chosen: one.id === seat.model, onChoose: () => onChange(withModel(seat, maker, one.id)) })) : []),
+              ...(seat.model && !maker?.models.some(({ id: one }) => one === seat.model) ? [{ key: seat.model, label: seat.model, chosen: true, onChoose: () => undefined }] : []),
             ]}
-          />
-          {model && model.efforts.length > 0 ? (
+          >
+            {maker?.anyModel ? <OtherModel key={maker.id} className="text-left" onChoose={(model) => onChange(withModel(seat, maker, model))} /> : null}
+          </Column>
+          {efforts.length > 0 ? (
             <Column
               title="Thinking"
               className="border-l border-line"
               choices={[
-                { key: "", label: "Usual", chosen: !seat.effort, onChoose: () => onChange({ agent: seat.agent, model: seat.model }) },
-                ...model.efforts.map((effort) => ({ key: effort, label: effortWord(effort), chosen: effort === seat.effort, onChoose: () => onChange({ ...seat, effort }) })),
+                { key: "", label: "Usual", chosen: !seat.effort, onChoose: () => onChange(withEffort(seat)) },
+                ...efforts.map((effort) => ({ key: effort, label: effortWord(effort), chosen: effort === seat.effort, onChoose: () => onChange(withEffort(seat, effort)) })),
               ]}
             />
           ) : <div className="border-l border-line max-sm:hidden" />}

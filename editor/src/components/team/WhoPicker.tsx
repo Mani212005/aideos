@@ -44,7 +44,7 @@ export function WhoPicker({ who, name, below = false, onWho, onTeam }: WhoPicker
     <div ref={root} className="relative shrink-0" onKeyDown={onKeyDown} onBlur={onBlur}>
       <button ref={button} type="button" data-testid="who-picker" aria-label={`${label}. Change`} title={label} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg px-2 font-sans text-xs text-ink-soft nb-interactive hover:bg-sunken hover:text-ink", open && "bg-sunken text-ink")}>
         <Fish who={who} />
-        {who === "team" || below ? <span>{label}</span> : null}
+        {who === "team" ? <span>{label}</span> : null}
         <ChevronDown aria-hidden className="h-3.5 w-3.5" />
       </button>
       {open ? (

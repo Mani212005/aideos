@@ -18,6 +18,7 @@ import {
   AGENT_JOBS,
   AGENT_PAINTS,
   CONNECTION_LABEL,
+  effortsFor,
   INSTALL_URLS,
   SIGN_IN_COMMANDS,
   withNewMakerNote,
@@ -28,6 +29,7 @@ import {
   type Connection,
   type ConnectionModel,
 } from "./connectionTypes";
+import { acpLaunchFor } from "./launchTable";
 import type { RunStop } from "./driver";
 import { signalTree, trackAgentStop } from "./processGroup";
 
@@ -262,6 +264,8 @@ export class ConnectionManager {
    */
   async validateChoice(agent: AgentId, model?: string, effort?: string): Promise<string | null> {
     if (!model && !effort) return null;
+    // Any other name may exist though the maker's list does not carry it, so its program decides.
+    if (model && !/^[^\s-]\S*$/.test(model)) return "The name of a model has no spaces and does not begin with a dash.";
     const entry = this.cache.get(agent) ?? (await this.check(agent));
     if (entry.models.length === 0) return null;
     if (model) {
@@ -273,8 +277,7 @@ export class ConnectionManager {
       return null;
     }
     if (effort) {
-      const offered = new Set(entry.models.flatMap((m) => m.efforts));
-      if (!offered.has(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
+      if (!effortsFor(entry.models).includes(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
     }
     return null;
   }
@@ -301,6 +304,7 @@ export class ConnectionManager {
       installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
       models: result.models,
+      ...(acpLaunchFor(id) ? {} : { anyModel: true as const }),
       can: [...AGENT_JOBS[id]],
       paints: AGENT_PAINTS[id],
       checkedAt: this.now(),
