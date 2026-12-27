@@ -192,6 +192,29 @@ test("previewEngine: frame draws complete immediately while audioWorker is block
   }
 });
 
+test("a file of the film that was missing is played as soon as it is back", async (t) => {
+  const videos = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-back-"));
+  const was = process.env.AIDEOS_VIDEOS_DIR;
+  process.env.AIDEOS_VIDEOS_DIR = videos;
+  const voice = path.join(videos, "back-film", "voiceover.wav");
+  const worker: PreviewWorker = {
+    request: async () => ({ header: { ok: true, fps: 30, durationFrames: 120, formats: { long: [1920, 1080], reel: null } }, body: Buffer.alloc(0) }),
+    close: () => undefined,
+  };
+  // Like the real one, looks for the file in the videos folder and, when it is not there, in the project.
+  const emit = () => mockEmitResult(fs.existsSync(voice) ? voice : path.resolve("videos/back-film/voiceover.wav"));
+  const engine = createPreviewEngine({ binary: makeExecutableScript(videos, "fake-render", "exit 0"), worker, emit });
+  t.after(() => {
+    engine.close();
+    if (was === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = was;
+    fs.rmSync(videos, { recursive: true, force: true });
+  });
+  await assert.rejects(engine.openSession(sampleFilm("back-film"), "long"), /does not exist/);
+  writeSineWav(voice, 1);
+  assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
+});
+
 test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sampleRate) without blocking the event loop", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-parity-"));
   try {

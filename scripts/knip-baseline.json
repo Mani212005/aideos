@@ -1,11 +1,6 @@
 {
   "schema": "aideos.knip-baseline/1",
   "note": "Recorded existing knip findings so CI fails only on NEW unused files, exports or dependencies. Shrink with: bun scripts/check_knip.ts --update-baseline",
-  "counts": {
-    "export": 494,
-    "file": 1,
-    "type": 203
-  },
   "findings": [
     "export:backend/agentRun/acpPolicy.ts:isAideosToolRequest",
     "export:backend/agentRun/mcpRoute.ts:describeToolCall",
@@ -274,7 +269,7 @@
     "export:backend/renderIr/emit.ts:linearKeyframes",
     "export:backend/renderIr/emit.ts:picturePackagePath",
     "export:backend/renderIr/emit.ts:slotKeyframes",
-    "export:backend/renderIr/emit.ts:voiceoverSource",
+    "export:backend/renderIr/emitAudio.ts:voiceoverSource",
     "export:backend/renderIr/emitClipLanes.ts:videoClipSoundSpan",
     "export:backend/renderIr/emitDistribution.ts:distributionLayout",
     "export:backend/renderIr/emitFootage.ts:heroCaptionSide",
@@ -676,7 +671,6 @@
     "type:backend/study/seed.ts:SeedEntry",
     "type:backend/study/tone.ts:ToneStats",
     "type:backend/timeline/drag_machine.ts:DragMode",
-    "type:backend/timeline/updates.ts:ActionType",
     "type:backend/vcdClient.ts:VcdVoiceSummary",
     "type:backend/voiceLines.ts:LineChunk",
     "type:backend/voiceLines.ts:LineOutcome",

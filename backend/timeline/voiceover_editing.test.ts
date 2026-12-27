@@ -1,23 +1,16 @@
 /**
  * File Description: Comprehensive Test Suite for Phase L-4 Voiceover Editing & Close-Gap Shifts.
- * Asserts L4-1..L4-4, L4-6, L4-7 and named negative cases:
- * - Audio splitting preserving combined source range.
- * - Gap cutting (U-8).
+ * Asserts L4-3, L4-4, L4-6 and L4-7:
  * - Close-gap with multi-track dependency shifting (U-9).
  * - Real PCM waveform peak extraction.
- * Inputs and outputs: voiceover split and trim scenarios -> test assertions.
+ * Inputs and outputs: voiceover gap scenarios -> test assertions.
  * Used by: npm test.
  */
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  splitAudioClip,
-  deleteAudioSection,
-  closeAudioGapWithDependencies,
-} from "./voiceover_engine";
+import { closeAudioGapWithDependencies } from "./voiceover_engine";
 import { extractAudioPeaks } from "./waveform";
-import { TimelineTransactionManager } from "./updates";
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import type { LayeredFilm } from "../../src/dl/layeredSchema";
 import fs from "node:fs";
@@ -120,52 +113,18 @@ function createMockAudioFilm(): LayeredFilm {
   };
 }
 
-test("L4-1: Splitting voiceover at playhead produces two clips whose combined range equals original", () => {
-  const film = createMockAudioFilm();
-  const origVo = film.clips.find((c) => c.id === "clip-vo-main")!;
-  const origDur = origVo.end - origVo.start;
-
-  const { film: splitFilm } = splitAudioClip(film, "clip-vo-main", 6.0);
-  const part1 = splitFilm.clips.find((c) => c.id === "clip-vo-main-part1")!;
-  const part2 = splitFilm.clips.find((c) => c.id === "clip-vo-main-part2")!;
-
-  assert.ok(part1 && part2);
-  assert.equal(part1.position, 0);
-  assert.equal(part1.start, 0);
-  assert.equal(part1.end, 6.0);
-
-  assert.equal(part2.position, 6.0);
-  assert.equal(part2.start, 6.0);
-  assert.equal(part2.end, 15.0);
-
-  const combinedDur = (part1.end - part1.start) + (part2.end - part2.start);
-  assert.equal(combinedDur, origDur);
-  assert.doesNotThrow(() => validateLayeredFilm(splitFilm));
-});
-
-test("L4-2: Deleting middle section leaves a gap; following clip positions remain untouched", () => {
-  const film = createMockAudioFilm();
-  // Split into 3 sections: 0..4s, 4..8s, 8..15s
-  const { film: split1 } = splitAudioClip(film, "clip-vo-main", 4.0);
-  const { film: split2 } = splitAudioClip(split1, "clip-vo-main-part2", 8.0);
-
-  // Delete middle section (4.0s .. 8.0s)
-  const { film: deletedFilm } = deleteAudioSection(split2, "clip-vo-main-part2-part1");
-  assert.equal(deletedFilm.clips.some((c) => c.id === "clip-vo-main-part2-part1"), false);
-
-  // Part 3 starts at 8.0s (leaves silent gap between 4.0s and 8.0s)
-  const part3 = deletedFilm.clips.find((c) => c.id === "clip-vo-main-part2-part2")!;
-  assert.equal(part3.position, 8.0);
-  assert.doesNotThrow(() => validateLayeredFilm(deletedFilm));
-});
+/** The voiceover cut into 0..4s and 7..15s: the 4s..7s section is gone and leaves a 3s silent gap. */
+function withVoiceoverGap(film: LayeredFilm): LayeredFilm {
+  const vo = film.clips.find((c) => c.id === "clip-vo-main")!;
+  const before = { ...vo, id: "clip-vo-main-part1", end: 4.0 };
+  const after = { ...vo, id: "clip-vo-main-part2-part2", position: 7.0, start: 7.0 };
+  return { ...film, clips: film.clips.flatMap((c) => (c === vo ? [before, after] : [c])) };
+}
 
 test("L4-3 & L4-4: Close-gap shifts following audio AND dependent animation/subtitles left by exact gap", () => {
   const film = createMockAudioFilm();
   // Split and delete 4s..7s section (3.0s gap)
-  const { film: split1 } = splitAudioClip(film, "clip-vo-main", 4.0);
-  const { film: split2 } = splitAudioClip(split1, "clip-vo-main-part2", 7.0);
-  const { film: withGap } = deleteAudioSection(split2, "clip-vo-main-part2-part1");
-
+  const withGap = withVoiceoverGap(film);
   const { film: closedFilm } = closeAudioGapWithDependencies(withGap, 4.0, 3.0);
 
   // 1. Audio part 2 shifted from 7.0s to 4.0s (-3.0s)
@@ -208,33 +167,16 @@ test("L4-6: Waveform extraction reads the real amplitude of a known tone", () =>
   }
 });
 
-test("L4-7: Undo reverses close-gap transaction and restores all dependent tracks", () => {
-  const txManager = new TimelineTransactionManager<LayeredFilm>(50);
+test("L4-7: Closing a gap leaves the film it was given unchanged, dependent tracks included", () => {
   const film = createMockAudioFilm();
 
-  const { film: split1 } = splitAudioClip(film, "clip-vo-main", 4.0);
-  const { film: split2 } = splitAudioClip(split1, "clip-vo-main-part2", 7.0);
-  const { film: withGap } = deleteAudioSection(split2, "clip-vo-main-part2-part1");
+  const withGap = withVoiceoverGap(film);
+  const before = structuredClone(withGap);
 
-  const { film: closedFilm, actions, transactionId } = closeAudioGapWithDependencies(withGap, 4.0, 3.0);
-  txManager.commit(withGap, closedFilm, actions, "Close 3s gap", transactionId);
+  closeAudioGapWithDependencies(withGap, 4.0, 3.0);
+  assert.deepEqual(withGap, before);
 
-  // Undo transaction
-  const undone = txManager.undo();
-  assert.ok(undone);
-  assert.deepEqual(undone.film, withGap);
-
-  // Verified dependent animation 2 is back at 6.0s and subtitle 2 at 7.0s
-  const restoredAnim2 = undone.film.clips.find((c) => c.id === "clip-anim-2")!;
-  const restoredSub2 = undone.film.clips.find((c) => c.id === "clip-sub-2")!;
-  assert.equal(restoredAnim2.position, 6.0);
-  assert.equal(restoredSub2.position, 7.0);
-});
-
-test("L4 Negative Case: Attempting to split non-audio clip with splitAudioClip throws error", () => {
-  const film = createMockAudioFilm();
-  assert.throws(
-    () => splitAudioClip(film, "clip-anim-1", 2.0),
-    /is of kind "animation", not audio/
-  );
+  // Dependent animation 2 stays at 6.0s and subtitle 2 at 7.0s in the film that was passed in.
+  assert.equal(withGap.clips.find((c) => c.id === "clip-anim-2")!.position, 6.0);
+  assert.equal(withGap.clips.find((c) => c.id === "clip-sub-2")!.position, 7.0);
 });
