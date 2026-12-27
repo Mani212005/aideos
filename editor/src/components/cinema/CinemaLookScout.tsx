@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import {
   CINEMA_LOOK_PRESETS,
+  applyLookPreset,
   rgbTupleToCss,
   rgbTupleToHex,
   withCinemaManifest,
@@ -32,18 +33,6 @@ export interface CinemaLookScoutProps {
   readOnly: boolean;
   onCommit: (nextFilm: Film, label: string) => void;
   onClose: () => void;
-}
-
-// Applies a chosen Cinema look preset onto a Cinema manifest copy without mutating the input.
-function applyPresetClient(manifest: CinemaManifest, preset: CinemaLookPreset): CinemaManifest {
-  return {
-    ...manifest,
-    palette: { ...preset.palette },
-    shots: manifest.shots.map((shot, idx) => ({
-      ...shot,
-      ground: preset.groundSequence[idx % preset.groundSequence.length] ?? shot.ground,
-    })),
-  };
 }
 
 // 3-Way Look Test modal rendering Swiss Industrial 3D, Obsidian Blueprint, and Editorial Ivory side-by-side.
@@ -107,7 +96,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
   // Locks the selected look preset into the film via Studio's global undo/redo commit.
   const lockLook = (preset: CinemaLookPreset) => {
     if (!baseManifest || readOnly) return;
-    const nextManifest = applyPresetClient(baseManifest, preset);
+    const nextManifest = applyLookPreset(baseManifest, preset);
     const accentRgb = preset.palette[preset.accentKey] ?? preset.palette.orange;
     const accentHex = accentRgb ? rgbTupleToHex(accentRgb) : film.accent;
     // lookPreset goes in before the manifest, so the record keeps its key order.

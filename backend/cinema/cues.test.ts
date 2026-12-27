@@ -5,24 +5,23 @@
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
 import { quantizeNarrationPauses } from "./rhythm";
+import { loadCinemaManifest, loadTimedWords } from "./runner";
 import { parseCinemaManifest } from "./schema";
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
 
 // Loads the committed cartridge-swap fixture manifest and word timings.
 function loadCartridgeFixture() {
-  const manifest = parseCinemaManifest(
-    JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "manifest.json"), "utf8")),
-  );
-  const words = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
-  return { manifest, words };
+  return {
+    manifest: loadCinemaManifest(path.join(FIXTURE_DIR, "manifest.json")),
+    words: loadTimedWords(path.join(FIXTURE_DIR, "words.json")),
+  };
 }
 
 test("resolves half-open shot intervals cleanly with zero gaps or cross-cut bleed", () => {

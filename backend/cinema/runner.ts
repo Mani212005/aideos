@@ -42,7 +42,6 @@ export function loadCinemaManifest(manifestPath: string): CinemaManifest {
   return parseCinemaManifest(raw);
 }
 
-/** Options for rendering a full Cinema film or subset of frames. */
 export interface CinemaRenderOptions {
   sceneProgram?: CinemaSceneProgram;
   manifestPath: string;

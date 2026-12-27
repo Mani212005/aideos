@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { smoothstep } from "../../craft/math3d";
-import { applyDarkroomPass } from "../../darkroom";
+import { finishLensMp4, rawLensMp4Name } from "../../darkroom";
 import { heldFrameIndex, streamRgbaFramesToMp4 } from "../ffmpegPipe";
 import type { LensAdapter, LensAvailability, LensRenderRequest, LensRenderResult } from "../types";
 import { drawStickFigure, StrokeCanvas } from "./kit";
@@ -123,8 +123,8 @@ async function renderExpressive2D(request: LensRenderRequest<Expressive2DSpec>):
   fs.mkdirSync(request.outDir, { recursive: true });
 
   const frameCount = Math.max(1, Math.round(parsed.durationSec * parsed.fps));
-  const rawName = request.darkroomPreset ? `${parsed.id}-raw.mp4` : (request.mp4Name ?? `${parsed.id}.mp4`);
-  const rawMp4 = path.join(request.outDir, rawName);
+  const defaultName = `${parsed.id}.mp4`;
+  const rawMp4 = path.join(request.outDir, rawLensMp4Name(request, defaultName));
   const defaultInk = defaultInkForStyle(parsed.style);
 
   const streamMetrics = await streamRgbaFramesToMp4({
@@ -177,16 +177,7 @@ async function renderExpressive2D(request: LensRenderRequest<Expressive2DSpec>):
     },
   });
 
-  let finalMp4 = rawMp4;
-  if (request.darkroomPreset) {
-    const outPath = path.join(request.outDir, request.mp4Name ?? `${parsed.id}.mp4`);
-    const graded = await applyDarkroomPass({
-      inputMp4: rawMp4,
-      outputMp4: outPath,
-      preset: request.darkroomPreset,
-    });
-    finalMp4 = graded.outputMp4;
-  }
+  const finalMp4 = await finishLensMp4(request, rawMp4, defaultName);
 
   return {
     lensId: "expressive-2d",
