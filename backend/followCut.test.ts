@@ -188,6 +188,29 @@ test("a new design lands in the cut film at the same words, twice the same", () 
   assert.equal(JSON.stringify(again.film.scene), JSON.stringify(built.film.scene));
 });
 
+test("a new design comes through every kind of edit, is the same when built twice, and leaves the film it was made from alone", () => {
+  const made = smallFilm([clip("a", 45, 15), clip("b", 200, 15)]), next = redesigned(made, [clip("a", 45, 15), clip("b", 215, 15), clip("c", 320, 15)]);
+  const split = (film: Film, atSec: number) => inStudio(film, (layered) => applyEditProgram(layered, editProgramSchema.parse([{ op: "split_at", atSec }])));
+  const pause = (film: Film) => inStudio(split(film, 6), (layered) => ({ film: { ...layered, clips: layered.clips.map((one) => (one.position >= 6 ? { ...one, position: one.position + 2 } : one)) } }));
+  const border = (film: Film) => inStudio(film, (layered) => ({ film: { ...layered, clips: layered.clips.map((one) => (one.id === "clip-anim-two" ? { ...one, end: one.end - 0.4 } : one.id === "clip-anim-three" ? { ...one, position: one.position - 0.4, end: one.end + 0.4 } : one)) } }));
+  const edits: Array<[name: string, edit: (film: Film) => Film, places: Record<string, [number, number]>]> = [
+    ["two cuts", (film) => cut(cut(film, 2.5, 3.5), 7, 8), { a: [45, 15], b: [185, 15], c: [260, 15] }],
+    ["a cut and a split", (film) => split(cut(film, 2.5, 3.5), 5), { a: [45, 15], b: [185, 15], c: [290, 15] }],
+    ["a moved scene border", border, { a: [45, 15], b: [215, 15], c: [320, 15] }],
+    ["a pause", pause, { a: [45, 15], b: [275, 15], c: [380, 15] }],
+    ["a removed scene", (film) => cut(film, 3, 6), { a: [45, 15], b: [125, 15], c: [230, 15] }],
+  ];
+  for (const [name, edit, places] of edits) {
+    const owners = edit(made), before = JSON.stringify([made, owners, next]);
+    const once = rebuilt(made, owners, next), twice = rebuilt(next, once.film, next);
+    assert.deepEqual([once.clashes, placesOf(once.film)], [[], places], name);
+    assert.deepEqual(once.film.shots.map(({ id, dur }) => [id, dur]), owners.shots.map(({ id, dur }) => [id, dur]), name);
+    assert.equal(JSON.stringify(twice.film), JSON.stringify(once.film), `${name}: twice the same`);
+    assert.equal(JSON.stringify([made, owners, next]), before, `${name}: the films it was made from are not touched`);
+    assert.deepEqual(JSON.parse(JSON.stringify(rebuilt(next, once.film, made).film.scene)), JSON.parse(JSON.stringify(owners.scene)), `${name}: taking the design back gives the owner's film`);
+  }
+});
+
 test("a new design also rights a film whose cut left the artwork behind, and leaves what the owner placed by hand", () => {
   const made = smallFilm([clip("a", 200, 15), clip("b", 280, 15)]);
   const old: Film = { ...cut(made, 1, 2), scene: made.scene, artworkBeforeCut: undefined };
