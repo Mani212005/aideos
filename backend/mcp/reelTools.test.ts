@@ -55,14 +55,18 @@ describe("reelTools and reel_cut runner integration", () => {
       const saved = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel/cut.json"), "utf8")) as { approved?: unknown; source?: string };
       assert.equal(saved.approved, undefined, "owner approval must always be stripped");
       assert.equal(saved.source, "agent");
-      assert.ok(typeof res.report === "string" && res.report.length > 0);
-      assert.ok(Array.isArray(res.findings));
+      // Six words of each shot cannot carry the look plan's phrases and numbers: the check fails on exactly those two rules.
+      assert.equal(res.ok, false);
+      assert.deepEqual([...new Set(res.findings.map((finding) => finding.rule))].sort(), ["numbers", "phrase"]);
+      assert.match(res.report, /^FAIL reel /);
     });
   });
 
-  it("refuses path-traversal film ids and invalid cut schemas", () => {
+  it("refuses path-traversal film ids and invalid cut schemas", async () => {
     assert.throws(() => writeAndCheckReelCut("../escape", {}), /not a film id/i);
-    assert.throws(() => writeAndCheckReelCut("nonexistent-film-xyz", { version: 99 }), /no film|invalid|cannot/i);
+    await withFilmCopy((filmId) => {
+      assert.throws(() => writeAndCheckReelCut(filmId, { version: 99 }), /Invalid reel cut/);
+    });
   });
 
   it("runs reel_cut through decideAgent, cancels cleanly, and fails with a plain sentence when blocked", async () => {

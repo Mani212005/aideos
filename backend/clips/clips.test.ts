@@ -15,7 +15,7 @@ import { declareRights, RIGHTS_LOG_FILE } from "../assets/rights";
 import { retireAsset } from "../assets/store";
 import { assetFiles } from "../assets/schema";
 import { readFilm } from "../pipeline/filmStore";
-import { makeClip, makeTransparentPng } from "../testSupport/assetFixtures";
+import { makeClip, makeTransparentPng, refusedWith } from "../testSupport/assetFixtures";
 import { filmFrom, insetSources } from "../testSupport/fixtureFilms";
 import { sha256Hex } from "../pictures/png";
 import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
@@ -38,17 +38,6 @@ const film = (t: test.TestContext) => filmFrom(t, "sample-explainer", "clips");
 function clip(name: string, size: [number, number]): { file: string; sha256: string } {
   const file = makeClip(work, `${name}.mp4`, { size, seconds: 1 });
   return { file, sha256: sha256Hex(fs.readFileSync(file)) };
-}
-
-// Awaits a call that must be refused and returns the refusal.
-async function refused(promise: Promise<unknown>): Promise<ClipRefusal> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof ClipRefusal, `expected a ClipRefusal, got ${error instanceof Error ? error.stack : String(error)}`);
-    return error;
-  }
-  throw new assert.AssertionError({ message: "expected the call to be refused" });
 }
 
 test("a handed-over clip is stored byte for byte with its prompt, tool, model, seed, take and sha256", async (t) => {
@@ -141,7 +130,7 @@ test("handing a different file over for a take number that is taken is refused a
   const filmBefore = JSON.stringify(readFilm(id));
   const assetsBefore = fs.readdirSync(path.join(pkg, "assets")).sort();
 
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "second", tool: "t", take: 1 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "second", tool: "t", take: 1 }));
   assert.equal(refusal.code, "take-conflict");
   assert.match(refusal.message, new RegExp(`take 1 .* already holds a different clip \\(sha256 ${a.sha256}\\).*${b.sha256}`));
   assert.deepEqual(fs.readFileSync(path.join(pkg, "clips", SHOT, "take-1.json")), recordBefore);
@@ -157,7 +146,7 @@ test("a file whose sha256 is not the one the hand-over expected is refused befor
   const { id, pkg } = film(t);
   const a = clip("m1", [160, 90]);
   const b = clip("m2", [162, 90]);
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "p", tool: "t", sha256: a.sha256 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "p", tool: "t", sha256: a.sha256 }));
   assert.equal(refusal.code, "sha-mismatch");
   assert.match(refusal.message, new RegExp(`${b.sha256}.*${a.sha256}`));
   assert.equal(fs.existsSync(path.join(pkg, "assets")), false, "nothing was stored");
@@ -170,7 +159,7 @@ test("the same bytes are never two takes", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("d1", [160, 90]);
   await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 1 });
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 2 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 2 }));
   assert.equal(refusal.code, "duplicate-bytes");
   const same = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t" });
   assert.equal(same.created, false, "with no take given the same clip is take 1 again");
@@ -180,13 +169,13 @@ test("the same bytes are never two takes", async (t) => {
 test("a shot the film does not have, an image, a missing tool or prompt, a bad take and an unknown take are refused with their reasons", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("r1", [160, 90]);
-  assert.equal((await refused(addClip(pkg, id, { shot: "no-such-shot", file: a.file, prompt: "p", tool: "t" }))).code, "no-shot");
-  assert.equal((await refused(addClip(pkg, id, { shot: "../escape", file: a.file, prompt: "p", tool: "t" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: makeTransparentPng(work, "still.png"), prompt: "p", tool: "t" }))).code, "not-a-video");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "  ", tool: "t" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 0 }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: path.join(work, "absent.mp4"), prompt: "p", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: "no-such-shot", file: a.file, prompt: "p", tool: "t" }))).code, "no-shot");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: "../escape", file: a.file, prompt: "p", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: makeTransparentPng(work, "still.png"), prompt: "p", tool: "t" }))).code, "not-a-video");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "  ", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 0 }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: path.join(work, "absent.mp4"), prompt: "p", tool: "t" }))).code, "bad-input");
   await assert.rejects(pinClipTake(pkg, id, SHOT, 7), (error) => error instanceof ClipRefusal && error.code === "unknown-take");
   assert.equal(fs.existsSync(path.join(pkg, "clips")), false, "no refusal left a record");
 });

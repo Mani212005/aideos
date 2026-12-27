@@ -8,6 +8,8 @@
   --bg: #0f1a4d;
 }
 .page {
+  --pad: 38vh;
+  padding-top: var(--pad);
   --pg: #2a1a28;
   --soft: #5a4753;
   --dim: #3a57b5;
@@ -30,7 +32,6 @@
   --dim: #a9bdf2;
   --ring: #ffd98a;
   --edge: #fff4dc22;
-  background: var(--bg);
 }
 :root {
   --sky: url('../assets/night.jpg');
@@ -110,19 +111,11 @@ html {
   z-index: 3;
   width: 62%;
   padding: clamp(170px, 26vh, 250px) 0 clamp(46px, 7vh, 70px);
-  box-sizing: border-box;
-}
-.say.to {
-  margin-left: auto;
-  padding-left: 6%;
 }
 .page img {
   display: block;
   width: 100%;
   height: auto;
-}
-.page figure {
-  margin: 0;
 }
 /* The thread of light, as it runs through the rooms of the house. */
 .wire {
@@ -181,12 +174,7 @@ html {
 .page #agents {
   max-width: none;
   padding: 0;
-  position: relative;
   z-index: 2;
-}
-.page {
-  --pad: 38vh;
-  padding-top: var(--pad);
 }
 .pin {
   position: sticky;
@@ -221,7 +209,6 @@ html {
     400 clamp(20px, 2.15vw, 31px)/1 G,
     cursive;
   text-align: center;
-  box-sizing: border-box;
   transition: box-shadow 0.6s;
 }
 .board.lit {
@@ -234,7 +221,6 @@ html {
   position: absolute;
   z-index: 2;
   opacity: 0;
-  box-sizing: border-box;
   padding: 12px 13px;
   border-radius: 14px;
   color: #fff6e2;
@@ -274,7 +260,6 @@ html {
   position: absolute;
   z-index: 2;
   opacity: 0;
-  box-sizing: border-box;
   border-radius: 14px;
   background: #fff6e0;
   color: #2a1a28;
@@ -340,7 +325,6 @@ html {
 .big > div {
   position: relative;
   flex: none;
-  box-sizing: border-box;
   width: var(--fw);
   aspect-ratio: 960/684;
   border: 0;
@@ -563,9 +547,6 @@ html {
   grid-template-columns: 43% minmax(0, 1fr);
   align-items: end;
 }
-.booth {
-  margin: 0;
-}
 .reader {
   cursor: pointer;
 }
@@ -630,7 +611,6 @@ html {
 }
 .page #copy em {
   min-width: 92px;
-  box-sizing: border-box;
   padding: 0 20px;
   border-radius: 99px;
   background: var(--go);
@@ -796,6 +776,8 @@ html:not(.night) .morn .open {
 }
 /* Evening: the paper takes the colour of the night, and the house is there again. */
 .dusk {
+  z-index: 1;
+  pointer-events: none;
   height: 78vh;
   background:
     radial-gradient(circle at 30% 85%, #fff9 0 1px, transparent 2.5px) 0 100%/290px 210px no-repeat,
@@ -813,10 +795,6 @@ html:not(.night) .morn .open {
   opacity: 0.9;
   pointer-events: none;
 }
-.dusk {
-  z-index: 1;
-  pointer-events: none;
-}
 .night .dusk {
   background: none;
 }
@@ -827,7 +805,6 @@ html:not(.night) .morn .open {
   display: none;
 }
 #night {
-  position: relative;
   height: 100vh;
   height: 100dvh;
   background: #0d1c52;
@@ -858,10 +835,7 @@ html:not(.night) .morn .open {
   right: 0;
   bottom: 0;
   z-index: 3;
-  margin: 0;
-  max-width: none;
   padding: 60px 104px 22px clamp(32px, 4.6vw, 76px);
-  border: 0;
   background: linear-gradient(transparent, #0a0a1eb8);
 }
 footer {
@@ -942,8 +916,7 @@ footer a:hover {
   .page p {
     font-size: 17px;
   }
-  .say,
-  .say.to {
+  .say {
     width: auto;
     margin: 0;
     padding: 120px 70px 44px 0;
@@ -1025,9 +998,6 @@ footer a:hover {
     width: 48px;
     height: 48px;
   }
-  .page #agents {
-    padding: 0;
-  }
   .page {
     --pad: 34vh;
   }
@@ -1067,8 +1037,7 @@ footer a:hover {
   .t.dawn {
     top: 19vh;
   }
-  .dawn h2,
-  .mid.dawn h2 {
+  .dawn h2 {
     font-size: 12.4vw;
   }
   .dawn p {

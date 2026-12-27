@@ -127,49 +127,9 @@ impl<'a> Checker<'a> {
 
     /// Checks a keyframe list: strictly increasing frames inside the film, an ease on every segment, values in range.
     fn check_keyframes(&mut self, path: &str, keys: &[Keyframe], range: Option<Range>) {
-        for (i, k) in keys.iter().enumerate() {
-            let kp = at(path, &[&i]);
-            if i > 0 && k.frame.0 <= keys[i - 1].frame.0 {
-                self.add(
-                    "keyframes_unordered",
-                    at(&kp, &[&"frame"]),
-                    "keyframe frames must strictly increase".into(),
-                );
-            }
-            if k.frame.0 > self.duration {
-                self.add(
-                    "frame_out_of_range",
-                    at(&kp, &[&"frame"]),
-                    format!(
-                        "frame {} is past the film's {} frames",
-                        k.frame.0, self.duration
-                    ),
-                );
-            }
-            if i + 1 < keys.len() && k.ease.is_none() {
-                self.add(
-                    "ease_missing",
-                    kp.clone(),
-                    "every keyframe but the last names the easing of the segment after it".into(),
-                );
-            }
-            if i + 1 == keys.len() && k.ease.is_some() {
-                self.add(
-                    "ease_on_last",
-                    at(&kp, &[&"ease"]),
-                    "the last keyframe has no segment after it".into(),
-                );
-            }
-            if let Some(r) = range {
-                if k.value < r.min || k.value > r.max || (r.exclusive_min && k.value <= r.min) {
-                    self.add(
-                        "value_out_of_range",
-                        at(&kp, &[&"value"]),
-                        format!("value {} is outside the allowed range", k.value),
-                    );
-                }
-            }
-        }
+        let pairs: Vec<(u32, bool)> = keys.iter().map(|k| (k.frame.0, k.ease.is_some())).collect();
+        let values: Vec<f64> = keys.iter().map(|k| k.value).collect();
+        self.check_frame_eases(path, &pairs, range.map(|r| (values.as_slice(), r)));
     }
 
     /// Checks a node-level track list.
@@ -477,7 +437,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|k| (k.frame.0, k.ease.is_some()))
                 .collect();
-            self.check_frame_eases(&at(&tp, &[&"keyframes"]), &keys);
+            self.check_frame_eases(&at(&tp, &[&"keyframes"]), &keys, None);
         }
         // A projection (`/10`) is drawn under the stage camera, so it sits on a stage svg node; its keyframes follow the
         // keyframe rules, and each layer names a distinct element the asset declares.
@@ -498,7 +458,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|k| (k.frame.0, k.ease.is_some()))
                 .collect();
-            self.check_frame_eases(&at(&pp, &[&"keyframes"]), &keys);
+            self.check_frame_eases(&at(&pp, &[&"keyframes"]), &keys, None);
             let mut layered = HashSet::new();
             for (j, l) in projection.layers.iter().flatten().enumerate() {
                 let lp = at(&pp, &[&"layers", &j, &"element"]);
@@ -524,7 +484,13 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks keyframes given as (frame, names an ease) pairs: strictly increasing frames inside the film and an ease on every segment but none after the last.
-    fn check_frame_eases(&mut self, path: &str, keys: &[(u32, bool)]) {
+    /// With `values`, each keyframe's value must also lie in the range; its issue follows that keyframe's frame and ease issues, in document order.
+    fn check_frame_eases(
+        &mut self,
+        path: &str,
+        keys: &[(u32, bool)],
+        values: Option<(&[f64], Range)>,
+    ) {
         for (i, &(frame, eased)) in keys.iter().enumerate() {
             let kp = at(path, &[&i]);
             if i > 0 && frame <= keys[i - 1].0 {
@@ -557,6 +523,16 @@ impl<'a> Checker<'a> {
                     at(&kp, &[&"ease"]),
                     "the last keyframe has no segment after it".into(),
                 );
+            }
+            if let Some((values, r)) = values {
+                let value = values[i];
+                if value < r.min || value > r.max || (r.exclusive_min && value <= r.min) {
+                    self.add(
+                        "value_out_of_range",
+                        at(&kp, &[&"value"]),
+                        format!("value {} is outside the allowed range", value),
+                    );
+                }
             }
         }
     }

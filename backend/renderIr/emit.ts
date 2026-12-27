@@ -13,7 +13,8 @@ import { parseHeadline } from "../../src/dl/headline";
 import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
-import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
+import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import { DRIFT, MS, frames } from "../../src/dl/motion";
@@ -1157,7 +1158,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
     { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(panel.w, panel.h, probe.width, probe.height, panel.x, panel.y) } },
     {
-      // `heroScrimGradient` writes each stop at a whole percent.
+      // Each stop sits at a whole percent, as the hero's CSS gradient wrote it.
       kind: "rect", id: `${id}-scrim`, radius: 0, tracks: [],
       gradient: { stops: heroLayout.scrimStops.map((s) => ({ offset: Math.round(s.offset * 100) / 100, color: hexAlpha(canvas, s.alpha) })) },
       placement: full,
@@ -1525,7 +1526,7 @@ const CAPTION_FONT_WEIGHT = 600;
  * the resolved placement changes (it is read at a phrase's first word, as `captionPlacementAt` does). Null when
  * the film has captions off or no words. Line breaking and the card are the native evaluator's job.
  */
-function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CardWord[], accent: string, total: number): Node | null {
+function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
   if (film.subtitles === false || film.captions === "off") return null;
   const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
   if (words.length === 0) return null;

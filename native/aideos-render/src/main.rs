@@ -177,9 +177,8 @@ fn render_gpu(
     format: Format,
     frame: u32,
 ) -> Result<aideos_render::RenderedFrame, String> {
-    let mut gpu = aideos_render::gpu::GpuContext::new().map_err(|e| e.to_string())?;
+    let mut gpu = aideos_render::gpu::GpuContext::new()?;
     gpu.render_frame(renderer, format, frame)
-        .map_err(|e| e.to_string())
 }
 
 /// Refuses `--gpu` in a build without the GPU path.

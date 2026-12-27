@@ -119,22 +119,12 @@ function ruffStep(name: string, args: string[]): CiStep {
   };
 }
 
-/** Finds shellcheck on PATH, or returns null when absent. */
-export function resolveShellcheck(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
-  return probe(["shellcheck", "--version"]) ? ["shellcheck"] : null;
-}
-
-/** Finds actionlint on PATH, or returns null when absent. */
-export function resolveActionlint(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
-  return probe(["actionlint", "-version"]) ? ["actionlint"] : null;
-}
-
 /** ShellCheck on the tracked shell entry points; skipped on a laptop when absent, never in CI. */
 function shellcheckStep(): CiStep {
   return {
     name: "shellcheck (bin/aideos, scripts/install_aideos.sh)",
     cmd: ["shellcheck", "bin/aideos", "scripts/install_aideos.sh"],
-    skip: () => (resolveShellcheck() || inCi() ? null : `shellcheck ${SHELLCHECK_VERSION} is not installed (brew install shellcheck); CI always runs it`),
+    skip: () => (defaultProbe(["shellcheck", "--version"]) || inCi() ? null : `shellcheck ${SHELLCHECK_VERSION} is not installed (brew install shellcheck); CI always runs it`),
     parallelGroup: "static-checks",
   };
 }
@@ -144,7 +134,7 @@ function actionlintStep(): CiStep {
   return {
     name: "actionlint (.github/workflows)",
     cmd: ["actionlint"],
-    skip: () => (resolveActionlint() || inCi() ? null : `actionlint ${ACTIONLINT_VERSION} is not installed (brew install actionlint); CI always runs it`),
+    skip: () => (defaultProbe(["actionlint", "-version"]) || inCi() ? null : `actionlint ${ACTIONLINT_VERSION} is not installed (brew install actionlint); CI always runs it`),
     parallelGroup: "static-checks",
   };
 }
@@ -470,18 +460,7 @@ export async function runParallelBatch(job: CiJob, steps: CiStep[], maxConcurren
       }
     }),
   );
-  return results.map((entry) => {
-    const rest: StepResult = {
-      job: entry.job,
-      step: entry.step,
-      status: entry.status,
-      seconds: entry.seconds,
-      ...(entry.note !== undefined ? { note: entry.note } : {}),
-      ...(entry.todoNames ? { todoNames: entry.todoNames } : {}),
-      ...(entry.skippedNames ? { skippedNames: entry.skippedNames } : {}),
-    };
-    return rest;
-  });
+  return results;
 }
 
 /** Runs the named jobs in order and returns every step result. `bail` stops at the first failure; `shard` runs one shard of a job that can be split. */

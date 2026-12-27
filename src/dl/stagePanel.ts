@@ -59,9 +59,8 @@ export function panelIsCut(t: TimedShot): boolean {
   return t.shot.move === "cut" || t.index === 0 || t.shot.stage === "frame";
 }
 
-/** The panel's content padding in pixels: none on a `frame` stage or under a hero, 3 grid on an inset, 5 grid otherwise. */
-export function panelPadding(stage: Shot["stage"], hasHero: boolean, grid: number): number {
-  if (stage === "frame" || hasHero) return 0;
+/** The content padding in pixels of a panel that is not a `frame` stage: 3 grid on an inset, 5 grid otherwise. */
+export function panelPadding(stage: Shot["stage"], grid: number): number {
   return grid * (stage === "inset" ? 3 : 5);
 }
 

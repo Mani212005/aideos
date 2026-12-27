@@ -205,12 +205,6 @@ export function listJourneyFiles(root: string): string[] {
   return found.sort();
 }
 
-/** The weight of a work item: its table entry, else the default for an unlisted journey file. */
-export function weightOf(id: string, weights: Readonly<Record<string, number>> = JOURNEY_WEIGHTS_SECONDS): number {
-  const listed = weights[id];
-  return typeof listed === "number" && Number.isFinite(listed) && listed > 0 ? listed : DEFAULT_WEIGHT_SECONDS;
-}
-
 /**
  * Partitions items into `total` groups, longest first: each item goes to the group that is then the shortest
  * (ties go to the lowest group, items tie-break by id). Every item lands in exactly one group.
@@ -242,7 +236,7 @@ export function planShard(shard: ShardSpec, files: string[], steps: string[], se
 
 /** Plans one shard of the journeys that are on disk under `root`, and the studio smoke step. */
 export function planJourneyShard(shard: ShardSpec, root: string, files: string[] = listJourneyFiles(root)): ShardPlan {
-  return planShard(shard, files, [SMOKE_ITEM], (id) => weightOf(id.replace(`${JOURNEY_DIR}/`, "")));
+  return planShard(shard, files, [SMOKE_ITEM], (id) => JOURNEY_WEIGHTS_SECONDS[id.replace(`${JOURNEY_DIR}/`, "")] ?? DEFAULT_WEIGHT_SECONDS);
 }
 
 /** Lists every unit test file, as paths relative to the repo root, sorted: the files the globs of the unit step select. */

@@ -43,7 +43,7 @@ export function panelFrame(ctx: LayoutCtx): PanelFrame {
  */
 export function panelContentBox(border: { x: number; y: number; w: number; h: number }, stage: Shot["stage"], grid: number): { x: number; y: number; w: number; h: number } {
   if (stage === "frame") return border;
-  const pad = panelPadding(stage, false, grid);
+  const pad = panelPadding(stage, grid);
   return { x: border.x + 1 + pad, y: border.y + 1 + pad, w: border.w - 2 - 2 * pad, h: border.h - 2 - 2 * pad };
 }
 

@@ -492,7 +492,7 @@ impl Renderer {
                 Arc::new(videos)
             }
         };
-        let fonts = Fonts::load(font_files).map_err(|e| RenderError::Font(e.0))?;
+        let fonts = Fonts::load(font_files).map_err(RenderError::Font)?;
         for (id, doc) in &svgs {
             for (family, weight) in raster::svg::text_fonts(doc) {
                 if fonts.resolve_family(&family, weight).is_none() {
