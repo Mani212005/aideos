@@ -25,8 +25,6 @@ import {
   SUBTITLE_FONT_RATIO,
   adjustStageCameraForFormat,
   getFullScreenHeroLayout,
-  getInsetRegion,
-  getStageCardRect,
 } from "../../src/dl/fullScreenHeroLayout";
 import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
@@ -44,7 +42,7 @@ import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatri
 import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
 import { panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
-import { CONTENT_FADE_START, PANEL_GAP_GRID, panelPadding, stagePanelAt, type PanelFrame, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
+import { PANEL_GAP_GRID, stagePanelAt, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
 import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
@@ -56,6 +54,7 @@ import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber 
 import { audioReasons, resolveAudio } from "./emitAudio";
 import { elementTracks } from "./emitTracks";
 import { MONO_WEIGHTS, SANS_WEIGHTS, blinkNormalLineHeight, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { insetContentRect, insetMotion, insetPanel, panelColumnBox, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 export { NATIVE_FONT_FILES, NativeUnsupportedError };
@@ -192,74 +191,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
 }
 
 /**
- * The inset panel (Film.tsx `Stage` for an `inset` stage, P2.6a): the format's inset region as a CSS box with a 1 px hairline
- * border, filled with the theme's surface colour (CSS paints the background under the border), the border on its own band,
- * rounded by the card radius, no shadow. The render sizes it border-box (measured: its border box is exactly the region,
- * 1152 to 1823 on the long frame). Drawn on a cut shot.
- */
-function insetPanel(ctx: LayoutCtx, id: string): Node[] {
-  const theme = BACKGROUND_THEMES[ctx.film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
-  const r = getInsetRegion(ctx.format, ctx.width, ctx.height);
-  const radius = ctx.layout.radius.card;
-  return [
-    { kind: "rect", id: `${id}-panel`, fill: rgbHex(theme.surface), radius, tracks: [], placement: { [ctx.format]: { x: r.x, y: r.y, w: r.w, h: r.h } } },
-    { kind: "rect", id: `${id}-panel-border`, radius: radius - 0.5, tracks: [], stroke: { color: cssColor(theme.hairline), width: 1 }, placement: { [ctx.format]: { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 } } },
-  ];
-}
-
-/** The frame a shot's panel is laid out in (src/dl/stagePanel.ts): the format's size and the layout's margins. */
-function panelFrame(ctx: LayoutCtx): PanelFrame {
-  return { width: ctx.width, height: ctx.height, format: ctx.format, margin: ctx.layout.margin };
-}
-
-/**
- * The content box of a panel whose border box is `border`: Film.tsx's inner column fills the panel inside its 1 px border,
- * border-box, so its content box is the box less the border and its padding on every side (a `frame` stage has neither: its
- * content box is its box).
- */
-function panelContentBox(border: { x: number; y: number; w: number; h: number }, stage: Shot["stage"], grid: number): { x: number; y: number; w: number; h: number } {
-  if (stage === "frame") return border;
-  const pad = panelPadding(stage, grid);
-  return { x: border.x + 1 + pad, y: border.y + 1 + pad, w: border.w - 2 - 2 * pad, h: border.h - 2 - 2 * pad };
-}
-
-/**
- * The column box a shot's blocks are laid out in once its panel stands at its target (measured: an inset's counter is centred in
- * the region, as this gives): the stage card on a `frame` stage, the inset region less its border and 3 grid padding on an
- * `inset` stage, and the stage card less its border and 5 grid padding on an `anchor` stage. The width and height checks of
- * nativeSupport read it before anything is measured.
- */
-function panelColumnBox(layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): { x: number; y: number; w: number; h: number } {
-  const { width, height } = FORMAT_SIZE[format];
-  const border = stage === "inset" ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
-  return panelContentBox(border, stage, layout.grid);
-}
-
-/** Where an inset panel's content is centred: the inset region's content box. */
-function insetContentRect(ctx: LayoutCtx): { x: number; y: number; w: number; h: number } {
-  return panelContentBox(getInsetRegion(ctx.format, ctx.width, ctx.height), "inset", ctx.layout.grid);
-}
-
-/**
- * The open and close of an inset panel on a shot that is not a cut (Film.tsx `Stage`, P2.6b, read from src/dl/stagePanel.ts):
- * the panel's opacity is `min(1, 1.4 * open) * (1 - close)`, `open` the ease-out-expo over the camera move from the shot's start
- * and `close` the same ease over the shot's last 420 ms; its content column fades in linearly from 55% of the move to its end, and
- * the blocks start their own entrance when that fade starts. Past the shot's last frame (the last shot, held under the end card)
- * the panel stays as Film.tsx froze it.
- */
-function insetMotion(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot): { panelTrack: ReturnType<typeof motionTrack>; contentTrack: ReturnType<typeof motionTrack>; contentStart: number } {
-  const at = (f: number) => stagePanelAt(ctx.film, timeline, t, Math.min(f, t.to - 1), panelFrame(ctx));
-  const openFrames = frames(MS.move, ctx.fps);
-  const fadeFrom = t.from + openFrames * CONTENT_FADE_START;
-  const fadeTo = t.from + openFrames;
-  return {
-    panelTrack: motionTrack("opacity", (f) => at(f).opacity, t.from, t.to),
-    contentTrack: motionTrack("opacity", (f) => at(f).contentIn, fadeFrom, fadeTo),
-    contentStart: at(t.from).contentStart,
-  };
-}
-
-/**
  * The blocks of a panel as flex items of its column (Film.tsx: `gap` 2.5 grid, centred): a block of natural height keeps its own
  * height, and a Plot, a LayerStack, an AttentionArcs, a VectorSpace and a ScaleBar (`flex: 1`, the ScaleBar capped at 260 px)
  * share the rest. Any number of blocks in any order; a column that overflows its panel is refused by the caller.
@@ -280,12 +211,6 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
     }
   });
   return layoutColumn(items, rect, ctx.layout.grid * PANEL_GAP_GRID);
-}
-
-/** A shot's text-card box: the frame inside its margins (Film.tsx `Stage` for a `frame` stage). */
-function stageRect(ctx: LayoutCtx) {
-  const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
-  return getStageCardRect(ctx.format, ctx.width, ctx.height, ctx.layout.margin, captions);
 }
 
 /**
