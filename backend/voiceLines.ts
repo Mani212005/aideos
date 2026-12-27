@@ -5,7 +5,7 @@
  * so regenerating the voice-over re-records only the lines whose fingerprint changed and reuses every other
  * recording untouched. Synthesis is injected, so the logic is tested without any speech engine.
  * Inputs and outputs: narration lines, a voice key and a one-line synthesizer -> per-line audio (reused or fresh) and counts.
- * Used by: backend/audio.ts, editor/vite.config.ts (api/generate-voiceover), backend/server/studioVoice.ts, backend/server/routes/scripts.ts (api/narration), backend/voiceLines.test.ts.
+ * Used by: backend/audio.ts, backend/server/routes/voiceover.ts (api/generate-voiceover), backend/server/studioVoice.ts, backend/server/routes/scripts.ts (api/narration), backend/voiceLines.test.ts.
  */
 
 import { createHash } from "node:crypto";

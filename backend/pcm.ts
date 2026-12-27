@@ -6,7 +6,7 @@
  * voiceover regression tests can assert on sample counts and boundary amplitudes directly,
  * which is the only way to prove there is no click, gap or drift at a stitch point.
  * Inputs and outputs: raw Float32 PCM samples and WAV buffers -> trimmed, re-paced, normalized, concatenated audio samples and WAV files.
- * Used by: backend/audio.ts, backend/tts.ts, backend/pipeline/design.ts, editor/vite.config.ts; TimedWord by the design compile, review, reel cut and end card modules.
+ * Used by: backend/audio.ts, backend/tts.ts, backend/pipeline/design.ts, backend/server/routes/voiceover.ts; TimedWord by the design compile, review, reel cut and end card modules.
  */
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";

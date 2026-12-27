@@ -1,7 +1,7 @@
 /**
  * File Description: Pure intake response mapping for Studio voiceover requests.
  * Inputs and outputs: script text -> intake notices or a client error response.
- * Used by: editor/vite.config.ts voiceover route and screenplay intake behavior tests.
+ * Used by: backend/server/routes/voiceover.ts (the voiceover route) and screenplay intake behavior tests.
  */
 
 import { assertScriptReadyForSynthesis } from "./scriptIntake";
