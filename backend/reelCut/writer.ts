@@ -50,7 +50,7 @@ function cutFault(error: unknown, mode: ReelDeliveryMode): string {
     if (mode === "server") throw error;
     throw new ProductionError("reel", `The shorter version is written, but it cannot be spoken yet. ${voiceTrouble(error.cause.code)}`, error.cause);
   }
-  return error instanceof Error ? error.message : String(error);
+  return (error instanceof Error ? error.message : String(error)).replace(/^\[reel\] /, "");
 }
 
 // Builds an existing or identity reel, then asks the selected writer to repair exact check, cap or design failures.
@@ -113,7 +113,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
       try { return { status: "passed", film: await buildReel(slug, opts) }; }
       catch (error) { failure = cutFault(error, mode); }
     }
-    throw new ProductionError("reel", `agent reel writer exhausted three attempts:\n${failure}`);
+    throw new ProductionError("reel", `Three shorter versions were written and none could be built. The last problem:\n${failure.split("\n").slice(0, 3).join("\n")}`);
   }
   return { status: "needs_reel_cut", note: failure, nextSteps: [
     `Read ${briefFile}`, `Write ${cutFile}`, `Run aideos reel check ${slug}`, "Re-run the same command to narrate, build and render the reel.",

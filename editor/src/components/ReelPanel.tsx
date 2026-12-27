@@ -177,7 +177,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">Design · {finding.rule} · {finding.where}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
-            {!error && errors.map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
+            {errors.filter((message) => !error.includes(message)).map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
             {!report?.findings.length && !designFindings.length && !errors.length && report?.ok ? <p className="text-xs text-ink-mute">No reel cut or design findings.</p> : null}
           </section>
         </> : null}
