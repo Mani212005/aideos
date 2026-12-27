@@ -690,10 +690,18 @@ export function buildBlocksForPrimitive(
   }
 }
 
-/** The canvas of compiled scenes. The film schema asks for at least two nodes, so an end node follows a story with one section. */
-export function sceneCanvas({ nodes, edges }: { nodes: GeneratedNode[]; edges: GeneratedEdge[] }): { nodes: Array<Omit<GeneratedNode, "sub"> & { sub?: string }>; edges: GeneratedEdge[] } {
-  if (nodes.length !== 1) return { nodes, edges };
-  return { nodes: [...nodes, { id: "end", label: "End", x: 60, y: -100, w: 230, h: 68 }], edges: [{ from: nodes[0].id, to: "end", dashed: false }] };
+/**
+ * The parts of a film that come from compiled scenes. Every section is a chapter and opens with a cut, because the film counts
+ * its chapters by cuts (src/dl/camera.ts) and one without a shot cannot be shown. The film schema asks for at least two canvas
+ * nodes, so an end node, which is no chapter, follows a story with one section.
+ */
+export function sceneFilmParts({ shots, nodes, edges }: Pick<ReturnType<typeof buildFilmPartsFromScript>, "shots" | "nodes" | "edges">) {
+  const end = { id: "end", label: "End", x: 60, y: -100, w: 230, h: 68 };
+  return {
+    chapters: nodes.map(({ label }) => label),
+    canvas: nodes.length === 1 ? { nodes: [...nodes, end], edges: [{ from: nodes[0].id, to: end.id, dashed: false }] } : { nodes, edges },
+    shots: shots.map((shot, index) => (index > 0 && shot.look !== shots[index - 1].look ? { ...shot, move: "cut" as const } : shot)),
+  };
 }
 
 /**

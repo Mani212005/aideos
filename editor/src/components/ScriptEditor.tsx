@@ -35,7 +35,7 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
-import { sceneCanvas } from "../../../backend/scriptIntake";
+import { sceneFilmParts } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -52,6 +52,8 @@ interface ScriptEditorProps {
 }
 
 const DEFAULT_VOICE_ID = "vcd-my-voice";
+/** The most chapters the film schema takes. */
+const MAX_CHAPTERS = 12;
 
 const VOICES = [
   // OWNER CLONED VOICE (LOCAL VCD SERVICE)
@@ -645,11 +647,10 @@ export function ScriptEditor({
         return;
       }
 
-      const updatedFilm: Film = {
-        ...film,
-        canvas: sceneCanvas(data),
-        shots: data.shots,
-      };
+      const parts = sceneFilmParts(data);
+      // A film has room for so many chapters; a story with more sections keeps the ones it had.
+      const chapters = parts.chapters.length > MAX_CHAPTERS ? film.chapters : parts.chapters;
+      const updatedFilm = { ...film, ...parts, chapters } as Film;
 
       onUpdateFilm(updatedFilm);
 

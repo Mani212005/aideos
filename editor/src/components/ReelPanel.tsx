@@ -164,11 +164,11 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           <section aria-label="Reel checks" className="space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-semibold">Checks</h3>
-            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report ? <p className="flex items-center gap-1.5 text-xs">
+            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report && data.cut ? <p className="flex items-center gap-1.5 text-xs">
               {report.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <CircleAlert className="h-3.5 w-3.5 text-danger" />}
               Reel cut check: {report.ok ? "pass" : "needs attention"}
             </p> : <p className="text-xs text-ink-mute">Cut checks are unavailable until a reel cut exists.</p>}
-            {report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
+            {data.cut && report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{finding.rule}{finding.shotId ? ` · ${finding.shotId}` : ""}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
