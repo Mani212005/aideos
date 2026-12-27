@@ -18,7 +18,7 @@ import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import type { ProductionRequest } from "../pipeline/types";
 import { attachVoiceBoothTake, type VoiceBoothAttachResult } from "../preview/voiceBoothRoutes";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { buildTimeline } from "../../src/dl/camera";

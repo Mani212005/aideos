@@ -43,10 +43,6 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
   const spec: VideoJobSpec = {
     prompt: promptText.replace(/\s*\n+\s*/g, ' ').trim(),
     seconds: Math.min(Math.max(seconds, 3), 8),
-    width: 832,
-    height: 480,
-    fps: 16,
-    modelProfile: 'small',
   };
 
   const handle = await engine.submit(spec);

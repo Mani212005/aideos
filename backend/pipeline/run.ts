@@ -187,10 +187,6 @@ async function renderOneClip(
     prompt: buildFootagePrompt(request.prompt),
     negativePrompt: FOOTAGE_NEGATIVE,
     seconds: request.seconds,
-    width: 832,
-    height: 480,
-    fps: 16,
-    modelProfile: "small" as const,
   };
 
   const handle = await engine.submit(spec);
