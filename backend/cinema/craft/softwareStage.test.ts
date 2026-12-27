@@ -1,5 +1,5 @@
 /**
- * File Description: Behaviour tests for the Cinema software stage: opt-in key-lamp shadows, lighter cut edges, sheared-wall shading, supersampled edges and banded rendering.
+ * File Description: Behaviour tests for the Cinema software stage: opt-in key-lamp shadows, lighter cut edges, sheared-wall shading, supersampled edges, banded rendering and per-frame shadow reuse.
  * Inputs and outputs: Small hand-built stage frames -> assertions on rendered RGBA pixels.
  * Used by: bun run test (backend/**\/*.test.ts).
  */
@@ -161,4 +161,27 @@ test("rendering a frame in row bands gives the same bytes as rendering it whole"
   const bands = [[0, 37], [37, 100], [100, 101], [101, HEIGHT]].map(([a, b]) => renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT, a, b));
   assert.ok(Buffer.concat(bands).equals(whole));
   assert.throws(() => renderFrameSoftware(frame, ATLAS, WIDTH, HEIGHT, 10, 10), /Invalid row range/);
+});
+
+test("interleaving the bands of two shadowed frames never reuses one frame's lamp shadow for the other", () => {
+  // The card sits on opposite sides in the two frames, so a stale shadow map would darken the wrong part of the sheet.
+  const shadowed = (cardX: number) => {
+    const stage = new CinemaStageBuilder(ATLAS_META, 0, WIDTH, HEIGHT);
+    stage.cam({ dist: 10, zoom: 0.5, shadow: 1, lampSize: 0.05 });
+    stage.box([0, 0, 0], [12, 8, 0.1], GROUND, { shine: 0 });
+    stage.box([cardX, 0, 1.2], [1.2, 1.2, 0.05], CARD, { shine: 0 });
+    return stage.pack();
+  };
+  const left = shadowed(-2);
+  const right = shadowed(2);
+  const wholeLeft = renderFrameSoftware(left, ATLAS, WIDTH, HEIGHT);
+  const wholeRight = renderFrameSoftware(right, ATLAS, WIDTH, HEIGHT);
+  assert.ok(!wholeLeft.equals(wholeRight));
+  const half = HEIGHT / 2;
+  const leftTop = renderFrameSoftware(left, ATLAS, WIDTH, HEIGHT, 0, half);
+  const rightTop = renderFrameSoftware(right, ATLAS, WIDTH, HEIGHT, 0, half);
+  const leftBottom = renderFrameSoftware(left, ATLAS, WIDTH, HEIGHT, half, HEIGHT);
+  const rightBottom = renderFrameSoftware(right, ATLAS, WIDTH, HEIGHT, half, HEIGHT);
+  assert.ok(Buffer.concat([leftTop, leftBottom]).equals(wholeLeft));
+  assert.ok(Buffer.concat([rightTop, rightBottom]).equals(wholeRight));
 });

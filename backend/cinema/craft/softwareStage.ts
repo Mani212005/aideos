@@ -448,8 +448,12 @@ export function downsampleRgba(src: Buffer, srcW: number, srcH: number, ss: numb
   return out;
 }
 
-/** Key-lamp depth maps already built for a frame, so each strip of one frame reuses its map. */
-const shadowMapCache = new WeakMap<Buffer, ShadowMap | null>();
+/**
+ * The key-lamp depth map of the most recently rendered frame, so the strips of one frame (rendered back to back) share it.
+ * Only one map is kept: callers hold every packed frame for a whole film, so a per-frame cache would keep a 16 MB map alive for each frame.
+ */
+let shadowMapFrame: Buffer | null = null;
+let shadowMapLast: ShadowMap | null = null;
 
 // Renders one packed Cinema frame deterministically in pure TypeScript; with a row range it renders only rows [rowStart, rowEnd) of the full frame, byte for byte.
 export function renderFrameSoftware(
@@ -511,11 +515,11 @@ export function renderFrameSoftware(
 
   // 2. Rasterize all 6 faces of each 3D box instance with Z-buffering, directional softbox shading and optional key-lamp shadows.
   const [lx, ly, lz] = KEY_LIGHT;
-  let shadowMap = shadowMapCache.get(buf);
-  if (shadowMap === undefined) {
-    shadowMap = buildShadowMap(floats, boxCount, params[20], params[21]);
-    shadowMapCache.set(buf, shadowMap);
+  if (shadowMapFrame !== buf) {
+    shadowMapLast = buildShadowMap(floats, boxCount, params[20], params[21]);
+    shadowMapFrame = buf;
   }
+  const shadowMap = shadowMapLast;
   const gbuf: ShadowGBuffer | null = shadowMap
     ? { depth: new Float32Array(pixelCount), face: new Int32Array(pixelCount).fill(-1), lamp: new Float32Array(pixelCount * 3), normals: [] }
     : null;
