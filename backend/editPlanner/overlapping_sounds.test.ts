@@ -15,6 +15,7 @@ import { applyEditProgram } from "./interpreter";
 import { validateEditProgram } from "./validator";
 import { describeChange } from "../studioChat/changes";
 import type { EditOp } from "./schema";
+import { closeAudioGapWithDependencies } from "../timeline/voiceover_engine";
 
 function filmWithCloseSfx(): Film {
   const base = loadFixtureFilm("fixture-canvas-a");
@@ -141,13 +142,53 @@ test("shifting pre-existing overlapping subtitles with an earlier cut is accepte
   const subA = applied.film.clips.find((c) => c.id === "sub-a")!;
   const subB = applied.film.clips.find((c) => c.id === "sub-b")!;
   assert.equal(subA.position, 4);
-  assert.ok(subB.position >= 5, `expected sub-b shifted left, got ${subB.position}`);
+  assert.equal(subB.position, 5, "a cut of 1 s before both subtitles moves each 1 s earlier, so their overlap stays as it was");
 
   // When both overlapping clips shift left by the exact same amount (timestamps change, overlap length unchanged), it is not a new problem.
   const shifted = structuredClone(layered);
   shifted.clips.find((c) => c.id === "sub-a")!.position = 4;
   shifted.clips.find((c) => c.id === "sub-b")!.position = 5;
   assert.equal(newLayeredFilmProblems(layeredFilmProblems(layered), layeredFilmProblems(shifted)).length, 0);
+});
+
+test("a cut in the middle of the film, before two overlapping subtitles, moves both by the cut and keeps their overlap", () => {
+  const layered = convertFilmToLayeredFilm(loadFixtureFilm("fixture-canvas-a"));
+  layered.clips = layered.clips.filter((c) => c.layerId !== "layer-subtitles-main");
+  layered.clips.push(
+    { id: "sub-a", layerId: "layer-subtitles-main", position: 5, start: 0, end: 2.5, kind: "subtitle", payload: { text: "First" }, opacity: 1, volume: 1 },
+    { id: "sub-b", layerId: "layer-subtitles-main", position: 6, start: 0, end: 2, kind: "subtitle", payload: { text: "Second" }, opacity: 1, volume: 1 },
+  );
+  const context = buildEditContext(layered, [], [], [], { fps: layered.fps, durationSec: 12, accent: layered.accent });
+  const applied = applyEditProgram(layered, [{ op: "trim_range", fromSec: 2, toSec: 3 }], context);
+  assert.equal(applied.rejected.length, 0, applied.rejected.map((r) => r.reason).join("\n"));
+  const at = (id: string) => applied.film.clips.find((c) => c.id === id)!.position;
+  assert.deepEqual([at("sub-a"), at("sub-b")], [4, 5]);
+});
+
+test("a cut before two overlapping sound effects moves both by the cut and keeps their overlap", () => {
+  const layered = convertFilmToLayeredFilm(filmWithCloseSfx());
+  const sounds = (film: typeof layered) => film.clips.filter((c) => c.id.startsWith("clip-soundtrack-sfx-")).map((c) => ({ id: c.id, position: c.position, end: Number((c.position + c.end - c.start).toFixed(3)) }));
+  const before = sounds(layered);
+  assert.equal(before.length, 2);
+  assert.ok(before[1].position < before[0].end, "the two sounds overlap before the cut");
+  const context = buildEditContext(layered, [], [], [], { fps: layered.fps, durationSec: 12, accent: layered.accent });
+  const applied = applyEditProgram(layered, [{ op: "trim_range", fromSec: 0, toSec: 1 }], context);
+  assert.equal(applied.rejected.length, 0, applied.rejected.map((r) => r.reason).join("\n"));
+  assert.deepEqual(sounds(applied.film), before.map((s) => ({ id: s.id, position: Number((s.position - 1).toFixed(3)), end: Number((s.end - 1).toFixed(3)) })));
+});
+
+test("a ripple still pushes apart an overlap that it makes itself", () => {
+  const layered = convertFilmToLayeredFilm(loadFixtureFilm("fixture-canvas-a"));
+  layered.clips = layered.clips.filter((c) => c.layerId !== "layer-subtitles-main");
+  layered.clips.push(
+    { id: "sub-in-gap", layerId: "layer-subtitles-main", position: 3, start: 0, end: 1, kind: "subtitle", payload: { text: "In the gap" }, opacity: 1, volume: 1 },
+    { id: "sub-after", layerId: "layer-subtitles-main", position: 4.5, start: 0, end: 1, kind: "subtitle", payload: { text: "After" }, opacity: 1, volume: 1 },
+  );
+  // Closing 2 s at 2 s lands the first subtitle at 2 s and would put the second at 2.5 s, over it: a new overlap, so it waits until 3 s.
+  const { film } = closeAudioGapWithDependencies(layered, 2, 2);
+  const at = (id: string) => film.clips.find((c) => c.id === id)!.position;
+  assert.equal(at("sub-in-gap"), 2);
+  assert.equal(at("sub-after"), 3);
 });
 
 test("making an existing overlapping subtitle pair overlap more is refused", () => {
