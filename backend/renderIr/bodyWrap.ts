@@ -7,7 +7,7 @@
  * single precision as Blink does; a paragraph longer than four lines is re-broken over its last four only. Pure: no I/O.
  * Inputs and outputs: the words, each break's positions (the paragraph's width up to the word's end, and up to the start of the
  * next word), the available width and the font size -> the lines, as the index of each line's first word.
- * Used by: backend/renderIr/emit.ts (the Body block of a text card).
+ * Used by: backend/renderIr/emitBody.ts (the Body block of a text card).
  */
 
 /** Blink's `kMaxLinesForOptimal`: `text-wrap: pretty` optimises paragraphs of at most this many lines. */
