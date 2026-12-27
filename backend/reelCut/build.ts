@@ -10,7 +10,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
-import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
+import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
 import { checkDesignAgainstLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
@@ -287,9 +287,9 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     if (!report.ok) throw new Error(formatReelReport(report));
     const cut = reelCutSchema.parse(raw);
     const own = await keptOwnNarration(pkg, cut.shots.flatMap((entry) => ("drop" in entry ? [] : [entry.narration])), "short");
-    const recorded = readNarrationVoice(pkg);
-    const voice = recorded && pacedVoice(recorded, long.production);
-    if (!own && !voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
+    const known = filmNarrationVoice(long, pkg);
+    const voice = known && pacedVoice(known, long.production);
+    if (!own && !voice) throw new Error("The Short speaks its own shorter text, and the voice of this film cannot be used for that. Choose another voice on the Words page, generate the voiceover again, then make the Short.");
     // Numbered headings: a shot is often named by its opening words, and a heading like that counts as one the narrator would read aloud.
     const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [entry.narration]).map((words, index) => `## Scene ${index + 1}\n[NARRATION]\n${words}\n`).join("\n");
     options.onProgress?.(own ? "cutting the reel's narration from the owner's recording" : "narrating the reel in the long cut's voice and speed");

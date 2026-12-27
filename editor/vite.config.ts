@@ -978,9 +978,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
               return;
             }
 
-            const pkgDir = path.join(videosDir, projectId);
-            writeScriptWithLog(pkgDir, scriptToBuild);
-
             traceBus.recordStep({
               phase: "authoring",
               source: "pipeline",

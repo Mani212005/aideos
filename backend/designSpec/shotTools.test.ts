@@ -37,14 +37,14 @@ test("ShotTools: the overview exposes cast and per-shot treatments", () => {
   assert.equal(overview.lookError, null);
 });
 
-test("ShotTools: captain approval is persisted to look.json", () => {
+test("ShotTools: the approval is persisted to look.json", () => {
   const planFile = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed/design/look.json");
   const original = fs.readFileSync(planFile, "utf8");
   try {
     const approved = approveLookPlan("speculative-decoding-designed");
     const saved = JSON.parse(fs.readFileSync(planFile, "utf8"));
-    assert.equal(approved.approval?.captain, "Captain");
-    assert.equal(saved.approval.captain, "Captain");
+    assert.equal(approved.approval?.captain, "owner");
+    assert.equal(saved.approval.captain, "owner");
   } finally {
     fs.writeFileSync(planFile, original, "utf8");
   }
