@@ -3,7 +3,7 @@
  * answer looks like. Every place that asks (the Studio start box, `aideos vision`, the MCP tool and the message of a
  * refused run) reads its questions from here.
  * Inputs and outputs: raw answers -> checked VisionAnswers, or an error that names each open question; answers -> plain text.
- * Used by: backend/vision/{store,cli}.ts, backend/mcp/visionTools.ts, backend/filmContext.ts, editor/src/components/shell/VisionForm.tsx.
+ * Used by: backend/vision/{store,cli}.ts, backend/mcp/visionTools.ts, backend/filmContext.ts, backend/server/routes/projects.ts, editor/src/components/shell/VisionForm.tsx.
  */
 
 import { z } from "zod";

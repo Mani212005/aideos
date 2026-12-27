@@ -96,7 +96,6 @@ const LEGACY_FILM_PATHS = [
   "backend/study/run.ts",
   "backend/videoPackageLoader.ts",
   "backend/youtube/store.ts",
-  "editor/vite.config.ts",
   "scripts/ci.ts",
   "scripts/intelligibility/round_trip.ts",
   "scripts/release.ts",

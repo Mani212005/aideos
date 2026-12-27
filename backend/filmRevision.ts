@@ -5,7 +5,7 @@
  * by writing film.json, so no writer has to cooperate to bump a counter, and the film store refuses a write based on another one.
  * Inputs and outputs: film.json contents or a Film, a base revision and the current revision -> a
  * revision string or a write/stale decision.
- * Used by: editor/vite.config.ts (save endpoint), backend/server/studioFilms.ts (studio writes, file watcher), backend/agentBridge/traceBus.ts,
+ * Used by: backend/server/routes/projects.ts (save endpoint), backend/server/studioFilms.ts (studio writes, file watcher), backend/agentBridge/traceBus.ts,
  * backend/pipeline/filmStore.ts, backend/filmSyncMachine.test.ts. The editor treats a revision as an opaque string.
  */
 
