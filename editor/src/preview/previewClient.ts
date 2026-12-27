@@ -52,12 +52,12 @@ async function failure(response: Response, what: string): Promise<Error> {
 export async function openPreviewSession(
   film: Film,
   format: PreviewFormat,
-  options: { refresh?: string; visibility?: { prop?: string }; signal?: AbortSignal } = {},
+  options: { refresh?: string; signal?: AbortSignal } = {},
 ): Promise<PreviewSession> {
   const response = await fetch("/api/preview/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ film, format, ...(options.refresh ? { refresh: options.refresh } : {}), ...(options.visibility ? { visibility: options.visibility } : {}) }),
+    body: JSON.stringify({ film, format, ...(options.refresh ? { refresh: options.refresh } : {}) }),
     signal: options.signal,
   });
   // Retrying cannot change the page origin. Keep allowed hosted previews on the normal session path.
