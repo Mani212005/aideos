@@ -1,5 +1,5 @@
 /**
- * File Description: Mounts the editor's native film preview (FilmPreviewCanvas) at native composition size, paused, with an ordinary seek button and a test-only stage visibility override, so journeys capture exactly what the Studio preview draws.
+ * File Description: Mounts the editor's native film preview (FilmPreviewCanvas) at native composition size, paused, with an ordinary seek button, so journeys capture exactly what the Studio preview draws.
  * Inputs and outputs: query parameters (film, format Long or Reel, frame, autoCaptions) and the film API -> a paused native preview whose canvas carries the drawn exact frame in `data-stage-frame`.
  * Used by: player.html and the J3 preview/export and J13 caption journeys (backend/journeys/playerFrames.ts); excluded from the production editor entry point.
  */
@@ -23,18 +23,12 @@ const width = format === "reel" ? 1080 : 1920;
 const height = format === "reel" ? 1920 : 1080;
 const initialFrame = Number(query.get("frame") ?? "0");
 
-// Exposes seek and isolated visibility controls outside the captured picture.
+// Exposes a seek control outside the captured picture.
 function FramePlayer() {
   const controller = usePreviewController();
-  const [visibility, setVisibility] = React.useState<{ prop?: string }>({});
-  React.useEffect(() => {
-    const update = (event: Event) => setVisibility((event as CustomEvent<{ prop?: string }>).detail);
-    window.addEventListener("aideos-test-stage-visibility", update);
-    return () => window.removeEventListener("aideos-test-stage-visibility", update);
-  }, []);
   return <>
     <div style={{ width, height }}>
-      <FilmPreviewCanvas controller={controller} film={film} format={format} initialFrame={initialFrame} visibility={visibility} />
+      <FilmPreviewCanvas controller={controller} film={film} format={format} initialFrame={initialFrame} />
     </div>
     <input id="frame" aria-label="Absolute frame" type="number" defaultValue={initialFrame} />
     <button id="seek" onClick={() => controller.seekToFrame(Number((document.getElementById("frame") as HTMLInputElement).value))}>Seek to frame</button>
