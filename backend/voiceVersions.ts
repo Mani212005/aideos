@@ -1,12 +1,15 @@
 /**
  * File Description: Keeps the narration of a film together with the film. When a line is spoken again, the narration before it and after it are kept under the voice version their films name. A film that goes back to an earlier version (Undo in the chat or with the arrow of the Studio) takes the narration of that version with it, so the picture never plays to another voice than its own.
  * Inputs and outputs: a package folder and the film's voice version -> copies in voiceover_versions/, and the narration files, the script line and the films beside the design put back from them.
- * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts, editor/vite.config.ts (api/generate-voiceover).
+ * Used by: backend/spokenLine.ts, backend/pipeline/filmStore.ts, backend/studioChat/chat.ts, editor/vite.config.ts (api/generate-voiceover).
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../src/dl/schema";
+import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
+import { followWords } from "./designSpec/followWords";
+import { writeJsonAtomic } from "./fsAtomic";
 import { narrationLogPath, readScriptText, writeScriptWithLog } from "./narrationLog";
 import { changeScriptLine, scriptLines } from "./storyScript";
 
@@ -94,10 +97,30 @@ export function holdVoice(pkgDir: string): () => void {
   };
 }
 
-// Puts the kept narration of a film back into its package.
-function restoreVoiceVersion(pkgDir: string, film: Film): void {
+// Puts the kept narration of a film back into its package, with the design that was kept with it when that is wanted.
+function restoreVoiceVersion(pkgDir: string, film: Film, withDesign = true): void {
+  const dir = dirOf(pkgDir, film), cued = withDesign ? CUED.filter((one) => fs.existsSync(path.join(dir, one))) : [];
+  for (const name of [...FILES, ...cued]) copyFile(path.join(dir, name), path.join(pkgDir, name));
+}
+
+/** Moves the cues of a film's design from the words of one film to those of another. */
+export function followDesign(pkgDir: string, from: Film, to: Film): void {
+  const says = (film: Film) => new Map(film.shots.map(({ id, scriptText }) => [id, stripSpokenMarkup(scriptText ?? "")]));
+  const [before, after] = [says(from), says(to)];
+  const scenes = new Map([...after].filter(([id, text]) => before.has(id) && before.get(id) !== text).map(([id, text]) => [id, { before: before.get(id)!, after: text }]));
+  for (const file of CUED.map((name) => path.join(pkgDir, name)).filter((one) => fs.existsSync(one))) {
+    const design: unknown = JSON.parse(fs.readFileSync(file, "utf8")), followed = followWords(design, scenes);
+    if (JSON.stringify(followed) !== JSON.stringify(design)) writeJsonAtomic(file, followed);
+  }
+}
+
+/** Whether somebody changed the design since the voice of this film was put in; a voice that was never changed, or whose design was not kept, tells nothing. */
+export function designChangedSince(pkgDir: string, film: Film): boolean {
   const dir = dirOf(pkgDir, film);
-  for (const name of [...FILES, ...CUED.filter((one) => fs.existsSync(path.join(dir, one)))]) copyFile(path.join(dir, name), path.join(pkgDir, name));
+  return CUED.some((name) => {
+    const [kept, now] = [dir, pkgDir].map((at) => path.join(at, name));
+    return fs.existsSync(kept) && !(fs.existsSync(now) && fs.readFileSync(kept).equals(fs.readFileSync(now)));
+  });
 }
 
 /**
@@ -107,8 +130,11 @@ function restoreVoiceVersion(pkgDir: string, film: Film): void {
 export function followVoiceVersion(pkgDir: string, from: Film, to: Film): (() => void) | null {
   if (from.voiceover?.version === to.voiceover?.version || !from.voiceover || !to.voiceover || !fs.existsSync(path.join(dirOf(pkgDir, to), "voiceover.wav"))) return null;
   const script = readScriptText(pkgDir), [said, says] = [scriptOf(pkgDir, from) ?? script, scriptOf(pkgDir, to)!];
+  // A design that was changed since stays, with its cues on the words of the other version.
+  const changed = designChangedSince(pkgDir, from);
   keepVoiceVersion(pkgDir, from, script);
-  restoreVoiceVersion(pkgDir, to);
+  restoreVoiceVersion(pkgDir, to, !changed);
+  if (changed) followDesign(pkgDir, from, to);
   // Only the lines the two versions speak differently change; what the owner wrote in the script since stays.
   const [old, next] = [scriptLines(said), scriptLines(says)];
   const now = script === said ? says : old.length === next.length ? withLines(script, old.flatMap((before, i) => (before === next[i] ? [] : [{ before, after: next[i] }]))) : script;

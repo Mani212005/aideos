@@ -11,7 +11,6 @@ import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
 import { buildDesign, buildFaults } from "./designSpec/build";
-import { followWords } from "./designSpec/followWords";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
 import { respeakFilm, RespeakError, respokenSpan, type Respoken, type SpokenTrack } from "./filmRespeak";
 import { writeJsonAtomic } from "./fsAtomic";
@@ -25,7 +24,7 @@ import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { resampleLinear } from "./voiceLines";
 import { floatToPcm16, pcm16ToWav, wavDataChunk } from "./voiceSynthesis";
-import { changeVoice } from "./voiceVersions";
+import { changeVoice, followDesign } from "./voiceVersions";
 
 /** Where the changed line is in the film. */
 export interface SpokenAt {
@@ -154,20 +153,14 @@ function designProblem(filmId: string, pkgDir: string): string | null {
 
 /** Writes a film that follows a new line, with its design on the new words. A design that built before and does not build with them any more would stop every later change, so then the film goes back and the line is refused. */
 function writeAlong(stored: StoredFilm, { film, ...others }: ReturnType<typeof moveAlong>, pkgDir: string, builtBefore: boolean): Film {
-  const says = (one: Film) => new Map(one.shots.map(({ id, scriptText }) => [id, stripSpokenMarkup(scriptText ?? "")]));
-  const [before, after] = [says(stored.film), says(film)];
-  const scenes = new Map([...after].filter(([id, text]) => before.has(id) && before.get(id) !== text).map(([id, text]) => [id, { before: before.get(id)!, after: text }]));
-  for (const file of ["design/design.json", "design/look.json"].map((name) => path.join(pkgDir, name)).filter((one) => fs.existsSync(one))) {
-    const design: unknown = JSON.parse(fs.readFileSync(file, "utf8")), followed = followWords(design, scenes);
-    if (JSON.stringify(followed) !== JSON.stringify(design)) writeJsonAtomic(file, followed);
-  }
+  followDesign(pkgDir, stored.film, film);
   const handEdited = isHandEdited(film.id);
   const written = writeFilm(film.id, film, { owner: false, baseRev: stored.rev, ...others });
   const problem = builtBefore ? designProblem(film.id, pkgDir) : null;
   if (problem === null) return written;
   undoFilm(film.id, { text: stored.text!, handEdited }, readStoredFilm(film.id)!.rev);
   console.error(`[spoken line] The design of ${film.id} does not build with the new line:\n${problem}`);
-  throw new RespeakError("The pictures of this film cannot follow the new line, so nothing was changed. Words closer to the old ones may work.");
+  throw new RespeakError("The pictures of this film cannot follow the new line, so nothing in the film was changed. Words closer to the old ones may work.");
 }
 
 /** Says what changing a line would do. Nothing is written; a line that cannot be changed is refused with the reason. */
@@ -339,6 +332,7 @@ export function stopWaiting(filmId: string, change: { before: string; after: str
 /**
  * Puts the owner's newest recording of single lines into a film that their recording already speaks, and moves the film along.
  * Null when the film was spoken by another voice before, or its lines are not the same ones: such a film is timed anew.
+ * A line the film cannot take is refused; the recording stays in the Voice Booth.
  */
 export function respeakFromRecording(filmId: string, texts: readonly string[] = scriptLines(readScriptText(resolvePackageDir(filmId))), beforeReplacing: () => void = () => {}): { narration: ProduceAudioResult; at: SpokenAt } | null {
   const pkgDir = resolvePackageDir(filmId), stored = readStoredFilm(filmId);
@@ -357,11 +351,16 @@ export function respeakFromRecording(filmId: string, texts: readonly string[] = 
     lines: next.segments.flatMap(({ text }, i) => (plain(text) === plain(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
     version: Date.now().toString(),
   };
-  const along = moveAlong(stored.film, respoken), builds = designProblem(filmId, pkgDir) === null;
-  let narration!: ProduceAudioResult;
-  const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
-    narration = publishOwnNarration(pkgDir, texts, beforeReplacing);
-    return along.film === stored.film ? along.film : writeAlong(stored, along, pkgDir, builds);
-  });
-  return { narration, at: whereNow(written, respoken) };
+  try {
+    const along = moveAlong(stored.film, respoken), builds = designProblem(filmId, pkgDir) === null;
+    let narration!: ProduceAudioResult;
+    const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
+      narration = publishOwnNarration(pkgDir, texts, beforeReplacing);
+      return along.film === stored.film ? along.film : writeAlong(stored, along, pkgDir, builds);
+    });
+    return { narration, at: whereNow(written, respoken) };
+  } catch (error) {
+    if (error instanceof RespeakError) throw new RespeakError(`${error.message} Your recording is kept in the Voice Booth.`);
+    throw error;
+  }
 }

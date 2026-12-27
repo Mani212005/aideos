@@ -16,10 +16,13 @@ import { applyEditProgram } from "./editPlanner/interpreter";
 import type { LineSynthesizer } from "./endCard/voice";
 import { RespeakError } from "./filmRespeak";
 import { afterFailedBuild } from "./mcp/filmFileTools";
-import { distributeWordTimings } from "./pcm";
+import { distributeWordTimings, encodeWav, type TimedWord } from "./pcm";
 import { FILMS_DIR, readStoredFilm, writeFilm } from "./pipeline/filmStore";
-import { speakLine } from "./spokenLine";
+import { attachVoiceBoothTake } from "./preview/voiceBoothRoutes";
+import { planSpokenLine, speakLine } from "./spokenLine";
 import { describeChange } from "./studioChat/changes";
+import { sayLine, undoMessage, viewChat } from "./studioChat/chat";
+import { readConversation, takeSnapshot, writeConversation } from "./studioChat/store";
 import { filesOf, voiceWav } from "./testSupport/designedFilm";
 import { filmFrom } from "./testSupport/fixtureFilms";
 import { forAll, pick, randInt } from "./testSupport/propertyTest";
@@ -78,7 +81,82 @@ test("new words the pictures cannot follow are refused, and every file is as it 
   await assert.rejects(say("Fog came in the night."), RespeakError);
   const after: Record<string, string> = files();
   assert.deepEqual([...new Set([...Object.keys(before), ...Object.keys(after)])].filter((name) => after[name] !== (before as Record<string, string>)[name]), []);
+});
 
+// Records words as a finished Booth take: a tone for every word. Without times of their own they come in a steady rhythm.
+function record(pkg: string, said: string | TimedWord[], n: number) {
+  const rate = 8000, words = typeof said === "string" ? said.split(" ").map((word, i) => ({ word, start: 0.3 * (i + 1), end: 0.3 * (i + 2) - 0.03 })) : said;
+  const samples = new Float32Array(Math.round((words[words.length - 1].end + 0.3) * rate));
+  for (const { start, end } of words) for (let i = Math.round(start * rate); i < end * rate; i += 1) samples[i] = 0.2 * Math.sin((2 * Math.PI * (200 + 50 * n) * i) / rate);
+  const takeId = `long-20261227T12000${n}Z-abcde${n}`, dir = path.join(pkg, "voice-booth/takes", takeId), master = path.join(dir, "master.wav");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(master, encodeWav(samples, rate));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording" }));
+  return { takeId, words, master };
+}
+
+// The new line of a chat message, agreed to by the owner.
+function agreed(id: string, messageId: string, after: string) {
+  writeConversation(id, { ...readConversation(id), messages: [...readConversation(id).messages, { id: messageId, at: new Date().toISOString(), text: "Other words, please.", pictures: [], state: "answered", spoken: { ...planSpokenLine(id, LINE, after), state: "offered" } }] });
+  sayLine(id, messageId);
+  return () => viewChat(id).messages.find((one) => one.id === messageId)!;
+}
+
+test("a line the owner recorded and the pictures cannot follow: the recording stays, the film is as it was, and other words work", async (t) => {
+  const { id, pkg, read, stored } = keeper(t);
+  // A film whose scenes were never moved in the Studio: they are placed by their lengths alone.
+  const { film: moved, rev } = stored();
+  writeFilm(id, { ...moved, shots: moved.shots.map(({ start: _start, end: _end, position: _position, startSec: _startSec, ...shot }) => shot) }, { owner: true, baseRev: rev });
+  const whole = record(pkg, (JSON.parse(read("voiceover_words.json")) as { words: TimedWord[] }).words, 1);
+  assert.equal((await attachVoiceBoothTake({ filmId: id, takeId: whole.takeId, align: () => whole.words })).captions.status, "retimed");
+  const status = buildDesign(id);
+  assert.equal(status.state, "passed", buildFaults(status).join("\n"));
+  // The log of the script rightly tells of the line that waited, so it is left out.
+  const files = (): Record<string, string> => ({ ...filesOf(pkg), "narration_log.json": "", script: read("script.md"), voice: fs.readFileSync(path.join(pkg, "voiceover.wav")).toString("base64") });
+  const before = files(), refused = "Fog came in the night.";
+  const message = agreed(id, "m-refused", refused);
+  assert.equal(message().spoken?.state, "recording");
+  const take = record(pkg, refused, 2), bytes = fs.readFileSync(take.master);
+  await assert.rejects(attachVoiceBoothTake({ filmId: id, takeId: take.takeId, readScript: `[NARRATION] ${refused}`, align: () => take.words }), /nothing in the film was changed\..*Your recording is kept in the Voice Booth\./);
+  const after = files();
+  assert.deepEqual([...new Set([...Object.keys(before), ...Object.keys(after)])].filter((name) => after[name] !== before[name]), []);
+  assert.ok(fs.readFileSync(take.master).equals(bytes));
+  // The Booth still knows the line, so it is not asked for again, and the chat says why the film did not take it.
+  assert.equal(message().spoken?.state, "offered");
+  assert.match(message().spoken?.problem ?? "", /Your recording is kept/);
+  assert.equal(planSpokenLine(id, LINE, refused).needsRecording, false);
+
+  const other = LINE.replace("nobody else saw", "nobody notices"), second = agreed(id, "m-second", other);
+  const again = record(pkg, other, 3);
+  assert.equal((await attachVoiceBoothTake({ filmId: id, takeId: again.takeId, readScript: `[NARRATION] ${other}`, align: () => again.words })).captions.status, "retimed");
+  assert.equal(second().spoken?.state, "said");
+  assert.match(stored().film.shots[1].scriptText ?? "", /nobody notices/);
+  assert.equal(buildDesign(id).state, "passed");
+  assert.ok(fs.readFileSync(take.master).equals(bytes));
+});
+
+test("taking new words back keeps a design that was changed after them", async (t) => {
+  const { id, pkg, read, say, stored } = keeper(t);
+  const design = path.join(pkg, "design/design.json"), was = { design: read("design/design.json"), film: stored().film };
+  // The Studio's arrow saves the earlier film. Nobody touched the design, so the old one is back byte for byte.
+  await say(LINE.replace("nobody else saw", "nobody notices"));
+  writeFilm(id, was.film, { owner: true, baseRev: stored().rev });
+  assert.equal(read("design/design.json"), was.design);
+
+  const other = LINE.replace("nobody else saw", "nobody notices"), plan = planSpokenLine(id, LINE, other);
+  await say(other);
+  const changed = { ...JSON.parse(read("design/design.json")), brief: { ...JSON.parse(was.design).brief, concept: "A later idea" } };
+  fs.writeFileSync(design, JSON.stringify(changed, null, 2));
+  // The chat refuses, because its Undo brings every file of the design back.
+  writeConversation(id, { ...readConversation(id), messages: [{ id: "m-said", at: "2026-12-27T12:00:00.000Z", text: "Other words, please.", pictures: [], state: "answered", spoken: { ...plan, state: "said" }, change: { title: "Scene 2: its words", fromSec: 0, toSec: 1, afterRev: stored().rev } }] });
+  takeSnapshot(id, "m-said");
+  assert.throws(() => undoMessage(id, "m-said"), /design of the film was changed again after this/);
+  assert.deepEqual(JSON.parse(read("design/design.json")), changed);
+  // The arrow keeps the later idea, with its cues on the old words again.
+  writeFilm(id, was.film, { owner: true, baseRev: stored().rev });
+  assert.match(read("design/design.json"), /A later idea/);
+  assert.doesNotMatch(read("design/design.json"), /nobody notices/);
+  assert.equal(buildDesign(id).state, "passed");
 });
 
 test("a build names a sound that is not on this computer", (t) => {
