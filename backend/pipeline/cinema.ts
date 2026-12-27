@@ -1,11 +1,12 @@
 /**
  * File Description: Preflights narration-bound Cinema drafts and independent reel programs, records the film's music
- * choice in its manifest, and holds a manifest to the Style Scout look preset of the film's approved style recipe.
+ * choice in its manifest, and holds a manifest to the Style Scout look preset of the film's approved style recipe and to
+ * the frame rate of the film's cadence.
  * Inputs and outputs: package inputs, requested format and approved look preset -> authoring instructions or validated
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
-import type { ProductionControls } from "../../src/dl/productionControls";
+import { CADENCE_SPECS, type Cadence, type ProductionControls } from "../../src/dl/productionControls";
 import { withFilmContext } from "../filmContext";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +35,7 @@ import type { ProductionFormat } from "./types";
  * 4 levels each effect on what the export gate measures (its sound above 150 Hz, in the gate's window around the event)
  * and raises it until the gate hears it against the voice at that instant.
  */
-const CINEMA_MIX_VERSION = "cinema-mix/4";
+export const CINEMA_MIX_VERSION = "cinema-mix/4";
 
 // Describes the approved look preset for the brief: the exact palette and the ground each shot takes in turn.
 function presetBriefSection(preset: CinemaLookPreset): string {
@@ -69,6 +70,19 @@ export function cinemaPresetIssues(
   return issues;
 }
 
+// Returns the frame rate and picture hold of the film's cadence (a channel rule's, or the run's), or undefined without one.
+export function filmCadence(controls: ProductionControls | undefined): { id: Cadence; fps: number; holdFrames: number } | undefined {
+  return controls?.cadence ? { id: controls.cadence, ...CADENCE_SPECS[controls.cadence] } : undefined;
+}
+
+// Tells the author the film's cadence, or nothing when the film has none.
+function cadenceSection(controls: ProductionControls | undefined): string {
+  const cadence = filmCadence(controls);
+  if (!cadence) return "";
+  const hold = cadence.holdFrames > 1 ? `, and each drawn picture is held ${cadence.holdFrames} frames` : "";
+  return `\nThis film's cadence is fixed at ${cadence.id}: set \`"fps": ${cadence.fps}\` in the manifest${hold}. The check refuses another frame rate.\n`;
+}
+
 // Lists what the export gate will hold this film to, or nothing when its channel asks for none of it.
 function gateSection(controls: ProductionControls | undefined): string {
   const off = cinemaSwitchedOff(controls);
@@ -100,7 +114,7 @@ This film is cut from shots on a 3D stage. Read \`script.md\` and \`voiceover_wo
 - Formats: ${formats.join(", ")}. Long is 1920x1080, reel is 1080x1920.
 - A tall film with its own shots has its own manifest, \`reel/cinema/manifest.json\`. For its own narration, put \`words.json\` and \`voiceover.wav\` beside it, both together.
 - Every number on screen is said in the narration.
-${preset ? presetBriefSection(preset) : ""}
+${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}
 ## Every tool there is
 
 ${shortToolList()}
@@ -145,6 +159,10 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   if (format === "long" ? manifest.width <= manifest.height : manifest.height <= manifest.width) {
     throw new Error(`${format} requires a ${format === "long" ? "landscape" : "portrait"} Cinema manifest. Check --formats.`);
   }
+  const cadence = filmCadence(controls);
+  if (cadence && manifest.fps !== cadence.fps) {
+    throw new Error(`${manifestPath} sets fps ${manifest.fps}, but this film's cadence is ${cadence.id}, which renders at ${cadence.fps} fps. Set "fps": ${cadence.fps}.`);
+  }
   const presetIssues = preset ? cinemaPresetIssues(manifest, preset) : [];
   if (presetIssues.length) {
     throw new Error(`${manifestPath} leaves the approved "${preset!.name}" look: ${presetIssues.join("; ")}. See the approved style in cinema/BRIEF.md.`);
@@ -173,10 +191,14 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
-  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash]));
+  // A cadence joins the list only when the film has one, so a film without one keeps the identity it always had.
+  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, ...(cadence ? [cadence] : [])]));
   hash.update(cinemaSoundPlanIdentity(timeline));
   hash.update(fs.readFileSync(narrationWavPath));
-  return { ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate, shotCount: timeline.shots.length, durationSec: timeline.durationSec };
+  return {
+    ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate,
+    shotCount: timeline.shots.length, durationSec: timeline.durationSec, ...(cadence ? { cadence } : {}),
+  };
 }
 
 // Checks the manifest's music choice against the cached library and, when it names none, writes the default scorer's pick into it; returns true when it wrote.
