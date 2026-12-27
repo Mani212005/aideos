@@ -46,29 +46,20 @@ interface Job {
 /** Pulls the latest "frames a/b" count out of the native renderer's output; a frame is reported once it is drawn and encoded. */
 export function parseRenderProgress(text: string): {
   rendered?: number;
-  encoded?: number;
   total?: number;
 } {
-  const out: { rendered?: number; encoded?: number; total?: number } = {};
+  const out: { rendered?: number; total?: number } = {};
   for (const m of text.matchAll(/^frames\s+(\d+)\/(\d+)$/gm)) {
     out.rendered = Number(m[1]);
-    out.encoded = Number(m[1]);
     out.total = Number(m[2]);
   }
   return out;
 }
 
-/** Whole-job progress: rendering and encoding each count for half, and it reaches 1 only when the job is done. */
-export function progressFraction(
-  rendered: number,
-  encoded: number,
-  total: number,
-): number {
+/** Whole-job progress: the share of frames drawn and encoded, and it reaches 1 only when the job is done. */
+export function progressFraction(rendered: number, total: number): number {
   if (total <= 0) return 0;
-  return Math.min(
-    0.99,
-    (Math.min(rendered, total) + Math.min(encoded, total)) / (2 * total),
-  );
+  return Math.min(0.99, Math.min(rendered, total) / total);
 }
 
 /** Creates the studio registry; all preparation, cancellation and terminal-state ownership live in RenderJob. */
@@ -97,7 +88,6 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
         status: "preparing",
         progress: 0,
         renderedFrames: 0,
-        encodedFrames: 0,
         totalFrames: 0,
         filename: input.filename,
         startedAt: Date.now(),
@@ -112,18 +102,9 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
             snapshot.renderedFrames,
             seen.rendered,
           );
-        if (seen.encoded !== undefined)
-          snapshot.encodedFrames = Math.max(
-            snapshot.encodedFrames,
-            seen.encoded,
-          );
         snapshot.progress = Math.max(
           snapshot.progress,
-          progressFraction(
-            snapshot.renderedFrames,
-            snapshot.encodedFrames,
-            snapshot.totalFrames,
-          ),
+          progressFraction(snapshot.renderedFrames, snapshot.totalFrames),
         );
       };
       const machine = createRenderJob(

@@ -113,14 +113,7 @@ function clean(out: string): string {
 
 /** Run a shell command on the GPU box over ssh. */
 async function ssh(command: string, timeoutSec = 60): Promise<{ code: number; out: string }> {
-  if (hasKeyAuth()) {
-    return runProcess("ssh", [...sshOpts(["-o", "ConnectTimeout=15"]), `${user()}@${host()}`, command]);
-  }
-  return runExpect(
-    "ssh",
-    ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15", `${user()}@${host()}`, command],
-    timeoutSec,
-  );
+  return runTransfer("ssh", [...sshOpts(["-o", "ConnectTimeout=15"]), `${user()}@${host()}`, command], timeoutSec);
 }
 
 /** Copy a local file to the GPU box with scp. */
