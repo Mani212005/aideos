@@ -11,6 +11,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { filmDirection, productionCaptionsOff } from "../../src/dl/productionControls";
 import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { filmGuide } from "../filmGuide";
+import { filmToPlan } from "../designSpec/startingFilm";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
 import { GATE_RULES } from "../exportGate/rules";
@@ -102,6 +103,6 @@ export function writeLookBrief(filmId: string): string {
   const dir = path.join(pkgDir, "design");
   fs.mkdirSync(dir, { recursive: true });
   const briefFile = path.join(dir, "LOOK_BRIEF.md");
-  fs.writeFileSync(briefFile, withFilmContext(filmId, renderLookBrief(film)), "utf8");
+  fs.writeFileSync(briefFile, withFilmContext(filmId, renderLookBrief(filmToPlan(filmId, film))), "utf8");
   return briefFile;
 }

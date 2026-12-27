@@ -14,6 +14,7 @@ import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDo
 import { createCues, narrationTimingForFilm, type Cues } from "../sceneKit";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
+import { startingFilm } from "../designSpec/startingFilm";
 import { productionCaptionsOff } from "../../src/dl/productionControls";
 
 export type LookCheckRule =
@@ -253,7 +254,7 @@ function unreadableLook(filmId: string, message: string): LookCheckReport {
   };
 }
 
-// Checks look.json for a film package by slug or path.
+// Checks look.json for a film package by slug or path, against the film a build starts from.
 export function checkLookPlanById(filmId: string): LookCheckReport {
   const pkgDir = resolvePackageDir(filmId);
   const lookFile = path.join(pkgDir, "design", "look.json");
@@ -275,7 +276,7 @@ export function checkLookPlanById(filmId: string): LookCheckReport {
   const filmFile = path.join(pkgDir, "film.json");
   if (fs.existsSync(filmFile)) {
     try {
-      context.film = parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8")));
+      context.film = startingFilm(filmId, parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       auxiliaryFindings.push({
