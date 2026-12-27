@@ -1,5 +1,5 @@
 /**
- * File Description: Unit tests for scripts/check_knip.ts verifying finding normalization, baseline diffing (new findings fail, resolved baseline findings still pass), and baseline schema validation.
+ * File Description: Unit tests for scripts/check_knip.ts verifying finding normalization, baseline diffing (new findings fail, resolved baseline findings still pass), totals counted from the entries, and baseline schema validation.
  * Inputs and outputs: synthetic knip JSON reports and temporary baseline files -> assertions on diff and report formatting.
  * Used by: bun run test, npm test, CI unit job.
  */
@@ -77,10 +77,16 @@ test("diffKnipFindings fails only on NEW findings and lets resolved baseline ent
   assert.match(formatKnipReport([...baseline, "export:backend/new.ts:plantedUnused"], regressed), /FAIL: 1 new unused finding/);
 });
 
-test("committed scripts/knip-baseline.json parses cleanly and matches its own category counts", () => {
+test("the report counts its totals from the entries", () => {
+  const current = ["export:backend/a.ts:x", "export:backend/b.ts:y", "type:backend/a.ts:T"];
+  const report = formatKnipReport(current, diffKnipFindings(current, current));
+  assert.match(report, /total=3 \(export=2, type=1\), baseline-matched=3, new=0, resolved=0/);
+});
+
+test("committed scripts/knip-baseline.json parses cleanly and stores entries only, no totals", () => {
   const baseline = readBaseline(BASELINE_PATH);
   assert.equal(baseline.schema, "aideos.knip-baseline/1");
-  assert.deepEqual(baseline.counts, countByCategory(baseline.findings));
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"))), ["schema", "note", "findings"]);
 
   // Verify buildBaseline round-trips cleanly to disk.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-knip-test-"));
@@ -90,7 +96,7 @@ test("committed scripts/knip-baseline.json parses cleanly and matches its own ca
     fs.writeFileSync(file, JSON.stringify(built, null, 2));
     const loaded = readBaseline(file);
     assert.deepEqual(loaded.findings, ["file:a.ts", "file:b.ts"]);
-    assert.deepEqual(loaded.counts, { file: 2 });
+    assert.deepEqual(Object.keys(built), ["schema", "note", "findings"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
