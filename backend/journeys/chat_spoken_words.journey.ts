@@ -139,6 +139,9 @@ async function standInVoice(): Promise<{ url: string; close: () => void }> {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
 
+// The owner takes a moment to read: far longer than the 3 s after its message in which the Studio counts film updates as the agent's.
+const ownerReads = () => new Promise((resolve) => setTimeout(resolve, 10_000));
+
 // Waits for the Studio to have written something.
 async function waitUntil(done: () => boolean, what: string): Promise<void> {
   for (const end = Date.now() + 20_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
@@ -190,10 +193,13 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
     for (const text of [SCENE_BEATS[1], NEW_LINE, "The same voice says only this line again."]) assert.ok(await page.eval(says(text)), `the panel does not show: ${text}`);
     assert.deepEqual(filesOf(slug), start, "the film changed before the owner agreed");
+    // The owner reads the card before agreeing, and the change before taking it back, longer than the agent's message lasts.
+    await ownerReads();
     await page.clickButton("Change it");
     await page.waitFor(`document.querySelector('[data-testid="chat-change"], [data-testid="chat-spoken"] [role="alert"]')`, "the change to be shown", 60_000);
     assert.ok(await page.eval(says("Scene 2: its words")), String(await page.eval(`document.querySelector('[data-testid="film-chat"]').innerText`)));
     said = filesOf(slug);
+    await ownerReads();
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
     await page.waitFor(says("Undone. The film is as it was before."), "the Undo");
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");

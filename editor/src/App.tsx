@@ -335,10 +335,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  // Everything the agent writes for one message is one step in Undo.
+  // Everything the agent writes for one message is one step in Undo, and so is the new line it speaks when the owner says so.
   const { setChatEdit } = project;
-  const workingId = chat.working?.id;
-  const workingText = chat.working?.text;
+  const editing = chat.working ?? chat.messages.find((message) => message.spoken?.state === "speaking");
+  const workingId = editing?.id;
+  const workingText = editing?.text;
   useEffect(() => {
     if (!workingId || !workingText) return;
     setChatEdit({ messageId: workingId, label: `"${workingText.slice(0, 40)}"` });
