@@ -37,7 +37,7 @@ const change = (file: string, was: string, now: string) => ["aideos_change_file"
 const NEW_DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400"><g id="lamp"><circle id="bulb" cx="0" cy="0" r="40" fill="#635BFF"/></g></svg>`;
 const newLamp = (scale: string) => [
   ["aideos_write_file", { path: "visuals/lamp.svg", content: NEW_DRAWING }],
-  change("design/design.json", '"scale": 1.4,\n      "layer": 2\n    }', `"scale": 1.4,\n      "layer": 2\n    },\n    { "id": "lamp", "file": "visuals/lamp.svg", "position": [400, 300], "scale": ${scale}, "layer": 3 }`),
+  change("design/design.json", '"layer": 2,\n      "rotation": 0,\n      "opacity": 1\n    }', `"layer": 2,\n      "rotation": 0,\n      "opacity": 1\n    },\n    { "id": "lamp", "file": "visuals/lamp.svg", "position": [400, 300], "scale": ${scale}, "layer": 3 }`),
   ["aideos_design_build", {}],
 ];
 
@@ -76,6 +76,7 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     asked += 1;
     await page.waitFor(`document.querySelectorAll('[data-chat-state="answered"]').length === ${asked}`, name, 60_000);
     const answer = await page.eval<string>(`[...document.querySelectorAll('[data-chat-state="answered"]')].pop().innerText`);
+    assert.doesNotMatch(answer, /Nothing was changed/, `${name}: a change was refused`);
     assert.equal(await page.eval(`document.querySelectorAll('[data-testid="chat-change"]').length`), asked, `${name}: the film did not change. ${answer}`);
     return answer;
   };
