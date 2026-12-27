@@ -7,6 +7,7 @@
  */
 
 import { spawnSyncBounded } from "../proc";
+import { percentile } from "../review/pixels";
 import { matchTimes } from "./agreement";
 import { round, STUDY, type CutRecord, type MethodReading, type Metric } from "./types";
 
@@ -71,12 +72,7 @@ export interface CutAnalysis {
 
 // Returns the q-quantile (0 to 1) of a list by linear interpolation; null for an empty list.
 export function quantile(values: number[], q: number): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((x, y) => x - y);
-  const pos = (sorted.length - 1) * q;
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  return values.length ? percentile(values, q * 100) : null;
 }
 
 // A metric derived from another one: it keeps that metric's agreement (a derived number of an unresolved list is unresolved).

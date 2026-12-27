@@ -6,6 +6,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
 import { soundtrackMixSchema, type Film, type SoundtrackMix } from "../src/dl/schema";
 import { withoutBeatTiming } from "./beatTiming/record";
@@ -89,8 +90,15 @@ function playTimes(film: Film): Array<{ id: string; from: number; to: number }> 
   return buildTimeline(film, film.voiceover?.durationSec).map(({ shot, from, to }) => ({ id: shot.id, from, to }));
 }
 
+// Whether the scenes play when they did. A save from the timeline writes every scene's place down in rounded seconds, which can put a cut one frame off without anybody having moved it.
+function playsAsBefore(before: Film, after: Film): boolean {
+  const now = playTimes(after);
+  return isDeepStrictEqual(playTimes(before), now) || isDeepStrictEqual(playTimes(convertLayeredFilmToFilm(convertFilmToLayeredFilm(before), before)), now);
+}
+
 // Whether a moment that was a cut is no longer one: a scene that was only split in two leaves every old cut in place.
 function cutsMoved(before: Film, after: Film): boolean {
+  if (playsAsBefore(before, after)) return false;
   const cuts = new Set(playTimes(after).flatMap(({ from, to }) => [from, to]));
   return playTimes(before).some(({ from, to }) => !cuts.has(from) || !cuts.has(to)) || Math.max(...playTimes(before).map(({ to }) => to)) !== Math.max(...cuts);
 }
@@ -140,7 +148,7 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
   };
 
   const times = { before: playTimes(unedited), now: playTimes(current), next: playTimes(remade) };
-  const retimed = !isDeepStrictEqual(times.before, times.now), remadeTimes = !isDeepStrictEqual(times.before, times.next), apart = !isDeepStrictEqual(times.now, times.next);
+  const retimed = !playsAsBefore(unedited, current), remadeTimes = !isDeepStrictEqual(times.before, times.next), apart = !isDeepStrictEqual(times.now, times.next);
   if (retimed && apart) {
     if (remadeTimes) clashes.push({ part: `${TIMING_WORDS}: they were cut or moved in the film, and the new film times them differently`, todo: "To use the new script, undo the cut in the Studio, run it again, and then make the cut once more." });
     else {

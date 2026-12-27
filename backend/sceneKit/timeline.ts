@@ -150,24 +150,16 @@ export class Timeline {
 
     this.cameraKeyframes.push({
       frame: spec.start,
-      center: { ...spec.from.center },
-      zoom: spec.from.zoom,
-      rotation: spec.from.rotation ?? 0,
+      ...startState,
       // Leave the key off when no easing is named, so a serialized and reloaded keyframe is identical.
       ...(spec.easing ? { easing: spec.easing } : {}),
     });
 
-    this.cameraKeyframes.push({
-      frame: spec.end,
-      center: { ...spec.to.center },
-      zoom: spec.to.zoom,
-      rotation: spec.to.rotation ?? 0
-    });
+    const endState = { center: { ...spec.to.center }, zoom: spec.to.zoom, rotation: spec.to.rotation ?? 0 };
+    this.cameraKeyframes.push({ frame: spec.end, ...endState });
 
-    this.lastCamera = {
-      clipId: spec.id,
-      state: { center: { ...spec.to.center }, zoom: spec.to.zoom, rotation: spec.to.rotation ?? 0 }
-    };
+    // Its own copy of the centre: buildCamera hands the stored keyframes to callers.
+    this.lastCamera = { clipId: spec.id, state: { ...endState, center: { ...endState.center } } };
 
     return this;
   }

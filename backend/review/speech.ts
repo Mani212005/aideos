@@ -10,21 +10,18 @@
  */
 
 import fs from "node:fs";
-import type { ReviewWord } from "./types";
+import type { TimedWord } from "../pcm";
+import { norm } from "../sceneKit/text";
 
 /** Narration as the review got it: timed words, or only text. */
 export interface Narration {
   /** Timed words in order; empty when only text was given. */
-  words: ReviewWord[];
+  words: TimedWord[];
   /** The narration as plain text (always present). */
   text: string;
   timed: boolean;
 }
 
-// Lowercases and strips everything but letters and digits so spoken and written forms compare equal.
-export function normalizeWord(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
 
 // Reads narration from a JSON word list (several shapes accepted) or a plain text file.
 export function loadNarration(file: string): Narration {
@@ -38,7 +35,7 @@ export function loadNarration(file: string): Narration {
     }
     const list = Array.isArray(data) ? data : (data as { words?: unknown }).words;
     if (!Array.isArray(list)) throw new Error(`${file}: expected a word list ({"words": [...]}) with word, start and end per entry`);
-    const words: ReviewWord[] = list.map((w, i) => {
+    const words: TimedWord[] = list.map((w, i) => {
       const e = w as { word?: string; punctuated_word?: string; start?: number; end?: number; startSec?: number; endSec?: number };
       const start = e.start ?? e.startSec;
       const end = e.end ?? e.endSec;
@@ -52,7 +49,7 @@ export function loadNarration(file: string): Narration {
 }
 
 // Words per minute over the span from the first word's start to the last word's end.
-export function wordsPerMinute(words: ReviewWord[]): number | null {
+export function wordsPerMinute(words: TimedWord[]): number | null {
   if (words.length < 2) return null;
   const span = words[words.length - 1].end - words[0].start;
   return span > 0 ? (words.length / span) * 60 : null;
@@ -65,7 +62,7 @@ export interface Gap {
 }
 
 // Pauses between consecutive words longer than `minSec`.
-export function pauses(words: ReviewWord[], minSec: number): Gap[] {
+export function pauses(words: TimedWord[], minSec: number): Gap[] {
   const out: Gap[] = [];
   for (let i = 1; i < words.length; i++) {
     const gap = words[i].start - words[i - 1].end;
@@ -75,7 +72,7 @@ export function pauses(words: ReviewWord[], minSec: number): Gap[] {
 }
 
 // Lists the times that cut through a spoken word by more than `tolSec` on both sides.
-export function cutsThroughWords(words: ReviewWord[], times: number[], tolSec: number): Array<{ t: number; word: string }> {
+export function cutsThroughWords(words: TimedWord[], times: number[], tolSec: number): Array<{ t: number; word: string }> {
   const out: Array<{ t: number; word: string }> = [];
   for (const t of times) {
     const w = words.find((x) => t > x.start + tolSec && t < x.end - tolSec);
@@ -85,14 +82,14 @@ export function cutsThroughWords(words: ReviewWord[], times: number[], tolSec: n
 }
 
 // Share of the given times that sit within `tolSec` of a word's start (where a cue aimed at a word lands).
-export function shareNearWordStarts(words: ReviewWord[], times: number[], tolSec: number): number {
+export function shareNearWordStarts(words: TimedWord[], times: number[], tolSec: number): number {
   if (times.length === 0) return 0;
   const near = (t: number) => words.some((w) => Math.abs(w.start - t) <= tolSec);
   return times.filter(near).length / times.length;
 }
 
 // The share of evenly spaced moments across the narration that sit near a word start by chance alone.
-export function chanceNearWordStarts(words: ReviewWord[], tolSec: number): number {
+export function chanceNearWordStarts(words: TimedWord[], tolSec: number): number {
   if (words.length < 2) return 0;
   const from = words[0].start;
   const to = words[words.length - 1].end;
@@ -105,13 +102,13 @@ export function chanceNearWordStarts(words: ReviewWord[], tolSec: number): numbe
 export function captionMatch(caption: string, narration: Narration, t: number, windowSec = 4): number | null {
   const rawTokens = caption.split(/\s+/).filter(Boolean);
   const tokens = rawTokens
-    .map((raw) => ({ raw, norm: normalizeWord(raw) }))
+    .map((raw) => ({ raw, norm: norm(raw) }))
     .filter((tok) => tok.norm.length > 1 || /^\d$/.test(tok.norm));
   if (tokens.length === 0) return null;
   const windowText = narration.timed
     ? narration.words.filter((w) => w.end >= t - windowSec && w.start <= t + windowSec).map((w) => w.word).join(" ")
     : narration.text;
-  const have = new Set(windowText.split(/\s+/).map(normalizeWord).filter(Boolean));
+  const have = new Set(windowText.split(/\s+/).map(norm).filter(Boolean));
   const spokenNums = new Set(spokenNumericValues(windowText));
   const matched = tokens.filter((tok) => {
     if (have.has(tok.norm)) return true;

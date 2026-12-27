@@ -1,7 +1,7 @@
 /**
  * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
  * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
- * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
+ * Used by: backend/testSupport/chatDesk.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
  */
 
 import fs from "node:fs";
@@ -77,13 +77,16 @@ const finish = (answer, failed) => {
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
   if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
   if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
-  if (/build it again/.test(words)) {
-    const answers = [
-      await tool("aideos_write_file", { filmId: film, path: "design/design.json", content: "{}" }),
-      await tool("aideos_write_file", { filmId: film, path: "visuals/new.svg", content: "<svg/>" }),
-      await tool("aideos_design_build", { filmId: film }),
-    ];
-    return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
+  // Any calls a test names, one after the other; "wait for" holds until the test puts a file of that name beside this program.
+  const steps = /^(?:Comment \\d+ at \\d+:\\d+: )?use the tools (.+)$/s.exec(words.trim());
+  if (steps) {
+    const replies = [];
+    for (const [name, input] of JSON.parse(steps[1])) {
+      if (name === "wait for") { fs.writeFileSync(path.join(__dirname, "waiting-for-" + input), ""); while (!fs.existsSync(path.join(__dirname, input))) await wait(20); continue; }
+      const got = await tool(name, { filmId: film, ...input });
+      replies.push((got.refused ? "refused: " : "done: ") + (got.refused ? (got.refused.content || []).map((part) => part.text).join(" ") || got.refused.message : got.text));
+    }
+    return finish(replies.join("\\n"));
   }
   const line = /^change "(.+)" to "(.+)"$/.exec(words.trim());
   if (line) { const got = await tool("aideos_change_spoken_line", { filmId: film, line: line[1], newLine: line[2] }); return finish(got.refused ? "The tool said: " + JSON.stringify(got.refused) : "Read the new line and decide."); }
@@ -94,19 +97,39 @@ const finish = (answer, failed) => {
 })().catch((error) => { console.error(String(error)); process.exit(2); });
 `;
 
-// The second maker: what the Connect screen asks of codex, and an answer that repeats the message.
+// The second maker: what the Connect screen asks of codex, and a chat turn through its app-server that repeats the message.
 const CODEX = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-if (args[0] === "app-server") {
-  const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
-  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => { const { id, method } = JSON.parse(line); if (id) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] })); });
-} else {
-  const prompt = args[args.length - 1];
-  fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
-  console.log("ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop());
-}
+if (args[0] !== "app-server") process.exit(1);
+const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
+const threads = path.join(__dirname, "codex-threads.txt");
+const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
+let thread = "";
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "mcpServerStatus/list") return say({ id, result: { data: [{ name: "other", runtimeStatus: params && params.threadId ? "disabled" : "connected", tools: {} }, { name: "aideos", runtimeStatus: "connected", tools: { aideos_edit_film: {} } }] } });
+  if (method === "thread/start" || method === "thread/resume") {
+    const known = fs.existsSync(threads) ? fs.readFileSync(threads, "utf8") : "";
+    if (method === "thread/resume" && !known.includes(params.threadId + "\\n")) return say({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
+    thread = params.threadId || "thread-" + Date.now() + "-" + process.pid;
+    fs.appendFileSync(threads, thread + "\\n");
+    return say({ id, result: { thread: { id: thread } } });
+  }
+  if (method === "turn/start") {
+    const prompt = params.input[0].text;
+    fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
+    say({ id, result: { turn: { id: "turn-1" } } });
+    const answer = "ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop();
+    const at = { threadId: thread, turnId: "turn-1" };
+    say({ method: "item/agentMessage/delta", params: { ...at, itemId: "message", delta: answer } });
+    say({ method: "item/completed", params: { ...at, item: { id: "message", type: "agentMessage", text: answer } } });
+    return say({ method: "turn/completed", params: { ...at, turn: { status: "completed" } } });
+  }
+  say({ id, result: answers[method] });
+});
 `;
 
 /** One start of the stand-in. */

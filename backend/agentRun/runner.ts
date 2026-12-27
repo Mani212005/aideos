@@ -73,6 +73,8 @@ export interface RunResult {
   stop?: RunStop;
   /** What to do about a model or login failure, when the output shows one. */
   hint?: string;
+  /** The saved conversation is gone. A fresh turn needs the previous messages. */
+  sessionLost?: boolean;
   /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
   alternatives?: AgentAlternative[];
   cancelled?: boolean;
@@ -448,6 +450,7 @@ export class AgentRunner {
         stop: ran.stop,
         summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : ran.exitCode === null ? `stopped (${ran.stop})` : `exited with code ${ran.exitCode}`),
         ...(ran.hint ? { hint: ran.hint } : {}),
+        ...(ran.sessionLost ? { sessionLost: true } : {}),
         ...(cancelled ? { cancelled: true } : {}),
         ...(ran.alternatives ? { alternatives: ran.alternatives } : {}),
         endedAt: new Date().toISOString(),

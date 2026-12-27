@@ -10,13 +10,10 @@ import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextPr
 import { chromeMonoAdvanceSize } from "./emitCards";
 import { wrapLabel } from "./labelWrap";
 import type { Node } from "./schema";
+import type { Block } from "../../src/dl/schema";
 
 /** A Distribution block as the film schema holds it. */
-export interface DistributionBlock {
-  prompt?: string;
-  items: Array<{ label: string; p: number }>;
-  note?: string;
-}
+export type DistributionBlock = Extract<Block, { c: "Distribution" }>;
 
 /** The label column width and the value column width of a bar row, in authored pixels. */
 const LABEL_COLUMN = 90;
@@ -108,7 +105,7 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   y = chipTop + chipH;
   const noteTop = y + gap;
   if (block.note) y = noteTop + noteN;
-  return { g, px, caption, labelSize, sorted, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
+  return { g, gap, px, caption, labelSize, sorted, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
 }
 
 /** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
@@ -144,7 +141,7 @@ function track(property: "opacity" | "y", value: (f: number) => number, from: nu
  */
 export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBlock, timing: DistributionTiming, box: { x: number; w: number }, top: number): Node {
   const L = distributionLayout(ctx, block, box.w);
-  const { g, px } = L;
+  const { px } = L;
   const children: Node[] = [];
   const fmt = ctx.format;
   const accent = ctx.accent;
@@ -152,9 +149,9 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   if (L.flow && block.prompt !== undefined) {
     children.push(...flowNodes(ctx, `${id}-prompt`, L.flow, L.promptSize, L.serifN, box.x, top, { base: ctx.tokens.muted, alt: ctx.tokens.ink }));
   }
-  const trackX = box.x + px(LABEL_COLUMN) + gapOf(g);
-  const trackW = box.w - px(LABEL_COLUMN) - px(VALUE_COLUMN) - 2 * gapOf(g);
-  const valueX = trackX + trackW + gapOf(g);
+  const trackX = box.x + px(LABEL_COLUMN) + L.gap;
+  const trackW = box.w - px(LABEL_COLUMN) - px(VALUE_COLUMN) - 2 * L.gap;
+  const valueX = trackX + trackW + L.gap;
   const growFrom = timing.start + frames(MS.stagger * timing.index + MS.enter, ctx.fps);
   const growFrames = frames(900, ctx.fps);
   const grow = (f: number) => EXPO(Math.max(0, Math.min(1, (f - growFrom) / growFrames)));
@@ -224,11 +221,6 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
     tracks: [track("opacity", enter, from, from + enterFrames), track("y", (f) => (1 - enter(f)) * px(12), from, from + enterFrames)],
     children,
   };
-}
-
-/** The gap between a row's items and the column's children: 1.5 grid. */
-function gapOf(g: number): number {
-  return 1.5 * g;
 }
 
 /** The sampled chip: its fill and border from the frame the sweep passes 5%, rising as the sweep's first sixth passes. */

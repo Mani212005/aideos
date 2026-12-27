@@ -7,7 +7,7 @@
 import type { BackgroundTheme } from "../../src/dl/tokens";
 import { PANEL_SHADOW, type PanelRect } from "../../src/dl/stagePanel";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { outerShadowFilter } from "./emitNodeGraph";
+import { n, outerShadowFilter } from "./emitNodeGraph";
 import { snappedPanelRect } from "./emitFootage";
 import { cssColor, hexAlpha, rgbHex } from "./irValues";
 import type { Asset, Node } from "./schema";
@@ -20,11 +20,6 @@ export interface PanelShadow {
   asset: Asset;
   file: { path: string; text: string };
   node: Node;
-}
-
-/** Formats a number for SVG without float noise. */
-function n(v: number): string {
-  return String(Math.round(v * 1000) / 1000);
 }
 
 /**

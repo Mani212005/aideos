@@ -26,7 +26,7 @@ function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void>
 }
 
 describe("ACP empty turn after refusal", () => {
-  it("retries once in the same session with a plain reason when a refused shell call ends empty", async () => {
+  for (const [name, prompt] of [["empty", "Make the highlight colour green."], ["after a sentence about its work", "Make the highlight colour green and paint it."]]) it(`goes on in the same session with a plain reason when a refused shell call ends the turn ${name}`, async () => {
     await withTempDir(async (dir) => {
       const promptsLog = path.join(dir, "prompts.json");
       fs.writeFileSync(
@@ -51,7 +51,8 @@ process.stdin.on("data", (d) => {
       prompts.push(text);
       fs.writeFileSync(${JSON.stringify(promptsLog)}, JSON.stringify(prompts));
       if (prompts.length === 1) {
-        // Turn 1: try shell grep, get refused, end with NO text.
+        // Turn 1: say what it is doing when asked to, try shell grep, get refused, and end there.
+        if (/paint/.test(text)) console.log(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", messageId: "m-1", content: { type: "text", text: "I am painting it." } } } }));
         console.log(JSON.stringify({
           jsonrpc: "2.0",
           id: 99,
@@ -85,7 +86,7 @@ process.stdin.on("data", (d) => {
       const outcome = await acpDriver.run(
         {
           agent: "agy",
-          prompt: "Make the highlight colour green.",
+          prompt,
           mcpUrl: "http://127.0.0.1:1/api/mcp",
           scratch: dir,
           env: { PATH: `${dir}:${process.env.PATH}` },
@@ -101,7 +102,7 @@ process.stdin.on("data", (d) => {
       assert.equal(outcome.ok, true);
       assert.ok(events.some((e) => e.type === "blocked"), "shell command must still be refused");
       const prompts = JSON.parse(fs.readFileSync(promptsLog, "utf8")) as string[];
-      assert.equal(prompts.length, 2, "must ask once more in the same session after empty refused turn");
+      assert.equal(prompts.length, 2, "must go on once in the same session after the refused turn");
       assert.match(prompts[1], /shell is not available/i);
       assert.match(outcome.output, /green/i);
     });
