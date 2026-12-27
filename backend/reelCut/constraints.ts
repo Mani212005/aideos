@@ -12,7 +12,7 @@ import type { Cues } from "../sceneKit/timing";
 import { spokenNumbers } from "../review/speech";
 import { buildTimeline } from "../../src/dl/camera";
 import { easeExpo, frames, MS } from "../../src/dl/motion";
-import { compactNumber } from "../../src/dl/numberFormat";
+import { counterNumberText } from "../../src/dl/numberFormat";
 import { minimumShotSeconds } from "./motion";
 
 export interface ReelPhraseLock {
@@ -114,18 +114,10 @@ function progressSamples(
 // Formats one counter tick with the same visible compact notation as StatCounter.
 function statCounterText(
   value: number,
-  to: number,
   format: "plain" | "compact",
   suffix?: string,
 ): string {
-  let text: string;
-  if (format === "compact") {
-    text = compactNumber(value);
-  } else {
-    text = (to >= 1900 && to <= 2100) || format === "plain"
-      ? String(value)
-      : value.toLocaleString("en-US");
-  }
+  const text = counterNumberText(value, format);
   return suffix ? `${text} ${suffix}` : text;
 }
 
@@ -148,7 +140,6 @@ function blockText(
         ...progressSamples(durationInFrames, fps, 900, MS.stagger * index, (p) =>
           statCounterText(
             Math.round(block.to * p),
-            block.to,
             block.format,
             block.suffix,
           ),
