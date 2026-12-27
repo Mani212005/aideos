@@ -15,7 +15,7 @@ import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme, filmAccent, sameColour } from "../../src/projectTheme";
+import { boundTheme, filmAccent, followsAccent, sameColour } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes } from "../filmEdits";
@@ -179,7 +179,7 @@ function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
 // The theme of the film on disk. One whose chosen accent was changed before the film noted what its drawings were made with gets that note now.
 function withDrawnColour(film: Film, base: Film): Film["theme"] {
   const chosen = boundTheme(film)?.accent, drawnWith = boundTheme(base)?.accent;
-  return !film.theme || film.theme.drawnWith || !chosen || !drawnWith || sameColour(chosen, drawnWith) ? film.theme : { ...film.theme, drawnWith };
+  return !film.theme || film.theme.drawnWith || !chosen || !drawnWith || sameColour(chosen, drawnWith) ? film.theme : { ...film.theme, drawnWith: [drawnWith] };
 }
 
 // Builds a film's design from its spec and writes the film only when the design check passes.
@@ -256,8 +256,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       })),
     };
     // The design names the colour it was drawn with; the film shows that one in the accent it has now.
-    const drawnWith = buildFilm.theme?.drawnWith;
-    if (spec.accent && drawnWith && sameColour(spec.accent, drawnWith)) spec = { ...spec, accent: filmAccent(buildFilm) };
+    if (spec.accent && followsAccent(spec.accent, buildFilm)) spec = { ...spec, accent: filmAccent(buildFilm) };
     const background = buildFilm.production?.background;
     if (typeof background === "object") {
       if (spec.background && (!("plain" in spec.background) || spec.background.plain !== background.plain)) {

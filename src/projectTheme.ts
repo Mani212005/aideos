@@ -120,14 +120,20 @@ export function previewAccent(film: { accent?: string; theme?: { background?: st
 /** The parts of a film, or of its timeline copy, that carry its accent. */
 type Coloured = { accent?: string; theme?: ThemeConfig };
 
-/** Gives a film another accent. It remembers the colour its drawings were made with, so they follow, and picking that colour again gives the film back as it was. */
+/** Gives a film another accent. It remembers the colours its drawings were made with, so they follow, and picking that colour again gives the film back as it was. */
 export function withAccent<T extends Coloured>(film: T, accent: string): T {
-  const { drawnWith = filmAccent(film), ...theme } = film.theme ?? {};
-  return { ...film, accent, theme: { ...theme, accent, ...(sameColour(drawnWith, accent) ? {} : { drawnWith }) } };
+  // A film whose accent was changed before it kept this note may have the drawings' colour in its theme only.
+  const { drawnWith = [film.theme?.accent, film.accent ?? filmAccent(film)], ...theme } = film.theme ?? {};
+  const others = drawnWith.filter((colour, i): colour is string => colour !== undefined && !sameColour(colour, accent) && drawnWith.findIndex((one) => one !== undefined && sameColour(one, colour)) === i);
+  return { ...film, accent, theme: { ...theme, accent, ...(others.length ? { drawnWith: others } : {}) } };
+}
+
+/** Whether a colour is one the film draws in its present accent. */
+export function followsAccent(colour: string, film: Coloured): boolean {
+  return film.theme?.drawnWith?.some((one) => sameColour(one, colour)) === true;
 }
 
 /** Returns a drawing's text in the film's accent: the file keeps the colour it was made with. */
 export function inFilmAccent(svg: string, film: Coloured): string {
-  const was = film.theme?.drawnWith, now = filmAccent(film);
-  return was && !sameColour(was, now) ? svg.replace(new RegExp(`${was}(?=(?:[0-9a-f]{2})?(?![0-9a-f]))`, "gi"), now) : svg;
+  return svg.replace(/#[0-9a-f]{6}(?=(?:[0-9a-f]{2})?(?![0-9a-f]))/gi, (colour) => (followsAccent(colour, film) ? filmAccent(film) : colour));
 }

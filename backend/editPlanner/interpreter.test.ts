@@ -203,7 +203,7 @@ test("interpreter: set_accent and set_theme update film design tokens", () => {
   const result = applyEditProgram(film, ops);
   assert.equal(result.rejected.length, 0);
   assert.equal(result.film.accent, "#FF6B00");
-  assert.deepEqual(result.film.theme, { mode: "dark", accent: "#FF6B00", drawnWith: "#635BFF" } as any);
+  assert.deepEqual(result.film.theme, { mode: "dark", accent: "#FF6B00", drawnWith: ["#635BFF"] } as any);
 });
 
 /** Two linked video and audio pairs back to back: the first 4 s long, the second `secondLength` s long. */

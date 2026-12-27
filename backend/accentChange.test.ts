@@ -50,15 +50,18 @@ test("a film started with a chosen colour can be recoloured and still take a new
   fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), theme: older }, null, 2));
   writeFilm(id, { ...film, theme: older }, { owner: true, baseRev: readStoredFilm(id)!.rev });
   assert.equal(buildDesign(id, "agent").state, "passed");
-  assert.equal(readStoredFilm(id)!.film.theme!.drawnWith, first);
+  assert.deepEqual(readStoredFilm(id)!.film.theme!.drawnWith, [first]);
 });
 
 test("the first colour picked again gives the film back, and a colour is only replaced where it stands alone", () => {
   const film: Pick<Film, "accent" | "theme"> = { accent: "#FF6B00", theme: { background: "smooth-dark", accent: "#FF6B00" } };
   const twice = withAccent(withAccent(film, "#2A9D8F"), "#10B981");
-  assert.equal(twice.theme?.drawnWith, "#FF6B00");
+  assert.deepEqual(twice.theme?.drawnWith, ["#FF6B00"]);
   assert.deepEqual(withAccent(twice, "#FF6B00"), film);
   assert.equal(inFilmAccent('fill="#ff6b00" stroke="#FF6B0080" id="#ff6b00a"', twice), 'fill="#10B981" stroke="#10B98180" id="#ff6b00a"');
+  // Recoloured before the note existed: the drawings still have the colour of the theme.
+  const older = withAccent({ ...film, accent: "#FF5500" }, "#10B981");
+  assert.equal(inFilmAccent('fill="#FF6B00"', older), 'fill="#10B981"');
   assert.equal(inFilmAccent('fill="#ff6b00"', film), 'fill="#ff6b00"');
 });
 
@@ -67,6 +70,6 @@ test("the edit steps change the title of the film and the accent of a film whose
   film.theme = { ...film.theme, accent: "#FF6B00", accentChosen: true };
   const { film: layered, rejected } = applyEditProgram(convertFilmToLayeredFilm(film), editProgramSchema.parse([{ op: "set_title", title: "Why it waits" }, { op: "set_accent", hex: "#2A9D8F" }]));
   const next = convertLayeredFilmToFilm(layered, film);
-  assert.deepEqual([rejected, next.title, next.accent, next.theme?.accent, next.theme?.drawnWith], [[], "Why it waits", "#2A9D8F", "#2A9D8F", "#FF6B00"]);
+  assert.deepEqual([rejected, next.title, next.accent, next.theme?.accent, next.theme?.drawnWith], [[], "Why it waits", "#2A9D8F", "#2A9D8F", ["#FF6B00", film.accent]]);
   assert.deepEqual(next.overlayClips, film.overlayClips);
 });
