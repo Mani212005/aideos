@@ -505,13 +505,7 @@ export const nodeSchemaV2: z.ZodType<Node> = z.discriminatedUnion("kind", [
   groupNodeSchemaV2,
 ]);
 
-export const assetSchemaV2 = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("svg"), ...assetBase, elementIds: z.array(text) }),
-  z.strictObject({ kind: z.literal("font"), ...assetBase, family: text, weight: z.number().int().min(100).max(900) }),
-  z.strictObject({ kind: z.literal("image"), ...assetBase, width: dimension, height: dimension }),
-  z.strictObject({ kind: z.literal("audio"), ...assetBase }),
-  meshAssetSchema,
-]);
+export const assetSchemaV2 = z.discriminatedUnion("kind", [...assetSchema.options, meshAssetSchema]);
 
 /** The whole `/2` document: `/1` plus the stage3d node and the mesh asset. */
 export const renderIrSchemaV2 = renderIrSchema.extend({
@@ -602,14 +596,7 @@ export const renderIrSchemaV4 = renderIrSchemaV3.extend({
 
 /** `/5` element properties: `/4`'s plus `dashOffset`, the element's `stroke-dashoffset` in its own user units (the travelling dashes of a node-graph edge). */
 export const ELEMENT_PROPERTIES_V5 = [...ELEMENT_PROPERTIES, "dashOffset"] as const;
-export const elementTrackSchemaV5 = z.strictObject({
-  /** Id of an element inside the SVG asset's own document. */
-  target: text,
-  property: z.enum(ELEMENT_PROPERTIES_V5),
-  /** Transform origin in the asset's coordinate space; only for scale and rotate properties. */
-  origin: z.strictObject({ x: z.number(), y: z.number() }).optional(),
-  keyframes: z.array(keyframeSchema).min(1),
-});
+export const elementTrackSchemaV5 = elementTrackSchema.extend({ property: z.enum(ELEMENT_PROPERTIES_V5) });
 
 /** How a colour track moves between two keyframes: straight to the next colour per channel, or held until it. */
 export const COLOR_EASES = ["linear", "hold"] as const;
@@ -638,16 +625,7 @@ export type ColorTrack = z.infer<typeof colorTrackSchema>;
 export type ColorKeyframe = z.infer<typeof colorKeyframeSchema>;
 
 /** A `/5` svg node: `/4`'s plus the `dashOffset` element track and optional colour tracks (absent means none). */
-export const svgNodeSchemaV5 = z.strictObject({
-  kind: z.literal("svg"),
-  ...nodeBase,
-  asset: id,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  layer: z.number().int().min(-2147483648).max(2147483647),
-  tracks: z.array(nodeTrackSchema),
+export const svgNodeSchemaV5 = svgNodeSchema.extend({
   elementTracks: z.array(elementTrackSchemaV5),
   colorTracks: z.array(colorTrackSchema).optional(),
 });
@@ -737,14 +715,7 @@ export const videoAssetSchema = z.strictObject({
 });
 
 /** `/9` assets: `/2`'s plus the video. */
-export const assetSchemaV9 = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("svg"), ...assetBase, elementIds: z.array(text) }),
-  z.strictObject({ kind: z.literal("font"), ...assetBase, family: text, weight: z.number().int().min(100).max(900) }),
-  z.strictObject({ kind: z.literal("image"), ...assetBase, width: dimension, height: dimension }),
-  z.strictObject({ kind: z.literal("audio"), ...assetBase }),
-  meshAssetSchema,
-  videoAssetSchema,
-]);
+export const assetSchemaV9 = z.discriminatedUnion("kind", [...assetSchemaV2.options, videoAssetSchema]);
 
 /**
  * A video frame drawn in frame space (the overlay or the underlay): the asset's frame named by the `frames` track (a source
