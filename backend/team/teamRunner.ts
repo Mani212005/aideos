@@ -375,7 +375,21 @@ export class TeamRunner {
     };
     let outcome: CheckOutcome;
     try {
-      outcome = await this.deps.checkFilm({ film, format: check.format, round: check.round, signal, onPercent });
+      outcome = await this.deps.checkFilm({
+        film, format: check.format, round: check.round, signal, onPercent,
+        onWait: (why) => {
+          Object.assign(check, { percent: 0, waits: why });
+          work.now = why;
+          this.changed(film);
+        },
+        // The film may have been changed while the check waited.
+        onStart: () => {
+          delete check.waits;
+          check.mark = filmMark(film, check.format);
+          work.now = "Checking the film, 0 %";
+          this.changed(film);
+        },
+      });
     } catch (error) {
       outcome = { refused: `The film could not be checked: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -386,7 +400,7 @@ export class TeamRunner {
       this.changed(film);
       return "refused" in outcome ? outcome.refused : "The check was stopped.";
     }
-    const { percent: _done, ...judged } = check;
+    const { percent: _done, waits: _waited, ...judged } = check;
     work.check = { ...judged, state: "done", faults: outcome.faults };
     task.sheet = outcome.sheet;
     work.now = "Reading what the check found";

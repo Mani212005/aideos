@@ -45,6 +45,8 @@ export interface FilmCheck {
   state: "running" | "done" | "old";
   /** How far a running check is. */
   percent?: number;
+  /** Why a running check has not begun yet; it begins by itself. */
+  waits?: string;
   /** Which check of this wish it was. */
   round: number;
   at: string;

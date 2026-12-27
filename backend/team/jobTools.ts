@@ -163,6 +163,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
       const result = await team.check(id, format);
       if (typeof result === "string") return reply(result, true);
       const { check, sheet } = result;
+      if (check.waits) return reply(`The check has not begun yet: ${check.waits}. It begins by itself as soon as it can. Call this again.`);
       if (check.state === "running") return reply(`The film is being checked: ${check.percent ?? 0} %. Call this again.`);
       if (check.state === "old") return reply("The film was changed while it was checked, so what was found does not count. Check it again when nobody changes it any more.", true);
       const faults = check.faults.length > 0 ? `The tools found:\n${check.faults.map((fault) => `- ${fault}`).join("\n")}` : "The tools found nothing.";

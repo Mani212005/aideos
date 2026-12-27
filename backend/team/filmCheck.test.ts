@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the whole check of a film in the hands of its team: the review has it drawn only when the cheap look is clean, sees how far it is, gets the faults, and says what the stills show; three checks for one wish, one at a time, never beside an export of the owner, and none of a film that changed since. Real tools over HTTP; the drawing itself is a stand-in, or the real program where nothing has to be drawn.
+ * File Description: Tests for the whole check of a film in the hands of its team: the review has it drawn only when the cheap look is clean, sees how far it is, gets the faults, and says what the stills show; three checks for one wish, one at a time, waiting while the owner exports, and none of a film that changed since. Real tools over HTTP; the drawing itself is a stand-in, or the real program where nothing has to be drawn.
  * Inputs and outputs: review jobs on a small film -> assertions on the answers, the work list and what is stopped.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -132,21 +132,53 @@ test("a film with faults that show without drawing it is not drawn", async (t) =
   assert.equal(draws, 0);
 });
 
-test("the real program: an export of the owner goes first and ends a check that runs", async (t) => {
-  const filmId = "check-real", { folder } = await teamDesk(t, filmId);
-  const order = (signal = new AbortController().signal): CheckOrder => ({ film: filmId, format: "long", round: 1, signal, onPercent: () => {} });
+// A Studio's exports with a renderer that draws until the test says it is over.
+function exportsOf(folder: string, filmId: string) {
   let finish = (): void => {};
   const renderer = () => ({ checkDiskBudget: async () => {}, render: () => new Promise<void>((_, fail) => { finish = () => fail(new Error("over")); }) });
   const jobs = createExportJobs({ renderer, services: { checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {}, checkFinished: () => null } });
-  const start = () => jobs.start({ film: readStoredFilm(filmId)!.film, filmId, format: "long", filmTitle: "x", fps: 30, durationInFrames: 1, filename: "x.mp4", outPath: path.join(folder, "x.mp4") }).job;
-  const running = checkFilm(order());
-  assert.deepEqual(await checkFilm(order()), { refused: "Another film is being checked now, and only one can be drawn at a time. Call this again later." });
-  const { id } = start();
-  assert.match(((await running) as { refused: string }).refused, /owner is exporting/);
-  assert.match(((await checkFilm(order())) as { refused: string }).refused, /owner is exporting/);
-  finish();
-  await jobs.cancel(id);
+  return () => {
+    const { id } = jobs.start({ film: readStoredFilm(filmId)!.film, filmId, format: "long", filmTitle: "x", fps: 30, durationInFrames: 1, filename: "x.mp4", outPath: path.join(folder, "x.mp4") }).job;
+    return async () => {
+      finish();
+      await jobs.cancel(id);
+    };
+  };
+}
+
+test("one call waits while the owner exports, and the check begins by itself when the export is over", async (t) => {
+  const filmId = "check-waits", { folder, give, runner, until } = await teamDesk(t, filmId, { checkFilm, checkWaitMs: 60_000 });
+  const { work, call } = await give("review", "check");
+  const over = exportsOf(folder, filmId)();
+  let answered = false;
+  const answer = call("aideos_check_film", { filmId }).finally(() => { answered = true; });
+  const [waits] = await until((all) => all[0].now === "Waiting until the export is ready");
+  assert.deepEqual([waits.check?.state, waits.check?.waits, answered], ["running", "Waiting until the export is ready", false]);
+  // An edit during the export is part of the film that is checked.
+  const { film, rev } = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...film, title: "Edited meanwhile" }, { owner: true, baseRev: rev });
+  await over();
+  await until((all) => all[0].now === "Checking the film, 0 %");
   // This film has no music and no end card, so it is refused before anything is drawn, and the reason comes back.
-  assert.match(((await checkFilm(order())) as { refused: string }).refused, /^The film could not be checked: ./);
+  assert.match((await answer).text, /^The film could not be checked: ./);
+  assert.equal(runner.running(work.id) !== null, true);
+});
+
+test("the real program: an export of the owner breaks off a check, which begins anew after it; another check waits its turn, and Stop ends the waiting", async (t) => {
+  const filmId = "check-real", { folder } = await teamDesk(t, filmId);
+  // One check, with what it told on the way.
+  const check = () => {
+    const said: string[] = [], stop = new AbortController();
+    return { said, stop, outcome: checkFilm({ film: filmId, format: "long", round: 1, signal: stop.signal, onPercent: () => {}, onWait: (why) => said.push(why), onStart: () => said.push("start") }) };
+  };
+  const [first, second, third] = [check(), check(), check()];
+  third.stop.abort();
+  assert.deepEqual(await third.outcome, { refused: "The check was stopped." });
+  const over = exportsOf(folder, filmId)();
+  for (const end = Date.now() + 20_000; first.said.length < 2 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(first.said, ["start", "Waiting until the export is ready"]);
+  await over();
+  for (const { outcome } of [first, second]) assert.match(((await outcome) as { refused: string }).refused, /^The film could not be checked: ./);
+  assert.deepEqual([first.said.filter((one) => one === "start").length, second.said[0], second.said.filter((one) => one === "start").length], [2, "Waiting until another film is checked", 1]);
   assert.equal(fs.existsSync(path.join(folder, "renders")), false, "nothing lies where the owner's videos are");
 });

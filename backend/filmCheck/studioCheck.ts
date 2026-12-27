@@ -1,5 +1,5 @@
 /**
- * File Description: The whole check of a film for the Studio's agents: the film is drawn and judged by the same checks as all-check, in a program of its own. One at a time in the whole Studio, an export of the owner always goes first, and nothing it draws is ever an export: it lies in the film's own check folder, where only the stills of the newest check stay.
+ * File Description: The whole check of a film for the Studio's agents: the film is drawn and judged by the same checks as all-check, in a program of its own. One at a time in the whole Studio, an export of the owner always goes first and a check waits for it, and nothing it draws is ever an export: it lies in the film's own check folder, where only the stills of the newest check stay.
  * Inputs and outputs: a film, a format, a round and a signal to stop -> how far it is, then the faults and a sheet of stills, or a sentence why it did not happen.
  * Used by: backend/team/studioTeam.ts, backend/team/teamRunner.ts.
  */
@@ -11,7 +11,7 @@ import path from "node:path";
 import { trackAgentStop } from "../agentRun/processGroup";
 import { evaluateRecord } from "../allCheck/round";
 import { allCheckDir, type CheckFormat } from "../allCheck/types";
-import { exportRuns, whenExportStarts } from "../exportJobs";
+import { exportRuns, whenExportsAreOver, whenExportStarts } from "../exportJobs";
 import { readDrawings } from "../filmWatch/filmCopy";
 import { REPO_ROOT } from "../paths";
 import { formatInputs } from "../reelCut/store";
@@ -36,10 +36,16 @@ export interface CheckOrder {
   round: number;
   signal: AbortSignal;
   onPercent: (percent: number) => void;
+  /** It cannot begin yet, and why, in the owner's words. */
+  onWait: (why: string) => void;
+  /** It begins now, with the film as it is now. */
+  onStart: () => void;
 }
 
-const EXPORT_FIRST = "The owner is exporting a video now, and that goes first. Call this again later.";
-let running = false;
+const EXPORT_FIRST = "Waiting until the export is ready";
+const OTHER_FIRST = "Waiting until another film is checked";
+/** The check that runs now, until it is over. */
+let running: Promise<void> | null = null;
 
 /** The mark of a film as it is now, with its drawings: another mark means that a check did not see this film. */
 export function filmMark(film: string, format: CheckFormat): string {
@@ -48,11 +54,32 @@ export function filmMark(film: string, format: CheckFormat): string {
   return hash.digest("hex").slice(0, 16);
 }
 
-/** Draws a film and judges it. */
-export async function checkFilm({ film, format, round, signal, onPercent }: CheckOrder): Promise<CheckOutcome> {
-  if (exportRuns()) return { refused: EXPORT_FIRST };
-  if (running) return { refused: "Another film is being checked now, and only one can be drawn at a time. Call this again later." };
-  running = true;
+/** Draws a film and judges it. It waits as long as the owner exports or another film is checked, and when an export breaks it off it waits again and begins anew. */
+export async function checkFilm(order: CheckOrder): Promise<CheckOutcome> {
+  const { signal } = order;
+  const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+  while (!signal.aborted) {
+    if (exportRuns() || running) {
+      order.onWait(exportRuns() ? EXPORT_FIRST : OTHER_FIRST);
+      await Promise.race([exportRuns() ? whenExportsAreOver() : running, stopped]);
+      continue;
+    }
+    order.onStart();
+    let over = (): void => {};
+    running = new Promise((resolve) => { over = resolve; });
+    try {
+      const outcome = await draw(order);
+      if (outcome) return outcome;
+    } finally {
+      running = null;
+      over();
+    }
+  }
+  return { refused: "The check was stopped." };
+}
+
+// Carries out one check; null when an export of the owner broke it off.
+async function draw({ film, format, round, signal, onPercent }: CheckOrder): Promise<CheckOutcome | null> {
   const dir = path.join(allCheckDir(film), "studio", format);
   const exporting = new AbortController();
   const untrack = whenExportStarts(() => exporting.abort());
@@ -60,7 +87,7 @@ export async function checkFilm({ film, format, round, signal, onPercent }: Chec
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const last = await runWorker([film, format, String(round), dir], AbortSignal.any([signal, exporting.signal]), onPercent);
-    if (exporting.signal.aborted) return { refused: EXPORT_FIRST };
+    if (exporting.signal.aborted) return null;
     if (last && "record" in last) {
       // What the stills show is the agent's part and comes later.
       const { failing } = evaluateRecord({ ...last.record, frameCheck: { ...last.record.frameCheck, status: "clean", issues: [] } });
@@ -71,7 +98,6 @@ export async function checkFilm({ film, format, round, signal, onPercent }: Chec
     untrack();
     // A drawn film takes hundreds of megabytes, and once it is judged only its stills are looked at.
     for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (name !== SHEET) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
-    running = false;
   }
 }
 

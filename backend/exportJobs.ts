@@ -74,10 +74,17 @@ export function progressFraction(
 /** The exports that run now, and who has to make room when one starts. */
 const exporting = new Set<string>();
 const makeRoom = new Set<() => void>();
+/** Who waits until no export runs any more. */
+const waiting = new Set<() => void>();
 
 /** Whether the owner is exporting a video now. */
 export function exportRuns(): boolean {
   return exporting.size > 0;
+}
+
+/** Resolves once no export runs. */
+export function whenExportsAreOver(): Promise<void> {
+  return exporting.size === 0 ? Promise.resolve() : new Promise((resolve) => void waiting.add(resolve));
 }
 
 /** Calls `stop` when an export starts, until the returned function is called: the owner's export goes before everything else that draws. */
@@ -202,6 +209,10 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
         )
         .finally(() => {
           exporting.delete(snapshot.id);
+          if (exporting.size === 0) {
+            for (const go of waiting) go();
+            waiting.clear();
+          }
           try {
             input.cleanup?.();
           } catch {
