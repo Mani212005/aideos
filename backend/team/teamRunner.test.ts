@@ -60,7 +60,6 @@ function team(t: test.TestContext, film: string) {
     refuseSeat: async (seat) => refused.get(seat.agent) ?? null,
     busyWith: () => world.busy,
     prompt: (_film, work) => `ORDER ${work.what}`,
-    doing: (tool) => ({ aideos_write_file: "Drawing" })[tool] ?? "Working",
     tmpDir: folder,
   });
   const runner = make();
@@ -176,7 +175,9 @@ test("Team at work: a question waits for the owner without holding a place, and 
   const deaf = runner.listen("work-asks", (work) => heard.push(work));
   const id = await start("script", "write it");
   turns[0].say({ type: "session", id: "s1" });
-  turns[0].say({ type: "tool", id: "1", title: "aideos_write_file", status: "in_progress", input: { sceneId: "beat-04" } });
+  turns[0].say({ type: "tool", id: "1", title: "read aideos_ask_owner.json", status: "in_progress" });
+  assert.equal(state(id).now, "Thinking", "reading what a tool is for is not using it");
+  runner.doing(id, "Drawing", "beat-04");
   assert.deepEqual([state(id).now, state(id).sceneId], ["Drawing", "beat-04"]);
   runner.ask(id, "Short or long?");
   assert.equal(runner.takeFile(id, "design/design.json"), null);

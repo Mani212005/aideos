@@ -1,7 +1,7 @@
 /**
  * File Description: The tools each job of a film's team has, in one table: which job needs which tool and why, what the owner reads while it is used, and which files of the film it writes. The server of one piece of work holds every tool to its film and lets a file have only one writer at a time.
- * Inputs and outputs: one running piece of work -> an MCP server with the tools of its job, and the owner's words for a tool.
- * Used by: backend/agentRun/mcpRoute.ts, backend/team/studioTeam.ts, backend/team/jobTools.test.ts.
+ * Inputs and outputs: one running piece of work -> an MCP server with the tools of its job, which tells the team what is done now.
+ * Used by: backend/agentRun/mcpRoute.ts, backend/team/jobTools.test.ts.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -54,18 +54,13 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_pin_take: { jobs: ["pictures"], why: "Who made the takes chooses among them.", doing: "Choosing a take", writes: (args) => (args.shot ? [`clips/${String(args.shot)}`] : pictureFiles(args, true)) },
 };
 
-/** What a tool does, in the owner's words. */
-export function doingWith(tool: string): string {
-  return JOB_TOOLS[tool]?.doing ?? "Working";
-}
-
 // Wraps text in the shape MCP results use.
 function reply(text: string, isError = false) {
   return { content: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}) };
 }
 
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "ask" | "takeFile">;
+export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "takeFile">;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
@@ -78,12 +73,14 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   // Leaves out what the job does not need, and holds the rest to the film and to files nobody else is writing.
   server.registerTool = ((name: string, config: { inputSchema?: object }, run: (args: Args, extra: unknown) => unknown) => {
     if (!missing.delete(name)) return undefined;
-    const { writes, noFilm } = JOB_TOOLS[name];
+    const { writes, noFilm, doing } = JOB_TOOLS[name];
     const names = FILM_ARGUMENTS.filter((argument) => argument in (config.inputSchema ?? {}));
     if (names.length === 0 && !noFilm) throw new Error(`the tool ${name} does not say which film it works on (${FILM_ARGUMENTS.join(", ")})`);
     return register(name, config, (args, extra) => {
       const other = names.find((argument) => args[argument] !== film);
       if (other) return reply(`Your job is in the film "${film}"; you may not touch "${String(args[other])}".`, true);
+      const scene = [args.sceneId, args.shotId, args.shot].find((one) => typeof one === "string") as string | undefined;
+      team.doing(id, doing, scene);
       for (const file of writes?.(args) ?? []) {
         const holder = team.takeFile(id, file);
         if (holder) return reply(`Nothing was changed: the ${holder.job} job is writing ${file} now ("${holder.what.slice(0, 200)}"). Do another part of your job first and try again later. If nothing else is left, end and say what is still to do.`, true);

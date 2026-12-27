@@ -11,7 +11,6 @@ import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
 import { jobPrompt } from "./jobPrompt";
-import { doingWith } from "./jobTools";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
 import type { Seat } from "./types";
@@ -56,7 +55,6 @@ export function teamRunner(): TeamRunner {
     refuseSeat,
     busyWith,
     prompt: jobPrompt,
-    doing: doingWith,
   });
   return runner;
 }

@@ -9,7 +9,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/connectionTypes";
-import type { RunEvent } from "../agentRun/driver";
 import { takeProgramSlot } from "../agentRun/programSlots";
 import type { runSeat } from "../agentRun/seatRun";
 import { TeamRefusal, type TeamStore } from "./teamStore";
@@ -41,8 +40,6 @@ export interface TeamRunnerDeps {
   /** Says who else works on a film now, in a sentence for the owner, or null. */
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
-  /** What a tool does, in the owner's words. */
-  doing: (tool: string) => string;
   tmpDir?: string;
   lookAgainMs?: number;
 }
@@ -146,6 +143,15 @@ export class TeamRunner {
     return task?.abort && task.folder && task.work.state === "working" ? { film: task.film, work: { ...task.work }, folder: task.workDir ?? task.folder } : null;
   }
 
+  /** Notes what running work does now, in the owner's words, and the scene it does it in. It comes from the tools it really calls: some makers also report reading what a tool is for. */
+  doing(id: string, now: string, sceneId?: string): void {
+    const task = this.find(id);
+    if (!task?.abort || (now === task.work.now && (!sceneId || sceneId === task.work.sceneId))) return;
+    task.work.now = now;
+    if (sceneId) task.work.sceneId = sceneId;
+    this.changed(task.film);
+  }
+
   /** Notes what running work asks the owner; it stops there and goes on with the answer. */
   ask(id: string, question: string): void {
     const task = this.find(id);
@@ -247,7 +253,7 @@ export class TeamRunner {
     const prompt = !task.next ? order : task.session ? task.next : `${order}\n\n${task.next}`;
     const ran = await this.deps.runSeat(
       { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, onWorkDir: (dir) => { task.workDir = dir; }, conversation: { session: task.session?.id } },
-      (event) => this.hear(task, event),
+      (event) => { if (event.type === "session") task.session = { agent, id: event.id }; },
       () => {},
       signal,
     );
@@ -264,20 +270,6 @@ export class TeamRunner {
       return () => this.hold(task, reason);
     }
     return () => this.end(task, "failed", ran.hint ?? (handOver(ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`));
-  }
-
-  // Turns what the agent reports into what the owner sees.
-  private hear(task: Task, event: RunEvent): void {
-    if (event.type === "session") task.session = { agent: task.work.seat.agent, id: event.id };
-    if (event.type !== "tool" || (event.status !== "in_progress" && event.status !== "pending")) return;
-    const tool = /aideos_[a-z_]+/.exec(event.title)?.[0];
-    if (!tool) return;
-    const now = this.deps.doing(tool);
-    const scene = [event.input?.sceneId, event.input?.shotId].find((one) => typeof one === "string") as string | undefined;
-    if (now === task.work.now && (!scene || scene === task.work.sceneId)) return;
-    task.work.now = now;
-    if (scene) task.work.sceneId = scene;
-    this.changed(task.film);
   }
 
   // Lets work wait for its maker, with the reason and who could take it.

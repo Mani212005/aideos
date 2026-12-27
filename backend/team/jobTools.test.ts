@@ -43,7 +43,6 @@ async function studio(t: test.TestContext, film: string) {
     refuseSeat: async () => null,
     busyWith: () => null,
     prompt: (_film, work) => work.what,
-    doing: () => "Working",
     tmpDir: folder,
   });
   const chat = new AgentRunner(path.join(folder, "agent.json"));
@@ -135,6 +134,7 @@ test("Tools of a job: another film is refused, and so is a file somebody else is
   assert.match((await pictures.call("aideos_edit_film", { slug: "tools-files" })).text, /not found/, "a tool of another job is not there");
 
   assert.equal((await pictures.call("aideos_write_file", drawing)).isError, false);
+  assert.deepEqual((await until((all) => all[0].now !== "Thinking")).map(({ now }) => now), ["Drawing and arranging", "Thinking"], "the owner reads what it really does");
   const taken = await flow.call("aideos_write_file", { ...drawing, path: "./visuals/lighthouse.svg", content: "<svg>flow</svg>" });
   assert.ok(taken.isError);
   assert.match(taken.text, /pictures job is writing visuals\/lighthouse\.svg now \("draw the lighthouse"\)/);
