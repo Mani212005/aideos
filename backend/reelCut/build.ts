@@ -290,7 +290,8 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     const recorded = readNarrationVoice(pkg);
     const voice = recorded && pacedVoice(recorded, long.production);
     if (!own && !voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
-    const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [`## ${entry.id}\n[NARRATION]\n${entry.narration}\n`]).join("\n");
+    // Numbered headings: a shot is often named by its opening words, and a heading like that counts as one the narrator would read aloud.
+    const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [entry.narration]).map((words, index) => `## Scene ${index + 1}\n[NARRATION]\n${words}\n`).join("\n");
     options.onProgress?.(own ? "cutting the reel's narration from the owner's recording" : "narrating the reel in the long cut's voice and speed");
     const dir = path.join(pkg, "reel");
     fs.mkdirSync(dir, { recursive: true });

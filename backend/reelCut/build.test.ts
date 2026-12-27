@@ -22,6 +22,7 @@ import { createReelContext } from "./constraints";
 import type { ReelCut } from "./schema";
 import { buildReel, compileReel } from "./build";
 import { readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
+import { checkScriptIntake } from "../scriptIntake";
 import { readReelCut } from "./brief";
 import { deliverReel } from "./writer";
 import type { dispatchTask } from "../agentBridge/dispatcher";
@@ -296,6 +297,20 @@ test("reel delivery: the agent's cut counts when it has finished, not the first 
   const outcome = await deliverReel(long.id, { mode: "agent", dispatch, pollMs: 5, synthesize: async (script, dir) => narration(splitScriptIntoSegments(script), [40, 40, 40], dir) });
   assert.equal(outcome.status, "passed");
   assert.equal(tasks.length, 1);
+});
+
+test("a reel shot may begin with the words it is named by", async () => {
+  const long = packageFilm("reel-named-by-words");
+  const cut = cutFor(long);
+  const first = cut.shots.find((entry) => !("drop" in entry))!;
+  if ("drop" in first) return;
+  first.narration = `${first.id.replace(/-/g, " ")} ${first.narration}`;
+  fs.mkdirSync(path.join(TEST_VIDEOS_DIR, long.id, "reel"), { recursive: true });
+  fs.writeFileSync(path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json"), JSON.stringify(cut));
+  await buildReel(long.id, { synthesize: async (script, dir) => {
+    assert.deepEqual(checkScriptIntake(script), []);
+    return narration(splitScriptIntoSegments(script), [40, 40, 40], dir);
+  } });
 });
 
 test("reel delivery: a voice that is not running is no fault of the cut, so the agent is not asked again", async () => {
