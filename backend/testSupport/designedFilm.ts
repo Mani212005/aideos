@@ -10,6 +10,7 @@ import path from "node:path";
 import type test from "node:test";
 import type { Film } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
+import { FILMS_DIR } from "../pipeline/filmStore";
 import { filmFrom } from "./fixtureFilms";
 
 /** Narration that can be read: quiet, or a steady tone in place of somebody who speaks all the time. */
@@ -27,6 +28,7 @@ export function voiceWav(seconds: number, level = 0): Buffer {
 /** Copies the designed fixture film under its own id, with narration that can be read, and builds it once with today's rules. */
 export function designedFilm(t: test.TestContext) {
   const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "chat-rebuild");
+  t.after(() => fs.rmSync(path.join(FILMS_DIR, `${id}.ts`), { force: true }));
   for (const name of ["look.json", "status.json"]) fs.rmSync(path.join(pkg, "design", name), { force: true });
   fs.mkdirSync(path.join(pkg, "assets"), { recursive: true });
   fs.writeFileSync(path.join(pkg, "assets/voice.wav"), voiceWav(1));
