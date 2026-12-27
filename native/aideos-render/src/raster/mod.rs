@@ -428,6 +428,17 @@ pub(crate) fn with_opacity(canvas: &Canvas, opacity: f64, body: impl FnOnce()) {
     }
 }
 
+/// [`with_opacity`] for a body that can fail; the layer is restored before the error is returned.
+fn try_with_opacity(
+    canvas: &Canvas,
+    opacity: f64,
+    body: impl FnOnce() -> Result<(), RenderError>,
+) -> Result<(), RenderError> {
+    let mut result = Ok(());
+    with_opacity(canvas, opacity, || result = body());
+    result
+}
+
 /// Draws one stage node in scene space.
 fn draw_stage_node(
     canvas: &Canvas,
@@ -461,14 +472,10 @@ fn draw_stage_node(
             let t = group_transform(g, time, dur);
             canvas.save();
             apply_placement(canvas, &t);
-            let mut result = Ok(());
-            with_opacity(canvas, t.opacity, || {
-                for child in stage_order(&g.children) {
-                    if let Err(e) = draw_stage_node(canvas, l, child, time, frame, view) {
-                        result = Err(e);
-                        break;
-                    }
-                }
+            let result = try_with_opacity(canvas, t.opacity, || {
+                stage_order(&g.children)
+                    .into_iter()
+                    .try_for_each(|child| draw_stage_node(canvas, l, child, time, frame, view))
             });
             canvas.restore();
             return result;
@@ -505,16 +512,11 @@ fn draw_underlay_layer(
         && t.scale * t.scale_y == 1.0
         && t.rotation == 0.0;
     if identity {
-        let mut result = Ok(());
-        with_opacity(canvas, t.opacity, || {
-            for child in stage_order(&g.children) {
-                if let Err(e) = draw_stage_node(canvas, l, child, time, frame, view) {
-                    result = Err(e);
-                    break;
-                }
-            }
+        return try_with_opacity(canvas, t.opacity, || {
+            stage_order(&g.children)
+                .into_iter()
+                .try_for_each(|child| draw_stage_node(canvas, l, child, time, frame, view))
         });
-        return result;
     }
     let info = skia_safe::ImageInfo::new_n32_premul((view.width as i32, view.height as i32), None);
     let mut layer = canvas
@@ -611,15 +613,7 @@ fn end_card_resamples_stage(l: &Loaded, frame: u32) -> bool {
 
 /// A group's resolved transform at a frame.
 fn group_transform(g: &GroupNode, time: f64, dur: u32) -> NodeTransform {
-    let base = NodeTransform {
-        x: g.x,
-        y: g.y,
-        scale: g.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: g.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(g.x, g.y, g.scale, g.rotation);
     eval::placed_transform_at(base, g.opacity, &g.tracks, time, dur)
 }
 
@@ -632,15 +626,7 @@ pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64)
         return;
     };
     let dur = l.ir.film.duration_frames.0;
-    let base = NodeTransform {
-        x: n.x,
-        y: n.y,
-        scale: n.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: n.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(n.x, n.y, n.scale, n.rotation);
     let t = eval::placed_transform_at(base, n.opacity, &n.tracks, time, dur);
     let states = eval::element_states_at(n, time, dur);
     canvas.save();
@@ -691,15 +677,7 @@ fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, time: f64) {
         return;
     };
     let dur = l.ir.film.duration_frames.0;
-    let base = NodeTransform {
-        x: n.x,
-        y: n.y,
-        scale: n.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: n.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(n.x, n.y, n.scale, n.rotation);
     let t = eval::placed_transform_at(base, n.opacity, &n.tracks, time, dur);
     let state = eval::element_states_of_at(&n.element_tracks, time, dur)
         .remove(&n.element)
@@ -790,14 +768,10 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
                     true,
                 );
             }
-            let mut result = Ok(());
-            with_opacity(canvas, t.opacity, || {
-                for child in &g.children {
-                    if let Err(e) = draw_overlay_node(canvas, ctx, child) {
-                        result = Err(e);
-                        break;
-                    }
-                }
+            let result = try_with_opacity(canvas, t.opacity, || {
+                g.children
+                    .iter()
+                    .try_for_each(|child| draw_overlay_node(canvas, ctx, child))
             });
             canvas.restore();
             return result;

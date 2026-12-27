@@ -66,15 +66,19 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     for block in &mut blocks {
         compress(&mut h, block);
     }
-    // The tail: the remaining bytes, a 1 bit, zeros, then the message length in bits as 64 bits.
-    let rest = blocks.remainder();
+    finish(h, blocks.remainder(), bytes.len() as u64)
+}
+
+/// Compresses the tail (the remaining bytes, a 1 bit, zeros, then the message length in bits as 64 bits) and writes the
+/// digest as 64 lowercase hex digits.
+fn finish(mut h: [u32; 8], rest: &[u8], total_len: u64) -> String {
     let mut tail = Vec::with_capacity(128);
     tail.extend_from_slice(rest);
     tail.push(0x80);
     while tail.len() % 64 != 56 {
         tail.push(0);
     }
-    tail.extend_from_slice(&((bytes.len() as u64).wrapping_mul(8)).to_be_bytes());
+    tail.extend_from_slice(&total_len.wrapping_mul(8).to_be_bytes());
     for block in tail.chunks_exact(64) {
         compress(&mut h, block);
     }
@@ -103,13 +107,5 @@ pub fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
         }
         pending.drain(..whole);
     }
-    pending.push(0x80);
-    while pending.len() % 64 != 56 {
-        pending.push(0);
-    }
-    pending.extend_from_slice(&total.wrapping_mul(8).to_be_bytes());
-    for block in pending.chunks_exact(64) {
-        compress(&mut h, block);
-    }
-    Ok(h.iter().map(|v| format!("{v:08x}")).collect())
+    Ok(finish(h, &pending, total))
 }

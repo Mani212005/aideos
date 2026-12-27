@@ -190,20 +190,11 @@ fn draw_content(
     draw_on: Option<f64>,
 ) {
     match &e.kind {
-        Kind::Group => {
-            let layered = opacity < 1.0;
-            if layered {
-                canvas.save_layer(
-                    &SaveLayerRec::default().paint(&super::rounding_layer_paint(opacity as f32)),
-                );
-            }
+        Kind::Group => super::with_opacity(canvas, opacity, || {
             for child in &e.children {
                 draw_element(canvas, draw, child, style, draw_on);
             }
-            if layered {
-                canvas.restore();
-            }
-        }
+        }),
         Kind::Shape(shape) => {
             if let Some(path) = shape.to_path(line_override(state)) {
                 draw_shape(

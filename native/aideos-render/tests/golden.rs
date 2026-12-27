@@ -140,11 +140,7 @@ fn test_adapter() -> aideos_render::StageAdapter {
 
 /// The render format a case names.
 fn format_of(case: &Case) -> Format {
-    match case.format.as_str() {
-        "long" => Format::Long,
-        "reel" => Format::Reel,
-        other => panic!("unknown golden format {other}"),
-    }
+    Format::parse(&case.format).unwrap_or_else(|| panic!("unknown golden format {}", case.format))
 }
 
 /// Renders one frame on the CPU raster and box-averages it down 4x4 into straight RGB.
