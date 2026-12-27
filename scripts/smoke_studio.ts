@@ -235,8 +235,9 @@ async function main(): Promise<void> {
     const problems: string[] = [];
 
     await page.goto(server.url, 8000);
-    // The selected Signal entrance must lead to Films before the production stages are available.
-    await page.clickButton("Explore more", { exact: true });
+    // The bare address is the front page, and its link must lead to Films before the production stages are available.
+    await page.waitFor(`location.pathname === "/front/" && document.querySelector('a.open')?.textContent === "Explore more"`, "the front page");
+    await page.eval(`document.querySelector('a.open').click()`);
     await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
     // Films reads each film's Check state on open; leaving mid-read logs "Failed to fetch", which the server-error gate flags.
     await page.waitFor(

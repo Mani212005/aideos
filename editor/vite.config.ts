@@ -23,6 +23,7 @@ import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from '../backe
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { studioAddress } from './vite.front.config.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import fs from 'node:fs'
@@ -1793,7 +1794,8 @@ function publicDirWithoutVideosPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), filmApiPlugin(), audioLibraryOverridePlugin(), publicDirWithoutVideosPlugin()],
+  // The front page is served at /front/ from editor/front; its links lead back to this server.
+  plugins: [react(), studioAddress('/#films'), filmApiPlugin(), audioLibraryOverridePlugin(), publicDirWithoutVideosPlugin()],
   publicDir: path.resolve(__dirname, '../public'),
   build: {
     // publicDirWithoutVideosPlugin copies public/ instead, without the video packages.

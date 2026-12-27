@@ -1,16 +1,11 @@
 /**
- * File Description: Signal and Relay colours, type, geometry and motion for Studio chrome only.
+ * File Description: Relay colours, type, geometry and motion for Studio chrome only.
  * Inputs and outputs: document theme and viewport width -> editor custom properties.
  * Used by: editor/src/index.css, editor/tailwind.config.js and the editor UI primitives.
  */
 
 :root {
   color-scheme: light;
-  --signal-bg: #f2f4ff;
-  --signal-ink: #101023;
-  --signal-soft: #22233c;
-  --signal-wave: #009cae #005eff #461cff #ae08db #fa0859 #ff5610;
-
   /* Ink, secondary, selection, success and warning on ground or panel: at least 4.92:1. */
   --nb-paper: #f4f5fa;
   --nb-paper-2: #ffffff;
@@ -85,11 +80,6 @@
 :root[data-theme="dark"],
 [data-film-host][data-watching="true"] {
   color-scheme: dark;
-  --signal-bg: #080812;
-  --signal-ink: #ffffff;
-  --signal-soft: #dddffa;
-  --signal-wave: #36ffdf #2194ff #8054ff #ff38fa #ff2163 #ffb546;
-
   /* The same five foregrounds on ground or panel: at least 8.50:1. */
   --nb-paper: #0e1019;
   --nb-paper-2: #181b28;
