@@ -349,12 +349,12 @@ test("the card names the sounds only when something is heard differently", async
     ...was.soundtrack!, speech: spoken, sfx: [{ item, timeSec: 2, gainDb: 0, event }], mix: { ...was.soundtrack!.mix, ...mix },
   } });
   const written = { transitionDuckDb: 0 };
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written), []), null, "no sound of the film uses the setting");
-  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, []), []), null, "nobody speaks over the transition");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 }), []), null, "the default written out");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change"), []), null, "a label is not heard");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written), [])?.title, "The music and sounds", "a transition under the voice is louder now");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }), [])?.title, "The music and sounds");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written)), null, "no sound of the film uses the setting");
+  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, [])), null, "nobody speaks over the transition");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 })), null, "the default written out");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change")), null, "a label is not heard");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written))?.title, "The music and sounds", "a transition under the voice is louder now");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }))?.title, "The music and sounds");
 });
 
 test("a comment can ask for a camera change: it is done when the film shows it there, and open again after Undo", async (t) => {
