@@ -9,7 +9,7 @@
  * paths when the run reports "done". Nothing here blocks the protocol on a long render.
  *
  * An agent can propose a film's channel, style recipe and music (aideos_propose_film_approval) but no tool can mark
- * it approved: only the owner, in their own terminal, can (aideos approval approve). aideos_produce_film never
+ * it approved: only the owner can, in the Studio or in their own terminal (aideos approval approve). aideos_produce_film never
  * exempts a film from that gate.
  */
 
@@ -328,8 +328,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       title: "Propose a film's channel, style and music",
       description:
         "Save a proposal of the channel, tested style recipe and music a film will be authored with. " +
-        "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to run " +
-        "`aideos approval recipes --channel <channel>` to see the tested styles and `aideos approval approve <slug>` in their own terminal. " +
+        "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to press Approve in the Studio, beside the chat, or to run " +
+        "`aideos approval approve <slug>` in their own terminal. " +
         "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again. " +
         `A channel that allows none of the tested recipes is proposed the ${LEGACY_CHANNEL_DEFAULT} (its own lens and defaults).`,
       inputSchema: {
@@ -350,7 +350,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         ...(replaced ? { replacedInvalidRecord: replaced } : {}),
         message: record.approval
           ? `Already approved by ${record.approval.by} at ${record.approval.at}.`
-          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must run \`aideos approval approve ${slug}\` in their own terminal before the film can be produced.`,
+          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must press Approve in the Studio, or run \`aideos approval approve ${slug}\` in their own terminal, before the film can be produced.`,
       });
     },
   );

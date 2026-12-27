@@ -6,6 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { handleApprovalRoute } from "../filmApproval/routes";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
 import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
@@ -95,6 +96,8 @@ const ADDRESSES: Address[] = [
 
 /** Handles the team addresses; returns false for any other URL so the server keeps routing. */
 export function handleTeamRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: TeamRouteDeps): boolean {
+  // What waits for the owner before a film is made is approved at an address of its own, with a stricter guard.
+  if (handleApprovalRoute(req, res, url, deps)) return true;
   const streamed = EVENTS.exec(url)?.[1];
   const address = ADDRESSES.find(({ path }) => path.test(url));
   if (!streamed && !address) return false;
