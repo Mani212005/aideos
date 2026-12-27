@@ -15,7 +15,7 @@ import { buildTimeline, lookBox, nodeBox, solveCam } from "../../src/dl/camera";
 import { stageSegments, stageTimeline, type StageSpan } from "../stageTimeline";
 import { MS } from "../../src/dl/motion";
 import { formatForSize } from "../../src/dl/delivery";
-import { parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
+import { dropLegacyFilmBlocks, parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
 import type { Scene } from "../../src/dl/scene/types";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
@@ -375,8 +375,8 @@ export interface LoadFilmFactsOptions {
 }
 
 // Loads and parses a film.json, returning the facts (measured in the given output) and the parsed film.
-export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, options?: LoadFilmFactsOptions): { film: Film; facts: FilmFacts } {
-  const film = parseFilm(JSON.parse(fs.readFileSync(filmJson, "utf8")));
+export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, options?: LoadFilmFactsOptions): { film: Film; stored: Film; facts: FilmFacts } {
+  const stored = dropLegacyFilmBlocks(JSON.parse(fs.readFileSync(filmJson, "utf8")) as Film), film = parseFilm(stored);
   const facts = readFilmFacts(film, viewport);
   const filmDir = path.dirname(filmJson);
   const isReelSubdir = path.basename(filmDir) === "reel";
@@ -388,5 +388,5 @@ export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, optio
   });
   facts.lookPlanSelection = planSelection;
   facts.lookPlan = planSelection.plan;
-  return { film, facts };
+  return { film, stored, facts };
 }

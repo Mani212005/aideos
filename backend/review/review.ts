@@ -208,6 +208,7 @@ async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
   const format = target.format ?? (video.width < video.height ? "reel" : "long");
   let film: FilmFacts | null = null;
   let audioFilm: Film | null = null;
+  let storedFilm: Film | null = null;
   let captionRectAt: RenderOptions["captionRectAt"] = undefined;
   let captionTextAt: RenderOptions["captionTextAt"] = undefined;
   if (target.film) {
@@ -216,6 +217,7 @@ async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
     const loaded = loadFilmFacts(target.film, { width: video.width, height: video.height }, { planSelection: target.plan });
     film = loaded.facts;
     audioFilm = loaded.film;
+    storedFilm = loaded.stored;
     const prepared = prepareCaptionReview(loaded.film, video.width, video.height);
     if (prepared && typeof prepared !== "function")
       throw new Error(`Placed caption review unavailable: ${prepared.unavailable}`);
@@ -268,7 +270,7 @@ async function measureReview(req: ReviewRequest): Promise<MeasuredReview> {
     : verifiedEvidence?.direction === "cinema" ? await measureCinemaMusic(path.dirname(target.mp4)) : undefined;
   const production = audioFilm?.production;
   const narrationCheck = target.subject === target.mp4 ? null : narrationCheckStatus(resolvePackageDir(target.subject));
-  const productionVerified = audioFilm?.production ? await matchesProductionRender(audioFilm, target.mp4, format) : undefined;
+  const productionVerified = audioFilm?.production && storedFilm ? await matchesProductionRender([storedFilm, audioFilm], target.mp4, format) : undefined;
   const channelDefaults = req.channel ? resolveChannelDefaults(req.channel) : undefined;
   const allowSilencePauses = req.allowSilencePauses ?? channelDefaults?.allowSilencePauses;
   const silenceToleranceSec = req.silenceToleranceSec ?? channelDefaults?.silenceToleranceSec;
