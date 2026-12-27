@@ -46,6 +46,8 @@ export interface DriverRunOptions {
   mcpUrl: string;
   /** An empty folder the run works in. */
   scratch: string;
+  /** Called once the driver knows the run's real working/asset folder (e.g. an isolated --gemini-dir). */
+  onWorkDir?: (dir: string) => void;
   model?: string;
   /** Thinking / reasoning effort level (checked against the probe's model.efforts); the agent's own default applies when omitted. */
   effort?: string;

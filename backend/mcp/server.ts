@@ -160,6 +160,8 @@ export interface McpServerOptions {
   remote?: boolean;
   /** Injected production runner for testing; defaults to the real pipeline. */
   runProduction?: typeof runProduction;
+  /** Folders a Studio run's hand-over may read from (checked on real paths). Unset for CLI/stdio. */
+  handoverDirs?: readonly string[];
 }
 
 /** Instructions a remote agent reads: it has no shell, only these tools. */
@@ -529,7 +531,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   registerDesignTools(server);
   registerReelTools(server);
   registerBlockingTools(server);
-  registerTakeTools(server);
+  registerTakeTools(server, options.handoverDirs !== undefined ? { handoverDirs: options.handoverDirs } : undefined);
   registerPromptPackTools(server);
 
   return server;

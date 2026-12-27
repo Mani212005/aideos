@@ -143,6 +143,7 @@ export const acpDriver: AgentDriver = {
         : fs.mkdtempSync(path.join(os.tmpdir(), "aideos-agy-gemini-"))
       : null;
     if (geminiDir && persistentGemini) fs.mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
+    options.onWorkDir?.(geminiDir ?? options.scratch);
     const args = geminiDir ? [...launch.args, "--gemini-dir", geminiDir] : [...launch.args];
     let child: ChildProcess;
     try {
