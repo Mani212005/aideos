@@ -1,5 +1,5 @@
 /**
- * File Description: The card with which the owner approves what a film is made with before it is made: its style, its music and its channel. The music can be heard first, Approve takes one click, and Change lets the owner choose something else.
+ * File Description: The card with which the owner approves what a film is made with before it is made: its style, its music and its channel. The music can be heard first, Approve takes one click, and Change lets the owner choose something else. A film that is not open can be put aside until its proposal changes; one line keeps it in reach.
  * Inputs and outputs: /api/approvals -> the first film that waits, and the owner's answer to it.
  * Used by: editor/src/components/chat/FilmChat.tsx.
  */
@@ -23,12 +23,22 @@ async function ask(path = "", init?: { method: "POST" | "PUT"; body: unknown }):
   }
 }
 
-/** The film to show: the open one first, then one that was not started, because nobody can open that. */
-const next = (waiting: WaitingApproval[], filmId: string) => waiting.find(({ film }) => film === filmId) ?? waiting.find(({ started }) => !started);
+const ASIDE_KEY = "aideos_approvals_aside";
+
+/** The proposals the owner put aside, by revision, so that a new proposal of the same film shows again. */
+function readAside(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(ASIDE_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((one) => typeof one === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Shows what waits for the owner's approval, or nothing. */
 export function ApprovalCard({ filmId }: { filmId: string }) {
   const [waiting, setWaiting] = useState<WaitingApproval[]>([]);
+  const [aside, setAside] = useState(readAside);
   // An answer that was asked for before a newer one must not overwrite it.
   const asked = useRef(0);
   const load = useCallback(async (...request: Parameters<typeof ask>): Promise<string | null> => {
@@ -42,12 +52,29 @@ export function ApprovalCard({ filmId }: { filmId: string }) {
     const timer = window.setInterval(() => void load(), POLL_MS);
     return () => window.clearInterval(timer);
   }, [load]);
-  const shown = next(waiting, filmId);
-  return shown ? <Waiting key={shown.revision} approval={shown} here={shown.film === filmId} send={(method, body) => load(`/${shown.film}`, { method, body })} /> : null;
+  /** Keeps what is put aside, without the proposals that wait no more. */
+  const putAside = (revisions: string[]) => {
+    const kept = revisions.filter((one) => waiting.some(({ revision }) => revision === one));
+    setAside(kept);
+    localStorage.setItem(ASIDE_KEY, JSON.stringify(kept));
+  };
+
+  // The open film comes first. Then one that was not started, because nobody can open that.
+  const here = waiting.find(({ film }) => film === filmId), others = waiting.filter(({ film, started }) => film !== filmId && !started);
+  const shown = here ?? others.find(({ revision }) => !aside.includes(revision));
+  if (shown) {
+    return <Waiting key={shown.revision} approval={shown} send={(method, body) => load(`/${shown.film}`, { method, body })} onNotNow={here ? undefined : () => putAside([...aside, shown.revision])} />;
+  }
+  if (!others.length) return null;
+  return (
+    <button type="button" data-testid="approvals-aside" onClick={() => putAside([])} className="shrink-0 border-t border-line px-4 py-2 text-left font-sans text-xs text-ink-soft hover:text-ink hover:underline">
+      {others.length === 1 ? "1 film waits for your approval" : `${others.length} films wait for your approval`}
+    </button>
+  );
 }
 
-/** One film that waits. */
-function Waiting({ approval, here, send }: { approval: WaitingApproval; here: boolean; send: (method: "POST" | "PUT", body: unknown) => Promise<string | null> }) {
+/** One film that waits. Only a film that is not the open one can be put aside. */
+function Waiting({ approval, send, onNotNow }: { approval: WaitingApproval; send: (method: "POST" | "PUT", body: unknown) => Promise<string | null>; onNotNow?: () => void }) {
   const { revision, style, music, channelName, title } = approval;
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60,7 +87,7 @@ function Waiting({ approval, here, send }: { approval: WaitingApproval; here: bo
   };
   return (
     <section aria-label="Waits for your approval" data-testid="approval-card" className="flex max-h-[60%] shrink-0 flex-col gap-3 overflow-y-auto border-t border-line p-4 font-sans text-sm">
-      <h3 className="font-semibold text-ink">{here ? "May this film be made like this?" : <>May <q className="break-words">{title}</q> be made like this?</>}</h3>
+      <h3 className="font-semibold text-ink">{onNotNow ? <>May <q className="break-words">{title}</q> be made like this?</> : "May this film be made like this?"}</h3>
       {changing ? (
         <Change approval={approval} busy={busy} onBack={() => setChanging(false)} onChoose={(choice) => void answer("PUT", { revision, ...choice })} />
       ) : (
@@ -78,6 +105,7 @@ function Waiting({ approval, here, send }: { approval: WaitingApproval; here: bo
           <div className="flex gap-1.5">
             <Button size="sm" tone="primary" disabled={busy} onClick={() => void answer("POST", { revision })}>Approve</Button>
             <Button size="sm" disabled={busy} onClick={() => { setProblem(null); setChanging(true); }}>Change</Button>
+            {onNotNow ? <Button size="sm" tone="ghost" disabled={busy} onClick={onNotNow}>Not now</Button> : null}
           </div>
         </>
       )}
