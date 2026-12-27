@@ -16,6 +16,7 @@ import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { READABLE, registerDesignTools, resolveFilmFile, WRITABLE, writeDesignFile, type DesignToolOptions } from "./designTools";
 import { registerEditTools } from "./editTools";
+import { registerTakeTools } from "./takeTools";
 
 /** The width of a still in each format: enough to judge a picture, small enough to look at several. */
 const STILL_WIDTH = { long: 1280, reel: 720 } as const;
@@ -88,11 +89,12 @@ function holdToFilm(server: McpServer, film: string): void {
 }
 
 /** Builds the server of one film's chat; none of its tools works on another film. */
-export function createChatMcpServer(film: string): McpServer {
+export function createChatMcpServer(film: string, options: { handoverDirs?: readonly string[] } = {}): McpServer {
   const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "The tools of the AIDeos Studio for the film its owner is looking at." });
   holdToFilm(server, film);
   registerDesignTools(server, DESIGN);
   registerEditTools(server);
+  registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
 
   server.registerTool(
     "aideos_get_pictures",

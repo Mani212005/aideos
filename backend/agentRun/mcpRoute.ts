@@ -100,7 +100,9 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (film && Array.isArray(body)) return refuse(res, 400, "send one call per request");
   const other = film ? otherFilm(body, film) : null;
   if (other) return refuse(res, 403, `this chat is about the film "${film}" and may not touch "${other}"`);
-  const server = film ? createChatMcpServer(film) : createMcpServer({ remote: true });
+  const handoverDir = runner.handoverDir();
+  const handoverDirs = handoverDir ? [handoverDir] : [];
+  const server = film ? createChatMcpServer(film, { handoverDirs }) : createMcpServer({ remote: true, handoverDirs });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

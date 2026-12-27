@@ -145,6 +145,7 @@ interface Running {
   startedAt: string;
   abort: AbortController;
   cancelled: boolean;
+  workDir?: string;
 }
 
 // Maps an agent tool status onto a trace step status.
@@ -325,6 +326,11 @@ export class AgentRunner {
     return true;
   }
 
+  /** The run's real working/asset folder (for Gemini, its --gemini-dir), used to confine Studio picture hand-overs. */
+  handoverDir(): string | null {
+    return this.current?.workDir ?? null;
+  }
+
   /** Records a tool call the agent made through the studio's MCP endpoint, when a task is running. */
   recordToolCall(text: string): void {
     if (this.current) this.record(text);
@@ -416,6 +422,7 @@ export class AgentRunner {
       this.record(`started ${task.eventType} for ${task.filmId}`);
       const begun = chat?.begin(choice.agent);
       if (!begun) scratch = fs.mkdtempSync(path.join(this.tmpDir, "aideos-task-"));
+      current.workDir = begun?.folder ?? scratch;
       // A chat may touch only the film it is about; the endpoint holds the agent to it.
       const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
       if (choice.agent === "agy") {
@@ -426,7 +433,7 @@ export class AgentRunner {
       const ran = current.cancelled
         ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
         : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, model: choice.model, effort: choice.effort, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
+            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
             chat
               ? (event) => {
                   trace.onEvent(event);

@@ -16,7 +16,9 @@ import { filmFrom as sharedFilmFrom, insetSources } from "../testSupport/fixture
 import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 import { encodePng, sha256Hex } from "../pictures/png";
+import { execFileSyncBounded } from "../proc";
 import type { DeclaredPictures } from "../pictures/cache";
+import { createChatMcpServer } from "./chatTools";
 import { resolveHandoverFile } from "./takeTools";
 
 let work: string;
@@ -171,7 +173,7 @@ test("an agent hands over a picture, replaces it with a second try and pins eith
   });
 });
 
-const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+const PNG_HEADER = encodePng({ width: 2, height: 2, rgba: new Uint8Array(2 * 2 * 4) });
 
 test("resolveHandoverFile accepts a regular non-empty PNG with a valid signature", () => {
   const dir = fs.mkdtempSync(path.join(work, "png-ok-"));
@@ -191,9 +193,9 @@ test("resolveHandoverFile refuses relative paths, symlinks, wrong extension, emp
   fs.symlinkSync(good, link);
   assert.throws(() => resolveHandoverFile(link, "png"), /is a link/i);
 
-  const wrongExt = path.join(dir, "pic.jpg");
+  const wrongExt = path.join(dir, "pic.gif");
   fs.writeFileSync(wrongExt, PNG_HEADER);
-  assert.throws(() => resolveHandoverFile(wrongExt, "png"), /not a PNG/i);
+  assert.throws(() => resolveHandoverFile(wrongExt, "png"), /not a PNG or JPEG/i);
 
   const empty = path.join(dir, "empty.png");
   fs.writeFileSync(empty, Buffer.alloc(0));
@@ -208,4 +210,91 @@ test("resolveHandoverFile refuses relative paths, symlinks, wrong extension, emp
   fs.writeFileSync(huge, PNG_HEADER);
   fs.truncateSync(huge, 21 * 1024 * 1024);
   assert.throws(() => resolveHandoverFile(huge, "png"), /larger than 20 MB/i);
+});
+
+// Tiny synthetic JPEG buffer with a SOF0 marker declaring width x height (no pixel data needed for header tests).
+function craftedJpegHeader(width: number, height: number): Buffer {
+  return Buffer.from([
+    0xff, 0xd8, // SOI
+    0xff, 0xe0, 0x00, 0x10, ...Buffer.from("JFIF\0\x01\x01\0\0\x01\0\x01\0\0", "latin1"), // APP0
+    0xff, 0xc0, 0x00, 0x0b, 0x08, // SOF0, length 11, precision 8
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+    0xff, 0xd9, // EOI
+  ]);
+}
+
+test("resolveHandoverFile validates JPEG signatures, oversized pixel dimensions, and allowedDirs real paths", () => {
+  const root = fs.mkdtempSync(path.join(work, "jpg-rules-"));
+  const allowed = path.join(root, "run");
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(allowed, { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+
+  const goodJpg = path.join(allowed, "ok.jpg");
+  fs.writeFileSync(goodJpg, craftedJpegHeader(640, 480));
+  assert.equal(resolveHandoverFile(goodJpg, "png", { allowedDirs: [allowed] }), fs.realpathSync(goodJpg));
+
+  // Real-path confinement refuses files outside the run folder, empty allowedDirs, and directory symlinks escaping it.
+  const outJpg = path.join(outside, "secret.jpg");
+  fs.writeFileSync(outJpg, craftedJpegHeader(640, 480));
+  assert.throws(() => resolveHandoverFile(outJpg, "png", { allowedDirs: [allowed] }), /outside this run's folder/i);
+  assert.throws(() => resolveHandoverFile(goodJpg, "png", { allowedDirs: [] }), /outside this run's folder/i);
+  const escapeLink = path.join(allowed, "escape");
+  fs.symlinkSync(outside, escapeLink);
+  assert.throws(() => resolveHandoverFile(path.join(escapeLink, "secret.jpg"), "png", { allowedDirs: [allowed] }), /outside this run's folder/i);
+
+  // Mismatched signatures and decompression-bomb pixel dimensions are refused before conversion.
+  const fakeJpg = path.join(allowed, "fake.jpg");
+  fs.writeFileSync(fakeJpg, "not a jpeg");
+  assert.throws(() => resolveHandoverFile(fakeJpg, "png"), /bad signature/i);
+
+  const pngAsJpg = path.join(allowed, "png.jpg");
+  fs.writeFileSync(pngAsJpg, PNG_HEADER);
+  assert.throws(() => resolveHandoverFile(pngAsJpg, "png"), /bad signature/i);
+
+  const jpgAsPng = path.join(allowed, "jpg.png");
+  fs.writeFileSync(jpgAsPng, craftedJpegHeader(64, 64));
+  assert.throws(() => resolveHandoverFile(jpgAsPng, "png"), /bad signature/i);
+
+  const bombJpg = path.join(allowed, "bomb.jpg");
+  fs.writeFileSync(bombJpg, craftedJpegHeader(9000, 9000));
+  assert.throws(() => resolveHandoverFile(bombJpg, "png"), /exceed the allowed limit/i);
+
+  // CLI mode (allowedDirs omitted) still accepts valid absolute files outside a run folder.
+  assert.equal(resolveHandoverFile(outJpg, "png"), outJpg);
+});
+
+test("aideos_add_picture converts a real JPEG to PNG in the store and cleans up its temp folder, and chat confines it to handoverDirs", async (t) => {
+  const { id, pkg } = filmFrom(t, "pictures-stage");
+  const runDir = fs.mkdtempSync(path.join(work, "run-dir-"));
+  const outsideDir = fs.mkdtempSync(path.join(work, "outside-dir-"));
+  const jpg = path.join(runDir, "painted.jpg");
+  const outsideJpg = path.join(outsideDir, "owner.jpg");
+  const pngSeed = pngFile("seed-for-jpg.png", "orb").file;
+  execFileSyncBounded("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", pngSeed, "-frames:v", "1", jpg], { timeout: 10_000, encoding: "utf8" });
+  fs.copyFileSync(jpg, outsideJpg);
+
+  const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("aideos-pic-convert-")));
+  const chat = createChatMcpServer(id, { handoverDirs: [runDir] });
+  const tools = (chat as unknown as { _registeredTools: Record<string, { handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }> }> })._registeredTools;
+  assert.ok(tools.aideos_add_picture, "chat registers aideos_add_picture");
+  assert.ok(!tools.aideos_add_clip, "chat does not register aideos_add_clip");
+
+  const refused = await tools.aideos_add_picture.handler({ filmId: id, pictureId: "orb", file: outsideJpg }, {});
+  assert.equal(refused.isError, true);
+  assert.match(String(refused.content[0]?.text), /outside this run's folder/i);
+
+  const ok = await tools.aideos_add_picture.handler({ filmId: id, pictureId: "orb", file: jpg, model: "agy-img", pin: true }, {});
+  assert.equal(ok.isError, undefined, String(ok.content[0]?.text));
+  const afterTmp = new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("aideos-pic-convert-")));
+  assert.deepEqual([...afterTmp].filter((name) => !beforeTmp.has(name)), [], "temp conversion folder must always be removed");
+
+  const stored = (JSON.parse(fs.readFileSync(path.join(pkg, "design/design.json"), "utf8")) as { pictures: DeclaredPictures }).pictures.items.find((i) => i.id === "orb")!;
+  assert.match(stored.sha256 ?? "", /^[0-9a-f]{64}$/);
+  const genDir = path.join(pkg, "visuals/generated");
+  const pngs = fs.readdirSync(genDir).filter((name) => name.endsWith(".png"));
+  assert.equal(pngs.length, 1);
+  assert.deepEqual(fs.readFileSync(path.join(genDir, pngs[0])).subarray(0, 8), PNG_HEADER.subarray(0, 8));
 });
