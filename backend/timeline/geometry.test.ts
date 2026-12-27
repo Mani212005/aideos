@@ -15,6 +15,7 @@ import {
   type SnapTarget,
 } from "./snap";
 import type { Film } from "../../src/dl/schema";
+import type { Clip } from "../../src/dl/layeredSchema";
 
 // Builds a three-shot film fixture with explicit positions for snapping tests.
 function createMockFilm(): Film {
@@ -78,7 +79,9 @@ function createMockFilm(): Film {
 }
 
 test("G-4: Snapping excludes dragged clip ID and maintains 12px stickiness", () => {
-  const film = createMockFilm();
+  // Three clips in a row (0 to 4 s, 4 to 10 s, 10 to 15 s); the dragged one is shot-2.
+  const clip = (id: string, position: number, end: number) => ({ id, layerId: "layer-1", kind: "animation", position, start: 0, end, payload: {} }) as unknown as Clip;
+  const film = { clips: [clip("shot-1", 0, 4.0), clip("shot-2", 4.0, 6.0), clip("shot-3", 10.0, 5.0)] };
   const targets = collectSnapTargets(film, 5.0, 15.0, ["shot-2"]);
   // Target list must contain shot-1 (0s, 4.0s) and shot-3 (10.0s, 15.0s), but NOT shot-2
   const shot2Targets = targets.filter((t) => t.sourceId === "shot-2");
