@@ -7,9 +7,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TimelineTransactionManager,
-} from "./updates";
-import {
   collectSnapTargets,
   calculateStickySnap,
   type SnapTarget,
@@ -56,9 +53,4 @@ test("TB-5: Alt-drag places the clip at the raw cursor position with no snap app
   const { snappedTimeSec, activeSnap } = calculateStickySnap(10.15, snapTargets, 40, null, 0);
   assert.equal(snappedTimeSec, 10.15);
   assert.equal(activeSnap, null);
-});
-
-test("Negative Assertion 3: Empty undo stack returns null cleanly without throwing", () => {
-  const txManager = new TimelineTransactionManager(50);
-  assert.equal(txManager.undo(), null);
 });

@@ -16,7 +16,7 @@ import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
 import { teamRunner } from "../team/studioTeam";
 import { AgentWrites } from "../filmWatch/agentWrites";
-import { changedDrawings, putFilmBack } from "../filmWatch/filmCopy";
+import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
 import { changedParts, readFilm, readStoredFilm } from "../pipeline/filmStore";
 import { planSpokenLine, respeakFromRecording, speakLine, stopWaiting, waitForRecording, type SpokenAt } from "../spokenLine";
 import { getVideosDir } from "../videoPackageLoader";
@@ -110,7 +110,7 @@ function findChange(filmId: string, messageId: string): ChatMessage["change"] {
   const now = readStoredFilm(filmId);
   if (!before || !now) return undefined;
   // A drawing the film uses is in the film as soon as its file changes, also when film.json stays the same.
-  const change = describeChange(before.film, now.film, changedDrawings(filmId, before));
+  const change = describeChange(before.film, now.film, [drawingsIn(before.dir), drawingsIn(filmFolder(filmId))]);
   if (!change) return undefined;
   if (now.text) noteAfter(filmId, messageId, now.text);
   return { ...change, afterRev: now.rev };

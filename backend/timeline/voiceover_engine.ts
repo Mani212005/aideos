@@ -11,10 +11,6 @@
  */
 
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
-import {
-  type UpdateAction,
-  generateUUID,
-} from "./updates";
 import { resolveLayerCollisions } from "./layer_engine";
 
 /**
@@ -24,7 +20,7 @@ export function splitAudioClip(
   film: LayeredFilm,
   clipId: string,
   playheadSec: number
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = film.clips.findIndex((c) => c.id === clipId);
   if (clipIndex === -1) {
     throw new Error(`Audio clip "${clipId}" not found in film`);
@@ -64,41 +60,8 @@ export function splitAudioClip(
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
   newClips.splice(clipIndex, 1, leftClip, rightClip);
 
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [
-    {
-      type: "delete",
-      path: ["clips", clipIndex],
-      oldValue: clip,
-      newValue: null,
-      transactionId: txId,
-      label: `Split audio ${clip.id}`,
-      timestamp: Date.now(),
-    },
-    {
-      type: "insert",
-      path: ["clips", clipIndex],
-      oldValue: null,
-      newValue: leftClip,
-      transactionId: txId,
-      label: `Insert ${leftClip.id}`,
-      timestamp: Date.now(),
-    },
-    {
-      type: "insert",
-      path: ["clips", clipIndex + 1],
-      oldValue: null,
-      newValue: rightClip,
-      transactionId: txId,
-      label: `Insert ${rightClip.id}`,
-      timestamp: Date.now(),
-    },
-  ];
-
   return {
     film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
   };
 }
 
@@ -109,32 +72,16 @@ export function splitAudioClip(
 export function deleteAudioSection(
   film: LayeredFilm,
   clipId: string
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   const clipIndex = film.clips.findIndex((c) => c.id === clipId);
   if (clipIndex === -1) {
     throw new Error(`Clip "${clipId}" not found`);
   }
 
-  const deletedClip = film.clips[clipIndex];
   const newClips = film.clips.filter((c) => c.id !== clipId);
-  const txId = generateUUID();
-
-  const actions: UpdateAction[] = [
-    {
-      type: "delete",
-      path: ["clips", clipIndex],
-      oldValue: deletedClip,
-      newValue: null,
-      transactionId: txId,
-      label: `Delete audio clip ${clipId} (leaves gap)`,
-      timestamp: Date.now(),
-    },
-  ];
 
   return {
     film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
   };
 }
 
@@ -147,15 +94,13 @@ export function closeAudioGapWithDependencies(
   film: LayeredFilm,
   gapStartSec: number,
   gapLengthSec: number
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   if (gapLengthSec <= 0) {
-    return { film, actions: [], transactionId: generateUUID() };
+    return { film };
   }
 
   const gapEndSec = gapStartSec + gapLengthSec;
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
 
   for (let i = 0; i < newClips.length; i++) {
     const clip = newClips[i];
@@ -179,32 +124,13 @@ export function closeAudioGapWithDependencies(
 
       clip.position = newPos;
 
-      actions.push({
-        type: "update",
-        path: ["clips", i, "position"],
-        oldValue: oldPos,
-        newValue: newPos,
-        transactionId: txId,
-        label: `Shift ${clip.id} left to close gap`,
-        timestamp: Date.now(),
-      });
       continue;
     }
 
     // Case 3: Clip straddles across the gap -> trim its out-point to end at gap boundary
     const trimmedDur = Number((gapStartSec - clipStart).toFixed(3));
     if (trimmedDur > 0) {
-      const oldEnd = clip.end;
       clip.end = Number((clip.start + trimmedDur).toFixed(3));
-      actions.push({
-        type: "update",
-        path: ["clips", i, "end"],
-        oldValue: oldEnd,
-        newValue: clip.end,
-        transactionId: txId,
-        label: `Trim ${clip.id} to end at gap boundary ${gapStartSec.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
     }
   }
 
@@ -220,32 +146,5 @@ export function closeAudioGapWithDependencies(
     if (earliest !== -1) anchors.push(earliest);
   }
 
-  const resolved = resolveLayerCollisions(newClips, anchors);
-  for (let k = 0; k < newClips.length; k++) {
-    if (newClips[k].position === resolved[k].position) continue;
-    const oldP = newClips[k].position;
-    newClips[k].position = resolved[k].position;
-    const existingAction = actions.find(
-      (a) => a.path[0] === "clips" && a.path[1] === k && a.path[2] === "position",
-    );
-    if (existingAction) {
-      existingAction.newValue = newClips[k].position;
-    } else {
-      actions.push({
-        type: "update",
-        path: ["clips", k, "position"],
-        oldValue: oldP,
-        newValue: newClips[k].position,
-        transactionId: txId,
-        label: `Shift ${newClips[k].id} to resolve collision`,
-        timestamp: Date.now(),
-      });
-    }
-  }
-
-  return {
-    film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
-  };
+  return { film: { ...film, clips: resolveLayerCollisions(newClips, anchors) } };
 }
