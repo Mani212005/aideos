@@ -87,6 +87,12 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     assert.equal(saved().enabled.claude, false);
     await press(" ", 32, " ");
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "Claude to work again");
+    // A press on the name shows the models and never turns the subscription off, as one press once did.
+    const name = `${claude}.parentElement.querySelector('[aria-expanded]')`;
+    await page.eval(`${name}.click()`);
+    await page.waitFor(`${dialog}.querySelector('[aria-label="The models of Claude"]')?.innerText.includes("Haiku")`, "the models of Claude");
+    assert.equal(await page.eval(`${claude}.ariaChecked`), "true", "a press on the name took the tick away");
+    assert.equal(saved().enabled.claude, true);
     await press("Escape", 27);
     await page.waitFor(`!${dialog} && document.activeElement === ${opener}`, "the focus to come back to the button");
 
