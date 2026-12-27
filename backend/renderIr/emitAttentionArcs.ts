@@ -14,6 +14,7 @@
 import { EXPO } from "../../src/dl/motion";
 import { linearKeyframes } from "./irValues";
 import type { Keyframe } from "./schema";
+import type { Block } from "../../src/dl/schema";
 
 /** The device's own units (the component's SVG viewBox) and its baseline, as devices.tsx sets them. */
 export const ATTENTION_ARCS_WIDTH = 560;
@@ -21,12 +22,7 @@ export const ATTENTION_ARCS_HEIGHT = 240;
 const BASELINE = 96;
 
 /** An AttentionArcs block as the film schema holds it. */
-export interface AttentionArcsBlock {
-  tokens: string[];
-  focus: number;
-  links: number[];
-  note?: string;
-}
+export type AttentionArcsBlock = Extract<Block, { c: "AttentionArcs" }>;
 
 /** The colours the arcs draw in, as CSS colours. */
 export interface AttentionArcsColours {

@@ -11,13 +11,14 @@ import type { Film } from "../../src/dl/schema";
 import type { Scene } from "../../src/dl/scene/types";
 import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
 import { buildTimeline } from "../../src/dl/camera";
+import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { pictureLocalBox } from "../pictures/bounds";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, num, numbers, parseTransform, pathPoints, styleValue, type Affine, type Box } from "./svgBounds";
 import { sceneToFrame, stateMatrix } from "./insetRegion";
-import { canvasChannels, channels, composite, contrastRatio, drawnPictures, invert, placement, PICTURE_THRESHOLDS, relativeLuminance, type DrawnPicture } from "./pictures";
+import { canvasChannels, channels, composite, contrastRatio, drawnOpacity, drawnPictures, invert, placement, PICTURE_THRESHOLDS, relativeLuminance, type DrawnPicture } from "./pictures";
 import type { DesignFinding } from "./types";
 
 /** The attribute that marks an SVG group as a callout of one picture; its value is the picture's asset id. */
@@ -252,7 +253,7 @@ export function checkCalloutAnchors(film: Film, scene: Scene, compiled: Compiled
         const picture = byId.get(part.callout.picture);
         if (!picture?.raster || picture.transform.opacity <= VISIBLE_OPACITY_MIN) continue;
         const state = picture.elementStates?.[picture.entityId];
-        if (picture.transform.opacity * (state ? elementOpacity(state, 1) : 1) <= VISIBLE_OPACITY_MIN) continue;
+        if (drawnOpacity(picture) <= VISIBLE_OPACITY_MIN) continue;
         const local = multiply(placement(picture), state ? stateMatrix(state) : IDENTITY);
         const toLocal = invert(local);
         const box = pictureLocalBox(picture.raster);
@@ -327,7 +328,7 @@ export function checkLeaderContrast(film: Film, scene: Scene, compiled: Compiled
     const frame = compiled.frames[f];
     if (!frame) continue;
     for (const format of formats) {
-      const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+      const { width, height } = INSET_FORMAT_FRAMES[format];
       const toPx = sceneToFrame(frame, scene, width, height);
       frame.entities.forEach((entity, index) => {
         if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN) return;
