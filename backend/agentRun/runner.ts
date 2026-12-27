@@ -23,7 +23,7 @@ import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
 import type { RunEvent, RunStop } from "./driver";
-import { MAX_AGENT_PROGRAMS, takeProgramSlot } from "./programSlots";
+import { takeProgramSlot, WAITING_FOR_PLACE } from "./programSlots";
 import { runSeat } from "./seatRun";
 
 /** Longest a single task may run before it is stopped. */
@@ -432,7 +432,7 @@ export class AgentRunner {
         chat?.onEvent(event);
       };
       // With the team at work the task may have to wait here for one of its agents to end; what the owner writes themselves goes first.
-      const freeSlot = await takeProgramSlot(current.abort.signal, { first: Boolean(chat), onWait: () => hear({ type: "note", text: `Waiting for a free place, ${MAX_AGENT_PROGRAMS} are working` }) });
+      const freeSlot = await takeProgramSlot(current.abort.signal, { first: Boolean(chat), onWait: () => hear({ type: "note", text: WAITING_FOR_PLACE }) });
       const ran = await runSeat(
         { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
         hear,

@@ -10,16 +10,23 @@ import os from "node:os";
 import path from "node:path";
 import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/connectionTypes";
 import { takeProgramSlot } from "../agentRun/programSlots";
+import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
+import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
+import { WorkRecord } from "../filmWatch/workRecord";
+import { readPackageFilm } from "../pipeline/filmStore";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type Seat, type Work } from "./types";
-import { isUnfinished, loadWork, saveWork } from "./workStore";
+import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next. */
 const HAND_OVER_LINES = 10;
 const HAND_OVER_CHARACTERS = 2000;
 /** How often work that waits for its maker looks whether that maker works again. */
 const LOOK_AGAIN_MS = 60 * 1000;
+/** How long a change of the film waits for another job's change before its agent is told to come back later: well below the time after which agents give up on a tool. */
+const CHANGE_WAIT_MS = 20 * 1000;
+const TAKEN_BACK = "What was changed in the design after its last build that passed was taken back, because the film does not have it.";
 /** The most jobs a Lead gives before the owner says something again, so a team that goes in circles does not eat an allowance. */
 const JOBS_PER_WISH = 12;
 
@@ -50,7 +57,11 @@ export interface TeamRunnerDeps {
   prompt: (film: string, work: Work) => string;
   tmpDir?: string;
   lookAgainMs?: number;
+  changeWaitMs?: number;
 }
+
+/** How a tool that changes the film ended: with its answer, or because another job is at it. */
+export type Changed<T> = { out: T; takenBack: boolean } | { busy: Work };
 
 // One piece of work with what only the running Studio knows about it.
 interface Task {
@@ -80,6 +91,10 @@ interface Task {
   scriptOpen?: boolean;
   /** Of a Lead: something in the film changed since the owner last looked at it as finished. */
   changedFilm?: boolean;
+  /** What this turn writes into the film. */
+  writes?: AgentWrites;
+  /** What the whole work changed, to take it back. */
+  record?: WorkRecord;
 }
 
 /** The teams at work. */
@@ -89,6 +104,8 @@ export class TeamRunner {
   private readonly listeners = new Map<string, Set<(work: Work[]) => void>>();
   /** Which work holds which file, by film and file name. */
   private readonly files = new Map<string, string>();
+  /** Who changes a film right now; everybody else of that film waits for them. */
+  private readonly changing = new Map<string, { task: Task; over: Promise<void> }>();
   private lookAgain: ReturnType<typeof setTimeout> | undefined;
   private idle: Array<() => void> = [];
 
@@ -179,12 +196,22 @@ export class TeamRunner {
     const task = this.of(film).find((one) => one.work.id === id);
     if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
     if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
-    task.next = `The owner was asked: ${task.work.question}\nThe owner answered: ${text}`;
+    task.next = `${task.next ? `${task.next}\n\n` : ""}The owner was asked: ${task.work.question}\nThe owner answered: ${text}`;
     if (task.work.question === STOP_QUESTION.script) task.scriptOpen = false;
     task.given = 0;
     delete task.work.question;
     task.work.state = "waiting";
     this.changed(film);
+    this.pump();
+    return { ...task.work };
+  }
+
+  /** Ends the wish of a Lead that stopped before the export: the owner likes the film, and nobody has to be called to hear that. */
+  agree(film: string, id: string): Work {
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    if (task.work.state !== "needs_you" || !task.work.readyToExport) throw new TeamRefusal(409, "This work is not waiting for your yes to the film.");
+    this.end(task, "done");
     this.pump();
     return { ...task.work };
   }
@@ -225,6 +252,66 @@ export class TeamRunner {
     return other;
   }
 
+  /** Carries out one change of the film for running work, while no other job changes this film. `failed` tells from the answer whether nothing came of it. */
+  async change<T>(id: string, tool: string, run: () => Promise<T> | T, failed: (out: T) => boolean): Promise<Changed<T>> {
+    const task = this.find(id);
+    if (!task) throw new Error("this work is over");
+    const busy = await this.alone(task, this.deps.changeWaitMs ?? CHANGE_WAIT_MS);
+    if (typeof busy !== "function") return { busy: { ...busy.work } };
+    try {
+      if (!task.abort || task.abort.signal.aborted || !task.writes) throw new Error("this work is over");
+      const { writes } = task, holders = this.holdersOf(task);
+      for (const one of holders) (one.record ??= this.recordOf(one)).before();
+      writes.before();
+      let out: T, bad = true, takenBack = false;
+      try {
+        out = await run();
+        bad = failed(out);
+      } finally {
+        takenBack = writes.after({ tool, failed: bad });
+        if (tool === "aideos_design_build" && !bad) for (const other of this.of(task.film)) if (other !== task) other.writes?.built();
+        for (const one of holders) this.note(one);
+        this.changed(task.film);
+      }
+      return { out, takenBack };
+    } finally {
+      busy();
+    }
+  }
+
+  /** Takes back what a piece of work changed, and with a Lead what all its jobs changed. What others changed since stays; where they changed the same thing, nothing is taken back and the thing is named. */
+  undo(film: string, id: string): Work {
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    const { work } = task;
+    if (!work.change || work.change.undone) throw new TeamRefusal(409, "There is nothing to take back here.");
+    const working = this.workingOn(film);
+    if (working) throw new TeamRefusal(409, `${working} Take this back when they are ready, or stop them first.`);
+    const busy = this.deps.busyWith(film);
+    if (busy) throw new TeamRefusal(409, busy);
+    // What the owner changed since the Lead's last change is theirs, so the Lead's work must know it before this job's change goes.
+    const lead = work.by ? this.find(work.by) : undefined;
+    const whole = lead?.work.change && !lead.work.change.undone ? lead.record ?? this.recordOf(lead) : undefined;
+    if (whole?.isWhole()) whole.before();
+    const inTheWay = this.recordOf(task).undo();
+    if (inTheWay.length > 0) {
+      throw new TeamRefusal(409, `Nothing was taken back, because this was changed by somebody else too, and that change would be lost: ${inTheWay.join("; ")}. ${work.by ? "Take the later change back first, or take back the whole wish of the Lead." : "Take the later change back first."}`);
+    }
+    work.change = { ...work.change, undone: true };
+    for (const job of this.jobsOf(id)) if (job.work.change) job.work.change = { ...job.work.change, undone: true };
+    // What the Lead's work holds as a whole is smaller now.
+    if (lead && whole?.isWhole()) this.note(lead, whole);
+    for (const one of [task, ...(lead ? [lead] : [])]) if (isUnfinished(one.work)) one.next = [one.next, `The owner took back what the job "${work.job}" had changed in the film.`].filter(Boolean).join("\n\n");
+    this.changed(film);
+    return { ...work };
+  }
+
+  /** Says who of the team works on a film now, in a sentence for the owner, or null when nobody does. */
+  workingOn(film: string): string | null {
+    const at = this.of(film).filter((task) => task.abort).map(({ work }) => `${JOB_LABEL[work.job]} (${CONNECTION_LABEL[work.seat.agent]})`);
+    return at.length > 0 ? `The team is working on this film now: ${[...new Set(at)].join(", ")}.` : null;
+  }
+
   /** Looks again at work that waits for its maker: the owner changed the team, or time went by. */
   reconsider(film?: string): void {
     for (const task of this.all()) if (task.held && (!film || task.film === film)) task.held = false;
@@ -243,8 +330,27 @@ export class TeamRunner {
     if (!tasks) {
       tasks = loadWork(this.deps.teams.folder(film), new Date().toISOString()).map((work) => ({ film, work }));
       this.tasks.set(film, tasks);
+      for (const task of tasks) this.afterKill(task);
     }
     return tasks;
+  }
+
+  // Puts right what a Studio that was killed left half done: a design no build has used goes back, as at every other end of a turn.
+  private afterKill(task: Task): void {
+    const { film, work } = task;
+    try {
+      const unbuilt = unbuiltOf(this.deps.teams.folder(film), work.id);
+      if (!fs.existsSync(unbuilt)) return;
+      // Undo stays possible only where the copies were not cut off in the middle.
+      const holders = this.holdersOf(task).map((one) => ({ one, record: this.recordOf(one) })).filter(({ record }) => record.isWhole());
+      for (const { record } of holders) record.before();
+      if (!takeBackAfterKill(film, unbuilt)) return;
+      for (const { one, record } of holders) this.note(one, record);
+      work.result = [work.result, TAKEN_BACK].filter(Boolean).join(" ");
+      this.changed(film);
+    } catch (error) {
+      console.error(`[team] could not take back what ${work.id} left half done`, error);
+    }
   }
 
   private all(): Task[] {
@@ -276,6 +382,61 @@ export class TeamRunner {
     if (!this.all().some((task) => task.abort)) for (const resolve of this.idle.splice(0)) resolve();
   }
 
+  // The pieces of work a change belongs to: a Lead's holds what all its jobs change.
+  private holdersOf(task: Task): Task[] {
+    const lead = task.work.by ? this.find(task.work.by) : undefined;
+    return lead ? [task, lead] : [task];
+  }
+
+  // The record of what a piece of work changed.
+  private recordOf(task: Task): WorkRecord {
+    return new WorkRecord(task.film, copiesOf(this.deps.teams.folder(task.film), task.work.id), task.work.change);
+  }
+
+  // Tells what a piece of work has changed so far.
+  private note(task: Task, record = task.record ?? this.recordOf(task)): void {
+    const { work } = task, change = record.after();
+    if (change) work.change = change;
+    else delete work.change;
+  }
+
+  // Waits until nobody else changes the film, and holds it for this work until the returned function is called. After `waitMs` it gives up and returns who is at it.
+  private async alone(task: Task, waitMs = Infinity): Promise<(() => void) | Task> {
+    const until = Date.now() + waitMs;
+    for (let at = this.changing.get(task.film); at; at = this.changing.get(task.film)) {
+      const left = until - Date.now();
+      if (left <= 0) return at.task;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([at.over, ...(left < Infinity ? [new Promise<void>((resolve) => { timer = setTimeout(resolve, left); })] : [])]);
+      clearTimeout(timer);
+    }
+    let over = (): void => {};
+    this.changing.set(task.film, { task, over: new Promise((resolve) => { over = resolve; }) });
+    return () => {
+      this.changing.delete(task.film);
+      over();
+    };
+  }
+
+  // Ends what a turn wrote: a design no build has used goes back, so the film and its design belong together whoever goes on. True when something went back.
+  private async closeWrites(task: Task, handOver: boolean): Promise<boolean> {
+    const { writes } = task;
+    if (!writes) return false;
+    // A tool call may still be running although its agent was stopped.
+    const release = await this.alone(task) as () => void;
+    try {
+      delete task.writes;
+      const holders = this.holdersOf(task).filter((one) => one.record);
+      for (const one of holders) one.record!.before();
+      writes.before();
+      const back = writes.takeUnbuiltBack(handOver);
+      for (const one of holders) this.note(one);
+      return back;
+    } finally {
+      release();
+    }
+  }
+
   // Runs one turn of a piece of work and settles it. Whatever happens, its place and its files are free afterwards.
   private async turn(task: Task, signal: AbortSignal): Promise<void> {
     const freeSlot = await takeProgramSlot(signal);
@@ -285,6 +446,8 @@ export class TeamRunner {
     } catch (error) {
       settle = () => this.end(task, "failed", error instanceof Error ? error.message : String(error));
     } finally {
+      // Whatever is still open here belongs to a turn that was stopped or broke off.
+      await this.closeWrites(task, false).catch((error) => console.error(`[team] could not take back what ${task.work.id} left half done`, error));
       freeSlot();
       for (const [file, holder] of this.files) if (holder === task.work.id) this.files.delete(file);
       delete task.abort;
@@ -300,6 +463,8 @@ export class TeamRunner {
     const refused = await this.deps.refuseSeat(work.seat);
     if (signal.aborted) return () => this.end(task, "stopped");
     if (refused) return () => this.hold(task, refused);
+    const busy = this.deps.busyWith(film);
+    if (busy) return () => this.hold(task, { message: busy, alternatives: [] });
     const { agent, model, effort } = work.seat;
     // Another maker does not know this session: it starts from the film's files and the whole order.
     if (task.session && task.session.agent !== agent) {
@@ -318,26 +483,39 @@ export class TeamRunner {
     const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${job.result ?? "(none)"}`), ...(task.next ? [task.next] : [])];
     const goOn = [...news, "Go on with your job."].join("\n\n");
     const prompt = news.length === 0 ? order : task.session ? goOn : `${order}\n\n${goOn}`;
+    // A film that is only an idea has nothing to watch yet.
+    if (readPackageFilm(film)) task.writes = new AgentWrites(film, unbuiltOf(this.deps.teams.folder(film), work.id));
+    const { writes } = task;
+    // When the Studio is closed in the middle, there is no later moment to put the design right.
+    const untrack = trackAgentStop(() => void writes?.takeUnbuiltBack());
     const ran = await this.deps.runSeat(
       { ...this.deps.turn, agent, model, effort, prompt, mcpUrl: this.deps.toolsUrl(work.id)!, scratch: task.folder, onWorkDir: (dir) => { task.workDir = dir; }, conversation: { session: task.session?.id } },
       (event) => { if (event.type === "session") task.session = { agent, id: event.id }; },
       () => {},
       signal,
-    );
+    ).finally(untrack);
+    const takenBack = await this.closeWrites(task, ran.ok && !ran.cancelled) ? TAKEN_BACK : "";
     if (ran.cancelled) return () => this.end(task, "stopped");
     if (ran.ok) {
       delete task.next;
       for (const job of ended) job.told = true;
       const { asked } = task;
+      if (takenBack) task.next = takenBack;
       if (asked) return () => this.needOwner(task, asked);
-      return () => this.finish(task, handOver(ran.output) || "Done.");
+      return () => this.finish(task, [handOver(ran.output) || "Done.", takenBack].filter(Boolean).join("\n"));
+    }
+    if (ran.sessionLost && task.session) {
+      // The maker no longer has this conversation: once more, from the film's files and the whole order.
+      delete task.session;
+      for (const job of this.jobsOf(work.id)) job.told = false;
+      return () => { work.state = "waiting"; this.changed(film); };
     }
     // Alternatives are there only when the maker itself cannot go on; the work then keeps its place.
     if (ran.alternatives) {
       const reason = { message: ran.hint ?? `${CONNECTION_LABEL[agent]} cannot work now.`, alternatives: ran.alternatives };
       return () => this.hold(task, reason);
     }
-    return () => this.end(task, "failed", ran.hint ?? (handOver(ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`));
+    return () => this.end(task, "failed", [ran.hint ?? (handOver(ran.output) || `${CONNECTION_LABEL[agent]} stopped without an answer.`), takenBack].filter(Boolean).join("\n"));
   }
 
   // Lets work wait for its maker, with the reason and who could take it.
@@ -390,15 +568,36 @@ export class TeamRunner {
   // Ends work for good.
   private end(task: Task, state: "done" | "failed" | "stopped", result?: string): void {
     const { work } = task;
+    if (state === "failed" && work.job === "orchestrator") result = [result, this.leaveJobs(task)].filter(Boolean).join("\n");
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record"] as const) delete task[key];
+    if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;
     if (!lead || !isUnfinished(lead.work)) return;
     if (changedFilm(work)) lead.changedFilm = true;
     if (lead.awaits) this.callLead(lead);
+  }
+
+  // Nobody reads the notes of a Lead that failed: what runs may end, what still waits does not start. Says which are still at it.
+  private leaveJobs(lead: Task): string {
+    const open = this.jobsOf(lead.work.id).filter((job) => isUnfinished(job.work));
+    const [waiting, left] = [open.filter((job) => job.work.state === "waiting"), open.filter((job) => job.work.state !== "waiting")];
+    for (const job of waiting) this.stop(lead.film, job.work.id);
+    // Names the jobs once each.
+    const names = (jobs: Task[]) => [...new Set(jobs.map((job) => JOB_LABEL[job.work.job]))].join(" and ");
+    return [left.length ? `Still at work: ${names(left)}. What they do stays in the film.` : "", waiting.length ? `Not started any more: ${names(waiting)}.` : ""].filter(Boolean).join(" ");
+  }
+
+  // Removes the copies of work that changed nothing.
+  private dropCopies({ film, work }: Task): void {
+    try {
+      fs.rmSync(copiesOf(this.deps.teams.folder(film), work.id), { recursive: true, force: true });
+    } catch (error) {
+      console.error(`[team] could not remove the copies of ${work.id}`, error);
+    }
   }
 
   // Keeps the list and tells it.

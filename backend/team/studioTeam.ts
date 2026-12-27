@@ -1,15 +1,19 @@
 /**
  * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
  * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
- * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { connectionManager } from "../agentRun/connections";
 import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
+import { takeBackAfterKill } from "../filmWatch/agentWrites";
+import { unbuiltOfChat } from "../studioChat/store";
+import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { jobPrompt } from "./jobPrompt";
 import { TeamRunner, type SeatRefusal } from "./teamRunner";
 import { TeamStore } from "./teamStore";
@@ -57,4 +61,17 @@ export function teamRunner(): TeamRunner {
     prompt: jobPrompt,
   });
   return runner;
+}
+
+/** At the start of the Studio: takes back the design a message of the chat left half done, and closes the work a team left open, before anybody reads that design. */
+export function closeLeftWork(): void {
+  for (const film of listVideoPackages()) {
+    try {
+      const folder = resolvePackageDir(film);
+      if (fs.existsSync(path.join(folder, "chat"))) takeBackAfterKill(film, unbuiltOfChat(film));
+      if (fs.existsSync(path.join(folder, "work.json"))) teamRunner().list(film);
+    } catch (error) {
+      console.error(`[Studio] could not close what was left open in ${film}`, error);
+    }
+  }
 }

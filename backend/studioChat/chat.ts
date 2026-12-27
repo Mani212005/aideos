@@ -12,7 +12,9 @@ import { agentRunner, type AgentRunner, type RunConversation, type RunResult } f
 import type { RunAgent } from "../agentRun/agents";
 import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
+import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
+import { teamRunner } from "../team/studioTeam";
 import { AgentWrites } from "../filmWatch/agentWrites";
 import { changedDrawings, putFilmBack } from "../filmWatch/filmCopy";
 import { readFilm, readStoredFilm } from "../pipeline/filmStore";
@@ -22,7 +24,7 @@ import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
 import { chatPrompt, chatRulesHash, clock } from "./prompt";
 import { ChatRefusal } from "./refusal";
-import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, writeConversation } from "./store";
+import { forgetChat, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
 
 /** What the owner sends. */
@@ -79,6 +81,12 @@ const emptyRetries = new Set<string>();
 /** The messages whose new line a computer voice is saying now, by film. */
 const speaking = new Map<string, string>();
 
+// Refuses while a team changes the film: two at once would take each other's half-done work for the owner's.
+function leaveToTeam(filmId: string): void {
+  const working = teamRunner().workingOn(filmId);
+  if (working) throw new ChatRefusal(409, `${working} Do this when they are ready, or stop them first.`);
+}
+
 // Changes one stored message.
 function update(filmId: string, messageId: string, patch: Partial<ChatMessage>): void {
   const conversation = readConversation(filmId);
@@ -129,12 +137,14 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
       const message = conversation.messages[index];
       const stored = readStoredFilm(filmId);
       if (!message || !stored) throw new Error("the film or the message is gone");
+      // A team may have started while this message waited.
+      leaveToTeam(filmId);
       takeSnapshot(filmId, messageId);
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
       const paints = AGENT_PAINTS[agent];
       const rulesHash = chatRulesHash(paints);
       const replacedRules = session !== undefined && conversation.session?.rulesHash !== rulesHash;
-      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, writes: new AgentWrites(filmId) };
+      live = { filmId, messageId, doing: "Thinking", said: "", agent, rulesHash, writes: new AgentWrites(filmId, unbuiltOfChat(filmId)) };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
       return {
         prompt: retryPrompt
@@ -155,6 +165,11 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPr
 // Keeps what the agent says and does for the panel.
 function hear(event: RunEvent): void {
   if (!live) return;
+  if (event.type === "note") {
+    if (event.text.startsWith(WAITING_FOR_PLACE)) live.doing = event.text;
+    return;
+  }
+  if (live.doing.startsWith(WAITING_FOR_PLACE)) live.doing = "Thinking";
   if (event.type === "text") live.said += event.text;
   else if (event.type === "session") live.session = event.id;
   else if (event.type === "tool") {
@@ -262,6 +277,7 @@ function spokenOf(filmId: string, messageId: string): SpokenProposal {
   if (!message?.spoken) throw new ChatRefusal(404, "There is no new line here.");
   if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Decide when it is ready, or stop it first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Wait until it is ready.");
+  leaveToTeam(filmId);
   return message.spoken;
 }
 
@@ -372,6 +388,7 @@ export function sendMessage(filmId: string, input: NewMessage, agent: AgentRunne
   if (!readFilm(filmId)) throw new ChatRefusal(404, `There is no film "${filmId}".`);
   const runner = ready(agent);
   if (readConversation(filmId).messages.some((one) => one.id === input.id)) return;
+  leaveToTeam(filmId);
   take(filmId, {
     id: input.id,
     at: new Date().toISOString(),
@@ -394,6 +411,7 @@ function take(filmId: string, message: ChatMessage, runner: AgentRunner): void {
 export function sendComments(filmId: string, messageId: string, ids: readonly string[], agent: AgentRunner = agentRunner()): void {
   const { messages } = viewChat(filmId, agent);
   if (messages.some((one) => one.id === messageId)) return;
+  leaveToTeam(filmId);
   const comments = commentsToSend(filmId, ids, messages);
   const runner = ready(agent);
   const pictures = comments.flatMap(({ picture, number }): ChatPicture[] => (picture ? [{ kind: "moment", file: picture, comment: number }] : []));
@@ -411,6 +429,7 @@ function asLine({ number, atSec, text }: SentComment): string {
 /** Sends a message that failed or was stopped once more, with its pictures and its moment. */
 export function resendMessage(filmId: string, messageId: string, agent: AgentRunner = agentRunner()): void {
   const runner = ready(agent);
+  leaveToTeam(filmId);
   const conversation = readConversation(filmId);
   const message = conversation.messages.find((one) => one.id === messageId);
   if (!message || message.change || live?.messageId === messageId) throw new ChatRefusal(409, "This message cannot be sent again. Write it once more.");
@@ -437,6 +456,11 @@ export function stopMessage(messageId: string): boolean {
   return agentRunner().cancel(messageId);
 }
 
+// Whether a team changed the film after a moment and that is still in it.
+function changedByTeam(filmId: string, since = ""): boolean {
+  return teamRunner().list(filmId).some(({ change, endedAt }) => change && !change.undone && (!endedAt || endedAt > since));
+}
+
 /** Puts the film back to how it was before a message. Refuses when the film was edited since, because that edit would be lost. */
 export function undoMessage(filmId: string, messageId: string): void {
   const { messages } = readConversation(filmId);
@@ -445,11 +469,12 @@ export function undoMessage(filmId: string, messageId: string): void {
   if (!message?.change || message.change.undone) throw new ChatRefusal(409, "There is nothing to undo here.");
   if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Undo when it is ready, or stop it first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Undo when it is ready.");
+  leaveToTeam(filmId);
   const before = readSnapshot(filmId, messageId);
   const now = readStoredFilm(filmId);
   if (!before || !now) throw new ChatRefusal(409, "The film from before this change is no longer kept.");
   // A changed drawing leaves the film's revision as it was, so later messages are asked too.
-  const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone);
+  const changedLater = messages.slice(at + 1).some((one) => one.change && !one.change.undone) || changedByTeam(filmId, message.endedAt);
   if (changedLater || now.rev !== message.change.afterRev) throw new ChatRefusal(409, "The film was changed again after this, and undoing it here would lose that. Undo the later change first, or use the Undo arrow at the top.");
   putFilmBack(filmId, before, now.rev);
   update(filmId, messageId, { change: { ...message.change, undone: true } });
