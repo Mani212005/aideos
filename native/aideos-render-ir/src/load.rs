@@ -116,48 +116,29 @@ fn compile(text: &str) -> jsonschema::Validator {
         .expect("the embedded Render IR schema is a valid JSON Schema")
 }
 
-/// The compiled JSON Schema validator of one version, built once.
-fn validator(version: &str) -> &'static jsonschema::Validator {
-    static V1: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V2: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V3: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V4: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V5: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static EFFECTS: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V7: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V8: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V9: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V10: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V11: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V12: OnceLock<jsonschema::Validator> = OnceLock::new();
-    static V13: OnceLock<jsonschema::Validator> = OnceLock::new();
-    if version == VERSION {
-        V1.get_or_init(|| compile(SCHEMA_JSON))
-    } else if version == VERSION_2 {
-        V2.get_or_init(|| compile(SCHEMA_V2_JSON))
-    } else if version == VERSION_3 {
-        V3.get_or_init(|| compile(SCHEMA_V3_JSON))
-    } else if version == VERSION_4 {
-        V4.get_or_init(|| compile(SCHEMA_V4_JSON))
-    } else if version == VERSION_5 {
-        V5.get_or_init(|| compile(SCHEMA_V5_JSON))
-    } else if version == VERSION_7 {
-        V7.get_or_init(|| compile(SCHEMA_V7_JSON))
-    } else if version == VERSION_8 {
-        V8.get_or_init(|| compile(SCHEMA_V8_JSON))
-    } else if version == VERSION_9 {
-        V9.get_or_init(|| compile(SCHEMA_V9_JSON))
-    } else if version == VERSION_10 {
-        V10.get_or_init(|| compile(SCHEMA_V10_JSON))
-    } else if version == VERSION_11 {
-        V11.get_or_init(|| compile(SCHEMA_V11_JSON))
-    } else if version == VERSION_12 {
-        V12.get_or_init(|| compile(SCHEMA_V12_JSON))
-    } else if version == VERSION_13 {
-        V13.get_or_init(|| compile(SCHEMA_V13_JSON))
-    } else {
-        EFFECTS.get_or_init(|| compile(SCHEMA_EFFECTS_JSON))
-    }
+/// Every supported version with its embedded JSON Schema, in version order.
+const SCHEMAS: [(&str, &str); 13] = [
+    (VERSION, SCHEMA_JSON),
+    (VERSION_2, SCHEMA_V2_JSON),
+    (VERSION_3, SCHEMA_V3_JSON),
+    (VERSION_4, SCHEMA_V4_JSON),
+    (VERSION_5, SCHEMA_V5_JSON),
+    (VERSION_EFFECTS, SCHEMA_EFFECTS_JSON),
+    (VERSION_7, SCHEMA_V7_JSON),
+    (VERSION_8, SCHEMA_V8_JSON),
+    (VERSION_9, SCHEMA_V9_JSON),
+    (VERSION_10, SCHEMA_V10_JSON),
+    (VERSION_11, SCHEMA_V11_JSON),
+    (VERSION_12, SCHEMA_V12_JSON),
+    (VERSION_13, SCHEMA_V13_JSON),
+];
+
+/// The compiled JSON Schema validator of a supported version, built once per version; None for any other version.
+fn validator(version: &str) -> Option<&'static jsonschema::Validator> {
+    static VALIDATORS: [OnceLock<jsonschema::Validator>; SCHEMAS.len()] =
+        [const { OnceLock::new() }; SCHEMAS.len()];
+    let i = SCHEMAS.iter().position(|(v, _)| *v == version)?;
+    Some(VALIDATORS[i].get_or_init(|| compile(SCHEMAS[i].1)))
 }
 
 /// Finds the character fields older documents carried on a stage3d node, before the schema check, so such a file is refused with a sentence that says why.
@@ -242,20 +223,7 @@ pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
             ))
         }
     };
-    if found != VERSION
-        && found != VERSION_2
-        && found != VERSION_3
-        && found != VERSION_4
-        && found != VERSION_5
-        && found != VERSION_EFFECTS
-        && found != VERSION_7
-        && found != VERSION_8
-        && found != VERSION_9
-        && found != VERSION_10
-        && found != VERSION_11
-        && found != VERSION_12
-        && found != VERSION_13
-    {
+    if !SCHEMAS.iter().any(|(v, _)| *v == found) {
         return Err(LoadError::UnsupportedVersion {
             found: found.to_string(),
             supported: SUPPORTED,
@@ -267,6 +235,7 @@ pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
     }
     // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
     let structural: Vec<Issue> = validator(found)
+        .expect("the version passed the gate above")
         .iter_errors(&value)
         .map(|e| Issue {
             code: "schema".into(),
