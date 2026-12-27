@@ -200,6 +200,70 @@ export function prepareNarration(
   return { words: wordsInput.map((w) => ({ ...w })), mono, sampleRate };
 }
 
+// Maps the caption and focal rects of a film into the HUD safety check at the manifest's own size.
+export function checkHud(
+  manifest: CinemaManifest,
+  captionRects: Record<string, ScreenRect>,
+  focalRects: Record<string, ScreenRect>,
+): HudCheckSummary {
+  return evaluateHudSafety(
+    manifest.width,
+    manifest.height,
+    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
+    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
+  );
+}
+
+// Renders the representative frames and writes the clean contact sheet and the HUD sheet beside them, scaling the virtual rects to the render size.
+async function writeCinemaSheets(options: {
+  manifest: CinemaManifest;
+  frames: readonly PackedFrame[];
+  sampledFrames: readonly number[];
+  atlas: BuiltAtlas;
+  width: number;
+  height: number;
+  backend?: CinemaRenderBackend;
+  outDir: string;
+}): Promise<{ contactSheetPath: string; hudSheetPath: string }> {
+  const { manifest, frames, sampledFrames, atlas, width, height, backend, outDir } = options;
+  const samplePacked = sampledFrames.map((idx) => frames[idx]);
+  const { rgbaFrames } = await renderFrames(samplePacked, {
+    width,
+    height,
+    atlasMeta: atlas.meta,
+    atlasRawPath: atlas.rawPath,
+    backend,
+  });
+
+  const sx = width / manifest.width;
+  const sy = height / manifest.height;
+  const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
+    r
+      ? {
+          x: Math.round(r.x * sx),
+          y: Math.round(r.y * sy),
+          width: Math.round(r.width * sx),
+          height: Math.round(r.height * sy),
+        }
+      : null;
+
+  const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
+  const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => ({
+    rgba: overlayHudZonesOnFrame(rgba, width, height, {
+      captionRect: scaleRect(samplePacked[idx].captionRect),
+      focalRect: scaleRect(samplePacked[idx].focalRect),
+    }),
+    width,
+    height,
+  }));
+
+  const contactSheetPath = path.join(outDir, "contact-sheet.jpg");
+  const hudSheetPath = path.join(outDir, "hud-sheet.jpg");
+  writeContactSheetJpeg(cleanPanels, contactSheetPath);
+  writeContactSheetJpeg(hudPanels, hudSheetPath);
+  return { contactSheetPath, hudSheetPath };
+}
+
 // Runs the complete Cinema production pipeline: cues -> atlas -> audio stems -> MP4 -> contact/HUD sheets -> evidence.
 export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<CinemaRenderResult> {
   const manifest = loadCinemaManifest(options.manifestPath);
@@ -228,12 +292,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
 
-  const hudCheck = evaluateHudSafety(
-    manifest.width,
-    manifest.height,
-    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-  );
+  const hudCheck = checkHud(manifest, captionRects, focalRects);
 
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
@@ -252,45 +311,9 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   let contactSheetPath: string | null = null;
   let hudSheetPath: string | null = null;
   if (options.generateSheets !== false) {
-    const sampleIndices = selectRepresentativeFrames(timeline);
-    const samplePacked = sampleIndices.map((idx) => frames[idx]);
-    const { rgbaFrames } = await renderFrames(samplePacked, {
-      width,
-      height,
-      atlasMeta: atlas.meta,
-      atlasRawPath: atlas.rawPath,
-      backend: options.backend,
-    });
-
-    const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
-    const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => {
-      const pf = samplePacked[idx];
-      // Scale virtual rects if rendering at non-native resolution.
-      const sx = width / manifest.width;
-      const sy = height / manifest.height;
-      const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
-        r
-          ? {
-              x: Math.round(r.x * sx),
-              y: Math.round(r.y * sy),
-              width: Math.round(r.width * sx),
-              height: Math.round(r.height * sy),
-            }
-          : null;
-      return {
-        rgba: overlayHudZonesOnFrame(rgba, width, height, {
-          captionRect: scaleRect(pf.captionRect),
-          focalRect: scaleRect(pf.focalRect),
-        }),
-        width,
-        height,
-      };
-    });
-
-    contactSheetPath = path.join(outDir, "contact-sheet.jpg");
-    hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-    writeContactSheetJpeg(cleanPanels, contactSheetPath);
-    writeContactSheetJpeg(hudPanels, hudSheetPath);
+    ({ contactSheetPath, hudSheetPath } = await writeCinemaSheets({
+      manifest, frames, sampledFrames: selectRepresentativeFrames(timeline), atlas, width, height, backend: options.backend, outDir,
+    }));
   }
 
   const evidencePath = path.join(outDir, options.evidenceName ?? (mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.cinema-evidence.json`));
@@ -494,51 +517,14 @@ export async function generateCinemaHudSheet(options: {
 
   const allIndices = Array.from({ length: timeline.frameCount }, (_, i) => i);
   const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allIndices);
-  const hudCheck = evaluateHudSafety(
-    manifest.width,
-    manifest.height,
-    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-  );
+  const hudCheck = checkHud(manifest, captionRects, focalRects);
 
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
   const sampledFrames = selectRepresentativeFrames(timeline);
-  const sampledPacked = sampledFrames.map((idx) => frames[idx]);
-  const { rgbaFrames } = await renderFrames(sampledPacked, {
-    width,
-    height,
-    atlasMeta: atlas.meta,
-    atlasRawPath: atlas.rawPath,
-    backend: options.backend,
+  const { contactSheetPath, hudSheetPath } = await writeCinemaSheets({
+    manifest, frames, sampledFrames, atlas, width, height, backend: options.backend, outDir,
   });
-
-  const sx = width / manifest.width;
-  const sy = height / manifest.height;
-  const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
-    r
-      ? {
-          x: Math.round(r.x * sx),
-          y: Math.round(r.y * sy),
-          width: Math.round(r.width * sx),
-          height: Math.round(r.height * sy),
-        }
-      : null;
-
-  const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
-  const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => ({
-    rgba: overlayHudZonesOnFrame(rgba, width, height, {
-      captionRect: scaleRect(sampledPacked[idx].captionRect),
-      focalRect: scaleRect(sampledPacked[idx].focalRect),
-    }),
-    width,
-    height,
-  }));
-
-  const contactSheetPath = path.join(outDir, "contact-sheet.jpg");
-  const hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-  writeContactSheetJpeg(cleanPanels, contactSheetPath);
-  writeContactSheetJpeg(hudPanels, hudSheetPath);
 
   return { hudSheetPath, contactSheetPath, hudCheck, sampledFrames };
 }
