@@ -337,6 +337,8 @@ export async function renderCinemaShot(options: {
   height?: number;
   /** Frames each drawn picture is held (the film's cadence); 1 draws every frame. */
   holdFrames?: number;
+  /** The film's narration pauses, applied to the source words and the recording together, as in the film. */
+  pauses?: Pauses;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -352,7 +354,7 @@ export async function renderCinemaShot(options: {
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
+  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath, options.pauses);
   const timeline = resolveCinemaTimeline(manifest, words);
   const shot = timeline.shots.find((s) => s.id === options.shotId);
   if (!shot) {

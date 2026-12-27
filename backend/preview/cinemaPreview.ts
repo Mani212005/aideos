@@ -346,6 +346,8 @@ function resolveManifestAndWords(
   manifestPath: string;
   manifest: CinemaManifest;
   words: TimedWord[];
+  /** The words as spoken, before the film's pauses or the manifest's beat grid re-time them. */
+  sourceWords: TimedWord[];
   narrationMono: Float32Array;
   sampleRate: number;
 } | null {
@@ -370,6 +372,7 @@ function resolveManifestAndWords(
     manifestPath: inputs.manifestPath,
     manifest,
     words: prepared.words,
+    sourceWords: rawWords,
     narrationMono: prepared.mono,
     sampleRate: prepared.sampleRate,
   };
@@ -776,13 +779,15 @@ export function createCinemaPreviewEngine() {
       resolved.manifest.scene,
     );
     const holdFrames = filmHoldFrames(slug);
-    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}) });
+    const pauses = savedProductionControls(slug)?.pauses;
+    const key = hashKey({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
     const outDir = path.join(rootDir, "shots", key);
     fs.mkdirSync(outDir, { recursive: true });
     const tmpManifestPath = path.join(outDir, "manifest.json");
     const tmpWordsPath = path.join(outDir, "words.json");
     fs.writeFileSync(tmpManifestPath, JSON.stringify(resolved.manifest, null, 2), "utf8");
-    fs.writeFileSync(tmpWordsPath, JSON.stringify({ words: resolved.words }, null, 2), "utf8");
+    // The clip re-times the source words and the recording together, as the film does; re-timed words with the raw recording drift apart.
+    fs.writeFileSync(tmpWordsPath, JSON.stringify({ words: resolved.sourceWords }, null, 2), "utf8");
 
     const inputs = cinemaInputs(slug, format);
     const width = resolved.manifest.width >= 1080 ? Math.round(resolved.manifest.width / 2) : resolved.manifest.width;
@@ -797,6 +802,7 @@ export function createCinemaPreviewEngine() {
       width,
       height,
       holdFrames,
+      ...(pauses ? { pauses } : {}),
     });
     shotClips.set(key, res.mp4Path);
     while (shotClips.size > MAX_SHOT_CLIPS) {
