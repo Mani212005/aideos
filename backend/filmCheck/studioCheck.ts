@@ -12,7 +12,7 @@ import { trackAgentStop } from "../agentRun/processGroup";
 import { evaluateRecord } from "../allCheck/round";
 import { allCheckDir, type CheckFormat } from "../allCheck/types";
 import { exportRuns, whenExportsAreOver, whenExportStarts } from "../exportJobs";
-import { readDrawings } from "../filmWatch/filmCopy";
+import { drawingsIn, filmFolder } from "../filmWatch/filmCopy";
 import { REPO_ROOT } from "../paths";
 import { formatInputs } from "../reelCut/store";
 import { MARK, MOMENTS, SHEET, type WorkerLine } from "./lines";
@@ -50,7 +50,7 @@ let running: Promise<void> | null = null;
 /** The mark of a film as it is now, with its drawings: another mark means that a check did not see this film. */
 export function filmMark(film: string, format: CheckFormat): string {
   const hash = crypto.createHash("sha256").update(fs.readFileSync(formatInputs(film, format).film));
-  for (const [name, drawing] of [...readDrawings(film)].sort(([a], [b]) => a.localeCompare(b))) hash.update(`\n${name}\n`).update(drawing);
+  for (const [name, drawing] of [...drawingsIn(filmFolder(film))].sort(([a], [b]) => a.localeCompare(b))) hash.update(`\n${name}\n`).update(drawing);
   return hash.digest("hex").slice(0, 16);
 }
 
