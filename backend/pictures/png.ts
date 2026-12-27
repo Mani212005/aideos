@@ -1,7 +1,7 @@
 /**
  * File Description: A small, dependency-free PNG reader and writer for the picture layer (the illustrated stage's plate and generated objects): reads a PNG's size from its header, decodes any standard PNG (every colour type and bit depth, Adam7 interlacing, palette transparency) into straight-alpha RGBA8, encodes RGBA8 as a plain PNG (the tiny synthetic test fixtures), removes a chunk type without touching the pixels, hashes file bytes with sha256, and checks a declared picture against its file on disk. Uses only node:zlib and node:crypto, so the design check, the scene validator and the image cache read pixels the same way without a native image library.
  * Inputs and outputs: PNG bytes or a repo-relative path -> { width, height } or decoded RGBA pixels; RGBA pixels -> PNG bytes; a declared RasterSource -> the problems with its file.
- * Used by: backend/assets/master.ts, backend/scene/validateSceneNode.ts, backend/pictures/cache.ts, backend/pictures/bounds.ts, backend/designCheck/pictures.ts, backend/scene/loadSceneAssets.ts, backend/testSupport/pictureFixtures.ts, tests.
+ * Used by: backend/compare/board.ts (RGB contact sheets), backend/preview/cinemaPreview.ts (fast preview frames), backend/assets/master.ts, backend/scene/validateSceneNode.ts, backend/pictures/cache.ts, backend/pictures/bounds.ts, backend/designCheck/pictures.ts, backend/scene/loadSceneAssets.ts, backend/testSupport/pictureFixtures.ts, tests.
  */
 
 import crypto from "node:crypto";
@@ -227,46 +227,36 @@ export function decodePng(png: Uint8Array): RgbaImage {
   return { width, height, rgba };
 }
 
-/** The CRC-32 table of the PNG spec (polynomial 0xEDB88320). */
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-
-// The CRC-32 of some bytes, as PNG chunks carry it.
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-// Writes one PNG chunk with its CRC.
+// Writes one PNG chunk with its CRC (zlib's CRC-32 is the PNG spec's, polynomial 0xEDB88320).
 function chunk(type: string, data: Buffer): Buffer {
   const head = Buffer.alloc(8);
   head.writeUInt32BE(data.length, 0);
   head.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  crc.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])), 0);
   return Buffer.concat([head, data, crc]);
 }
 
-/** Encodes straight-alpha RGBA8 pixels as a plain, non-interlaced RGBA PNG with no metadata. */
-export function encodePng(image: RgbaImage): Buffer {
-  const { width, height, rgba } = image;
-  if (rgba.length !== width * height * 4) throw new Error(`expected ${width * height * 4} RGBA bytes, got ${rgba.length}`);
+/**
+ * Encodes packed 8-bit pixels, RGBA (`channels` 4, straight alpha) or RGB (3), as a plain, non-interlaced PNG with no metadata,
+ * filter 0 on every row, deflated at `level`: 9 (the smallest file) unless the caller needs speed, as the preview does.
+ */
+export function encodeRawPng(width: number, height: number, pixels: Uint8Array, channels: 3 | 4 = 4, level = 9): Buffer {
+  const stride = width * channels;
+  if (pixels.length !== stride * height) throw new Error(`expected ${stride * height} ${channels === 4 ? "RGBA" : "RGB"} bytes, got ${pixels.length}`);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
-  ihdr[9] = 6;
-  const raw = Buffer.alloc((width * 4 + 1) * height);
-  for (let y = 0; y < height; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4).copy(raw, y * (width * 4 + 1) + 1);
-  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
+  ihdr[9] = channels === 4 ? 6 : 2;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) Buffer.from(pixels.buffer, pixels.byteOffset + y * stride, stride).copy(raw, y * (stride + 1) + 1);
+  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level })), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Encodes straight-alpha RGBA8 pixels as a plain, non-interlaced RGBA PNG with no metadata. */
+export function encodePng(image: RgbaImage): Buffer {
+  return encodeRawPng(image.width, image.height, image.rgba);
 }
 
 /** Every problem with a declared picture's file: missing, not a PNG, a different size or bytes that no longer match the pin. */

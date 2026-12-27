@@ -16,7 +16,8 @@ import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { encodeWav } from "../pcm";
 import { sendJson as serverSendJson } from "../server/http";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { createCinemaPreviewEngine, encodeRgbaToPng, type CinemaPreviewEngine } from "./cinemaPreview";
+import { createCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
+import { encodeRawPng } from "../pictures/png";
 import { handleCinemaRoute } from "./cinemaRoutes";
 import { handlePreviewRoute } from "./previewRoutes";
 
@@ -102,7 +103,7 @@ function createMockResponse() {
 
 test("pure TS PNG encoder produces a valid PNG signature and decodable chunks", () => {
   const rgba = Buffer.alloc(4 * 4 * 4, 200);
-  const png = encodeRgbaToPng(rgba, 4, 4);
+  const png = encodeRawPng(4, 4, rgba, 4, 1);
   assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
   assert.equal(png.readUInt32BE(16), 4);
@@ -213,7 +214,7 @@ test("warm Cinema preview engine serves live PNG frames, audio stems, single-sho
 
 test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and answers cleanly on failure", async (t) => {
   const session = "0123456789abcdef0123456789abcdef";
-  const png = encodeRgbaToPng(Buffer.alloc(4 * 4 * 4, 180), 4, 4);
+  const png = encodeRawPng(4, 4, Buffer.alloc(4 * 4 * 4, 180), 4, 1);
   const caption = {
     left: 120,
     top: 820,
