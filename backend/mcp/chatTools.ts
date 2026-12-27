@@ -9,13 +9,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { currentMessage, noteCarriedOut, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
-import { planSpokenLine } from "../spokenLine";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
 import { afterFailedBuild, type Content, guarded, MAX_FIND_BYTES, registerFilmFileTools, reply } from "./filmFileTools";
 import { registerTakeTools } from "./takeTools";
+import { registerSpokenLineTool } from "./wordTools";
 
 /** The arguments by which a tool can name the film it works on. */
 export const FILM_ARGUMENTS = ["filmId", "slug", "film"] as const;
@@ -77,23 +77,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
     }),
   );
 
-  server.registerTool(
-    "aideos_change_spoken_line",
-    {
-      title: "Offer other words for a spoken line",
-      description: "Prepares a change of one line the voice says. The owner sees the old and the new words and what else moves, and decides with a button; nothing is changed before that. The film's own computer voice then says only this line again. In a film with the owner's own recording the owner records only this line, and no computer voice takes over. Call it, then ask the owner in one sentence to read it and decide, and stop.",
-      inputSchema: {
-        filmId: z.string(),
-        line: z.string().min(1).max(2000).describe("The whole line as the film says it now: the paragraph of script.md, word for word"),
-        newLine: z.string().min(1).max(2000).describe("The whole line as it should be said, in plain sentences"),
-      },
-    },
-    ({ filmId, line, newLine }) => guarded(() => {
-      const plan = planSpokenLine(filmId, line, newLine);
-      offerSpokenLine(filmId, plan);
-      return reply(`The owner now sees the change of scene ${plan.scene} with a button. ${plan.needsRecording ? "Their own recording speaks this film, so they will record this one line themselves." : "Only this line is spoken again."} Nothing is changed yet. Ask them to read it and decide, and stop.`);
-    }),
-  );
+  registerSpokenLineTool(server, offerSpokenLine);
 
   server.registerTool(
     "aideos_comments_done",
