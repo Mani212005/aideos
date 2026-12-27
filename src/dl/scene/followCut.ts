@@ -13,7 +13,7 @@ import { propertySlots, type SvgAnimationClip } from "./svgAnimation";
 import type { CameraKeyframe, EnvironmentAsset, Keyframe, Scene } from "./types";
 
 /** Says which part of a recording or of a scene plays at which time of the film. */
-type Clock = ArtworkBeforeCut["clock"];
+export type Clock = ArtworkBeforeCut["clock"];
 type Piece = Clock[number];
 /** A motion that starts at a moment belongs to what follows it, one that ends there to what came before. */
 type Side = "start" | "end";

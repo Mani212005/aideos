@@ -1,5 +1,5 @@
 /**
- * File Description: What one piece of work changed in a film, so that it can be taken back alone, also when others changed the film meanwhile. Two copies decide it: the film as it would be without this work, and the film as this work left it last. Whatever somebody else changed in between goes into both. Taking it back keeps every change of others, and refuses when they changed the same thing.
+ * File Description: What one piece of work changed in a film, so that it can be taken back alone, also when others changed the film meanwhile. Two copies decide it: the film as it would be without this work, and the film as this work left it last. Whatever somebody else changed in between goes into both. Taking it back keeps every change of others, and refuses when they changed the same thing. A cut they made is no clash: the artwork from before the work goes to the same words in the cut film.
  * Inputs and outputs: a film, a folder for the copies, and a call before and after every change of the work -> what the work changed in plain words, and the film without it, or the names of the things that stand in the way.
  * Used by: backend/team/teamRunner.ts, backend/filmWatch/workRecord.test.ts.
  */
@@ -7,7 +7,7 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Film } from "../../src/dl/schema";
-import { keepEdits } from "../filmEdits";
+import { withoutWork } from "../filmEdits";
 import { isHandEdited, readStoredFilm, undoFilm } from "../pipeline/filmStore";
 import { describeChange } from "../studioChat/changes";
 import type { WorkChange } from "../team/types";
@@ -126,7 +126,7 @@ function withOthers(left: FilmState, now: FilmState, without: FilmState): { stat
   const clashes: string[] = [];
   let state = without.rev === left.rev ? now : without;
   if (now.rev !== left.rev && without.rev !== left.rev) {
-    const merged = keepEdits(left.film, now.film, without.film);
+    const merged = withoutWork(left.film, now.film, without.film);
     clashes.push(...merged.clashes.map(({ part }) => part), ...keepCaptionPlaces(left.film, now.film, without.film, merged.film));
     state = { ...now, film: merged.film, text: JSON.stringify(merged.film, null, 2) };
   }
