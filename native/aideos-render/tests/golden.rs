@@ -67,11 +67,6 @@ fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/golden")
 }
 
-/// The vendored fonts every emitted film uses.
-fn fonts_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts")
-}
-
 /// The cases the fixture IR documents define.
 fn cases() -> Vec<Case> {
     let text =
@@ -121,7 +116,7 @@ fn stage_package(case: &Case) -> (aideos_render_ir::types::RenderIr, PathBuf) {
             std::fs::create_dir_all(target.parent().expect("font parent"))
                 .expect("create the fonts directory");
             let name = Path::new(&font.path).file_name().expect("font file name");
-            std::fs::copy(fonts_dir().join(name), target).expect("copy a vendored font");
+            std::fs::copy(common::fonts_dir().join(name), target).expect("copy a vendored font");
         }
     }
     (ir, package)
