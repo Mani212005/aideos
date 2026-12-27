@@ -39,6 +39,8 @@ const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
 export interface DesignToolOptions {
   /** Only the drawings already in the film can change: a build makes the whole film anew and can lose what the owner changed by hand. */
   drawingsOnly?: boolean;
+  /** Cap aideos_read_file output (bytes) so agents like Antigravity never spill long replies to a file and try to grep them. */
+  maxReadBytes?: number;
 }
 
 // Wraps text in the content shape MCP tool results use.
@@ -158,7 +160,19 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       try {
         const file = resolveFilmFile(filmId, rel, READABLE);
         if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
-        return text(fs.readFileSync(file, "utf8"));
+        const contents = fs.readFileSync(file, "utf8");
+        if (options.maxReadBytes && Buffer.byteLength(contents, "utf8") > options.maxReadBytes) {
+          const cut = contents.slice(0, options.maxReadBytes);
+          const breakAt = cut.lastIndexOf("\n");
+          const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
+          const totalBytes = Buffer.byteLength(contents, "utf8");
+          const shownBytes = Buffer.byteLength(chunk, "utf8");
+          const next = breakAt > 0
+            ? `Call aideos_find_in_file with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
+            : `Call aideos_find_in_file with "find" to search inside it.`;
+          return text(`${chunk}\n(file continues past ${shownBytes} of ${totalBytes} bytes. ${next})`);
+        }
+        return text(contents);
       } catch (err) {
         return text(err instanceof Error ? err.message : String(err), true);
       }
