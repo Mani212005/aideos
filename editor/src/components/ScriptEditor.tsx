@@ -3,8 +3,8 @@
  * paragraph, with the agent's visual and on-screen notes as collapsible notes beside each paragraph (the
  * [VISUAL]/[NARRATION]/[ON SCREEN] tags stay internal). It also lists every narration change made by the user or
  * the agent, shows which lines still need recording, triggers per-line voiceover synthesis via
- * /api/generate-voiceover, builds scenes via /api/parse-script-scenes, and prompts the agent via /api/prompt-agent.
- * Inputs and outputs: film manifest and update/navigation callbacks -> story editor UI, saved tagged script via /api/scripts/:id, voiceover playback, and agent prompts.
+ * /api/generate-voiceover and builds scenes via /api/parse-script-scenes.
+ * Inputs and outputs: film manifest and update/navigation callbacks -> story editor UI, saved tagged script via /api/scripts/:id, and voiceover playback.
  * Used by: editor/src/screens/ScriptStage.tsx.
  */
 
@@ -23,24 +23,20 @@ import {
   Pause,
   Plus,
   Trash2,
-  Bot,
-  Copy,
-  Check,
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   History,
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { Badge, Button, Skeleton, SkeletonRows } from "./ui";
-import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
-import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
-import { generateAgentPrompt } from "../../../backend/scriptIntake";
+import type { VcdErrorCode } from "../../../backend/vcdClient";
+import { voiceTrouble } from "../../../backend/voiceTrouble";
+import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
+import { sceneFilmParts } from "../../../backend/scriptIntake";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
@@ -50,9 +46,15 @@ interface ScriptEditorProps {
   film: Film;
   onUpdateFilm: (film: Film) => void;
   onNavigateToVideo?: () => void;
+  /** Who would design the scenes; null when nobody is connected. */
+  designer: string | null;
+  /** Opens the chat with the request ready to send. */
+  onAskForDesign: () => void;
 }
 
 const DEFAULT_VOICE_ID = "vcd-my-voice";
+/** The most chapters the film schema takes. */
+const MAX_CHAPTERS = 12;
 
 const VOICES = [
   // OWNER CLONED VOICE (LOCAL VCD SERVICE)
@@ -186,6 +188,7 @@ interface VoiceServiceStatus {
   voiceId: string | null;
   voiceName: string | null;
   message: string | null;
+  problem: VcdErrorCode | null;
 }
 
 /** The server's view of the narration: the change list plus which lines already have a recording. */
@@ -307,6 +310,8 @@ export function ScriptEditor({
   film,
   onUpdateFilm,
   onNavigateToVideo,
+  designer,
+  onAskForDesign,
 }: ScriptEditorProps) {
   const readOnly = useStudioReadOnly();
   const saveFilm = useFilmSave();
@@ -325,89 +330,17 @@ export function ScriptEditor({
   const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
   const [selectedVoice, setSelectedVoice] = useState<string>(film.voiceover?.voice || DEFAULT_VOICE_ID);
   const userPickedVoiceRef = useRef<boolean>(false);
+  const voiceList = useRef<HTMLSelectElement>(null);
+  const [tryingVoice, setTryingVoice] = useState<boolean>(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
     type: "success" | "error" | "info";
     text: string;
+    /** Offers to have the new scenes designed. */
+    design?: boolean;
   } | null>(null);
   /** Why the server asks first: the film is spoken by the owner's own recording. */
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
-
-  // Agent Directing Directive & Prompt state
-  const [agentDirective, setAgentDirective] = useState<{
-    prompt: string;
-    taskFile?: string;
-    shotCount?: number;
-    durationSec?: number;
-  } | null>(null);
-  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
-  const [promptingAgent, setPromptingAgent] = useState<boolean>(false);
-  const [lastDispatchResult, setLastDispatchResult] = useState<{
-    channel: string;
-    message: string;
-    session?: string;
-    pane?: PaneDeliveryView;
-    /** True when the server reused a task that was already queued instead of creating another. */
-    duplicate?: boolean;
-  } | null>(null);
-  const paneDelivery = usePaneDelivery(lastDispatchResult?.pane);
-  // Held outside render state: a second click in the same tick still sees the first request in flight.
-  const [autoPromptFlight] = useState(createSingleFlight);
-  const autoPromptBadgeView = lastDispatchResult ? autoPromptBadge(lastDispatchResult.duplicate, paneDelivery) : null;
-
-  const copyToClipboard = (text: string) => {
-    if (typeof navigator !== "undefined" && navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text);
-      setCopiedPrompt(true);
-      setTimeout(() => setCopiedPrompt(false), 3000);
-    }
-  };
-
-  const handlePromptAgentDirectly = (customInstruction?: string) =>
-    autoPromptFlight.run(() => promptAgentOnce(customInstruction));
-
-  const promptAgentOnce = async (customInstruction?: string) => {
-    setPromptingAgent(true);
-    setStatusMsg({
-      type: "info",
-      text: "⚡ Auto-prompter is transmitting directing instructions to your terminal coding agent...",
-    });
-
-    try {
-      const res = await fetch("/api/prompt-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filmId: film.id,
-          filmTitle: film.title,
-          event: customInstruction ? "custom_directive" : "auto_build_scenes",
-          customInstruction,
-          script,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to prompt agent");
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-        setStatusMsg({
-          type: "success",
-          text: data.dispatch.duplicate
-            ? "⚡ Auto-prompter already has this task: it was not queued twice, see the AUTO-PROMPTER bar above"
-            : data.dispatch.pane
-              ? "⚡ Auto-prompter has the task: its progress shows in the AUTO-PROMPTER bar above"
-              : `⚡ ${data.dispatch.message || "Auto-prompted active coding agent in terminal!"}`,
-        });
-      }
-    } catch (err: any) {
-      setStatusMsg({
-        type: "error",
-        text: `Auto-prompter error: ${err.message}`,
-      });
-    } finally {
-      setPromptingAgent(false);
-    }
-  };
 
   // Audio player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -702,53 +635,42 @@ export function ScriptEditor({
         return;
       }
 
-      const updatedFilm: Film = {
-        ...film,
-        canvas: {
-          nodes: data.nodes.length > 0 ? data.nodes : film.canvas.nodes,
-          edges: data.edges.length > 0 ? data.edges : film.canvas.edges,
-        },
-        shots: data.shots,
-      };
+      const parts = sceneFilmParts(data);
+      // A film has room for so many chapters; a story with more sections keeps the ones it had.
+      const chapters = parts.chapters.length > MAX_CHAPTERS ? film.chapters : parts.chapters;
+      const updatedFilm = { ...film, ...parts, chapters } as Film;
 
       onUpdateFilm(updatedFilm);
 
       const saved = await saveFilm(updatedFilm, "Update script");
       if (!saved.ok) throw new Error(saved.reason);
 
-      const prompt = data.agentPrompt || generateAgentPrompt({
-        projectId: film.id,
-        filmTitle: film.title,
-        shotCount: data.shots.length,
-        durationSec: data.durationSec || film.voiceover?.durationSec,
-      });
-
-      setAgentDirective({
-        prompt,
-        taskFile: data.taskFile || `videos/${film.id}/director_task.md`,
-        shotCount: data.shots.length,
-        durationSec: data.durationSec || film.voiceover?.durationSec,
-      });
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-      }
-
       setStatusMsg({
         type: "success",
-        text: data.dispatch?.ok
-          ? `⚡ Built ${data.shots.length} scenes & ${data.dispatch.message}`
-          : `Successfully built ${data.shots.length} video scenes and graph nodes from screenplay!`,
+        text: `The scenes are built (${data.shots.length}).`,
+        design: true,
       });
-      setTimeout(() => setStatusMsg(null), 6000);
     } catch (err: any) {
       setStatusMsg({
         type: "error",
-        text: `Scene parsing error: ${err.message}`,
+        text: `The scenes were not built. ${err.message}`,
       });
     } finally {
       setBuildingScenes(false);
     }
+  };
+
+  const voiceProblem = selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available ? voiceTrouble(narration.voiceService.problem) : null;
+  /** Looks for the owner's own voice at once instead of at the next round. */
+  const tryVoiceAgain = async () => {
+    setTryingVoice(true);
+    await refreshNarration();
+    setTryingVoice(false);
+  };
+  /** Opens the list of voices. */
+  const chooseVoice = () => {
+    voiceList.current?.focus();
+    voiceList.current?.showPicker();
   };
 
   const selectedVoiceLabel = VOICES.find((v) => v.id === selectedVoice)?.name ?? selectedVoice;
@@ -810,24 +732,6 @@ export function ScriptEditor({
         },
         audioClips: undefined, // Clear stale clip overrides so fresh voiceover spine takes effect across the player
       };
-      const prompt = data.agentPrompt || generateAgentPrompt({
-        projectId: film.id,
-        filmTitle: film.title,
-        shotCount: data.shots?.length || updatedFilm.shots.length,
-        durationSec: data.actualDurationSec || data.estimatedDurationSec,
-      });
-
-      setAgentDirective({
-        prompt,
-        taskFile: data.taskFile || `videos/${film.id}/director_task.md`,
-        shotCount: data.shots?.length || updatedFilm.shots.length,
-        durationSec: data.actualDurationSec || data.estimatedDurationSec,
-      });
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-      }
-
       // Lines another voice spoke because the selected one failed are said plainly, never passed off as the selected voice.
       const otherVoices: { voice: string; lines: number }[] = Array.isArray(data.otherVoices) ? data.otherVoices : [];
       const otherVoiceNote = otherVoices.length
@@ -837,11 +741,9 @@ export function ScriptEditor({
         : "";
       setStatusMsg({
         type: otherVoices.length ? "info" : "success",
-        text: (data.dispatch?.ok
-          ? `⚡ Synthesized voiceover (${data.actualDurationSec ? data.actualDurationSec.toFixed(1) : data.estimatedDurationSec}s) & ${data.dispatch.message}`
-          : `Voiceover ready (${data.spokenWordCount} spoken words, ${data.actualDurationSec ? data.actualDurationSec.toFixed(1) : data.estimatedDurationSec}s)${
+        text: `Voiceover ready (${data.spokenWordCount} spoken words, ${data.actualDurationSec ? data.actualDurationSec.toFixed(1) : data.estimatedDurationSec}s)${
               data.lines ? `: ${data.lines.recorded} line${data.lines.recorded === 1 ? "" : "s"} recorded, ${data.lines.reused} kept as they were` : ""
-            }.`) + otherVoiceNote,
+            }.` + otherVoiceNote,
       });
       setDirty(false);
       void refreshNarration(true);
@@ -862,7 +764,7 @@ export function ScriptEditor({
         });
       }
     } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Synthesis error: ${err.message}` });
+      setStatusMsg({ type: "error", text: voiceProblem ? `Nothing was recorded. ${voiceProblem}` : `Nothing was recorded. ${err.message}` });
     } finally {
       setGenerating(false);
     }
@@ -930,7 +832,7 @@ export function ScriptEditor({
             onClick={handleAutoBuildScenes}
             disabled={readOnly || buildingScenes || loading || !script.trim()}
             tone="select"
-            title="Automatically parse timestamped scenes into video shots and dispatch to terminal AI agent"
+            title="Turn the script into the scenes of the film"
           >
             {buildingScenes ? (
               <Loader2 size={13} className="animate-spin" />
@@ -939,23 +841,9 @@ export function ScriptEditor({
             )}
             <span>
               {buildingScenes
-                ? "Parsing & Prompting..."
+                ? "Building..."
                 : "Auto-Build Scenes from Script"}
             </span>
-          </Button>
-
-          <Button
-            onClick={() => handlePromptAgentDirectly()}
-            disabled={readOnly || promptingAgent || loading}
-            className="bg-info/10 hover:bg-info/20"
-            title="Automatically dispatch current directing prompt into active terminal coding agent in tmux session"
-          >
-            {promptingAgent ? (
-              <Loader2 size={13} className="animate-spin text-ink" />
-            ) : (
-              <Bot size={13} className="text-ink" />
-            )}
-            <span>{promptingAgent ? "Prompting..." : "⚡ Auto-Prompt Agent"}</span>
           </Button>
 
           <Button
@@ -972,107 +860,6 @@ export function ScriptEditor({
           </Button>
         </div>
       </div>
-
-      {/* Live Auto-Prompter Dispatch Status */}
-      {lastDispatchResult && (
-        <div className="mt-3 px-3.5 py-2.5 bg-success/20 border border-line flex items-center justify-between font-mono text-xs">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-success animate-ping" />
-            <span className="font-semibold text-ink">AUTO-PROMPTER:</span>
-            <span className="text-ink">
-              {paneDelivery?.state === "sent" && !paneDelivery.duplicate
-                ? `Prompt sent to your ${paneDelivery.agent} agent`
-                : lastDispatchResult.message}
-            </span>
-            {autoPromptBadgeView && (
-              <Badge tone={autoPromptBadgeView.tone} title={autoPromptBadgeView.title}>
-                {autoPromptBadgeView.label}
-              </Badge>
-            )}
-            {paneDelivery?.state === "failed" && <span className="text-ink-soft">{paneDelivery.error}</span>}
-          </div>
-          <button
-            onClick={() => setLastDispatchResult(null)}
-            className="text-ink-soft hover:text-ink text-xs ml-2 p-0.5"
-            title="Dismiss status"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
-      {/* Agent Directing Bridge Banner */}
-      {agentDirective && (
-        <div className="mt-4 bg-paper-2 border border-line p-4 flex flex-col gap-3 font-sans">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-primary border border-line text-primary-ink">
-                <Bot size={18} />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-ink tracking-tight flex items-center gap-2">
-                  <span>🎬 Agent Directing Prompt Ready</span>
-                  <span className="text-xs font-mono bg-success/25 border border-line text-ink px-1.5 py-0.5 font-semibold">
-                    ACTIVE DIRECTIVE
-                  </span>
-                </h3>
-                <p className="text-xs text-ink-soft mt-0.5">
-                  Narration audio spine and base scene timing are compiled. Pass this directive to the coding agent in your terminal to design the visual metaphors, custom SVGs, and B-roll.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setAgentDirective(null)}
-              className="text-ink-soft hover:text-ink p-1"
-              title="Dismiss directive banner"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="relative bg-sunken border border-line p-3 rounded-none">
-            <pre className="text-xs font-mono text-ink whitespace-pre-wrap select-all leading-relaxed overflow-x-auto max-h-36">
-              {agentDirective.prompt}
-            </pre>
-          </div>
-
-          <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
-            <div className="flex items-center gap-2.5">
-              <button
-                onClick={() => copyToClipboard(agentDirective.prompt)}
-                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-primary text-primary-ink"
-              >
-                {copiedPrompt ? (
-                  <>
-                    <Check size={13} />
-                    <span>Copied to Clipboard!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={13} />
-                    <span>Copy Agent Prompt</span>
-                  </>
-                )}
-              </button>
-              {agentDirective.taskFile && (
-                <span className="text-xs font-mono text-ink-soft">
-                  Saved: <span className="font-semibold text-ink">{agentDirective.taskFile}</span> & <span className="font-semibold text-ink">.aideos_task.md</span>
-                </span>
-              )}
-            </div>
-
-            {onNavigateToVideo && (
-              <button
-                onClick={onNavigateToVideo}
-                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-paper-3 text-ink"
-              >
-                <span>Open Studio Timeline</span>
-                <ArrowRight size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Status banner */}
       {askToReplace && (
@@ -1097,7 +884,10 @@ export function ScriptEditor({
                 : "bg-info/25 border border-line text-ink"
           }`}
         >
-          <span>{statusMsg.text}</span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {statusMsg.text}
+            {statusMsg.design ? <Button size="sm" onClick={onAskForDesign}>{designer ? `Ask ${designer} to design them` : "Ask for a design"}</Button> : null}
+          </span>
           <button
             onClick={() => setStatusMsg(null)}
             className="text-ink-soft hover:text-ink px-2"
@@ -1347,14 +1137,14 @@ export function ScriptEditor({
           {/* Voice Model Selector Card */}
           <div className="bg-paper-3 border border-line p-4 flex flex-col gap-3">
             <h3 className="text-sm font-semibold text-ink flex items-center gap-1.5">
-              <Mic size={15} className="text-select-text" /> AI Voice Synthesis
-              Engine
+              <Mic size={15} className="text-select-text" /> Voice
             </h3>
             <p className="text-xs text-ink-soft">
-              Defaults to your local cloned voice (My voice), or pick Kokoro ONNX, Deepgram Aura, or macOS voices:
+              Who speaks the film: your own voice, or one of the others in the list.
             </p>
 
             <select
+              ref={voiceList}
               disabled={readOnly}
               value={selectedVoice}
               onChange={(e) => {
@@ -1365,7 +1155,7 @@ export function ScriptEditor({
               data-testid="voice-selector"
               className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-none focus:border-select font-medium"
             >
-              <optgroup label="My Cloned Voice (Local vcd)">
+              <optgroup label="My own voice">
                 {VOICES.filter((v) => v.provider === "My Cloned Voice").map(
                   (v) => (
                     <option key={v.id} value={v.id}>
@@ -1408,25 +1198,20 @@ export function ScriptEditor({
               )}
             </select>
 
-            {selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available && (
-              <div
-                className="p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink space-y-1"
-                role="status"
-                data-testid="vcd-unavailable-notice"
-              >
-                <div className="font-semibold">Local voice service not reachable</div>
-                <p className="text-ink-soft leading-relaxed">
-                  {narration.voiceService.message || `Start the local vcd service at ${narration.voiceService.url} with \`vcd serve\`, or choose another voice above.`}
-                </p>
+            {voiceProblem && (
+              <div className="flex flex-col gap-2 p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink" role="status" data-testid="vcd-unavailable-notice">
+                <div className="font-semibold">My voice cannot speak now</div>
+                <p className="text-ink-soft leading-relaxed">{voiceProblem}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button size="xs" onClick={() => void tryVoiceAgain()} disabled={tryingVoice}>{tryingVoice ? "Trying..." : "Try again"}</Button>
+                  <Button size="xs" disabled={readOnly} onClick={chooseVoice}>Another voice</Button>
+                </div>
               </div>
             )}
 
             {selectedVoice.startsWith("vcd-") && narration?.voiceService?.available && (
-              <div
-                className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink"
-                data-testid="vcd-ready-notice"
-              >
-                My voice ready via local service ({narration.voiceService.url})
+              <div className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink" data-testid="vcd-ready-notice">
+                My voice is ready.
               </div>
             )}
 

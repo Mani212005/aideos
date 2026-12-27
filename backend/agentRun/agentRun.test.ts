@@ -146,7 +146,7 @@ async function harness(t: test.TestContext, agents: string[] = ["claude", "agy",
 
 // Puts a task in the queue the way the dispatcher does and hands it to the runner.
 function send(runner: AgentRunner, id: string, prompt = "design the film"): boolean {
-  taskQueue.createTask({ id, eventType: "design_film", filmId: "demo", filmTitle: "Demo", prompt, context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"], timeoutMs: 1000 });
+  taskQueue.createTask({ id, eventType: "design_film", filmId: "demo", filmTitle: "Demo", prompt, context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"] });
   return runner.enqueue({ id, eventType: "design_film", filmId: "demo", prompt });
 }
 
@@ -180,13 +180,13 @@ test("AgentRun: design and reel_cut tasks are taken; unknown events stay with th
   const { runner, calls } = await harness(t);
   runner.choose("claude");
   const skippedId = "task-skip-unknown";
-  taskQueue.createTask({ id: skippedId, eventType: "other_event" as never, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  taskQueue.createTask({ id: skippedId, eventType: "other_event" as never, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"] });
   assert.equal(runner.enqueue({ id: skippedId, eventType: "other_event", filmId: "demo", prompt: "do it" }), false, "unknown event is not taken");
   assert.equal(taskQueue.getTask(skippedId)!.status, "pending");
   assert.equal(runner.status().running, undefined);
 
   const reelId = "task-take-reel-cut";
-  taskQueue.createTask({ id: reelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  taskQueue.createTask({ id: reelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"] });
   assert.equal(runner.enqueue({ id: reelId, eventType: "reel_cut", filmId: "demo", prompt: "cut it" }), true, "a reel_cut task is taken");
   assert.equal(send(runner, "task-skip-design"), true, "a design task is taken");
   await runner.whenIdle();

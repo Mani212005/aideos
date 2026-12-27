@@ -6,9 +6,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { nativeSupport } from "./renderIr/emit";
 import { parseFilm } from "../src/dl/schema";
 import { newProjectFilmTheme } from "../src/projectTheme";
 import { buildNewProjectFilm } from "./newProjectFilm";
+import { buildFilmPartsFromScript, sceneFilmParts } from "./scriptIntake";
 
 const SENTENCE = "A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by the traffic that arrives every second.";
 
@@ -36,6 +38,20 @@ test("a story with one long section gets an end node and compiles", () => {
   assert.equal(film.canvas.nodes.length, 2);
   assert.ok(film.shots.length >= 1);
   assert.doesNotThrow(() => parseFilm(film));
+});
+
+test("building the scenes again from a story of one paragraph gives a film that can be saved", () => {
+  const parts = buildFilmPartsFromScript(story(1, 3));
+  assert.equal(parts.nodes.length, 1, "one paragraph is one scene on the canvas");
+  const film = { ...buildNewProjectFilm(input(story(1, 3))), ...sceneFilmParts(parts) };
+  assert.doesNotThrow(() => parseFilm(film));
+});
+
+test("a new film can be watched before it is designed: every chapter has a scene", () => {
+  for (const sections of [1, 3]) {
+    const reasons = nativeSupport(parseFilm(buildNewProjectFilm(input(story(sections, 3)))), "long");
+    assert.deepEqual(reasons, [], `${sections} section(s)`);
+  }
 });
 
 test("a story with more than 12 sections throws the Invalid film error", () => {

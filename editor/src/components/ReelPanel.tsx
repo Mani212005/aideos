@@ -37,7 +37,8 @@ interface ReelPanelData {
 async function responseError(response: Response): Promise<string> {
   try {
     const body = await response.json() as { error?: unknown };
-    if (typeof body.error === "string") return body.error;
+    // The stage in brackets is for the command line.
+    if (typeof body.error === "string") return body.error.replace(/^\[\w+\] /, "");
   } catch { /* The HTTP status remains useful when a proxy returns non-JSON. */ }
   return `Reel request failed (${response.status}).`;
 }
@@ -64,7 +65,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
     }
   }, [filmId]);
 
-  // Rebuilds through the same inline backend reel delivery used by the CLI.
+  // Builds the reel; a cut that is missing or does not pass is written first by the agent the Studio runs.
   async function rebuild(): Promise<void> {
     setBusy(true);
     setPreviewing(false);
@@ -75,8 +76,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
       if (!response.ok) throw new Error(await responseError(response));
       setData(await response.json() as ReelPanelData);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
       await refresh();
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
@@ -97,6 +98,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
   const errors = data?.status?.errors ?? [];
   const designFindings = data?.status?.findings ?? [];
   const report = data?.report;
+  const needsCut = Boolean(data && !data.identity && !report?.ok);
 
   return (
     <aside aria-label="Reel controls" className="absolute inset-y-0 right-0 z-[80] flex w-80 max-w-[calc(100vw-3rem)] shrink-0 flex-col border-l border-line bg-paper text-ink xl:static">
@@ -125,7 +127,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
             </div>
             {!data.writable ? <p className="text-xs leading-relaxed text-ink-mute">Example films are read-only. Copy this film into your videos folder to rebuild its reel.</p> : null}
             {data.status?.state === "passed" ? <p className="text-xs leading-relaxed text-ink-mute">Last build passed{data.status.at ? ` · ${new Date(data.status.at).toLocaleString()}` : ""}.</p> : null}
-            {busy ? <p role="status" className="text-xs leading-relaxed text-ink-mute">Checking the cut, synthesizing narration and rebuilding the reel.</p> : null}
+            {busy ? <p role="status" className="text-xs leading-relaxed text-ink-mute">{needsCut ? "The shorter words are being written, then the reel is spoken and built. This can take several minutes." : "Checking the cut, speaking it and building the reel."}</p> : null}
           </section>
 
           {previewing && preview && timeline ? <section aria-label="Reel format preview" className="space-y-2">
@@ -146,7 +148,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           <section aria-label="Reel cut" className="space-y-2">
             <h3 className="text-xs font-semibold">Shot cut and condensed narration</h3>
-            {data.identity ? <p className="text-xs leading-relaxed text-ink-mute">This film fits the cap, so its reel keeps the full narration and every shot.</p> : !data.cut ? <p className="text-xs leading-relaxed text-ink-mute">No reel cut is available yet. Rebuild uses the saved cut and reports what needs attention.</p> : <ol className="space-y-2">
+            {data.identity ? <p className="text-xs leading-relaxed text-ink-mute">This film fits the cap, so its reel keeps the full narration and every shot.</p> : !data.cut ? <p className="text-xs leading-relaxed text-ink-mute">This film is longer than a reel can be. Rebuild has a shorter version written for you by the subscription you connected, then builds the reel.</p> : <ol className="space-y-2">
               {data.cut.shots.map((entry, index) => "drop" in entry ? <li key={entry.id} className="border border-line bg-sunken p-2 text-xs">
                 <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{index + 1}. {entry.id}</span><Badge tone="quiet">Dropped</Badge></div>
                 <p className="mt-1 text-ink-mute">{entry.reason}</p>
@@ -163,11 +165,11 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
 
           <section aria-label="Reel checks" className="space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-semibold">Checks</h3>
-            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report ? <p className="flex items-center gap-1.5 text-xs">
+            {data.identity ? <p className="flex items-center gap-1.5 text-xs"><CheckCircle2 className="h-3.5 w-3.5 text-success" />No separate narration cut required.</p> : report && data.cut ? <p className="flex items-center gap-1.5 text-xs">
               {report.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <CircleAlert className="h-3.5 w-3.5 text-danger" />}
               Reel cut check: {report.ok ? "pass" : "needs attention"}
             </p> : <p className="text-xs text-ink-mute">Cut checks are unavailable until a reel cut exists.</p>}
-            {report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
+            {data.cut && report?.findings.map((finding, index) => <div key={`${finding.rule}-${finding.shotId ?? "film"}-${index}`} className="border border-line bg-paper-2 p-2 text-xs">
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">{finding.rule}{finding.shotId ? ` · ${finding.shotId}` : ""}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
@@ -175,7 +177,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">Design · {finding.rule} · {finding.where}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
-            {errors.map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
+            {errors.filter((message) => !error.includes(message)).map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
             {!report?.findings.length && !designFindings.length && !errors.length && report?.ok ? <p className="text-xs text-ink-mute">No reel cut or design findings.</p> : null}
           </section>
         </> : null}

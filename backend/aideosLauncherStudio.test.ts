@@ -18,7 +18,6 @@ type Channel = "dev" | "stable";
 interface Sandbox {
   project: string;
   events: string;
-  session: string;
   env: NodeJS.ProcessEnv;
 }
 
@@ -36,7 +35,6 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
   const shims = path.join(tmp, "shims");
   const events = path.join(tmp, "events.log");
   const started = path.join(tmp, "server-started");
-  const session = path.join(project, ".aideos_session.json");
   for (const dir of [path.join(project, "bin"), path.join(project, "editor"), path.join(project, "scripts"), path.join(project, "node_modules/.bin"), home, shims]) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -60,7 +58,7 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
   for (const agent of ["claude", "agy", "pi", "codex", "tmux"]) writeShim(shims, agent, `echo "AGENT_START ${agent} $*" >> "${events}"`);
 
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${shims}:${process.env.PATH}`, NO_COLOR: "1" };
-  return { project, events, session, env };
+  return { project, events, env };
 }
 
 // Runs fn with a fresh sandbox and removes it afterwards.
@@ -95,8 +93,6 @@ for (const channel of ["dev", "stable"] as const) {
     test(`${["aideos", ...args].join(" ")} (${channel}) starts Studio, then opens the browser, and starts no agent`, () => {
       withSandbox(channel, (box) => {
         const port = channel === "stable" ? 3002 : 3001;
-        // A pairing left by the menu of an earlier version must not keep receiving this Studio's tasks.
-        fs.writeFileSync(box.session, JSON.stringify({ agent: "claude", tmuxPane: "%99" }));
         const result = launch(box, args);
         assert.equal(result.status, 0, result.stderr + result.stdout);
         const events = eventNames(box);
@@ -104,7 +100,6 @@ for (const channel of ["dev", "stable"] as const) {
         assert.equal(events.some((event) => event.startsWith("AGENT_")), false, events.join(", "));
         assert.ok(result.stderr.startsWith(channel === "stable" ? "AIDEOS STABLE v9.9.9" : "AIDEOS DEV main@abc1234"), result.stderr);
         assert.match(result.stdout, new RegExp(`http://localhost:${port}/`));
-        assert.equal(fs.existsSync(box.session), false);
       });
     });
   }

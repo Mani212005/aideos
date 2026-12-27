@@ -26,6 +26,8 @@ import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
+import { VcdUnavailableError } from "../vcdClient";
+import { voiceTrouble } from "../voiceTrouble";
 import { writeJsonAtomic } from "../fsAtomic";
 import { renumberReelChapters } from "./chapters";
 import { lookPlanForKeptShots } from "./keptLook";
@@ -288,7 +290,8 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     const recorded = readNarrationVoice(pkg);
     const voice = recorded && pacedVoice(recorded, long.production);
     if (!own && !voice) throw new Error("the long narration's voice and speed are unknown; regenerate the long narration before building its reel");
-    const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [`## ${entry.id}\n[NARRATION]\n${entry.narration}\n`]).join("\n");
+    // Numbered headings: a shot is often named by its opening words, and a heading like that counts as one the narrator would read aloud.
+    const script = cut.shots.flatMap((entry) => "drop" in entry ? [] : [entry.narration]).map((words, index) => `## Scene ${index + 1}\n[NARRATION]\n${words}\n`).join("\n");
     options.onProgress?.(own ? "cutting the reel's narration from the owner's recording" : "narrating the reel in the long cut's voice and speed");
     const dir = path.join(pkg, "reel");
     fs.mkdirSync(dir, { recursive: true });
@@ -312,8 +315,9 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
     const unedited = readUneditedFilm(slug), made = setBeatCuts(compiled.film, wantsBeatCuts(long));
     return await finish(unedited ? withLongEdits(unedited, long, made) : made, prepareDefaultSoundtrack);
   } catch (error) {
-    status.errors = [error instanceof Error ? error.message : String(error)];
+    const message = error instanceof Error ? error.message : String(error);
+    status.errors = [error instanceof VcdUnavailableError ? voiceTrouble(error.code) : message];
     recordReelStatus(slug, { ...status, ...(error instanceof ShortClashError ? { stop: error.stop } : {}) });
-    throw error instanceof ProductionError ? error : new ProductionError("reel", status.errors.join("\n"), error);
+    throw error instanceof ProductionError ? error : new ProductionError("reel", message, error);
   }
 }

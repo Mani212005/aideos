@@ -1,7 +1,7 @@
 /**
  * File Description: Guards the captain's rule that an agent never reformats the user's script. Every piece of
- * agent-facing text the studio produces (the Auto-Prompt for each event type, the copy-paste directing prompt,
- * the director task document, the linked-agent preamble, the shared design invariants and the MCP script
+ * agent-facing text the studio produces (the prompt for each event type,
+ * the linked-agent preamble, the shared design invariants and the MCP script
  * description) must carry the story-script rule and must not ask for a reformat, restructure, retag or rewrite
  * of the user's narration into the three-tag form.
  * Inputs and outputs: generated agent prompts -> assertions on what they do and do not ask.
@@ -17,7 +17,7 @@ import { buildDirectingPrompt } from "./agentBridge/contextBuilder";
 import type { AgentEventType } from "./agentBridge/types";
 import { runTaskPrompt } from "./agentRun/prompt";
 import { createMcpServer } from "./mcp/server";
-import { generateAgentPrompt, generateDirectorTaskDocument, STORY_SCRIPT_RULES } from "./scriptIntake";
+import { STORY_SCRIPT_RULES } from "./scriptIntake";
 
 const EVENTS: AgentEventType[] = [
   "auto_build_scenes",
@@ -58,19 +58,11 @@ test("every Auto-Prompt event carries no ask to reformat the user's narration, a
   }
 });
 
-test("the copy-paste prompt, the director task document, and the studio-run agent preamble never ask for a reformat", () => {
-  const texts = [
-    generateAgentPrompt({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20 }),
-    generateDirectorTaskDocument({ projectId: "demo", filmTitle: "Demo", shotCount: 3, durationSec: 20, spokenWordCount: 40 }),
-    runTaskPrompt("task-1", "design the picture"),
-  ];
-  for (const text of texts) {
-    for (const pattern of ASKS_FOR_REFORMAT) assert.doesNotMatch(withoutRules(text), pattern);
-  }
-  for (const text of texts) {
-    assert.match(text, /Fill only the VISUAL and ON SCREEN slots/);
-    assert.match(text, /no reformatting, restructuring or retagging/);
-  }
+test("the studio-run agent preamble never asks for a reformat", () => {
+  const text = runTaskPrompt("task-1", "design the picture");
+  for (const pattern of ASKS_FOR_REFORMAT) assert.doesNotMatch(withoutRules(text), pattern);
+  assert.match(text, /Fill only the VISUAL and ON SCREEN slots/);
+  assert.match(text, /no reformatting, restructuring or retagging/);
 });
 
 test("the MCP script description tells an agent plain text works as written", async () => {

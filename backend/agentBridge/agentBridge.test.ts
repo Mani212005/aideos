@@ -11,12 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import childProcess from "node:child_process";
-import { ROOT } from "../pipeline/filmStore";
 import { filmGuide } from "../filmGuide";
-import { dispatchLocalAndTmux } from "./dispatcher";
-import { writeAgentSessionFile } from "../testSupport/agentSessionFile";
-import { paneDelivery } from "./paneDelivery";
 import {
   TaskQueue,
   taskQueue,
@@ -24,7 +19,6 @@ import {
   buildDirectingPrompt,
   writeFirstmateInboxMessage,
   dispatchTask,
-  clearAllFallbackTimers,
   type AgentTask,
 } from "./index";
 
@@ -45,7 +39,6 @@ test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
     prompt: "Directing prompt for test",
     context,
     dispatchedChannels: ["mcp_queue", "firstmate_inbox"],
-    timeoutMs: 10000,
   });
 
   assert.ok(task.id.startsWith("task-"));
@@ -67,7 +60,6 @@ test("TaskQueue lists pending tasks with optional slug filtering", () => {
     prompt: "Prompt A",
     context: { filmId: "film-a", filmTitle: "Film A" },
     dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 10000,
   });
   queue.createTask({
     eventType: "voiceover_ready",
@@ -76,7 +68,6 @@ test("TaskQueue lists pending tasks with optional slug filtering", () => {
     prompt: "Prompt B",
     context: { filmId: "film-b", filmTitle: "Film B" },
     dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 10000,
   });
 
   const allPending = queue.listPendingTasks();
@@ -96,7 +87,6 @@ test("TaskQueue transitions status cleanly across the full lifecycle", () => {
     prompt: "Test lifecycle",
     context: { filmId: "film-lifecycle", filmTitle: "Lifecycle Test" },
     dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 5000,
   });
 
   assert.equal(task.status, "pending");
@@ -132,7 +122,6 @@ test("TaskQueue emits lifecycle events to registered listeners", () => {
     prompt: "Listener prompt",
     context: { filmId: "film-listener", filmTitle: "Listener Test" },
     dispatchedChannels: ["mcp_queue"],
-    timeoutMs: 5000,
   });
 
   queue.claimTask(task.id, "agent-listener");
@@ -220,7 +209,6 @@ test("writeFirstmateInboxMessage writes sequential message files to configured t
       updatedAt: new Date().toISOString(),
       status: "pending" as const,
       dispatchedChannels: ["firstmate_inbox" as const],
-      timeoutMs: 15000,
     };
 
     // First write should produce 001.msg
@@ -264,7 +252,6 @@ test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is con
       updatedAt: new Date().toISOString(),
       status: "pending",
       dispatchedChannels: [],
-      timeoutMs: 15000,
     };
 
     const res = writeFirstmateInboxMessage(fakeTask);
@@ -275,72 +262,7 @@ test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is con
   }
 });
 
-test("dispatchTask triggers hybrid fallback handler when task is unclaimed at timeout", async (t) => {
-  clearAllFallbackTimers();
-  taskQueue.clear();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(clearAllFallbackTimers);
-
-  let fallbackCalled = false;
-  let fallbackTaskId = "";
-
-  const res = await dispatchTask({
-    eventType: "auto_build_scenes",
-    filmId: "fallback-test",
-    filmTitle: "Fallback Test",
-    timeoutMs: 50, // Fast timeout for unit test
-    enableFallback: true,
-    fallbackHandler: async (task) => {
-      fallbackCalled = true;
-      fallbackTaskId = task.id;
-    },
-  });
-
-  assert.equal(res.ok, true);
-  assert.equal(res.fallbackScheduled, true);
-  assert.equal(res.fallbackTimeoutMs, 50);
-
-  t.mock.timers.tick(res.fallbackTimeoutMs);
-
-  assert.equal(fallbackCalled, true);
-  assert.equal(fallbackTaskId, res.taskId);
-
-  const finalTask = taskQueue.getTask(res.taskId);
-  assert.equal(finalTask?.status, "timed_out");
-});
-
-test("dispatchTask cancels hybrid fallback when agent claims the task before timeout", async (t) => {
-  clearAllFallbackTimers();
-  taskQueue.clear();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(clearAllFallbackTimers);
-
-  let fallbackCalled = false;
-
-  const res = await dispatchTask({
-    eventType: "auto_build_scenes",
-    filmId: "defuse-test",
-    filmTitle: "Defuse Test",
-    timeoutMs: 60,
-    enableFallback: true,
-    fallbackHandler: async () => {
-      fallbackCalled = true;
-    },
-  });
-
-  // Agent claims task immediately
-  taskQueue.claimTask(res.taskId, "autonomous-crewmate");
-
-  t.mock.timers.tick(90);
-
-  assert.equal(fallbackCalled, false);
-  const task = taskQueue.getTask(res.taskId);
-  assert.equal(task?.status, "claimed");
-  assert.equal(task?.claimedBy, "autonomous-crewmate");
-});
-
 test("dispatchTask writes authentic generated task ID to Firstmate inbox message and enables claiming", async () => {
-  clearAllFallbackTimers();
   taskQueue.clear();
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-dispatch-inbox-"));
@@ -350,7 +272,6 @@ test("dispatchTask writes authentic generated task ID to Firstmate inbox message
       filmId: "inbox-task-test",
       filmTitle: "Inbox Task Test",
       inboxDir: tempDir,
-      enableFallback: false,
     });
 
     assert.equal(res.ok, true);
@@ -384,76 +305,4 @@ test("buildTaskContext handles non-conforming film identifiers without throwing 
     assert.equal(context.filmTitle, "Non Conforming Film");
     assert.equal(context.film, null);
   });
-});
-
-// Verify unpaired dispatch preserves durable delivery without invoking the injected tmux effect.
-test("dispatchTask without a recorded pane never calls tmux", async (t) => {
-  const sessionFile = path.join(ROOT, ".aideos_session.json");
-  const previous = fs.existsSync(sessionFile) ? fs.readFileSync(sessionFile) : undefined;
-  t.after(() => {
-    if (previous) fs.writeFileSync(sessionFile, previous);
-    else fs.rmSync(sessionFile, { force: true });
-  });
-  writeAgentSessionFile({ tmuxSession: "aideos" });
-  const calls: string[][] = [];
-  const result = await dispatchTask({
-    eventType: "custom_directive",
-    filmId: "unpaired-test",
-    enableFallback: false,
-  }, { tmux: (args) => { calls.push(args); return { status: 0 }; } });
-  assert.deepEqual(calls, []);
-  assert.ok(!result.channels.includes("tmux"));
-  assert.ok(result.channels.includes("mcp_queue"));
-  assert.ok(result.channels.includes("file_inbox"));
-  assert.equal(taskQueue.getTask(result.taskId)?.prompt, result.prompt);
-  assert.equal(fs.readFileSync(path.join(ROOT, ".aideos_task.md"), "utf8"), result.prompt);
-  const entries = fs.readFileSync(path.join(ROOT, "state", "agent_events.jsonl"), "utf8").trim().split("\n");
-  const entry = JSON.parse(entries[entries.length - 1]);
-  assert.equal(entry.promptSnippet, result.prompt.slice(0, 100));
-});
-
-test("dispatchTask targets only the recorded pane", async (t) => {
-  const sessionFile = path.join(ROOT, ".aideos_session.json");
-  const previous = fs.existsSync(sessionFile) ? fs.readFileSync(sessionFile) : undefined;
-  t.after(() => {
-    if (previous) fs.writeFileSync(sessionFile, previous);
-    else fs.rmSync(sessionFile, { force: true });
-  });
-  writeAgentSessionFile({ tmuxSession: "aideos", tmuxPane: "%42" });
-  const calls: string[][] = [];
-  const result = await dispatchTask({
-    eventType: "custom_directive", filmId: "paired-test", enableFallback: false,
-  }, { tmux: (args) => { calls.push(args); return { status: 0 }; }, sleep: async () => {} });
-  await paneDelivery.drain();
-  assert.ok(result.channels.includes("tmux"));
-  // The pane is polled before the paste now, so the paste and Enter are no longer calls 2 and 3.
-  assert.deepEqual(calls[0], ["has-session", "-t", "aideos"]);
-  const buffer = calls.find((args) => args[0] === "set-buffer")![2];
-  assert.deepEqual(calls.find((args) => args[0] === "paste-buffer"), ["paste-buffer", "-b", buffer, "-t", "%42", "-d"]);
-  assert.deepEqual(calls[calls.length - 1], ["send-keys", "-t", "%42", "Enter"]);
-  assert.ok(calls.slice(1).every((args) => args[0] === "set-buffer" || args.includes("%42")));
-});
-
-test("dispatchTask disables the default tmux effect under tests", async (t) => {
-  const spawn = t.mock.method(childProcess, "spawnSync", () => { throw new Error("Unexpected real process"); });
-  const result = await dispatchTask({
-    eventType: "custom_directive", filmId: "test-default", pane: "%42", enableFallback: false,
-  });
-  assert.equal(spawn.mock.callCount(), 0);
-  assert.ok(!result.channels.includes("tmux"));
-});
-
-// Verify a session name cannot masquerade as a pane, even through an explicit override.
-test("dispatchLocalAndTmux rejects session targets and failed pastes", async () => {
-  const calls: string[][] = [];
-  const tmux = (args: string[]) => {
-    calls.push(args);
-    return { status: args[0] === "paste-buffer" ? 1 : 0 };
-  };
-  assert.equal(dispatchLocalAndTmux("test", { pane: "aideos" }, { tmux }).pane, undefined);
-  assert.deepEqual(calls, []);
-  const failed = dispatchLocalAndTmux("test", { pane: "%42" }, { tmux, sleep: async () => {} }).pane;
-  await paneDelivery.drain();
-  assert.equal(paneDelivery.get(failed!.id)?.state, "failed");
-  assert.equal(calls.some((args) => args[0] === "send-keys"), false);
 });
