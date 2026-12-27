@@ -68,11 +68,6 @@ interface ActiveSignIn {
   stopped: boolean;
 }
 
-/** True for a known Studio connection id. */
-export function isAgentId(value: unknown): value is AgentId {
-  return typeof value === "string" && (RUN_AGENTS as readonly string[]).includes(value);
-}
-
 // True for a valid Claude auth mode choice.
 function isClaudeAuthMode(value: unknown): value is ClaudeAuthMode {
   return value === "plan" || value === "key";
