@@ -158,7 +158,9 @@ export function snappedPanelRect(r: PanelRect): PanelRect {
  * given origin (render pixels, laid out in LayoutUnits): `LayoutSize::FitToAspectRatio` grows the container to the image's
  * aspect in LayoutUnits (multiply, then divide, each truncated), the position is the percentage of the leftover space (a float
  * truncated to LayoutUnits) from the container's origin, and `ImagePainter` paints into the pixel-snapped rect
- * (`ToPixelSnappedRect`: location rounded, size snapped against the location's fraction).
+ * (`ToPixelSnappedRect`: location rounded, size snapped against the location's fraction). A `fullScreenHero` block owns the frame, so the
+ * media covers it in both formats rather than being letterboxed; the focal bias sits slightly above centre (45%) because framed B-roll
+ * subjects sit above the midline more often than below it.
  */
 export function heroMediaRect(containerW: number, containerH: number, imageW: number, imageH: number, originX = 0, originY = 0): PanelRect {
   const cw = toLU(containerW), ch = toLU(containerH), iw = imageW * LU, ih = imageH * LU;
