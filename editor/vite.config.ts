@@ -8,7 +8,6 @@ import { environment, resolveStudioPort } from "../backend/env.ts";
 import { DEFAULT_FPS } from "../src/dl/defaults.ts";
 
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import { releaseChannel } from '../backend/releaseChannel.ts';
 import { writeDescriptionCredits } from '../backend/masterAudio.ts';
 import { deliverReel } from '../backend/reelCut/writer.ts';
@@ -37,9 +36,8 @@ import { decideSave } from '../backend/filmRevision.ts';
 import { shotsAwaitingFootage } from '../backend/footageReady.ts';
 import { StaleFilmError, readFilm, readStoredFilm, readUneditedFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
-import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
+import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { readActiveFilmId, setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
-import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute, keepOwnRecording } from '../backend/preview/voiceBoothRoutes.ts';
@@ -58,9 +56,11 @@ import { handleChatRoute } from '../backend/studioChat/routes.ts';
 import { handleConnectionRoute } from '../backend/agentRun/connectionRoutes.ts';
 import { handleTeamRoute } from '../backend/team/routes.ts';
 import { closeLeftWork, teamRunner } from '../backend/team/studioTeam.ts';
+import { DEFAULT_VOICE_KEY, filmNarrationRate, studioLineCacheKey } from '../backend/server/studioVoice.ts'
+import { handleScriptsRoute } from '../backend/server/routes/scripts.ts'
 import { ensureEndCardVoice } from '../backend/endCard/voice.ts'
 import { createExportJobs } from '../backend/exportJobs.ts'
-import { startFilmWatcher, warnOnReadFailure, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
+import { startFilmWatcher, wireStudioFootage, writeFilm } from '../backend/server/studioFilms.ts'
 import { handleMediaRoute } from '../backend/server/routes/media.ts'
 import { readBody, sendFilmReadError, sendJson, sendStaleFilm, serveFileWithRange } from '../backend/server/http.ts'
 import {
@@ -81,25 +81,18 @@ import {
 } from '../backend/voiceSynthesis.ts'
 import { AideosConfigError, resolveVoiceCloneSettings } from '../backend/aideosConfig.ts'
 import {
-  VCD_DEFAULT_VOICE_KEY,
-  VCD_HINDI_VOICE_KEY,
   VcdUnavailableError,
   isVcdStudioVoice,
-  probeVcdService,
   resolveVcdVoiceId,
   vcdStudioVoiceLanguage,
   vcdVoiceCacheKey,
   type VcdLanguagePreference,
 } from '../backend/vcdClient.ts'
 import { assertFilmWriteAssetsExist } from '../backend/timeline/layerAssetCheck.ts'
-import { readEditProvenanceLog } from '../backend/editPlanner/provenanceLog.ts'
 import {
   extractSpokenBlocks as extractSpokenVoiceoverBlocks,
-  buildFilmPartsFromScript,
   plainTextToTaggedScript,
-  screenplayFromFilmShots,
 } from '../backend/scriptIntake.ts'
-import { narrationLines } from '../backend/storyScript.ts'
 import { checkVoiceoverIntake } from '../backend/voiceoverIntake.ts'
 import { AssetRefusal, type AssetRefusalCode } from '../backend/assets/limits.ts'
 import { writablePackageDir } from '../backend/assets/package.ts'
@@ -110,9 +103,9 @@ import { recordFacesConsent } from '../backend/assets/rights.ts'
 import { startTagJob, tagJobsOf } from '../backend/assets/tagJobs.ts'
 import { probeDuration } from '../backend/media/probe.ts'
 import { bodyLimitFor, declaredBodyTooLarge, isSafeId, safeDecodeURIComponent, SAFE_ID } from '../backend/studioRequest.ts'
-import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
-import { recordedStatus, synthesizeLines, resampleLinear, voiceLinesDir, pacedVoiceKey, unpacedVoiceKey, lineSpeakerKeys, narratingVoiceKey, studioSpeakersKey, type SpokenLine } from '../backend/voiceLines.ts'
-import { NARRATION_RATE, narrationGapsAt } from '../src/dl/pacingProfile.ts'
+import { syncNarrationLog, writeScriptWithLog } from '../backend/narrationLog.ts'
+import { synthesizeLines, resampleLinear, lineSpeakerKeys, narratingVoiceKey, type SpokenLine } from '../backend/voiceLines.ts'
+import { narrationGapsAt } from '../src/dl/pacingProfile.ts'
 import { DEFAULT_KOKORO_SPEED } from '../backend/tts.ts'
 import {
   assembleSegments,
@@ -152,75 +145,6 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   });
 }
 
-// The voice the studio narrates with when a request does not name one (owner's cloned voice).
-const DEFAULT_VOICE_KEY = VCD_DEFAULT_VOICE_KEY;
-
-// Builds the same recording key for Studio cache lookups, status checks and fresh synthesis.
-function studioLineCacheKey(speakers: string[], isClonedVoice: boolean, rate: number): string {
-  const voiceKey = isClonedVoice ? speakers[0] : studioSpeakersKey(speakers);
-  return pacedVoiceKey(lexiconVoiceKey(voiceKey, DEFAULT_PRONUNCIATION_LEXICON), rate);
-}
-
-// How fast the narration of a film plays: its own rate, or the house rate for a film from before it had one.
-function filmNarrationRate(filmId: string): number {
-  return readFilm(filmId)?.production?.narrationRate ?? NARRATION_RATE;
-}
-
-// Maps a stored narration backend or voiceLines voiceKey back to a Studio voice selector id.
-function mapStoredVoiceToStudioId(raw: string): string | null {
-  const key = unpacedVoiceKey(raw.trim());
-  if (!key) return null;
-  if (key === VCD_DEFAULT_VOICE_KEY || key === VCD_HINDI_VOICE_KEY) return key;
-  if (key.startsWith('vcd:')) return key.endsWith(':hi') ? VCD_HINDI_VOICE_KEY : VCD_DEFAULT_VOICE_KEY;
-  const head = key.split('|')[0];
-  if (head.startsWith('kokoro-') || head.startsWith('aura-') || head.startsWith('macos-')) return head;
-  if (head.startsWith('kokoro:')) return `kokoro-${head.slice('kokoro:'.length)}`;
-  if (head.startsWith('say:')) return `macos-${head.slice('say:'.length).toLowerCase()}`;
-  return null;
-}
-
-// Detects the voice an existing project previously chose, or null for a new project without prior narration.
-function detectProjectVoice(pkgDir: string, film: Film | null): string | null {
-  if (film?.voiceover?.voice && film.voiceover.voice.trim()) {
-    return film.voiceover.voice.trim();
-  }
-  const narrationPath = path.join(pkgDir, 'narration.json');
-  if (fs.existsSync(narrationPath)) {
-    try {
-      const narration = JSON.parse(fs.readFileSync(narrationPath, 'utf8')) as { ttsBackend?: string; voice?: string | null };
-      if (typeof narration.ttsBackend === 'string') {
-        const mapped = mapStoredVoiceToStudioId(narration.ttsBackend);
-        if (mapped) return mapped;
-      }
-    } catch (error) {
-      warnOnReadFailure(narrationPath, error);
-    }
-  }
-  const linesDir = voiceLinesDir(pkgDir);
-  if (fs.existsSync(linesDir)) {
-    try {
-      const files = fs
-        .readdirSync(linesDir)
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => ({ file: path.join(linesDir, f), mtime: fs.statSync(path.join(linesDir, f)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime);
-      for (const entry of files) {
-        try {
-          const meta = JSON.parse(fs.readFileSync(entry.file, 'utf8')) as { voiceKey?: string };
-          if (typeof meta.voiceKey === 'string') {
-            const mapped = mapStoredVoiceToStudioId(meta.voiceKey);
-            if (mapped) return mapped;
-          }
-        } catch (error) {
-          warnOnReadFailure(entry.file, error);
-        }
-      }
-    } catch (error) {
-      warnOnReadFailure(linesDir, error);
-    }
-  }
-  return null;
-}
 const examplesDir = getExamplesDir();
 
 // The schema's own id rule. It also happens to make traversal unrepresentable:
@@ -863,150 +787,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
           return;
         }
 
-        // Handle /api/narration/:id (the narration change list, and which lines already have a recording)
-        if (url.startsWith('/api/narration/') && req.method === 'GET') {
-          void (async () => {
-            const parsedUrl = new URL(req.url ?? '', 'http://localhost');
-            const narrationId = parsedUrl.pathname.slice('/api/narration/'.length);
-            if (!narrationId || !FILM_ID.test(narrationId)) {
-              sendJson(res, 400, { error: `Invalid project ID: "${narrationId}"` });
-              return;
-            }
-            const pkgDir = path.join(videosDir, narrationId);
-            if (!fs.existsSync(pkgDir)) {
-              sendJson(res, 404, { error: `Project "${narrationId}" not found` });
-              return;
-            }
-            // Anything that changed script.md since the last look was not made by this studio: it is the agent's.
-            syncNarrationLog(pkgDir, 'agent');
-            const text = readScriptText(pkgDir);
-            const lines = narrationLines(text);
-            const projectVoice = detectProjectVoice(pkgDir, readFilm(narrationId));
-            const requestedVoice = parsedUrl.searchParams.get('voice') || projectVoice || DEFAULT_VOICE_KEY;
-            let cacheVoiceKey = requestedVoiceKey(requestedVoice);
-            let voiceService: Awaited<ReturnType<typeof probeVcdService>> | null = null;
-            if (isVcdStudioVoice(requestedVoice)) {
-              const settings = resolveVoiceCloneSettings();
-              voiceService = await probeVcdService({ url: settings.url, voiceId: settings.voiceId });
-              if (voiceService.voiceId) {
-                cacheVoiceKey = vcdVoiceCacheKey(
-                  voiceService.voiceId,
-                  vcdStudioVoiceLanguage(requestedVoice, settings.language),
-                );
-              }
-            }
-            const heard = heardLines(pkgDir, lines);
-            const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice), filmNarrationRate(narrationId)));
-            sendJson(res, 200, {
-              ok: true,
-              revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
-              entries: (readNarrationLog(pkgDir)?.entries ?? []).slice(-100).reverse(),
-              lines: lines.map((line, index) => ({ text: line, recorded: recorded[index], heard: heard[index] })),
-              projectVoice,
-              voiceService,
-            });
-          })().catch((err) => sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) }));
-          return;
-        }
-
-        // Handle /api/scripts/:id (Read and Save scripts, self-contained under videos/<id>/)
-        if (url.startsWith('/api/scripts/')) {
-          const scriptId = url.slice('/api/scripts/'.length);
-          if (!scriptId || !FILM_ID.test(scriptId)) {
-            sendJson(res, 400, { error: `Invalid script ID: "${scriptId}"` });
-            return;
-          }
-          const pkgDir = path.join(videosDir, scriptId);
-
-          if (req.method === 'GET') {
-            try {
-              const scriptFile = path.join(pkgDir, 'script.md');
-              let script: string;
-              try {
-                script = fs.readFileSync(scriptFile, 'utf8');
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-                // A fresh checkout can have only the film. A corrupt film must never open as an empty draft.
-                script = screenplayFromFilmShots(readFilm(scriptId)?.shots ?? []);
-              }
-              sendJson(res, 200, { ok: true, script });
-            } catch (error) {
-              sendFilmReadError(res, error);
-            }
-            return;
-          }
-
-          if (req.method === 'POST') {
-            void readBody(req).then((body: any) => {
-              const { script } = body || {};
-              // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
-              writeScriptWithLog(pkgDir, plainTextToTaggedScript(script || ''));
-              sendJson(res, 200, { ok: true, file: `videos/${scriptId}/script.md` });
-            }).catch(err => sendJson(res, 500, { error: String(err) }));
-            return;
-          }
-        }
-
-        // Handle /api/parse-script-scenes (Intelligently construct shots, visual directions & nodes from screenplay)
-        if (url === '/api/parse-script-scenes' && req.method === 'POST') {
-          void readBody(req).then(async (body: any) => {
-            const { script, targetDurationSec, projectId = "kvcache" } = body || {};
-            if (!projectId || !FILM_ID.test(projectId)) {
-              sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
-              return;
-            }
-            if (!script || !script.trim()) {
-              sendJson(res, 400, { error: 'Script text is required' });
-              return;
-            }
-
-            // A plain-text story is converted by Aideos itself (deterministic, no agent, no model call); a tagged
-            // script comes back unchanged. The agent only ever fills the visual and on-screen slots afterwards.
-            const scriptToBuild = plainTextToTaggedScript(script);
-            const transformed = scriptToBuild !== script;
-
-            const { shots, nodes, edges, spokenText, wordCount, durationSec } = buildFilmPartsFromScript(scriptToBuild, targetDurationSec);
-
-            if (shots.length === 0) {
-              sendJson(res, 422, {
-                ok: false,
-                error: 'No video scenes could be created from the provided script text.',
-                shots: [],
-                nodes: [],
-                edges: [],
-              });
-              return;
-            }
-
-            traceBus.recordStep({
-              phase: "authoring",
-              source: "pipeline",
-              filmId: projectId,
-              title: "Auto-Build: Scenes & Graph Built",
-              description: `Constructed ${shots.length} shots and ${nodes.length} canvas nodes (${durationSec}s total duration)`,
-              status: "done",
-              details: [
-                `Spoken Words: ${wordCount}`,
-                `Shots: ${shots.length}`,
-                `Canvas Nodes: ${nodes.length}`,
-                `Story converted to tagged script: ${transformed ? "yes (deterministic, no agent)" : "no (already tagged)"}`,
-              ],
-            });
-
-            sendJson(res, 200, {
-              ok: true,
-              shots,
-              nodes,
-              edges,
-              spokenText,
-              wordCount,
-              durationSec,
-              script: transformed ? scriptToBuild : undefined,
-              transformed,
-            });
-          }).catch(err => sendJson(res, 500, { error: String(err) }));
-          return;
-        }
+        // Narration, scripts, scene parsing and the edit log (backend/server/routes/scripts.ts). An unanswered /api/scripts/ request goes on.
+        if (handleScriptsRoute(req, res, url)) return;
 
         // Handle /api/agent/trace (SSE stream for live Agent Trace telemetry)
         if (url === '/api/agent/trace' && req.method === 'GET') {
@@ -1150,19 +932,6 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
             else sendJson(res, 500, { error: String(err) });
           });
-          return;
-        }
-
-        // Handle /api/edit-log (Provenance log for a film's AI edit history - Phase 4)
-        if (url.startsWith('/api/edit-log') && req.method === 'GET') {
-          const qs = new URL(req.url ?? '/', 'http://localhost').searchParams;
-          const filmId = qs.get('filmId') || '';
-          if (!filmId || !FILM_ID.test(filmId)) {
-            sendJson(res, 400, { error: 'filmId query param is required and must be a valid film slug' });
-            return;
-          }
-          const records = readEditProvenanceLog(videosDir, filmId);
-          sendJson(res, 200, { filmId, count: records.length, records });
           return;
         }
 
