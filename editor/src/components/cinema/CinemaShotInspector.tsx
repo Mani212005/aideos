@@ -130,6 +130,9 @@ export function CinemaShotInspector({
 
   const selectedManifestShot = manifest?.shots.find((s) => s.id === selectedResolvedShot?.id) ?? null;
 
+  // What the owner calls the selected shot in the name of a step.
+  const sceneName = `scene ${(manifest?.shots.findIndex((s) => s.id === selectedManifestShot?.id) ?? 0) + 1}`;
+
   // Finds captions overlapping the selected shot's frame span.
   const shotCaptions = timeline && selectedResolvedShot
     ? timeline.captions.filter(
@@ -156,7 +159,7 @@ export function CinemaShotInspector({
   const updateShotCueOffset = (nextOffsetSec: number) => {
     if (!selectedManifestShot) return;
     const clamped = Number(Math.max(-1.0, Math.min(1.0, nextOffsetSec)).toFixed(2));
-    mutateManifest(`Offset shot "${selectedManifestShot.id}" cue (${clamped}s)`, (draft) => {
+    mutateManifest(`Change the start of ${sceneName}`, (draft) => {
       const target = draft.shots.find((s) => s.id === selectedManifestShot.id);
       if (!target) return draft;
       if (target.startCue.kind === "time") {
@@ -170,7 +173,7 @@ export function CinemaShotInspector({
 
   const updateShotGround = (ground: string) => {
     if (!selectedManifestShot || selectedManifestShot.ground === ground) return;
-    mutateManifest(`Set shot "${selectedManifestShot.id}" ground to ${ground}`, (draft) => {
+    mutateManifest(`Change the background of ${sceneName}`, (draft) => {
       const target = draft.shots.find((s) => s.id === selectedManifestShot.id);
       if (target) target.ground = ground;
       return draft;
@@ -180,7 +183,7 @@ export function CinemaShotInspector({
   // Toggles warm optical cut flash for the selected shot.
   const toggleCutFlash = () => {
     if (!selectedManifestShot) return;
-    mutateManifest(`Toggle cut flash on "${selectedManifestShot.id}"`, (draft) => {
+    mutateManifest(`Turn the flash of ${sceneName} ${selectedManifestShot.flashOnCut ? "off" : "on"}`, (draft) => {
       const target = draft.shots.find((s) => s.id === selectedManifestShot.id);
       if (target) target.flashOnCut = !target.flashOnCut;
       return draft;
@@ -190,7 +193,7 @@ export function CinemaShotInspector({
   // Updates the vertical caption position override for the selected shot.
   const updateCaptionY = (y: number) => {
     if (!selectedManifestShot) return;
-    mutateManifest(`Move caption height on "${selectedManifestShot.id}"`, (draft) => {
+    mutateManifest(`Move the captions of ${sceneName}`, (draft) => {
       const target = draft.shots.find((s) => s.id === selectedManifestShot.id);
       if (target) {
         target.params = { ...(target.params ?? {}), captionY: Math.round(y) };
@@ -202,7 +205,7 @@ export function CinemaShotInspector({
   // Updates the burned-in caption text for one caption phrase.
   const updateCaptionText = (captionId: string, text: string) => {
     if (!text.trim()) return;
-    mutateManifest(`Edit Cinema caption "${captionId}"`, (draft) => {
+    mutateManifest(`Change a caption of ${sceneName}`, (draft) => {
       const cap = draft.captions.find((c) => c.id === captionId);
       if (cap) cap.text = text;
       return draft;
@@ -212,7 +215,7 @@ export function CinemaShotInspector({
   // Updates gain on one cue-bound tactile SFX accent.
   const updateAudioGain = (cueId: string, gain: number) => {
     const clamped = Number(Math.max(0, Math.min(2, gain)).toFixed(2));
-    mutateManifest(`Set SFX "${cueId}" gain to ${clamped}`, (draft) => {
+    mutateManifest(`Change the volume of a sound in ${sceneName}`, (draft) => {
       const cue = draft.audioCues.find((a) => a.id === cueId);
       if (cue) cue.gain = clamped;
       return draft;

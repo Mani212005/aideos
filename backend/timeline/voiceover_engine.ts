@@ -1,89 +1,15 @@
 /**
  * File Description: Voiceover Editing & Close-Gap Dependency Shift Engine (Phase L-4).
- * Implements OpenShot-grade audio clip manipulations:
- * - Splitting and trimming voiceover audio clips.
- * - Deleting audio sections leaving silent gaps (U-8).
- * - Close-Gap action that ripples following audio clips AND shifts dependent visual/subtitle clips (U-9).
+ * Implements the Close-Gap action that ripples following audio clips AND shifts dependent
+ * visual/subtitle clips (U-9).
  * This module stays free of Node-only imports so the editor bundle can use it in the browser;
  * PCM waveform extraction lives in ./waveform.ts because it shells out to ffmpeg.
- * Inputs and outputs: voiceover clips, split points, and trim bounds -> shifted dependent audio and caption clips.
+ * Inputs and outputs: a gap start and length -> shifted dependent audio and caption clips.
  * Used by: backend/editPlanner/interpreter.ts.
  */
 
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
 import { resolveLayerCollisions } from "./layer_engine";
-
-/**
- * Split an audio clip at an exact playhead timestamp.
- */
-export function splitAudioClip(
-  film: LayeredFilm,
-  clipId: string,
-  playheadSec: number
-): { film: LayeredFilm } {
-  const clipIndex = film.clips.findIndex((c) => c.id === clipId);
-  if (clipIndex === -1) {
-    throw new Error(`Audio clip "${clipId}" not found in film`);
-  }
-
-  const clip = film.clips[clipIndex];
-  if (clip.kind !== "audio") {
-    throw new Error(`Clip "${clipId}" is of kind "${clip.kind}", not audio`);
-  }
-
-  const clipDur = clip.end - clip.start;
-  const clipEndPos = clip.position + clipDur;
-
-  if (playheadSec <= clip.position || playheadSec >= clipEndPos) {
-    throw new Error(`Playhead at ${playheadSec.toFixed(2)}s is outside clip range [${clip.position}s..${clipEndPos.toFixed(2)}s]`);
-  }
-
-  const splitOffset = playheadSec - clip.position;
-  const leftDur = Number(splitOffset.toFixed(3));
-
-  const leftClip: Clip = {
-    ...JSON.parse(JSON.stringify(clip)),
-    id: `${clip.id}-part1`,
-    position: clip.position,
-    start: clip.start,
-    end: Number((clip.start + leftDur).toFixed(3)),
-  };
-
-  const rightClip: Clip = {
-    ...JSON.parse(JSON.stringify(clip)),
-    id: `${clip.id}-part2`,
-    position: Number(playheadSec.toFixed(3)),
-    start: Number((clip.start + leftDur).toFixed(3)),
-    end: clip.end,
-  };
-
-  const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  newClips.splice(clipIndex, 1, leftClip, rightClip);
-
-  return {
-    film: { ...film, clips: newClips },
-  };
-}
-
-/**
- * Delete a voiceover section leaving a silent gap (U-8).
- * Subsequent clips remain at their exact stored positions.
- */
-export function deleteAudioSection(
-  film: LayeredFilm,
-  clipId: string
-): { film: LayeredFilm } {
-  const clipIndex = film.clips.findIndex((c) => c.id === clipId);
-  if (clipIndex === -1) {
-    throw new Error(`Clip "${clipId}" not found`);
-  }
-
-  const newClips = film.clips.filter((c) => c.id !== clipId);
-
-  return {
-    film: { ...film, clips: newClips },
-  };
-}
 
 /**
  * Close an audio gap at gapStartSec of length gapLengthSec (U-9).

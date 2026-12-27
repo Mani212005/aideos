@@ -2,17 +2,13 @@
  * File Description: Layer Management & Dynamic Z-Ordering Engine (Phase L-6).
  * Implements user-controlled layer operations (U-2 & U-3):
  * - Adding, deleting, renaming, and reordering layers with unique, in-range z-order numbers.
- * - Layer state controls: lock (refuses edits), hide (excludes from render), mute (excludes from
- *   the audio mix), and lane height.
- * - Multi-layer compositing resolver (sorts visible clips ascending by layer.number, stable within
- *   a layer) and the matching audio resolver that honours mute.
+ * - Layer state controls: lock (refuses edits), hide, mute, and lane height. The editor applies hide
+ *   and mute when it builds the film to render (editor/src/state/useLayeredTimeline.ts renderFilm).
  * Inputs and outputs: LayeredFilm and layer CRUD actions -> updated LayeredFilm with re-keyed z-orders.
  * Used by: backend/timeline/layer_engine.ts, backend/editPlanner/interpreter.ts, editor/src/state/useLayeredTimeline.ts.
  */
 
-import { DEFAULT_FPS } from "../../src/dl/defaults";
-
-import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
+import type { LayeredFilm, Layer } from "../../src/dl/layeredSchema";
 import { uniqueSuffixedId } from "./updates";
 
 /**
@@ -159,62 +155,6 @@ export function setLayerProperty(
   return {
     film: { ...film, layers: newLayers },
   };
-}
-
-/** Build a layer id to layer lookup for the composite resolvers. */
-function buildLayerMap(film: LayeredFilm): Map<string, Layer> {
-  const layerMap = new Map<string, Layer>();
-  for (const layer of film.layers) {
-    layerMap.set(layer.id, layer);
-  }
-  return layerMap;
-}
-
-/** True when the clip is playing at the given timeline second. */
-function isClipLiveAt(clip: Clip, timeSec: number): boolean {
-  const clipEnd = clip.position + (clip.end - clip.start);
-  return timeSec >= clip.position && timeSec < clipEnd;
-}
-
-/**
- * Composite Resolver: Collects visible clips at a given frame, excluding hidden layers, and sorts
- * them ascending by layer.number so the topmost layer paints last. Clips sharing a layer number
- * keep their stored document order, which keeps the composite stable across re-renders.
- */
-export function getRenderableClipsAtFrame(film: LayeredFilm, frame: number): Clip[] {
-  const fps = film.fps || DEFAULT_FPS;
-  const timeSec = frame / fps;
-  const layerMap = buildLayerMap(film);
-
-  const visible: Array<{ clip: Clip; order: number; z: number }> = [];
-
-  film.clips.forEach((clip, order) => {
-    const layer = layerMap.get(clip.layerId);
-    if (!layer || layer.hidden) return; // Exclude hidden layers (L6-4)
-    if (!isClipLiveAt(clip, timeSec)) return;
-    visible.push({ clip, order, z: layer.number });
-  });
-
-  return visible.sort((a, b) => a.z - b.z || a.order - b.order).map((v) => v.clip);
-}
-
-/**
- * Audio Resolver: Collects audible clips at a given frame, excluding muted layers and clips whose
- * own volume is zero. Mirrors getRenderableClipsAtFrame so preview and export agree on what the
- * mute flag means.
- */
-export function getAudibleClipsAtFrame(film: LayeredFilm, frame: number): Clip[] {
-  const fps = film.fps || DEFAULT_FPS;
-  const timeSec = frame / fps;
-  const layerMap = buildLayerMap(film);
-
-  return film.clips.filter((clip) => {
-    if (clip.kind !== "audio" && clip.kind !== "video") return false;
-    const layer = layerMap.get(clip.layerId);
-    if (!layer || layer.muted) return false;
-    if ((clip.volume ?? 1) <= 0) return false;
-    return isClipLiveAt(clip, timeSec);
-  });
 }
 
 /**

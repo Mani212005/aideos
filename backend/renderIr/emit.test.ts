@@ -17,7 +17,8 @@ import { dbGain, effectDuckGain, effectGain, soundtrackItem, mixSections, sectio
 import { effectHeardAt } from "../exportGate/sound";
 import { keepEffectRules, normalizeFilmSoundtrack } from "../../src/dl/schema";
 import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnimation";
-import { emitRenderIr, nativeSupport, sampleTrack, NativeUnsupportedError, type NativeFormat } from "./emit";
+import { emitRenderIr, nativeSupport, NativeUnsupportedError, type NativeFormat } from "./emit";
+import { sampleTrack } from "./emitTracks";
 import type { Keyframe, Node, RenderIr } from "./schema";
 import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "../testSupport/nativeSceneFilm";
 import type { Film } from "../../src/dl/schema";
