@@ -1,5 +1,5 @@
 /**
- * File Description: Shot-level Minute Tweaks inspector for Cinema films in Studio, supporting cue offset nudges, ground presets, cut flash, caption text/position edits, SFX gain tweaks, and fast single-shot Metal preview renders with full Studio undo/redo.
+ * File Description: Shot-level Minute Tweaks inspector for Cinema films in Studio, supporting cue offset nudges, ground presets, cut flash, caption text/position edits, SFX gain tweaks, and fast single-shot Metal preview renders with full Studio undo.
  * Inputs and outputs: open Film, active format, currentFrame, and commit callback -> interactive Cinema shot inspector sidebar.
  * Used by: editor/src/screens/EditStage.tsx.
  */
@@ -64,7 +64,7 @@ function swatchCss(entry: [number, number, number] | string | undefined): string
   return rgbTupleToCss(entry);
 }
 
-// Commits an updated Cinema manifest into the open Film so Studio's global Undo/Redo tracks every tweak.
+// Commits an updated Cinema manifest into the open Film so Studio's global Undo tracks every tweak.
 function commitCinemaManifest(
   film: Film,
   format: Format,

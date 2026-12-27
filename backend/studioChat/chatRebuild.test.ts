@@ -65,6 +65,23 @@ test("a camera change builds the film again, and one Undo gives back every file 
   assert.deepEqual(filesOf(pkg), before);
 });
 
+test("Undo still works after an edit that was itself taken back, and then the next change finds no edit of the owner", async (t) => {
+  const { film, pkg, use, write, build, designWith, stored } = await rebuildDesk(t);
+  const before = filesOf(pkg);
+  const recolour = (colour: string) => write("design/design.json", designWith((design) => { design.accent = colour; }));
+  const message = await use(recolour("#654321"), build);
+  assert.match(message.answer ?? "", /PASS/);
+  // The Studio saves the edit and then the film from before it, in its own writing.
+  const { film: made, text } = stored();
+  studioSave(film, { ...made, title: "Tried" }, { owner: true, baseRev: stored().rev });
+  studioSave(film, JSON.parse(JSON.stringify(made)) as Film, { owner: true, baseRev: stored().rev });
+  fs.writeFileSync(path.join(pkg, "film.json"), `${stored().text}\n`);
+  assert.notEqual(stored().text, text, "the same film in other bytes");
+  undoMessage(film, message.id);
+  assert.deepEqual(filesOf(pkg), before);
+  assert.match((await use(recolour("#123456"), build)).answer ?? "", /PASS/);
+});
+
 test("what the owner changed stays through a rebuild: title, line, cut and caption place", async (t) => {
   const { film, use, write, build, designWith, stored } = await rebuildDesk(t);
   const { film: was, rev } = stored();

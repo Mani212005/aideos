@@ -133,7 +133,7 @@ export class AgentWrites {
   takeUnbuiltBack(handOver = false): boolean {
     if (handOver) {
       const film = readStoredFilm(this.filmId)?.film ?? null;
-      for (const rel of this.pendingDesign.keys()) if (rel === "design/look.json" || (rel.endsWith(".svg") && !isDrawingInFilm(film, this.filmId, rel))) this.pendingDesign.delete(rel);
+      for (const rel of this.pendingDesign.keys()) if (rel === "design/look.json" || rel === "design/LOOK.md" || (rel.endsWith(".svg") && !isDrawingInFilm(film, this.filmId, rel))) this.pendingDesign.delete(rel);
     }
     const back = this.pendingDesign.size > 0 || this.pendingTake;
     if (this.pendingDesign.size > 0) {

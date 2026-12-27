@@ -119,7 +119,5 @@ test("TB-5: Alt-drag places the clip at the raw cursor position with no snap app
 
 test("Negative Assertion 3: Empty undo stack returns null cleanly without throwing", () => {
   const txManager = new TimelineTransactionManager(50);
-  const film = createMockFilm();
-  assert.equal(txManager.undo(film), null);
-  assert.equal(txManager.redo(film), null);
+  assert.equal(txManager.undo(), null);
 });

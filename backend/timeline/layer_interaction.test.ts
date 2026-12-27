@@ -178,7 +178,7 @@ test("L2-8: One gesture rippling N clips produces one undo transaction", () => {
   txManager.commit(film, multiMoved, actions, "Multi-move 2 clips", transactionId);
   assert.equal(txManager.canUndo(), true);
 
-  const undoRes = txManager.undo(multiMoved);
+  const undoRes = txManager.undo();
   assert.ok(undoRes);
   assert.deepEqual(undoRes.film, film);
   assert.equal(undoRes.transaction.id, transactionId);
@@ -197,7 +197,7 @@ test("L2-9: Undo restores exact prior state; 50 operations then 50 undos returns
   }
 
   for (let i = 0; i < 50; i++) {
-    const res = txManager.undo(current);
+    const res = txManager.undo();
     assert.ok(res);
     current = res.film;
   }

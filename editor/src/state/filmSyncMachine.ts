@@ -24,7 +24,7 @@ interface Known {
   /** Revision of the film on disk that the open film was loaded or last saved from; null when unknown. */
   rev: string | null;
   order: number;
-  /** Revision produced by this studio's own last save, so its echo over the event stream is not mistaken for another writer. */
+  /** Revision produced by this studio's own last save, so its echo over the event stream is not mistaken for another writer. Null once another writer came after it: that revision arriving again is then an Undo that put it back. */
   ownRev: string | null;
 }
 
@@ -120,19 +120,19 @@ function applyExternal<F>(state: SyncState<F>, remote: RemoteFilm<F>): Transitio
   if (remote.sameAsLocal) {
     // The disk already holds what the studio holds (a server step wrote the film the studio also committed): just follow the revision.
     return {
-      state: { phase: "clean", rev: remote.rev, order: remote.order, ownRev: state.ownRev },
+      state: { phase: "clean", rev: remote.rev, order: remote.order, ownRev: null },
       effects: [{ kind: "absorb", film: remote.film }],
     };
   }
   switch (state.phase) {
     case "clean":
       return {
-        state: { phase: "clean", rev: remote.rev, order: remote.order, ownRev: state.ownRev },
+        state: { phase: "clean", rev: remote.rev, order: remote.order, ownRev: null },
         effects: [{ kind: "adopt", film: remote.film, rev: remote.rev, source: "live" }],
       };
     case "dirty":
       return {
-        state: { phase: "conflict", rev: state.rev, order: remote.order, ownRev: state.ownRev, remote },
+        state: { phase: "conflict", rev: state.rev, order: remote.order, ownRev: null, remote },
         effects: [{ kind: "conflict", remote, reason: "editing" }],
       };
     case "conflict":
@@ -259,13 +259,13 @@ export function transition<F>(state: SyncState<F>, event: SyncEvent<F>): Transit
     case "keep_mine": {
       if (state.phase !== "conflict") return reject(state, "there is no conflict to resolve");
       // The studio's film stays; the next save is based on what is now on disk, so it replaces it on purpose.
-      return { state: { phase: "dirty", failed: false, rev: state.remote.rev, order: state.remote.order, ownRev: state.ownRev }, effects: [] };
+      return { state: { phase: "dirty", failed: false, rev: state.remote.rev, order: state.remote.order, ownRev: null }, effects: [] };
     }
 
     case "take_theirs": {
       if (state.phase !== "conflict") return reject(state, "there is no conflict to resolve");
       return {
-        state: { phase: "clean", rev: state.remote.rev, order: state.remote.order, ownRev: state.ownRev },
+        state: { phase: "clean", rev: state.remote.rev, order: state.remote.order, ownRev: null },
         effects: [{ kind: "adopt", film: state.remote.film, rev: state.remote.rev, source: "resolved" }],
       };
     }

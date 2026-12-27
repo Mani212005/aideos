@@ -147,7 +147,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
       {change ? (
-        <div data-testid="chat-change" className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3">
+        <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-none">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
             <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${clock(change.fromSec)} to ${clock(change.toSec)}`}</p>
@@ -197,6 +197,8 @@ export interface FilmChatProps {
   onSee: (atSec: number) => void;
   /** Plays the film from a moment. */
   onWatch: (atSec: number) => void;
+  /** Asks whether the change of a message shall be taken back. */
+  onUndo: (message: ChatMessage) => void;
   /** Opens the Voice Booth on the line that waits for the owner's voice. */
   onRecord: () => void;
   onSettings: () => void;
@@ -204,7 +206,7 @@ export interface FilmChatProps {
 }
 
 /** The chat panel. */
-export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onWatch, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, status, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
   const [problem, setProblem] = useState<string | null>(null);
@@ -272,7 +274,7 @@ export function FilmChat({ chat, status, connections, onSeat, film, comments, on
               last={message === latest}
               busy={busy}
               onStop={() => void run(chat.stop(message.id))}
-              onUndo={() => void run(chat.undo(message.id))}
+              onUndo={() => { setProblem(null); onUndo(message); }}
               onSee={onSee}
               onWatch={onWatch}
               onAnswer={say}

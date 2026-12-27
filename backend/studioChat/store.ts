@@ -7,6 +7,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { Film } from "../../src/dl/schema";
 import { copyFilm, filmFolder, mirrorFile, readCopy, type Snapshot } from "../filmWatch/filmCopy";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
@@ -158,6 +159,17 @@ export function takeSnapshot(filmId: string, messageId: string): void {
   for (const name of fs.readdirSync(chatPath(filmId, "before"))) {
     if (name !== messageId && !kept.includes(name)) fs.rmSync(copyFolder(filmId, name), { recursive: true, force: true });
   }
+}
+
+/** Keeps film.json as a message left it, beside the copy from before it. The Studio may save the same film in other bytes later, and only the content tells them apart. */
+export function noteAfter(filmId: string, messageId: string, text: string): void {
+  if (fs.existsSync(copyFolder(filmId, messageId))) writeJsonAtomic(path.join(copyFolder(filmId, messageId), "after.json"), { text });
+}
+
+/** The film as a message left it, or null when it was not kept. */
+export function readAfter(filmId: string, messageId: string): Film | null {
+  const file = path.join(copyFolder(filmId, messageId), "after.json");
+  return fs.existsSync(file) ? (JSON.parse((JSON.parse(fs.readFileSync(file, "utf8")) as { text: string }).text) as Film) : null;
 }
 
 /** The copy taken before a message, or null when it is gone. */

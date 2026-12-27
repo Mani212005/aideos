@@ -73,8 +73,8 @@ async function waitForClipCount(page: StudioPage, accept: (count: number) => boo
  * between two window listeners, which can hide a second undo handler on the same key; one dispatched event
  * reaches every listener first, so a duplicate handler undoes twice here every time.
  */
-async function pressShortcut(page: StudioPage, key: string, shift: boolean): Promise<void> {
-  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: ${shift}, bubbles: true, cancelable: true }))`);
+async function pressShortcut(page: StudioPage, key: string): Promise<void> {
+  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
 }
 
 /**
@@ -185,18 +185,14 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
   if (fs.statSync(filmFile).mtimeMs <= savedBefore) problems.push("the autosave reported success but film.json on disk did not change");
 
-  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo and redo, one step each.
+  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo.
   for (let i = 0; i < 15; i++) await page.key("ArrowRight");
   await page.key("s");
   const afterSecond = await waitForClipCount(page, (n) => n > after, "the second split to add clips");
-  await pressShortcut(page, "z", false);
+  await pressShortcut(page, "z");
+  await page.confirmUndo();
   const undone = await waitForClipCount(page, (n) => n < afterSecond, "Ctrl+Z to take back the second split");
   if (undone !== after) problems.push(`one Ctrl+Z left ${undone} clips, expected ${after}: it must undo only the second split`);
-  await pressShortcut(page, "z", true);
-  const redone = await waitForClipCount(page, (n) => n > undone, "Ctrl+Shift+Z to redo the second split");
-  if (redone !== afterSecond) problems.push(`one Ctrl+Shift+Z left ${redone} clips, expected ${afterSecond}`);
-  await pressShortcut(page, "z", false);
-  await waitForClipCount(page, (n) => n === after, "Ctrl+Z to return to the first split");
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave after undo", 15000);
 
   await page.reload();

@@ -8,19 +8,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
+import { useUndo } from "./state/useUndo";
 import { StudioReadOnly } from "./state/studioAccess";
 import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
 import { Button, Panel, SkeletonRows, ToastStack } from "./components/ui";
 import { StudioHeader } from "./components/shell/StudioHeader";
+import { UndoWindow } from "./components/shell/UndoWindow";
 import { StudioPath, type Stage } from "./components/shell/StudioPath";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
-import { clock } from "./components/chat/filmWords";
-import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
+import { clock, describeSelection, messageName, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
@@ -202,54 +203,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     return () => offs.forEach((off) => off());
   }, [preview]);
 
-  // Global shortcuts that are not timeline-specific.
-  useEffect(() => {
-    if (boothFilm === film.id) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (project.isLoading) return;
-      const typing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (!readOnly) void project.save();
-        return;
-      }
-      if (typing) return;
-
-      // The one owner of undo and redo; no lens registers its own handler for these keys.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (readOnly) return;
-        if (e.shiftKey) project.redo();
-        else project.undo();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        if (!readOnly) project.redo();
-        return;
-      }
-      if (e.key === "]" || e.key === "[") {
-        e.preventDefault();
-        const idx = STAGES.findIndex((s) => s === stage);
-        const next = e.key === "]" ? Math.min(STAGES.length - 1, idx + 1) : Math.max(0, idx - 1);
-        setStage(STAGES[Math.max(0, next)]);
-        return;
-      }
-      if (/^[1-4]$/.test(e.key)) {
-        e.preventDefault();
-        setStage(STAGES[Number(e.key) - 1]);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage, readOnly, boothFilm, film.id]);
-
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
   const [connecting, setConnecting] = useState(false);
@@ -267,6 +220,55 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
   const chat = useFilmChat(chatFilmId);
   const { answers, refresh: refreshChat } = chat;
+  const undo = useUndo(project, chat, readOnly);
+  const { ask: askUndo } = undo;
+
+  // Global shortcuts that are not timeline-specific.
+  useEffect(() => {
+    if (boothFilm === film.id) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (project.isLoading) return;
+      const typing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!readOnly) void project.save();
+        return;
+      }
+      const undoes = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z";
+      // A field takes back its own words. A slider has none, so there the film is meant.
+      if (typing && !(undoes && target instanceof HTMLInputElement && target.type === "range")) return;
+
+      // The one owner of undo; no lens registers its own handler for these keys.
+      if (undoes) {
+        e.preventDefault();
+        // A held key asks once, and with Shift it asks nothing: there is no way forward again.
+        if (!e.shiftKey && !e.repeat) askUndo();
+        return;
+      }
+      // An open window has the other keys for itself.
+      if (target?.closest?.('[role="dialog"]')) return;
+      if (e.key === "]" || e.key === "[") {
+        e.preventDefault();
+        const idx = STAGES.findIndex((s) => s === stage);
+        const next = e.key === "]" ? Math.min(STAGES.length - 1, idx + 1) : Math.max(0, idx - 1);
+        setStage(STAGES[Math.max(0, next)]);
+        return;
+      }
+      if (/^[1-4]$/.test(e.key)) {
+        e.preventDefault();
+        setStage(STAGES[Number(e.key) - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [project, stage, setStage, readOnly, boothFilm, film.id, askUndo]);
+
   // A conversation may belong to another maker than the one that works elsewhere, so in a film its own answer counts.
   const status = agent.status && answers !== undefined ? { ...agent.status, chatAgent: answers?.id } : agent.status;
   // Until the server has looked at the makers nobody can say that none is connected.
@@ -303,14 +305,14 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const { setChatEdit } = project;
   const editing = chat.working ?? chat.messages.find((message) => message.spoken?.state === "speaking");
   const workingId = editing?.id;
-  const workingText = editing?.text;
+  const workingName = editing && messageName(editing);
   useEffect(() => {
-    if (!workingId || !workingText) return;
-    setChatEdit({ messageId: workingId, label: `"${workingText.slice(0, 40)}"` });
+    if (!workingId || !workingName) return;
+    setChatEdit({ messageId: workingId, label: workingName });
     return () => {
       window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
     };
-  }, [workingId, workingText, setChatEdit]);
+  }, [workingId, workingName, setChatEdit]);
   // A changed drawing is not in film.json, so every settled change asks for the picture again.
   const pictureVersion = chat.messages.filter((message) => message.change).map((message) => `${message.id}${message.change?.undone ? "u" : ""}`).slice(-2).join();
   // What the newest answer changed, lit up on the timeline as soon as it is there.
@@ -343,6 +345,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
         <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
           <StudioHeader
             project={project}
+            undo={undo}
             stage={stage}
             readOnly={readOnly}
             format={format}
@@ -394,6 +397,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 }}
                 onSee={lookAt}
                 onWatch={watchFrom}
+                onUndo={undo.askMessage}
                 onRecord={openBooth}
                 onSettings={() => setConnecting(true)}
                 onClose={() => showChat(false)}
@@ -522,6 +526,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               onDone={() => { if (connecting) setConnecting(false); else void makers.start(); }}
             />
           ) : null}
+
+          <UndoWindow undo={undo} />
 
           <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
 

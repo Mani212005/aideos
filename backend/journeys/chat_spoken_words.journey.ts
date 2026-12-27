@@ -142,11 +142,6 @@ async function standInVoice(): Promise<{ url: string; close: () => void }> {
 // The owner takes a moment to read: far longer than the 3 s after its message in which the Studio counts film updates as the agent's.
 const ownerReads = () => new Promise((resolve) => setTimeout(resolve, 10_000));
 
-// Waits for the Studio to have written something.
-async function waitUntil(done: () => boolean, what: string): Promise<void> {
-  for (const end = Date.now() + 20_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-}
-
 // Opens the film in the real Studio with the stand-in claude on its PATH.
 async function inStudio(workDir: string, slug: string, body: (desk: { page: StudioPage; ask: (text: string) => Promise<void>; says: (text: string) => string }) => Promise<void>): Promise<void> {
   const chrome = findChromeBinary();
@@ -201,18 +196,13 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
     said = filesOf(slug);
     await ownerReads();
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
+    await page.confirmUndo();
     await page.waitFor(says("Undone. The film is as it was before."), "the Undo");
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");
 
-    // The arrows at the top know the step as undone: Redo says the new line again, Undo takes it back, and the voice goes with the film both times.
-    const voiceFiles = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json", "script.md"];
-    for (const [arrow, line, files] of [["Redo", NEW_LINE, said], ["Undo", SCENE_BEATS[1], start]] as const) {
-      await page.waitFor(`document.querySelector('button[aria-label="${arrow}"]')?.disabled === false`, `the ${arrow} arrow`);
-      await page.eval(`document.querySelector('button[aria-label="${arrow}"]').click()`);
-      await waitUntil(() => readFilm(slug)!.shots[1].scriptText === line, `the ${arrow} arrow to change the film`);
-      const now = filesOf(slug);
-      for (const name of voiceFiles) assert.equal(now[name], files[name], `${name} did not follow the film on ${arrow}`);
-    }
+    // The arrow at the top knows the step as undone: nothing is left that it could take back, and nothing that could bring the step back.
+    assert.equal(await page.eval(`document.querySelector('button[aria-label="Undo"]').disabled`), true, "the arrow still offers a step that is undone");
+    assert.equal(await page.eval(`[...document.querySelectorAll("button")].some((button) => /redo/i.test(button.title + button.ariaLabel + button.textContent))`), false);
   });
   checkFollowed(slug, before, said);
 });
@@ -246,6 +236,7 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
     await page.reload();
     await page.waitFor(says("Scene 2: its words"), "the change to be shown", 30_000);
     await page.eval(`[...document.querySelectorAll('[data-testid="chat-change"] button')].find((button) => button.innerText.includes("Undo")).click()`);
+    await page.confirmUndo();
     await page.waitFor(says("Undone. The film is as it was before."), "the Undo");
     assert.deepEqual(filesOf(slug), start, "Undo did not bring everything back");
     assert.ok(fs.existsSync(path.join(packageOf(slug), "voice-booth/takes", line.takeId, "master.wav")), "the owner's recording of the new line is gone");
