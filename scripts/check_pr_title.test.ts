@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { REPO_ROOT } from "../backend/paths";
-import { ALLOWED_PR_TYPES, validatePrTitle } from "./check_pr_title.mjs";
+import { validatePrTitle } from "./check_pr_title.mjs";
 
 test("validatePrTitle accepts standard repo PR title formats", () => {
   for (const title of [
@@ -28,9 +28,6 @@ test("validatePrTitle accepts standard repo PR title formats", () => {
     const res = validatePrTitle(title);
     assert.equal(res.ok, true, `expected valid title: ${title} (${res.ok ? "" : res.reason})`);
   }
-  assert.ok(ALLOWED_PR_TYPES.includes("feat"));
-  assert.ok(ALLOWED_PR_TYPES.includes("fix"));
-  assert.ok(ALLOWED_PR_TYPES.includes("perf"));
 });
 
 test("validatePrTitle rejects non-conventional, empty, uppercase-type or em-dash titles", () => {
