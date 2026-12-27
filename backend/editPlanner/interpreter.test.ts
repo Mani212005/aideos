@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
-import type { LayeredFilm } from "../../src/dl/layeredSchema";
+import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
 import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { spokenWords } from "../editContext/spokenWords";
