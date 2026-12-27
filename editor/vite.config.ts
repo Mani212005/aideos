@@ -35,7 +35,7 @@ import { newProjectFilmTheme } from '../src/projectTheme.ts';
 import type { Film } from '../src/dl/schema.ts'
 import { decideSave } from '../backend/filmRevision.ts';
 import { shotsAwaitingFootage } from '../backend/footageReady.ts';
-import { StaleFilmError, readFilm, readStoredFilm } from '../backend/pipeline/filmStore.ts';
+import { StaleFilmError, readFilm, readStoredFilm, readUneditedFilm } from '../backend/pipeline/filmStore.ts';
 import { getVideosDir, getExamplesDir, listVideoPackages, resolvePackageDir } from '../backend/videoPackageLoader.ts'
 import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, lexiconVoiceKey, narrationLineNotes, verifyAndPublishNarration, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, writeNarrationTimings, type ProduceAudioResult } from '../backend/audio.ts'
 import { setActiveFilm } from '../backend/pipeline/generatedFiles.ts';
@@ -43,7 +43,8 @@ import { heardLines } from '../backend/pipeline/recordedNarration.ts';
 import { handlePreviewRoute } from '../backend/preview/previewRoutes.ts';
 import { handleCinemaRoute } from '../backend/preview/cinemaRoutes.ts';
 import { handleVoiceBoothRoute, keepOwnRecording } from '../backend/preview/voiceBoothRoutes.ts';
-import { retimeFilm } from '../backend/filmRetime.ts';
+import { assertFilmTakes, retimeFilm, VoiceNotUsedError } from '../backend/filmRetime.ts';
+import { holdVoice } from '../backend/voiceVersions.ts';
 import { ownVoiceState } from '../backend/ownVoice.ts';
 import { handleYoutubeRoute } from '../backend/youtube/routes.ts';
 import { checkVision, saveVision } from '../backend/vision/store.ts';
@@ -1219,6 +1220,7 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             let synthesisError: VoiceSynthesisError | undefined;
             let vcdError: Error | undefined;
             let narrationError: Error | undefined;
+            let putVoiceBack = () => {};
 
             const deepgramKey = environment.DEEPGRAM_API_KEY || '';
 
@@ -1319,6 +1321,10 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 chunkGapMs,
                 sampleRate: rate,
               });
+              const lines = assembled.segments.map((segment) => segment.text);
+              const filmNow = readStoredFilm(projectId);
+              if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
+              putVoiceBack = holdVoice(pkgDir);
               const normalized = normalizePeak(assembled.samples);
               const stagedPath = path.join(pkgDir, 'voiceover.pending.wav');
               fs.writeFileSync(stagedPath, encodeWav(normalized, rate));
@@ -1363,8 +1369,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
             } catch (err) {
               if (err instanceof VcdUnavailableError || err instanceof AideosConfigError) vcdError = err;
               else if (err instanceof VoiceSynthesisError) synthesisError = err;
-              else if (isNarrationDeliveryError(err)) narrationError = err;
-              console.warn('[TTS] synthesis failed:', err instanceof VcdUnavailableError || err instanceof AideosConfigError || isNarrationDeliveryError(err) ? err.message : err);
+              else if (err instanceof VoiceNotUsedError || isNarrationDeliveryError(err)) narrationError = err;
+              console.warn('[TTS] synthesis failed:', err instanceof VcdUnavailableError || err instanceof AideosConfigError || err instanceof VoiceNotUsedError || isNarrationDeliveryError(err) ? err.message : err);
             }
 
             if (generated) {
@@ -1392,20 +1398,27 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 // The authoritative film.json, never the generated shadow (which can lag behind it).
                 const stored = readStoredFilm(projectId);
                 if (stored) {
-                  const parsedFilm = stored.film;
-                  updatedFilm = retimeFilm(
-                    parsedFilm,
-                    { startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
+                  const retimed = retimeFilm(
+                    stored.film,
+                    { lines: narrated!.segments.map((segment) => segment.text), startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
                     { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+                    readUneditedFilm(projectId),
                   );
-                  updatedShots = updatedFilm.shots;
                   // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
-                  const written = writeFilm(projectId, updatedFilm, { owner: false, baseRev: stored.rev });
+                  const written = writeFilm(projectId, retimed.film, { owner: false, baseRev: stored.rev, uneditedFilm: retimed.uneditedFilm });
                   updatedFilm = written.film;
+                  updatedShots = written.film.shots;
                   updatedRev = written.rev;
                 }
               } catch (syncErr) {
-                console.warn('[TTS] Automatic shot duration scaling error:', syncErr);
+                // A film must never play to a voice it is not timed to.
+                putVoiceBack();
+                console.warn('[TTS] The film was not timed to the new voice:', syncErr);
+                sendJson(res, 500, {
+                  code: 'voice_not_used',
+                  error: `The film could not be timed to the new voice: ${syncErr instanceof Error ? syncErr.message : String(syncErr)} The film and its voice are as they were. Make the voice again; the lines spoken now are kept.`,
+                });
+                return;
               }
 
               sendJson(res, 200, {
@@ -1426,7 +1439,8 @@ function setupApiMiddlewares(server: { middlewares: any; httpServer?: { address(
                 ...(updatedRev ? { rev: updatedRev, order: traceBus.getFilmUpdateOrder(projectId) } : {}),
               });
             } else if (narrationError) {
-              sendJson(res, 503, { error: narrationError.message, code: narrationError.name });
+              if (narrationError instanceof VoiceNotUsedError) sendJson(res, 422, { error: narrationError.message, code: narrationError.code });
+              else sendJson(res, 503, { error: narrationError.message, code: narrationError.name });
             } else if (vcdError) {
               sendJson(res, 503, {
                 error: vcdError.message,
