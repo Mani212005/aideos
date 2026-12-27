@@ -174,7 +174,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     const message = conversation.messages.find((one) => one.id === messageId);
     if (!message) return;
     const hadSession = conversation.session !== undefined;
-    if (!result.ok && !result.cancelled && hadSession && /no conversation found/i.test(answer)) {
+    if (!result.ok && !result.cancelled && hadSession && result.sessionLost) {
       // The agent no longer has this conversation: start a new one that is told what was said before.
       delete conversation.session;
       message.state = "waiting";

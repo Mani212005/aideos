@@ -77,19 +77,27 @@ export const codexChatDriver: AgentDriver = {
       let interruptTimer: NodeJS.Timeout | undefined;
       let killTimer: NodeJS.Timeout | undefined;
       const streamed = new Set<string>();
+      // The text of each agent message by id, in the order they began: the last one is the answer, the ones before are progress notes.
+      const messages = new Map<string, string>();
       let lastMessage = "";
       const untrack = trackAgentStop(() => signalTree(child, "SIGKILL"));
       const lines = createInterface({ input: child.stdout });
       function send(packet: object): void {
         if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\n");
       }
-      function finish(stop: RunStop, message = "", maker = false): void {
+      // The kept answer is the last agent message, or all text when the maker sent none as a whole message.
+      function answer(): string {
+        const last = [...messages.values()].reverse().find((text) => text.trim());
+        return last ?? output;
+      }
+      function finish(stop: RunStop, message = "", maker = false, sessionLost = false): void {
         if (outcome) return;
         clearTimeout(deadline);
         clearTimeout(idle);
         clearTimeout(interruptTimer);
         signal.removeEventListener("abort", cancel);
-        outcome = { ok: stop === "end_turn", stop, exitCode: null, output: message || output,
+        outcome = { ok: stop === "end_turn", stop, exitCode: null, output: message || answer(),
+          ...(sessionLost ? { sessionLost: true } : {}),
           ...(maker && message ? { errorText: message } : {}) };
         child.stdin.end();
         signalTree(child, "SIGTERM");
@@ -126,7 +134,10 @@ export const codexChatDriver: AgentDriver = {
           if (method === "turn/completed") finish(stopping);
           return;
         }
-        if (error) return finish("error", error.message + (refill ? " " + refill : ""), true);
+        if (error) {
+          const lost = id === 2 && !!session && /no rollout found for thread id|invalid session id|thread not found/i.test(error.message);
+          return finish("error", error.message + (refill ? " " + refill : ""), true, lost);
+        }
         if (id === 1) {
           send({ method: "initialized", params: {} });
           return send({ id: 6, method: "mcpServerStatus/list", params: {} });
@@ -142,7 +153,7 @@ export const codexChatDriver: AgentDriver = {
         }
         if (id === 2) {
           threadId = result?.thread?.id ?? "";
-          if (!threadId || (session && session !== threadId)) return finish("error", "Codex did not open the requested thread.");
+          if (!threadId || (session && session !== threadId)) return finish("error", "Codex did not open the requested thread.", false, !!session);
           emit({ type: "session", id: threadId });
           return send({ id: 3, method: "mcpServerStatus/list", params: { threadId } });
         }
@@ -168,6 +179,7 @@ export const codexChatDriver: AgentDriver = {
         const item = params.item;
         if (method === "item/agentMessage/delta" && params.delta) {
           streamed.add(params.itemId ?? "");
+          messages.set(params.itemId ?? "", (messages.get(params.itemId ?? "") ?? "") + params.delta);
           const text = lastMessage && lastMessage !== params.itemId ? "\n" + params.delta : params.delta;
           lastMessage = params.itemId ?? "";
           output += text;
@@ -175,9 +187,13 @@ export const codexChatDriver: AgentDriver = {
         } else if (method === "item/reasoning/summaryTextDelta" && params.delta) {
           emit({ type: "thought", text: params.delta });
         } else if (item && (method === "item/started" || method === "item/completed")) {
-          if (item.type === "agentMessage" && method === "item/completed" && item.text && !streamed.has(item.id)) {
-            output += item.text;
-            emit({ type: "text", text: item.text });
+          if (item.type === "agentMessage" && method === "item/completed" && item.text) {
+            // The completed message is the whole text, so it replaces what was gathered from its deltas.
+            messages.set(item.id ?? "", item.text);
+            if (!streamed.has(item.id)) {
+              output += item.text;
+              emit({ type: "text", text: item.text });
+            }
           } else if (item.type === "mcpToolCall" && item.server === "aideos" && item.tool) {
             emit({ type: "tool", id: item.id, title: item.tool, input: item.arguments,
               status: method === "item/started" ? "in_progress" : item.status === "completed" ? "completed" : "failed" });
