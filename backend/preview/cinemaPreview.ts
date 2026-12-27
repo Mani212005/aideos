@@ -4,19 +4,19 @@
  * Used by: backend/preview/previewRoutes.ts, backend/preview/cinemaRoutes.ts, backend/server/routes/projects.ts, backend/preview/cinemaPreview.test.ts.
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CINEMA_LOOK_PRESETS, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
+import { CINEMA_LOOK_PRESETS, applyLookPreset, type CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import { CADENCE_SPECS } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { buildCinemaAtlas, type BuiltAtlas } from "../cinema/craft/atlas";
 import { renderCinemaSoundtrack } from "../cinema/craft/audioSynth";
 import { loadCinemaSoundAssets } from "../cinema/craft/libraryAudio";
 import { evaluateHudSafety, type HudCheckSummary } from "../cinema/craft/hudOverlay";
-import { CinemaStageBuilder, type PackedFrame, type ScreenRect } from "../cinema/craft/math3d";
-import { ensureMetalBinary, resolveStageBackend } from "../cinema/craft/metalStage";
+import { type AtlasMeta, type PackedFrame, type ScreenRect } from "../cinema/craft/math3d";
+import { ensureMetalBinary, resolveStageBackend, spawnMetalStage, type MetalBinaryInfo } from "../cinema/craft/metalStage";
 import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwareStage";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
@@ -81,11 +81,8 @@ class WarmMetalStageWorker {
 
   // Spawns stage.mm once and keeps it open for sequential/random-access stdin frame packets.
   constructor(options: {
-    binaryPath: string;
-    shaderPath: string;
-    atlasRawPath: string;
-    atlasWidth: number;
-    atlasHeight: number;
+    bin: MetalBinaryInfo;
+    atlas: { rawPath: string; meta: AtlasMeta };
     width: number;
     height: number;
   }) {
@@ -96,24 +93,7 @@ class WarmMetalStageWorker {
     this.closed = false;
     this.stderrTail = "";
 
-    this.proc = spawn(
-      options.binaryPath,
-      [
-        "--width",
-        String(options.width),
-        "--height",
-        String(options.height),
-        "--shader",
-        options.shaderPath,
-        "--atlas",
-        options.atlasRawPath,
-        "--atlas-width",
-        String(options.atlasWidth),
-        "--atlas-height",
-        String(options.atlasHeight),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    this.proc = spawnMetalStage(options.bin, options.atlas, options.width, options.height);
 
     this.proc.stdout.on("data", (chunk: Buffer) => {
       this.chunks.push(chunk);
@@ -313,14 +293,7 @@ function resolveManifestAndWords(
 
 // Applies a 3-Way Look Test preset onto a Cinema manifest without mutating the source manifest.
 export function applyLookPresetToManifest(manifest: CinemaManifest, preset: CinemaLookPreset): CinemaManifest {
-  return parseCinemaManifest({
-    ...manifest,
-    palette: { ...preset.palette },
-    shots: manifest.shots.map((shot, idx) => ({
-      ...shot,
-      ground: preset.groundSequence[idx % preset.groundSequence.length] ?? shot.ground,
-    })),
-  });
+  return parseCinemaManifest(applyLookPreset(manifest, preset));
 }
 
 // Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, and shot clips.
@@ -333,15 +306,18 @@ export function createCinemaPreviewEngine() {
   const atlases = new Map<string, BuiltAtlas>();
   const softwareAtlases = new Map<string, SoftwareAtlas>();
 
-  // Returns or compiles a cached texture atlas keyed by atlas spec content hash.
-  const ensureAtlas = (specHash: string, buildFn: () => BuiltAtlas): BuiltAtlas => {
-    const cached = atlases.get(specHash);
-    if (cached && fs.existsSync(cached.rawPath) && fs.existsSync(cached.metaPath)) {
-      return cached;
+  // Loads the scene program, resolves the timeline and returns the texture atlas cached by the content hash of its spec.
+  const loadScene = async (manifestPath: string, manifest: CinemaManifest, words: TimedWord[]) => {
+    const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
+    const timeline = resolveCinemaTimeline(manifest, words);
+    const atlasSpec = scene.buildAtlasSpec(timeline);
+    const atlasKey = keyOf({ atlasSpec, sceneHash });
+    let atlas = atlases.get(atlasKey);
+    if (!atlas || !fs.existsSync(atlas.rawPath) || !fs.existsSync(atlas.metaPath)) {
+      atlas = buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey));
+      atlases.set(atlasKey, atlas);
     }
-    const built = buildFn();
-    atlases.set(specHash, built);
-    return built;
+    return { scene, sceneHash, timeline, atlas, atlasKey };
   };
 
   // Renders a single packed frame through a persistent warm Metal worker or software fallback.
@@ -372,15 +348,7 @@ export function createCinemaPreviewEngine() {
     let worker = workers.get(workerKey);
     if (!worker || !worker.isAlive()) {
       const bin = ensureMetalBinary();
-      worker = new WarmMetalStageWorker({
-        binaryPath: bin.binaryPath,
-        shaderPath: bin.shaderPath,
-        atlasRawPath: atlas.rawPath,
-        atlasWidth: atlas.meta.width,
-        atlasHeight: atlas.meta.height,
-        width,
-        height,
-      });
+      worker = new WarmMetalStageWorker({ bin, atlas, width, height });
       workers.set(workerKey, worker);
       while (workers.size > MAX_WARM_WORKERS) {
         const oldestKey = workers.keys().next().value as string;
@@ -415,11 +383,7 @@ export function createCinemaPreviewEngine() {
     }
 
     const { manifest, manifestPath, words, narrationMono, sampleRate } = resolved;
-    const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
-    const timeline = resolveCinemaTimeline(manifest, words);
-    const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = keyOf({ atlasSpec, sceneHash });
-    const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
+    const { scene, sceneHash, timeline, atlas, atlasKey } = await loadScene(manifestPath, manifest, words);
 
     // Render interactive preview at crisp half-res (e.g. 540x960 or 960x540) so Metal seeks land in ~3-15 ms.
     const previewWidth = manifest.width >= 1080 ? Math.round(manifest.width / 2) : manifest.width;
@@ -517,15 +481,7 @@ export function createCinemaPreviewEngine() {
     }
     const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
     const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
-    const stage = new CinemaStageBuilder(
-      session.atlas.meta,
-      clamped,
-      session.manifest.width,
-      session.manifest.height,
-    );
-    stage.setCameraMove(ctx.camera);
-    session.scene.renderFrame(ctx, stage, session.atlas.meta);
-    const packed = stage.pack();
+    const packed = buildPackedFrames(session.timeline, session.scene, session.atlas, [clamped], session.holdFrames).frames[0];
 
     const { rgba } = await renderOneRgba(
       packed,
@@ -613,11 +569,7 @@ export function createCinemaPreviewEngine() {
     }
 
     const { manifestPath, manifest, words } = resolved;
-    const timeline = resolveCinemaTimeline(manifest, words);
-    const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
-    const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = keyOf({ atlasSpec, sceneHash });
-    const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
+    const { scene, timeline, atlas } = await loadScene(manifestPath, manifest, words);
     const { captionRects, focalRects } = buildPackedFrames(
       timeline,
       scene,
@@ -766,11 +718,7 @@ export function createCinemaPreviewEngine() {
       throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
     }
     const { manifest, manifestPath, words } = resolved;
-    const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
-    const baseTimeline = resolveCinemaTimeline(manifest, words);
-    const atlasSpec = scene.buildAtlasSpec(baseTimeline);
-    const atlasKey = keyOf({ atlasSpec, sceneHash });
-    const atlas = ensureAtlas(atlasKey, () => buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey)));
+    const { scene, timeline: baseTimeline, atlas, atlasKey } = await loadScene(manifestPath, manifest, words);
 
     const isWide = manifest.width > manifest.height;
     const thumbW = isWide ? 480 : 270;
@@ -797,10 +745,7 @@ export function createCinemaPreviewEngine() {
       for (const slotDef of slotDefs) {
         const frameIdx = Math.max(0, Math.min(variantTl.frameCount - 1, Math.round(slotDef.sec * variantTl.fps)));
         const ctx = resolveFrameContext(variantTl, frameIdx);
-        const stage = new CinemaStageBuilder(atlas.meta, frameIdx, variant.width, variant.height);
-        stage.setCameraMove(ctx.camera);
-        scene.renderFrame(ctx, stage, atlas.meta);
-        const packed = stage.pack();
+        const packed = buildPackedFrames(variantTl, scene, atlas, [frameIdx]).frames[0];
         if (ctx.activeCaption && packed.captionRect) {
           captionRects.push({ id: ctx.activeCaption.id, rect: packed.captionRect });
         }

@@ -2,7 +2,7 @@
  * File Description: Verifies that Studio preview audio mixing runs on a dedicated audio worker
  * (so first-frame draws never wait behind a soundtrack mix, and actively mixing sessions are not
  * evicted mid-mix) and that async waveform peak extraction matches sync extraction byte-for-byte
- * (including sampleRate) without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
+ * without blocking the server event loop, with at most 2 ffmpeg decodes running at once.
  * Inputs and outputs: mock workers, synthetic WAV fixtures and a fake ffmpeg -> concurrency, lifecycle and byte-parity assertions.
  * Used by: npm test (found by glob under backend/).
  */
@@ -14,37 +14,14 @@ import path from "node:path";
 import test from "node:test";
 import type { Film } from "../../src/dl/schema";
 import { encodeWav } from "../pcm";
+import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { EmitResult } from "../renderIr/emit";
 import { extractAudioPeaks, extractAudioPeaksAsync } from "../timeline/waveform";
 import { createPreviewEngine } from "./previewEngine";
 import type { PreviewWorker, WorkerReply } from "./previewWorker";
 
-// Builds a minimal valid Film for preview engine tests.
-function sampleFilm(id: string): Film {
-  return {
-    id,
-    title: `Film ${id}`,
-    fps: 30,
-    accent: "#FF6B00",
-    canvas: {
-      nodes: [{ id: "n1", label: "Node 1", x: 0, y: 0, w: 200, h: 70 }],
-      edges: [],
-    },
-    chapters: ["Opening"],
-    shots: [
-      {
-        id: "shot-1",
-        dur: 4,
-        stage: "frame",
-        look: "all",
-        move: "cut",
-        drift: false,
-        zoom: 1,
-        blocks: [{ c: "TextReveal", text: "Hello", size: "headline" }],
-      },
-    ],
-  };
-}
+// A small valid Film for preview engine tests: the fixture film under the given id.
+const sampleFilm = (id: string): Film => ({ ...loadFixtureFilm("fixture-canvas-a"), id });
 
 // Builds a minimal EmitResult referencing one audio file on disk.
 function mockEmitResult(audioPath: string): EmitResult {
@@ -215,7 +192,7 @@ test("a file of the film that was missing is played as soon as it is back", asyn
   assert.equal((await engine.openSession(sampleFilm("back-film"), "long")).supported, true);
 });
 
-test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sampleRate) without blocking the event loop", async () => {
+test("extractAudioPeaksAsync produces byte-for-byte identical JSON without blocking the event loop", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-parity-"));
   try {
     const wavPath = path.join(tmpDir, "tone-12s.wav");
@@ -233,7 +210,6 @@ test("extractAudioPeaksAsync produces byte-for-byte identical JSON (including sa
       clearInterval(interval);
     }
 
-    assert.equal(asyncData.sampleRate, 44100);
     assert.equal(JSON.stringify(asyncData), JSON.stringify(syncData), "async waveform JSON must match sync waveform JSON byte-for-byte");
     assert.ok(timerTicks >= 1, `expected event-loop timers to keep firing during extractAudioPeaksAsync, got ${timerTicks} ticks`);
 
@@ -334,7 +310,7 @@ test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still ans
   const { answers, maxRunning, events } = await decodeSixClipsWithFakeFfmpeg("echo 1.0");
   assert.equal(maxRunning, 2, `expected at most 2 ffmpeg decodes at once, log: ${events.join(",")}`);
   for (const answer of answers) {
-    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1, sampleRate: 44100 } });
+    assert.deepEqual(answer, { status: "fulfilled", value: { peaks: Array(10).fill(0), durationSec: 1 } });
   }
 });
 

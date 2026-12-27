@@ -121,7 +121,7 @@ function assertAssetFolder(folder: string, record: AssetRecord, source: string, 
 }
 
 // Captain's decision, user-assets slice 1: the master is what the native footage loader draws. The source forms are INTAKE_FORMS (shared with the loader journey); these are the extra checks of each.
-const EXTRA_CHECKS: Record<string, (record: AssetRecord, source: string) => void> = {
+const EXTRA_CHECKS: Record<string, (record: AssetRecord) => void> = {
   "an HDR (PQ, BT.2020, 10-bit) clip": (r) => assert.equal(r.source.hdr, true),
   "an HLG clip": (r) => assert.equal(r.source.hdr, true),
   "a variable frame rate clip": (r) => assert.equal(r.source.variableFrameRate, true),
@@ -144,7 +144,7 @@ for (const form of INTAKE_FORMS) {
     assert.equal(record.source.hdr, before.video?.hdr);
     if (form.rotate) assert.deepEqual(quadrantColors(path.join(folder, "master.mp4")), expectedQuadrants(form.rotate), "the rotation is baked in the right way up");
     if (form.spec.quadrants && !form.rotate) assert.deepEqual(quadrantColors(path.join(folder, "master.mp4")), expectedQuadrants(0));
-    EXTRA_CHECKS[form.name]?.(record, source);
+    EXTRA_CHECKS[form.name]?.(record);
   });
 }
 

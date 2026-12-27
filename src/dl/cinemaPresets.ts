@@ -85,6 +85,18 @@ export const CINEMA_LOOK_PRESETS: readonly CinemaLookPreset[] = [
   },
 ];
 
+/** A copy of a manifest with the preset's palette and its ground sequence cycled across the shots, the input untouched. */
+export function applyLookPreset<M extends { shots: ReadonlyArray<{ ground?: string }> }>(manifest: M, preset: CinemaLookPreset): M {
+  return {
+    ...manifest,
+    palette: { ...preset.palette },
+    shots: manifest.shots.map((shot, idx) => ({
+      ...shot,
+      ground: preset.groundSequence[idx % preset.groundSequence.length] ?? shot.ground,
+    })),
+  };
+}
+
 // Converts a normalized [r, g, b] triplet in [0, 1] into a CSS rgb(...) string for data-driven palette previews.
 export function rgbTupleToCss(rgb: readonly [number, number, number]): string {
   return `rgb(${Math.round(rgb[0] * 255)} ${Math.round(rgb[1] * 255)} ${Math.round(rgb[2] * 255)})`;

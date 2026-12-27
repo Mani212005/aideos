@@ -16,7 +16,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 
 
 /** One shot's recorded visual decision. */
-export interface VisualChoice extends ShotVisualResult {
+interface VisualChoice extends ShotVisualResult {
   /** The block kinds the shot finally carries, in order. */
   shown: string[];
   device?: DeviceReport;
