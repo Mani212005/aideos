@@ -11,6 +11,7 @@ import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import type { TranscribedWord } from "../../transcribe";
 import { runAudio } from "./analyzeRoom";
+import { available } from "./fileCheck";
 import type { Span } from "./trimPlan";
 
 const resultSchema = z.object({ transcription: z.array(z.object({
@@ -18,16 +19,6 @@ const resultSchema = z.object({ transcription: z.array(z.object({
   offsets: z.object({ from: z.number(), to: z.number() }),
   tokens: z.array(z.object({ text: z.string(), t_dtw: z.number().optional() })).optional(),
 })) });
-
-// Look for a regular executable or a readable model, including symlinked Homebrew installations.
-function available(file: string, mode: number): boolean {
-  try {
-    fs.accessSync(file, mode);
-    return fs.statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
 
 // Prefer an explicit model, then the local recorder model, then other cached Whisper weights.
 export function cachedModel(home: string, override?: string): string | undefined {
