@@ -28,6 +28,7 @@ import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgres
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
+import { registerReelTools } from "./reelTools";
 import { registerBlockingTools } from "./blockingTools";
 import { registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
@@ -159,6 +160,8 @@ export interface McpServerOptions {
   remote?: boolean;
   /** Injected production runner for testing; defaults to the real pipeline. */
   runProduction?: typeof runProduction;
+  /** Folders a Studio run's hand-over may read from (checked on real paths). Unset for CLI/stdio. */
+  handoverDirs?: readonly string[];
 }
 
 /** Instructions a remote agent reads: it has no shell, only these tools. */
@@ -526,8 +529,9 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
   registerToolboxTools(server);
   registerDesignTools(server);
+  registerReelTools(server);
   registerBlockingTools(server);
-  registerTakeTools(server);
+  registerTakeTools(server, options.handoverDirs !== undefined ? { handoverDirs: options.handoverDirs } : undefined);
   registerPromptPackTools(server);
 
   return server;

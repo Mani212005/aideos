@@ -206,13 +206,17 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
   const ensureGeneratedCmd = cmd(["npx", "tsx", "scripts/ensure_generated.ts"], ["bun", "scripts/ensure_generated.ts"]);
   const ensureGeneratedBeforeSmokeStep = oneShard({ name: "ensure generated files", cmd: ensureGeneratedCmd }, SMOKE_ITEM);
 
-  /** The editor build: one npm script on the npm path; on the bun path its two commands run on the Bun runtime in editor/ (no npm pre-hook). */
+  /** The editor build and the front page build: npm scripts on the npm path; on the bun path their commands run on the Bun runtime in editor/ (no npm pre-hook). */
   const editorBuildSteps: CiStep[] = toolchain === "bun"
     ? [
         { name: "editor build (tsc -b)", cmd: ["bun", "x", "--bun", "--no-install", "tsc", "-b"], cwd: "editor" },
         { name: "editor build (vite build)", cmd: ["bun", "x", "--bun", "--no-install", "vite", "build"], cwd: "editor" },
+        { name: "front page build", cmd: ["bun", "x", "--bun", "--no-install", "vite", "build", "--config", "vite.front.config.ts"], cwd: "editor" },
       ]
-    : [{ name: "editor build (tsc -b plus vite)", cmd: ["npm", "--prefix", "editor", "run", "build"] }];
+    : [
+        { name: "editor build (tsc -b plus vite)", cmd: ["npm", "--prefix", "editor", "run", "build"] },
+        { name: "front page build", cmd: ["npm", "--prefix", "editor", "run", "build:front"] },
+      ];
 
   /** The unit job after its test files: each check runs whole, in one shard. */
   const unitChecks: CiStep[] = [
@@ -250,7 +254,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
           name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",
           cmd: [
             ...cmd(["npx", "eslint"], ["bun", "x", "--bun", "--no-install", "eslint"]),
-            "src", "backend", "scripts", "editor/src", "editor/vite.config.ts", "test_fixtures/stillTalking",
+            "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts", "test_fixtures/stillTalking",
           ],
           parallelGroup: "static-checks",
         },

@@ -143,6 +143,7 @@ export const acpDriver: AgentDriver = {
         : fs.mkdtempSync(path.join(os.tmpdir(), "aideos-agy-gemini-"))
       : null;
     if (geminiDir && persistentGemini) fs.mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
+    options.onWorkDir?.(geminiDir ?? options.scratch);
     const args = geminiDir ? [...launch.args, "--gemini-dir", geminiDir] : [...launch.args];
     let child: ChildProcess;
     try {
@@ -164,6 +165,7 @@ export const acpDriver: AgentDriver = {
     let endReason: "cancelled" | "timeout" | null = null;
     let sessionId: string | null = null;
     let promptInFlight = false;
+    let sawRefusal = false;
     let forced = false;
     let message = { id: "", text: "" };
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
@@ -261,7 +263,10 @@ export const acpDriver: AgentDriver = {
       .onRequest("session/request_permission", ({ params }) => {
         touch();
         const decision = decidePermission(params, launch.aideosServerName);
-        if (!decision.allowed) onEvent({ type: "blocked", title: decision.title });
+        if (!decision.allowed) {
+          sawRefusal = true;
+          onEvent({ type: "blocked", title: decision.title });
+        }
         return decision.response;
       });
 
@@ -324,9 +329,23 @@ export const acpDriver: AgentDriver = {
         // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal
         // that they are ready; live runs showed the aideos tools present at the first prompt. A readiness check is a follow-up.
         promptInFlight = true;
-        const response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
+        let response = await ctx.request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text: options.prompt }] });
         promptInFlight = false;
-        const stop: RunStop = endReason ?? response.stopReason;
+        let stop: RunStop = endReason ?? response.stopReason;
+        // Antigravity may end empty right after a refused shell command (e.g. trying to grep a spilled tool output).
+        // ACP permission replies carry no text reason, so remind it once inside the same live session.
+        if (stop === "end_turn" && !message.text.trim() && sawRefusal) {
+          promptInFlight = true;
+          response = await ctx.request("session/prompt", {
+            sessionId: session.sessionId,
+            prompt: [{ type: "text", text: "Your shell is not available. Use only the aideos tools, and answer in words." }],
+          });
+          promptInFlight = false;
+          stop = endReason ?? response.stopReason;
+          if (stop === "end_turn" && !message.text.trim()) {
+            return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
+          }
+        }
         return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
       });
     } catch (error) {

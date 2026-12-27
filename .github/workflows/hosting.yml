@@ -1,9 +1,9 @@
-# File Description: Puts the hosted Studio on Cloudflare: main goes to the live address and each pull request gets its own preview address. Never a required check.
+# File Description: Puts the front page and the hosted Studio on Cloudflare: main goes to the live address and each pull request gets its own preview address. Never a required check.
 # Inputs and outputs: pushes to main, pull requests from this repository, the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets -> a deployed Worker and its address in the job summary, or a notice when the secrets are not set.
 # Used by: GitHub Actions.
 name: Hosting
 
-# Only changes that can alter the hosted Studio start a run. backend/ is listed whole because the Studio bundles parts of it.
+# Only changes that can alter the front page or the hosted Studio start a run. backend/ is listed whole because the Studio bundles parts of it.
 on:
   push:
     branches: [main]
@@ -78,6 +78,9 @@ jobs:
       - name: Build the Studio
         if: steps.ready.outputs.yes
         run: npm --prefix editor run build
+      - name: Build the front page
+        if: steps.ready.outputs.yes
+        run: npm --prefix editor run build:front
       - name: Deploy the live address
         if: steps.ready.outputs.yes && github.ref == 'refs/heads/main'
         env:

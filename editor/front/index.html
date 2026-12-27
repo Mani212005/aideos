@@ -1,0 +1,282 @@
+<!--
+  File Description: The front page of aideos: the opening in the painted house, then the ordinary page below it.
+  Inputs and outputs: none -> the words of the page, its styles and the module entry; the Studio links get their address at build time.
+  Used by: editor/vite.front.config.ts (dev server and production build).
+-->
+<!doctype html>
+<html lang="en" class="flat">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>aideos: too busy to edit? we do it for you</title>
+    <meta
+      name="description"
+      content="Bring an idea. aideos writes it, draws it, reads it and edits it into a wide film and a tall short, on your own computer. Open source."
+    />
+    <meta property="og:title" content="aideos: too busy to edit? we do it for you" />
+    <meta
+      property="og:description"
+      content="Bring an idea. aideos writes it, draws it, reads it and edits it into a wide film and a tall short, on your own computer. Open source."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/newsreader.woff2" crossorigin />
+    <link rel="stylesheet" href="./styles/base.css" />
+    <link rel="stylesheet" href="./styles/opening.css" />
+    <link rel="stylesheet" href="./styles/page.css" />
+    <link rel="stylesheet" href="./styles/flat.css" />
+  </head>
+  <body>
+    <script>
+      // Bookmarks of the hosted Studio from before this page took its address: #cut, ?film=... and so on.
+      if (
+        /^#(films|script|look|cut|review|motion|captions|edit|voice-booth)$/.test(location.hash) ||
+        new URLSearchParams(location.search).has('film')
+      ) {
+        location.replace('/studio/' + location.search + location.hash);
+      }
+    </script>
+    <script>
+      // The night version from the first moment for those who chose it.
+      try {
+        document.documentElement.classList.toggle('night', localStorage.getItem('aideos-night') === '1');
+      } catch (e) {
+        console.debug('day version:', e.name);
+      }
+    </script>
+    <script>
+      {
+        const d = document.documentElement.classList,
+          c = document.createElement('canvas').getContext('webgl2');
+        if (c) {
+          d.remove('flat');
+          c.getExtension('WEBGL_lose_context')?.loseContext();
+          addEventListener('error', () => document.body.classList.contains('ready') || d.add('flat'));
+          addEventListener('unhandledrejection', () => document.body.classList.contains('ready') || d.add('flat'));
+        }
+      }
+    </script>
+    <main id="top">
+      <div class="opening">
+        <div class="stage">
+          <canvas id="gl" aria-hidden="true"></canvas>
+          <header>
+            <a class="logo" href="#top">aideos</a>
+            <nav><a class="gh" href="https://github.com/Mani212005/aideos">GitHub</a><a class="open" href="%STUDIO%">Explore more</a></nav>
+          </header>
+          <section class="t" data-at="-1 .36">
+            <h1>Too busy to edit? <i>We do it for you.</i></h1>
+            <p>Your day is full. Just bring the idea: aideos writes it, draws it, reads it and edits it, so you can post every day.</p>
+          </section>
+          <section class="t" data-at="1.0 3.42">
+            <h2>You have the idea. <i>They do the work.</i></h2>
+          </section>
+          <div data-at="1.26 3.42" class="slot"><div id="idea" class="card"></div></div>
+          <section class="t mid" data-at="3.84 4.56">
+            <h2>Say what to change. <i>The rest stays.</i></h2>
+            <p>The real Studio, on your own computer.</p>
+          </section>
+          <div class="pc">
+            <img alt="The aideos Studio with a film about the blue sky open. In the chat box someone wrote: Make the sun bigger." /><video
+              muted
+              loop
+              playsinline
+              aria-hidden="true"
+            ></video
+            ><video muted loop playsinline aria-hidden="true"></video>
+          </div>
+          <p class="ask3" data-at="3.9 4.5"><span>Make the sun bigger.</span></p>
+          <section class="t mid" data-at="5.0 5.98">
+            <h2>One wide film. <i>One tall short.</i></h2>
+          </section>
+          <p id="snd" data-at="5.2 5.98">Example film</p>
+          <div id="sign">
+            <form class="ask" novalidate>
+              <label class="sr" for="idea-text">Your idea</label
+              ><input id="idea-text" placeholder="What's your idea?" autocomplete="off" maxlength="60" /><button aria-label="Make the film">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </button>
+            </form>
+          </div>
+          <section class="t mid dawn" data-at="6.55 99">
+            <h2>
+              <span class="d">Good morning. <i>Today&rsquo;s film is ready.</i></span
+              ><span class="n">Good night. <i>Tomorrow&rsquo;s film is ready.</i></span>
+            </h2>
+            <p>And tomorrow you do it again, without the late night.</p>
+          </section>
+          <div id="fly" aria-hidden="true"></div>
+          <a class="skip" href="#agents" data-at="-1 3.6">Skip</a>
+        </div>
+      </div>
+      <div class="page">
+        <div class="sky" aria-hidden="true"><canvas></canvas><i></i></div>
+        <section id="agents">
+          <div class="pin">
+            <div class="say">
+              <h2>Bring your subscription. <br />Bring your agents. <i>They hand it on.</i></h2>
+            </div>
+            <div class="board"><span>Why is the sky blue?</span></div>
+            <div class="step ka"><b>Claude Code</b></div>
+            <div class="step kb"><b>Codex</b></div>
+            <div class="step kc"><b>Antigravity</b></div>
+            <div class="step kd"><b>OpenCode</b></div>
+            <div class="fin">
+              <img src="./assets/f-4.jpg" width="800" height="450" alt="The last picture of the example film: the goldfish under a blue sky" /><b
+                >Your film is ready.</b
+              >
+            </div>
+          </div>
+        </section>
+        <section id="looks">
+          <div class="say">
+            <h2>Any design you want. <i>Or make your own.</i></h2>
+          </div>
+          <div class="strip" role="group" aria-label="Film strip with six designs" data-come="0">
+            <div class="reel">
+              <button type="button" data-name="Engraving" aria-label="Open Engraving">
+                <img src="./assets/g-parchment.jpg" width="1280" height="720" alt="A whale carries a sailing ship on its back" /></button
+              ><button type="button" data-name="Ink" aria-label="Open Ink">
+                <img src="./assets/g-paper.jpg" width="1280" height="720" alt="A hummingbird at a red flower, in black ink" /></button
+              ><button type="button" data-name="Blueprint" aria-label="Open Blueprint">
+                <img src="./assets/g-blueprint.jpg" width="1280" height="720" alt="A lighthouse cut open like a building plan" /></button
+              ><button type="button" data-name="Pen" aria-label="Open Pen">
+                <img src="./assets/g-dots.jpg" width="1280" height="720" alt="A smiling sun and its planets, in blue and orange pen" /></button
+              ><button type="button" data-name="Chalk" aria-label="Open Chalk">
+                <img src="./assets/g-charcoal.jpg" width="1280" height="720" alt="A glass prism splits light into colours, in chalk" /></button
+              ><button type="button" data-name="Glow" aria-label="Open Glow">
+                <img src="./assets/g-dark.jpg" width="1280" height="720" alt="A glowing jellyfish in the dark" />
+              </button>
+            </div>
+          </div>
+        </section>
+        <dialog id="frame" aria-labelledby="framename">
+          <div class="big"></div>
+          <div class="ctl">
+            <button type="button" class="prev" aria-label="Previous design">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M19 12H5M11 6l-6 6 6 6" />
+              </svg>
+            </button>
+            <p id="framename" aria-live="polite"></p>
+            <button type="button" class="next" aria-label="Next design">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+          <button type="button" class="shut" aria-label="Close">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </dialog>
+        <section id="voice">
+          <div class="say">
+            <h2>Read it yourself. <i>Or let aideos read it.</i></h2>
+          </div>
+          <div class="duo">
+            <div class="reader" role="img" aria-label="Somebody with curly hair and big headphones reads the lines into a round microphone">
+              <canvas width="620" height="620"></canvas>
+            </div>
+            <div class="come booth" data-come="3">
+              <img
+                src="./assets/booth.jpg"
+                width="1341"
+                height="1100"
+                alt="The real Voice Booth of aideos with the lines of the blue sky film and a button to start recording"
+              />
+            </div>
+          </div>
+        </section>
+        <section id="get">
+          <div class="say">
+            <h2 class="hop"><span>It&rsquo;s open.</span> <i>Take it home.</i></h2>
+            <div class="two">
+              <a class="go" href="%STUDIO%"
+                >Explore more<svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14M13 6l6 6-6 6" /></svg></a
+              ><a class="go alt" href="https://github.com/Mani212005/aideos"
+                >Get it from GitHub<svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 17L17 7M8 7h9v9" /></svg
+              ></a>
+            </div>
+            <button id="copy" type="button">
+              <s aria-hidden="true">$</s><code>git clone https://github.com/<wbr />Mani212005/aideos.git</code><em>Copy</em>
+            </button>
+          </div>
+          <div class="come" data-come="-2">
+            <img src="./assets/box.webp" width="1800" height="1012" alt="The little house stands in an open box, ready to take home" />
+          </div>
+        </section>
+        <div class="dusk" aria-hidden="true"></div>
+        <div id="night">
+          <div class="say">
+            <h2>Good night. <i>Same time tomorrow.</i></h2>
+            <a class="go" href="%STUDIO%">Explore more</a>
+          </div>
+          <footer>
+            <span>aideos</span>
+            <nav aria-label="Footer">
+              <a href="https://github.com/Mani212005/aideos">GitHub</a><a href="https://github.com/Mani212005/aideos/blob/main/LICENSE">MIT licence</a
+              ><a href="%STUDIO%">Explore more</a>
+            </nav>
+          </footer>
+        </div>
+      </div>
+      <button id="lamp" type="button" aria-label="Night version" aria-pressed="false"><i></i></button>
+    </main>
+    <script type="module" src="./src/opening.js"></script>
+  </body>
+</html>

@@ -13,7 +13,7 @@ import test from "node:test";
 import { TEST_VIDEOS_DIR } from "./testSupport/fixtureVideosDir";
 import { fakeMeasurer } from "./testSupport/nativeSceneFilm";
 import { parseFilm } from "../src/dl/schema";
-import { getInsetRegion } from "../src/dl/fullScreenHeroLayout";
+import { getFrameMargins, getInsetRegion, getStageCardRect } from "../src/dl/fullScreenHeroLayout";
 import { parseSvgDocument } from "../src/dl/scene/svgDocument";
 import { emitRenderIr } from "./renderIr/emit";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
@@ -96,8 +96,7 @@ test("render tree: the editor preview and the export both draw the one emitted R
       assert.ok(!(node.tracks ?? []).some((t) => t.property === "opacity"), `${format} scene stage node ${node.id} must not be dimmed by an opacity track`);
     }
 
-    const margin = format === "reel" ? { left: 64, right: 64, top: 160, bottom: 384 } : { left: 96, right: 96, top: 96, bottom: 96 };
-    const safe = { x: margin.left, y: margin.top, w: width - margin.left - margin.right, h: height - margin.top - margin.bottom };
+    const safe = getStageCardRect(format, width, height, getFrameMargins(format, width));
     for (const node of nodes.filter((n) => n.kind === "rect")) {
       const box = node.placement?.[format];
       assert.ok(!box || !(box.x === safe.x && box.y === safe.y && box.w === safe.w && box.h === safe.h), `${node.id} must not be a full-frame panel covering the target safe area for ${format}`);

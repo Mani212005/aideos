@@ -1,7 +1,7 @@
 /**
- * File Description: ESLint flat configuration. Every linted file gets the ESLint recommended rules, the typescript-eslint recommended rules and the React Hooks rules (the base the Remotion preset supplied until Remotion was removed, without its Remotion-only rules); backend, scripts, bin, root *.mjs/*.config.*, editor/src, editor/vite.config.ts and test_fixtures/stillTalking add Node or browser globals. `npm run lint` runs the CI static job, so it checks exactly what CI checks.
+ * File Description: ESLint flat configuration. Every linted file gets the ESLint recommended rules, the typescript-eslint recommended rules and the React Hooks rules (the base the Remotion preset supplied until Remotion was removed, without its Remotion-only rules); backend, scripts, bin, root *.mjs/*.config.*, editor/src, editor/front, the editor Vite configs and test_fixtures/stillTalking add Node or browser globals. `npm run lint` runs the CI static job, so it checks exactly what CI checks.
  * Inputs and outputs: @eslint/js, typescript-eslint and eslint-plugin-react-hooks configs -> exported ESLint configuration array for passed repository paths.
- * Used by: ESLint, which loads it by name for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, the editor Vite config and test_fixtures/stillTalking).
+ * Used by: ESLint, which loads it by name for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, editor/front, the editor Vite configs and test_fixtures/stillTalking).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -141,11 +141,11 @@ export default [
     },
   },
   {
-    files: ["backend/**", "scripts/**", "bin/**", "*.mjs", "*.config.*", "editor/vite.config.ts", "test_fixtures/stillTalking/**"],
+    files: ["backend/**", "scripts/**", "bin/**", "*.mjs", "*.config.*", "editor/vite.config.ts", "editor/vite.front.config.ts", "test_fixtures/stillTalking/**"],
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    files: ["editor/src/**"],
+    files: ["editor/src/**", "editor/front/**"],
     languageOptions: { globals: { ...globals.browser } },
   },
   {

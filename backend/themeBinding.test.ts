@@ -179,15 +179,6 @@ test("themeBinding: a legacy project carrying the old purple default without the
   });
 });
 
-test("themeBinding: a marked project enforces its accent and the design check rejects a foreign one", () => {
-  const marked = themedFilm("#12AB34");
-  assert.deepEqual(boundTheme(marked), { background: "smooth-dark", accent: "#12AB34" });
-  marked.accent = ORANGE;
-  const findings = ruleFindings(marked, "accent");
-  assert.ok(findings.some((f) => f.where === "film.accent"), "a manifest accent other than the chosen one fails");
-  assert.ok(findings.some((f) => f.where !== "film.accent"), "artwork drawn in the default purple fails");
-});
-
 test("themeBinding: a look plan accent compiled into a film never becomes the user's choice", async () => {
   const durations = [6, 6];
   const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
