@@ -4,9 +4,11 @@
  * Used by: backend/agentRun/mcpRoute.ts, backend/team/jobTools.test.ts.
  */
 
+import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CONNECTION_LABEL, type Job } from "../agentRun/connectionTypes";
+import { checkFilmDesignById } from "../designCheck/designCheck";
 import type { DesignBuildStatus } from "../designSpec/build";
 import { readScriptText } from "../narrationLog";
 import { packageDir } from "../pipeline/filmStore";
@@ -14,7 +16,7 @@ import { offerTeamLine } from "../studioChat/chat";
 import { FILM_ARGUMENTS } from "../mcp/chatTools";
 import { registerDesignTools } from "../mcp/designTools";
 import { registerEditTools } from "../mcp/editTools";
-import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools, reply } from "../mcp/filmFileTools";
+import { afterFailedBuild, guarded, MAX_FIND_BYTES, registerFilmFileTools, reply } from "../mcp/filmFileTools";
 import { registerTakeTools } from "../mcp/takeTools";
 import { registerToolboxTools } from "../mcp/toolboxTools";
 import { registerScriptTool, registerSpokenLineTool, SCRIPT } from "../mcp/wordTools";
@@ -63,6 +65,8 @@ const JOB_TOOLS: Record<string, JobTool> = {
   aideos_look_brief: { jobs: ["pictures"], why: "The look of the film belongs to the pictures.", doing: "Planning the look" },
   aideos_look_check: { jobs: ["pictures"], why: "The look of the film belongs to the pictures.", doing: "Checking the look" },
   aideos_design_brief: { jobs: ["pictures", "flow"], why: "It holds the format of the files only these two write.", doing: "Reading what each scene needs" },
+  aideos_check_film: { jobs: ["review"], why: "The review judges the drawn film; the others repair what it names.", doing: "Checking the film" },
+  aideos_note_stills: { jobs: ["review"], why: "Whoever checks the film says what its stills show.", doing: "Looking at the stills" },
   aideos_write_file: { jobs: ["pictures", "flow"], why: "Drawings and the look are the pictures' files, the design is where both meet.", doing: "Drawing and arranging", writes: ({ path }) => [fileName(path)], changes: true },
   aideos_find_in_file: { jobs: JOBS, why: "Long files come in parts, and everybody reads files.", doing: "Reading the film" },
   aideos_look_at_film: { jobs: ["orchestrator", "pictures", "flow", "review"], why: "Whoever judges or changes the picture must see it.", doing: "Looking at the film" },
@@ -81,7 +85,7 @@ function taken(writer: Work, file: string) {
 }
 
 /** What the tools need to know about the running team. */
-export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change">;
+export type RunningTeam = Pick<TeamRunner, "running" | "doing" | "ask" | "give" | "given" | "writerOf" | "takeFile" | "change" | "check" | "looked">;
 
 /** Builds the server of one piece of work, or null when no such work runs. */
 export function createJobMcpServer(id: string, team: RunningTeam): McpServer | null {
@@ -144,6 +148,39 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
     ({ question }) => {
       team.ask(id, question);
       return reply("The owner will see your question. Stop now; you go on with their answer.");
+    },
+  );
+  server.registerTool(
+    "aideos_check_film",
+    {
+      title: "Check the whole film",
+      description: "Draws the whole film in one format, measures it and asks the export gate: sound, captions, text at the edges, timing. It takes minutes: this answers with how far it is, and you call it again until it is done. Then you get every fault and a sheet with stills of the drawn film. Only for a film that changed much or when the owner wants it; at most three times for one wish. It exports nothing.",
+      inputSchema: { filmId: z.string(), format: z.enum(["long", "reel"]).default("long").describe("long is the wide 16:9 film, reel the tall 9:16 one. Only the one the owner works on, unless they want both") },
+    },
+    ({ filmId, format }) => guarded(async () => {
+      const cheap = checkFilmDesignById(filmId).findings.filter(({ severity }) => severity === "error");
+      if (cheap.length > 0) return reply(`Nothing was drawn yet, because the film has faults that show without it:\n${cheap.slice(0, 20).map(({ where, message }) => `- ${where}: ${message}`).join("\n")}\nEnd and name them, so they are repaired first.`, true);
+      const result = await team.check(id, format);
+      if (typeof result === "string") return reply(result, true);
+      const { check, sheet } = result;
+      if (check.state === "running") return reply(`The film is being checked: ${check.percent ?? 0} %. Call this again.`);
+      if (check.state === "old") return reply("The film was changed while it was checked, so what was found does not count. Check it again when nobody changes it any more.", true);
+      const faults = check.faults.length > 0 ? `The tools found:\n${check.faults.map((fault) => `- ${fault}`).join("\n")}` : "The tools found nothing.";
+      const words = `${faults}\n\n${sheet ? `The sheet shows these seconds, row by row: ${sheet.seconds.join(", ")}. ` : ""}Look for cut off or overlapping text, things outside the picture, empty pictures, and captions over something important; look closer with aideos_look_at_film. Then call aideos_note_stills.`;
+      return reply([{ type: "text", text: words }, ...(sheet && fs.existsSync(sheet.file) ? [{ type: "image" as const, data: fs.readFileSync(sheet.file).toString("base64"), mimeType: "image/jpeg" }] : [])]);
+    }),
+  );
+  server.registerTool(
+    "aideos_note_stills",
+    {
+      title: "Say what the stills show",
+      description: "After aideos_check_film: the faults you saw in the pictures, each with its second, or an empty list when you looked and found none. Without this the check does not count as passed.",
+      inputSchema: { filmId: z.string(), faults: z.array(z.object({ atSec: z.number().min(0), what: z.string().trim().min(1).max(300) })).max(40) },
+    },
+    ({ faults }) => {
+      const check = team.looked(id, faults.map(({ atSec, what }) => `Second ${atSec}: ${what}`));
+      if (!check) return reply("There is no check of the film as it is now. Call aideos_check_film first.", true);
+      return reply(check.passed ? "Noted: the film passes the check." : `Noted. ${check.faults.length} ${check.faults.length === 1 ? "fault is" : "faults are"} open. End and name each with its second and the job that should repair it.`);
     },
   );
   server.registerTool(

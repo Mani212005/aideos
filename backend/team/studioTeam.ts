@@ -11,6 +11,7 @@ import { CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
 import { runSeat } from "../agentRun/seatRun";
 import { environment } from "../env";
+import { checkFilm } from "../filmCheck/studioCheck";
 import { takeBackAfterKill } from "../filmWatch/agentWrites";
 import { unbuiltOfChat } from "../studioChat/store";
 import { speaking } from "../studioChat/speaking";
@@ -61,6 +62,7 @@ export function teamRunner(): TeamRunner {
     refuseSeat,
     busyWith,
     prompt: jobPrompt,
+    checkFilm,
   });
   return runner;
 }

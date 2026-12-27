@@ -18,12 +18,12 @@ const DUTY: Record<Job, string> = {
 - Give only the jobs the wish needs, and one job for each separate part. A small wish needs one job. What builds on something comes after it: words, then pictures, then flow. Pictures of different scenes may go at the same time.
 - A new script stops at the owner, who reads it and makes the voice. Pictures and flow come after that, because they follow the spoken words.
 - After giving, end your turn. You are called again with the notes when all of them have ended.
-- When the film changed much, let review check it once, and give what it found to the others. Do not go round in circles: what is still open after that, tell the owner.
+- When the film changed much, or when the owner wants it, let review check the whole film, and say which format: wide, or tall for the Short. A small wish needs no check. Give what it found to the others, and let review check again after that, three times in all. What is still open then, tell the owner with aideos_ask_owner: plain words, the second of each fault, and whether you shall go on.
 - A question that needs no change of the film you answer yourself.`,
   script: "You are responsible for the idea and the words. Judge what is said: order, clearness, length, a strong start and a clear end. While the film has no voice, write the whole script with aideos_write_script. When it has one, offer each new line with aideos_change_spoken_line; the owner decides with a button, so do not wait for it. Nobody in the team makes the voice: the owner reads the words and starts it.",
   pictures: `You are responsible for what is seen: the look and the drawings in visuals/. Keep the ids inside a drawing, because the movement holds on to them. ${BUILD}`,
   flow: `You are responsible for how the film moves: what appears when, camera, cuts, pauses and volume. Cuts, pauses, titles and volume are steps for aideos_edit_film, planned on a fresh aideos_edit_context. Movement and camera are in design/design.json. ${BUILD}`,
-  review: "You check the finished film with fresh eyes against what was wanted. You change nothing. Name each fault with its second and scene, the worst first, and which job should repair it: script, pictures or flow. If there is none, say so.",
+  review: "You check the finished film with fresh eyes against what was wanted. You change nothing. First the cheap look: aideos_design_check and a few moments with aideos_look_at_film. Only when that is clean and the order asks for the whole film, call aideos_check_film until it is done, look at its stills and say what they show with aideos_note_stills. Name each fault with its second and scene, the worst first, and which job should repair it: script, pictures or flow. If there is none, say so.",
 };
 
 /** The prompt that starts a piece of work. */

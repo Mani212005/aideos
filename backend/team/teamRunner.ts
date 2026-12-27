@@ -12,12 +12,14 @@ import { CONNECTION_LABEL, type AgentAlternative, type Job } from "../agentRun/c
 import { takeProgramSlot } from "../agentRun/programSlots";
 import { trackAgentStop } from "../agentRun/processGroup";
 import type { runSeat } from "../agentRun/seatRun";
+import type { checkFilm, CheckOutcome, Sheet } from "../filmCheck/studioCheck";
+import { filmMark } from "../filmCheck/studioCheck";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
 import { TeamRefusal, type TeamStore } from "./teamStore";
-import { JOB_LABEL, type Seat, type Work } from "./types";
+import { JOB_LABEL, type FilmCheck, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next. */
@@ -30,6 +32,10 @@ const CHANGE_WAIT_MS = 20 * 1000;
 const TAKEN_BACK = "What was changed in the design after its last build that passed was taken back, because the film does not have it.";
 /** The most jobs a Lead gives before the owner says something again, so a team that goes in circles does not eat an allowance. */
 const JOBS_PER_WISH = 12;
+/** The most whole checks of the film before the owner says something again: each one costs minutes of the Mac and a part of an allowance. */
+const CHECKS_PER_WISH = 3;
+/** How long a tool call waits for a check before it says how far it is. */
+const CHECK_WAIT_MS = 25 * 1000;
 
 /** What the owner is asked before the export. */
 const EXPORT_QUESTION = "The team has stopped so you can look at the film. Export it when you like it, or say what should change.";
@@ -53,9 +59,11 @@ export interface TeamRunnerDeps {
   /** Says who else works on a film now, in a sentence for the owner, or null. */
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
+  checkFilm: typeof checkFilm;
   tmpDir?: string;
   lookAgainMs?: number;
   changeWaitMs?: number;
+  checkWaitMs?: number;
 }
 
 /** How a tool that changes the film ended: with its answer, or because another job is at it. */
@@ -91,6 +99,12 @@ interface Task {
   scriptAsked?: boolean;
   /** Of a Lead: something in the film changed since the owner last looked at it as finished. */
   changedFilm?: boolean;
+  /** Of the piece of work a wish began with: how many whole checks were made since the owner last said something. */
+  checks?: number;
+  /** The whole check that runs now, and what stops it. */
+  checking?: { stop: AbortController; over: Promise<string | null> };
+  /** The sheet with the stills of the last check. */
+  sheet?: Sheet;
   /** What this turn writes into the film. */
   writes?: AgentWrites;
   /** Files of the film as this work last read or wrote them, by name. */
@@ -118,7 +132,7 @@ export class TeamRunner {
 
   /** The work of a film, oldest first. */
   list(film: string): Work[] {
-    return this.of(film).map((task) => ({ ...task.work }));
+    return this.of(film).map(({ work }) => ({ ...work, ...(work.check ? { check: asOfNow(film, work.check) } : {}) }));
   }
 
   /** Tells every change of a film's work, until the returned function is called. */
@@ -227,7 +241,7 @@ export class TeamRunner {
 
   // Lets work go on after the owner said something.
   private goOn(task: Task): void {
-    task.given = 0;
+    task.given = task.checks = 0;
     delete task.work.question;
     delete task.work.script;
     task.work.state = "waiting";
@@ -251,7 +265,8 @@ export class TeamRunner {
   /** Notes what running work does now, in the owner's words, and the scene it does it in. It comes from the tools it really calls: some makers also report reading what a tool is for. */
   doing(id: string, now: string, sceneId?: string): void {
     const task = this.find(id);
-    if (!task?.abort || (now === task.work.now && (!sceneId || sceneId === task.work.sceneId))) return;
+    // How far a check of the film is tells more than that somebody asks about it.
+    if (!task?.abort || task.checking || (now === task.work.now && (!sceneId || sceneId === task.work.sceneId))) return;
     task.work.now = now;
     if (sceneId) task.work.sceneId = sceneId;
     this.changed(task.film);
@@ -304,6 +319,68 @@ export class TeamRunner {
     } finally {
       busy();
     }
+  }
+
+  /** Has the whole film drawn and judged for running work. It takes minutes, so this returns after a while with how far it is, and the next call goes on waiting. A film that was judged and not changed since is not drawn again. Returns the check with its sheet of stills, or why there is none. */
+  async check(id: string, format: FilmCheck["format"]): Promise<{ check: FilmCheck; sheet?: Sheet } | string> {
+    const task = this.find(id);
+    if (!task?.abort || task.abort.signal.aborted) throw new Error("this work is over");
+    const { film, work } = task;
+    if (!task.checking) {
+      const known = work.check && asOfNow(film, work.check);
+      if (known?.state === "done" && known.format === format) return { check: known, sheet: task.sheet };
+      const wish = (work.by ? this.find(work.by) : undefined) ?? task;
+      if ((wish.checks ?? 0) >= CHECKS_PER_WISH) return `The film was checked ${CHECKS_PER_WISH} times for this wish. Do not check again. End and say what is still open, with the seconds, so the owner can decide whether it goes on.`;
+      wish.checks = (wish.checks ?? 0) + 1;
+      const stop = new AbortController();
+      work.check = { format, state: "running", percent: 0, round: wish.checks, at: new Date().toISOString(), faults: [], looked: false, passed: false, mark: filmMark(film, format) };
+      task.checking = { stop, over: this.judge(task, wish, work.check, AbortSignal.any([stop.signal, task.abort.signal])) };
+      this.changed(film);
+    }
+    const { over } = task.checking;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refused = await Promise.race([over, new Promise<null>((resolve) => { timer = setTimeout(resolve, this.deps.checkWaitMs ?? CHECK_WAIT_MS, null); })]);
+    clearTimeout(timer);
+    return refused ?? (work.check ? { check: asOfNow(film, work.check), sheet: task.sheet } : "The check was stopped.");
+  }
+
+  /** Notes what running work saw on the stills of its last check: the faults with their seconds, or none. Returns the check, or null when there is none of the film as it is now. */
+  looked(id: string, faults: string[]): FilmCheck | null {
+    const task = this.find(id), check = task?.work.check;
+    if (!task?.abort || !check || asOfNow(task.film, check).state !== "done") return null;
+    task.work.check = { ...check, faults: [...check.faults, ...faults], looked: true, passed: check.faults.length + faults.length === 0 };
+    this.changed(task.film);
+    return task.work.check;
+  }
+
+  // Carries out one whole check. Returns why it did not happen, or null when the film was judged; only that counts as one of the wish.
+  private async judge(task: Task, wish: Task, check: FilmCheck, signal: AbortSignal): Promise<string | null> {
+    const { film, work } = task;
+    // Tells the owner how far it is, in steps they can read.
+    const onPercent = (percent: number): void => {
+      if (work.check !== check || Math.floor(percent / 5) === Math.floor((check.percent ?? 0) / 5)) return;
+      check.percent = percent;
+      work.now = `Checking the film, ${percent} %`;
+      this.changed(film);
+    };
+    let outcome: CheckOutcome;
+    try {
+      outcome = await this.deps.checkFilm({ film, format: check.format, round: check.round, signal, onPercent });
+    } catch (error) {
+      outcome = { refused: `The film could not be checked: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    delete task.checking;
+    if (signal.aborted || "refused" in outcome) {
+      wish.checks = Math.max(0, (wish.checks ?? 1) - 1);
+      delete work.check;
+      this.changed(film);
+      return "refused" in outcome ? outcome.refused : "The check was stopped.";
+    }
+    const { percent: _done, ...judged } = check;
+    work.check = { ...judged, state: "done", faults: outcome.faults };
+    task.sheet = outcome.sheet;
+    this.changed(film);
+    return null;
   }
 
   /** Takes back what a piece of work changed, and with a Lead what all its jobs changed. What others changed since stays; where they changed the same thing, nothing is taken back and the thing is named. */
@@ -473,6 +550,8 @@ export class TeamRunner {
     } catch (error) {
       settle = () => this.end(task, "failed", error instanceof Error ? error.message : String(error));
     } finally {
+      task.checking?.stop.abort();
+      await task.checking?.over;
       // Whatever is still open here belongs to a turn that was stopped or broke off.
       await this.closeWrites(task, false).catch((error) => console.error(`[team] could not take back what ${task.work.id} left half done`, error));
       freeSlot();
@@ -605,7 +684,7 @@ export class TeamRunner {
     if (task.folder) fs.rmSync(task.folder, { recursive: true, force: true });
     for (const key of ["now", "question", "script", "alternatives", "sceneId"] as const) delete work[key];
     Object.assign(work, { state, endedAt: new Date().toISOString(), ...(result ? { result } : {}) } satisfies Partial<Work>);
-    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record"] as const) delete task[key];
+    for (const key of ["folder", "workDir", "session", "next", "asked", "held", "awaits", "record", "sheet"] as const) delete task[key];
     if (!work.change && !this.jobsOf(work.id).some((job) => isUnfinished(job.work))) this.dropCopies(task);
     this.changed(task.film);
     const lead = work.by ? this.find(work.by) : undefined;
@@ -643,6 +722,17 @@ export class TeamRunner {
       console.error(`[team] could not keep the work list of ${film}`, error);
     }
     for (const told of this.listeners.get(film) ?? []) told(work);
+  }
+}
+
+// A check as it counts now: one of another film than the present is old.
+function asOfNow(film: string, check: FilmCheck): FilmCheck {
+  if (check.state !== "done") return check;
+  try {
+    return filmMark(film, check.format) === check.mark ? check : { ...check, state: "old", passed: false };
+  } catch {
+    // The film is gone or cannot be read, so nothing is known about it.
+    return { ...check, state: "old", passed: false };
   }
 }
 

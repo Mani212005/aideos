@@ -1,7 +1,7 @@
 /**
  * File Description: Studio export registry mapping the shared RenderJob lifecycle to the existing UI snapshots. The native renderer draws every export; a film it cannot draw fails the export with the reason.
  * Inputs and outputs: film snapshots and cancel calls -> export progress (from the native renderer's frame counts), notices and download locations.
- * Used by: editor/vite.config.ts export routes and backend/exportJobs.test.ts.
+ * Used by: editor/vite.config.ts export routes, backend/filmCheck/ and backend/exportJobs.test.ts.
  */
 
 import path from "node:path";
@@ -69,6 +69,21 @@ export function progressFraction(
     0.99,
     (Math.min(rendered, total) + Math.min(encoded, total)) / (2 * total),
   );
+}
+
+/** The exports that run now, and who has to make room when one starts. */
+const exporting = new Set<string>();
+const makeRoom = new Set<() => void>();
+
+/** Whether the owner is exporting a video now. */
+export function exportRuns(): boolean {
+  return exporting.size > 0;
+}
+
+/** Calls `stop` when an export starts, until the returned function is called: the owner's export goes before everything else that draws. */
+export function whenExportStarts(stop: () => void): () => void {
+  makeRoom.add(stop);
+  return () => void makeRoom.delete(stop);
 }
 
 /** Creates the studio registry; all preparation, cancellation and terminal-state ownership live in RenderJob. */
@@ -165,6 +180,8 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           },
         },
       );
+      exporting.add(snapshot.id);
+      for (const stop of [...makeRoom]) stop();
       const job: Job = { snapshot, machine, settled: Promise.resolve() };
       jobs.set(snapshot.id, job);
       job.settled = machine
@@ -184,6 +201,7 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
           },
         )
         .finally(() => {
+          exporting.delete(snapshot.id);
           try {
             input.cleanup?.();
           } catch {
