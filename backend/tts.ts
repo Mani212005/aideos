@@ -5,7 +5,7 @@
  * and channel-layout mismatches at a chunk boundary, container padding, re-encode drift) that
  * used to surface as stutter and clicks in the finished voiceover.
  * Inputs and outputs: narration text segments and voice options -> raw Float32 PCM audio chunks.
- * Used by: backend/audio.ts, backend/sceneKit/voiceover.ts, backend/voiceSynthesis.ts (the studio's Kokoro worker).
+ * Used by: backend/audio.ts, backend/sceneKit/voiceover.ts, backend/voiceSynthesis.ts (the studio's Kokoro worker), backend/server/routes/projects.ts.
  */
 
 import { environment } from "./env";

@@ -1,0 +1,22 @@
+/**
+ * File Description: The looks of the team: a fish of its own colour for each job, all from the one goldfish, and the water in which they swim. Who works swims up, who is through has a tick. With reduced motion they stand still (ui/motion.css).
+ * Inputs and outputs: data-job and data-state on a fish -> its colour and its place.
+ * Used by: editor/src/components/Goldfish.tsx, editor/src/components/team/TeamCard.tsx.
+ */
+
+[data-job] .goldfish-swim, img[data-job] { filter: hue-rotate(var(--fish-turn, 0deg)) saturate(var(--fish-full, 1)); }
+[data-job="script"] { --fish-turn: 185deg; --fish-full: 0.8; }
+[data-job="pictures"] { --fish-turn: 300deg; }
+[data-job="flow"] { --fish-turn: 110deg; --fish-full: 0.75; }
+[data-job="review"] { --fish-turn: 235deg; --fish-full: 0.75; }
+
+.team-water { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; align-items: end; height: 100px; padding: 0 8px 10px; overflow: hidden; background: linear-gradient(var(--nb-select-tint), color-mix(in srgb, var(--nb-select-tint) 45%, var(--nb-paper-2))); }
+.team-fish { position: relative; width: 38px; height: 38px; transition: translate 900ms ease-out, scale 700ms ease-out, opacity 500ms; }
+.team-fish[data-job="orchestrator"] { width: 50px; height: 50px; }
+.team-fish .goldfish { width: 100%; height: 100%; }
+.team-fish:not([data-state="working"]) .goldfish-bubble { display: none; }
+.team-fish[data-state="working"] { translate: 0 -20px; scale: 1.25; }
+.team-fish[data-state="needs_you"] { translate: 0 -20px; scale: 1.1; }
+.team-fish[data-state="waiting"] { opacity: 0.5; }
+.team-fish[data-state="waiting"] *, .team-fish[data-state="stopped"] *, .team-fish[data-state="failed"] * { animation-play-state: paused; }
+.team-badge { position: absolute; right: -5px; top: -5px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--nb-paper-2); color: var(--nb-pin-ink); }

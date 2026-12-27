@@ -10,7 +10,7 @@ import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import type { CinemaEvidence } from "../review/cinemaEvidence";
 import { filmCameraMoves } from "../review/source";
 import { buildCaptionPhrases } from "../../src/dl/captionPhrases";
-import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
+import { CAPTION_FRAMES, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { GATE_RULES } from "./rules";
 
@@ -21,9 +21,6 @@ export interface VisualEvent {
   timeSec: number;
   kind: VisualEventKind;
 }
-
-/** Output sizes the camera is measured in, per format. */
-const VIEWPORT = { long: { width: 1920, height: 1080 }, reel: { width: 1080, height: 1920 } } as const;
 
 /** A clip slower than this is drift, not an event. */
 const MAX_OBJECT_MOVE_SEC = 2.5;
@@ -65,7 +62,7 @@ export function filmEvents(film: Film, format: DeliveryFormat): VisualEvent[] {
     if (shot.move === "cut" && !film.scene) events.push({ timeSec: from / fps, kind: "scene" });
     if (shot.blocks.some((block) => block.c !== "Kicker" && block.c !== "Divider")) events.push({ timeSec: from / fps, kind: "card" });
   }
-  for (const move of filmCameraMoves(film, VIEWPORT[format]).moves) events.push({ timeSec: move.t, kind: "camera" });
+  for (const move of filmCameraMoves(film, CAPTION_FRAMES[format]).moves) events.push({ timeSec: move.t, kind: "camera" });
   if (film.scene) {
     for (const asset of [...(film.scene.background ? [film.scene.background] : []), ...film.scene.props]) {
       for (const clip of asset.animation?.clips ?? []) {
@@ -92,9 +89,9 @@ export function evidenceEvents(evidence: CinemaEvidence): VisualEvent[] {
 // Lists when a new caption phrase appears in a canvas film. Unmeasured text breaks at pauses and punctuation only, so a real 9:16 caption changes at least this often.
 export function filmCaptionTimes(film: Film, format: DeliveryFormat): number[] {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const { width, height } = VIEWPORT[format];
+  const { width } = CAPTION_FRAMES[format];
   return buildCaptionPhrases({
-    words: captionWordsForFilm(film), fps: film.fps, width, format, fontSize: Math.round(Math.min(width, height) * 0.042),
+    words: captionWordsForFilm(film), fps: film.fps, width, format,
     placementAt: (frame) => resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id), measure: () => Number.NaN,
   }).map((phrase) => phrase.startFrame / film.fps);
 }

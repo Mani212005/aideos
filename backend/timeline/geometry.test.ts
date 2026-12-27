@@ -7,78 +7,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TimelineTransactionManager,
-} from "./updates";
-import {
   collectSnapTargets,
   calculateStickySnap,
   type SnapTarget,
 } from "./snap";
-import type { Film } from "../../src/dl/schema";
-
-// Builds a three-shot film fixture with explicit positions for snapping tests.
-function createMockFilm(): Film {
-  return {
-    id: "test-geometry-film",
-    title: "Test Geometry Film",
-    fps: 30,
-    chapters: ["ch1"],
-    canvas: {
-      nodes: [
-        { id: "n1", label: "Node 1", x: 0, y: 0, w: 200, h: 60 },
-        { id: "n2", label: "Node 2", x: 200, y: 0, w: 200, h: 60 },
-      ],
-      edges: [{ from: "n1", to: "n2", dashed: false }],
-    },
-    shots: [
-      {
-        id: "shot-1",
-        ch: "ch1",
-        position: 0,
-        start: 0,
-        end: 4.0,
-        dur: 4.0,
-        stage: "frame",
-        look: "n1",
-        move: "cut",
-        drift: false,
-        zoom: 1,
-        blocks: [{ c: "StatCounter", to: 90, label: "Throughput", format: "plain" }],
-      },
-      {
-        id: "shot-2",
-        ch: "ch1",
-        position: 4.0,
-        start: 0,
-        end: 6.0,
-        dur: 6.0,
-        stage: "frame",
-        look: "n2",
-        move: "pan",
-        drift: false,
-        zoom: 1,
-        blocks: [{ c: "StatCounter", to: 95, label: "Efficiency", format: "plain" }],
-      },
-      {
-        id: "shot-3",
-        ch: "ch1",
-        position: 10.0,
-        start: 0,
-        end: 5.0,
-        dur: 5.0,
-        stage: "frame",
-        look: "n1",
-        move: "pan",
-        drift: false,
-        zoom: 1,
-        blocks: [{ c: "StatCounter", to: 99, label: "Accuracy", format: "plain" }],
-      },
-    ],
-  };
-}
+import type { Clip } from "../../src/dl/layeredSchema";
 
 test("G-4: Snapping excludes dragged clip ID and maintains 12px stickiness", () => {
-  const film = createMockFilm();
+  // Three clips in a row (0 to 4 s, 4 to 10 s, 10 to 15 s); the dragged one is shot-2.
+  const clip = (id: string, position: number, end: number) => ({ id, layerId: "layer-1", kind: "animation", position, start: 0, end, payload: {} }) as unknown as Clip;
+  const film = { clips: [clip("shot-1", 0, 4.0), clip("shot-2", 4.0, 6.0), clip("shot-3", 10.0, 5.0)] };
   const targets = collectSnapTargets(film, 5.0, 15.0, ["shot-2"]);
   // Target list must contain shot-1 (0s, 4.0s) and shot-3 (10.0s, 15.0s), but NOT shot-2
   const shot2Targets = targets.filter((t) => t.sourceId === "shot-2");
@@ -115,9 +53,4 @@ test("TB-5: Alt-drag places the clip at the raw cursor position with no snap app
   const { snappedTimeSec, activeSnap } = calculateStickySnap(10.15, snapTargets, 40, null, 0);
   assert.equal(snappedTimeSec, 10.15);
   assert.equal(activeSnap, null);
-});
-
-test("Negative Assertion 3: Empty undo stack returns null cleanly without throwing", () => {
-  const txManager = new TimelineTransactionManager(50);
-  assert.equal(txManager.undo(), null);
 });

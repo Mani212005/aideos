@@ -337,21 +337,13 @@ pub struct PngSequenceSource {
 impl PngSequenceSource {
     /// Lists `dir`, checks every file header agrees on one even size, and prepares to decode lazily.
     pub fn open(dir: &Path, fps: Fps) -> Result<PngSequenceSource, SourceError> {
-        let mut files: Vec<PathBuf> = fs::read_dir(dir)
-            .map_err(|e| {
-                SourceError::Spec(format!(
-                    "cannot read frame directory {}: {e}",
-                    dir.display()
-                ))
-            })?
-            .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.is_file()
-                    && p.extension()
-                        .map(|e| e.eq_ignore_ascii_case("png"))
-                        .unwrap_or(false)
-            })
-            .collect();
+        let entries = fs::read_dir(dir).map_err(|e| {
+            SourceError::Spec(format!(
+                "cannot read frame directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+        let mut files = png_files(entries.map(|entry| entry.map(|e| e.path())))?;
         files.sort_by(|a, b| {
             natural_cmp(
                 &a.file_name().unwrap_or_default().to_string_lossy(),
@@ -399,6 +391,25 @@ impl PngSequenceSource {
             next: 0,
         })
     }
+}
+
+/// The PNG files among directory entries; an entry the listing failed to read is an error, never a silently shorter sequence.
+fn png_files(
+    entries: impl Iterator<Item = io::Result<PathBuf>>,
+) -> Result<Vec<PathBuf>, SourceError> {
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry?;
+        if path.is_file()
+            && path
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("png"))
+                .unwrap_or(false)
+        {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }
 
 /// Opens a file, naming it in the error.
@@ -528,6 +539,33 @@ impl<R: Read> FrameSource for RawStreamSource<R> {
                 got: self.delivered,
             }),
             Err(e) => Err(SourceError::Io(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_directory_entry_is_an_error_not_a_shorter_film() {
+        let dir = std::env::temp_dir().join(format!("aideos-png-list-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let frame = dir.join("0001.png");
+        fs::write(&frame, b"").unwrap();
+        let entries = vec![
+            Ok(frame),
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "entry unreadable",
+            )),
+        ];
+        let listed = png_files(entries.into_iter());
+        fs::remove_dir_all(&dir).unwrap();
+        match listed {
+            Err(SourceError::Io(e)) => assert!(e.to_string().contains("entry unreadable")),
+            Err(other) => panic!("wrong error: {other}"),
+            Ok(files) => panic!("a failed entry was dropped, {} frame(s) kept", files.len()),
         }
     }
 }

@@ -23,6 +23,7 @@ import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCh
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import { text } from "./takeTools";
 
 /** Files an agent may read inside a film package. */
 export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
@@ -37,11 +38,8 @@ export interface DesignToolOptions {
   maxReadBytes?: number;
   /** Told how each build ended. */
   onBuild?: (status: DesignBuildStatus) => void;
-}
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
+  /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
+  askedAbout?: () => readonly string[];
 }
 
 // Resolves a package-relative path after checking the film id and the path against a rule.
@@ -119,12 +117,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeLookBrief(filmId);
-        return text(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeLookBrief(filmId);
+      return text(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -158,12 +152,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeDesignBrief(filmId);
-        return text(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeDesignBrief(filmId);
+      return text(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -175,14 +165,10 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
-      try {
-        const file = resolveFilmFile(filmId, rel, READABLE);
-        if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
-        const contents = fs.readFileSync(file, "utf8");
-        return text(capped(rel, contents));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = resolveFilmFile(filmId, rel, READABLE);
+      if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
+      const contents = fs.readFileSync(file, "utf8");
+      return text(capped(rel, contents));
     },
   );
 
@@ -195,12 +181,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string(), content: z.string().max(MAX_WRITE_BYTES) },
     },
     async ({ filmId, path: rel, content }) => {
-      try {
-        writeDesignFile(filmId, rel, content);
-        return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      writeDesignFile(filmId, rel, content);
+      return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
     },
   );
 
@@ -210,11 +192,16 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       title: "Build a film's design",
       description:
         "Compile design/design.json onto the film, run the design check, and write the film only when it passes. Returns PASS or every error to fix. The studio reloads the film on a pass.",
-      inputSchema: { filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers") },
+      inputSchema: {
+        filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers"),
+        ...(options.askedAbout ? { ownerChoseNew: z.boolean().optional().describe("True only when an earlier build clashed with an edit, you asked the owner, and they now chose the new version") } : {}),
+      },
     },
-    async ({ filmId, requestId }) => {
+    async ({ filmId, requestId, ownerChoseNew }) => {
       if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
+      const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
+      if (ownerChoseNew && replace.length === 0) return text("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
+      const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });
       options.onBuild?.(status);
       const body = formatBuildStatus(filmId, status);
       if (status.state !== "passed") return text(body, true);

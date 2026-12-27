@@ -5,7 +5,7 @@
  * the narration into a change list. Pure and isomorphic: no Node imports, so the studio editor, the
  * backend change log and the tests share one implementation.
  * Inputs and outputs: script text or story sections -> story sections, tagged script text, narration changes.
- * Used by: editor/src/components/ScriptEditor.tsx, editor/vite.config.ts, backend/narrationLog.ts, backend/story_script.test.ts.
+ * Used by: editor/src/components/ScriptEditor.tsx, backend/server/routes/scripts.ts, backend/narrationLog.ts, backend/preview/voiceBoothRoutes.ts, backend/story_script.test.ts.
  */
 
 import {
@@ -130,6 +130,20 @@ export function changeScriptLine(script: string, index: number, text: string): s
     if (JSON.stringify(scriptLines(changed)) === wanted) return changed;
   }
   return null;
+}
+
+/** The script with some of its lines as they were said, by their number from 1; a line with no words left goes out with its notes. Throws when the script cannot be written that way. */
+export function scriptSaying(script: string, said: ReadonlyArray<{ line: number; said: string }>): string {
+  const now = new Map(said.map((entry) => [entry.line, oneLine(entry.said)]));
+  const wanted = scriptLines(script).flatMap((text, i) => now.get(i + 1) ?? text).filter(Boolean);
+  let written: string | null = script;
+  for (const [line, text] of now) if (text && written !== null) written = changeScriptLine(written, line - 1, text);
+  if (written !== null && [...now.values()].includes("")) {
+    let line = 0;
+    written = storyToScript(scriptToStory(written).map((section) => ({ ...section, paragraphs: section.paragraphs.filter(() => now.get(++line) !== "") })).filter(({ paragraphs }) => paragraphs.length > 0));
+  }
+  if (written === null || JSON.stringify(scriptLines(written)) !== JSON.stringify(wanted)) throw new Error("The script could not follow your recording. Record the lines again as they are written.");
+  return written;
 }
 
 /**

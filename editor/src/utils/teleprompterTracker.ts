@@ -4,7 +4,7 @@
  * Used by: editor/src/components/VoiceBoothModal.tsx and backend/voiceBoothRoutes.test.ts.
  */
 
-import type { TeleprompterLine } from "./voiceBoothSplitter";
+import type { TeleprompterLine } from "../../../backend/audio/voiceBooth/teleprompterDecks";
 
 /** One displayable word token inside a continuous teleprompter script. */
 export interface TeleprompterToken {

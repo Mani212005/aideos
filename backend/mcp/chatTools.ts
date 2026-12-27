@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DesignBuildStatus } from "../designSpec/build";
-import { currentMessage, noteCarriedOut, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
+import { askedAbout, currentMessage, noteCarriedOut, noteClashes, offerChoices, offerSpokenLine, watchFilm } from "../studioChat/chat";
 import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
@@ -43,7 +43,7 @@ function holdToFilm(server: McpServer, film: string, lastBuild: () => DesignBuil
         takenBack = watchFilm(film, "after", { tool: name, failed });
       }
       if (name !== "aideos_design_build" || !failed) return out;
-      return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild(), takenBack).map((line) => ({ type: "text" as const, text: line }))] };
+      return { ...out, content: [...out.content, ...afterFailedBuild(film, lastBuild(), takenBack, true).map((line) => ({ type: "text" as const, text: line }))] };
     });
   }) as McpServer["registerTool"];
 }
@@ -54,7 +54,7 @@ export function createChatMcpServer(film: string, options: { handoverDirs?: read
   let lastBuild: DesignBuildStatus | undefined;
   holdToFilm(server, film, () => lastBuild);
   // Replies are capped, because some agents put a long one in a file they then may not read.
-  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; } });
+  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES, onBuild: (status) => { lastBuild = status; noteClashes(film, (status.clashes ?? []).map(({ part }) => part)); }, askedAbout: () => askedAbout(film) });
   registerEditTools(server);
   registerTakeTools(server, { handoverDirs: options.handoverDirs ?? [], picturesOnly: true });
   registerFilmFileTools(server);

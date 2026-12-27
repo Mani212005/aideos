@@ -12,7 +12,20 @@ export type ClaudeAuthMode = "plan" | "key";
 export interface ConnectionModel {
   id: string;
   name: string;
+  /** The thinking levels this model offers, from little to much; empty when it offers none. */
   efforts: string[];
+  /** The model the maker takes when nobody picks one. */
+  usual?: true;
+  /** A model the maker keeps for those who still want it, behind its current ones. */
+  older?: true;
+}
+
+/** The model id some makers list for their own choice. */
+export const MAKERS_OWN = "default";
+
+/** The thinking levels a choice offers: those of the model, or of the maker's usual one when nobody picked one. */
+export function effortsFor(models: ConnectionModel[], model?: string): string[] {
+  return models.find((one) => (model ? one.id === model : one.usual || one.id === MAKERS_OWN))?.efforts ?? [];
 }
 
 export interface ConnectionAllowance {
@@ -53,6 +66,8 @@ export interface Connection {
   /** Present for Claude: open choice between plan login (default) and API key billing. Never holds a key. */
   authMode?: ClaudeAuthMode;
   models: ConnectionModel[];
+  /** True when the maker's program also takes the exact name of a model that is not in its list, and says itself when it does not know it. */
+  anyModel?: true;
   can: Job[];
   /** True when the maker has its own built-in image model for painted pictures (proven in a headless run). */
   paints: boolean;

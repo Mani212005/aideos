@@ -103,7 +103,6 @@ export function checkCaptionPlacements(
       fps: timingFilm.fps,
       width,
       format,
-      fontSize,
       placementAt: (startFrame) => resolveCaptionPlacement(film, format, shotAt(timeline, startFrame)?.shot.id),
       measure: (text) => wordWidths[text],
     });
@@ -121,7 +120,7 @@ export function checkCaptionPlacements(
     let project: ReturnType<typeof prepareSvgProjection> | undefined;
     if (scene && hasPlacedCard) {
       try {
-        project = prepareSvgProjection(scene, width, height, film.id);
+        project = prepareSvgProjection(scene, width, height, { packageSlug: film.id });
       } catch {
         /* Scene validity is reported by the scene rule. */
       }

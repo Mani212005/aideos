@@ -141,7 +141,6 @@ export const lookPlanSchema = z.object({
 });
 
 export type LookPlan = z.infer<typeof lookPlanSchema>;
-export type LegacyLookPlan = LookPlan;
 
 // Parses and validates a raw look plan object.
 export function parseLookPlan(data: unknown): LookPlan {

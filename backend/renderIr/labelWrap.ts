@@ -1,7 +1,7 @@
 /**
  * File Description: Breaks a label-style line (an uppercase mono caption or note, the text a TokenStrip, an AttentionArcs or a Distribution prints under its device) into the lines Chrome wraps it to in a column: Blink's greedy line breaker (the one `text-wrap: wrap` uses) over the break opportunities of Chrome's table (lineBreaks.ts), each line left-aligned. Pure: no I/O.
  * Inputs and outputs: the text, the column width and a function giving the width of any prefix of the text -> the lines (each with its text), or undefined when the text has a character whose breaks are not known and it does not fit one line.
- * Used by: backend/renderIr/emit.ts (the TokenStrip caption, the AttentionArcs note), backend/renderIr/emitDistribution.ts (the Distribution note).
+ * Used by: backend/renderIr/emitCard.ts (wrapCaption, for the TokenStrip caption and the AttentionArcs note), backend/renderIr/emitDistribution.ts (the Distribution note).
  */
 
 import { greedyLines, type WordPosition } from "./bodyWrap";

@@ -21,7 +21,7 @@ import { sha256File } from "./audio/voiceBooth/takeWords";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
-import { splitScriptIntoDecks } from "../editor/src/utils/voiceBoothSplitter";
+import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
 function makeTestVoiceWav(): Buffer {
@@ -74,13 +74,7 @@ async function callRoute(
   req.url = url;
   req.headers = {};
 
-  return new Promise((resolve) => {
-    let resolved = false;
-    const finish = (out: { status: number; body: unknown; servedFile: string | null }) => {
-      if (resolved) return;
-      resolved = true;
-      resolve(out);
-    };
+  return new Promise((finish) => {
     const res = {} as ServerResponse;
     const handled = handleVoiceBoothRoute(req, res, url, {
       sendJson: (_res, status, body) => finish({ status, body, servedFile: null }),
@@ -116,6 +110,31 @@ test("splitScriptIntoDecks strips screenplay tags, splits long lines into single
     assert.ok(!line.text.includes("[VISUAL]") && !line.text.includes("[NARRATION]"));
     assert.ok(line.wordCount <= 16, `expected <= 16 words per breath, got ${line.wordCount}: "${line.text}"`);
   }
+});
+
+// The owner's wish (2026-12-27): "only [NARRATION] may be read". The Words job fills in the notes on the lines below their tags.
+test("the reading screen shows only what the script says, however long the drawing notes and on-screen words are", () => {
+  const spoken = ["A baker opens before the sun is up. Nobody sees her.", "So who eats the first bread?"];
+  const script = spoken.map((line, i) => [
+    `## 0:0${i}-0:0${i + 1} - Scene ${i + 1}`, "", "[VISUAL]", "Dark ground, amber light throughout.", `Beat 1 ("${line}"): a street with one lit window.`, "Beat 2: the camera goes closer.", "",
+    "[ON SCREEN]", "4:00", "Nobody is awake", "", "[NARRATION]", line, "",
+  ].join("\n")).join("\n");
+  const { longDeck, stats } = splitScriptIntoDecks(script);
+  assert.equal(longDeck.map(({ text }) => text).join(" "), spoken.join(" "));
+  assert.equal(stats.longWordCount, spoken.join(" ").split(" ").length);
+});
+
+// The owner's wish (2026-12-27): no "long wait with no sign of progress".
+test("while a take is cleaned, the Studio says which step it is at", async () => {
+  const filmId = "voice-booth-progress", go = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "booth-progress-")), "go");
+  const now = async () => ((await callRoute("GET", `/api/voice-booth/progress?filmId=${filmId}`)).body as { step: string | null }).step;
+  const child: BoothChild = { program: process.execPath, prefixArgs: ["-e", `console.log("step words"); console.log("step sound"); setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(go)})) process.exit(1); }, 10);`, "--"], timeoutMs: 60_000 };
+  assert.equal(await now(), null);
+  const cleaned = processVoiceBoothTake({ filmId, takeKind: "long", audioBuffer: makeTestVoiceWav(), mimeType: "audio/wav", child }).catch(() => "ended");
+  while (await now() !== "sound") await new Promise((resolve) => setTimeout(resolve, 10));
+  fs.writeFileSync(go, "");
+  assert.equal(await cleaned, "ended");
+  assert.equal(await now(), null, "a clean-up that is over still shows a step");
 });
 
 test("Voice Booth API routes split scripts, process Long and Short takes with adaptive polish, and serve WAVs safely", async () => {
@@ -220,7 +239,7 @@ test("Voice Booth attach keeps earlier narration and captions, writes word timin
   assert.equal(attached.captions.status, "saved");
   assert.equal(attached.captions.wordCount, 2);
   assert.ok(attached.keptPreviousPath);
-  const kept = path.join(pkg, attached.keptPreviousPath ?? "");
+  const kept = path.join(pkg, attached.keptPreviousPath);
   assert.deepEqual(fs.readFileSync(path.join(kept, "voiceover.wav")), earlier);
   assert.match(fs.readFileSync(path.join(kept, "captions.vtt"), "utf8"), /old/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")).words.length, 2);

@@ -15,6 +15,7 @@ import { soundtrackMixDefault, type Film } from "../../src/dl/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { buildDesign } from "../designSpec/build";
+import { designInputHash } from "../designSpec/buildRecord";
 import { rebuildStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
@@ -190,9 +191,10 @@ test("a drawing of the film shows at once with either tool, and one that would b
 });
 
 test("only a film whose own design no longer passes is called old", async (t) => {
-  const { pkg, use, write, build, designWith } = await rebuildDesk(t);
+  const { film, pkg, read, use, write, build, designWith } = await rebuildDesk(t);
   // What an older version accepted, today's check refuses.
   fs.writeFileSync(path.join(pkg, "design/design.json"), designWith((design) => { design.camera[1].at = "no-such-beat"; }));
+  fs.writeFileSync(path.join(pkg, "design/status.json"), JSON.stringify({ ...JSON.parse(read("design/status.json")), inputHash: designInputHash(film) }));
   const message = await use(write("design/design.json", designWith(closer)), build);
   assert.match(message.answer ?? "", /FAIL[^]*older version/);
 });
@@ -269,6 +271,36 @@ test("a soundtrack somebody wrote stays as it is through a rebuild", async (t) =
   assert.equal(stored().film.soundtrack!.defaultScore, undefined);
 });
 
+test("the owner moved a sound, and the design adds another one: both are in the film", async (t) => {
+  const { film, use, write, build, designWith, stored } = await rebuildDesk(t);
+  const sounds = (...sfx: Array<{ item: string; at: string }>) => write("design/design.json", designWith((design) => { design.soundtrack = { sections: [], sfx }; }));
+  const old = [{ item: "shut-lock", at: "beat-02@0.5" }, { item: "whoosh-soft", at: "beat-03@0.5" }];
+  assert.match((await use(sounds(...old), build)).answer ?? "", /PASS/);
+  const { film: made, rev } = stored(), [lock, whoosh] = made.soundtrack!.sfx;
+  // Before the others and of a kind that is there already, so neither its place in the list nor its name tells it apart.
+  writeFilm(film, { ...made, soundtrack: { ...made.soundtrack!, sfx: [lock, { ...whoosh, timeSec: whoosh.timeSec + 1 }] } }, { owner: false, baseRev: rev });
+  const message = await use(sounds({ item: "whoosh-soft", at: "beat-01@0.5" }, ...old), build);
+  assert.match(message.answer ?? "", /PASS/);
+  const after = stored().film.soundtrack!.sfx;
+  assert.equal(after.length, 3);
+  assert.deepEqual(after.slice(1).map(({ item, timeSec }) => [item, timeSec]), [["shut-lock", lock.timeSec], ["whoosh-soft", whoosh.timeSec + 1]]);
+});
+
+test("after a clash the owner chooses the new version, and it is carried out; without a question nothing of theirs is replaced", async (t) => {
+  const { film, use, write, build, designWith, stored } = await rebuildDesk(t);
+  const zoom = () => stored().film.scene!.camera!.keyframes[2].zoom;
+  const now = stored(), camera = structuredClone(now.film.scene!);
+  camera.camera!.keyframes[2].zoom = 1.2;
+  writeFilm(film, { ...now.film, title: "Owner Custom Title", scene: camera }, { owner: true, baseRev: now.rev });
+  const again: Step[] = [write("design/design.json", designWith(closer)), ["aideos_design_build", { ownerChoseNew: true }]];
+  assert.match((await use(...again)).answer ?? "", /nobody asked/, "the owner was never asked");
+  assert.equal(zoom(), 1.2);
+  assert.match((await use(write("design/design.json", designWith(closer)), build, ["aideos_ask_owner", { answers: ["The new one", "Mine"] }])).answer ?? "", /FAIL[^]*ownerChoseNew/);
+  assert.match((await use(...again)).answer ?? "", /PASS/);
+  assert.equal(zoom(), 1.06);
+  assert.equal(stored().film.title, "Owner Custom Title", "what did not clash stays");
+});
+
 // The desk with a film finished before transition sounds had a setting of their own: its design chose the sound, somebody speaks over it, and the setting is missing.
 async function finishedEarlier(t: test.TestContext, sound: string) {
   const desk = await rebuildDesk(t);
@@ -319,12 +351,12 @@ test("the card names the sounds only when something is heard differently", async
     ...was.soundtrack!, speech: spoken, sfx: [{ item, timeSec: 2, gainDb: 0, event }], mix: { ...was.soundtrack!.mix, ...mix },
   } });
   const written = { transitionDuckDb: 0 };
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written), []), null, "no sound of the film uses the setting");
-  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, []), []), null, "nobody speaks over the transition");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 }), []), null, "the default written out");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change"), []), null, "a label is not heard");
-  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written), [])?.title, "The music and sounds", "a transition under the voice is louder now");
-  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }), [])?.title, "The music and sounds");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", written)), null, "no sound of the film uses the setting");
+  assert.equal(describeChange(sounds("whoosh-soft", {}, []), sounds("whoosh-soft", written, [])), null, "nobody speaks over the transition");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", { transitionDuckDb: -18 })), null, "the default written out");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", {}, speech, "scene-change")), null, "a label is not heard");
+  assert.equal(describeChange(sounds("whoosh-soft"), sounds("whoosh-soft", written))?.title, "The music and sounds", "a transition under the voice is louder now");
+  assert.equal(describeChange(sounds("shut-lock"), sounds("shut-lock", { duckDb: -12 }))?.title, "The music and sounds");
 });
 
 test("a comment can ask for a camera change: it is done when the film shows it there, and open again after Undo", async (t) => {

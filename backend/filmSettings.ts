@@ -4,7 +4,7 @@
  * films had these settings keeps what it has, so the rules of its time still apply to it.
  * Inputs and outputs: a film's vision and the settings asked for -> complete production settings, and a note for each
  * setting a channel rule changed.
- * Used by: backend/pipeline/run.ts, backend/cli.ts (produce), backend/filmContext.ts and editor/vite.config.ts (/api/projects/new).
+ * Used by: backend/pipeline/run.ts, backend/cli.ts (produce), backend/filmContext.ts and backend/server/routes/projects.ts (/api/projects/new).
  */
 
 import { NO_CHANNEL, type VisionAnswers, type VoiceAnswer } from "../src/vision";

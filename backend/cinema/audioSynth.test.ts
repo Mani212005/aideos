@@ -10,18 +10,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
-import type { TimedWord } from "../pcm";
 import { resolveCinemaTimeline } from "./cues";
 import { renderCinemaSoundtrack, synthesizeCadenceNarration } from "./craft/audioSynth";
-import { parseCinemaManifest } from "./schema";
+import { loadCinemaManifest, loadTimedWords } from "./runner";
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
 
 test("pure TS synth renders 4 stems within -18..-14 LUFS and <= -1.0 dBTP", () => {
-  const manifest = parseCinemaManifest(
-    JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "manifest.json"), "utf8")),
-  );
-  const words = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
+  const manifest = loadCinemaManifest(path.join(FIXTURE_DIR, "manifest.json"));
+  const words = loadTimedWords(path.join(FIXTURE_DIR, "words.json"));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-audio-"));
   try {

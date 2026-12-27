@@ -7,7 +7,7 @@
  * tool calls and refused requests) goes to the trace bus and the activity the Agent sheet shows.
  * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent runs, task queue
  * transitions (which the task queue reports on the trace bus), trace steps, and the status the Agent sheet shows.
- * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts,
+ * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts, backend/server/routes/agent.ts,
  * backend/agentRun/agentRun.test.ts.
  */
 
@@ -97,7 +97,6 @@ export interface RunnerStatus {
   effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
   chatAgent?: RunAgent;
-  chatAgentLabel?: string;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string; agentLabel: string };
   queued: number;
   lastResult?: RunResult;
@@ -290,7 +289,7 @@ export class AgentRunner {
     return {
       installed: this.installed(),
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } : {}),
-      ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
+      ...(chat ? { chatAgent: chat.agent } : {}),
       ...(this.current
         ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt, agentLabel: RUN_AGENT_LABEL[this.current.agent] } }
         : {}),
@@ -483,7 +482,7 @@ export class AgentRunner {
       const text = said.trim();
       said = "";
       if (!text) return;
-      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done", metadata: { taskId: task.id } });
+      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done" });
     };
     return {
       onEvent: (event) => {
@@ -491,12 +490,12 @@ export class AgentRunner {
           said += event.text;
         } else if (event.type === "tool") {
           flush();
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status), metadata: { taskId: task.id, toolCallId: event.id } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status) });
         } else if (event.type === "blocked") {
           flush();
           const title = event.title.slice(0, 160);
           this.record(`refused: ${title}`);
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed", metadata: { taskId: task.id, refused: true } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed" });
         } else if (event.type === "note") {
           this.record(event.text);
         }

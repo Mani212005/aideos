@@ -8,7 +8,8 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { connectionManager, isAgentId, type ConnectionManager } from "./connections";
+import { isRunAgent } from "./agents";
+import { connectionManager, type ConnectionManager } from "./connections";
 
 /** What the connection routes borrow from the Studio server. */
 export interface ConnectionRouteDeps {
@@ -72,7 +73,7 @@ async function answer(
   }
 
   const [, rawId, action] = match;
-  if (!isAgentId(rawId)) {
+  if (!isRunAgent(rawId)) {
     deps.sendJson(res, 404, { error: `Unknown connection "${rawId}".` });
     return;
   }

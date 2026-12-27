@@ -1,7 +1,7 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /process, /clean-narration, /attach, /audio/:filmId/:takeId/:file). /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
- * Used by: editor/vite.config.ts and backend/voiceBoothRoutes.test.ts.
+ * Used by: editor/vite.config.ts, backend/server/routes/voiceover.ts and backend/voiceBoothRoutes.test.ts.
  */
 
 import { spawn } from "node:child_process";
@@ -9,26 +9,31 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { Film } from "../../src/dl/schema";
 import { publishOwnNarration, splitScriptIntoSegments, writeNarrationTimings } from "../audio";
 import { buildDesign } from "../designSpec/build";
-import { assertFilmTakes, retimeFilm, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
-import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownNarration, ownVoiceState, type LineToRecord } from "../ownVoice";
+import { assertFilmTakes, giveVoice, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
+import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownNarration, ownVoiceState, type LineToRecord, type SaidLine } from "../ownVoice";
 import type { SegmentAudioInfo } from "../pcm";
-import { changeFilm, readStoredFilm, readUneditedFilm } from "../pipeline/filmStore";
+import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { readScriptText, writeScriptWithLog } from "../narrationLog";
+import { buildFilmPartsFromScript, isDesigned, plainTextToTaggedScript, withBuiltScenes } from "../scriptIntake";
+import { scriptSaying } from "../storyScript";
+import type { Film } from "../../src/dl/schema";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
-import type { TrimReport } from "../audio/voiceBooth/trimPlan";
+import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
+import { RespeakError } from "../filmRespeak";
 import { respeakFromRecording } from "../spokenLine";
 import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { splitScriptIntoDecks } from "../../editor/src/utils/voiceBoothSplitter";
+import { holdVoice } from "../voiceVersions";
+import { splitScriptIntoDecks } from "../audio/voiceBooth/teleprompterDecks";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
 export interface VoiceBoothRouteDeps {
@@ -120,6 +125,10 @@ export interface VoiceBoothAttachResult {
   captions: VoiceBoothCaptionStatus;
   /** Lines of the script that still need the owner's recording; the film keeps its voice until they are there. */
   linesToRecord?: LineToRecord[];
+  /** Lines the owner said in other words; the script says them that way now. */
+  said?: SaidLine[];
+  /** Set when the team had waited for this recording and works on. */
+  teamGoesOn?: true;
 }
 
 /** Aligns a WAV to word timings; undefined means no local recognizer is available. Injected by tests. */
@@ -240,6 +249,9 @@ interface BoothChildResult {
   measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
 }
 
+/** What the clean-up that runs for a film does now. */
+const cleaningNow = new Map<string, CleanupStep>();
+
 // Runs the shared Booth cleanup for one take in a child process (voice-clean --booth-room), so the Studio never blocks on whisper-cli, the neural enhancer or the sample scans; raw.wav is only read. Writes take.json.
 async function cleanTake(opts: {
   filmId: string;
@@ -262,13 +274,21 @@ async function cleanTake(opts: {
     ...(opts.useWhisper ? [] : ["--no-whisper"]), ...(opts.keepTiming ? ["--keep-timing"] : [])];
   let result: BoothChildResult;
   try {
-    const stdout = await runAsync(child.program, args, { timeoutMs: child.timeoutMs }, "Voice cleanup");
+    const stdout = await runAsync(child.program, args, {
+      timeoutMs: child.timeoutMs,
+      onOutput: (text) => {
+        const step = [...CLEANUP_STEPS].reverse().find((one) => text.includes(`step ${one}\n`));
+        if (step) cleaningNow.set(opts.filmId, step);
+      },
+    }, "Voice cleanup");
     const json = stdout.slice(stdout.indexOf("{"));
     result = JSON.parse(json) as BoothChildResult;
     if (!result?.report || !result.measured || !fs.existsSync(masterWavPath)) throw new Error("Voice cleanup finished without a master take or its report.");
   } catch (err) {
     fs.rmSync(masterWavPath, { force: true });
     throw new Error(err instanceof SyntaxError ? "Voice cleanup printed an unreadable report." : err instanceof Error ? err.message : String(err));
+  } finally {
+    cleaningNow.delete(opts.filmId);
   }
 
   const report = result.report;
@@ -513,6 +533,8 @@ interface AttachRequest {
   recogniser?: BoothChild;
   /** The script the take was read from, when the Booth knows it: only its lines are looked for. */
   readScript?: string;
+  /** The owner takes the recording as it was spoken: where they said a line in other words, the script follows them. */
+  asSpoken?: boolean;
 }
 
 // The status of the timings already beside the narration when they fit the take, so it needs no recognition; undefined when they do not.
@@ -600,12 +622,11 @@ function spineOf(segments: SegmentAudioInfo[], shotDurations: number[], totalSec
 }
 
 // Says why the film cannot take the owner's recording, before its voice is replaced; null when it can.
-function refusedRecording(filmId: string, pkgDir: string, texts: string[]): string | null {
-  const stored = readStoredFilm(filmId);
-  if (!stored) return null;
+function refusedRecording(film: Film | undefined, pkgDir: string, texts: string[]): string | null {
+  if (!film) return null;
   const own = ownNarration(pkgDir, texts);
   try {
-    assertFilmTakes(stored.film, spineOf(own.segments, own.shotDurations, own.totalSec));
+    assertFilmTakes(film, spineOf(own.segments, own.shotDurations, own.totalSec));
     return null;
   } catch (error) {
     if (error instanceof VoiceNotUsedError) return error.message;
@@ -614,32 +635,49 @@ function refusedRecording(filmId: string, pkgDir: string, texts: string[]): stri
 }
 
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
-async function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): Promise<string> {
-  const stored = readStoredFilm(filmId);
-  if (!stored) return "";
-  const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration), unedited = readUneditedFilm(filmId);
-  const follow = (now: Film) => retimeFilm(now, spine, { src: `videos/${filmId}/voiceover.wav`, volume: now.voiceover?.volume ?? 1, speed: 1 }, unedited);
-  const film = await changeFilm(filmId, (now) => follow(now).film, { owner: false, from: stored, uneditedFilm: follow(stored.film).uneditedFilm });
+function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): string {
+  const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration);
+  const written = giveVoice(filmId, spine, { src: `videos/${filmId}/voiceover.wav`, volume: readStoredFilm(filmId)?.film.voiceover?.volume ?? 1, speed: 1 });
+  if (!written) return "";
+  const { film } = written;
   if (film.shots.length !== spine.shotDurations.length) return " The film has other scenes than the script has lines, so they were stretched evenly: check the cuts.";
   if (!film.design || film.design.source === "templates" || !fs.existsSync(path.join(resolvePackageDir(filmId), "design", "design.json"))) return "";
   const built = buildDesign(filmId, film.design.source);
   return built.state === "passed" ? "" : ` The artwork could not be timed to it yet: ${built.errors[0] ?? built.findings.find((finding) => finding.severity === "error")?.message ?? "the design check failed"}`;
 }
 
+// The film with the scenes of the words that are spoken now, or as it is when somebody designed it or its scenes match the lines already.
+function scenesOf(film: Film, script: string, changed: boolean): Film {
+  if (isDesigned(film) || (film.voiceover?.src && !changed)) return film;
+  return withBuiltScenes(film, buildFilmPartsFromScript(plainTextToTaggedScript(script)));
+}
+
+/** What a take would change in the script: the lines the owner said in other words, and the ones it does not say at all. Nothing is written. */
+export async function whatWasSaid(opts: Pick<AttachRequest, "filmId" | "takeId" | "align" | "recogniser">): Promise<{ said: SaidLine[]; linesToRecord: LineToRecord[] }> {
+  const pkgDir = resolvePackageDir(opts.filmId), takeDir = path.join(pkgDir, "voice-booth", "takes", opts.takeId), master = path.join(takeDir, "master.wav");
+  if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
+  const { align } = opts, texts = filmLines(pkgDir);
+  const words = align ? await align(master, await probeAudioDurationSecAsync(master)) : (await wordsOfTake(takeDir, opts.recogniser))?.words;
+  if (!words?.length || texts.length === 0) return { said: [], linesToRecord: [] };
+  const { said, refused } = await learnTake({ pkgDir, takeId: opts.takeId, texts, words, hearAgain: align ? (file, sec) => align(file, sec) : hearWithBooth(opts.recogniser), asSpoken: true, keep: false });
+  return { said, linesToRecord: refused };
+}
+
 /**
  * Makes a take part of the film's own voice when it speaks lines of the film's script. Returns what happened, or undefined when it
  * speaks none of them. The film's voice changes only when every line of the script is recorded.
  */
-async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[] } | undefined> {
-  const texts = filmLines(pkgDir), forShort = shortLines(pkgDir);
+async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[] } | undefined> {
+  const written = filmLines(pkgDir), forShort = shortLines(pkgDir);
   const isShort = opts.takeId.startsWith("short-");
   // The Short's lines are looked for in its own takes, and in any take that was read from them.
   const readFrom = spokenLines(opts.readScript);
-  const lookFor = isShort ? forShort : [...texts, ...forShort.filter((text) => !texts.includes(text) && readFrom.includes(text))];
+  const lookFor = isShort ? forShort : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
   if (lookFor.length === 0) return undefined;
   const { align } = opts;
-  const { learned, refused } = await learnTake({
+  const { learned, refused, said } = await learnTake({
     pkgDir, takeId: path.basename(takeDir), texts: lookFor, words, readFrom, hearAgain: align ? (file, sec) => align(file, sec) : hearWithBooth(opts.recogniser),
+    asSpoken: opts.asSpoken === true && lookFor.length === written.length && !isShort,
   });
   if (learned === 0) return undefined;
   if (isShort) {
@@ -657,6 +695,7 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
       keptDir: keptShort,
     };
   }
+  const script = said.length > 0 ? scriptSaying(readScriptText(pkgDir), said) : readScriptText(pkgDir), texts = said.length > 0 ? spokenLines(script) : written;
   const toRecord = linesToRecord(pkgDir, texts).map((entry) => refused.find(({ line }) => line === entry.line) ?? entry);
   if (toRecord.length > 0) {
     return {
@@ -666,21 +705,46 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
   }
   let keptDir: string | null = null;
   const keep = (): void => { keptDir = keepEarlierNarration(pkgDir, pkgDir, "long"); };
+  const stored = readStoredFilm(opts.filmId);
+  const film = stored && opts.asSpoken ? scenesOf(stored.film, script, texts.length !== written.length) : stored?.film;
+  // The words, the scenes and the voice change together or not at all.
+  const putVoiceBack = holdVoice(pkgDir, stored?.film);
   // A film that is the owner's recording already keeps every scene, cut and edit; only the lines spoken anew move it.
   const awaited = awaitedLine(opts.filmId);
-  const respoken = respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); });
+  let respoken: ReturnType<typeof respeakFromRecording>;
+  try {
+    if (said.length > 0) writeScriptWithLog(pkgDir, script);
+    respoken = film === stored?.film ? respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); }) : null;
+  } catch (error) {
+    if (said.length > 0) putVoiceBack();
+    if (error instanceof RespeakError) awaited?.refused(error.message);
+    throw error;
+  }
   if (respoken) awaited?.done(respoken.at);
-  const refusal = respoken ? null : refusedRecording(opts.filmId, pkgDir, texts);
-  if (refusal) return { captions: { status: "waiting", message: refusal }, keptDir: null };
-  const narration = respoken?.narration ?? publishOwnNarration(pkgDir, texts, keep);
+  const refusal = respoken ? null : refusedRecording(film, pkgDir, texts);
+  if (refusal) {
+    if (said.length > 0) putVoiceBack();
+    return { captions: { status: "waiting", message: refusal }, keptDir: null };
+  }
   const left = linesToRecord(pkgDir, forShort).map((entry) => ({ ...entry, short: true as const }));
   const shortNote = left.length > 0 ? ` The Short words some lines differently, so it needs ${describeLines(left)}.` : "";
-  const note = `${respoken ? "" : await followNarration(opts.filmId, narration)}${shortNote}`;
+  let timed = "", narration: ReturnType<typeof publishOwnNarration>;
+  try {
+    narration = respoken?.narration ?? publishOwnNarration(pkgDir, texts, keep);
+    if (stored && film && film !== stored.film) writeFilm(opts.filmId, film, { owner: false, baseRev: stored.rev });
+    if (!respoken) timed = followNarration(opts.filmId, narration);
+  } catch (error) {
+    // A film must never play to a voice it is not timed to.
+    if (!respoken) putVoiceBack();
+    if (stored && film !== stored.film) writeFilm(opts.filmId, stored.film, { owner: false, baseRev: readStoredFilm(opts.filmId)?.rev ?? null });
+    throw error;
+  }
   const poor = refused.filter(({ why }) => !/not heard|missing/.test(why));
   const again = poor.length > 0 ? ` The earlier recording was kept for ${describeLines(poor)}.` : "";
   return {
-    captions: { status: "retimed", wordCount: narration.words.length, message: `The film is timed to your recording: its captions, cuts and effects follow your ${narration.words.length} words.${again}${note}` },
+    captions: { status: "retimed", wordCount: narration.words.length, message: `The film is timed to your recording: its captions, cuts and effects follow your ${narration.words.length} words.${again}${timed}${shortNote}` },
     keptDir,
+    ...(said.length > 0 ? { said } : {}),
   };
 }
 
@@ -728,7 +792,7 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
   if (words && words.length > 0) {
     const own = await attachOwnLines(opts, pkgDir, takeDir, words);
     if (own) {
-      const result = { ...base, keptPreviousPath: own.keptDir ? rel(own.keptDir) : null, captions: own.captions, ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}) };
+      const result = { ...base, keptPreviousPath: own.keptDir ? rel(own.keptDir) : null, captions: own.captions, ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}), ...(own.said ? { said: own.said } : {}) };
       // Nothing was attached while lines are missing, so the log keeps naming the voice the film has.
       return own.linesToRecord ? result : log(result);
     }
@@ -776,7 +840,14 @@ export async function attachVoiceBoothTake(opts: AttachRequest): Promise<VoiceBo
   }
 }
 
-// Handles /api/voice-booth/split, /lines, /follow, /process, /clean-narration, /attach, and /audio/:filmId/:takeId/:file routes.
+// Shows a new recording to a team that waits for it, now and once its words are heard.
+function hearTake(take: VoiceBoothProcessResult, recogniser: BoothChild | undefined): void {
+  const show = () => teamRunner().reconsider(take.filmId);
+  recogniseInBackground(takeFolder(take), recogniser, show);
+  show();
+}
+
+// Handles /api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -818,6 +889,26 @@ export function handleVoiceBoothRoute(
     }
     const pkgDir = resolvePackageDir(filmId);
     deps.sendJson(res, 200, { linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [] });
+    return true;
+  }
+
+  // What the clean-up of a film's new take does now; null before it begins and once it is over.
+  if (pathname === "/api/voice-booth/progress" && req.method === "GET") {
+    deps.sendJson(res, 200, { step: cleaningNow.get(new URL(req.url ?? url, "http://localhost").searchParams.get("filmId") ?? "") ?? null });
+    return true;
+  }
+
+  // Which lines of the script a take says in other words, before the owner takes it.
+  if (pathname === "/api/voice-booth/said" && req.method === "GET") {
+    const asked = new URL(req.url ?? url, "http://localhost").searchParams, filmId = asked.get("filmId") ?? "", takeId = asked.get("takeId") ?? "";
+    if (!isSafeId(filmId) || !TAKE_ID.test(takeId)) {
+      deps.sendJson(res, 400, { error: "Expected a valid filmId and takeId." });
+      return true;
+    }
+    void whatWasSaid({ filmId, takeId, recogniser: deps.recogniser }).then(
+      (said) => deps.sendJson(res, 200, said),
+      (err: unknown) => deps.sendJson(res, err instanceof VoiceBoothTakeNotFoundError ? 404 : 500, { error: err instanceof Error ? err.message : String(err) }),
+    );
     return true;
   }
 
@@ -881,7 +972,7 @@ export function handleVoiceBoothRoute(
           if (typeof takeId !== "string" || !TAKE_ID.test(takeId) || typeof start !== "number") throw new Error("Invalid restart.");
           const result = await restoreRestart(payload.filmId, payload.takeKind, takeId, start);
           deps.sendJson(res, 200, result);
-          recogniseInBackground(takeFolder(result), deps.recogniser);
+          hearTake(result, deps.recogniser);
           return;
         }
         if (typeof payload.audioBase64 !== "string" || !payload.audioBase64.trim()) {
@@ -904,7 +995,7 @@ export function handleVoiceBoothRoute(
           useWhisper: payload.useWhisper !== false,
         });
         deps.sendJson(res, 200, result);
-        recogniseInBackground(takeFolder(result), deps.recogniser);
+        hearTake(result, deps.recogniser);
       })
       .catch((err: unknown) => {
         deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -945,7 +1036,7 @@ export function handleVoiceBoothRoute(
   if (pathname === "/api/voice-booth/attach" && req.method === "POST") {
     void readJsonBody(req, 2 * 1024 * 1024)
       .then(async (body: unknown) => {
-        const payload = body as { filmId?: unknown; takeId?: unknown; script?: unknown };
+        const payload = body as { filmId?: unknown; takeId?: unknown; script?: unknown; asSpoken?: unknown };
         if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId)) {
           deps.sendJson(res, 400, { error: "Expected a valid filmId." });
           return;
@@ -954,9 +1045,10 @@ export function handleVoiceBoothRoute(
           deps.sendJson(res, 400, { error: "Expected a valid takeId." });
           return;
         }
-        const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}) });
-        teamRunner().reconsider(payload.filmId);
-        deps.sendJson(res, 200, attached);
+        const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}), asSpoken: payload.asSpoken === true });
+        const goesOn = payload.asSpoken === true && teamRunner().recorded(payload.filmId);
+        if (!goesOn) teamRunner().reconsider(payload.filmId);
+        deps.sendJson(res, 200, { ...attached, ...(goesOn ? { teamGoesOn: true } : {}) });
       })
       .catch((err: unknown) => {
         deps.sendJson(res, err instanceof VoiceBoothTakeNotFoundError ? 404 : 400, {

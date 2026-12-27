@@ -120,7 +120,6 @@ export function prepareCaptionReview(
     fps: film.fps,
     width,
     format,
-    fontSize,
     placementAt: (frame) =>
       resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
     measure: (text) => widths[text],

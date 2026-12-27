@@ -93,7 +93,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
     const known = serverShots.get(shot.id);
     const planned = overview.look?.plan.shots.find((p) => p.id === shot.id);
     // The pictures of a shot are the artwork its motion moves, each once.
-    const pictures = [...new Set((known?.motion ?? []).map((m) => m.asset))].filter((id) => artwork.has(id));
+    const pictures = [...new Set(known?.assets ?? [])].filter((id) => artwork.has(id));
     return {
       id: shot.id,
       startSec,

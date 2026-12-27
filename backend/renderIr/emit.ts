@@ -4,18 +4,20 @@
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
-import { normalizeFilmSoundtrack, type Block, type Film, type Shot } from "../../src/dl/schema";
+import { type Block, type Film, type Shot } from "../../src/dl/schema";
 import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
-import { validateSvgTimeline, applySvgEasing, type SvgAnimationClip, type SvgEasing } from "../../src/dl/scene/svgAnimation";
+import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
-import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
+import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
-import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
+import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
+import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
-import { DRIFT, EXPO, MS, frames } from "../../src/dl/motion";
+import { DRIFT, MS, frames } from "../../src/dl/motion";
 import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
@@ -23,40 +25,37 @@ import {
   SUBTITLE_FONT_RATIO,
   adjustStageCameraForFormat,
   getFullScreenHeroLayout,
-  getInsetRegion,
-  getStageCardRect,
 } from "../../src/dl/fullScreenHeroLayout";
-import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
-import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
-import { compositionMusicVolume, dbGain, effectDuckGain, effectGain, isLibrarySource, LEGACY_EFFECT_SEC, mixSections, sectionEnvelope, soundtrackItem, soundtrackItemSrc, speechGain, usesSectionMixer } from "../../src/dl/audio/sectionMixer";
-import { calculateDuckingVolume, voiceLevel } from "../../src/dl/audio/ducking";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, ELEMENT_PROPERTIES, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Keyframe, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { prettyLines, type WordPosition } from "./bodyWrap";
 import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
-import { wrapLabel, type LabelLine } from "./labelWrap";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
-import { mathChildren, mathLayout, mathTextProblem, SERIF_FONT_ID } from "./emitMath";
+import { mathChildren, mathLayout, mathTextProblem } from "./emitMath";
+import { SERIF_FONT_ID } from "./emitSerifFlow";
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
 import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
-import { panelBorderBox, panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
-import { CONTENT_FADE_START, PANEL_GAP_GRID, panelPadding, stagePanelAt, type PanelFrame, type StagePanel } from "../../src/dl/stagePanel";
+import { panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
+import { PANEL_GAP_GRID, stagePanelAt, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
 import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
-export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
-import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber, type PanelRect } from "./emitFootage";
-import { footageSounds, videoClipReasons } from "./emitClipLanes";
+import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber } from "./emitFootage";
+import { videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
-import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type LineMetrics, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
+import { audioReasons, resolveAudio } from "./emitAudio";
+import { elementTracks } from "./emitTracks";
+import { MONO_WEIGHTS, SANS_WEIGHTS, blinkNormalLineHeight, blinkPixelSnap, monoId, motionTrack, progressAt, sansId, snapBox, usesSerif, wrapCaption, type LayoutCtx } from "./emitCard";
+import { insetContentRect, insetMotion, insetPanel, panelColumnBox, panelContentBox, panelFrame, stageRect } from "./emitPanelLayout";
+import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 export { NATIVE_FONT_FILES, NativeUnsupportedError };
 export type { EmitResult, MeasureReport, MeasureRequest, Measurer, NativeFormat } from "./emitTypes";
@@ -78,10 +77,6 @@ function firstUnmeasuredBodyChar(text: string): string | undefined {
 
 /**
  * Lists film-only reasons this film cannot be drawn natively in this format; empty means no known film-only refusal.
- * Phase 1 covers SVG scene films: the stage, the camera, `frame` text cards (TextReveal, StatCounter),
- * the chapter rail, the burned-in kinetic captions, the end card and the narration. Phase 4 adds the Three stage
- * (P4.1 carries it in the IR, P4.2 and P4.3 draw it in the cel treatment with any number of performers, P4.4 draws
- * the dots-v1 treatment too). Everything else is refused: a film with a reason here cannot be rendered.
  * This film-only check cannot predict failures that require SVG source, evaluated Three-stage data, generated IR,
  * or the native measurer's response. Those failures still surface during preparation.
  */
@@ -114,8 +109,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
   }
-  const uncovered = uncoveredChapters(film, buildTimeline(film));
-  if (uncovered.length) reasons.push(`chapters with no shots cannot be drawn on the native rail: ${uncovered.join(", ")}`);
+  const emptyChapters = chaptersWithoutScenes(film);
+  if (emptyChapters) reasons.push(emptyChapters);
   // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
@@ -127,7 +122,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   // so the texture never shows and the plain theme canvas is the picture (measured by the anchor_inset journey).
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
-  const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
+  const frameLayout = layoutFor(frameSize.width, frameSize.height, theme);
+  const captions = film.subtitles !== false && film.captions !== "off";
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
     const shot = t.shot;
@@ -135,7 +131,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // imported clip into) on a `frame` or `anchor` stage is drawn natively; it covers its whole panel (z-index 50, clipped by
     // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form is
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
-    if (frameLayout && (format === "long" || format === "reel")) reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
+    reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
       // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
@@ -144,8 +140,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     }
     if (heroBlockOf(shot)) continue;
     if (shot.stage === "inset") {
-      // P2.6a and P2.6b: the measured inset forms are drawn: a scene film's inset holding exactly one StatCounter, on a cut,
-      // the first shot, or a shot that opens on a camera move.
       // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one never parses and
       // Remotion cannot render it either: there is nothing to draw.
       if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not a valid film (the film schema keeps the inset stage for scene films), so Remotion cannot render one either`);
@@ -160,35 +154,32 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt with a character outside printable ASCII is not measured against Chrome`);
     }
     for (const block of shot.blocks) {
-      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
+      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block, frameLayout.type("caption").fontSize) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-      if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
-        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage, film.subtitles !== false && film.captions !== "off", true);
+      if (block.c === "Distribution" && block.note) {
+        const wide = tokenStripTooWide({ caption: block.note }, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "a Distribution note")}`);
       }
     }
-    const captions = film.subtitles !== false && film.captions !== "off";
-    const shotLayout = FORMAT_SIZE[format] ? layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme) : undefined;
     for (const block of shot.blocks) {
-      if (!shotLayout) break;
       if (block.c === "AttentionArcs" && block.note) {
         // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-        const wide = tokenStripTooWide({ caption: block.note }, shotLayout, format, shot.stage, captions, true);
+        const wide = tokenStripTooWide({ caption: block.note }, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
       } else if (block.c === "TokenStrip") {
-        const wide = tokenStripTooWide(block, shotLayout, format, shot.stage, captions, true);
+        const wide = tokenStripTooWide(block, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
       } else if (block.c === "LayerStack") {
-        const wide = layerStackTooWide(block, shotLayout, format, shot.stage, captions);
+        const wide = layerStackTooWide(block, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
-        const tall = layerStackTooTall(block, shotLayout, format, shot.stage, captions);
+        const tall = layerStackTooTall(block, frameLayout, format, shot.stage, captions);
         if (tall) reasons.push(`shot ${shot.id}: ${tall}`);
       }
     }
     for (const block of shot.blocks) {
       if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are Phase 2`);
-      const size = block.c === "Body" && FORMAT_SIZE[format] ? bodySizes(layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme)) : undefined;
+      const size = block.c === "Body" ? bodySizes(frameLayout) : undefined;
       if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no measured Chrome advance size`);
       const unmeasured = block.c === "Body" ? firstUnmeasuredBodyChar(block.text) : undefined;
       if (unmeasured !== undefined) {
@@ -196,230 +187,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
   }
-  if (format !== "long" && format !== "reel") reasons.push(`unknown format ${String(format)}`);
   return reasons;
-}
-
-/** One clip bound to one of its targets, as the scene compiler schedules it. */
-interface Binding {
-  clip: SvgAnimationClip;
-  start: number;
-  end: number;
-}
-
-/** The clip's value for one target at a frame: `from` before, `to` after, eased between (svgAnimation.ts). */
-function bindingValue(b: Binding, f: number): number {
-  if (f <= b.start) return b.clip.from;
-  if (f >= b.end) return b.clip.to;
-  return b.clip.from + (b.clip.to - b.clip.from) * applySvgEasing(b.clip.easing, (f - b.start) / b.clip.durationFrames);
-}
-
-/** The IR ease of a clip easing (the compiler's default is ease-out-expo). */
-function irEase(easing: SvgEasing | undefined): NonNullable<Keyframe["ease"]> {
-  return easing ?? "expoOut";
-}
-
-/**
- * Turns the bindings driving one element slot into keyframes that reproduce the compiler's governing
- * rule exactly (the latest started binding governs; values hold before the first and after the last),
- * evaluated only up to `lastFrame` (the stage holds that frame afterwards). The scene validator forbids
- * overlapping clips on one slot, so a binding is cut short only by an adjacent clip that starts the frame
- * it ends, or by `lastFrame`. Each binding stays one eased segment wherever that is exact; otherwise the
- * part that plays is written as per-frame linear keyframes.
- */
-export function slotKeyframes(bindings: Binding[], lastFrame: number): Keyframe[] {
-  const sorted = bindings
-    .map((b, i) => ({ b, i }))
-    .sort((x, y) => x.b.start - y.b.start || x.i - y.i)
-    .map((x) => x.b);
-  // For equal starts only the last listed binding ever governs.
-  const governing = sorted.filter((b, i) => i === sorted.length - 1 || sorted[i + 1].start !== b.start);
-  const keys: Keyframe[] = [];
-  const push = (frame: number, value: number, ease?: Keyframe["ease"]) => {
-    const last = keys[keys.length - 1];
-    if (last && frame <= last.frame) return;
-    keys.push(ease ? { frame, value, ease } : { frame, value });
-  };
-  // Before any binding starts the compiler holds the first binding's start value.
-  const first = governing[0];
-  if (first.start > 0 && first.start <= lastFrame && sorted[0].clip.from !== first.clip.from) push(first.start - 1, sorted[0].clip.from, "hold");
-  for (let i = 0; i < governing.length; i++) {
-    const b = governing[i];
-    if (b.start > lastFrame) break;
-    const nextBinding = governing[i + 1];
-    const nextStart = nextBinding ? nextBinding.start : Number.POSITIVE_INFINITY;
-    // The first frame this binding no longer decides (the next binding, or the stage's hold).
-    const stop = Math.min(nextStart, lastFrame + 1);
-    const ease = irEase(b.clip.easing);
-    if (b.end < stop) {
-      // It plays out: its eased segment, then its end value held until the next binding.
-      push(b.start, b.clip.from, ease);
-      push(b.end, b.clip.to, "hold");
-    } else if (b.end === nextStart && nextStart <= lastFrame && nextBinding.clip.from === b.clip.to) {
-      // An adjacent clip continues from this one's end value: its own keyframe closes this segment exactly.
-      push(b.start, b.clip.from, ease);
-    } else if (ease === "linear" || ease === "hold") {
-      // Cut by the stage hold or a snapping clip: a straight or held segment ends exactly at its last value.
-      const lastPlayed = stop - 1;
-      push(b.start, b.clip.from, ease === "hold" ? "hold" : "linear");
-      if (lastPlayed > b.start) push(lastPlayed, bindingValue(b, lastPlayed), "hold");
-    } else {
-      // An eased segment cut short: per-frame values over the part that plays, then held.
-      for (let f = b.start; f < stop; f++) push(f, bindingValue(b, f), f === stop - 1 ? "hold" : "linear");
-    }
-  }
-  if (keys.length === 0) return [{ frame: 0, value: sorted[0].clip.from }];
-  delete keys[keys.length - 1].ease;
-  return keys;
-}
-
-/** The IR element tracks of one asset's animation timeline, up to `lastFrame`. */
-function elementTracks(asset: EnvironmentAsset, lastFrame: number) {
-  const clips = asset.animation?.clips ?? [];
-  const slots = new Map<string, { target: string; slot: string; bindings: Binding[] }>();
-  const origins = new Map<string, { x: number; y: number }>();
-  for (const clip of clips) {
-    clip.targets.forEach((target, i) => {
-      if (clip.origin) origins.set(target, clip.origin);
-      const start = clip.startFrame + (clip.staggerFrames ?? 0) * i;
-      const binding = { clip, start, end: start + clip.durationFrames };
-      for (const slot of clip.property === "scale" ? ["scaleX", "scaleY"] : [clip.property]) {
-        const key = `${target}\u0000${slot}`;
-        const entry = slots.get(key) ?? { target, slot, bindings: [] };
-        entry.bindings.push(binding);
-        slots.set(key, entry);
-      }
-    });
-  }
-  return [...slots.values()].map(({ target, slot, bindings }) => {
-    const origin = origins.get(target);
-    const takesOrigin = slot === "scaleX" || slot === "scaleY" || slot === "rotate";
-    const property = ELEMENT_PROPERTIES.find((p) => p === slot);
-    if (!property) throw new Error(`asset ${asset.assetId}: clip property ${slot} has no Render IR element property`);
-    return {
-      target,
-      property,
-      ...(origin && takesOrigin ? { origin: { x: origin.x, y: origin.y } } : {}),
-      keyframes: slotKeyframes(bindings, lastFrame),
-    };
-  });
-}
-
-/** Everything the overlay layout needs about the frame. */
-interface LayoutCtx {
-  film: Film;
-  format: NativeFormat;
-  width: number;
-  height: number;
-  layout: DLLayout;
-  tokens: ReturnType<typeof tokensFor>;
-  accent: string;
-  fps: number;
-  width_: (run: MeasureRun) => number;
-  metrics: (font: string, size: number) => LineMetrics;
-  /** Assets and package files a card generates (a device drawn as its own SVG); collected into the document. */
-  extras: { assets: Asset[]; files: PackageFile[] };
-  /** Reads a footage clip by its repo-relative path (P2.7). */
-  probeFootage?: FootageProber;
-  /** Resolves a repo-relative path to the file to stage. */
-  resolvePath: (repoRelative: string) => string;
-}
-
-/** The font asset id of a family at a weight. */
-const sansId = (weight: number) => `geist-${weight}`;
-const monoId = (weight: number) => `mono-${weight}`;
-const SANS_WEIGHTS = [400, 500, 600, 700];
-const MONO_WEIGHTS = [400, 500, 700];
-
-/** Block kinds whose text is set in the italic serif. */
-const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
-/** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
-function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSources">): boolean {
-  return film.shots.some((shot) => shot.blocks.some((block) => SERIF_BLOCKS.has(block.c))) ||
-    Object.values(svgSources).some((source) => /font-family/i.test(source) && [...svgTypefaces(parseSvgDocument(source))].some((name) => name.toLowerCase() === SERIF.toLowerCase()));
-}
-
-/** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */
-function progressAt(f: number, from: number, duration: number): number {
-  return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
-}
-
-/** Dense linear keyframes of an entrance-shaped value over the frames where it moves. */
-function motionTrack(property: "opacity" | "y" | "x" | "scaleX", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
-}
-
-/** Rounds a layout coordinate to a whole pixel as Blink's `ToRoundedVector2d` does (half away from zero). */
-function blinkPixelSnap(v: number): number {
-  return Math.sign(v) * Math.round(Math.abs(v));
-}
-
-/**
- * The inset panel (Film.tsx `Stage` for an `inset` stage, P2.6a): the format's inset region as a CSS box with a 1 px hairline
- * border, filled with the theme's surface colour (CSS paints the background under the border), the border on its own band,
- * rounded by the card radius, no shadow. The render sizes it border-box (measured: its border box is exactly the region,
- * 1152 to 1823 on the long frame). Drawn on a cut shot.
- */
-function insetPanel(ctx: LayoutCtx, id: string): Node[] {
-  const theme = BACKGROUND_THEMES[ctx.film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
-  const r = getInsetRegion(ctx.format, ctx.width, ctx.height);
-  const radius = ctx.layout.radius.card;
-  return [
-    { kind: "rect", id: `${id}-panel`, fill: rgbHex(theme.surface), radius, tracks: [], placement: { [ctx.format]: { x: r.x, y: r.y, w: r.w, h: r.h } } },
-    { kind: "rect", id: `${id}-panel-border`, radius: radius - 0.5, tracks: [], stroke: { color: cssColor(theme.hairline), width: 1 }, placement: { [ctx.format]: { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 } } },
-  ];
-}
-
-/** The frame a shot's panel is laid out in (src/dl/stagePanel.ts): the format's size and the layout's margins. */
-function panelFrame(ctx: LayoutCtx): PanelFrame {
-  return { width: ctx.width, height: ctx.height, format: ctx.format, margin: ctx.layout.margin };
-}
-
-/**
- * The content box of a panel whose border box is `border`: Film.tsx's inner column fills the panel inside its 1 px border,
- * border-box, so its content box is the box less the border and its padding on every side (a `frame` stage has neither: its
- * content box is its box).
- */
-function panelContentBox(border: { x: number; y: number; w: number; h: number }, stage: Shot["stage"], grid: number): { x: number; y: number; w: number; h: number } {
-  if (stage === "frame") return border;
-  const pad = panelPadding(stage, false, grid);
-  return { x: border.x + 1 + pad, y: border.y + 1 + pad, w: border.w - 2 - 2 * pad, h: border.h - 2 - 2 * pad };
-}
-
-/**
- * The column box a shot's blocks are laid out in once its panel stands at its target (measured: an inset's counter is centred in
- * the region, as this gives): the stage card on a `frame` stage, the inset region less its border and 3 grid padding on an
- * `inset` stage, and the stage card less its border and 5 grid padding on an `anchor` stage. The width and height checks of
- * nativeSupport read it before anything is measured.
- */
-function panelColumnBox(layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): { x: number; y: number; w: number; h: number } {
-  const { width, height } = FORMAT_SIZE[format];
-  const border = stage === "inset" ? getInsetRegion(format, width, height) : getStageCardRect(format, width, height, layout.margin, captions);
-  return panelContentBox(border, stage, layout.grid);
-}
-
-/** Where an inset panel's content is centred: the inset region's content box. */
-function insetContentRect(ctx: LayoutCtx): { x: number; y: number; w: number; h: number } {
-  return panelContentBox(getInsetRegion(ctx.format, ctx.width, ctx.height), "inset", ctx.layout.grid);
-}
-
-/**
- * The open and close of an inset panel on a shot that is not a cut (Film.tsx `Stage`, P2.6b, read from src/dl/stagePanel.ts):
- * the panel's opacity is `min(1, 1.4 * open) * (1 - close)`, `open` the ease-out-expo over the camera move from the shot's start
- * and `close` the same ease over the shot's last 420 ms; its content column fades in linearly from 55% of the move to its end, and
- * the blocks start their own entrance when that fade starts. Past the shot's last frame (the last shot, held under the end card)
- * the panel stays as Film.tsx froze it.
- */
-function insetMotion(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot): { panelTrack: ReturnType<typeof motionTrack>; contentTrack: ReturnType<typeof motionTrack>; contentStart: number } {
-  const at = (f: number) => stagePanelAt(ctx.film, timeline, t, Math.min(f, t.to - 1), panelFrame(ctx));
-  const openFrames = frames(MS.move, ctx.fps);
-  const fadeFrom = t.from + openFrames * CONTENT_FADE_START;
-  const fadeTo = t.from + openFrames;
-  return {
-    panelTrack: motionTrack("opacity", (f) => at(f).opacity, t.from, t.to),
-    contentTrack: motionTrack("opacity", (f) => at(f).contentIn, fadeFrom, fadeTo),
-    contentStart: at(t.from).contentStart,
-  };
 }
 
 /**
@@ -443,12 +211,6 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
     }
   });
   return layoutColumn(items, rect, ctx.layout.grid * PANEL_GAP_GRID);
-}
-
-/** A shot's text-card box: the frame inside its margins (Film.tsx `Stage` for a `frame` stage). */
-function stageRect(ctx: LayoutCtx) {
-  const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
-  return getStageCardRect(ctx.format, ctx.width, ctx.height, ctx.layout.margin, captions);
 }
 
 /**
@@ -491,7 +253,7 @@ function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: number; 
   const boxW = Math.min(maxContent, measure, rect.w);
   const starts = prettyLines(positions, boxW, fs);
   const lineH = Math.floor(type.lineHeight * fs * 64) / 64;
-  return { fs, em, font, rect, words, own, positions, boxW, starts, lineH, height: starts.length * lineH };
+  return { fs, em, font, words, own, positions, boxW, starts, lineH, height: starts.length * lineH };
 }
 
 /** Lays out a Body block from `top`: one text node per word at Chrome's positions, the block entering as one (rise and fade). */
@@ -586,7 +348,7 @@ function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBloc
   const sweepFrom = start + frames(MS.enter, ctx.fps);
   const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
   const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
-  const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted), font: "JetBrains Mono" };
+  const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted) };
   const node = svgDeviceNode(ctx, id, from, fit, attentionArcsAsset(block, colours, sweep, span.from, span.to, fit.viewport));
   if (noteText && node.kind === "group") {
     noteLines.forEach((line, k) => {
@@ -637,10 +399,10 @@ const MONO_ADVANCE_EM = 0.6;
  * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
  * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
  */
-function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean, wraps = false): string | undefined {
+function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
   if (!block.caption) return undefined;
   // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
-  if (wraps && firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
+  if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
   const available = panelColumnBox(layout, format, stage, captions).w;
   const size = Number(layout.label().fontSize);
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
@@ -651,7 +413,6 @@ function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format
  * Why a LayerStack cannot be laid out natively in its panel, or undefined: the stack plus the 2.5-grid gap and its label column
  * must fit the column (else Remotion shrinks the stack), and a named bar's label and dimension must fit one line in the bar
  * (else the text overflows or wraps). Neither is measured, so both are refused. Uses the mono advance, so it runs before any measuring.
- * (A counter that gains a digit, moving the centred stack, is drawn since P2.5d.)
  */
 function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
   const available = panelColumnBox(layout, format, stage, captions).w;
@@ -686,18 +447,6 @@ function layerStackTooTall(block: { layers?: Array<string | { label: string; dim
   const available = panelColumnBox(layout, format, stage, captions).h;
   const needed = rows * layout.px(28) + (rows - 1) * layout.px(6);
   return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
-}
-
-/**
- * The lines an uppercase mono label (a TokenStrip caption, an AttentionArcs or Distribution note) wraps to in a column `available`
- * wide: its widths are Chrome's (the mono advance Chrome uses at this size) with the 0.14 em letter spacing after every glyph.
- * A text that does not fit one line and has a character whose breaks are not known is refused when emitted.
- */
-function wrapCaption(ctx: LayoutCtx, text: string, available: number, font: string, size: number): LabelLine[] {
-  const measure = (t: string) => ctx.width_({ text: t, font, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size });
-  const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
-  if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
-  return lines;
 }
 
 /**
@@ -746,7 +495,7 @@ function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; caption?: s
   const wrapped = caption ? wrapCaption(ctx, caption, width, font, labelSize) : [];
   const lines = wrapped.length === 1 ? [{ text: caption, width: captionW }] : wrapped;
   const height = rowsH + (caption ? 2 * g + labelM.height * lines.length : 0);
-  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, caption, captionW, captionLines: lines, rowsH, width, height };
+  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, captionLines: lines, rowsH, width, height };
 }
 
 /**
@@ -832,18 +581,6 @@ function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: n
   };
 }
 
-/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent (the vendored fonts have no line gap). */
-function blinkNormalLineHeight(m: LineMetrics): number {
-  return Math.round(m.ascent) + Math.round(m.descent);
-}
-
-/** A box's edges as Blink paints its background and border: each edge rounded to a whole pixel. */
-function snapBox(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number } {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
-}
-
 /**
  * Lays out a LayerStack (devices.tsx `LayerStack`, P2.5c) in `box`, the height its column leaves it (`flex: 1`): a stack of
  * equal bars (`flex: 1`, a 6 px gap and a 28 px minimum for named layers, 3 px and 3 px otherwise) as wide as 640 px (named) or
@@ -889,7 +626,6 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
   const stepAt = (f: number) => Math.min(rows - 1, Math.floor(Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * rows));
   const litBar = (step: number) => (named.length > 0 ? rows - 1 - step : step);
-  const counterOf = (step: number) => (named.length > 0 ? step + 1 : litBar(step) + 1);
   const steps: Array<{ step: number; from: number; to: number }> = [];
   for (let f = span.from; f < span.to; f++) {
     const step = stepAt(f);
@@ -899,7 +635,7 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   }
   // The label column is as wide as its widest line at each step (`flex: none`), so a counter that gains a digit at 10 widens
   // it and moves the centred stack (P2.5d): the stack is drawn once per column width, each over the frames that width holds.
-  const colW = (step: number) => Math.max(labelW(top), labelW(bottom), labelW(counterText(counterOf(step))));
+  const colW = (step: number) => Math.max(labelW(top), labelW(bottom), labelW(counterText(step + 1)));
   const variants: Array<{ colW: number; from: number; to: number; steps: typeof steps }> = [];
   for (const st of steps) {
     const w = colW(st.step);
@@ -979,7 +715,7 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
     for (const st of v.steps) {
       const lit = litBar(st.step);
       children.push(group(`${id}-s${st.from}`, st.from, st.to, [
-        labelText(`${id}-s${st.from}-counter`, counterText(counterOf(st.step)), accent, itemTop(1)),
+        labelText(`${id}-s${st.from}-counter`, counterText(st.step + 1), accent, itemTop(1)),
         { kind: "rect", id: `${id}-s${st.from}-tab`, fill: accent, radius: px(1), tracks: [], placement: { [ctx.format]: { x: left - px(14), y: box.y + (lit / rows) * stackH, w: px(5), h: px(10) } } },
       ]));
     }
@@ -995,8 +731,8 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   };
 }
 
-/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box (the stage's, by default), shared by its nodes and its height in a column. */
-function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, box?: { x: number; y: number; w: number; h: number }) {
+/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box, shared by its nodes and its height in a column. */
+function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, rect: { x: number; y: number; w: number; h: number }) {
   const type = ctx.layout.type(block.size ?? "headline");
   const fs = type.fontSize;
   const em = parseFloat(type.letterSpacing) || 0;
@@ -1004,7 +740,6 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   const lineH = type.lineHeight * fs;
   const colGap = 0.28 * fs;
   const rowGap = 0.06 * fs;
-  const rect = box ?? stageRect(ctx);
   const measure = (text: string) => ctx.width_({ text, font, size: fs, letterSpacing: em * fs });
   const words = parseHeadline(block.text, block.accentWord).map((t) => {
     const [, core, tail] = t.accent ? (/^(.*?)([^\p{L}\p{N}]*)$/u.exec(t.word) ?? ["", t.word, ""]) : ["", t.word, ""];
@@ -1025,10 +760,9 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   return { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH };
 }
 
-/** Lays out a TextReveal block (centred in the stage or in `box`, or from `columnTop` in a column): per-word text nodes with their entrance, and the accent word's underline. */
-function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, columnTop?: number, box?: { x: number; y: number; w: number; h: number }): Node[] {
-  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH } = textRevealLayout(ctx, block, box);
-  const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
+/** Lays out a TextReveal block in `box` from `top`: per-word text nodes with their entrance, and the accent word's underline. */
+function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, top: number, box: { x: number; y: number; w: number; h: number }): Node[] {
+  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows } = textRevealLayout(ctx, block, box);
   // The block's max-content width: every word on one row, summed exactly as a row's width is.
   const maxContent = words.reduce((sum, w, i) => (i === 0 ? w.width : sum + (colGap + w.width)), 0);
   const blockW = Math.min(maxContent, rect.w);
@@ -1140,7 +874,7 @@ function statCounterHeight(ctx: LayoutCtx): number {
 }
 
 /** Lays out a StatCounter block: one group per displayed value (number, suffix, label) inside the block's entrance. */
-function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, columnTop?: number): Node {
+function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, top: number): Node {
   const numSize = ctx.layout.type("headline").fontSize * 0.9;
   const numFont = monoId(700);
   const numLs = -0.03 * numSize;
@@ -1158,8 +892,6 @@ function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label
   const suffixW = suffix ? ctx.width_({ text: suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
   const suffixTrim = suffix.replace(/^\s+/, "");
   const suffixLead = suffix ? suffixW - ctx.width_({ text: suffixTrim || suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
-  const blockH = numM.height + gap + labM.height;
-  const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
   const from = start + frames(MS.stagger * index, ctx.fps);
   const countFrames = frames(900, ctx.fps);
   const value = (f: number) => Math.round(block.to * progressAt(f, from, countFrames));
@@ -1335,7 +1067,7 @@ function anchorPanel(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot, span: 
   const contentStart = at(t.from).contentStart;
   const children: Node[] = runs.map((run, k): Node => {
     const rid = runs.length === 1 ? `${id}-panel` : `${id}-p${k}`;
-    const border = panelBorderBox(run.panel.rect);
+    const border = snappedPanelRect(run.panel.rect);
     const shadow = panelShadow(`${rid}-shadow`, border, radius);
     ctx.extras.assets.push(shadow.asset);
     ctx.extras.files.push(shadow.file);
@@ -1426,7 +1158,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
     { kind: "video", id: `${id}-video`, asset: assetId, frames, tracks: [], placement: { [ctx.format]: heroMediaRect(panel.w, panel.h, probe.width, probe.height, panel.x, panel.y) } },
     {
-      // `heroScrimGradient` writes each stop at a whole percent.
+      // Each stop sits at a whole percent, as the hero's CSS gradient wrote it.
       kind: "rect", id: `${id}-scrim`, radius: 0, tracks: [],
       gradient: { stops: heroLayout.scrimStops.map((s) => ({ offset: Math.round(s.offset * 100) / 100, color: hexAlpha(canvas, s.alpha) })) },
       placement: full,
@@ -1522,12 +1254,6 @@ function threeStageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFra
 /** Whether a scene places any picture (raster asset), which makes its document `aideos.render/3`. */
 function hasPictures(scene: Scene): boolean {
   return [scene.background, ...scene.props].some((a) => a?.raster !== undefined);
-}
-
-/** The film's scene. The native renderer emits scene films only, and nativeSupport refuses the rest before any emit. */
-function sceneOf(film: Film): Scene {
-  if (!film.scene) throw new Error(`film "${film.id}" has no scene; the native renderer emits scene films only`);
-  return film.scene;
 }
 
 /** Emits the overlay and stage for one format, given a text measurer callback pair and, for a Three film, its emitted stage. */
@@ -1791,12 +1517,7 @@ function nodeGraphStagePart(input: Parameters<typeof emitNodeGraphCanvas>[0] & {
   };
 }
 
-/**
- * The Geist weight the Remotion render actually draws the captions in: KineticSubtitles asks for 700, but
- * `tokens.ts` loads Geist at 300 to 600 only, so the browser falls back to the heaviest loaded face (600).
- * The native renderer matches what the Remotion render shows, so parity holds; loading 700 in `tokens.ts`
- * would change that render and is a separate decision.
- */
+/** The Geist weight of the captions, frozen in the native goldens: KineticSubtitles asked for 700, but Chrome drew the heaviest loaded face (600). */
 const CAPTION_FONT_WEIGHT = 600;
 
 /**
@@ -1805,7 +1526,7 @@ const CAPTION_FONT_WEIGHT = 600;
  * the resolved placement changes (it is read at a phrase's first word, as `captionPlacementAt` does). Null when
  * the film has captions off or no words. Line breaking and the card are the native evaluator's job.
  */
-function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CardWord[], accent: string, total: number): Node | null {
+function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
   if (film.subtitles === false || film.captions === "off") return null;
   const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
   if (words.length === 0) return null;
@@ -1830,12 +1551,6 @@ function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], c
   };
 }
 
-/** The film's chapters that no shot in the timeline belongs to. */
-function uncoveredChapters(film: Film, timeline: TimedShot[]): string[] {
-  const covered = new Set(timeline.map((t) => Math.min(t.chapter, film.chapters.length - 1)));
-  return film.chapters.filter((_, i) => !covered.has(i));
-}
-
 /** The rail's chapters: one per film chapter, spanning the shots the timeline assigns to it. */
 function railChapters(film: Film, timeline: TimedShot[], storyFrames: number) {
   const n = film.chapters.length;
@@ -1849,186 +1564,8 @@ function railChapters(film: Film, timeline: TimedShot[], storyFrames: number) {
   return spans as Array<{ title: string; startFrame: number; endFrame: number }>;
 }
 
-/** The narration file the Remotion soundtrack plays (the retimed copy when the film is sped up or slowed). */
-export function voiceoverSource(film: Film): string {
-  const src = film.voiceover?.src ?? "";
-  const speed = film.voiceover?.speed ?? 1;
-  return Math.abs(speed - 1) > 0.001 ? film.voiceover?.retimedSrc || getRetimedAudioRelPath(src, speed) : src;
-}
-
-/** A file extension including its dot, or an empty string. */
-function extOf(p: string): string {
-  const m = /\.[A-Za-z0-9]+$/.exec(p.split(/[?#]/)[0]);
-  return m ? m[0].toLowerCase() : "";
-}
-
-/** The film's audio resolved for the IR: assets, clips with every gain as a per-frame envelope, and the source files. */
-export interface ResolvedAudio {
-  assets: Asset[];
-  clips: RenderIr["audio"];
-  sources: Array<{ path: string; source: string }>;
-}
-
-/**
- * Why the film's audio cannot be mixed natively: music sections that name a file inside a library section mix
- * (`mixSections` resolves every section as a library item, so Remotion's soundtrack cannot play such a film either).
- * Imported footage sound (an audio clip linked to a video clip, P2.7b) is a timeline clip like any other.
- */
-function audioReasons(film: Film): string[] {
-  const reasons: string[] = [];
-  const soundtrack = normalizeFilmSoundtrack(film);
-  if (usesSectionMixer(soundtrack)) {
-    const loose = soundtrack.sections.filter((section) => !isLibrarySource(section));
-    if (loose.length) reasons.push(`music sections that name a file (${loose.map((section) => section.item).join(", ")}) inside a library soundtrack cannot be mixed`);
-  }
-  return reasons;
-}
-
-/** The IR id of a timeline audio clip: its channel names the review bus it belongs to (see backend/review/music.ts). */
-function audioClipIrId(channel: string, index: number): string {
-  return `${channel === "voiceover" ? "voice" : channel}-clip-${index}`;
-}
-
-/**
- * Resolves the soundtrack exactly as Soundtrack.tsx plays it in the delivered format, with the props the delivered
- * compositions pass (src/dl/runtime.ts: the film's voiceover, its legacy music source and `compositionMusicVolume`).
- * The narration spine with its head and tail ramps (`voiceLevel`), unless voiceover clips replace it; the end card's
- * spoken line; each library music section with its gain, equal-power envelope and speech ducking (`mixSections`,
- * `sectionEnvelope`, `speechGain`), or else the legacy bed (`film.music`, `film.audio` or the first path-only section)
- * from frame 0 under `calculateDuckingVolume`; each timeline audio clip (`film.audioClips`) in its Sequence, trimmed and
- * retimed as Remotion plays it, music ducked under the legacy speech and every other channel on the narration ramps;
- * each library effect at its capped gain (`effectGain`), a transition effect ducked under the measured speech
- * (`effectDuckGain`); and each legacy effect at its own volume. Every clip has gain 1 and carries its level in the
- * envelope, so it reads the same whether a mixer multiplies the envelope by the gain or takes it as the gain. The
- * envelope joins the per-frame values linearly; Remotion's Audio tag rounds each to a step of 1/97 and holds it for a
- * whole decoder packet from the packet's start, so its ramps (head, tail and duck) land up to a packet away
- * (legacy_audio_native.journey.ts measures both). Given a footage prober, the sound of footage pictures is added too
- * (`footageSounds`: each unmuted imported video clip's own sound track and each footage hero's); without one it is left out
- * (the review's narration and music buses never hold it).
- */
-export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTimeline>, probeFootage?: FootageProber): ResolvedAudio {
-  const fps = film.fps;
-  const story = delivery.storyFrames;
-  const total = delivery.totalFrames;
-  const card = delivery.card;
-  const out: ResolvedAudio = { assets: [], clips: [], sources: [] };
-  const add = (id: string, src: string, clip: Omit<RenderIr["audio"][number], "id" | "asset" | "gain">) => {
-    const path = `audio/${id}${extOf(src)}`;
-    out.assets.push({ kind: "audio", id, path });
-    out.sources.push({ path, source: src });
-    out.clips.push({ id, asset: id, gain: 1, ...clip });
-  };
-  const envelope = (gainAt: (filmFrame: number) => number, from: number, to: number) => linearKeyframes((f) => Math.min(4, Math.max(0, gainAt(f))), from, to);
-  const level = film.voiceover?.volume ?? 1;
-  const soundtrack = normalizeFilmSoundtrack(film);
-  const sectionMix = usesSectionMixer(soundtrack);
-  const effectMix = Boolean(film.soundtrack?.sfx.some(isLibrarySource));
-  const primarySection = soundtrack.sections[0];
-  const musicSrc = (film.music?.src ?? film.audio?.src ?? "").trim() || primarySection?.src || primarySection?.item || "";
-  const musicVolume = compositionMusicVolume(film);
-  const timelineClips = film.audioClips ?? [];
-  const voiceClips = timelineClips.filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
-  // A primary music clip that repeats the legacy bed plays once (as the bed).
-  const duplicateBedId = timelineClips.find((clip) =>
-    (clip.id === "clip-music-main" || clip.id === "clip-music-section-0") && clip.channel === "music" &&
-    clip.src === musicSrc && clip.position === 0 && (clip.start ?? 0) === 0)?.id;
-
-  if (film.voiceover?.src && !voiceClips.length) {
-    add("voiceover", voiceoverSource(film), { startFrame: 0, durationFrames: story, sourceStartMs: 0, gainEnvelope: envelope((f) => voiceLevel(f, level, story), 0, story) });
-  }
-  if (card && film.endCardVoice?.src && card.lineFrom !== null && card.lineFrom < card.to) {
-    add("end-card-voice", film.endCardVoice.src, { startFrame: card.lineFrom, durationFrames: card.to - card.lineFrom, sourceStartMs: 0, gainEnvelope: envelope(() => level, card.lineFrom, card.lineFrom) });
-  }
-
-  // The voice the library music and effects duck under: the measured speech, plus the end card's line.
-  const measuredVoice = buildVoiceTimeline([
-    ...soundtrack.speech.map((i) => ({ startSec: i.startSec, endSec: Math.min(i.endSec, story / fps) })),
-    ...(card && film.endCardVoice && card.lineFrom !== null
-      ? [{ startSec: card.lineFrom / fps, endSec: Math.min(card.to / fps, card.lineFrom / fps + film.endCardVoice.durationSec) }]
-      : []),
-  ]);
-  // The voice the legacy bed and music clips duck under: the measured speech, else the voiceover clips, else the narrated shots; plus the end card's line.
-  const legacySpeech = soundtrack.speech.length ? [...soundtrack.speech]
-    : voiceClips.length ? voiceClips.map((clip) => ({ startSec: clip.position, endSec: clip.position + (clip.end - (clip.start ?? 0)) / (clip.speed ?? 1) }))
-    : buildTimeline(film).filter((t) => Boolean(t.shot.scriptText)).map((t) => ({ startSec: t.from / fps, endSec: t.to / fps }));
-  if (card && film.endCardVoice && card.lineFrom !== null) {
-    legacySpeech.push({ startSec: card.lineFrom / fps, endSec: card.lineFrom / fps + film.endCardVoice.durationSec });
-  }
-  const legacyVoice = buildVoiceTimeline(legacySpeech);
-  const legacyMusicGain = (f: number, musicLevel: number, duck: boolean) =>
-    calculateDuckingVolume({ frame: f, fps, totalFrames: total, musicVolume: musicLevel, duckUnderVoiceover: duck, voice: legacyVoice });
-
-  if (sectionMix) {
-    mixSections(soundtrack, delivery).forEach((section, i) => {
-      // The native mixer upmixes a mono source at -3.01 dB itself, so the same factor folded into the section's gain for frame audio comes out.
-      const sectionLevel = section.gain * (section.sourceChannels === 1 ? Math.SQRT2 : 1);
-      const gain = (f: number) => sectionLevel * sectionEnvelope(section, f - section.from) *
-        (section.duck ? speechGain(f / fps, measuredVoice, soundtrack.mix, story / fps) : dbGain(soundtrack.mix.musicOnlyGainDb));
-      add(`music-${i}`, section.src, {
-        startFrame: section.from, durationFrames: section.durationInFrames, sourceStartMs: (section.trimBefore / fps) * 1000,
-        gainEnvelope: envelope(gain, section.from, section.from + section.durationInFrames),
-      });
-    });
-  } else if (musicSrc) {
-    // An unsequenced Audio tag: it plays from frame 0 to the end of the delivered video (or of its source).
-    const duck = primarySection?.duckUnderVoiceover ?? film.music?.duckUnderVoiceover ?? true;
-    const trimBefore = Math.round((primarySection?.offsetSec ?? film.audio?.trimBefore ?? 0) * fps);
-    add("music-bed", musicSrc, { startFrame: 0, durationFrames: total, sourceStartMs: (trimBefore / fps) * 1000, gainEnvelope: envelope((f) => legacyMusicGain(f, musicVolume, duck), 0, total) });
-  }
-
-  timelineClips.forEach((clip, i) => {
-    const channel = clip.channel ?? "voiceover";
-    if (clip.id === duplicateBedId || (sectionMix && channel === "music") || (effectMix && channel === "sfx")) return;
-    const speed = clip.speed ?? 1;
-    const start = clip.start ?? 0;
-    const startFrame = Math.round(clip.position * fps);
-    const music = channel === "music";
-    // A music clip that reaches the end of the story plays on under the end card to the end of the delivered video.
-    const sequenceFrames = music && card && clip.position + (clip.end - start) >= story / fps - 0.05
-      ? Math.round(total) - startFrame
-      : Math.max(1, Math.round(clip.end * fps) - Math.round(start * fps));
-    const frames = Math.min(sequenceFrames, total - startFrame);
-    if (frames <= 0) return;
-    const clipLevel = (clip.volume ?? 1) * (music ? musicVolume : level);
-    const src = Math.abs(speed - 1) > 0.001 ? clip.retimedSrc || getRetimedAudioRelPath(clip.src, speed) : clip.src;
-    const gain = music ? (f: number) => legacyMusicGain(f, clipLevel, true) : (f: number) => voiceLevel(f, clipLevel, story);
-    add(audioClipIrId(channel, i), src, {
-      startFrame, durationFrames: frames, sourceStartMs: (Math.round(start * fps) / fps) * 1000,
-      gainEnvelope: envelope(gain, startFrame, startFrame + frames),
-    });
-  });
-
-  const narrationPeakDb = (soundtrack.narrationPeakDb ?? -1) + 20 * Math.log10(level || 1e-10);
-  soundtrack.sfx.forEach((sfx, i) => {
-    const startFrame = Math.round(sfx.timeSec * fps);
-    if (startFrame >= total) return;
-    if (!isLibrarySource(sfx)) {
-      // A legacy effect plays its own file at its own volume for its stated length (1 s when it states none).
-      const frames = Math.min(Math.max(1, Math.ceil((sfx.durationSec ?? LEGACY_EFFECT_SEC) * fps)), total - startFrame);
-      const volume = sfx.volume ?? 1;
-      add(`sfx-${i}`, sfx.src || sfx.item, { startFrame, durationFrames: frames, sourceStartMs: 0, gainEnvelope: envelope(() => volume, startFrame, startFrame + frames) });
-      return;
-    }
-    const item = soundtrackItem(sfx.item, sfx.sha256);
-    // A library recording plays from where it becomes audible, so it is heard on its change; a film's own file, and every effect of a film finished before that rule, plays from its start.
-    const onsetSec = sfx.src || soundtrack.mix.effectStart === "file" ? 0 : item.onsetSec ?? 0;
-    const frames = Math.min(Math.max(1, Math.ceil((item.durationSec - onsetSec) * fps)), total - startFrame);
-    const g = effectGain(sfx, soundtrack.mix, narrationPeakDb);
-    const gain = (f: number) => g * effectDuckGain(sfx, f / fps, measuredVoice, soundtrack.mix);
-    add(`sfx-${i}`, sfx.src || soundtrackItemSrc(item), { startFrame, durationFrames: frames, sourceStartMs: onsetSec * 1000, gainEnvelope: envelope(gain, startFrame, startFrame + frames) });
-  });
-
-  if (probeFootage) {
-    for (const sound of footageSounds(film, buildTimeline(film), { fps, storyFrames: story, totalFrames: total }, probeFootage)) {
-      add(sound.id, sound.src, { startFrame: sound.startFrame, durationFrames: sound.durationFrames, sourceStartMs: sound.sourceStartMs, gainEnvelope: envelope(() => sound.gain, sound.startFrame, sound.startFrame) });
-    }
-  }
-  return out;
-}
-
 /** The last frame the scene shows in a format: the story holds its last frame through the end card, and the scene its own. */
-function sceneLastFrame(film: Film, format: NativeFormat): number {
-  const scene = sceneOf(film);
+function sceneLastFrame(film: Film, format: NativeFormat, scene: Scene): number {
   const storyLast = Math.max(0, deliveryTimeline(film, format).storyFrames - 1);
   return Math.min(storyLast, scene.durationFrames - 1);
 }
@@ -2050,7 +1587,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   }
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
-  const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format) + 1) : undefined;
+  const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1) : undefined;
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),
@@ -2103,18 +1640,3 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   for (const a of resolveAudio(input.film, delivery, input.probeFootage).sources) files.push({ path: a.path, from: input.resolvePath(a.source) });
   return { ir: checked.ir, files };
 }
-
-/** Exposed for tests: an IR track's value at a frame, with the R2 evaluator's semantics for the eases the emitter writes. */
-export function sampleTrack(keys: Keyframe[], frame: number): number {
-  if (frame <= keys[0].frame) return keys[0].value;
-  const lastKey = keys[keys.length - 1];
-  if (frame >= lastKey.frame) return lastKey.value;
-  let i = 0;
-  while (keys[i + 1].frame <= frame) i++;
-  const a = keys[i];
-  const b = keys[i + 1];
-  const t = (frame - a.frame) / (b.frame - a.frame);
-  const ease = a.ease === "spline" ? "linear" : a.ease;
-  return a.value + (b.value - a.value) * applySvgEasing(ease as SvgEasing, t);
-}
-

@@ -11,8 +11,7 @@
  * Used by: backend/timeline/drag_machine.ts, backend/timeline/layer_engine.ts, editor/src/components/TimelineEditor.tsx.
  */
 
-import type { Film } from "../../src/dl/schema";
-import type { Clip } from "../../src/dl/layeredSchema";
+import type { LayeredFilm } from "../../src/dl/layeredSchema";
 
 export interface SnapTarget {
   timeSec: number;
@@ -48,11 +47,11 @@ export function gridStepForZoom(pxPerSec: number): number {
 }
 
 /**
- * Collect all candidate snap targets across the film or layered film, excluding ignored clip ids.
+ * Collect all candidate snap targets across the layered film, excluding ignored clip ids.
  * `pxPerSec` controls how dense the background time grid is; omit it to keep the legacy 1s grid.
  */
 export function collectSnapTargets(
-  film: Film | { shots?: any[]; clips?: any[] },
+  film: Pick<LayeredFilm, "clips">,
   playheadSec: number,
   totalDurationSec: number,
   ignoreIds: string[] = [],
@@ -65,38 +64,17 @@ export function collectSnapTargets(
   ];
 
   const ignore = new Set(ignoreIds);
-  let accumulated = 0;
+  // A dragged clip's linked partner is ignored too, otherwise the pair snaps to itself.
+  for (const clip of film.clips) {
+    if (ignore.has(clip.id) && clip.linkedClipId) ignore.add(clip.linkedClipId);
+  }
+  for (const clip of film.clips) {
+    const startSec = clip.position;
+    const endSec = startSec + (clip.end - clip.start);
 
-  if (Array.isArray((film as any).clips)) {
-    const clips = (film as any).clips as Clip[];
-    // A dragged clip's linked partner is ignored too, otherwise the pair snaps to itself.
-    for (const clip of clips) {
-      if (ignore.has(clip.id) && clip.linkedClipId) ignore.add(clip.linkedClipId);
-    }
-    for (const clip of clips) {
-      const startSec = clip.position;
-      const endSec = startSec + (clip.end - clip.start);
-
-      if (!ignore.has(clip.id)) {
-        targets.push({ timeSec: startSec, type: "boundary", sourceId: clip.id, label: `${clip.id} start` });
-        targets.push({ timeSec: endSec, type: "boundary", sourceId: clip.id, label: `${clip.id} cut` });
-      }
-    }
-  } else if (Array.isArray(film.shots)) {
-    for (const shot of film.shots) {
-      const rawDur =
-        shot.end !== undefined && shot.start !== undefined && shot.end > shot.start
-          ? shot.end - shot.start
-          : shot.dur || 3;
-      const startSec = shot.position ?? shot.startSec ?? accumulated;
-      const endSec = startSec + rawDur;
-
-      if (!ignore.has(shot.id)) {
-        targets.push({ timeSec: startSec, type: "boundary", sourceId: shot.id, label: `${shot.id} start` });
-        targets.push({ timeSec: endSec, type: "boundary", sourceId: shot.id, label: `${shot.id} cut` });
-      }
-
-      accumulated = Math.max(accumulated, endSec);
+    if (!ignore.has(clip.id)) {
+      targets.push({ timeSec: startSec, type: "boundary", sourceId: clip.id, label: `${clip.id} start` });
+      targets.push({ timeSec: endSec, type: "boundary", sourceId: clip.id, label: `${clip.id} cut` });
     }
   }
 

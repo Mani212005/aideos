@@ -94,11 +94,6 @@ export class TaskQueue {
     return pending.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  /** Lists all registered tasks in reverse chronological order. */
-  listAllTasks(): AgentTask[] {
-    return Array.from(this.tasks.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }
-
   /** Transitions a pending task to claimed status for a specific agent. */
   claimTask(id: string, agentId = "agent"): AgentTask {
     const task = this.requireTask(id);
