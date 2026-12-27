@@ -57,7 +57,7 @@ test("an un-eased camera has no burst: lower peak zoom step, lower acceleration,
   assert.ok(smooth.peakPanSpeed < eased.peakPanSpeed, "peak pan speed did not drop");
   assert.ok(smooth.peakPanSpeed > 20, `pan speed ${smooth.peakPanSpeed} px/s is too small to read as a move`);
   assert.ok(smooth.peakZoomStep > 0.001, "zoom change per frame is too small to read as a move");
-  assert.ok(smooth.moveSeconds > eased.moveSeconds, "the camera should spend more time moving than stopped");
+  assert.ok(smooth.holdShare < eased.holdShare, "the camera should spend more time moving than stopped");
 });
 
 // Verifies velocity is continuous where a move meets a hold, so the camera eases to rest instead of braking at once.

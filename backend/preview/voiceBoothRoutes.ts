@@ -9,11 +9,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import type { Film } from "../../src/dl/schema";
 import { publishOwnNarration, splitScriptIntoSegments, writeNarrationTimings } from "../audio";
 import { buildDesign } from "../designSpec/build";
-import { retimeFilm } from "../filmRetime";
-import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord } from "../ownVoice";
-import { changeFilm, readStoredFilm } from "../pipeline/filmStore";
+import { assertFilmTakes, retimeFilm, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
+import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownNarration, ownVoiceState, type LineToRecord } from "../ownVoice";
+import type { SegmentAudioInfo } from "../pcm";
+import { changeFilm, readStoredFilm, readUneditedFilm } from "../pipeline/filmStore";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
@@ -592,11 +594,32 @@ function allLinesToRecord(pkgDir: string): LineToRecord[] {
   return [...linesToRecord(pkgDir, filmLines(pkgDir)), ...linesToRecord(pkgDir, shortLines(pkgDir)).map((entry) => ({ ...entry, short: true as const }))];
 }
 
+// What a film needs to know of a narration to follow it.
+function spineOf(segments: SegmentAudioInfo[], shotDurations: number[], totalSec: number): NarrationSpine {
+  return { lines: segments.map((segment) => segment.text), startOffsets: segments.map((segment) => segment.startOffset), shotDurations, totalSec };
+}
+
+// Says why the film cannot take the owner's recording, before its voice is replaced; null when it can.
+function refusedRecording(filmId: string, pkgDir: string, texts: string[]): string | null {
+  const stored = readStoredFilm(filmId);
+  if (!stored) return null;
+  const own = ownNarration(pkgDir, texts);
+  try {
+    assertFilmTakes(stored.film, spineOf(own.segments, own.shotDurations, own.totalSec));
+    return null;
+  } catch (error) {
+    if (error instanceof VoiceNotUsedError) return error.message;
+    throw error;
+  }
+}
+
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
 async function followNarration(filmId: string, narration: ReturnType<typeof publishOwnNarration>): Promise<string> {
-  if (!readStoredFilm(filmId)) return "";
-  const spine = { startOffsets: narration.segments.map((segment) => segment.startOffset), shotDurations: narration.shotDurations, totalSec: narration.totalAudioDuration };
-  const film = await changeFilm(filmId, (now) => retimeFilm(now, spine, { src: `videos/${filmId}/voiceover.wav`, volume: now.voiceover?.volume ?? 1, speed: 1 }), { owner: false });
+  const stored = readStoredFilm(filmId);
+  if (!stored) return "";
+  const spine = spineOf(narration.segments, narration.shotDurations, narration.totalAudioDuration), unedited = readUneditedFilm(filmId);
+  const follow = (now: Film) => retimeFilm(now, spine, { src: `videos/${filmId}/voiceover.wav`, volume: now.voiceover?.volume ?? 1, speed: 1 }, unedited);
+  const film = await changeFilm(filmId, (now) => follow(now).film, { owner: false, from: stored, uneditedFilm: follow(stored.film).uneditedFilm });
   if (film.shots.length !== spine.shotDurations.length) return " The film has other scenes than the script has lines, so they were stretched evenly: check the cuts.";
   if (!film.design || film.design.source === "templates" || !fs.existsSync(path.join(resolvePackageDir(filmId), "design", "design.json"))) return "";
   const built = buildDesign(filmId, film.design.source);
@@ -647,6 +670,8 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
   const awaited = awaitedLine(opts.filmId);
   const respoken = respeakFromRecording(opts.filmId, texts, () => { awaited?.beforeWriting(); keep(); });
   if (respoken) awaited?.done(respoken.at);
+  const refusal = respoken ? null : refusedRecording(opts.filmId, pkgDir, texts);
+  if (refusal) return { captions: { status: "waiting", message: refusal }, keptDir: null };
   const narration = respoken?.narration ?? publishOwnNarration(pkgDir, texts, keep);
   const left = linesToRecord(pkgDir, forShort).map((entry) => ({ ...entry, short: true as const }));
   const shortNote = left.length > 0 ? ` The Short words some lines differently, so it needs ${describeLines(left)}.` : "";

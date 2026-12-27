@@ -1,7 +1,8 @@
 /**
  * File Description: Exhaustive unit and invariant test suite for the Agent Director compilation engine.
- * Validates that long scripts (67+ beats across >12 sections) satisfy all 19 cinematic invariants
- * in src/dl/schema.ts without runtime crashes or heuristic repetition.
+ * Validates that long scripts (67+ beats across >12 sections) compile into a film that passes the cinematic invariants
+ * of src/dl/schema.ts (the compiler returns parseFilm) and keeps the rules the schema does not check: one cut per chapter,
+ * audio sync, and chapters and nodes filled to their caps.
  * Inputs and outputs: screenplay samples and film compiler -> invariant test assertions.
  * Used by: npm test.
  */
@@ -10,7 +11,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileFilmFromScreenplayAsync } from "./design";
 import type { SegmentAudioInfo } from "../audio";
-import { parseFilm } from "../../src/dl/schema";
 
 test("Agent Director: compiles 67-beat script across 16 sections without invariant violations", async () => {
   // Generate a realistic 67-beat script spanning 16 sections (13*4 + 3*5 = 67)
@@ -101,32 +101,10 @@ test("Agent Director: compiles 67-beat script across 16 sections without invaria
 
   const { film } = result;
 
-  // 1. Validate full parseFilm conformance (19 cinematic invariants)
-  const validated = parseFilm(film);
-  assert.ok(validated, "Film passes parseFilm with zero schema errors");
+  // The compiler returns parseFilm(...), so the schema's own rules (chapter, node and edge limits, the first cut, device
+  // rotation, the device hold and the 90 s spine and beat limits) already hold here; these are the rules it does not check.
 
-  // 2. Invariant: Chapter cap (<= 12)
-  assert.ok(
-    film.chapters.length >= 1 && film.chapters.length <= 12,
-    `Chapters must be between 1 and 12, got: ${film.chapters.length}`,
-  );
-
-  // 3. Invariant: Canvas node bounds (2 <= nodes <= 24)
-  assert.ok(
-    film.canvas.nodes.length >= 2 && film.canvas.nodes.length <= 24,
-    `Canvas nodes must be between 2 and 24, got: ${film.canvas.nodes.length}`,
-  );
-
-  // 4. Invariant: Canvas edge bounds (1 <= edges <= 48)
-  assert.ok(
-    film.canvas.edges.length >= 1 && film.canvas.edges.length <= 48,
-    `Canvas edges must be between 1 and 48, got: ${film.canvas.edges.length}`,
-  );
-
-  // 5. Invariant: First shot cut
-  assert.equal(film.shots[0].move, "cut", "First shot must have move: 'cut'");
-
-  // 6. Invariant: Chapter cuts alignment
+  // 1. Invariant: Chapter cuts alignment
   const cutShots = film.shots.filter((s) => s.move === "cut");
   assert.equal(
     cutShots.length,
@@ -134,57 +112,7 @@ test("Agent Director: compiles 67-beat script across 16 sections without invaria
     `Number of cut shots (${cutShots.length}) must equal number of chapters (${film.chapters.length})`,
   );
 
-  // 7. Invariant: Device rotation (no device follows itself)
-  let lastDevice: string | null = null;
-  film.shots.forEach((shot, idx) => {
-    const device = shot.blocks.find((b) =>
-      [
-        "MatrixGrid",
-        "Distribution",
-        "TokenStrip",
-        "AttentionArcs",
-        "VectorSpace",
-        "LayerStack",
-        "ScaleBar",
-        "AnalogyInset",
-        "Plot",
-      ].includes(b.c as any),
-    );
-
-    if (device) {
-      assert.notEqual(
-        device.c,
-        lastDevice,
-        `Shot ${idx} (${shot.id}): device "${device.c}" follows itself without spine or beat in between`,
-      );
-      assert.ok(
-        shot.dur <= 25,
-        `Shot ${idx} (${shot.id}): device "${device.c}" duration ${shot.dur}s exceeds 25s limit`,
-      );
-      lastDevice = device.c;
-    } else if (shot.stage === "none" || shot.stage === "frame") {
-      lastDevice = null;
-    }
-  });
-
-  // 8. Invariant: Periodic spine breathing and text beats
-  let sinceCanvas = 0;
-  let sinceBeat = 0;
-  film.shots.forEach((shot, idx) => {
-    sinceCanvas = shot.stage === "none" ? 0 : sinceCanvas + shot.dur;
-    sinceBeat = shot.stage === "frame" ? 0 : sinceBeat + shot.dur;
-
-    assert.ok(
-      sinceCanvas <= 90,
-      `Shot ${idx} (${shot.id}): ${sinceCanvas}s away from canvas spine (limit 90s)`,
-    );
-    assert.ok(
-      sinceBeat <= 90,
-      `Shot ${idx} (${shot.id}): ${sinceBeat}s without text beat (limit 90s)`,
-    );
-  });
-
-  // 9. Invariant: Audio Sync. DIRECTOR_GUIDE.md's directing discipline asserts this in prose
+  // 2. Invariant: Audio Sync. DIRECTOR_GUIDE.md's directing discipline asserts this in prose
   // ("Every shot duration locks to the measured narration audio timing, +-50ms") but nothing in
   // this suite checked it: every other invariant here is about the film's own shape, not about
   // it staying locked to the narration spine that was actually measured and handed in.
@@ -220,9 +148,6 @@ test("Agent Director: handles boundary case of 1 section (satisfying min 2 nodes
     slug: "single-focus",
   });
 
-  const validated = parseFilm(film);
-  assert.ok(validated);
-  assert.ok(film.canvas.nodes.length >= 2, "Must create at least 2 nodes");
   assert.equal(film.chapters.length, 1);
 });
 
@@ -251,9 +176,7 @@ test("Agent Director: handles boundary case of 32 sections (capping nodes to 24 
     slug: "large-scale",
   });
 
-  const validated = parseFilm(film);
-  assert.ok(validated);
-  assert.ok(film.chapters.length <= 12, `Chapters must be <= 12, got ${film.chapters.length}`);
-  assert.ok(film.canvas.nodes.length <= 24, `Nodes must be <= 24, got ${film.canvas.nodes.length}`);
-  assert.ok(film.canvas.edges.length <= 48, `Edges must be <= 48, got ${film.canvas.edges.length}`);
+  // The schema bounds these from above; the capping itself must fill both to the cap, not collapse below it.
+  assert.equal(film.chapters.length, 12);
+  assert.equal(film.canvas.nodes.length, 24);
 });
