@@ -182,15 +182,8 @@ export function putFilmBack(filmId: string, before: Snapshot, nowRev: string): v
   buildSvgSources();
 }
 
-/** The drawings of a film as they are now, by name. */
-export function readDrawings(filmId: string): Map<string, string> {
-  const dir = path.join(filmFolder(filmId), "visuals");
+/** The drawings in the folder of a film or of a copy, by name. */
+export function drawingsIn(folder: string): Map<string, string> {
+  const dir = path.join(folder, "visuals");
   return new Map(filesIn(dir, ".svg").map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
-}
-
-/** The names of the drawings that differ between a snapshot and the film's package now. */
-export function changedDrawings(filmId: string, snapshot: Snapshot): string[] {
-  const [before, now] = [path.join(snapshot.dir, "visuals"), path.join(filmFolder(filmId), "visuals")];
-  const read = (dir: string, name: string) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), "utf8") : null);
-  return [...new Set([...filesIn(before, ".svg"), ...filesIn(now, ".svg")])].filter((name) => read(before, name) !== read(now, name));
 }
