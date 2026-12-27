@@ -29,6 +29,11 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    ignore:
+      # CI and the hosted runtime use Node 22.
+      - dependency-name: "@types/node"
+        versions:
+          - "26.x"
     groups:
       npm-editor-minor-patch:
         patterns:
