@@ -230,7 +230,7 @@ export interface NativeRendererOptions {
 }
 
 /** Creates the native renderer adapter; one instance serves one render job. */
-export function createNativeRenderer(options: NativeRendererOptions = {}, deps: RenderProcessDeps & { statfs?: (p: string) => { bavail: number | bigint; bsize: number | bigint } } = {}): Renderer {
+export function createNativeRenderer(options: NativeRendererOptions = {}, deps: RenderProcessDeps = {}): Renderer {
   if (options.emit && options.showRail !== undefined) throw new Error("createNativeRenderer: showRail applies when the renderer emits the IR; a supplied emit must apply it itself");
   const binary = options.binary ?? nativeRendererBinary();
   let stageDir: string | undefined;

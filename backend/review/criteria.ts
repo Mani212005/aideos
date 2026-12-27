@@ -13,12 +13,12 @@ import type { Loudness, Silence } from "./media";
 import type { RenderFacts } from "./renderFacts";
 import type { FilmFacts } from "./source";
 import { matchesScheduledCaption } from "./ocr";
+import { norm } from "../sceneKit/text";
 import { evaluateCaptionHudCollision, type CaptionHudZone } from "./captionRegion";
 import {
   captionMatch,
   chanceNearWordStarts,
   cutsThroughWords,
-  normalizeWord,
   pauses,
   shareNearWordStarts,
   spokenNumbers,
@@ -220,11 +220,11 @@ function cueStartSec(
   range?: { startSec?: number; endSec?: number },
 ): number | null {
   if (!narration?.timed) return null;
-  const cueWords = cue.split(/\s+/).map(normalizeWord).filter(Boolean);
+  const cueWords = cue.split(/\s+/).map(norm).filter(Boolean);
   if (!cueWords.length) return null;
   const matches: number[] = [];
   for (let i = 0; i <= narration.words.length - cueWords.length; i++) {
-    if (cueWords.every((word, offset) => normalizeWord(narration.words[i + offset].word) === word)) {
+    if (cueWords.every((word, offset) => norm(narration.words[i + offset].word) === word)) {
       matches.push(narration.words[i].start);
     }
   }

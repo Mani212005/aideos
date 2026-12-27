@@ -8,6 +8,7 @@ import { environment } from "./env";
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { execFileSyncBounded } from "./proc";
+import type { StatFs } from "./farm/resources";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +22,7 @@ export interface RenderCommand {
 }
 
 export interface RenderProcessDeps {
-  statfs?: (p: string) => { bavail: number | bigint; bsize: number | bigint };
+  statfs?: StatFs;
   killGraceMs?: number;
 }
 

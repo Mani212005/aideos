@@ -16,7 +16,9 @@ import { environment } from "../env";
 import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { spawn } from "node:child_process";
 import { THRESHOLDS } from "./thresholds";
-import { normalizeWord, parseCaptionNumericValue, spokenNumericValues } from "./speech";
+import { histogramQuantile } from "./pixels";
+import { parseCaptionNumericValue, spokenNumericValues } from "./speech";
+import { norm } from "../sceneKit/text";
 
 /** One word tesseract found, in pixels of the sampled frame. */
 export interface OcrWord {
@@ -297,16 +299,8 @@ export function boxContrast(gray: Uint8Array, width: number, height: number, w: 
     }
   }
   if (n === 0) return 21;
-  const at = (p: number) => {
-    let seen = 0;
-    for (let v = 0; v < 256; v++) {
-      seen += bins[v];
-      if (seen >= p * n) return v;
-    }
-    return 255;
-  };
-  const lo = luminance(at(0.02));
-  const hi = luminance(at(0.98));
+  const lo = luminance(histogramQuantile(bins, n, 0.02));
+  const hi = luminance(histogramQuantile(bins, n, 0.98));
   return (hi + 0.05) / (lo + 0.05);
 }
 
@@ -318,13 +312,9 @@ function overlapping(a: OcrWord, b: OcrWord, ratio: number): boolean {
   return (ix * iy) / Math.min(a.width * a.height, b.width * b.height) > ratio;
 }
 
-// Keeps the words OCR read confidently enough to count, with at least one letter or digit.
-function confidentWords(words: OcrWord[]): OcrWord[] {
-  return words.filter((w) => w.conf >= THRESHOLDS.readability.confidenceMin && w.text.length > 1 && /[A-Za-z0-9]/.test(w.text));
-}
-
-// Keeps confident caption-region words, including single-character letters or digits (such as "A" in "Matrix A" or "1%" -> "1") when verifying scheduled captions.
-function confidentCaptionWords(words: OcrWord[], allowSingleChar: boolean): OcrWord[] {
+// Keeps the words OCR read confidently enough to count, with at least one letter or digit. Single characters count only when
+// allowed, for verifying scheduled captions (such as "A" in "Matrix A" or "1%" -> "1").
+function confidentWords(words: OcrWord[], allowSingleChar = false): OcrWord[] {
   return words.filter(
     (w) =>
       w.conf >= THRESHOLDS.readability.confidenceMin &&
@@ -338,13 +328,13 @@ export function matchesScheduledCaption(ocrText: string, scheduledText: string):
   const scheduledRaw = scheduledText.trim();
   const ocrRaw = ocrText.trim();
   if (!scheduledRaw || !ocrRaw) return false;
-  const scheduledTokens = new Set(scheduledRaw.split(/\s+/).map(normalizeWord).filter(Boolean));
+  const scheduledTokens = new Set(scheduledRaw.split(/\s+/).map(norm).filter(Boolean));
   const scheduledNums = new Set(spokenNumericValues(scheduledRaw));
   for (const part of scheduledRaw.split(/\s+/)) {
     const parsed = parseCaptionNumericValue(part);
     if (parsed !== null) scheduledNums.add(parsed);
   }
-  const ocrParts = ocrRaw.split(/\s+/).map((raw) => ({ raw, norm: normalizeWord(raw) })).filter((p) => p.norm.length > 0);
+  const ocrParts = ocrRaw.split(/\s+/).map((raw) => ({ raw, norm: norm(raw) })).filter((p) => p.norm.length > 0);
   if (ocrParts.length === 0) return false;
   let matched = 0;
   for (const part of ocrParts) {
@@ -386,7 +376,7 @@ export function analyzeSample(
   const isReel = width < height;
   const reelZone = T.captions.reelSafeZone;
   const allowSingleCharCaption = Boolean(captionRect || scheduledCaptionText);
-  const bandSource = captionWords ? confidentCaptionWords(captionWords, allowSingleCharCaption) : (allowSingleCharCaption ? confidentCaptionWords(words, true) : confident);
+  const bandSource = confidentWords(captionWords ?? words, allowSingleCharCaption);
   const band = captionRect === null
     ? []
     : bandSource.filter((w) => {

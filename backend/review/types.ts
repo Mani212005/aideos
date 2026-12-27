@@ -10,15 +10,11 @@
  * Used by: backend/review/review.ts, backend/review/criteria.ts.
  */
 import type { VideoFacts } from "../media/probe";
-import type { TimedWord } from "../pcm";
 import type { FilmDirection } from "../../src/dl/productionControls";
 import type { FormatPlanSourceKind } from "../reelCut/keptLook";
 
 /** Facts about the rendered file: one definition, beside the one probe that measures them. */
 export type { VideoFacts };
-
-/** A spoken word with its measured offsets in seconds (the shared TimedWord). */
-export type ReviewWord = TimedWord;
 
 /** Outcome of one criterion: skipped means the inputs it needs were not available, never a pass. */
 export type CriterionStatus = "pass" | "fail" | "skipped";

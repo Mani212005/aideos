@@ -10,12 +10,13 @@ import test from "node:test";
 import { evaluateCriteria, reelHook, type ReviewInputs } from "./criteria";
 import type { Narration } from "./speech";
 import { THRESHOLDS } from "./thresholds";
-import type { ReviewWord, VideoFacts } from "./types";
+import type { VideoFacts } from "./types";
+import type { TimedWord } from "../pcm";
 import type { FilmFacts } from "./source";
 
 // Builds timed narration from a sentence list: every word lasts `wordSec` and follows the previous one with no gap.
 function narrate(sentences: string[], startSec = 0, wordSec = 0.3): Narration {
-  const words: ReviewWord[] = [];
+  const words: TimedWord[] = [];
   let t = startSec;
   for (const token of sentences.join(" ").split(/\s+/)) {
     words.push({ word: token, start: t, end: t + wordSec });

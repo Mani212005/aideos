@@ -84,8 +84,7 @@ export function resolveAtlasFonts(): Record<AtlasFontRole, ResolvedFont> {
   const macHelvetica = "/System/Library/Fonts/HelveticaNeue.ttc";
 
   const hasMacHelvetica = process.platform === "darwin" && fs.existsSync(macHelvetica);
-  const displayPath = hasMacHelvetica ? macHelvetica : geistPath;
-  const captionPath = hasMacHelvetica ? macHelvetica : geistPath;
+  const sansPath = hasMacHelvetica ? macHelvetica : geistPath;
 
   if (!fs.existsSync(geistPath)) {
     throw new Error(`Bundled font missing at ${geistPath}`);
@@ -96,19 +95,19 @@ export function resolveAtlasFonts(): Record<AtlasFontRole, ResolvedFont> {
 
   return {
     display: {
-      path: displayPath,
+      path: sansPath,
       index: hasMacHelvetica ? 9 : 0,
       tracking: -0.022,
       stroke: hasMacHelvetica ? 0 : 2,
     },
     heavy: {
-      path: displayPath,
+      path: sansPath,
       index: hasMacHelvetica ? 9 : 0,
       tracking: -0.026,
       stroke: hasMacHelvetica ? 0 : 3,
     },
     caption: {
-      path: captionPath,
+      path: sansPath,
       index: hasMacHelvetica ? 1 : 0,
       tracking: -0.004,
       stroke: 0,
