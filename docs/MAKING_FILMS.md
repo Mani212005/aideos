@@ -145,7 +145,7 @@ To learn from a video you like, measure it. `aideos study reference.mp4` and `ai
 
 ## Working with an agent
 
-Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Codex, Antigravity or OpenCode for you: choose one in the Agent sheet. The main tools:
+Point an agent at `aideos mcp` (stdio). The Studio can also run Claude Code, Codex, Antigravity or OpenCode for you: tick it on the Connect screen. The main tools:
 
 | Tool | Use |
 | --- | --- |

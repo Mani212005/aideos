@@ -6,7 +6,7 @@
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
 import { filmSchema, filmUnderFloorMessage, parseFilm, type Film, type ThemeConfig } from "../src/dl/schema";
-import { buildFilmPartsFromScript, hasScreenplayTags } from "./scriptIntake";
+import { buildFilmPartsFromScript, hasScreenplayTags, sceneFilmParts } from "./scriptIntake";
 
 /** What the first film is made from. */
 export interface NewProjectFilmInput {
@@ -59,18 +59,13 @@ function titleOnlyFilm(input: NewProjectFilmInput): Film {
 export function buildNewProjectFilm(input: NewProjectFilmInput): Film {
   if (!input.autoCompile || !hasScreenplayTags(input.storyScript)) return titleOnlyFilm(input);
   const parts = buildFilmPartsFromScript(input.storyScript);
-  // The schema asks for at least two canvas nodes: a story with one section compiles to one, so an end node follows it.
-  const nodes = parts.nodes.length >= 2 ? parts.nodes : [...parts.nodes, { id: "end", label: "End", x: 60, y: -100, w: 230, h: 68 }];
-  const edges = parts.nodes.length >= 2 ? parts.edges : [...parts.edges, { from: nodes[0].id, to: "end", dashed: false }];
   const compiled = {
     id: input.id,
     title: input.title.trim(),
     fps: 30,
     accent: input.accent,
     theme: input.theme,
-    chapters: nodes.map((n) => n.label),
-    canvas: { nodes, edges },
-    shots: parts.shots,
+    ...sceneFilmParts(parts),
   } as Film;
   const checked = filmSchema.safeParse(compiled);
   if (checked.success) return compiled;

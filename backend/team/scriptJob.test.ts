@@ -164,7 +164,7 @@ test("after the script the yes belongs to the words the owner read, and counts o
   const yes = (scriptRev?: string) => post(`work/${lead.work.id}/answer`, { done: true, scriptRev });
   const first = (await asked()).script!;
   assert.deepEqual([first.needs, first.spoken], ["voice", false]);
-  assert.match((await yes(first.rev)).body.error, /no voice for these words yet/);
+  assert.match((await yes(first.rev)).body.error, /no voice yet/);
 
   // Something said in words is no yes: the Lead may change the script, not go on.
   await post(`work/${lead.work.id}/answer`, { text: "Why so short?" });
@@ -181,6 +181,8 @@ test("after the script the yes belongs to the words the owner read, and counts o
   assert.deepEqual([refused.status, /changed since you read them/.test(refused.body.error)], [409, true]);
   const second = (await until((all) => all[0].script?.rev !== first.rev))[0].script!;
   assert.deepEqual([second.needs, second.spoken], ["voice", false], "the question comes again as things stand");
+  assert.deepEqual(second.lines, ["Other words."]);
+  assert.match((await yes(second.rev)).body.error, /does not say this yet: "Other words\."/);
   fs.writeFileSync(file, scriptOf(...lines));
   assert.equal((await yes(first.rev)).status, 200);
   await until((all) => all[0].state === "working");
@@ -201,5 +203,5 @@ test("a film for the owner's own voice asks for the lines to record, also when t
   assert.deepEqual([asks.script!.needs, asks.script!.lines, asks.script!.hasDesign], ["recording", ["I say this.", "And this."], false]);
   speak(filmId, folder);
   fs.writeFileSync(path.join(folder, "script.md"), scriptOf("I say this.", "And this."));
-  assert.match((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).body.error, /recording does not say all/, "a computer voice is no answer");
+  assert.match((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).body.error, /recording does not say this yet: "I say this\.", "And this\."/, "a computer voice is no answer");
 });

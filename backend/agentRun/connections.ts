@@ -38,6 +38,7 @@ const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
 const BALANCE_ERROR_PATTERN = /insufficient (?:balance|funds|credits?)/i;
 const ALLOWANCE_ERROR_PATTERN = /usage limit|rate limit|quota|allowance|resets at/i;
+const RESETS_IN_PATTERN = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
 
 /** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
@@ -77,12 +78,19 @@ function isClaudeAuthMode(value: unknown): value is ClaudeAuthMode {
   return value === "plan" || value === "key";
 }
 
-// Extracts an explicit ISO timestamp from a run's limit message, or undefined when none is stated.
-function extractRefillsAt(output: string): string | undefined {
+// The time a run's limit message says the allowance is back, or undefined when it says none: an ISO timestamp, or "Resets in 8m57s" / "resets in 1h 5m" / "resets in 45s" counted from now.
+function extractRefillsAt(output: string, nowMs: number): string | undefined {
   const match = ISO_TIMESTAMP_PATTERN.exec(output);
-  if (!match) return undefined;
-  const ms = Date.parse(match[0]);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  if (match) {
+    const ms = Date.parse(match[0]);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  }
+  const span = RESETS_IN_PATTERN.exec(output)?.[1];
+  if (!span) return undefined;
+  const unitMs = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+  let total = 0;
+  for (const part of span.matchAll(/(\d+)\s*([dhms])/gi)) total += Number(part[1]) * unitMs[part[2].toLowerCase() as keyof typeof unitMs];
+  return total > 0 ? new Date(nowMs + total).toISOString() : undefined;
 }
 
 /** Holds cached probe state, Claude auth mode choice, and active sign-in processes for all four makers. */
@@ -596,7 +604,7 @@ export class ConnectionManager {
       return;
     }
     if (ALLOWANCE_ERROR_PATTERN.test(output)) {
-      const refillsAt = extractRefillsAt(output);
+      const refillsAt = extractRefillsAt(output, this.nowMs());
       const next: Connection = {
         ...current,
         state: "allowance_empty",

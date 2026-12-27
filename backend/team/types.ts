@@ -48,7 +48,7 @@ export interface ScriptStop {
   hasDesign: boolean;
   /** The voice of the film says these words already. */
   spoken: boolean;
-  /** The lines the owner's own recording still lacks. */
+  /** The lines the voice of the film, or the owner's own recording, does not say yet. */
   lines?: string[];
 }
 

@@ -16,16 +16,22 @@ export interface ScriptStageProps {
   commit: (next: Film, label: string) => void;
   notify: (tone: NoteTone, text: string) => number;
   onGoToCut: () => void;
+  /** Who would design the scenes; null when nobody is connected. */
+  designer: string | null;
+  /** Opens the chat with the request ready to send. */
+  onAskForDesign: () => void;
 }
 
 /** Screenplay authoring and voiceover synthesis. */
-export function ScriptStage({ film, commit, onGoToCut }: ScriptStageProps) {
+export function ScriptStage({ film, commit, onGoToCut, designer, onAskForDesign }: ScriptStageProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ScriptEditor
         film={film}
         onUpdateFilm={(next) => commit(next, "Update script")}
         onNavigateToVideo={onGoToCut}
+        designer={designer}
+        onAskForDesign={onAskForDesign}
       />
     </div>
   );

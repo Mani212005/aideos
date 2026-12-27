@@ -23,6 +23,7 @@ import type { ProductionControls } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { changeFilm, readFilm } from "../pipeline/filmStore";
+import { macVoiceFor, STUDIO_KOKORO_SPEED } from "../voiceSynthesis";
 
 /** Folder inside a package holding the spoken line. */
 export const END_CARD_DIR = "endcard";
@@ -97,6 +98,18 @@ export function readNarrationVoice(pkgDir: string): NarrationVoice | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The voice that can speak more of a film: the one chosen in the Studio, which the film names, or else the one in narration.json,
+ * which may still tell of the voice before it. Null when nothing here can speak in that voice again.
+ */
+export function filmNarrationVoice(film: Pick<Film, "voiceover">, pkgDir: string): NarrationVoice | null {
+  const chosen = film.voiceover?.voice;
+  if (chosen?.startsWith("kokoro-")) return { backend: "kokoro", voice: chosen.slice("kokoro-".length), speed: STUDIO_KOKORO_SPEED };
+  if (chosen?.startsWith("macos-")) return { backend: "say", voice: macVoiceFor(chosen), speed: null };
+  const recorded = readNarrationVoice(pkgDir);
+  return !chosen || (chosen.startsWith("vcd-") && recorded?.backend === "vcd") ? recorded : null;
 }
 
 // Short stable hash of the line, its voice and the mastering version.

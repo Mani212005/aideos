@@ -63,9 +63,7 @@ data/
 # Temporary and local user scripts (put personal scratch files under scripts/local/)
 /scripts/local/
 
-# Local Agent Director session and dispatch state backend/agentBridge/dispatcher.ts and
-# bin/aideos write to the repo root: which coding agent/tmux pane is connected, and the log
-# of prompts dispatched to it. Regenerated per machine; never something to commit.
+# What the terminal hand-over of earlier versions left in a checkout.
 /.aideos_session.json
 /.aideos_task.md
 /state/agent_events.jsonl

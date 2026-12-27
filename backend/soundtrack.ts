@@ -14,6 +14,8 @@ import { isLibrarySource, soundtrackItem, soundtrackItemSrc, usesSectionMixer } 
 import { resolveAudioSourcePath } from "./audio";
 
 const formats = new Map<string, { size: number; mtimeMs: number; channels: number }>();
+/** What was measured in this process, by fingerprint: a design build prepares the same narration several times, and each measurement blocks the Studio. */
+const measured = new Map<string, { speech: SpeechInterval[]; narrationPeakDb?: number }>();
 const probeSchema = z.object({ streams: z.array(z.object({ channels: z.number().int().min(1).max(32) })) });
 
 // Probes each changed source once so frame audio can upmix mono without adding 3 dB to its LUFS.
@@ -72,6 +74,35 @@ function mergeTouching(windows: SpeechInterval[]): SpeechInterval[] {
   return joined;
 }
 
+/** One narration file as the film plays it. */
+interface NarrationSource {
+  src: string;
+  file: string;
+  position: number;
+  start: number;
+  end: number;
+  speed: number;
+  volume: number;
+}
+
+// Measures the phrases and the highest peak of a film's narration, at the places where the film plays it.
+function measureNarration(sources: NarrationSource[]): { speech: SpeechInterval[]; narrationPeakDb?: number } {
+  const speech: SpeechInterval[] = [];
+  let narrationPeakDb = -Infinity;
+  for (const source of sources) {
+    const { speech: windows, peakDb } = measureSpeech(source.file, source.start, source.end);
+    const stereoPeakDb = peakDb + (sourceChannels(source.src) === 1 ? -10 * Math.log10(2) : 0);
+    narrationPeakDb = Math.max(narrationPeakDb, stereoPeakDb + 20 * Math.log10(source.volume || 1e-10));
+    for (const interval of windows) {
+      speech.push({
+        startSec: source.position + interval.startSec / source.speed,
+        endSec: source.position + interval.endSec / source.speed,
+      });
+    }
+  }
+  return { speech: mergeVoicePhrases(speech), narrationPeakDb: Number.isFinite(narrationPeakDb) ? narrationPeakDb : undefined };
+}
+
 // Reuses measured phrases on ordinary saves and recomputes them when narration bytes or edits change.
 export function prepareSoundtrack(film: Film): Film {
   if (!usesSectionMixer(film.soundtrack)) return film;
@@ -99,21 +130,9 @@ export function prepareSoundtrack(film: Film): Film {
   }
   const speechSource = fingerprint.digest("hex");
   if (soundtrack.speechSource === speechSource) return prepared;
-  const speech: SpeechInterval[] = [];
-  let narrationPeakDb = -Infinity;
-  for (const source of resolved) {
-    const measured = measureSpeech(source.file, source.start, source.end);
-    const stereoPeakDb = measured.peakDb + (sourceChannels(source.src) === 1 ? -10 * Math.log10(2) : 0);
-    narrationPeakDb = Math.max(narrationPeakDb, stereoPeakDb + 20 * Math.log10(source.volume || 1e-10));
-    for (const interval of measured.speech) {
-      speech.push({
-        startSec: source.position + interval.startSec / source.speed,
-        endSec: source.position + interval.endSec / source.speed,
-      });
-    }
-  }
+  let known = measured.get(speechSource);
+  if (!known) measured.set(speechSource, known = measureNarration(resolved));
   return { ...prepared, soundtrack: {
-    ...soundtrack, sections, speech: mergeVoicePhrases(speech), speechSource,
-    narrationPeakDb: Number.isFinite(narrationPeakDb) ? narrationPeakDb : undefined,
+    ...soundtrack, sections, speech: known.speech.map((phrase) => ({ ...phrase })), speechSource, narrationPeakDb: known.narrationPeakDb,
   } };
 }

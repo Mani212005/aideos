@@ -1,7 +1,7 @@
 /**
  * File Description: The studio's design tools.
  * `designOverview` gathers the film's design, look plan, artwork, motion and shot visuals for the
- * Look stage. `approveLookPlan` records the captain's approval. `requestFilmDesign` sends the
+ * Look stage. `approveLookPlan` records the owner's approval. `requestFilmDesign` sends the
  * connected agent a whole-film design task.
  * Inputs and outputs: shot tool command and parameters -> tool execution result.
  * Used by: editor/vite.config.ts (designOverview, approveLookPlan, requestFilmDesign), backend/designSpec/shotTools.test.ts.
@@ -63,12 +63,12 @@ function readLookOverview(filmId: string): { look: DesignOverview["look"]; lookE
   }
 }
 
-// Records the captain's approval in the authoritative look.json file.
+// Records the owner's approval in the authoritative look.json file.
 export function approveLookPlan(filmId: string): LookPlan {
   const planFile = path.join(resolvePackageDir(filmId), "design", "look.json");
   if (!fs.existsSync(planFile)) throw new Error(`film "${filmId}" has no design/look.json`);
   const plan = parseLookPlan(JSON.parse(fs.readFileSync(planFile, "utf8")));
-  const approved = parseLookPlan({ ...plan, approval: { ...plan.approval, captain: "Captain" } });
+  const approved = parseLookPlan({ ...plan, approval: { ...plan.approval, captain: "owner" } });
   fs.writeFileSync(planFile, `${JSON.stringify(approved, null, 2)}\n`, "utf8");
   return approved;
 }
@@ -117,5 +117,5 @@ export function designOverview(film: Film): DesignOverview {
 // Sends the agent a design task for the whole film (a film still on the template design).
 export async function requestFilmDesign(film: Film) {
   writeDesignBrief(film.id);
-  return dispatchTask({ eventType: "design_film", filmId: film.id, filmTitle: film.title, enableFallback: false });
+  return dispatchTask({ eventType: "design_film", filmId: film.id, filmTitle: film.title });
 }

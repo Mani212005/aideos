@@ -9,9 +9,7 @@
  * Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/components/ScriptEditor.tsx.
  */
 
-import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
-import type { CanvasEdge, CanvasNode } from "../src/dl/schema";
-
+import type { CanvasEdge, CanvasNode, Film } from "../src/dl/schema";
 import { formatDurationSec } from "./formatDurationSec";
 import {
   type AnimatedPrimitive,
@@ -259,8 +257,16 @@ export function serializeSegmentsToScript(segments: ScriptSegment[]): string {
   return lines.join("\n") + "\n";
 }
 
+/** The fewest words by which a title taken from the opening of a paragraph is told apart from a heading the narrator would read aloud. */
+const DERIVED_TITLE_MIN_WORDS = 4;
+
+/** True when a title is the opening of its own paragraph: a section of a plain story that has no heading of its own. */
+function isDerivedHeadline(title: string, narration: string): boolean {
+  return title.trim().split(/\s+/).length >= DERIVED_TITLE_MIN_WORDS && title.trim() === deriveHeadlineFromText(narration);
+}
+
 /** Extracts a short, punchy summary headline for a paragraph (2-8 words). */
-function deriveHeadlineFromText(text: string, maxLength = 40): string {
+function deriveHeadlineFromText(text: string, maxLength = 36): string {
   const clean = text
     .replace(/^#+\s*/, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -269,7 +275,9 @@ function deriveHeadlineFromText(text: string, maxLength = 40): string {
     .replace(/\s+/g, " ")
     .trim();
 
-  const firstSentence = clean.split(/[.?!]\s+/)[0] || clean;
+  const opening = clean.split(/[.?!]\s+/)[0] || clean;
+  // A very short first sentence reads like a heading that leaked into the narration, so the title goes on into the next one.
+  const firstSentence = opening.split(/\s+/).length < DERIVED_TITLE_MIN_WORDS ? clean : opening;
   if (firstSentence.length <= maxLength) return firstSentence;
 
   const words = firstSentence.split(/\s+/);
@@ -370,7 +378,7 @@ export function checkScriptIntake(raw: string): ScriptIssue[] {
   }
   for (const seg of segments) {
     for (const beat of seg.beats) {
-      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text)) {
+      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text) && !isDerivedHeadline(seg.title, beat.text)) {
         issues.push({
           kind: "narration-starts-with-title",
           severity: "error",
@@ -407,7 +415,7 @@ export function plainTextToSegments(raw: string, options?: { speed?: number }): 
   let clock = 0;
 
   splitPlainStory(raw).forEach((section, idx) => {
-    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0], 36) || `Part ${idx + 1}`;
+    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0]) || `Part ${idx + 1}`;
     const base = slugify(title) || `part-${idx + 1}`;
     let id = base;
     for (let n = 2; usedIds.has(id); n++) id = `${base}-${n}`;
@@ -655,6 +663,34 @@ export function buildBlocksForPrimitive(
 }
 
 /**
+ * The parts of a film that come from compiled scenes. Every section is a chapter and opens with a cut, because the film counts
+ * its chapters by cuts (src/dl/camera.ts) and one without a shot cannot be shown. The film schema asks for at least two canvas
+ * nodes, so an end node, which is no chapter, follows a story with one section.
+ */
+export function sceneFilmParts({ shots, nodes, edges }: Pick<ReturnType<typeof buildFilmPartsFromScript>, "shots" | "nodes" | "edges">) {
+  const end = { id: "end", label: "End", x: 60, y: -100, w: 230, h: 68 };
+  return {
+    chapters: nodes.map(({ label }) => label),
+    canvas: nodes.length === 1 ? { nodes: [...nodes, end], edges: [{ from: nodes[0].id, to: end.id, dashed: false }] } : { nodes, edges },
+    shots: shots.map((shot, index) => (index > 0 && shot.look !== shots[index - 1].look ? { ...shot, move: "cut" as const } : shot)),
+  };
+}
+
+/** Whether somebody designed this film, so that scenes built from its script would take that design away. */
+export function isDesigned(film: Pick<Film, "scene" | "design">): boolean {
+  return Boolean(film.scene || (film.design && film.design.source !== "templates"));
+}
+
+/** What to ask before the scenes of a designed film are built from its script again. */
+export const REBUILD_QUESTION = "This film is already designed. Building the scenes again removes that design from the film.";
+
+/** The film with its scenes built from the script, in place of any design. One with more sections than chapters fit keeps the chapters it had. */
+export function withBuiltScenes(film: Film, built: Parameters<typeof sceneFilmParts>[0]): Film {
+  const parts = sceneFilmParts(built);
+  return { ...film, ...parts, chapters: parts.chapters.length > 12 ? film.chapters : parts.chapters, scene: undefined, design: undefined, plainGround: undefined } as Film;
+}
+
+/**
  * Compiles a raw Claude screenplay directly into film sub-shots, canvas nodes/edges,
  * and on-screen TextReveal overlays, splitting any multi-beat segment into alternating-move
  * micro-shots driven by narration length.
@@ -764,61 +800,3 @@ export const STORY_SCRIPT_RULES =
   "The script is the user's own story, already converted by Aideos into the internal tagged structure (one NARRATION line per paragraph, empty VISUAL and ON SCREEN slots). " +
   "Fill only the VISUAL and ON SCREEN slots. Keep the user's narration as it is: it needs no reformatting, restructuring or retagging, and its voice-over must not be regenerated. " +
   "You may edit or write narration when asked, including the whole script from a topic or an empty project; every narration change is recorded in the visible change list, and only the lines you changed are re-recorded.";
-
-export interface DirectorTaskOptions {
-  projectId: string;
-  filmTitle?: string;
-  shotCount?: number;
-  durationSec?: number;
-  spokenWordCount?: number;
-}
-
-/** Generates a copy-pasteable directing prompt for terminal coding agents (Claude Code, AGY, Pi, Codex). */
-export function generateAgentPrompt(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  return `Direct the explainer video for "${title}" (${opts.projectId}):
-1. **Look task first:** run \`aideos look brief ${opts.projectId}\` and read the file it writes. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
-2. **Design task second:** run \`aideos design brief ${opts.projectId}\` and read the file it writes, then author design/design.json and its SVG artwork to build the checked look.
-3. Run \`aideos design build ${opts.projectId}\`, then \`npm run validate:film videos/${opts.projectId}/film.json\` until both pass.
-4. ${STORY_SCRIPT_RULES}`;
-}
-
-/** Formats a full markdown directive task document to be written to videos/<id>/director_task.md and root .aideos_task.md */
-export function generateDirectorTaskDocument(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  const shots = opts.shotCount ?? 0;
-  const duration = opts.durationSec ? `${opts.durationSec.toFixed(1)}s` : "measured";
-  const words = opts.spokenWordCount ?? 0;
-
-  return `# 🎬 Aideos Creative Director Directive: ${title}
-
-The screenplay narration spine for **${title}** has been compiled (${shots} shots, ${duration} runtime, ${words} spoken words).
-Give it its picture. The look brief says how.
-
----
-
-## 📋 Key Files & References:
-- **Active Film JSON**: [\`videos/${opts.projectId}/film.json\`](videos/${opts.projectId}/film.json)
-- **Screenplay / Narration**: [\`videos/${opts.projectId}/script.md\`](videos/${opts.projectId}/script.md)
-
----
-
-## 🎯 Directing Objectives:
-1. **Look task, then design task**:
-   - Run \`aideos look brief ${opts.projectId}\`, read the file it writes, then write \`design/look.json\` and run
-     \`aideos look check ${opts.projectId}\` until PASS before creating any picture assets.
-   - Run \`aideos design brief ${opts.projectId}\`, read the file it writes, and make \`design/design.json\`
-     and its artwork build the checked look.
-2. **The script**: ${STORY_SCRIPT_RULES}
-
----
-
-## 🧪 Validation & Live Studio:
-- **Instant Validation**:
-  \`\`\`bash
-  npm run validate:film videos/${opts.projectId}/film.json
-  \`\`\`
-- **Live Studio Preview**:
-  Check hot-reloaded canvas and timeline on \`http://localhost:${DEFAULT_STUDIO_PORT}\`
-`;
-}

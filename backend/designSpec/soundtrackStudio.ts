@@ -98,10 +98,23 @@ function isUntouchedDefault(film: Film): boolean {
   return Boolean(before?.defaultScore) && isDeepStrictEqual(sounds(before!), sounds(now));
 }
 
+// Whether the design already gives the film exactly this music, so there is nothing to write into it.
+function alreadyInDesign(film: Film, spec: SpecSoundtrack): boolean {
+  const heard = ({ sections, sfx, quiet }: NonNullable<Film["soundtrack"]>) => JSON.stringify([
+    sections.map((s) => [s.role, s.item, s.from, s.to, s.offsetSec, s.volume ?? 1]), sfx.map((e) => [e.item, e.timeSec, e.gainDb, e.event, e.volume ?? 1]), quiet ?? null]);
+  try {
+    return heard(resolveSoundtrack(spec, studioCues(film), film)) === heard(film.soundtrack!);
+  } catch {
+    return false; // A cue names a shot that is gone.
+  }
+}
+
 // Saves the soundtrack authoring data with the normal owner save and Undo. What the sound check thinks of the edit is shown
 // in Check and holds back an export; it never keeps the owner's own edit from being saved.
 export function persistStudioSoundtrack(film: Film): void {
   assertLongStudioFilm(film);
+  // Scenes built from the script again have no design: its file must keep its cues, so that Undo brings the whole design back.
+  if (!film.design && !film.scene) return;
   // The design keeps the film's own timing; the cuts meet the beat again after every build.
   film = withoutBeatTiming(film);
   if (!film.soundtrack?.library && !film.soundtrack?.sections.some((s) => s.sha256) && !film.soundtrack?.sfx.some((s) => s.sha256)) return;
@@ -109,6 +122,7 @@ export function persistStudioSoundtrack(film: Film): void {
   if (!fs.existsSync(file)) return;
   const spec = readStudioDesign(film);
   if (!spec.soundtrack && isUntouchedDefault(film)) return;
+  if (spec.soundtrack && alreadyInDesign(film, spec.soundtrack)) return;
   const soundtrack = studioSoundtrackSpec(film, spec.soundtrack);
   if (JSON.stringify(soundtrack) === JSON.stringify(spec.soundtrack)) return;
   fs.writeFileSync(file, JSON.stringify({ ...spec, soundtrack }, null, 2) + "\n");
