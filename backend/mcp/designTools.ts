@@ -29,7 +29,7 @@ export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|r
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
-const MAX_WRITE_BYTES = 300_000;
+export const MAX_WRITE_BYTES = 300_000;
 
 /** How an agent may change a film's design. */
 export interface DesignToolOptions {

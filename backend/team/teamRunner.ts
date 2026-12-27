@@ -15,6 +15,7 @@ import type { runSeat } from "../agentRun/seatRun";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
+import { hasVoice } from "../spokenLine";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type Seat, type Work } from "./types";
 import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
@@ -32,7 +33,8 @@ const JOBS_PER_WISH = 12;
 
 /** What the owner is asked where the team stops for them. */
 const STOP_QUESTION = {
-  script: "The script is ready. Shall the team go on with it, or what should change?",
+  script: "The script is ready. Read it, and make the voice when you like the words; then tell the team to go on. Or say what should change.",
+  spoken: "The script is ready. New words wait in the chat, each with its own button. Decide there, then tell the team to go on. Or say what should change.",
   export: "The team has stopped so you can look at the film. Export it when you like it, or say what should change.",
 };
 
@@ -93,6 +95,8 @@ interface Task {
   changedFilm?: boolean;
   /** What this turn writes into the film. */
   writes?: AgentWrites;
+  /** Files of the film as this work last read or wrote them, by name. */
+  seen: Map<string, string>;
   /** What the whole work changed, to take it back. */
   record?: WorkRecord;
 }
@@ -139,7 +143,7 @@ export class TeamRunner {
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
     const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}) };
-    tasks.push({ film, work });
+    tasks.push({ film, work, seen: new Map() });
     this.changed(film);
     this.pump();
     return { ...work };
@@ -197,7 +201,7 @@ export class TeamRunner {
     if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
     if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
     task.next = `${task.next ? `${task.next}\n\n` : ""}The owner was asked: ${task.work.question}\nThe owner answered: ${text}`;
-    if (task.work.question === STOP_QUESTION.script) task.scriptOpen = false;
+    if (task.work.question === STOP_QUESTION.script || task.work.question === STOP_QUESTION.spoken) task.scriptOpen = false;
     task.given = 0;
     delete task.work.question;
     task.work.state = "waiting";
@@ -216,10 +220,10 @@ export class TeamRunner {
     return { ...task.work };
   }
 
-  /** The film, the job and the folder of work that runs now, for its tools; null once it is over. */
-  running(id: string): { film: string; work: Work; folder: string } | null {
+  /** The film, the job, the folder and the files last seen of work that runs now, for its tools; null once it is over. */
+  running(id: string): { film: string; work: Work; folder: string; seen: Map<string, string> } | null {
     const task = this.find(id);
-    return task?.abort && task.folder && task.work.state === "working" ? { film: task.film, work: { ...task.work }, folder: task.workDir ?? task.folder } : null;
+    return task?.abort && task.folder && task.work.state === "working" ? { film: task.film, work: { ...task.work }, folder: task.workDir ?? task.folder, seen: task.seen } : null;
   }
 
   /** Notes what running work does now, in the owner's words, and the scene it does it in. It comes from the tools it really calls: some makers also report reading what a tool is for. */
@@ -259,7 +263,8 @@ export class TeamRunner {
     const busy = await this.alone(task, this.deps.changeWaitMs ?? CHANGE_WAIT_MS);
     if (typeof busy !== "function") return { busy: { ...busy.work } };
     try {
-      if (!task.abort || task.abort.signal.aborted || !task.writes) throw new Error("this work is over");
+      if (!task.abort || task.abort.signal.aborted) throw new Error("this work is over");
+      if (!task.writes) throw new Error("there is no film here yet that could be changed");
       const { writes } = task, holders = this.holdersOf(task);
       for (const one of holders) (one.record ??= this.recordOf(one)).before();
       writes.before();
@@ -325,7 +330,7 @@ export class TeamRunner {
   private of(film: string): Task[] {
     let tasks = this.tasks.get(film);
     if (!tasks) {
-      tasks = loadWork(this.deps.teams.folder(film), new Date().toISOString()).map((work) => ({ film, work }));
+      tasks = loadWork(this.deps.teams.folder(film), new Date().toISOString()).map((work) => ({ film, work, seen: new Map() }));
       this.tasks.set(film, tasks);
       for (const task of tasks) this.afterKill(task);
     }
@@ -548,7 +553,7 @@ export class TeamRunner {
     if (open.length === 0) {
       delete lead.awaits;
       const script = jobs.some((job) => !job.told && job.work.job === "script" && job.work.state === "done");
-      if (lead.scriptOpen && script) return this.needOwner(lead, STOP_QUESTION.script);
+      if (lead.scriptOpen && script) return this.needOwner(lead, hasVoice(lead.film) ? STOP_QUESTION.spoken : STOP_QUESTION.script);
       lead.scriptOpen = false;
     }
     this.changed(lead.film);
