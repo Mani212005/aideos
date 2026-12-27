@@ -20,6 +20,7 @@ import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
 import { encodePng } from "../pictures/png";
 import { REPO_ROOT } from "../paths";
+import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptIntake";
 import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";
@@ -291,6 +292,21 @@ test("a camera change in a film finished earlier leaves its sounds alone, and th
   assert.equal(stored().film.soundtrack!.mix.transitionDuckDb, undefined, "the transition still steps back under the voice as far as the music");
   assert.ok(message.change);
   assert.doesNotMatch(message.change.title, /music/);
+});
+
+test("scenes built from the script take the design out of the film, and saving the film as it was gives back every file", async (t) => {
+  const { film: id, pkg, stored } = await finishedEarlier(t, "whoosh-soft");
+  const save = (film: Film) => { studioSave(id, film, { owner: true, baseRev: stored().rev }); };
+  const design = filesOf(pkg)["design/design.json"], designed = stored().film;
+  save(designed);
+  const before = filesOf(pkg);
+  assert.equal(before["design/design.json"], design, "sounds the design already gives are not written into it again");
+  assert.equal(isDesigned(designed), true);
+  save(withBuiltScenes(designed, buildFilmPartsFromScript("## Part 1\n[NARRATION]\nPaper moves over the table and stays in your hands for a while.\n\n## Part 2\n[NARRATION]\nThen the lamp goes out and the room is quiet again.\n")));
+  assert.equal(isDesigned(stored().film), false);
+  assert.equal(filesOf(pkg)["design/design.json"], design, "its cues still name the shots of the design");
+  save(designed);
+  assert.deepEqual(filesOf(pkg), before);
 });
 
 test("the card names the sounds only when something is heard differently", async (t) => {
