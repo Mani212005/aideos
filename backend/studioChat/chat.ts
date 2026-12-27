@@ -73,6 +73,8 @@ interface Live {
 }
 
 let live: Live | null = null;
+const EMPTY_RETRY_PROMPT = "Your shell is not available. Use only the aideos tools, and answer in words.";
+const emptyRetries = new Set<string>();
 /** The messages whose new line a computer voice is saying now, by film. */
 const speaking = new Map<string, string>();
 
@@ -117,7 +119,7 @@ function ownChange(steps: Live["steps"]): ChatMessage["change"] {
 }
 
 // Hands a message to the agent. False when no agent can take it.
-function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolean {
+function enqueue(filmId: string, messageId: string, runner: AgentRunner, retryPrompt?: string): boolean {
   const pinnedAgent = readConversation(filmId).session?.agent;
   const conversationRun: RunConversation = {
     begin: (agent) => {
@@ -130,7 +132,7 @@ function enqueue(filmId: string, messageId: string, runner: AgentRunner): boolea
       const session = conversation.session?.agent === agent ? conversation.session.id : undefined;
       live = { filmId, messageId, doing: "Thinking", said: "", agent, agentRev: stored.rev, ownerEdited: false, steps: [] };
       update(filmId, messageId, { state: "working", startedAt: new Date().toISOString(), agentLabel: CONNECTION_LABEL[agent] });
-      return { prompt: chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
+      return { prompt: retryPrompt ?? chatPrompt(stored.film, message, conversation.messages.slice(0, index), session !== undefined), folder: agentFolder(filmId), session };
     },
     onEvent: (event) => hear(event),
     end: (result, answer) => finish(filmId, messageId, runner, result, answer),
@@ -174,10 +176,29 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
     const agent = run?.agent ?? runner.chatAgent()?.agent;
     if (run?.session && agent) conversation.session = { agent, id: run.session };
     const change = run?.ownerEdited ? ownChange(run.steps) : message.startedAt ? findChange(filmId, messageId) : undefined;
+    const text = (answer || run?.said || "").trim();
+    // An ok turn with no words and no change is not an answer: ask once more in the same session, then fail plainly.
+    if (result.ok && !result.cancelled && !text && !change) {
+      if (!emptyRetries.has(messageId)) {
+        emptyRetries.add(messageId);
+        message.state = "waiting";
+        writeConversation(filmId, conversation);
+        if (enqueue(filmId, messageId, runner, EMPTY_RETRY_PROMPT)) return;
+      }
+      emptyRetries.delete(messageId);
+      Object.assign(message, {
+        state: "failed",
+        endedAt: result.endedAt,
+        error: "The agent ended without an answer or a change. Send it again to try once more.",
+      } satisfies Partial<ChatMessage>);
+      writeConversation(filmId, conversation);
+      return;
+    }
+    emptyRetries.delete(messageId);
     Object.assign(message, {
       state: result.cancelled ? "stopped" : result.ok ? "answered" : "failed",
       endedAt: result.endedAt,
-      ...(result.ok ? { answer: (answer || run?.said || "").trim() } : {}),
+      ...(result.ok ? { answer: text } : {}),
       ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
       ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 2) } : {}),
