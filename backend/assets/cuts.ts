@@ -71,8 +71,8 @@ export function frameChange(previous: Uint8Array, current: Uint8Array): number {
  * Finds the cuts in a list of frame change scores. `scores[i]` is the change from frame i-1 to frame i (scores[0] is ignored) and
  * `times[i]` is frame i's time in seconds; a cut is reported at the time of the first frame of the new shot. Pure and deterministic.
  */
-export function detectCuts(scores: readonly number[], times: readonly number[], options: Partial<CutOptions> = {}): number[] {
-  const settings = { ...CUT_DEFAULTS, ...options };
+export function detectCuts(scores: readonly number[], times: readonly number[]): number[] {
+  const settings = CUT_DEFAULTS;
   if (scores.length !== times.length) throw new Error("detectCuts needs one time per score");
   const picked: Array<{ index: number; score: number }> = [];
   for (let i = 1; i < scores.length; i += 1) {
@@ -141,12 +141,12 @@ function scanFrameChanges(master: string): Promise<number[]> {
 }
 
 /** Finds the scene cuts of a master video: its frame times, its change scores and the detector. */
-export async function findCuts(master: string, options: Partial<CutOptions> = {}): Promise<{ cuts: number[]; frameTimes: number[] }> {
+export async function findCuts(master: string): Promise<{ cuts: number[]; frameTimes: number[] }> {
   const frameTimes = frameSeconds(master);
   const scores = await scanFrameChanges(master);
   // A decoder may hand back one frame more or fewer than the packets list; compare only frames both agree on.
   const count = Math.min(frameTimes.length, scores.length);
-  return { cuts: detectCuts(scores.slice(0, count), frameTimes.slice(0, count), options), frameTimes };
+  return { cuts: detectCuts(scores.slice(0, count), frameTimes.slice(0, count)), frameTimes };
 }
 
 /** The index of the first frame at or after `seconds` (the last frame when none is). */

@@ -208,16 +208,6 @@ function bandpassFilter(samples: Float32Array, loHz: number, hiHz: number, sampl
   return applyBiquad(hp, lowpassCoeffs(clampedHi, sampleRate));
 }
 
-// Computes standard deviation of a Float32Array signal.
-function stdDev(samples: Float32Array): number {
-  if (samples.length === 0) return 0;
-  let sumSq = 0;
-  for (let i = 0; i < samples.length; i++) {
-    sumSq += samples[i] * samples[i];
-  }
-  return Math.sqrt(sumSq / samples.length);
-}
-
 // Mixes a mono event into a stereo track at timestamp atSec with constant-power stereo panning.
 function addEvent(track: StereoTrack, atSec: number, mono: Float32Array, gain: number, pan: number, sampleRate: number): void {
   const n = track.left.length;
@@ -299,7 +289,7 @@ function synthNoiseBurst(
   const raw = new Float32Array(len);
   for (let i = 0; i < len; i++) raw[i] = rng.normal();
   const filt = bandpassFilter(raw, loHz, hiHz, sampleRate);
-  const invStd = 1 / (stdDev(filt) + 1e-6);
+  const invStd = 1 / (stereoRms(filt, filt) + 1e-6);
   for (let i = 0; i < len; i++) {
     const t = i / sampleRate;
     filt[i] = filt[i] * invStd * Math.exp(-t / decaySec) * (1 - Math.exp(-t * 2000));
@@ -370,7 +360,7 @@ function synthSwish(
   const raw = new Float32Array(len);
   for (let i = 0; i < len; i++) raw[i] = rng.normal();
   const filt = bandpassFilter(raw, 260, 2750, sampleRate);
-  const invStd = 1 / (stdDev(filt) + 1e-7);
+  const invStd = 1 / (stereoRms(filt, filt) + 1e-7);
 
   const leftWave = new Float32Array(len);
   const rightWave = new Float32Array(len);
@@ -1112,14 +1102,14 @@ export function renderCinemaSoundtrack(
   }
 
   const finalMetrics = measureStereoLoudness(master, sampleRate);
-  const voiceRmsSq = Math.pow(stdDev(voiceFiltered) * gainLin, 2);
+  const voiceRmsSq = Math.pow(stereoRms(voiceFiltered, voiceFiltered) * gainLin, 2);
   const bedLeft = new Float32Array(totalSamples);
   const bedRight = new Float32Array(totalSamples);
   for (let i = 0; i < totalSamples; i++) {
     bedLeft[i] = music.left[i] + fx.left[i];
     bedRight[i] = music.right[i] + fx.right[i];
   }
-  const bedRmsSq = 0.5 * (Math.pow(stdDev(bedLeft), 2) + Math.pow(stdDev(bedRight), 2));
+  const bedRmsSq = Math.pow(stereoRms(bedLeft, bedRight), 2);
   const voiceToBedDb = Number((10 * Math.log10(Math.max(1e-9, voiceRmsSq) / Math.max(1e-9, bedRmsSq))).toFixed(2));
   const mix = measureCinemaMix({ voiceTrack, music, fx, speech, effectPlan, soundsByEvent, sampleRate });
 

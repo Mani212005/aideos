@@ -40,21 +40,16 @@ export function slotKeyframes(bindings: Binding[], lastFrame: number): Keyframe[
     .map((b, i) => ({ b, i }))
     .sort((x, y) => x.b.start - y.b.start || x.i - y.i)
     .map((x) => x.b);
-  // For equal starts only the last listed binding ever governs.
-  const governing = sorted.filter((b, i) => i === sorted.length - 1 || sorted[i + 1].start !== b.start);
   const keys: Keyframe[] = [];
   const push = (frame: number, value: number, ease?: Keyframe["ease"]) => {
     const last = keys[keys.length - 1];
     if (last && frame <= last.frame) return;
     keys.push(ease ? { frame, value, ease } : { frame, value });
   };
-  // Before any binding starts the compiler holds the first binding's start value.
-  const first = governing[0];
-  if (first.start > 0 && first.start <= lastFrame && sorted[0].clip.from !== first.clip.from) push(first.start - 1, sorted[0].clip.from, "hold");
-  for (let i = 0; i < governing.length; i++) {
-    const b = governing[i];
+  for (let i = 0; i < sorted.length; i++) {
+    const b = sorted[i];
     if (b.start > lastFrame) break;
-    const nextBinding = governing[i + 1];
+    const nextBinding = sorted[i + 1];
     const nextStart = nextBinding ? nextBinding.start : Number.POSITIVE_INFINITY;
     // The first frame this binding no longer decides (the next binding, or the stage's hold).
     const stop = Math.min(nextStart, lastFrame + 1);

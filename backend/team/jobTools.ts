@@ -156,11 +156,12 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
       inputSchema: {
         filmId: z.string(),
         question: z.string().min(1).max(1000).describe("The question in plain words, with the possible answers when there are some"),
+        answers: z.array(z.string().trim().min(1).max(400)).max(4).default([]).describe("Ready answers in the owner's words, each complete enough to act on; they appear as buttons, and the owner can also write something else"),
         mayStay: z.array(z.number().int()).max(40).default([]).describe("The numbers of open faults the owner may leave as they are. The Studio names them below your question; only a fault asked about here can be left"),
       },
     },
-    ({ question, mayStay }) => {
-      const unknown = team.ask(id, question, mayStay);
+    ({ question, mayStay, answers }) => {
+      const unknown = team.ask(id, question, mayStay, answers);
       if (unknown !== null) return reply(`Nothing was asked: there is no open fault ${unknown}.`, true);
       return reply("The owner will see your question. Stop now; you go on with their answer.");
     },

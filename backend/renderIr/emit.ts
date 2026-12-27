@@ -12,6 +12,7 @@ import { compileScene } from "../../src/dl/scene/compile";
 import { parseHeadline } from "../../src/dl/headline";
 import { parseSvgDocument, collectSvgElementIds, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
+import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { deliveryTimeline, DELIVERY_CONFIG, type CardWord } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor, type DLLayout } from "../../src/dl/tokens";
@@ -36,20 +37,20 @@ import { wrapLabel, type LabelLine } from "./labelWrap";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
-import { mathChildren, mathLayout, mathTextProblem, SERIF_FONT_ID } from "./emitMath";
+import { mathChildren, mathLayout, mathTextProblem } from "./emitMath";
+import { SERIF_FONT_ID } from "./emitSerifFlow";
 import { vectorSpaceAsset, vectorSpaceProblem, VECTOR_SPACE_HEIGHT, VECTOR_SPACE_WIDTH, type VectorSpaceBlock } from "./emitVectorSpace";
 import { matrixGridLayout, matrixGridNode, matrixGridProblem } from "./emitMatrixGrid";
 import { distributionHeight, distributionNode, distributionNoteRefusal, distributionProblem } from "./emitDistribution";
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
-import { panelBorderBox, panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
-import { CONTENT_FADE_START, PANEL_GAP_GRID, panelPadding, stagePanelAt, type PanelFrame, type StagePanel } from "../../src/dl/stagePanel";
+import { panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
+import { CONTENT_FADE_START, PANEL_GAP_GRID, panelPadding, stagePanelAt, type PanelFrame, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
 import { chromeMonoAdvanceSize, isSimpleBlock, simpleBlockLayout, simpleBlockNode, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 
-export { cssColor, hexAlpha, linearKeyframes };
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
-import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber, type PanelRect } from "./emitFootage";
+import { analogyInsetReasons, footageAsset, footagePackagePath, heroBlockOf, heroMediaRect, heroPanelAt, isFootageHeroShot, snappedPanelRect, sourceFrameAt, type FootageProber } from "./emitFootage";
 import { videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, overlayTextBox, type ImageProber } from "./emitOverlayClips";
 import { audioReasons, resolveAudio } from "./emitAudio";
@@ -76,10 +77,6 @@ function firstUnmeasuredBodyChar(text: string): string | undefined {
 
 /**
  * Lists film-only reasons this film cannot be drawn natively in this format; empty means no known film-only refusal.
- * Phase 1 covers SVG scene films: the stage, the camera, `frame` text cards (TextReveal, StatCounter),
- * the chapter rail, the burned-in kinetic captions, the end card and the narration. Phase 4 adds the Three stage
- * (P4.1 carries it in the IR, P4.2 and P4.3 draw it in the cel treatment with any number of performers, P4.4 draws
- * the dots-v1 treatment too). Everything else is refused: a film with a reason here cannot be rendered.
  * This film-only check cannot predict failures that require SVG source, evaluated Three-stage data, generated IR,
  * or the native measurer's response. Those failures still surface during preparation.
  */
@@ -112,8 +109,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
   }
-  const uncovered = uncoveredChapters(film, buildTimeline(film));
-  if (uncovered.length) reasons.push(`chapters with no shots cannot be drawn on the native rail: ${uncovered.join(", ")}`);
+  const emptyChapters = chaptersWithoutScenes(film);
+  if (emptyChapters) reasons.push(emptyChapters);
   // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
@@ -125,7 +122,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   // so the texture never shows and the plain theme canvas is the picture (measured by the anchor_inset journey).
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
-  const frameLayout = frameSize ? layoutFor(frameSize.width, frameSize.height, theme) : undefined;
+  const frameLayout = layoutFor(frameSize.width, frameSize.height, theme);
+  const captions = film.subtitles !== false && film.captions !== "off";
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
     const shot = t.shot;
@@ -133,7 +131,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // imported clip into) on a `frame` or `anchor` stage is drawn natively; it covers its whole panel (z-index 50, clipped by
     // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form is
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
-    if (frameLayout && (format === "long" || format === "reel")) reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
+    reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
       // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
@@ -142,8 +140,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     }
     if (heroBlockOf(shot)) continue;
     if (shot.stage === "inset") {
-      // P2.6a and P2.6b: the measured inset forms are drawn: a scene film's inset holding exactly one StatCounter, on a cut,
-      // the first shot, or a shot that opens on a camera move.
       // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one never parses and
       // Remotion cannot render it either: there is nothing to draw.
       if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not a valid film (the film schema keeps the inset stage for scene films), so Remotion cannot render one either`);
@@ -158,35 +154,32 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt with a character outside printable ASCII is not measured against Chrome`);
     }
     for (const block of shot.blocks) {
-      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" && FORMAT_SIZE[format] ? distributionProblem(block, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme).type("caption").fontSize) : undefined;
+      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block, frameLayout.type("caption").fontSize) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-      if (block.c === "Distribution" && block.note && FORMAT_SIZE[format]) {
-        const wide = tokenStripTooWide({ caption: block.note }, layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme), format, shot.stage, film.subtitles !== false && film.captions !== "off", true);
+      if (block.c === "Distribution" && block.note) {
+        const wide = tokenStripTooWide({ caption: block.note }, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "a Distribution note")}`);
       }
     }
-    const captions = film.subtitles !== false && film.captions !== "off";
-    const shotLayout = FORMAT_SIZE[format] ? layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme) : undefined;
     for (const block of shot.blocks) {
-      if (!shotLayout) break;
       if (block.c === "AttentionArcs" && block.note) {
         // An AttentionArcs note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
-        const wide = tokenStripTooWide({ caption: block.note }, shotLayout, format, shot.stage, captions, true);
+        const wide = tokenStripTooWide({ caption: block.note }, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide.replace("a TokenStrip caption", "an AttentionArcs note")}`);
       } else if (block.c === "TokenStrip") {
-        const wide = tokenStripTooWide(block, shotLayout, format, shot.stage, captions, true);
+        const wide = tokenStripTooWide(block, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
       } else if (block.c === "LayerStack") {
-        const wide = layerStackTooWide(block, shotLayout, format, shot.stage, captions);
+        const wide = layerStackTooWide(block, frameLayout, format, shot.stage, captions);
         if (wide) reasons.push(`shot ${shot.id}: ${wide}`);
-        const tall = layerStackTooTall(block, shotLayout, format, shot.stage, captions);
+        const tall = layerStackTooTall(block, frameLayout, format, shot.stage, captions);
         if (tall) reasons.push(`shot ${shot.id}: ${tall}`);
       }
     }
     for (const block of shot.blocks) {
       if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are Phase 2`);
-      const size = block.c === "Body" && FORMAT_SIZE[format] ? bodySizes(layoutFor(FORMAT_SIZE[format].width, FORMAT_SIZE[format].height, theme)) : undefined;
+      const size = block.c === "Body" ? bodySizes(frameLayout) : undefined;
       if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no measured Chrome advance size`);
       const unmeasured = block.c === "Body" ? firstUnmeasuredBodyChar(block.text) : undefined;
       if (unmeasured !== undefined) {
@@ -194,7 +187,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
   }
-  if (format !== "long" && format !== "reel") reasons.push(`unknown format ${String(format)}`);
   return reasons;
 }
 
@@ -384,7 +376,7 @@ function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: number; 
   const boxW = Math.min(maxContent, measure, rect.w);
   const starts = prettyLines(positions, boxW, fs);
   const lineH = Math.floor(type.lineHeight * fs * 64) / 64;
-  return { fs, em, font, rect, words, own, positions, boxW, starts, lineH, height: starts.length * lineH };
+  return { fs, em, font, words, own, positions, boxW, starts, lineH, height: starts.length * lineH };
 }
 
 /** Lays out a Body block from `top`: one text node per word at Chrome's positions, the block entering as one (rise and fade). */
@@ -479,7 +471,7 @@ function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBloc
   const sweepFrom = start + frames(MS.enter, ctx.fps);
   const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
   const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
-  const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted), font: "JetBrains Mono" };
+  const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted) };
   const node = svgDeviceNode(ctx, id, from, fit, attentionArcsAsset(block, colours, sweep, span.from, span.to, fit.viewport));
   if (noteText && node.kind === "group") {
     noteLines.forEach((line, k) => {
@@ -530,10 +522,10 @@ const MONO_ADVANCE_EM = 0.6;
  * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
  * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
  */
-function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean, wraps = false): string | undefined {
+function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
   if (!block.caption) return undefined;
   // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
-  if (wraps && firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
+  if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
   const available = panelColumnBox(layout, format, stage, captions).w;
   const size = Number(layout.label().fontSize);
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
@@ -544,7 +536,6 @@ function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format
  * Why a LayerStack cannot be laid out natively in its panel, or undefined: the stack plus the 2.5-grid gap and its label column
  * must fit the column (else Remotion shrinks the stack), and a named bar's label and dimension must fit one line in the bar
  * (else the text overflows or wraps). Neither is measured, so both are refused. Uses the mono advance, so it runs before any measuring.
- * (A counter that gains a digit, moving the centred stack, is drawn since P2.5d.)
  */
 function layerStackTooWide(block: { count?: number; bottomLabel?: string; topLabel?: string; layers?: Array<string | { label: string; dim?: string }> }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
   const available = panelColumnBox(layout, format, stage, captions).w;
@@ -639,7 +630,7 @@ function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; caption?: s
   const wrapped = caption ? wrapCaption(ctx, caption, width, font, labelSize) : [];
   const lines = wrapped.length === 1 ? [{ text: caption, width: captionW }] : wrapped;
   const height = rowsH + (caption ? 2 * g + labelM.height * lines.length : 0);
-  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, caption, captionW, captionLines: lines, rowsH, width, height };
+  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, captionLines: lines, rowsH, width, height };
 }
 
 /**
@@ -782,7 +773,6 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
   const stepAt = (f: number) => Math.min(rows - 1, Math.floor(Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * rows));
   const litBar = (step: number) => (named.length > 0 ? rows - 1 - step : step);
-  const counterOf = (step: number) => (named.length > 0 ? step + 1 : litBar(step) + 1);
   const steps: Array<{ step: number; from: number; to: number }> = [];
   for (let f = span.from; f < span.to; f++) {
     const step = stepAt(f);
@@ -792,7 +782,7 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   }
   // The label column is as wide as its widest line at each step (`flex: none`), so a counter that gains a digit at 10 widens
   // it and moves the centred stack (P2.5d): the stack is drawn once per column width, each over the frames that width holds.
-  const colW = (step: number) => Math.max(labelW(top), labelW(bottom), labelW(counterText(counterOf(step))));
+  const colW = (step: number) => Math.max(labelW(top), labelW(bottom), labelW(counterText(step + 1)));
   const variants: Array<{ colW: number; from: number; to: number; steps: typeof steps }> = [];
   for (const st of steps) {
     const w = colW(st.step);
@@ -872,7 +862,7 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
     for (const st of v.steps) {
       const lit = litBar(st.step);
       children.push(group(`${id}-s${st.from}`, st.from, st.to, [
-        labelText(`${id}-s${st.from}-counter`, counterText(counterOf(st.step)), accent, itemTop(1)),
+        labelText(`${id}-s${st.from}-counter`, counterText(st.step + 1), accent, itemTop(1)),
         { kind: "rect", id: `${id}-s${st.from}-tab`, fill: accent, radius: px(1), tracks: [], placement: { [ctx.format]: { x: left - px(14), y: box.y + (lit / rows) * stackH, w: px(5), h: px(10) } } },
       ]));
     }
@@ -888,8 +878,8 @@ function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: number; bo
   };
 }
 
-/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box (the stage's, by default), shared by its nodes and its height in a column. */
-function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, box?: { x: number; y: number; w: number; h: number }) {
+/** A TextReveal block's type, measured words and greedy flex-wrapped rows in a box, shared by its nodes and its height in a column. */
+function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, rect: { x: number; y: number; w: number; h: number }) {
   const type = ctx.layout.type(block.size ?? "headline");
   const fs = type.fontSize;
   const em = parseFloat(type.letterSpacing) || 0;
@@ -897,7 +887,6 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   const lineH = type.lineHeight * fs;
   const colGap = 0.28 * fs;
   const rowGap = 0.06 * fs;
-  const rect = box ?? stageRect(ctx);
   const measure = (text: string) => ctx.width_({ text, font, size: fs, letterSpacing: em * fs });
   const words = parseHeadline(block.text, block.accentWord).map((t) => {
     const [, core, tail] = t.accent ? (/^(.*?)([^\p{L}\p{N}]*)$/u.exec(t.word) ?? ["", t.word, ""]) : ["", t.word, ""];
@@ -918,10 +907,9 @@ function textRevealLayout(ctx: LayoutCtx, block: { text: string; size?: "display
   return { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH };
 }
 
-/** Lays out a TextReveal block (centred in the stage or in `box`, or from `columnTop` in a column): per-word text nodes with their entrance, and the accent word's underline. */
-function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, columnTop?: number, box?: { x: number; y: number; w: number; h: number }): Node[] {
-  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows, blockH } = textRevealLayout(ctx, block, box);
-  const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
+/** Lays out a TextReveal block in `box` from `top`: per-word text nodes with their entrance, and the accent word's underline. */
+function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: string; size?: "display" | "headline" | "subhead"; accentWord?: string }, start: number, index: number, top: number, box: { x: number; y: number; w: number; h: number }): Node[] {
+  const { type, fs, em, font, lineH, colGap, rowGap, rect, words, rows } = textRevealLayout(ctx, block, box);
   // The block's max-content width: every word on one row, summed exactly as a row's width is.
   const maxContent = words.reduce((sum, w, i) => (i === 0 ? w.width : sum + (colGap + w.width)), 0);
   const blockW = Math.min(maxContent, rect.w);
@@ -1033,7 +1021,7 @@ function statCounterHeight(ctx: LayoutCtx): number {
 }
 
 /** Lays out a StatCounter block: one group per displayed value (number, suffix, label) inside the block's entrance. */
-function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, columnTop?: number): Node {
+function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label: string; format: "plain" | "compact"; suffix?: string }, start: number, index: number, span: { from: number; to: number }, rect: { x: number; y: number; w: number; h: number }, top: number): Node {
   const numSize = ctx.layout.type("headline").fontSize * 0.9;
   const numFont = monoId(700);
   const numLs = -0.03 * numSize;
@@ -1051,8 +1039,6 @@ function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number; label
   const suffixW = suffix ? ctx.width_({ text: suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
   const suffixTrim = suffix.replace(/^\s+/, "");
   const suffixLead = suffix ? suffixW - ctx.width_({ text: suffixTrim || suffix, font: numFont, size: suffixSize, letterSpacing: numLs }) : 0;
-  const blockH = numM.height + gap + labM.height;
-  const top = columnTop ?? rect.y + (rect.h - blockH) / 2;
   const from = start + frames(MS.stagger * index, ctx.fps);
   const countFrames = frames(900, ctx.fps);
   const value = (f: number) => Math.round(block.to * progressAt(f, from, countFrames));
@@ -1228,7 +1214,7 @@ function anchorPanel(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot, span: 
   const contentStart = at(t.from).contentStart;
   const children: Node[] = runs.map((run, k): Node => {
     const rid = runs.length === 1 ? `${id}-panel` : `${id}-p${k}`;
-    const border = panelBorderBox(run.panel.rect);
+    const border = snappedPanelRect(run.panel.rect);
     const shadow = panelShadow(`${rid}-shadow`, border, radius);
     ctx.extras.assets.push(shadow.asset);
     ctx.extras.files.push(shadow.file);
@@ -1415,12 +1401,6 @@ function threeStageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFra
 /** Whether a scene places any picture (raster asset), which makes its document `aideos.render/3`. */
 function hasPictures(scene: Scene): boolean {
   return [scene.background, ...scene.props].some((a) => a?.raster !== undefined);
-}
-
-/** The film's scene. The native renderer emits scene films only, and nativeSupport refuses the rest before any emit. */
-function sceneOf(film: Film): Scene {
-  if (!film.scene) throw new Error(`film "${film.id}" has no scene; the native renderer emits scene films only`);
-  return film.scene;
 }
 
 /** Emits the overlay and stage for one format, given a text measurer callback pair and, for a Three film, its emitted stage. */
@@ -1684,12 +1664,7 @@ function nodeGraphStagePart(input: Parameters<typeof emitNodeGraphCanvas>[0] & {
   };
 }
 
-/**
- * The Geist weight the Remotion render actually draws the captions in: KineticSubtitles asks for 700, but
- * `tokens.ts` loads Geist at 300 to 600 only, so the browser falls back to the heaviest loaded face (600).
- * The native renderer matches what the Remotion render shows, so parity holds; loading 700 in `tokens.ts`
- * would change that render and is a separate decision.
- */
+/** The Geist weight of the captions, frozen in the native goldens: KineticSubtitles asked for 700, but Chrome drew the heaviest loaded face (600). */
 const CAPTION_FONT_WEIGHT = 600;
 
 /**
@@ -1723,12 +1698,6 @@ function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], c
   };
 }
 
-/** The film's chapters that no shot in the timeline belongs to. */
-function uncoveredChapters(film: Film, timeline: TimedShot[]): string[] {
-  const covered = new Set(timeline.map((t) => Math.min(t.chapter, film.chapters.length - 1)));
-  return film.chapters.filter((_, i) => !covered.has(i));
-}
-
 /** The rail's chapters: one per film chapter, spanning the shots the timeline assigns to it. */
 function railChapters(film: Film, timeline: TimedShot[], storyFrames: number) {
   const n = film.chapters.length;
@@ -1743,8 +1712,7 @@ function railChapters(film: Film, timeline: TimedShot[], storyFrames: number) {
 }
 
 /** The last frame the scene shows in a format: the story holds its last frame through the end card, and the scene its own. */
-function sceneLastFrame(film: Film, format: NativeFormat): number {
-  const scene = sceneOf(film);
+function sceneLastFrame(film: Film, format: NativeFormat, scene: Scene): number {
   const storyLast = Math.max(0, deliveryTimeline(film, format).storyFrames - 1);
   return Math.min(storyLast, scene.durationFrames - 1);
 }
@@ -1766,7 +1734,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   }
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
-  const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format) + 1) : undefined;
+  const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1) : undefined;
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),

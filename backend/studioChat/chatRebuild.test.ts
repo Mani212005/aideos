@@ -15,6 +15,7 @@ import { soundtrackMixDefault, type Film } from "../../src/dl/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { buildDesign } from "../designSpec/build";
+import { designInputHash } from "../designSpec/buildRecord";
 import { rebuildStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
@@ -190,9 +191,10 @@ test("a drawing of the film shows at once with either tool, and one that would b
 });
 
 test("only a film whose own design no longer passes is called old", async (t) => {
-  const { pkg, use, write, build, designWith } = await rebuildDesk(t);
+  const { film, pkg, read, use, write, build, designWith } = await rebuildDesk(t);
   // What an older version accepted, today's check refuses.
   fs.writeFileSync(path.join(pkg, "design/design.json"), designWith((design) => { design.camera[1].at = "no-such-beat"; }));
+  fs.writeFileSync(path.join(pkg, "design/status.json"), JSON.stringify({ ...JSON.parse(read("design/status.json")), inputHash: designInputHash(film) }));
   const message = await use(write("design/design.json", designWith(closer)), build);
   assert.match(message.answer ?? "", /FAIL[^]*older version/);
 });

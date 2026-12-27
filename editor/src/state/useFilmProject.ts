@@ -117,6 +117,9 @@ type PersistResult =
   | { kind: "conflict"; remote: RemoteFilm<Film> }
   | { kind: "failed"; error: string };
 
+/** The artwork of a film with a new voice is built within this time. */
+const NEW_VOICE_MS = 10_000;
+
 /** The most a browser sends for a page that is already closing (64 KiB for all such requests together). */
 const CLOSING_SAVE_MAX_BYTES = 60_000;
 
@@ -344,6 +347,12 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
         const { messageId, label } = chatEdit.current;
         const kept = last.chatMessage === messageId ? steps.slice(0, -1) : steps.slice(-(HISTORY_LIMIT - 1));
         writeHistory([...kept, { film: incoming, label, at: Date.now(), chatMessage: messageId }]);
+        return;
+      }
+      // A new voice arrives as two films, first timed to it and then with its artwork built again; for the owner that is one step.
+      const [had, has, gets] = [previous?.film, current, incoming].map((one) => one?.voiceover?.version);
+      if (last.label === null && has === gets && had !== has && Date.now() - last.at < NEW_VOICE_MS) {
+        writeHistory([...steps.slice(0, -1), { ...last, film: incoming }]);
         return;
       }
       pushHistory(incoming, null);

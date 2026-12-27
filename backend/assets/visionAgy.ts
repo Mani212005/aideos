@@ -96,9 +96,9 @@ function runAgy(args: readonly string[], cwd: string): Promise<string> {
   });
 }
 
-/** Builds the agy vision client for the asset vision model (or `model` when given). */
-export function agyVisionClient(model?: string): VisionClient {
-  const chosen = assetVisionModel(model);
+/** Builds the agy vision client for the asset vision model. */
+export function agyVisionClient(): VisionClient {
+  const chosen = assetVisionModel();
   return {
     name: "agy",
     model: chosen,

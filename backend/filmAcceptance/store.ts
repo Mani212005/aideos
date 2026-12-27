@@ -4,7 +4,7 @@
  * files, and answers "is film.json something a tool wrote or a hand edit" and "is this film the reviewed one".
  * Inputs and outputs: a package directory, a format and events -> the saved acceptance file and the Check view.
  * Used by: backend/allCheck/round.ts, backend/allCheck/finish.ts, backend/pipeline/filmStore.ts,
- * backend/designSpec/build.ts, editor/vite.config.ts.
+ * backend/designSpec/build.ts, backend/server/routes/export.ts.
  */
 
 import crypto from "node:crypto";

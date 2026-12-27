@@ -27,11 +27,13 @@ export const MIN_CLIP_DURATION = 0.05;
 /** Tolerance used for every float comparison on the timeline, a tenth of a millisecond. */
 const EPS = 1e-4;
 
-/** Error thrown when the layer model rejects an edit. */
+/** Error thrown when the layer model rejects an edit; `code` names the one rejection a caller may skip on purpose. */
 export class TimelineEditError extends Error {
-  constructor(message: string) {
+  code?: "min-duration";
+  constructor(message: string, code?: "min-duration") {
     super(message);
     this.name = "TimelineEditError";
+    this.code = code;
   }
 }
 
@@ -531,6 +533,7 @@ export function splitLayerClipAtTime(
   if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
     throw new TimelineEditError(
       `Split rejected: resulting segment duration is under minimum ${MIN_CLIP_DURATION * 1000}ms`,
+      "min-duration",
     );
   }
 

@@ -19,7 +19,7 @@ import { addComment, closeComment, deleteComment, editComment, reopenComment } f
 
 test("a message reaches Claude without a choice or a key, changes the film, and is reported from the film", async (t) => {
   const { say, accent, calls, runner } = await desk(t);
-  assert.equal(runner.status().chatAgentLabel, "Claude Code", "Claude Code answers by default when it is installed");
+  assert.equal(runner.status().chatAgent, "claude", "Claude Code answers by default when it is installed");
   assert.equal(runner.enqueue({ id: "design-1", eventType: "design_film", filmId: "any", prompt: "" }), false, "nothing but the chat starts it without the owner's choice");
   const message = await say("Please make it orange.\nThe second line stays too.");
   assert.equal(accent(), "#ff5500");

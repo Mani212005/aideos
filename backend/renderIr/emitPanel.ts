@@ -8,7 +8,6 @@ import type { BackgroundTheme } from "../../src/dl/tokens";
 import { PANEL_SHADOW, type PanelRect } from "../../src/dl/stagePanel";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { n, outerShadowFilter } from "./emitNodeGraph";
-import { snappedPanelRect } from "./emitFootage";
 import { cssColor, hexAlpha, rgbHex } from "./irValues";
 import type { Asset, Node } from "./schema";
 
@@ -53,10 +52,6 @@ export function panelFace(id: string, box: PanelRect, radius: number, theme: Bac
   ];
 }
 
-/** Blink's pixel-snapped border box of a panel laid out at an unsnapped box: what its shadow, fill and border are painted in. */
-export function panelBorderBox(rect: PanelRect): PanelRect {
-  return snappedPanelRect(rect);
-}
 
 /** The box a panel's `overflow: hidden` clips its content to: the snapped border box inside its 1 px border. */
 export function panelClipBox(border: PanelRect): PanelRect {
