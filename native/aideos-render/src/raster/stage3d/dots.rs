@@ -2,7 +2,7 @@
 //! Inputs and outputs: a part's samples, a world matrix and the frame's `View` -> `Sprite` values (window space, ready to bin and draw); a sprite and a tile's sample buffers -> blended sample colours; a segment -> its rectangle's corners.
 //! Used by: crate::raster::stage3d::setup (prepare: sprites and edge lines) and crate::raster::stage3d::tiles (draws the sprites).
 
-use super::pose::{normal_matrix, world_vertex, Matrix};
+use super::pose::{normal_matrix, transform_normal, world_vertex, Matrix};
 use super::setup::View;
 use super::SUBPIXEL;
 
@@ -106,17 +106,7 @@ pub(crate) fn push_sprites(
             f64::from(wp[2]),
             camera.camera_z,
         );
-        let n = [
-            f64::from(field.normals[i * 3]),
-            f64::from(field.normals[i * 3 + 1]),
-            f64::from(field.normals[i * 3 + 2]),
-        ];
-        let nw = [
-            nm[0][0] * n[0] + nm[0][1] * n[1] + nm[0][2] * n[2],
-            nm[1][0] * n[0] + nm[1][1] * n[1] + nm[1][2] * n[2],
-            nm[2][0] * n[0] + nm[2][1] * n[1] + nm[2][2] * n[2],
-        ];
-        let nv = view.rotate_to_view(nw);
+        let nv = view.rotate_to_view(transform_normal(&nm, field.normals, i));
         let len = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
         if !(len > 0.0 && len.is_finite()) {
             continue;
