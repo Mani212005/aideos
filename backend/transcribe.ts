@@ -1,6 +1,6 @@
 /**
  * File Description: The word shape shared by the edit-context detectors and the MCP edit tools (the
- * voiceover WordInfo plus an ASR confidence score and a filler flag), and the reader that loads a
+ * voiceover WordInfo plus an ASR confidence score), and the reader that loads a
  * package's word transcript for edit planning. No transcription runs in this repo.
  * Inputs and outputs: a package slug -> TranscribedWord list with the source file and an optional warning.
  * Used by: backend/editContext/buildEditContext.ts, backend/editContext/detectFillers.ts, backend/editContext/detectSilences.ts import the type; backend/mcp/editTools.ts reads transcripts with readTranscriptWords.
@@ -14,8 +14,6 @@ import { getVideosDir } from "./videoPackageLoader";
 /** A transcribed word: the shared WordInfo shape plus the ASR backend's own confidence score. */
 export interface TranscribedWord extends WordInfo {
   confidence?: number;
-  /** Set once a filler-detection pass has run over the transcript. Absent until then. */
-  filler?: boolean;
 }
 
 /** Transcript read for edit planning: the words found, which file they came from, and a warning when an existing file was unusable. */
