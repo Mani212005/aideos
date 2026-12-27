@@ -25,6 +25,6 @@ test("ShotVisualEval: every case is labelled with a real shot visual and every v
 });
 
 test("ShotVisualEval: the offline heuristic keeps at least its measured 28/32 on the set", () => {
-  const hits = cases.filter((c) => heuristicShotVisualSelection({ narration: c.narration, onscreen: c.onscreen }) === c.want).length;
+  const hits = cases.filter((c) => heuristicShotVisualSelection({ narration: c.narration }) === c.want).length;
   assert.ok(hits >= 28, `heuristic regressed to ${hits}/${cases.length}`);
 });

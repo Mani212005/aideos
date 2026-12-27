@@ -712,7 +712,7 @@ export const REBUILD_QUESTION = "This film is already designed. Building the sce
 /** The film with its scenes built from the script, in place of any design. One with more sections than chapters fit keeps the chapters it had. */
 export function withBuiltScenes(film: Film, built: Parameters<typeof sceneFilmParts>[0]): Film {
   const parts = sceneFilmParts(built);
-  return { ...film, ...parts, chapters: parts.chapters.length > 12 ? film.chapters : parts.chapters, scene: undefined, design: undefined, plainGround: undefined } as Film;
+  return { ...film, ...parts, chapters: parts.chapters.length > MAX_CHAPTERS ? film.chapters : parts.chapters, scene: undefined, design: undefined, plainGround: undefined } as Film;
 }
 
 /**

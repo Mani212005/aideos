@@ -77,6 +77,7 @@ const POLICY: AideosConfig = {
     forbiddenGenerationModels: ["gemini-3.1-pro"],
   },
   delivery: parseDeliveryConfig({}),
+  assetVision: { model: "test-vision-model" },
 };
 
 test("config: the committed aideos.config.json holds the video model policy", () => {

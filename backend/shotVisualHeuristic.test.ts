@@ -41,41 +41,40 @@ test("PrimitiveHeuristic: buildBlocksForPrimitive never invents a counter, snipp
 
 test("ShotVisualHeuristic: maps device cues and falls back to Text", () => {
   assert.equal(
-    heuristicShotVisualSelection({ narration: "Throughput jumped by four times.", onscreen: ["4x"] }),
+    heuristicShotVisualSelection({ narration: "Throughput jumped by four times." }),
     "StatCounter",
   );
   assert.equal(
-    heuristicShotVisualSelection({ narration: "Tokens stream in parallel at once.", onscreen: ["Stream"] }),
+    heuristicShotVisualSelection({ narration: "Tokens stream in parallel at once." }),
     "TokenStrip",
   );
   assert.equal(
-    heuristicShotVisualSelection({ narration: "Loss curves scale with throughput.", onscreen: ["Curve"] }),
+    heuristicShotVisualSelection({ narration: "Loss curves scale with throughput." }),
     "Plot",
   );
   assert.equal(
-    heuristicShotVisualSelection({ narration: "The attention map grid fills.", onscreen: ["Grid"] }),
+    heuristicShotVisualSelection({ narration: "The attention map grid fills." }),
     "MatrixGrid",
   );
   assert.equal(
-    heuristicShotVisualSelection({ narration: "The core principle is fault tolerance.", onscreen: ["Consensus"] }),
+    heuristicShotVisualSelection({ narration: "The core principle is fault tolerance." }),
     "Text",
   );
-  assert.equal(heuristicShotVisualSelection({ narration: "Plain talk.", onscreen: [] }), "Text");
+  assert.equal(heuristicShotVisualSelection({ narration: "Plain talk." }), "Text");
 });
 
 test("ShotVisualHeuristic: picks StatCounter only for a number the design stage can read", () => {
   for (const narration of ["It cuts latency by 40%.", "Recall improved 4x.", "Replies land in 200 ms.", "It needs 8 GB."]) {
-    assert.equal(heuristicShotVisualSelection({ narration, onscreen: ["Metric"] }), "StatCounter", narration);
+    assert.equal(heuristicShotVisualSelection({ narration }), "StatCounter", narration);
   }
   for (const narration of ["Launched in 1977, it never came back.", "Box 3 is where it ends."]) {
-    assert.notEqual(heuristicShotVisualSelection({ narration, onscreen: ["Metric"] }), "StatCounter", narration);
+    assert.notEqual(heuristicShotVisualSelection({ narration }), "StatCounter", narration);
   }
 });
 
 test("ShotVisualHeuristic: avoids repeating the last visual when alternatives exist", () => {
   const choice = heuristicShotVisualSelection({
     narration: "Throughput scales and loss curves grow together.",
-    onscreen: ["Scaling"],
     activeVisuals: ["Plot"],
   });
   assert.notEqual(choice, "Plot");

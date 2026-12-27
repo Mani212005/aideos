@@ -35,13 +35,8 @@ export const SHOT_COMPLEX_VISUALS: readonly ShotVisual[] = [
 
 /** Beat state read by the deterministic shot-visual heuristic. */
 export interface ShotVisualState {
-  visual?: string;
   narration?: string;
-  onscreen?: string[];
   activeVisuals?: string[];
-  sceneTitle?: string;
-  durationSec?: number;
-  wantsFootage?: boolean;
 }
 
 /** Recorded shot-visual selection with provenance. */
