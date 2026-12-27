@@ -9,6 +9,7 @@
 
 import "../testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,14 +17,16 @@ import test, { after } from "node:test";
 import { YOU_DECIDE, type VisionAnswers } from "../../src/vision";
 import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
-import type { TimedWord } from "../pcm";
+import { encodeWav, type TimedWord } from "../pcm";
+import { resolvePackageDir } from "../videoPackageLoader";
+import { cinemaSoundPlanIdentity } from "./craft/libraryAudio";
 import { initChannelProfile, updateChannelRules } from "../channels/store";
 import { settleFilm } from "../filmSettings";
-import { cinemaBrief, filmCadence } from "../pipeline/cinema";
+import { CINEMA_MIX_VERSION, cinemaBrief, filmCadence, planCinema } from "../pipeline/cinema";
 import { resolveCinemaTimeline } from "./cues";
 import { buildCinemaAtlas } from "./craft/atlas";
-import { buildPackedFrames, heldFrame, renderCinemaFilm } from "./runner";
-import { getCinemaScene } from "./sceneProgram";
+import { buildPackedFrames, heldFrame, heldFrameContext, loadCinemaManifest, prepareNarration, renderCinemaFilm } from "./runner";
+import { getCinemaScene, loadCinemaScene } from "./sceneProgram";
 import { parseCinemaManifest } from "./schema";
 
 const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cadence-rule-"));
@@ -84,6 +87,39 @@ test("owner decision 2026-12-27: a cadence on twos holds each drawn picture for 
   assert.notEqual(b, c, "the next drawn picture moves on");
   const smooth = camera(1);
   assert.notEqual(smooth[0], smooth[1], "without a rule every frame moves");
+  // The Studio preview asks for the same held context as the film.
+  assert.equal(heldFrameContext(timeline, shot.startFrame + 3, 2).timeSec, heldFrameContext(timeline, shot.startFrame + 2, 1).timeSec);
+});
+
+test("owner decision 2026-12-27: a film without a cadence keeps the render identity it had before cadences existed", async () => {
+  const slug = "cadence-identity";
+  const pkg = resolvePackageDir(slug);
+  fs.mkdirSync(path.join(pkg, "cinema"), { recursive: true });
+  const manifestPath = path.join(pkg, "cinema/manifest.json");
+  fs.copyFileSync(path.join(FIXTURE_DIR, "manifest.json"), manifestPath);
+  fs.copyFileSync(path.join(FIXTURE_DIR, "words.json"), path.join(pkg, "voiceover_words.json"));
+  const wavPath = path.join(pkg, "voiceover.wav");
+  fs.writeFileSync(wavPath, encodeWav(new Float32Array(12 * 48000), 48000));
+  const hashOf = async (controls: Parameters<typeof planCinema>[4]) => {
+    const plan = await planCinema(slug, "reel", false, undefined, controls);
+    assert.ok("inputHash" in plan);
+    return plan.inputHash;
+  };
+  const without = await hashOf({});
+  assert.equal(await hashOf(undefined), without);
+  assert.equal(await hashOf({ tempo: "quick", narrationRate: 1.2 }), without);
+
+  // The identity as main computed it before cadences, written out: nothing new joins it for a film without one.
+  const manifest = loadCinemaManifest(manifestPath);
+  const words = prepareNarration(manifest, WORDS, wavPath).words;
+  const timeline = resolveCinemaTimeline(manifest, words);
+  const scene = await loadCinemaScene(manifestPath, manifest.scene);
+  const before = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, "reel", false, timeline.manifest, words, scene.hash]));
+  before.update(cinemaSoundPlanIdentity(timeline));
+  before.update(fs.readFileSync(wavPath));
+  assert.equal(without, before.digest("hex"));
+
+  assert.notEqual(await hashOf({ cadence: "on-2s" }), without, "a cadence makes a different film");
 });
 
 test("owner decision 2026-12-27: the Cinema brief names the cadence only when the film has one", () => {

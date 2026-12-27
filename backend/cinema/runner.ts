@@ -88,7 +88,6 @@ function unionRect(a: ScreenRect | undefined, b: ScreenRect): ScreenRect {
   };
 }
 
-// Evaluates a list of frame indices through the scene program and captures caption/focal screen rects.
 // Returns the frame whose picture a frame shows under a picture hold: each held picture starts on the shot's first frame,
 // so a cut lands on its own frame and never shows the previous shot's picture.
 export function heldFrame(frame: number, shotStartFrame: number, holdFrames: number): number {
@@ -96,6 +95,14 @@ export function heldFrame(frame: number, shotStartFrame: number, holdFrames: num
   return frame - ((frame - shotStartFrame) % holdFrames);
 }
 
+// Resolves what a frame shows under a picture hold: the context of its held frame (the frame itself without a hold).
+export function heldFrameContext(timeline: ResolvedCinemaTimeline, frameIndex: number, holdFrames: number): ReturnType<typeof resolveFrameContext> {
+  const own = resolveFrameContext(timeline, frameIndex);
+  const held = heldFrame(frameIndex, own.shot.startFrame, holdFrames);
+  return held === frameIndex ? own : resolveFrameContext(timeline, held);
+}
+
+// Evaluates a list of frame indices through the scene program and captures caption/focal screen rects.
 // A picture hold above 1 (a cadence on twos or threes) draws each frame from its held frame's context,
 // while the stage grain still changes every frame.
 export function buildPackedFrames(
@@ -114,9 +121,7 @@ export function buildPackedFrames(
   const focalRects: Record<string, ScreenRect> = {};
 
   for (const frameIndex of frameIndices) {
-    const own = resolveFrameContext(timeline, frameIndex);
-    const held = heldFrame(frameIndex, own.shot.startFrame, holdFrames);
-    const ctx = held === frameIndex ? own : resolveFrameContext(timeline, held);
+    const ctx = heldFrameContext(timeline, frameIndex, holdFrames);
     const stage = new CinemaStageBuilder(atlas.meta, frameIndex, timeline.manifest.width, timeline.manifest.height);
     stage.setCameraMove(ctx.camera);
     scene.renderFrame(ctx, stage, atlas.meta);
@@ -323,6 +328,8 @@ export async function renderCinemaShot(options: {
   backend?: CinemaRenderBackend;
   width?: number;
   height?: number;
+  /** Frames each drawn picture is held (the film's cadence); 1 draws every frame. */
+  holdFrames?: number;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -347,7 +354,7 @@ export async function renderCinemaShot(options: {
 
   const atlas = buildCinemaAtlas(scene.buildAtlasSpec(timeline), path.join(outDir, "atlas"));
   const indices = Array.from({ length: shot.frameCount }, (_, i) => shot.startFrame + i);
-  const { frames } = buildPackedFrames(timeline, scene, atlas, indices);
+  const { frames } = buildPackedFrames(timeline, scene, atlas, indices, options.holdFrames ?? 1);
 
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));

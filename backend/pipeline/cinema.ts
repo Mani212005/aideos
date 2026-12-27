@@ -35,7 +35,7 @@ import type { ProductionFormat } from "./types";
  * 4 levels each effect on what the export gate measures (its sound above 150 Hz, in the gate's window around the event)
  * and raises it until the gate hears it against the voice at that instant.
  */
-const CINEMA_MIX_VERSION = "cinema-mix/4";
+export const CINEMA_MIX_VERSION = "cinema-mix/4";
 
 // Describes the approved look preset for the brief: the exact palette and the ground each shot takes in turn.
 function presetBriefSection(preset: CinemaLookPreset): string {
@@ -191,7 +191,8 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
-  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, cadence ?? null]));
+  // A cadence joins the list only when the film has one, so a film without one keeps the identity it always had.
+  const hash = createHash("sha256").update(JSON.stringify([CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, ...(cadence ? [cadence] : [])]));
   hash.update(cinemaSoundPlanIdentity(timeline));
   hash.update(fs.readFileSync(narrationWavPath));
   return {
