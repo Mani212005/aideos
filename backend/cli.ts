@@ -155,7 +155,6 @@ target
       for (const note of notes) console.log(note);
       const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
       const { narrationAt } = await import("../src/dl/pacingProfile");
-      const { runPreRenderSyncGate } = await import("./ideation/segmentSync");
       const outDir = path.resolve(ROOT, options.out);
       const filmJsonPath = path.join(outDir, "film.json");
       const filmBefore = filmFileRevision(filmJsonPath);
@@ -188,25 +187,6 @@ target
         options.format === "reel" ? "reel" : "long",
         (message) => console.warn(message),
       );
-
-      console.log(`[Phase 3 - Semantic Sync] Running pre-render sync gate...`);
-      const syncResult = await runPreRenderSyncGate(film, audioResult.segments);
-
-      console.log(`[Sync Gate Verdicts]`);
-      syncResult.verdicts.forEach((v: any, idx: number) => {
-        console.log(
-          `  Shot ${v.shotId} (Segment ${idx + 1}): [${v.status.toUpperCase()}] narration="${v.segmentText.slice(0, 35)}..." -> visualDirection="${v.visualDirection.slice(0, 45)}..."`,
-        );
-      });
-
-      // Save segment->shot mapping artifact
-      const mappingArtifactPath = path.join(outDir, "segment_shot_mapping.json");
-      await fs.writeFile(
-        mappingArtifactPath,
-        JSON.stringify(syncResult.segmentShotMappings, null, 2),
-        "utf-8",
-      );
-      console.log(`Saved segment->shot mapping artifact to ${mappingArtifactPath}`);
 
       replaceFilmFile(filmJsonPath, JSON.stringify(film, null, 2), filmBefore);
       console.log(`Saved film JSON to ${filmJsonPath}`);
