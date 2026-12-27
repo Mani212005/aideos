@@ -37,7 +37,8 @@ interface ReelPanelData {
 async function responseError(response: Response): Promise<string> {
   try {
     const body = await response.json() as { error?: unknown };
-    if (typeof body.error === "string") return body.error;
+    // The stage in brackets is for the command line.
+    if (typeof body.error === "string") return body.error.replace(/^\[\w+\] /, "");
   } catch { /* The HTTP status remains useful when a proxy returns non-JSON. */ }
   return `Reel request failed (${response.status}).`;
 }
@@ -75,8 +76,8 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
       if (!response.ok) throw new Error(await responseError(response));
       setData(await response.json() as ReelPanelData);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
       await refresh();
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
@@ -176,7 +177,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
               <div className="flex items-center justify-between gap-2"><span className="font-mono font-semibold">Design · {finding.rule} · {finding.where}</span><Badge tone={finding.severity === "error" ? "danger" : "warn"}>{finding.severity}</Badge></div>
               <p className="mt-1 leading-relaxed">{finding.message}</p>
             </div>)}
-            {errors.map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
+            {!error && errors.map((message, index) => <p key={`error-${index}`} className="border border-danger bg-paper-2 p-2 text-xs leading-relaxed">{message}</p>)}
             {!report?.findings.length && !designFindings.length && !errors.length && report?.ok ? <p className="text-xs text-ink-mute">No reel cut or design findings.</p> : null}
           </section>
         </> : null}

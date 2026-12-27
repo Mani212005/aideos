@@ -22,7 +22,11 @@ import { createReelContext } from "./constraints";
 import type { ReelCut } from "./schema";
 import { buildReel, compileReel } from "./build";
 import { readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
+import { readReelCut } from "./brief";
 import { deliverReel } from "./writer";
+import type { dispatchTask } from "../agentBridge/dispatcher";
+import { taskQueue } from "../agentBridge/taskQueue";
+import { VcdUnavailableError } from "../vcdClient";
 import { assertReelCap, reelForRender, reelSourceFingerprint } from "./store";
 import { ProductionError } from "../pipeline/types";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
@@ -265,6 +269,49 @@ test("reel delivery: server validates and retries measured cap failures using th
   fs.writeFileSync(path.join(TEST_VIDEOS_DIR, long.id, "film.json"), JSON.stringify({ ...long, title: "Changed long" }));
   assert.notEqual(reelSourceFingerprint(long.id), hash);
   assert.throws(() => reelForRender(long.id), /stale/);
+});
+
+/** Hands reel tasks to a stand-in that works after the dispatch, as the Studio's agent does. */
+function standInAgent(work: () => Promise<void>) {
+  const tasks: string[] = [];
+  const dispatch: typeof dispatchTask = async ({ filmId, eventType }) => {
+    const id = `reel-task-${filmId}-${tasks.length}`;
+    tasks.push(id);
+    const task = taskQueue.createTask({ id, eventType, filmId, filmTitle: filmId, prompt: "cut", context: { filmId, filmTitle: filmId }, dispatchedChannels: ["mcp_queue", "agent_run"] });
+    void work().then(() => taskQueue.completeTask(id, { summary: "done" }));
+    return { ok: true, taskId: id, task, channels: ["mcp_queue", "agent_run"], prompt: "cut", message: "" };
+  };
+  return { tasks, dispatch };
+}
+
+test("reel delivery: the agent's cut counts when it has finished, not the first one it saves", async () => {
+  const long = packageFilm("reel-agent-repairs");
+  const cutFile = path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json");
+  const { tasks, dispatch } = standInAgent(async () => {
+    fs.mkdirSync(path.dirname(cutFile), { recursive: true });
+    fs.writeFileSync(cutFile, JSON.stringify({ first: "try" }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    fs.writeFileSync(cutFile, JSON.stringify(cutFor(long)));
+  });
+  const outcome = await deliverReel(long.id, { mode: "agent", dispatch, pollMs: 5, synthesize: async (script, dir) => narration(splitScriptIntoSegments(script), [40, 40, 40], dir) });
+  assert.equal(outcome.status, "passed");
+  assert.equal(tasks.length, 1);
+});
+
+test("reel delivery: a voice that is not running is no fault of the cut, so the agent is not asked again", async () => {
+  const long = packageFilm("reel-agent-no-voice");
+  const cutFile = path.join(TEST_VIDEOS_DIR, long.id, "reel/cut.json");
+  const { tasks, dispatch } = standInAgent(async () => {
+    fs.mkdirSync(path.dirname(cutFile), { recursive: true });
+    fs.writeFileSync(cutFile, JSON.stringify(cutFor(long)));
+  });
+  await assert.rejects(deliverReel(long.id, { mode: "agent", dispatch, pollMs: 5, synthesize: async () => { throw new VcdUnavailableError("unreachable", "run `vcd serve`"); } }), (error: Error) => {
+    assert.match(error.message, /written, but it cannot be spoken yet/);
+    assert.doesNotMatch(error.message, /vcd|serve/);
+    return true;
+  });
+  assert.equal(tasks.length, 1);
+  assert.deepEqual(readReelCut(long.id), cutFor(long), "the cut is kept for the next try");
 });
 
 test("runProduction reel stage: inline stop resumes with an injected writer and invalidates after a long change", async () => {
