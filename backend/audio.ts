@@ -455,7 +455,7 @@ function mergeShortSegments(
 // Lists every sentence placement of an assembled narration as a flow-check span, in timeline order.
 export function narrationSentenceSpans(segments: AssembledSegment[]): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
-  segments.forEach((seg, segIdx) => {
+  segments.forEach((seg) => {
     const pieces = seg.chunks && seg.chunks.length > 0
       ? seg.chunks
       : [{ text: seg.text, startSec: seg.startSec, durationSec: seg.durationSec }];
@@ -464,7 +464,6 @@ export function narrationSentenceSpans(segments: AssembledSegment[]): SentenceSp
         text: piece.text,
         startSec: piece.startSec,
         endSec: piece.startSec + piece.durationSec,
-        segmentIndex: segIdx,
         sentenceIndex: spans.length,
       });
     }

@@ -57,7 +57,6 @@ export interface SentenceSpan {
   text: string;
   startSec: number;
   endSec: number;
-  segmentIndex: number;
   sentenceIndex: number;
 }
 
@@ -357,7 +356,6 @@ export function sentenceSpansFromWords(words: readonly FlowWord[]): SentenceSpan
         text: slice.map((w) => w.punctuated_word ?? w.word).join(" "),
         startSec: slice[0].start,
         endSec: slice[slice.length - 1].end,
-        segmentIndex: 0,
         sentenceIndex: spans.length,
       });
       startIdx = i + 1;
