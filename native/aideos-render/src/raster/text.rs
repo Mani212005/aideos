@@ -76,13 +76,9 @@ pub struct Fonts {
     faces: BTreeMap<String, Face>,
 }
 
-/// Why a font file could not be used.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FontError(pub String);
-
 impl Fonts {
-    /// Loads font files (asset id, family, weight, bytes) into a collection that sees only them.
-    pub fn load(files: Vec<(String, String, u32, Vec<u8>)>) -> Result<Fonts, FontError> {
+    /// Loads font files (asset id, family, weight, bytes) into a collection that sees only them; the error says why a file could not be used.
+    pub fn load(files: Vec<(String, String, u32, Vec<u8>)>) -> Result<Fonts, String> {
         // FreeType with no system scan where Skia has it (Linux, the reference); macOS Skia has no FreeType,
         // so the platform manager reads the same files there. Either way only these files are ever used.
         let manager = FontMgr::custom_empty().unwrap_or_default();
@@ -91,15 +87,11 @@ impl Fonts {
         for (id, family, weight, bytes) in files {
             let typeface: Typeface = manager
                 .new_from_data(skia_safe::Data::new_copy(&bytes), None)
-                .ok_or_else(|| {
-                    FontError(format!(
-                        "font asset {id:?} is not a font file Skia can read"
-                    ))
-                })?;
+                .ok_or_else(|| format!("font asset {id:?} is not a font file Skia can read"))?;
             let typeface = instance_at_weight(typeface, weight).ok_or_else(|| {
-                FontError(format!(
+                format!(
                     "font asset {id:?} is a variable font that cannot be set to weight {weight}"
-                ))
+                )
             })?;
             provider.register_typeface(typeface, Some(id.as_str()));
             faces.insert(id, Face { family, weight });
