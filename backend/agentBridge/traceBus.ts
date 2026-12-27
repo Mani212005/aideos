@@ -27,21 +27,7 @@ export interface TraceStep {
   metadata?: Record<string, any>;
 }
 
-export interface RecordStepInput {
-  id?: string;
-  phase?: string;
-  title: string;
-  description?: string;
-  timestamp?: string;
-  status?: TraceStatus;
-  details?: string[];
-  source?: string;
-  filmId?: string;
-  durationMs?: number;
-  createdAt?: string;
-  error?: string;
-  metadata?: Record<string, any>;
-}
+export type RecordStepInput = Partial<TraceStep> & Pick<TraceStep, "title">;
 
 export interface GetStepsFilter {
   filmId?: string;

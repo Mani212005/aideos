@@ -33,36 +33,18 @@ export type RenderState =
   | "cancelled";
 export type RenderProfile = "draft" | "review" | "final";
 
-/** Encoder policy shared with future native backends; adapters choose how to express it. */
-export const RENDER_PROFILES = Object.freeze({
-  draft: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
-  review: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
-  final: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
+/** The encoder policy a render requests and its sidecar records. Every profile requests the same values today
+ * (native/aideos-encode/src/profile.rs returns one policy for all of them). */
+const ENCODER_POLICY = Object.freeze({
+  intermediate: "lossless",
+  codec: "h264",
+  crf: 16,
+  pixelFormat: "yuv420p",
+  range: "limited",
+  audioCodec: "aac",
+  audioBitrate: 320_000,
 });
+export const RENDER_PROFILES = Object.freeze({ draft: ENCODER_POLICY, review: ENCODER_POLICY, final: ENCODER_POLICY });
 export type RenderProfileSetting = keyof (typeof RENDER_PROFILES)["final"];
 
 const NEXT: Partial<Record<RenderState, RenderState>> = {

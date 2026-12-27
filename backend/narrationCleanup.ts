@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { shellQuote } from "./proc";
 import { environment } from "./env";
 import { loadAideosConfig, configPath, type NarrationCleanupConfig } from "./aideosConfig";
 import { decodeWav } from "./pcm";
@@ -109,11 +110,6 @@ function parseTimeoutSeconds(raw: string, label: string): number {
     );
   }
   return Math.round(secs * 1000);
-}
-
-// Quotes a filesystem path safely for POSIX /bin/sh single-quoted substitution.
-function shellQuote(filePath: string): string {
-  return `'${filePath.replace(/'/g, `'\\''`)}'`;
 }
 
 // Validates that a local cleanup command template includes both {in} and {out} placeholders.

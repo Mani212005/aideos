@@ -73,6 +73,15 @@ export class TaskQueue {
   }
 
   /** Returns all pending tasks awaiting claim, optionally filtered by film slug. */
+  // The task with this id, or a thrown "not found" error.
+  private requireTask(id: string): AgentTask {
+    const task = this.tasks.get(id);
+    if (!task) {
+      throw new Error(`Task with id "${id}" was not found.`);
+    }
+    return task;
+  }
+
   listPendingTasks(filmId?: string): AgentTask[] {
     const pending: AgentTask[] = [];
     for (const task of this.tasks.values()) {
@@ -92,10 +101,7 @@ export class TaskQueue {
 
   /** Transitions a pending task to claimed status for a specific agent. */
   claimTask(id: string, agentId = "agent"): AgentTask {
-    const task = this.tasks.get(id);
-    if (!task) {
-      throw new Error(`Task with id "${id}" was not found.`);
-    }
+    const task = this.requireTask(id);
     if (task.status !== "pending") {
       throw new Error(`Task "${id}" cannot be claimed because its status is "${task.status}".`);
     }
@@ -110,10 +116,7 @@ export class TaskQueue {
 
   /** Transitions a task to completed status with optional execution results. */
   completeTask(id: string, result?: any): AgentTask {
-    const task = this.tasks.get(id);
-    if (!task) {
-      throw new Error(`Task with id "${id}" was not found.`);
-    }
+    const task = this.requireTask(id);
     const now = new Date().toISOString();
     task.status = "completed";
     task.completedAt = now;
@@ -125,10 +128,7 @@ export class TaskQueue {
 
   /** Transitions a task to failed status with the associated error explanation. */
   failTask(id: string, error: string): AgentTask {
-    const task = this.tasks.get(id);
-    if (!task) {
-      throw new Error(`Task with id "${id}" was not found.`);
-    }
+    const task = this.requireTask(id);
     const now = new Date().toISOString();
     task.status = "failed";
     task.error = error;

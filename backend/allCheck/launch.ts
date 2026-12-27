@@ -12,7 +12,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildAgentCommand } from "./agent";
 import { allCheckDir, type AgentName } from "./types";
-import { attachCommand, createWorkspace, herdrSocket, paneInfo, realHerdr, renameAgent, runInPane, shellQuote, type HerdrLocation, type HerdrRun } from "./herdr";
+import { attachCommand, createWorkspace, herdrSocket, paneInfo, realHerdr, renameAgent, runInPane, type HerdrLocation, type HerdrRun } from "./herdr";
+import { shellQuote } from "../proc";
 
 /** Variables the agent must see exactly as the caller does (accounts, videos folder, config). */
 const FORWARDED_ENV = [
