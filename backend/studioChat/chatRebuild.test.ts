@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { DEFAULT_CAPTION_PLACEMENT_BY_FORMAT } from "../../src/dl/captionPlacement";
+import { soundtrackMixDefault } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
 import { scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
@@ -18,7 +19,10 @@ import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { filmFrom } from "../testSupport/fixtureFilms";
 import { getVideosDir } from "../videoPackageLoader";
 import { chatPrompt } from "./prompt";
+import { encodePng } from "../pictures/png";
 import { readDesignState, readSnapshot, restoreAgentDesignWrites, restoreDesign, takeSnapshot } from "./store";
+import { addComment, markSent, showComments } from "./comments";
+import { describeChange } from "./changes";
 
 type RegisteredTool = {
   handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }>;
@@ -198,10 +202,11 @@ test("chat prompt distinguishes makers that can paint from makers that draw SVG 
   const dummyFilm = {
     id: "prompt-test",
     title: "Prompt Test",
-    fps: 30,
-    shots: [{ id: "s1", dur: 3, look: ["n1"], stage: "none" }],
+    fps: 30 as const,
+    chapters: [],
+    shots: [{ id: "s1", dur: 3, look: ["n1"], stage: "none" as const }],
     canvas: { nodes: [{ id: "n1", label: "A", x: 0, y: 0, w: 100, h: 50 }], edges: [] },
-  } as Parameters<typeof chatPrompt>[0];
+  } as unknown as Parameters<typeof chatPrompt>[0];
   const msg = { id: "m1", at: new Date().toISOString(), text: "Paint scene 1", pictures: [], state: "working" as const };
   const painter = chatPrompt(dummyFilm, msg, [], false, { paints: true });
   const nonPainter = chatPrompt(dummyFilm, msg, [], false, { paints: false });
@@ -238,6 +243,7 @@ test("authored soundtrack survives a rebuild without spec.soundtrack, and a defa
     sections: [{ role: "explain" as const, item: musicItem.id, src: `videos/${id}/assets/owner-track.wav`, from: 0, to: 1, offsetSec: 0, crossfadeSec: 0, volume: 0.7, duckUnderVoiceover: true }],
     sfx: [{ item: sfxItem.id, src: `videos/${id}/assets/owner-track.wav`, timeSec: 0.5, gainDb: -1, volume: 1 }],
     speech: [],
+    mix: soundtrackMixDefault,
     credits: ["Owner"],
   };
   const voiceover = stored.film.voiceover ? { ...stored.film.voiceover, src: `videos/${id}/assets/owner-track.wav` } : undefined;
@@ -294,4 +300,57 @@ test("authored soundtrack survives a rebuild without spec.soundtrack, and a defa
     const sfxAfter = afterDefault.soundtrack!.sfx.map((s) => s.timeSec);
     assert.notDeepEqual(sfxAfter, sfxBefore, "default soundtrack effects must be re-scored for the new shot timing");
   }
+});
+
+test("chat exposes picture hand-over tools confined to handoverDirs and a comment that rebuilds closes when the film changes", async (t) => {
+  const { id, pkg } = filmFrom(t, "pictures-stage", "chat-pic-comment");
+  patchFixtureId(pkg, id, "pictures-stage");
+  const runDir = fs.mkdtempSync(path.join(pkg, "run-"));
+  const outsideDir = fs.mkdtempSync(path.join(getVideosDir(), "outside-"));
+  t.after(() => fs.rmSync(outsideDir, { recursive: true, force: true }));
+  const insideFile = path.join(runDir, "a.png");
+  const outsideFile = path.join(outsideDir, "b.png");
+  const tinyPng = encodePng({ width: 2, height: 2, rgba: new Uint8Array(16) });
+  fs.writeFileSync(insideFile, tinyPng);
+  fs.writeFileSync(outsideFile, tinyPng);
+
+  const server = createChatMcpServer(id, { handoverDirs: [runDir] });
+  const tools = (server as unknown as { _registeredTools: Record<string, RegisteredTool> })._registeredTools;
+  assert.ok(tools.aideos_add_picture && tools.aideos_list_takes && tools.aideos_pin_take);
+  assert.ok(!tools.aideos_add_clip, "video clip hand-over stays out of film chat");
+
+  const refused = await tools.aideos_add_picture.handler({ filmId: id, pictureId: "orb", file: outsideFile }, {});
+  assert.equal(refused.isError, true);
+  assert.match(String(refused.content[0]?.text), /outside this run's folder/i);
+
+  // Must hold 7: a comment requesting a rebuild change closes when the rebuild changes the film, and reopens on Undo.
+  const rebuildFilm = filmFrom(t, "speculative-decoding-designed", "chat-comment-rebuild");
+  patchFixtureId(rebuildFilm.pkg, rebuildFilm.id, "speculative-decoding-designed");
+  assert.equal(buildDesign(rebuildFilm.id, "agent").state, "passed");
+  const before = readStoredFilm(rebuildFilm.id)!.film;
+  addComment(rebuildFilm.id, { id: "c-cam-1", text: "Frame scene 1 a bit closer", atSec: 1, format: "long", spot: { kind: "point", x: 0.5, y: 0.5 } });
+  const rebuildTools = chatToolsOf(rebuildFilm.id);
+  const designFile = path.join(rebuildFilm.pkg, "design/design.json");
+  const design = JSON.parse(fs.readFileSync(designFile, "utf8")) as { camera: Array<{ zoom?: number }>; brief: { concept: string } };
+  design.camera[0].zoom = (design.camera[0].zoom ?? 1) * 1.15;
+  assert.equal((await rebuildTools.aideos_write_file.handler({ filmId: rebuildFilm.id, path: "design/design.json", content: JSON.stringify(design, null, 2) }, {})).isError, undefined);
+  const built = await rebuildTools.aideos_design_build.handler({ filmId: rebuildFilm.id }, {});
+  assert.equal(built.isError, undefined, String(built.content[0]?.text));
+  const after = readStoredFilm(rebuildFilm.id)!.film;
+  const change = describeChange(before, after, []);
+  assert.ok(change, "rebuilt camera must report a real change in the film");
+  const message = {
+    id: "m-cam-1",
+    at: new Date().toISOString(),
+    text: "Comment 1 at 0:01: Frame scene 1 a bit closer",
+    pictures: [],
+    state: "answered" as const,
+    comments: [{ number: 1, id: "c-cam-1", text: "Frame scene 1 a bit closer", atSec: 1, format: "long" as const, spot: { kind: "point" as const, x: 0.5, y: 0.5 } }],
+    carriedOut: [1],
+    change: { ...change, afterRev: readStoredFilm(rebuildFilm.id)!.rev },
+  };
+  markSent(rebuildFilm.id, ["c-cam-1"], message.id);
+  assert.equal(showComments(rebuildFilm.id, [message]).comments[0].state, "done");
+  const undoneMessage = { ...message, change: { ...message.change, undone: true } };
+  assert.equal(showComments(rebuildFilm.id, [undoneMessage]).comments[0].state, "open");
 });
