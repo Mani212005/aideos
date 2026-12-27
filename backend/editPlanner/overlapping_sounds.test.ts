@@ -240,6 +240,25 @@ test("pieces of split clips count as the clips they came from: their old overlap
   assert.equal(piecesWith(["pair-a-a0abc", 5, 1.5], ["other", 6, 1]).length, 1, "a piece over a clip it never overlapped is a new problem");
 });
 
+test("after an uneven cut through an overlapping pair, the film holds no new problem against itself and later edits are accepted", () => {
+  const layered = overlappingPair("layer-subtitles-main", "subtitle");
+  const edit = (film: typeof layered, ops: EditOp[]) => {
+    const context = buildEditContext(film, [], [], [], { fps: film.fps, durationSec: 12, accent: film.accent });
+    const checked = validateEditProgram(ops, context);
+    assert.equal(checked.valid, true, checked.errors.join("\n"));
+    const applied = applyEditProgram(film, ops, context);
+    assert.equal(applied.rejected.length, 0, applied.rejected.map((r) => r.reason).join("\n"));
+    return applied.film;
+  };
+  // Cutting 7.2-7.3 s leaves two piece overlaps of one pair: about 1.2 s before the cut and 0.2 s after it.
+  const cut = edit(layered, [{ op: "trim_range", fromSec: 7.2, toSec: 7.3 }]);
+  const problems = layeredFilmProblems(cut);
+  assert.equal(problems.filter((p) => p.key.startsWith("Rule 4:")).length, 2);
+  assert.deepEqual(newLayeredFilmProblems(problems, problems), []);
+  edit(cut, [{ op: "set_accent", hex: "#22C55E" }]);
+  edit(cut, [{ op: "trim_range", fromSec: 6.2, toSec: 6.3 }]);
+});
+
 test("making an existing overlapping subtitle pair overlap more is refused", () => {
   const base = loadFixtureFilm("fixture-canvas-a");
   const before = convertFilmToLayeredFilm(base);

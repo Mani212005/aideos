@@ -169,7 +169,12 @@ export function newLayeredFilmProblems(
   before: LayeredFilmProblem[],
   after: LayeredFilmProblem[],
 ): LayeredFilmProblem[] {
-  const byKey = new Map(before.map((p) => [p.key, p]));
+  // One key can stand for several problems (pieces of one split pair overlapping in several places): keep the longest overlap of each.
+  const byKey = new Map<string, LayeredFilmProblem>();
+  for (const p of before) {
+    const prev = byKey.get(p.key);
+    if (!prev || (p.overlapSec ?? 0) > (prev.overlapSec ?? 0)) byKey.set(p.key, p);
+  }
   return after.filter((p) => {
     const prev = byKey.get(p.key);
     if (!prev) return true;
