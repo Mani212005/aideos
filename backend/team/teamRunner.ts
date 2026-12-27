@@ -291,7 +291,7 @@ export class TeamRunner {
     if (busy) throw new TeamRefusal(409, busy);
     // What the owner changed since the Lead's last change is theirs, so the Lead's work must know it before this job's change goes.
     const lead = work.by ? this.find(work.by) : undefined;
-    const whole = lead?.work.change && !lead.work.change.undone ? this.recordOf(lead) : undefined;
+    const whole = lead?.work.change && !lead.work.change.undone ? lead.record ?? this.recordOf(lead) : undefined;
     if (whole?.isWhole()) whole.before();
     const inTheWay = this.recordOf(task).undo();
     if (inTheWay.length > 0) {
