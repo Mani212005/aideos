@@ -530,6 +530,37 @@ export function moveMultipleLayerClips(
 }
 
 /**
+ * The source range of a clip after moving one edge by `frameDelta`: the out-point clamps at the media's end when its
+ * length is known; a range under the minimum duration, or an in-point before the media's start, is refused.
+ */
+function trimmedRange(clip: Clip, edge: "left" | "right", frameDelta: number): { start: number; end: number } {
+  if (edge === "right") {
+    let proposedEnd = clip.end + frameDelta;
+    if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
+      proposedEnd = clip.sourceDuration;
+    }
+    if (proposedEnd - clip.start < MIN_CLIP_DURATION - EPS) {
+      throw new TimelineEditError(
+        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
+      );
+    }
+    return { start: clip.start, end: round3(proposedEnd) };
+  }
+  const proposedStart = clip.start + frameDelta;
+  if (proposedStart < -EPS) {
+    throw new TimelineEditError(
+      "Trim rejected: in-point cannot move before the start of the source media",
+    );
+  }
+  if (clip.end - proposedStart < MIN_CLIP_DURATION - EPS) {
+    throw new TimelineEditError(
+      `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
+    );
+  }
+  return { start: round3(proposedStart), end: clip.end };
+}
+
+/**
  * Trim a clip's in-point (left edge) or out-point (right edge).
  * Right edge moves `end` alone; left edge moves `start` and `position` together so the frame
  * under the cursor stays put. Both edges clamp at the media bounds when the source length is
@@ -565,16 +596,7 @@ export function trimLayerClipEdge(
     const oldEnd = clip.end;
 
     if (edge === "right") {
-      let proposedEnd = oldEnd + frameDelta;
-      if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
-        proposedEnd = clip.sourceDuration;
-      }
-      if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
-        throw new TimelineEditError(
-          `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-        );
-      }
-      clip.end = round3(proposedEnd);
+      clip.end = trimmedRange(clip, edge, frameDelta).end;
       actions.push({
         type: "update",
         path: ["clips", index, "end"],
@@ -587,23 +609,12 @@ export function trimLayerClipEdge(
       return;
     }
 
-    const proposedStart = oldStart + frameDelta;
+    // A negative position is refused before the range is, so its reason wins.
     const proposedPos = oldPos + frameDelta;
     if (proposedPos < -EPS) {
       throw new TimelineEditError("Trim rejected: position cannot be negative");
     }
-    if (proposedStart < -EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: in-point cannot move before the start of the source media`,
-      );
-    }
-    if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-      );
-    }
-
-    clip.start = round3(proposedStart);
+    clip.start = trimmedRange(clip, edge, frameDelta).start;
     clip.position = round3(proposedPos);
     actions.push(
       {
@@ -819,16 +830,18 @@ export interface DeleteLayerClipOptions {
 
 /**
  * Delete a clip from the layered film, never leaving a dangling link behind.
+ * `action` names the edit in a locked-lane refusal and in the records ("Ripple delete" for a ripple delete).
  */
 export function deleteLayerClip(
   film: LayeredFilm,
   clipId: string,
   options: DeleteLayerClipOptions = {},
+  action = "Delete",
 ): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
   const deleteLinked = options.deleteLinked ?? true;
   const clipIndex = requireClipIndex(film, clipId);
   const deletedClip = film.clips[clipIndex];
-  assertLayerEditable(film, deletedClip.layerId, "Delete");
+  assertLayerEditable(film, deletedClip.layerId, action);
 
   const partnerIndex = linkedPartnerIndex(film.clips, deletedClip);
   const removeIds = new Set<string>([clipId]);
@@ -840,14 +853,14 @@ export function deleteLayerClip(
       oldValue: deletedClip,
       newValue: null,
       transactionId: txId,
-      label: `Delete ${clipId}`,
+      label: `${action} ${clipId}`,
       timestamp: Date.now(),
     },
   ];
 
   if (partnerIndex !== -1 && deleteLinked) {
     const partner = film.clips[partnerIndex];
-    assertLayerEditable(film, partner.layerId, "Delete");
+    assertLayerEditable(film, partner.layerId, action);
     removeIds.add(partner.id);
     actions.push({
       type: "delete",
@@ -855,7 +868,7 @@ export function deleteLayerClip(
       oldValue: partner,
       newValue: null,
       transactionId: txId,
-      label: `Delete linked ${partner.id}`,
+      label: `${action} linked ${partner.id}`,
       timestamp: Date.now(),
     });
   }
@@ -918,16 +931,7 @@ export function rippleTrimLayerClipEdge(
     const oldDur = oldEnd - oldStart;
 
     if (edge === "right") {
-      let proposedEnd = oldEnd + frameDelta;
-      if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
-        proposedEnd = clip.sourceDuration;
-      }
-      if (proposedEnd - oldStart < MIN_CLIP_DURATION - EPS) {
-        throw new TimelineEditError(
-          `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-        );
-      }
-      clip.end = round3(proposedEnd);
+      clip.end = trimmedRange(clip, edge, frameDelta).end;
       durationDelta = round3(clip.end - oldStart - oldDur);
       actions.push({
         type: "update",
@@ -941,19 +945,7 @@ export function rippleTrimLayerClipEdge(
       return;
     }
 
-    const proposedStart = oldStart + frameDelta;
-    if (proposedStart < -EPS) {
-      throw new TimelineEditError(
-        "Trim rejected: in-point cannot move before the start of the source media",
-      );
-    }
-    if (oldEnd - proposedStart < MIN_CLIP_DURATION - EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-      );
-    }
-
-    clip.start = round3(proposedStart);
+    clip.start = trimmedRange(clip, edge, frameDelta).start;
     durationDelta = round3(oldEnd - clip.start - oldDur);
     actions.push({
       type: "update",
@@ -1004,70 +996,32 @@ export function rippleDeleteLayerClip(
   clipId: string,
   options: DeleteLayerClipOptions = {},
 ): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
-  const deleteLinked = options.deleteLinked ?? true;
-  const clipIndex = requireClipIndex(film, clipId);
-  const deletedClip = film.clips[clipIndex];
-  assertLayerEditable(film, deletedClip.layerId, "Ripple delete");
-
-  const partnerIndex = linkedPartnerIndex(film.clips, deletedClip);
-  const removeIds = new Set<string>([clipId]);
-  if (deleteLinked && partnerIndex !== -1) {
-    assertLayerEditable(film, film.clips[partnerIndex].layerId, "Ripple delete");
-    removeIds.add(film.clips[partnerIndex].id);
-  }
-
+  const deletedClip = film.clips[requireClipIndex(film, clipId)];
   const deletedDur = clipDuration(deletedClip);
   const deletedPos = deletedClip.position;
-  const affectedLaneIds = new Set<string>([deletedClip.layerId]);
-  if (deleteLinked && partnerIndex !== -1) {
-    affectedLaneIds.add(film.clips[partnerIndex].layerId);
-  }
+  const { film: removed, actions, transactionId } = deleteLayerClip(film, clipId, options, "Ripple delete");
 
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
+  // The lanes of every removed clip: the clip's own and, when its partner went too, the partner's.
+  const kept = new Set(removed.clips.map((c) => c.id));
+  const affectedLaneIds = new Set(film.clips.filter((c) => !kept.has(c.id)).map((c) => c.layerId));
 
-  for (const id of removeIds) {
-    const idx = film.clips.findIndex((c) => c.id === id);
-    if (idx !== -1) {
-      actions.push({
-        type: "delete",
-        path: ["clips", idx],
-        oldValue: film.clips[idx],
-        newValue: null,
-        transactionId: txId,
-        label: `Ripple delete ${id}`,
-        timestamp: Date.now(),
-      });
-    }
-  }
-
-  const newClips: Clip[] = [];
-  for (let i = 0; i < film.clips.length; i++) {
-    const clip = film.clips[i];
-    if (removeIds.has(clip.id)) continue;
-    const cloned = JSON.parse(JSON.stringify(clip)) as Clip;
-    if (cloned.linkedClipId && removeIds.has(cloned.linkedClipId)) {
-      cloned.linkedClipId = null;
-    }
-
-    // Shift subsequent clips on affected lanes
-    if (affectedLaneIds.has(cloned.layerId) && cloned.position >= deletedPos + deletedDur - EPS) {
-      const oldPos = cloned.position;
-      cloned.position = Math.max(0, round3(cloned.position - deletedDur));
+  // Shift subsequent clips on affected lanes
+  removed.clips.forEach((clip, i) => {
+    if (affectedLaneIds.has(clip.layerId) && clip.position >= deletedPos + deletedDur - EPS) {
+      const oldPos = clip.position;
+      clip.position = Math.max(0, round3(clip.position - deletedDur));
       actions.push({
         type: "update",
-        path: ["clips", newClips.length, "position"],
+        path: ["clips", i, "position"],
         oldValue: oldPos,
-        newValue: cloned.position,
-        transactionId: txId,
-        label: `Ripple shift ${cloned.id} left by ${deletedDur.toFixed(2)}s`,
+        newValue: clip.position,
+        transactionId,
+        label: `Ripple shift ${clip.id} left by ${deletedDur.toFixed(2)}s`,
         timestamp: Date.now(),
       });
     }
+  });
 
-    newClips.push(cloned);
-  }
-
-  return { film: { ...film, clips: newClips }, actions, transactionId: txId };
+  return { film: removed, actions, transactionId };
 }
 
