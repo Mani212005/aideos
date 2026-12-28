@@ -3,12 +3,12 @@
  * Inputs and outputs: a card's layout context, the block, its box, start and index, the shot's duration and frame span -> the block's entering group holding the svg node, and the asset and package file it registers in the context.
  * Used by: backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import { SERIF } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Keyframe, Node } from "./schema";
-import { motionTrack, rgbHex, snapBox } from "./irValues";
+import { rgbHex, snapBox } from "./irValues";
 import { monoId, progressAt, sweepAt, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
@@ -35,14 +35,7 @@ function svgDeviceNode(ctx: LayoutCtx, id: string, from: number, fit: { scale: n
   const path = `visuals/${id}.svg`;
   ctx.extras.assets.push({ kind: "svg", id: assetId, path, elementIds: asset.elementIds });
   ctx.extras.files.push({ path, text: asset.svg });
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children: [{ kind: "svg", id: `${id}-svg`, asset: assetId, x: fit.x, y: fit.y, scale: fit.scale, rotation: 0, layer: 0, tracks: [], elementTracks: asset.tracks as Extract<Node, { kind: "svg" }>["elementTracks"] }],
-  };
+  return enteringGroup(ctx, id, from, [{ kind: "svg", id: `${id}-svg`, asset: assetId, x: fit.x, y: fit.y, scale: fit.scale, rotation: 0, layer: 0, tracks: [], elementTracks: asset.tracks as Extract<Node, { kind: "svg" }>["elementTracks"] }]);
 }
 
 /**
@@ -67,7 +60,7 @@ export function plotNodes(ctx: LayoutCtx, id: string, block: PlotBlock, start: n
  */
 export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const g = ctx.layout.grid;
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const font = monoId(400);
   const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
   // The note is a label-style block under the SVG, as wide as the column: one that does not fit wraps to more lines.

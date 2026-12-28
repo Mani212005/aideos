@@ -126,7 +126,7 @@ export function line(ctx: Pick<FlowCtx, "format">, id: string, text: string, fon
 
 /** The mono label style's size (`layout.label()`), its normal line height and the width of an uppercase run in Chrome's advances. */
 function labelStyle(ctx: CardsCtx) {
-  const size = Number(ctx.layout.label().fontSize);
+  const size = ctx.layout.label();
   const lineH = blinkNormalLineHeight(ctx.metrics(MONO, size));
   const width = (text: string) => (text ? ctx.width_({ text, font: MONO, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size }) : 0);
   return { size, lineH, width };
