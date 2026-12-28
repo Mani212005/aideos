@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import type { ApprovalChoice, ApprovalTrack, WaitingApproval } from "../../../../backend/filmApproval/types";
 import { Button, Field, Select } from "../ui";
+import { noAnswerSentence } from "../../state/ask";
 
 /** How often the Studio asks what waits (ms). An agent proposes while the page is open. */
 const POLL_MS = 5_000;
@@ -17,7 +18,7 @@ async function ask(path = "", init?: { method: "POST" | "PUT"; body: unknown }):
   try {
     const res = await fetch(`/api/approvals${path}`, init && { method: init.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) });
     const body = await res.json().catch(() => null);
-    return res.ok && body ? body : { error: body?.error ?? `The Studio did not answer (${res.status}).` };
+    return res.ok && body ? body : { error: noAnswerSentence(res.status, body) };
   } catch {
     return { error: "The Studio is not running." };
   }

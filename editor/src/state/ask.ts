@@ -1,7 +1,7 @@
 /**
  * File Description: The one way the Studio page sends a request to the Studio server: it answers with the JSON that came back, or throws the sentence that says why not.
  * Inputs and outputs: a path, a method and an optional body -> the answer (typed by the caller), or an Error whose message the owner can read.
- * Used by: editor/src/state/useFilmTeam.ts, editor/src/state/useConnections.ts, editor/src/state/useAgentStatus.ts, editor/src/state/useFilmChat.ts, editor/src/components/team/WordsPage.tsx.
+ * Used by: editor/src/state/useFilmTeam.ts, editor/src/state/useConnections.ts, editor/src/state/useAgentStatus.ts, editor/src/state/useFilmChat.ts, editor/src/components/chat/ApprovalCard.tsx, editor/src/components/team/WordsPage.tsx.
  */
 
 import { readResponseJson } from "./readResponseJson";
