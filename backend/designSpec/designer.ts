@@ -29,7 +29,7 @@ import { designSpecSchema } from "./spec";
 import type { TimedWord } from "../pcm";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
-import { designAcceptance, judgeBuiltDesign, type DesignJudgeResult, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
+import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
 import { withFilmContext } from "../filmContext";
 
@@ -41,7 +41,6 @@ export interface DesignOutcome {
   status?: DesignBuildStatus;
   /** The visual judge's ruling on the finished design, or "skipped" when none ran. */
   judge?: JudgeState;
-  judgeDetails?: DesignJudgeResult;
 }
 
 /** Options for designing one film. */
@@ -280,23 +279,18 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
 // Runs an injected visual judge on a finished design, or explicitly records "skipped" (not judged).
 async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignFilmOptions): Promise<DesignOutcome> {
   if (!opts.judgeRunner) {
-    const reason = "not judged";
-    return {
-      ...outcome,
-      judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
-      note: `${outcome.note}; visual judgment unavailable: ${reason}`,
-    };
+    return { ...outcome, judge: "skipped", note: `${outcome.note}; visual judgment unavailable: not judged` };
   }
   const judge = await opts.judgeRunner(filmId);
   const judgment = judgeBuiltDesign({ state: "built" }, judge);
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
-    return { ...outcome, note, judge: judgment.judge, judgeDetails: judge };
+    return { ...outcome, note, judge: judgment.judge };
   }
   const note = `${outcome.note}; visual judge: ${judgment.judge}`;
   opts.onProgress?.(note);
-  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge, judgeDetails: judge };
+  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge };
 }
 
 // Builds existing authoring data, or requests it through the explicit mode without silent templates.

@@ -7,7 +7,7 @@
  * from the component's own progress (ease-out-expo over 2600 ms). Pure: no I/O.
  * Inputs and outputs: a Plot block, the theme colours, the progress function and the svg element's box in plot units -> the SVG
  * text (its content clipped to that box, as Chrome clips an svg element), its element ids and the element tracks.
- * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
+ * Used by: backend/renderIr/emitSvgDevices.ts (the device of a text card or an inset panel).
  */
 
 import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";

@@ -12,9 +12,10 @@ import { encodeWav } from "../../pcm";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom } from "./analyzeRoom";
 import { autoTrim } from "./autoTrim";
-import { cachedModel, whisperWords } from "./localWhisper";
+import { saidInstead } from "../../narrationLines";
+import { cachedModel, pieces as soundPieces, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
-import { detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
+import { addFalseStarts, detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
 
 test("reading decks preserve narration and give a 45 to 60 second cut with hook and payoff", () => {
   const prose = Array.from({ length: 32 }, (_, i) => `This is the detail for example ${i}.`).join(" ");
@@ -199,4 +200,51 @@ test("Booth polish keeps the last complete sentence after five restarts without 
   const restored = autoTrim(input, path.join(dir, "restored.wav"), { transcript, expectedLines: [sentence], restoredStarts: [4] });
   assert.deepEqual(restored.keptSegments.map(({ start, end }) => [start, end]), [[4, 6], [10, 12]]);
   assert.deepEqual(fs.readFileSync(input), original);
+});
+
+// Words as a recogniser writes them: every word ends where the next one starts, so no pause shows a restart.
+const heardAs = (text: string) => text.split(" ").map((word, i) => ({ word, start: i * 0.4, end: (i + 1) * 0.4 }));
+const LIGHT = ["The keeper climbs the tall tower before the sun goes down.", "He lights the old lamp, and every ship can read it.", "Now carry a piece of the glass up the stairs, and it can still shine, because the lamp doesn't only burn oil."];
+
+// What stays of a reading after its restarts are cut, and the restarts.
+function cutReading(text: string, lines = LIGHT) {
+  const words = heardAs(text), report = planTrim(words.length * 0.4, words, [], lines);
+  const cuts = report.retakeCuts!, left = words.filter(({ start, end }) => !cuts.some((cut) => start < cut.end - 0.01 && end > cut.start + 0.01));
+  return { cuts: cuts.map((cut) => cut.text), left: left.map(({ word }) => word).join(" "), report, words };
+}
+
+test("the last complete try of a line stays; broken-off tries, 'sorry' and doubled words go without any pause between them (first film, 28 December 2026)", () => {
+  const { cuts, left, report, words } = cutReading("The keeper climbs, sorry, the keeper climbs the tall tower before the, the keeper climbs the tall tower before the sun goes down. "
+    + "He lights the old lamp, the old lamp, and every ship can read it. Now carry up, now carry a piece of the glass up the stairs, and it can it can still shine, because the lamp doesn't only burn oil.");
+  assert.deepEqual(cuts, ["The keeper climbs, sorry,", "the keeper climbs the tall tower before the,", "the old lamp,", "Now carry up,", "it can"]);
+  assert.equal(left, "the keeper climbs the tall tower before the sun goes down. He lights the old lamp, and every ship can read it. now carry a piece of the glass up the stairs, and it can still shine, because the lamp doesn't only burn oil.");
+  // Each one can be put back on its own.
+  const start = report.retakeCuts![3].start;
+  const restored = planTrim(words.length * 0.4, words, [], LIGHT, undefined, [start]);
+  assert.deepEqual(restored.retakeCuts!.map((cut) => cut.text), cuts.filter((_, i) => i !== 3));
+});
+
+test("what the script repeats and what the speaker adds are no false starts", () => {
+  const plain = LIGHT.join(" ");
+  assert.deepEqual(cutReading(plain).cuts, []);
+  const own = "The keeper climbs the tall tower before the sun goes down. He lights the old lamp, and that is the lamp of his father, and every ship can read it. "
+    + "Now carry a piece of the glass up the stairs, and it can still shine, because the lamp doesn't only burn oil. So the keeper is never alone up there.";
+  assert.deepEqual(cutReading(own).cuts, []);
+  assert.deepEqual(cutReading("Row, row, row your boat. Row, row home.", ["Row, row, row your boat. Row, row home."]).cuts, []);
+});
+
+test("a second hearing in short pieces adds the repeats the first one wrote only once, and nothing else", () => {
+  const first = heardAs(LIGHT.join(" ")), at = 13;
+  // The same recording: the repeat was said in the time the first hearing gave to one word.
+  const pieces = [...first.slice(0, at), ..."old lamp, the old lamp,".split(" ").map((word, i) => ({ word, start: at * 0.4 + i * 0.24, end: at * 0.4 + (i + 1) * 0.24 })), { word: "End", start: at * 0.4 + 1.2, end: at * 0.4 + 1.6 }, ...first.slice(at + 4)];
+  const merged = addFalseStarts(first, pieces, LIGHT);
+  assert.equal(planTrim(first.length * 0.4, first, [], LIGHT).removedRetakes, 0);
+  assert.equal(planTrim(first.length * 0.4, merged, [], LIGHT).retakeCuts!.length, 1);
+  assert.deepEqual(addFalseStarts(first, first.map((word) => ({ ...word, word: "Um" })), LIGHT), first);
+  assert.deepEqual(soundPieces(40, [{ start: 5, end: 6 }, { start: 13, end: 13.1 }, { start: 14, end: 15 }, { start: 39.4, end: 39.9 }]), [{ start: 0, end: 14.5 }, { start: 14.5, end: 40 }]);
+});
+
+test("a line that is put down as it was said has no doubled word, no 'not' said twice and no broken number", () => {
+  assert.equal(saidInstead("Room one one four is dark.", "Room one of the four is very dark indeed today.".split(" ")), "Room one one four is very dark indeed today.");
+  assert.equal(saidInstead("It doesn't only burn. The lamp is old.", "It doesn't not only burn, and I think that the lamp is old.".split(" ")), "It doesn't only burn, and I think that the lamp is old.");
 });

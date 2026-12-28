@@ -41,17 +41,6 @@ export interface FrameRegion {
   bottom: number;
 }
 
-// Finds the median gray level from a 256-bin histogram of `counted` pixels.
-export function histogramMedian(bins: Uint32Array, counted: number): number {
-  const half = counted / 2;
-  let seen = 0;
-  for (let v = 0; v < 256; v++) {
-    seen += bins[v];
-    if (seen >= half) return v;
-  }
-  return 128;
-}
-
 // Share of the measured pixels more than `inkLevels` gray levels from `ground`.
 export function inkAgainst(levels: Uint32Array, measured: number, ground: number, inkLevels: number): number {
   let ink = 0;
@@ -84,7 +73,7 @@ export function frameFeatures(frame: Uint8Array, prev: Uint8Array | null, width:
       measured++;
     }
   }
-  const median = histogramMedian(levels, measured);
+  const median = histogramQuantile(levels, measured, 0.5);
   const grid = new Float32Array(GRID_W * GRID_H);
   const cellW = width / GRID_W;
   const cellH = height / GRID_H;

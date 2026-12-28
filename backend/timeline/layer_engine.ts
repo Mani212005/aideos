@@ -15,6 +15,7 @@ import { DEFAULT_FPS } from "../../src/dl/defaults";
 import { CONVERTED_LAYER_IDS, defaultOnDemandLayer } from "../../src/dl/convertFilm";
 
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
+import { splitPieceId } from "../../src/dl/validateLayeredFilm";
 import {
   generateUUID,
   uniqueSuffixedId,
@@ -94,15 +95,25 @@ function linkedPartnerIndex(clips: Clip[], clip: Clip): number {
   return clips.findIndex((c) => c.id === clip.linkedClipId);
 }
 
+// True when the clips at indexes a and b overlapped in `before` and the ripple moved both by the same amount, so their overlap is the one they had.
+function movedTogether(before: Clip[], now: Clip[], a: number, b: number): boolean {
+  const x = before[a], y = before[b];
+  if (!x || !y) return false;
+  const overlapped = x.position < y.position + clipDuration(y) - EPS && y.position < x.position + clipDuration(x) - EPS;
+  return overlapped && Math.abs((now[a].position - x.position) - (now[b].position - y.position)) <= EPS;
+}
+
 /**
  * Prevent two clips on the same layer from overlapping in time, using a single deterministic left
  * to right ripple sweep. Clips are visited in stored position order and each is placed at the later
  * of its own position and the end of the clip before it, so a collision only ever pushes work
  * downstream and the pass always terminates. Clips named by `anchor` are the ones the user just
  * placed, so they win ties at identical positions. Passing a single index keeps the original
- * single-clip call shape used across the engine.
+ * single-clip call shape used across the engine. `before` is the same clips, index for index, as they were
+ * before a ripple moved them: two clips that overlapped there and that the ripple moved by the same amount
+ * keep their overlap, so a ripple never pushes apart an overlap the owner had. Any other overlap is pushed apart.
  */
-export function resolveLayerCollisions(clips: Clip[], anchor: number | number[]): Clip[] {
+export function resolveLayerCollisions(clips: Clip[], anchor: number | number[], before?: Clip[]): Clip[] {
   const resolved = JSON.parse(JSON.stringify(clips)) as Clip[];
   const anchorList = (Array.isArray(anchor) ? anchor : [anchor]).filter(
     (i) => Number.isInteger(i) && i >= 0 && i < resolved.length,
@@ -124,12 +135,17 @@ export function resolveLayerCollisions(clips: Clip[], anchor: number | number[])
       );
 
     let cursor = 0;
+    let last = -1;
     for (const index of order) {
       const clip = resolved[index];
       const dur = clipDuration(clip);
-      const start = round3(Math.max(clip.position, cursor));
+      const kept = before !== undefined && last !== -1 && clip.position < cursor && movedTogether(before, resolved, last, index);
+      const start = round3(kept ? clip.position : Math.max(clip.position, cursor));
       clip.position = start;
-      if (dur > EPS) cursor = start + dur;
+      if (dur > EPS && start + dur >= cursor) {
+        cursor = start + dur;
+        last = index;
+      }
     }
   }
 
@@ -561,7 +577,7 @@ export function splitLayerClipAtTime(
     /** Build one half, re-keying the animation payload so shot ids stay unique. */
     const half = (half: "a" | "b", overrides: Pick<Clip, "position" | "start" | "end">): Clip => {
       const clone = JSON.parse(JSON.stringify(source)) as Clip;
-      const id = `${source.id}-${half}${suffix}`;
+      const id = splitPieceId(source.id, half, suffix);
       if (clone.kind === "animation") {
         clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
       }

@@ -5,7 +5,6 @@
  */
 
 import { renderFilmHash } from "./renderFilmHash";
-export { renderFilmHash };
 import { hashFile } from "./assets/store";
 import fs from "node:fs";
 import path from "node:path";

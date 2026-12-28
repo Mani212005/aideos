@@ -428,8 +428,6 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
 /** Maximum time (ms) allowed for offline Whisper transcription of a narration WAV. */
 const TRANSCRIBE_TIMEOUT_MS = 30 * 60_000;
 
-export { stripSpokenMarkup };
-
 function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

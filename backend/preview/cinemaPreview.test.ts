@@ -14,7 +14,7 @@ import { parseFilm } from "../../src/dl/schema";
 import { synthesizeCadenceNarration } from "../cinema/craft/audioSynth";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { encodeWav } from "../pcm";
-import { sendJson as serverSendJson } from "../server/http";
+import { sendJson } from "../server/http";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { createCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
 import { encodeRawPng } from "../pictures/png";
@@ -65,12 +65,6 @@ function seedCinemaPackage(slug: string) {
   });
   return { pkgDir, film, manifest, words };
 }
-
-// Writes a JSON payload directly into a mock HTTP response.
-const sendJson = (r: ServerResponse, st: number, payload: unknown) => {
-  r.statusCode = st;
-  r.end(JSON.stringify(payload));
-};
 
 // Creates a minimal mock HTTP response recorder for testing route handlers without opening sockets.
 function createMockResponse() {
@@ -256,7 +250,7 @@ test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and a
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
     handlePreviewRoute(req, res, pathname, {
       readBody: async () => ({}),
-      sendJson: serverSendJson,
+      sendJson,
       serveFile: () => undefined,
       cinemaEngine: () => fakeEngine,
     });

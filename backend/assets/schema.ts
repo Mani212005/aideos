@@ -200,7 +200,7 @@ export const assetRecordSchema = z.strictObject({
   visionAttempt: visionAttemptSchema.optional(),
   /** The owner's consent note, required before use whenever the previews show a face. */
   facesConsent: facesConsentSchema.optional(),
-  /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`, which never renders. */
+  /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`. */
   rights: z.strictObject({ class: z.enum(["own", "green", "unknown", "blocked"]), seq: z.number().int().min(1).optional() }),
 });
 

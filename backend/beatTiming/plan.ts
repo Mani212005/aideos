@@ -4,6 +4,8 @@
  * Used by: backend/beatTiming/apply.ts.
  */
 
+import type { BeatTiming } from "../../src/dl/schema";
+
 /** Farthest a cut may move to reach a beat, in seconds. */
 const MAX_MOVE_SEC = 0.25;
 /** Farthest from a beat a cut may sit and still be on it: below this nobody notices that picture and sound differ (ITU-R BT.1359). */
@@ -50,7 +52,7 @@ export interface BeatPlanInput {
 }
 
 /** Why a cut is not on a beat. */
-export type OffBeatReason = "voice" | "too-far" | "no-beat" | "check";
+export type OffBeatReason = NonNullable<BeatTiming["cuts"][number]["why"]>;
 
 export interface PlannedMove { from: number; to: number }
 export interface PlannedCut { frame: number; moved: number; reason?: OffBeatReason }

@@ -14,7 +14,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { environment } from "../env";
 import { answersFor as answers } from "../testSupport/visionAnswers";
 import { REPO_ROOT } from "../paths";
 import { encodeWav, type TimedWord } from "../pcm";
@@ -29,20 +28,14 @@ import { buildPackedFrames, heldFrame, heldFrameContext, loadCinemaManifest, pre
 import { getCinemaScene, loadCinemaScene } from "./sceneProgram";
 import { parseCinemaManifest } from "./schema";
 
-const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cadence-rule-"));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cadence-pkg-"));
-const previous = environment.AIDEOS_CHANNELS_DIR;
-environment.AIDEOS_CHANNELS_DIR = channels;
 initChannelProfile("drawn", "tech-explainer");
 updateChannelRules("drawn", () => ({ motion: { rule: "Our films move on twos, like drawn animation.", sets: { cadence: "on-2s" } } }));
 // The horror template suggests on-2s in visual.cadence but has no rule.
 initChannelProfile("horror", "watercolor-horror");
 
 after(() => {
-  fs.rmSync(channels, { recursive: true, force: true });
   fs.rmSync(scratch, { recursive: true, force: true });
-  if (previous === undefined) delete environment.AIDEOS_CHANNELS_DIR;
-  else environment.AIDEOS_CHANNELS_DIR = previous;
 });
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");

@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's agent routes: which agent runs the studio's tasks, its live status, cancelling a run, the aideos MCP endpoint that agent works through, and the live agent trace stream with its reset.
  * Inputs and outputs: Incoming HTTP requests under /api/agent, /api/agent/cancel, /api/mcp and /api/agent/trace -> JSON replies or an event stream, or false when the request is not one of these.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

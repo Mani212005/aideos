@@ -13,10 +13,10 @@ import test from "node:test";
 import { camAt, buildTimeline, lookBox, solveCam, type Cam } from "../src/dl/camera";
 import { easeExpo, MS } from "../src/dl/motion";
 import { parseFilm, type Film } from "../src/dl/schema";
-import { compileCameraTrack, measureCameraMotion, CAMERA_ZOOM_STEP_CEILING } from "../src/dl/scene/cameraTrack";
+import { compileCameraTrack, measureCameraMotion, CAMERA_PAN_ACCEL_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../src/dl/scene/cameraTrack";
 import { MAX_HOLD_PUSH } from "../src/dl/holdPush";
 import type { CameraTrack } from "../src/dl/scene/types";
-import { checkFilmDesign, MAX_CAMERA_PAN_ACCEL_WIDTHS } from "./designCheck/designCheck";
+import { checkFilmDesign } from "./designCheck/designCheck";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { TEST_VIDEOS_DIR } from "./testSupport/fixtureVideosDir";
 
@@ -163,7 +163,7 @@ test("hold push on: a designed scene film's design check reports nothing new, in
   assert.deepEqual(compiled[2229], bare[2229]);
   const stats = measureCameraMotion(compiled, film.scene.fps);
   assert.ok(stats.peakZoomStep <= CAMERA_ZOOM_STEP_CEILING);
-  assert.ok(stats.peakPanAccel <= film.scene.sceneSize.w * MAX_CAMERA_PAN_ACCEL_WIDTHS);
+  assert.ok(stats.peakPanAccel <= film.scene.sceneSize.w * CAMERA_PAN_ACCEL_CEILING);
 });
 
 // Verifies the node-graph push on a shot: only that shot's hold zooms, in both formats, and the next move starts from where it ended.

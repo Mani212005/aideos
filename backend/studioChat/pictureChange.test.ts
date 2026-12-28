@@ -61,6 +61,14 @@ test("a thing that slides in names its own scene, although its drawing got a gro
   assert.ok(change.stretches!.every(({ toSec }) => toSec < 1.5), JSON.stringify(change.stretches));
 });
 
+test("marks with another colour name the scene that draws them, not the scenes before it", () => {
+  const drawn = KEEPER.scene!.props.find(({ assetId }) => assetId === "logbook")!.animation!.clips.find(({ targets }) => targets.includes("p6"))!;
+  const grey = DRAWINGS.get("logbook.svg")!.replace(/<path id="p[67]"/g, '$& stroke="#8A8A8E"');
+  const change = describeChange(KEEPER, KEEPER, [DRAWINGS, new Map(DRAWINGS).set("logbook.svg", grey)])!;
+  assert.equal(change.title, "Scene 3");
+  assert.ok(change.stretches!.every(({ fromSec }) => fromSec >= drawn.startFrame / KEEPER.fps), JSON.stringify(change.stretches));
+});
+
 test("a drawing that grows and shrinks again names the scene it does it in", () => {
   const scale = { targets: ["logAll"], property: "scale" as const, origin: { x: 0, y: -115 } };
   const after = withMotions(KEEPER, (clips, assetId) => assetId === "logbook"

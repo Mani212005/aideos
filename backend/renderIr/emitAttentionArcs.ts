@@ -8,7 +8,7 @@
  * `1 - EXPO(p)`. Pure: no I/O.
  * Inputs and outputs: an AttentionArcs block, the theme colours, the sweep function and the svg element's box in device units ->
  * the SVG text (clipped to that box, as Chrome clips an svg element), its element ids and the element tracks.
- * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
+ * Used by: backend/renderIr/emitSvgDevices.ts (the device of a text card or an inset panel).
  */
 
 import { escapeXmlText } from "../../src/dl/scene/svgDocument";

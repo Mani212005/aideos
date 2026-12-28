@@ -14,8 +14,7 @@ import { parseDeliveryConfig } from "../../src/dl/delivery";
 import { getVideosDir } from "../videoPackageLoader";
 import type { ProduceAudioResult } from "../audio";
 import { readFilm } from "../pipeline/filmStore";
-import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { FILMS_DIR } from "../pipeline/generatedFiles";
+import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { FAKE_OWNER_BACKEND_NAME, FAKE_OWNER_VOICE_ID } from "../testSupport/fakeVcd";
 import { endCardLineFingerprint, ensureEndCardVoice, narrationVoiceOf, readNarrationVoice, type LineSynthesizer, type NarrationVoice } from "./voice";
@@ -27,12 +26,6 @@ function makePackage(tag: string, narration?: Record<string, unknown>): string {
   writeFilm(slug, film);
   if (narration) fs.writeFileSync(path.join(getVideosDir(), slug, "narration.json"), JSON.stringify(narration));
   return slug;
-}
-
-// Removes a throwaway package and the film shadow writeFilm made for it.
-function cleanPackage(slug: string): void {
-  fs.rmSync(path.join(getVideosDir(), slug), { recursive: true, force: true });
-  fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
 }
 
 // A synthesizer that records its calls and writes a placeholder wav instead of running TTS.
@@ -60,7 +53,7 @@ test("end card voice: the narration voice is read from what narration.json recor
     assert.deepEqual(readNarrationVoice(path.join(getVideosDir(), known)), OWNER_VOICE);
     assert.equal(readNarrationVoice(path.join(getVideosDir(), legacy)), null, "a package narrated before voice was recorded has no known voice");
   } finally {
-    for (const slug of [known, legacy]) cleanPackage(slug);
+    for (const slug of [known, legacy]) removeFilmPackage(slug);
   }
 });
 
@@ -97,7 +90,7 @@ test("end card voice: the line is synthesized once in the narration voice and at
     assert.equal(calls.length, 2);
     assert.equal(changed.film.endCardVoice?.text, "Thanks, subscribe for more.");
   } finally {
-    cleanPackage(slug);
+    removeFilmPackage(slug);
   }
 });
 
@@ -112,7 +105,7 @@ test("end card voice: an unknown voice keeps the card silent with a notice inste
     assert.equal(calls.length, 0);
     assert.equal(readFilm(slug)?.endCardVoice, undefined);
   } finally {
-    cleanPackage(slug);
+    removeFilmPackage(slug);
   }
 });
 
@@ -137,6 +130,6 @@ test("end card voice: no card, no line and no narration all leave the card silen
     assert.match(silentFilm.notice ?? "", /no narration/);
     assert.equal(calls.length, 1);
   } finally {
-    cleanPackage(slug);
+    removeFilmPackage(slug);
   }
 });

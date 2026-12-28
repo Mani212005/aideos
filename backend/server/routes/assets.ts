@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's asset routes: streamed upload of one user video or image into a film package, the asset list, the switch for preview sheets, background tagging and the faces consent note.
  * Inputs and outputs: Incoming HTTP requests under /api/assets/ -> JSON replies, or false when the request is not one of these.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

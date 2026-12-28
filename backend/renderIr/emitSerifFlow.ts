@@ -1,7 +1,7 @@
 /**
  * File Description: Shared pieces of the native italic serif devices (Math, Distribution, MatrixGrid, VectorSpace): the vendored face's asset id, the structural subset of the emitter's frame context they lay out in, Blink's normal line height, and a flow of serif words (one run shaped on a line, broken greedily at spaces, each colour piece placed at Chrome's position). Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: text with a per-character colour class, a font size and the room available -> words, lines and the text nodes of each line.
- * Used by: backend/renderIr/emitMath.ts, backend/renderIr/emitDistribution.ts, backend/renderIr/emitMatrixGrid.ts, backend/renderIr/emit.ts.
+ * Used by: backend/renderIr/emitMath.ts, backend/renderIr/emitDistribution.ts, backend/renderIr/emitMatrixGrid.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts, backend/renderIr/emit.ts.
  */
 
 import type { DLLayout } from "../../src/dl/tokens";
@@ -22,7 +22,7 @@ export interface FlowCtx {
   metrics: (font: string, size: number) => LineMetrics;
 }
 
-/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent. */
+/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent (the vendored fonts have no line gap). */
 export function blinkNormalLineHeight(m: { ascent: number; descent: number }): number {
   return Math.round(m.ascent) + Math.round(m.descent);
 }

@@ -11,6 +11,7 @@ import type { VoiceBackend } from "./neuralEnhance";
 import type { ToneReport } from "./voiceTone";
 import { pauseCuts } from "./speechPauses";
 import type { ContinuityReport } from "./voiceContinuity";
+import { falseStarts } from "./falseStarts";
 
 /** What a clean-up does, in this order; the Booth shows it while the owner waits. */
 export const CLEANUP_STEPS = ["words", "cuts", "sound", "check"] as const;
@@ -144,6 +145,46 @@ export function detectRetakes(words: TranscribedWord[], expectedLines: string[] 
   return cuts;
 }
 
+// Every restart of a reading: exact repeats, and with the script also tries that were broken off or said a little differently.
+function restarts(words: TranscribedWord[], expectedLines: string[]): Span[] {
+  const tries = falseStarts(words, expectedLines);
+  const left = words.filter((_, i) => !tries.some(({ from, to }) => i >= from && i < to));
+  const all = [...tries.map(({ from, to }) => ({ start: words[from].start, end: words[to - 1].end })), ...detectRetakes(left, expectedLines)];
+  // A try that holds a smaller repeat is one restart; two tries after each other stay two, so each can be restored.
+  const out: Span[] = [];
+  for (const cut of all.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const last = out[out.length - 1];
+    if (last && cut.start < last.end) last.end = Math.max(last.end, cut.end);
+    else out.push({ ...cut });
+  }
+  return out;
+}
+
+/**
+ * Adds the false starts that only a second hearing in short pieces found. In a long recording a recogniser often writes a repeated
+ * word once. Only the words around such a false start are taken over; everywhere else the first hearing stays, which knows the
+ * whole sentence.
+ */
+export function addFalseStarts(first: TranscribedWord[], pieces: TranscribedWord[], expectedLines: string[]): TranscribedWord[] {
+  const known = restarts(first, expectedLines);
+  const middle = (item: Span) => (item.start + item.end) / 2;
+  // From the earlier try to the end of the one that replaces it.
+  const tries = falseStarts(pieces, expectedLines).map(({ from, to }) => ({
+    start: pieces[from].start, tried: pieces[to - 1].end, end: pieces[Math.min(pieces.length, 2 * to - from) - 1].end,
+  }));
+  const isKnown = ({ start, tried }: (typeof tries)[number]) => known.some((cut) => cut.start < tried && cut.end > start);
+  // One that both found keeps its first words, unless it touches a new one: the two hearings time their words a little differently.
+  const places = union(tries).filter((place) => tries.some((one) => one.start < place.end && one.end > place.start && !isKnown(one)));
+  const isNew = (item: Span) => places.some(({ start, end }) => middle(item) >= start && middle(item) < end);
+  let end = 0;
+  return [...first.filter((item) => !isNew(item)), ...pieces.filter(isNew)].sort((a, b) => middle(a) - middle(b)).flatMap((item) => {
+    const start = Math.max(end, item.start);
+    if (item.end <= start) return [];
+    end = item.end;
+    return [{ ...item, start }];
+  });
+}
+
 // Combine touching windows so a filler inside a restart never causes a second cut.
 function union(ranges: Span[]): Span[] {
   const merged: Span[] = [];
@@ -191,7 +232,7 @@ export function planTrim(
   const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
   const spoken = words.filter((_, index) => !excluded.has(index));
   const restored = new Set(restoredStarts);
-  const retakes = detectRetakes(spoken, expectedLines).filter((cut) => !restored.has(cut.start));
+  const retakes = restarts(spoken, expectedLines).filter((cut) => !restored.has(cut.start));
   let cursorWord = 0;
   const retakeCuts = retakes.map((cut) => {
     while (cursorWord < spoken.length && spoken[cursorWord].start < cut.start) cursorWord++;

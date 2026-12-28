@@ -7,8 +7,6 @@
  * Used by: SceneStage, ThreeStage, stage checks and backend/sceneKit/.
  */
 
-import type { OrthographicCamera } from "three";
-
 export interface StageCameraPose {
   center: { x: number; y: number };
   zoom: number;
@@ -81,19 +79,4 @@ export function stageProjection(camera: StageCameraPose, width: number, height: 
   const x = projectStagePoint({ x: 1, y: 0 }, camera, width, height, size);
   const y = projectStagePoint({ x: 0, y: 1 }, camera, width, height, size);
   return { a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, e: o.x, f: o.y };
-}
-
-// Assigns the runtime camera from the same viewport and pose used by the geometry projector.
-export function applyStageCamera(camera: OrthographicCamera, pose: StageCameraPose, width: number, height: number, size = SCENE_SIZE): void {
-  const viewport = stageViewport(width, height, size);
-  camera.left = -viewport.halfWidth / pose.zoom;
-  camera.right = -camera.left;
-  camera.top = viewport.halfHeight / pose.zoom;
-  camera.bottom = -camera.top;
-  camera.near = STAGE_CAMERA_NEAR;
-  camera.far = STAGE_CAMERA_FAR;
-  camera.position.set(pose.center.x - size.w / 2, size.h / 2 - pose.center.y, STAGE_CAMERA_DEPTH);
-  camera.rotation.set(0, 0, pose.rotation * Math.PI / 180);
-  camera.updateProjectionMatrix();
-  camera.updateMatrixWorld(true);
 }

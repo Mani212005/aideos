@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's media routes: example artwork under /examples/, package files under /videos/, retimed audio under /.tmp_audio/, waveform peaks, the public/media list and upload, and the audio library preview.
  * Inputs and outputs: Incoming HTTP requests -> streamed files with byte ranges, JSON replies, or false when the request is not one of these (or is a /videos/ or /.tmp_audio/ file that does not exist, which goes on to the next handler).
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

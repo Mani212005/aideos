@@ -106,8 +106,7 @@ function defaultDeclarer(): string {
 /** Checks a typed rights class and refuses anything else with a reason that lists them. */
 export function parseRightsClass(value: unknown): RightsClass {
   if ((RIGHTS_CLASSES as readonly unknown[]).includes(value)) return value as RightsClass;
-  const word = typeof value === "string" ? value : String(value);
-  throw new AssetRefusal("bad-rights", `"${word}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
+  throw new AssetRefusal("bad-rights", `"${String(value)}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
 }
 
 /** Validates a declaration and turns it into the fields a log line carries (class, reason, source, by, via). Throws a `bad-rights` refusal that names what is missing. */

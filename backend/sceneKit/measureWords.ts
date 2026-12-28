@@ -16,7 +16,7 @@ import * as os from "os";
 import * as path from "path";
 import { spawnSyncBounded } from "../proc";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { binaryMeasurer, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES } from "../renderIr/emit";
 

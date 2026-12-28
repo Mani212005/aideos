@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's design routes: the caption placement check, the reel cut of a film and its rebuild, the soundtrack rebuild, and the Look stage's approval, motion requests and design overview and dispatch.
  * Inputs and outputs: Incoming HTTP requests -> JSON replies, or false when the request is not one of these.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
