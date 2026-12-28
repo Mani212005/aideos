@@ -13,13 +13,8 @@
 
 import { environment } from "../env";
 
-import { planFilmLook } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts } from "../beatTiming/record";
-import { designDir } from "../designSpec/buildRecord";
-import { readCheckedLookPlan } from "../designSpec/build";
-import type { LookPlan } from "../lookPlan/schema";
-import { writeLookMd } from "../lookPlan/render";
 import crypto from "crypto";
 import fs from "fs";
 import fsp from "fs/promises";
@@ -42,7 +37,7 @@ import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
+import { flattenScreenplay } from "./design";
 import {
   ROOT,
   changeFilm,
@@ -59,9 +54,9 @@ import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
 import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
+import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
-import { remakeStageFilm } from "./stageFilm";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
@@ -69,7 +64,7 @@ import { requireVision, voiceForVision } from "../vision/store";
 import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { boundTheme } from "../../src/projectTheme";
-import { createRunMachine, inputNeeded, isInputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
+import { createRunMachine, isInputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
 import {
   PRODUCTION_STAGES,
@@ -551,42 +546,20 @@ export async function runProduction(
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
-    // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
-    const remake = (stage: "look" | "design", film: Film): Film => {
-      const made = remakeStageFilm({
-        slug, film, ownRecording: narrationResult?.ttsBackend === OWN_RECORDING,
-        onProgress: (message) => emit(stage, "running", message),
-      });
-      if (made.warning) warnings.push(made.warning);
-      return made.film;
-    };
-    const lookFingerprint = stageFingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
-    const lookRun = await runStage<LookPlan | false>(
-      "look", lookFingerprint,
-      () => {
-        if (mode === "templates") return false;
-        const film = readFilm(slug);
-        const plan = film ? readCheckedLookPlan(film).plan : undefined;
-        if (plan) writeLookMd(slug);
-        return plan ?? null;
-      },
+    const ownRecording = narrationResult?.ttsBackend === OWN_RECORDING;
+    const lookRun = await runStage(
+      "look",
+      lookFingerprint({ script, shotDurations, title, mode, stageControls }),
+      () => checkCachedLook({ slug, mode }),
       async () => {
-        if (mode === "templates") return false;
-        const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
-          ...compileOptions, textOnly: true, maxFootageShots: 0,
+        const result = await runLookStage({
+          slug, script, shotDurations, narrationSegments, mode, compileOptions,
+          delivery, ownRecording, onProgress: (message) => emit("look", "running", message),
         });
-        filmResult = remake("look", skeleton.film);
-        const outcome = await planFilmLook(slug, { ...delivery, onProgress: (message) => emit("look", "running", message) });
-        if (!outcome.plan) {
-          warnings.push(outcome.note, ...outcome.errors);
-          return inputNeeded("needs_look", [
-            `Read ${path.join(designDir(slug), "LOOK_BRIEF.md")}`,
-            `Write ${path.join(designDir(slug), "look.json")}`,
-            `Run aideos look check ${slug}`,
-            "Re-run the same command to continue.",
-          ], outcome.note);
-        }
-        return outcome.plan;
+        warnings.push(...result.warnings);
+        if (result.film) filmResult = result.film;
+        if ("inputNeeded" in result) return result.inputNeeded;
+        return result.plan;
       },
     );
     if (isInputNeeded(lookRun)) return haltForInput(lookRun);
@@ -607,8 +580,7 @@ export async function runProduction(
       async () => {
         const result = await runDesignStage({
           slug, script, shotDurations, narrationSegments, mode, look, compileOptions,
-          delivery, ownRecording: narrationResult?.ttsBackend === OWN_RECORDING,
-          deviceCaller: request.deviceCaller,
+          delivery, ownRecording, deviceCaller: request.deviceCaller,
           onProgress: (message) => emit("design", "running", message),
         });
         warnings.push(...result.warnings);
