@@ -4,16 +4,11 @@
  * Used by: backend/designCheck/designCheck.test.ts, backend/assets/rights.test.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { assetFiles, assetIdFor, assetRecordSchema, type AssetRecord } from "../assets/schema";
+import { digestOf } from "./farmFixtures";
 import { TEST_VIDEOS_DIR } from "./fixtureVideosDir";
-
-/** The sha256 hex of a string. */
-function sha(text: string): string {
-  return crypto.createHash("sha256").update(text).digest("hex");
-}
 
 /** Makes an empty film package `slug` under the test videos directory (a new, empty one each call) and returns its path. */
 export function makeRightsPackage(slug: string): string {
@@ -28,7 +23,7 @@ export function makeRightsPackage(slug: string): string {
 export function addFakeAsset(pkg: string, name: string): AssetRecord {
   const original = `original bytes of ${name}`;
   const master = `master bytes of ${name}`;
-  const id = assetIdFor(sha(original));
+  const id = assetIdFor(digestOf(original));
   const files = assetFiles(id, "mp4", "video");
   fs.mkdirSync(path.join(pkg, files.folder), { recursive: true });
   fs.writeFileSync(path.join(pkg, files.original), original);
@@ -36,7 +31,7 @@ export function addFakeAsset(pkg: string, name: string): AssetRecord {
   const record = assetRecordSchema.parse({
     schema: "aideos.asset/1",
     id,
-    sha256: sha(original),
+    sha256: digestOf(original),
     originalName: `${name}.mp4`,
     extension: "mp4",
     bytes: original.length,
@@ -45,7 +40,7 @@ export function addFakeAsset(pkg: string, name: string): AssetRecord {
     addedBy: "cli",
     retired: false,
     source: { container: "mov,mp4,m4a,3gp,3g2,mj2", codec: "h264", width: 160, height: 90, sar: [1, 1], rotation: 0, pixFmt: "yuv420p", hdr: false, durationSec: 4, fps: 24, variableFrameRate: false },
-    master: { sha256: sha(master), bytes: master.length, width: 160, height: 90, frames: 96, fps: 24, durationSec: 4 },
+    master: { sha256: digestOf(master), bytes: master.length, width: 160, height: 90, frames: 96, fps: 24, durationSec: 4 },
     audio: { present: false, channels: 0, lufs: null, speech: null },
     cuts: [],
     segments: [],

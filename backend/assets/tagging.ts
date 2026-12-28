@@ -4,7 +4,6 @@
  * Used by: backend/assets/cli.ts (`aideos assets tag`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
@@ -16,6 +15,7 @@ import { buildImageTagSheet, buildTagSheet, chooseTagTiles, type TagSheetFacts, 
 import { assetFiles, assetIdSchema, parseAssetRecord, type AssetRecord, type AssetVision } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentVision, parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
+import { sha256Hex } from "../sha256";
 
 /** What the description step did. */
 export type VisionOutcome = "sent" | "kept" | "reused" | "off" | "failed" | "held";
@@ -188,7 +188,7 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
   if (!previewsAllowed(options.previews)) return { record, cuts, vision: "off", sent: null };
   const client = await resolveClient(options.client);
   const sentAt = now().toISOString();
-  const sheetFacts = { sha256: hashBytes(sheet.jpeg), bytes: sheet.facts.bytes, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles };
+  const sheetFacts = { sha256: sha256Hex(sheet.jpeg), bytes: sheet.facts.bytes, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles };
   let result: ReturnType<typeof parseVisionReply>;
   try {
     const reply = await client.describeSheet({ jpeg: sheet.jpeg, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles }, visionPrompt(sheet.facts.tiles, record.kind));
@@ -224,11 +224,6 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
     visionAttempt: undefined,
   }));
   return { record, cuts, vision: "sent", sent: sheet.facts };
-}
-
-// The sha256 hex of some bytes.
-function hashBytes(bytes: Buffer): string {
-  return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
 /** The lock folder that claims the tagging of one file (by its sha256) for every process using this videos folder. */

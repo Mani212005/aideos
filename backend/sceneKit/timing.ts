@@ -11,7 +11,7 @@
 import type { Film } from "../../src/dl/schema";
 import type { TimedWord } from "../pcm";
 import { FPS } from "../../src/dl/scene/projection";
-import { norm } from "./text";
+import { phraseStarts, phraseWords } from "./text";
 
 /** Measured narration for a film: one segment per shot, with word-level offsets. */
 export interface NarrationTiming {
@@ -97,13 +97,9 @@ export function createCues(timing: NarrationTiming, fps: number = FPS, options: 
   const matches = (shotId: string, phrase: string): { segment: NarrationTiming["segments"][number]; wanted: string[]; starts: number[] } => {
     const segment = bySegment.get(shotId);
     if (!segment) throw new Error(`No shot "${shotId}" in the measured narration.`);
-    const wanted = phrase.split(/\s+/).map(norm).filter(Boolean);
+    const wanted = phraseWords(phrase);
     if (!wanted.length) throw new Error(`Cue phrase "${phrase}" in shot "${shotId}" must contain a spoken word.`);
-    const starts: number[] = [];
-    for (let i = 0; i + wanted.length <= segment.words.length; i++) {
-      if (wanted.every((w, k) => norm(segment.words[i + k].word) === w)) starts.push(i);
-    }
-    return { segment, wanted, starts };
+    return { segment, wanted, starts: phraseStarts(segment.words, wanted) };
   };
   // Resolves the selected occurrence against measured word time at either edge.
   const frameOf = (segment: NarrationTiming["segments"][number], wanted: string[], start: number, edge: "start" | "end"): number => {

@@ -8,7 +8,7 @@
  * Used by: backend/cli.ts, backend/allCheck/round.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import type { Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
@@ -27,13 +27,17 @@ import { loadFilmFacts, type FilmFacts } from "./source";
 import { loadNarration, type Narration } from "./speech";
 import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadResult } from "./cinemaEvidence";
 import type { CriterionResult, ReviewReport } from "./types";
-import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
+import { cinemaInputs, formatInputs } from "../reelCut/store";
+import type { FormatPlanSelection } from "../reelCut/keptLook";
 import { latestDeliveredMaster } from "../deliveredMaster";
 import { narrationCheckStatus } from "../narrationCheckStatus";
 import { readFilm } from "../pipeline/filmStore";
 import { resolveChannelDefaults } from "../channels/store";
 
-const REPO_ROOT = repositoryRoot;
+/** The file name of the review report of a format: review.reel.json for the reel, review.json otherwise. */
+export function reviewReportName(format: string | undefined): string {
+  return format === "reel" ? "review.reel.json" : "review.json";
+}
 
 /** What to review and the optional extra inputs. */
 export interface ReviewRequest {
@@ -347,7 +351,7 @@ export async function reviewVideo(req: ReviewRequest): Promise<ReviewReport> {
   };
   if (!req.noWrite) {
     fs.mkdirSync(target.outDir, { recursive: true });
-    fs.writeFileSync(path.join(target.outDir, format === "reel" ? "review.reel.json" : "review.json"), JSON.stringify(report, null, 2) + "\n");
+    fs.writeFileSync(path.join(target.outDir, reviewReportName(format)), JSON.stringify(report, null, 2) + "\n");
   }
   return report;
 }
@@ -384,7 +388,7 @@ export function formatReview(report: ReviewReport): string {
     report.recommendations.forEach((r, i) => lines.push(`  ${i + 1}. ${r}`));
   }
   lines.push("This review does not say the film is finished: run aideos gate for that.");
-  if (report.outDir) lines.push(`Report: ${path.join(report.outDir, report.format === "reel" ? "review.reel.json" : "review.json")}`);
+  if (report.outDir) lines.push(`Report: ${path.join(report.outDir, reviewReportName(report.format))}`);
   return lines.join("\n");
 }
 

@@ -183,7 +183,6 @@ interface VoiceServiceStatus {
   available: boolean;
   url: string;
   voiceId: string | null;
-  voiceName: string | null;
   message: string | null;
   problem: VcdErrorCode | null;
 }

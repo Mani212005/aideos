@@ -516,10 +516,9 @@ fn wgpu_stage_matches_the_cpu_reference() {
                         full == second,
                         "{label}: independent lavapipe renders differ"
                     );
-                    eprintln!(
-                        "lavapipe RGBA SHA-256 {label} {}",
-                        aideos_render::sha256::sha256_hex(&full.rgba)
-                    );
+                    let hash = aideos_render::sha256::sha256_hex(&full.rgba);
+                    eprintln!("lavapipe RGBA SHA-256 {label} {hash}");
+                    common::record_lavapipe_hash(&label, &hash);
                 }
                 let reference = cpu
                     .render_frame(format, frame)

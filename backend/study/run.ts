@@ -13,7 +13,7 @@ import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { formatBible, formatSeed } from "./format";
 import { buildSeed } from "./seed";
-import { isRemoteReference, studyReference, type StudyDeps } from "./study";
+import { requireLocalVideo, studyReference, type StudyDeps } from "./study";
 import type { StudyBible } from "./types";
 
 /** Options of a study run. */
@@ -60,14 +60,7 @@ function writeJson(file: string, data: unknown): void {
 export function validateReferences(references: string[], cwd: string): string[] {
   if (references.length === 0) throw new Error("name at least one reference video (a local file)");
   const resolved: string[] = [];
-  for (const ref of references) {
-    if (isRemoteReference(ref)) {
-      throw new Error(`"${ref}" is a URL. aideos study reads local files only: it never downloads or scrapes anything. Save the video yourself where you are allowed to, then pass its path.`);
-    }
-    const file = path.resolve(cwd, ref);
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
-    resolved.push(file);
-  }
+  for (const ref of references) resolved.push(requireLocalVideo(ref, cwd));
   return resolved;
 }
 

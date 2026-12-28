@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { loadPromptPackInput } from "../promptPack/load";
 import { buildPromptPack } from "../promptPack/promptPack";
-import { text } from "./takeTools";
+import { reply } from "./reply";
 
 /** A character the agent describes once for the whole film. */
 const characterSchema = z.object({
@@ -48,7 +48,7 @@ export function registerPromptPackTools(server: McpServer): void {
     async ({ filmId, style, setting, characters, soundRule, audio }) => {
       const input = loadPromptPackInput(filmId, { style, setting, characters, soundRule, audio });
       const pack = buildPromptPack(input);
-      return text(JSON.stringify(pack, null, 2));
+      return reply(JSON.stringify(pack, null, 2));
     },
   );
 }

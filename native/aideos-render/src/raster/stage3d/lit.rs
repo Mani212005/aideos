@@ -7,11 +7,12 @@ use std::borrow::Cow;
 use bytemuck::{Pod, Zeroable};
 use wgpu::{util::DeviceExt, *};
 
-use super::super::dots::{window_depth, DotsCamera};
+use super::super::dots::window_depth;
+use super::super::light::Lit;
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
 use super::super::{Stage3dScene, SUBPIXEL};
-use super::{pack_triangles, util_buffer, Crop, Material, COLOR, DEPTH, TOON};
+use super::{build_pipeline, pack_triangles, util_buffer, Crop, Material, PipelineSpec, TOON};
 
 /// The shadow map's depth format.
 const SHADOW: TextureFormat = TextureFormat::Depth32Float;
@@ -163,20 +164,14 @@ impl LitFrame {
         device: &Device,
         pipelines: &LitPipelines,
         scene: &Stage3dScene,
+        lit: &Lit,
         prepared: &Prepared,
         crop: Crop,
     ) -> Result<Self, String> {
-        let lit = scene
-            .lit
-            .as_ref()
-            .ok_or("the lit pass drew a stage without the lit look")?;
         let inputs = prepared
             .lit
             .as_ref()
             .ok_or("the lit stage's frame was prepared without its lit inputs")?;
-        if crop.x != 0 || crop.y != 0 {
-            return Err("the lit stage draws over the whole frame".into());
-        }
         // Every cel drawable casts with its whole mesh, except the ink hulls (an outline would cast a fattened copy).
         let mut casters: Vec<[f32; 3]> = Vec::new();
         for (index, drawable) in scene.drawables.iter().enumerate() {
@@ -227,9 +222,7 @@ impl LitFrame {
                     material.tint[..3].copy_from_slice(&lit.diffuse[drawable]);
                 }
                 let at = tri.v[i] as usize * 3;
-                let position = world
-                    .get(at..at + 3)
-                    .ok_or("a lit triangle's vertex has no world position")?;
+                let position = &world[at..at + 3];
                 lit_vertices.push(LitVertex {
                     position: v.position,
                     attribute: v.attribute,
@@ -241,14 +234,7 @@ impl LitFrame {
         let triangle_count =
             u32::try_from(lit_vertices.len()).map_err(|_| "too many stage vertices")?;
         // The backdrop: the whole layer at the catcher's depth, each corner showing the world point the camera sees there.
-        let depth = window_depth(
-            &DotsCamera {
-                camera_z: scene.camera_z,
-                near: scene.near,
-                far: scene.far,
-            },
-            lit.catcher_z,
-        );
+        let depth = window_depth(&scene.camera, lit.catcher_z);
         let (w, h) = (
             i64::from(crop.width) * SUBPIXEL,
             i64::from(crop.height) * SUBPIXEL,
@@ -479,59 +465,28 @@ fn create_lit_pipeline(
     let triangle_attributes =
         vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Float32x3];
     let catcher_attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-    let (label, vertex, fragment, attributes, stride) = if catcher {
-        (
-            "stage lit backdrop",
-            "catcher_vertex",
-            "catcher_fragment",
-            catcher_attributes.as_slice(),
-            size_of::<CatcherVertex>(),
-        )
+    let spec = if catcher {
+        PipelineSpec {
+            label: "stage lit backdrop",
+            vertex: "catcher_vertex",
+            fragment: "catcher_fragment",
+            attributes: catcher_attributes.as_slice(),
+            stride: size_of::<CatcherVertex>(),
+            step: VertexStepMode::Vertex,
+            topology: PrimitiveTopology::TriangleList,
+            transparent: true,
+        }
     } else {
-        (
-            "stage lit triangles",
-            "lit_vertex",
-            "lit_fragment",
-            triangle_attributes.as_slice(),
-            size_of::<LitVertex>(),
-        )
+        PipelineSpec {
+            label: "stage lit triangles",
+            vertex: "lit_vertex",
+            fragment: "lit_fragment",
+            attributes: triangle_attributes.as_slice(),
+            stride: size_of::<LitVertex>(),
+            step: VertexStepMode::Vertex,
+            topology: PrimitiveTopology::TriangleList,
+            transparent: false,
+        }
     };
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(layout),
-        vertex: VertexState {
-            module: shader,
-            entry_point: Some(vertex),
-            buffers: &[Some(VertexBufferLayout {
-                array_stride: stride as u64,
-                step_mode: VertexStepMode::Vertex,
-                attributes,
-            })],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(FragmentState {
-            module: shader,
-            entry_point: Some(fragment),
-            targets: &[Some(ColorTargetState {
-                format: COLOR,
-                blend: catcher.then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        depth_stencil: Some(DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(!catcher),
-            depth_compare: Some(CompareFunction::LessEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        primitive: PrimitiveState::default(),
-        multisample: MultisampleState {
-            count: samples,
-            ..Default::default()
-        },
-        multiview_mask: None,
-        cache: None,
-    })
+    build_pipeline(device, shader, Some(layout), samples, &spec)
 }

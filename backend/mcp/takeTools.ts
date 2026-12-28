@@ -1,7 +1,7 @@
 /**
  * File Description: MCP tools that let a connected agent (Codex, Antigravity, Claude) hand AIDeos the images and video clips it made with its own native generation tools, with the prompt, tool, model, seed and take recorded, then list the takes of a shot or picture and pin the one the film uses. AIDeos never calls an image or video service; the agent already has those tools and AIDeos is the tool that keeps the takes and builds the film. A hand-over names an absolute path of a file on the agent's own machine (the stdio server and the studio's MCP endpoint both answer only processes on that machine); the path must be a plain file (not a link) of the right type, a clip must be a video and a picture must be a PNG, and nothing else on the machine is read. Writes are confined to a film's clip take list and pins, its asset store, its picture cache, the pin of a declared picture in design.json and, when a clip take is pinned, that shot's footage wiring in the film.
  * Inputs and outputs: MCP tool calls (film, shot or picture, file path, prompt, tool, model, seed, take, pin) -> stored takes, the take lists, and pins; every refusal returns its reason as a tool error, except a pin refused after the take was stored, which is reported in the result (stored, pinned, pinError).
- * Used by: backend/mcp/server.ts; its text and json result helpers also by blockingTools.ts and promptPackTools.ts.
+ * Used by: backend/mcp/server.ts; its json result helper by server.ts.
  */
 
 import fs from "node:fs";
@@ -17,20 +17,16 @@ import { jpegSize } from "../jpegSize";
 import { readPngHeader } from "../pictures/png";
 import { FILM_ID } from "../pipeline/filmStore";
 import { execFileSyncBounded } from "../proc";
-
-// Wraps text in the content shape MCP tool results use (shared by the MCP tool modules).
-export function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
-}
+import { reply } from "./reply";
 
 // Wraps a JSON payload in the content shape MCP tool results use: one text block of 2-space JSON.
 export function json(payload: unknown) {
-  return text(JSON.stringify(payload, null, 2));
+  return reply(JSON.stringify(payload, null, 2));
 }
 
 // Turns whatever a tool body threw into a tool error: an Error (every refusal is one) shows its message, anything else is rethrown.
 function failure(error: unknown) {
-  if (error instanceof Error) return text(error.message, true);
+  if (error instanceof Error) return reply(error.message, true);
   throw error;
 }
 
@@ -284,7 +280,7 @@ export function registerTakeTools(server: McpServer, options: TakeToolOptions = 
     async ({ filmId, take, shot, pictureId }) => {
       try {
         const pkg = packageOf(filmId);
-        if ((shot === undefined) === (pictureId === undefined)) return text("give exactly one of shot (a clip take) or pictureId (a picture take)", true);
+        if ((shot === undefined) === (pictureId === undefined)) return reply("give exactly one of shot (a clip take) or pictureId (a picture take)", true);
         if (shot !== undefined) {
           const pin = await pinClipTake(pkg, filmId, shot, take);
           return json({ ok: true, pinned: pin });

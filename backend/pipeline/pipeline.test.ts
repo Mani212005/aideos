@@ -36,6 +36,7 @@ import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
+import { spine } from "../testSupport/narrationSpine";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
 import { applyEditProgram } from "../editPlanner/interpreter";
@@ -77,21 +78,6 @@ const SCRIPT = `# Probe Film
 
 [NARRATION] Which is the lesson underneath all of it, and the reason the trick works at all.
 `;
-
-/** Builds a narration spine of the given per-segment durations, laid end to end with gaps. */
-function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[]; shotDurations: number[] } {
-  const segments: SegmentAudioInfo[] = [];
-  let cursor = 0;
-  durations.forEach((duration, i) => {
-    segments.push({ text: `segment ${i}`, duration, startOffset: cursor, words: [], utterances: [] });
-    cursor += duration + (i < durations.length - 1 ? gapSec : 0);
-  });
-  const shotDurations = segments.map((seg, i) => {
-    const next = segments[i + 1];
-    return (next ? next.startOffset : cursor) - seg.startOffset;
-  });
-  return { segments, shotDurations };
-}
 
 test("analyseAudio never reports zero for a clipped signal when FFmpeg omits the count", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-clipping-"));

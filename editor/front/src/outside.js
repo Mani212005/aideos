@@ -70,7 +70,6 @@ o=vec4(c*al,al);
     G?.dispose();
     G = new T.WebGLRenderTarget(n, n, { type: T.HalfFloatType, count: 2, samples: 4 });
     c2.width = c2.height = n;
-    ink.uniforms.e.value = 1 / BOX;
   });
   // The reader beside the Voice Booth: a window of his own, painted only while it is on the screen.
   const rd = document.querySelector('.reader canvas');
@@ -116,7 +115,7 @@ o=vec4(c*al,al);
       dt,
       [clamp(dx / 260, -1, 1), clamp(-dy / 260, -1, 1)],
       near,
-      calm ? 0 : Math.min(1, Math.sin(Math.min(1, hi * 1.0) * Math.PI) * 2.2),
+      calm ? 0 : Math.min(1, Math.sin(Math.min(1, hi) * Math.PI) * 2.2),
     );
     keep.copy(L.fl.value);
     const h0 = L.home.value;
@@ -158,7 +157,7 @@ o=vec4(c*al,al);
       read(t, dt);
       const H = innerHeight;
       const top = scrollY - pg.top;
-      const w = pg.road(top, t);
+      const w = pg.road(top);
       const go = !calm && scrollY / H > pg.from && !w.home;
       if (go !== out) {
         out = go;

@@ -6,20 +6,13 @@
 import { type Film } from "../../src/dl/schema";
 import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
-import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
-import { compileScene } from "../../src/dl/scene/compile";
-import { parseSvgDocument, collectSvgElementIds } from "../../src/dl/scene/svgDocument";
-import { buildTimeline, shotAt, type TimedShot } from "../../src/dl/camera";
+import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
-import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor } from "../../src/dl/tokens";
 import { DRIFT } from "../../src/dl/motion";
-import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
-import { SUBTITLE_FONT_RATIO, adjustStageCameraForFormat } from "../../src/dl/fullScreenHeroLayout";
-import { RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, IMAGE_ELEMENT_PROPERTIES, ID_PATTERN, type Node, type RenderIr, type Asset } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
@@ -31,19 +24,20 @@ import { matrixGridProblem } from "./emitMatrixGrid";
 import { distributionProblem } from "./emitDistribution";
 import { isSimpleBlock, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCards";
 import { emitStage3d, stage3dCarryReasons, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
-import { emitNodeGraphCanvas, nodeGraphCanvasReasons } from "./emitNodeGraph";
+import { nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
 import { analogyInsetReasons, heroBlockOf, isFootageHeroShot, type FootageProber } from "./emitFootage";
 import { videoClipReasons } from "./emitClipLanes";
 import { overlayClipLayer, overlayClipReasons, type ImageProber } from "./emitOverlayClips";
 import { audioReasons, resolveAudio } from "./emitAudio";
-import { elementTracks } from "./emitTracks";
 import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
 import { bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
 import { overlayTextNodes } from "./emitTextReveal";
 import { tokenStripTooWide } from "./emitTokenStrip";
 import { layerStackTooTall, layerStackTooWide } from "./emitLayerStack";
 import { textCards } from "./emitTextCards";
+import { nodeGraphStagePart, picturePackagePath, sceneStagePart } from "./emitStageArt";
+import { captionsNode, railChapters } from "./emitCaptions";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 export { NATIVE_FONT_FILES, NativeUnsupportedError };
@@ -167,84 +161,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     }
   }
   return reasons;
-}
-
-/** The Render IR image asset id of a picture asset. */
-const imageAssetId = (assetId: string) => `img-${assetId}`;
-
-/** Where a picture is staged inside the render package: by its pinned sha256, so a picture used twice is copied once. */
-export const picturePackagePath = (sha256: string) => `pictures/${sha256}.png`;
-
-/** The scene's stage nodes: background then props (or the `assets` given, for one plane of a Three film), each with its element tracks frozen after `lastFrame`. */
-function stageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFrame: number, assets = [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]): Node[] {
-  const needsDense = assets.some((a) => (a.tracks ?? []).some((t) => t.keyframes.length > 0));
-  // Asset-level tracks are Catmull-Rom curves the IR has no ease for: take them from the compiler, per frame.
-  const compiled = needsDense ? compileScene(scene, { clockMs: 0, assetElementIds: svgIds }) : null;
-  return assets.map((asset) => {
-    const tracks = [];
-    if (compiled) {
-      const entity = (f: number) => compiled.frames[Math.min(f, lastFrame)].entities.find((e) => e.entityId === asset.assetId)!.transform;
-      for (const [property, key] of [["x", "x"], ["y", "y"], ["scale", "scale"], ["rotation", "rotation"], ["opacity", "opacity"]] as const) {
-        if ((asset.tracks ?? []).some((t) => t.trackId === key && t.keyframes.length > 0)) {
-          tracks.push({ property, keyframes: linearKeyframes((f) => entity(f)[key], 0, lastFrame) });
-        }
-      }
-    }
-    if (asset.raster) {
-      // A picture: the same placement and clips as an svg node, on its one element, drawn into its pixel box.
-      return {
-        kind: "image" as const,
-        id: `asset-${asset.assetId}`,
-        asset: imageAssetId(asset.assetId),
-        x: asset.position.x,
-        y: asset.position.y,
-        scale: asset.scale ?? 1,
-        rotation: asset.rotation ?? 0,
-        ...(asset.opacity !== undefined && asset.opacity !== 1 ? { opacity: asset.opacity } : {}),
-        layer: asset.layer ?? Math.round(asset.position.y),
-        width: asset.raster.width,
-        height: asset.raster.height,
-        element: rasterElementIds(asset)[0],
-        tracks,
-        elementTracks: elementTracks(asset, lastFrame),
-      };
-    }
-    return {
-      kind: "svg" as const,
-      id: `asset-${asset.assetId}`,
-      asset: `svg-${asset.assetId}`,
-      x: asset.position.x,
-      y: asset.position.y,
-      scale: asset.scale ?? 1,
-      rotation: asset.rotation ?? 0,
-      ...(asset.opacity !== undefined && asset.opacity !== 1 ? { opacity: asset.opacity } : {}),
-      layer: asset.layer ?? Math.round(asset.position.y),
-      tracks,
-      elementTracks: elementTracks(asset, lastFrame),
-    };
-  });
-}
-
-/**
- * The stage of a Three film, as SceneStage draws it: the ground plane (the background and `plane: "background"`
- * props), the Three stage, then the foreground plane (`plane: "foreground"` props over a transparent background).
- * Props with no plane are not drawn on a Three film. The renderer draws stage siblings of equal layer in document
- * order, and groups and the stage3d node count as layer 0, so the planes keep this order.
- */
-function threeStageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFrame: number, stage3d: EmittedStage3d): Node[] {
-  const group = (id: string, children: Node[]): Node => ({ kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children });
-  const ground = [scene.background, ...scene.props.filter((p) => p.plane === "background")].filter(Boolean) as EnvironmentAsset[];
-  const foreground = scene.props.filter((p) => p.plane === "foreground");
-  return [
-    group("ground-plane", stageNodes(scene, svgIds, lastFrame, ground)),
-    stage3d.node,
-    ...(foreground.length ? [group("foreground-plane", stageNodes(scene, svgIds, lastFrame, foreground))] : []),
-  ];
-}
-
-/** Whether a scene places any picture (raster asset), which makes its document `aideos.render/3`. */
-function hasPictures(scene: Scene): boolean {
-  return [scene.background, ...scene.props].some((a) => a?.raster !== undefined);
 }
 
 /** Emits the overlay and stage for one format, given a text measurer callback pair and, for a Three film, its emitted stage. */
@@ -430,129 +346,6 @@ function hasGroupClip(nodes: Node[]): boolean {
 interface Built {
   ir: RenderIr;
   files: PackageFile[];
-}
-
-/** The part of a document that depends on what the film's canvas is: its version, scene size, assets, camera and stage. */
-interface StagePart {
-  schema: RenderIr["schema"];
-  sceneSize: { width: number; height: number };
-  assets: Asset[];
-  camera: NonNullable<RenderIr["camera"]>;
-  stage: Node[];
-  files: PackageFile[];
-}
-
-/** The stage of a scene film: its SVG artwork and pictures (or Three stage) under the scene's compiled camera. */
-function sceneStagePart(input: EmitInput, scene: Scene, frozen: (f: number) => number, storyLast: number, last: number, frameScale: (f: number) => number, fonts: Asset[], stage3d?: EmittedStage3d): StagePart {
-  const { format } = input;
-  const { width, height } = FORMAT_SIZE[format];
-  const fps = input.film.fps;
-  // The scene holds its own last frame.
-  const sceneLast = Math.min(storyLast, scene.durationFrames - 1);
-  const svgIds: Record<string, string[]> = {};
-  const assets: Asset[] = [];
-  for (const a of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
-    if (a.raster) {
-      svgIds[a.assetId] = rasterElementIds(a);
-      assets.push({ kind: "image", id: imageAssetId(a.assetId), path: picturePackagePath(a.raster.sha256), sha256: a.raster.sha256, width: a.raster.width, height: a.raster.height });
-      continue;
-    }
-    const source = a.svgSource ? input.svgSources[a.svgSource] : undefined;
-    if (source === undefined) throw new NativeUnsupportedError([`asset ${a.assetId} has no SVG source`]);
-    svgIds[a.assetId] = collectSvgElementIds(parseSvgDocument(source));
-    assets.push({ kind: "svg", id: `svg-${a.assetId}`, path: `visuals/${a.assetId}.svg`, elementIds: svgIds[a.assetId] });
-  }
-  // Validates each timeline exactly as the compiler does (unknown targets, overlaps), without compiling frames.
-  for (const a of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
-    const errors = a.animation ? validateSvgTimeline(a.animation, { durationFrames: scene.durationFrames, availableElementIds: svgIds[a.assetId] }) : [];
-    if (errors.length) throw new Error(`asset ${a.assetId}: ${errors.map((e) => `[${e.clipId}] ${e.message}`).join("; ")}`);
-  }
-
-  const cam = compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize, fps);
-  const camAt = (f: number) => adjustStageCameraForFormat(cam[Math.min(frozen(f), sceneLast)], width, height, scene.sceneSize);
-  const camera = {
-    centerX: linearKeyframes((f) => camAt(f).center.x, 0, last),
-    centerY: linearKeyframes((f) => camAt(f).center.y, 0, last),
-    zoom: linearKeyframes((f) => camAt(f).zoom * frameScale(f), 0, last),
-    rotation: linearKeyframes((f) => camAt(f).rotation, 0, last),
-  };
-  return {
-    // A film with a picture is `/3`; else a film with a Three stage is `/2`; any other film stays `/1`, byte for byte what it was before `/2` existed.
-    schema: hasPictures(scene) ? RENDER_IR_VERSION_3 : stage3d ? RENDER_IR_VERSION_2 : RENDER_IR_VERSION,
-    sceneSize: { width: scene.sceneSize.w, height: scene.sceneSize.h },
-    assets: [...assets, ...fonts, ...(stage3d ? [stage3d.mesh] : [])],
-    camera,
-    stage: stage3d ? threeStageNodes(scene, svgIds, sceneLast, stage3d) : stageNodes(scene, svgIds, sceneLast),
-    files: [],
-  };
-}
-
-/** The stage of a node-graph film (P2.2b): its canvas as one generated SVG asset under the flat camera, as `/5` (colour and dash offset tracks). */
-function nodeGraphStagePart(input: Parameters<typeof emitNodeGraphCanvas>[0] & { fonts: Asset[] }): StagePart {
-  const canvas = emitNodeGraphCanvas(input);
-  return {
-    // A camera angle other than flat needs the projection `/10` adds.
-    schema: canvas.projection ? RENDER_IR_VERSION_10 : RENDER_IR_VERSION_5,
-    // The scene is the size of the format, so the camera's cover fit is 1 and its zoom is the canvas's pixels per unit.
-    sceneSize: { width: input.width, height: input.height },
-    assets: [{ kind: "svg", id: "svg-canvas", path: "visuals/canvas.svg", elementIds: canvas.elementIds }, ...input.fonts],
-    camera: canvas.camera,
-    stage: [{
-      kind: "svg", id: "canvas", asset: "svg-canvas", x: 0, y: 0, scale: 1, rotation: 0, layer: 0,
-      tracks: [{ property: "opacity", keyframes: canvas.opacity }],
-      elementTracks: canvas.elementTracks,
-      colorTracks: canvas.colorTracks,
-      ...(canvas.projection ? { projection: canvas.projection } : {}),
-    }],
-    files: [{ path: "visuals/canvas.svg", text: canvas.svg }],
-  };
-}
-
-/** The Geist weight of the captions, frozen in the native goldens: KineticSubtitles asked for 700, but Chrome drew the heaviest loaded face (600). */
-const CAPTION_FONT_WEIGHT = 600;
-
-/**
- * The kinetic captions node (Film.tsx's `KineticSubtitles`): the spoken words plus the end card's line, the white,
- * accent and card colours the component defaults to, and the owner-resolved placement as one span per shot where
- * the resolved placement changes (it is read at a phrase's first word, as `captionPlacementAt` does). Null when
- * the film has captions off or no words. Line breaking and the card are the native evaluator's job.
- */
-function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
-  if (film.subtitles === false || film.captions === "off") return null;
-  const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
-  if (words.length === 0) return null;
-  const { width, height } = FORMAT_SIZE[format];
-  const spans: Array<{ fromFrame: number; x: number; y: number; w?: number }> = [];
-  for (const t of timeline) {
-    const p = resolveCaptionPlacement(film, format, t.shot.id);
-    const prev = spans[spans.length - 1];
-    if (prev && prev.x === p.x && prev.y === p.y && prev.w === p.w) continue;
-    if (t.from >= total) break;
-    spans.push({ fromFrame: t.from, x: p.x, y: p.y, ...(p.w === undefined ? {} : { w: p.w }) });
-  }
-  return {
-    kind: "captions",
-    id: "captions",
-    font: sansId(CAPTION_FONT_WEIGHT),
-    color: "#FFFFFF",
-    highlightColor: accent,
-    backgroundColor: cssColor("rgba(10, 15, 29, 0.88)"),
-    words,
-    placement: { [format]: { fontSize: Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO), spans } },
-  };
-}
-
-/** The rail's chapters: one per film chapter, spanning the shots the timeline assigns to it. */
-function railChapters(film: Film, timeline: TimedShot[], storyFrames: number) {
-  const n = film.chapters.length;
-  const spans: Array<{ title: string; startFrame: number; endFrame: number } | undefined> = new Array(n);
-  for (const t of timeline) {
-    const c = Math.min(t.chapter, n - 1);
-    const span = spans[c];
-    if (!span) spans[c] = { title: film.chapters[c], startFrame: t.from, endFrame: Math.min(t.to, storyFrames) };
-    else span.endFrame = Math.min(t.to, storyFrames);
-  }
-  return spans as Array<{ title: string; startFrame: number; endFrame: number }>;
 }
 
 /** The last frame the scene shows in a format: the story holds its last frame through the end card, and the scene its own. */

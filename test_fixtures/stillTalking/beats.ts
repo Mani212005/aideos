@@ -25,16 +25,6 @@ export interface Beat {
   blocks: Block[];
 }
 
-/** The six chapters of the film, in order. Derived from the beat sheet, never authored twice. */
-export const CHAPTERS = [
-  "departure",
-  "the grand tour",
-  "out of the plane",
-  "pale blue dot",
-  "the edge",
-  "still talking",
-] as const;
-
 export const BEATS: Beat[] = [
   {
     id: "departure",
@@ -208,3 +198,6 @@ export const BEATS: Beat[] = [
 export function spokenWordCount(): number {
   return BEATS.reduce((sum, beat) => sum + beat.narration.split(/\s+/).filter(Boolean).length, 0);
 }
+
+/** The chapters of the film in order, derived from the beat sheet and never authored twice. */
+export const CHAPTERS = [...new Set(BEATS.map((beat) => beat.chapter))];

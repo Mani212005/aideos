@@ -11,8 +11,9 @@ import path from "node:path";
 import test from "node:test";
 import { addPicture, pictureTakes, pinPictureTake } from "./cli";
 import { pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures, type PictureRecord } from "./cache";
-import { encodePng, sha256Hex } from "./png";
+import { encodePng } from "./png";
 import { picturesFilm, pngFile as png } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 const film = (t: test.TestContext) => picturesFilm(t, "pictures-takes");
 

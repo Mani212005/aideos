@@ -21,8 +21,9 @@ import type { Scene } from "../../src/dl/scene/types";
 import { compileScene } from "../../src/dl/scene/compile";
 import { stateMatrix } from "../designCheck/insetRegion";
 import { exhibitFiles, resolveExhibit, storeExhibit, type ExhibitSource } from "./exhibits";
-import { encodePng, sha256Hex } from "./png";
+import { encodePng } from "./png";
 import { paint } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 const SLUG = "pictures-stage";
 const SOURCE: ExhibitSource = { url: "https://example.com/release", owner: "Example Lab", capturedOn: "2026-12-01" };

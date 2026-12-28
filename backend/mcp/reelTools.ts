@@ -17,11 +17,7 @@ import { loadReelContext, readReelCut, writeReelBrief } from "../reelCut/brief";
 import { checkReelCut, formatReelReport } from "../reelCut/check";
 import { reelCutSchema } from "../reelCut/schema";
 import { reelBudgetFor } from "../reelCut/store";
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
-}
+import { reply } from "./reply";
 
 // Validates a film id and resolves its writable package folder.
 function writableFilm(filmId: string): { pkg: string; film: NonNullable<ReturnType<typeof readFilm>> } {
@@ -80,9 +76,9 @@ export function registerReelTools(server: McpServer): void {
       try {
         const { film } = writableFilm(filmId);
         const briefFile = writeReelBrief(filmId, reelBudgetFor(film));
-        return text(fs.readFileSync(briefFile, "utf8"));
+        return reply(fs.readFileSync(briefFile, "utf8"));
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
+        return reply(err instanceof Error ? err.message : String(err), true);
       }
     },
   );
@@ -102,9 +98,9 @@ export function registerReelTools(server: McpServer): void {
     async ({ filmId, cut }) => {
       try {
         const result = writeAndCheckReelCut(filmId, cut);
-        return text(JSON.stringify(result, null, 2), !result.ok);
+        return reply(JSON.stringify(result, null, 2), !result.ok);
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
+        return reply(err instanceof Error ? err.message : String(err), true);
       }
     },
   );
@@ -122,9 +118,9 @@ export function registerReelTools(server: McpServer): void {
       try {
         const { film } = writableFilm(filmId);
         const report = checkReelCut(readReelCut(filmId), loadReelContext(filmId), reelBudgetFor(film));
-        return text(formatReelReport(report), !report.ok);
+        return reply(formatReelReport(report), !report.ok);
       } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
+        return reply(err instanceof Error ? err.message : String(err), true);
       }
     },
   );
