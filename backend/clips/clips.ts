@@ -9,7 +9,8 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { assetFiles, assetIdSchema, sha256Schema, singleLine, type AssetRecord } from "../assets/schema";
-import { acceptedExtension, hashFile, readAsset, addAsset } from "../assets/store";
+import { acceptedExtension, readAsset, addAsset } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { headEntry, readRightsLog } from "../assets/rights";
 import { readFilm, wireFootageIntoFilm } from "../pipeline/filmStore";
 import { writeJsonAtomic } from "../fsAtomic";
@@ -292,7 +293,7 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
   if (!fs.existsSync(input.file) || !fs.statSync(input.file).isFile()) throw new ClipRefusal("bad-input", `there is no file at ${input.file}`);
   if (acceptedExtension(input.file).kind !== "video") throw new ClipRefusal("not-a-video", `${path.basename(input.file)} is an image; a clip is a video file (mp4, mov, m4v, webm or mkv)`);
 
-  const sha256 = await hashFile(input.file);
+  const sha256 = await sha256FileStreamed(input.file);
   if (input.sha256 !== undefined && input.sha256 !== sha256) {
     throw new ClipRefusal("sha-mismatch", `the file has sha256 ${sha256}, not the ${input.sha256} the hand-over expected; it was not stored (the file changed or is not the one the agent made)`);
   }

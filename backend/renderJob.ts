@@ -5,7 +5,7 @@
  */
 
 import { renderFilmHash } from "./renderFilmHash";
-import { hashFile } from "./assets/store";
+import { sha256FileStreamed } from "./sha256";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
@@ -147,7 +147,7 @@ export async function matchesProductionRender(forms: readonly Film[], file: stri
     const record = JSON.parse(await fs.promises.readFile(`${file}.render.json`, "utf8"));
     return record.renderer === "native" && record.output?.format === format && record.frames === undefined &&
       forms.some((film) => record.filmHash === renderFilmHash(film)) && typeof record.outputHash === "string" &&
-      record.outputHash === await hashFile(file);
+      record.outputHash === await sha256FileStreamed(file);
   } catch {
     return false;
   }
@@ -354,7 +354,7 @@ export function createRenderJob(
             filmHash,
             ...(request.film.production ? {
               production: request.film.production,
-              outputHash: await hashFile(attemptRequest.outPath),
+              outputHash: await sha256FileStreamed(attemptRequest.outPath),
               ...(request.frames ? { frames: request.frames } : {}),
             } : {}),
             ...(renderer.name ? { renderer: renderer.name } : {}),

@@ -4,7 +4,6 @@
  * Used by: backend/preview/previewRoutes.ts, backend/preview/filmPicture.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +13,7 @@ import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { CinemaPreviewEngine } from "./cinemaPreview";
 import type { PreviewEngine } from "./previewEngine";
+import { sha256Hex } from "../sha256";
 
 /** Twice the width it is shown at, for sharp screens. */
 const PICTURE_WIDTH = 480;
@@ -40,7 +40,7 @@ function frameOf(film: Film, scene: string | undefined): number | null {
   return timed ? Math.floor(timed.from + (timed.to - 1 - timed.from) * SCENE_AT) : null;
 }
 
-const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
+const digest = (text: string) => sha256Hex(text).slice(0, 32);
 
 /** Folders of a package that no picture is drawn from. */
 const NOT_DRAWN = new Set(["renders", "chat"]);

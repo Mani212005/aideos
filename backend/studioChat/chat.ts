@@ -31,6 +31,7 @@ import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
 import { forgetChat, noteAfter, readAfter, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
 import type { ChatChange, ChatMessage, ChatMoment, ChatPicture, ChatView, SentComment, SpokenLinePlan, SpokenProposal } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** What the owner sends. */
 export interface NewMessage {
@@ -101,7 +102,7 @@ function update(filmId: string, messageId: string, patch: Partial<ChatMessage>):
 
 // The film's own folder for the agent, outside the repository so no project instructions are read there, and the same for every message because an agent finds its session by folder.
 function agentFolder(filmId: string): string {
-  const key = crypto.createHash("sha256").update(path.join(getVideosDir(), filmId)).digest("hex").slice(0, 16);
+  const key = sha256Hex(path.join(getVideosDir(), filmId)).slice(0, 16);
   const folder = path.join(os.tmpdir(), `aideos-chat-${key}`);
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   return folder;

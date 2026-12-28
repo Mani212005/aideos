@@ -4,9 +4,9 @@
  * Used by: backend/server/routes/media.ts (POST /api/media/upload), the upload store tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256Hex } from "../sha256";
 
 /** Where an upload landed. */
 export interface StoredUpload {
@@ -50,7 +50,7 @@ export function storeUploadedMedia(dir: string, name: string, bytes: Buffer): St
   const first = path.join(dir, name);
   if (writeNew(first, bytes)) return { name, written: true, versioned: false };
   if (holds(first, bytes)) return { name, written: false, versioned: false };
-  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+  const sha256 = sha256Hex(bytes);
   const alternative = versionedName(name, sha256);
   const second = path.join(dir, alternative);
   if (writeNew(second, bytes)) return { name: alternative, written: true, versioned: true };

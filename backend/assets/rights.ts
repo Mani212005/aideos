@@ -4,7 +4,6 @@
  * Used by: backend/assets/cli.ts (`aideos assets add --rights` and `aideos assets rights`), backend/assets/rightsGate.ts, backend/assets/rightsOutputs.ts, the rights tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +13,7 @@ import { AssetRefusal } from "./limits";
 import { assetIdSchema, GREEN_BASES, RIGHTS_CLASSES, singleLine, type AssetRecord } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentFacesConsent } from "./vision";
+import { sha256Hex } from "../sha256";
 
 /** The schema tag every rights log line carries. */
 export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
@@ -130,10 +130,6 @@ export function parseDeclaration(declaration: RightsDeclaration): Pick<RightsEnt
   return { class: state, reason: reason.data, source, by: by.data, via: declaration.via ?? "cli" };
 }
 
-/** The sha256 hex of a string, used to chain log lines. */
-function lineHash(line: string): string {
-  return crypto.createHash("sha256").update(line).digest("hex");
-}
 
 /** What reading a log found: the lines that verify, and the first problem when a line does not. */
 export interface RightsLog {
@@ -163,7 +159,7 @@ export function readRightsLog(pkg: string): RightsLog {
     if (entry.seq !== index + 1) return { entries, problem: `${where} is numbered ${entry.seq}, expected ${index + 1} (a line was removed or moved)` };
     if (entry.prev !== previous) return { entries, problem: `${where} does not follow the line before it (the log was edited)` };
     entries.push(entry);
-    previous = lineHash(lines[index]);
+    previous = sha256Hex(lines[index]);
   }
   return { entries, problem: null };
 }
@@ -241,7 +237,7 @@ export function declareRights(pkg: string, assetId: string, declaration: RightsD
       assetId,
       sha256: record.sha256,
       ...fields,
-      prev: lastLine === null ? GENESIS : lineHash(lastLine),
+      prev: lastLine === null ? GENESIS : sha256Hex(lastLine),
     });
     fs.appendFileSync(rightsLogPath(pkg), `${JSON.stringify(entry)}\n`, { flag: "a" });
     return { entry, changed: true, record: writeRecordCopy(pkg, assetId, entry) };

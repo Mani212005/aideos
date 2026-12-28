@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
-import { hashFile } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { createRenderJob } from "../renderJob";
@@ -186,7 +186,7 @@ test("gate checks a finished scene MP4 against its film and rejects mismatched b
   assert.ok(film);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   await assert.rejects(runExportGate({ target }), /--film/);
   fs.writeFileSync(`${target}.render.json`, JSON.stringify({ ...record, filmHash: "stale" }));
@@ -277,7 +277,7 @@ test("gate keeps the hash check unchanged: passes when valid", async (t) => {
   const film = writePassingScenePackage(t, `gate-with-hash-${process.pid}-${Date.now()}`);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   fs.writeFileSync(`${target}.render.json`, JSON.stringify(record));
   const [byPath] = await runExportGate({ target });
