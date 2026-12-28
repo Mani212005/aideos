@@ -85,7 +85,6 @@ export interface VoiceBoothProcessMetrics {
   masterDurationSec: number;
   trimmedSec: number;
   roomNoiseMode: "quiet" | "busy";
-  /** "whisper" only when whisper-cli really aligned the take; "silence" when cuts came from pauses alone. */
   integratedLufs: number;
   truePeakDbtp: number;
   cleanup: VoiceBoothCleanup;
