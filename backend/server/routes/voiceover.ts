@@ -35,6 +35,46 @@ import { readBody, sendJson } from "../http";
 import { DEFAULT_VOICE_KEY, filmNarrationRate } from "../studioVoice";
 import { recordStudioLines } from "./voiceoverLines";
 
+/** The film as it is after it was timed to the new voice, or the answer to give when it could not be: then the old voice is put back. */
+function timeFilmToVoice(input: {
+  projectId: string;
+  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'>;
+  measuredDuration: number;
+  outFilename: string;
+  voice: string;
+  resolvedVcdLanguage: VcdLanguagePreference | undefined;
+  putVoiceBack: () => void;
+}): { film?: Film; shots?: Film['shots']; rev?: string } | { failure: { code: string; error: string } } {
+  const { projectId, narrated, measuredDuration, outFilename, voice, resolvedVcdLanguage, putVoiceBack } = input;
+  let updatedFilm: Film | undefined = undefined;
+  let updatedRev: string | undefined = undefined;
+  let updatedShots: Film['shots'] | undefined = undefined;
+  try {
+    // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
+    const written = giveVoice(
+      projectId,
+      { lines: narrated.segments.map((segment) => segment.text), startOffsets: narrated.segments.map((segment) => segment.startOffset), shotDurations: narrated.shotDurations, totalSec: measuredDuration },
+      { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+    );
+    if (written) {
+      updatedFilm = written.film;
+      updatedShots = written.film.shots;
+      updatedRev = written.rev;
+    }
+  } catch (syncErr) {
+    // A film must never play to a voice it is not timed to.
+    putVoiceBack();
+    console.warn('[TTS] The film was not timed to the new voice:', syncErr);
+    return {
+      failure: {
+        code: 'voice_not_used',
+        error: `The film could not be timed to the new voice: ${syncErr instanceof Error ? syncErr.message : String(syncErr)} The film and its voice are as they were. Make the voice again; the lines spoken now are kept.`,
+      },
+    };
+  }
+  return { film: updatedFilm, shots: updatedShots, rev: updatedRev };
+}
+
 /** The body of POST /api/generate-voiceover as the studio sends it; the checks in the route are its only validation. */
 interface GenerateVoiceoverBody {
   script?: string;
@@ -227,28 +267,14 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         let updatedRev: string | undefined = undefined;
         let updatedShots: Film['shots'] | undefined = undefined;
 
-        try {
-          // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
-          const written = giveVoice(
-            projectId,
-            { lines: narrated!.segments.map((segment) => segment.text), startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
-            { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
-          );
-          if (written) {
-            updatedFilm = written.film;
-            updatedShots = written.film.shots;
-            updatedRev = written.rev;
-          }
-        } catch (syncErr) {
-          // A film must never play to a voice it is not timed to.
-          putVoiceBack();
-          console.warn('[TTS] The film was not timed to the new voice:', syncErr);
-          sendJson(res, 500, {
-            code: 'voice_not_used',
-            error: `The film could not be timed to the new voice: ${syncErr instanceof Error ? syncErr.message : String(syncErr)} The film and its voice are as they were. Make the voice again; the lines spoken now are kept.`,
-          });
+        const timed = timeFilmToVoice({ projectId, narrated: narrated!, measuredDuration, outFilename, voice, resolvedVcdLanguage, putVoiceBack });
+        if ('failure' in timed) {
+          sendJson(res, 500, timed.failure);
           return;
         }
+        updatedFilm = timed.film;
+        updatedShots = timed.shots;
+        updatedRev = timed.rev;
 
         teamRunner().reconsider(projectId);
         sendJson(res, 200, {
