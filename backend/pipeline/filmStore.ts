@@ -37,6 +37,7 @@ import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
 import { sleepSync } from "../proc";
 import { writeJsonAtomic } from "../fsAtomic";
+import { slugify as slugifyText } from "../scriptIntake";
 
 export { ROOT, FILMS_DIR, FILM_ID, ensureGenerated, setActiveFilm };
 
@@ -45,13 +46,7 @@ export const VIDEOS_DIR = getVideosDir();
 
 /** Turns arbitrary text into a film id: lowercase letters, digits and dashes only. */
 export function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "film"
-  );
+  return slugifyText(text).slice(0, 48) || "film";
 }
 
 /** Absolute path of a package directory for a slug, where it is written (read live, so a process that moves AIDEOS_VIDEOS_DIR between runs writes where the studio and the design stage read). */

@@ -219,7 +219,6 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-/** The chat panel. */
 export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, status, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");

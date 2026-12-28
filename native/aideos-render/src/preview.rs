@@ -122,6 +122,13 @@ struct Drawn {
     header: Value,
 }
 
+/// The film loaded under `key`, or the one message every request answers with when there is none (the Studio matches its text).
+fn loaded<'a>(films: &'a mut Lru<Film>, key: &str) -> Result<&'a mut Film, String> {
+    films
+        .get(key)
+        .ok_or_else(|| format!("no film is loaded under {key:?}; load it first"))
+}
+
 /// A small least-recently-used map, most recently used last.
 struct Lru<T> {
     items: Vec<(String, T)>,
@@ -358,10 +365,7 @@ impl Worker {
                 frames.len()
             ));
         }
-        let film = self
-            .films
-            .get(key)
-            .ok_or_else(|| format!("no film is loaded under {key:?}; load it first"))?;
+        let film = loaded(&mut self.films, key)?;
         film.renderer
             .frame_size(format)
             .map_err(|e| e.to_string())?;
@@ -483,10 +487,7 @@ impl Worker {
                 })
             }
             Request::Audio { key, out } => {
-                let film = self
-                    .films
-                    .get(&key)
-                    .ok_or_else(|| format!("no film is loaded under {key:?}; load it first"))?;
+                let film = loaded(&mut self.films, &key)?;
                 let ir = film.renderer.ir();
                 let duration = ir.film.duration_frames.0;
                 let last = duration.checked_sub(1).ok_or("the film has no frames")?;
@@ -504,10 +505,7 @@ impl Worker {
             }
             Request::CaptionWidths { key, format, texts } => {
                 let format = parse_format(&format)?;
-                let film = self
-                    .films
-                    .get(&key)
-                    .ok_or_else(|| format!("no film is loaded under {key:?}; load it first"))?;
+                let film = loaded(&mut self.films, &key)?;
                 let widths = film
                     .renderer
                     .caption_word_widths(format, &texts)

@@ -11,6 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+/// Whether the caller's cancel flag, when there is one, has been raised.
+pub(crate) fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
 /// One stream of a media file as ffprobe reports it; absent fields are None.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct StreamFacts {

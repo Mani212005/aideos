@@ -7,8 +7,9 @@
  */
 
 import { spawnSyncBounded } from "../proc";
+import { streamFrames } from "../review/media";
 import { resolveMetric } from "./agreement";
-import { analysisSize, streamRawFrames } from "./decode";
+import { analysisSize } from "./decode";
 import { STUDY, type MethodReading, type Metric } from "./types";
 
 /** The four tone statistics, on 0..1 scales (mean over the sampled frames). */
@@ -90,9 +91,9 @@ export async function toneFromPlanes(file: string, width: number, height: number
   const size = analysisSize(width, height);
   const pixels = size.width * size.height;
   const frames: ToneStats[] = [];
-  await streamRawFrames(file, `fps=${STUDY.tone.sampleFps},scale=${size.width}:${size.height}:flags=area`, "yuv444p", pixels * 3, (frame) => {
+  await streamFrames(file, `fps=${STUDY.tone.sampleFps},scale=${size.width}:${size.height}:flags=area`, "yuv444p", pixels * 3, (frame) => {
     frames.push(frameTone(frame, pixels));
-  });
+  }, "study");
   if (!frames.length) return null;
   const mean = (pick: (s: ToneStats) => number) => frames.reduce((sum, s) => sum + pick(s), 0) / frames.length;
   return { meanLuma: mean((s) => s.meanLuma), blackPoint: mean((s) => s.blackPoint), highlight: mean((s) => s.highlight), saturation: mean((s) => s.saturation) };

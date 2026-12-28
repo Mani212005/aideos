@@ -398,7 +398,11 @@ fn draw_triangles(
     prepared: &Prepared,
     crop: Crop,
 ) -> Result<(), String> {
-    let (materials, data, vertices) = pack_triangles(scene, prepared, crop);
+    let (materials, mut data, vertices) = pack_triangles(scene, prepared, crop);
+    // A storage buffer may not be empty, and a frame of flat materials reads none of it.
+    if data.is_empty() {
+        data.push(0);
+    }
     let vertex_count = u32::try_from(vertices.len()).map_err(|_| "too many stage vertices")?;
     let buffers = [
         device.create_buffer_init(&util_buffer(
@@ -581,21 +585,19 @@ fn create_pipeline(
     build_pipeline(device, shader, None, samples, &spec)
 }
 
-/// The 8-bit sRGB to linear table three's sRGB8 decode gives, which the lit shader reads flat colours through (computed once, in f32 as the shader's formula is).
-fn srgb_to_linear_table() -> &'static [f32; 256] {
-    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut t = [0f32; 256];
-        for (i, v) in t.iter_mut().enumerate() {
-            let c = i as f32 / 255.0;
-            *v = if c <= 0.040_45 {
-                c * 0.077_399_38
-            } else {
-                (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
-            };
-        }
-        t
-    })
+/// One 8-bit sRGB channel as the linear light three's sRGB8 decode gives (in f32, as the table the CPU renderer reads is).
+fn srgb8_to_linear(byte: u32) -> f32 {
+    let c = byte as f32 / 255.0;
+    if c <= 0.040_45 {
+        c * 0.077_399_38
+    } else {
+        (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
+    }
+}
+
+/// A packed flat colour (red in the lowest byte) in linear light, which the lit shader reads from the material's tint.
+fn flat_linear(rgba: u32) -> [f32; 3] {
+    [0, 8, 16].map(|shift| srgb8_to_linear((rgba >> shift) & 255))
 }
 
 /// Packs triangles in draw order and deduplicates materials within this frame.
@@ -604,7 +606,7 @@ fn pack_triangles(
     prepared: &Prepared,
     crop: Crop,
 ) -> (Vec<Material>, Vec<u32>, Vec<Vertex>) {
-    let mut data: Vec<u32> = srgb_to_linear_table().iter().map(|v| v.to_bits()).collect();
+    let mut data: Vec<u32> = Vec::new();
     let mut material_ids = vec![[None; 3]; scene.drawables.len()];
     let mut materials = Vec::new();
     let mut vertices = Vec::with_capacity(prepared.tris.len() * 3);

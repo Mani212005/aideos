@@ -89,7 +89,7 @@ export interface GeneratedShot {
 }
 
 /** Slugifies arbitrary text into a lowercase, hyphenated id safe for the Film schema. */
-function slugify(text: string): string {
+export function slugify(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

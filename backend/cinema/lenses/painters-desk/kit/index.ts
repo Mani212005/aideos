@@ -7,7 +7,6 @@
 export {
   loadPlateImage,
   resolvePlatePath,
-  writeRgbaToPng,
   type PlateImage,
 } from "./plateLoader";
 export {

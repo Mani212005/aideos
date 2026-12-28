@@ -50,12 +50,6 @@ const BREATH_RAMP_SEC = 0.015;
 /** Fade used where room tone meets the signal around a filled gap, and at room-tone loop seams (seconds). */
 const TONE_FADE_SEC = 0.008;
 
-/** Word timing used to keep breath taming out of spoken words. */
-export interface TimedWord {
-  start: number;
-  end: number;
-}
-
 /** Levels that describe a take: speech level, room floor and where the frames are. */
 export interface VoiceLevels {
   speechDb: number;
@@ -188,7 +182,7 @@ export function voiceLevels(samples: Float32Array, rate: number, channels = 1): 
 }
 
 // True when a span overlaps spoken words for more than a third of its length.
-function insideWords(span: Span, words: TimedWord[]): boolean {
+function insideWords(span: Span, words: Span[]): boolean {
   let overlap = 0;
   for (const word of words) {
     if (word.end <= span.start || word.start >= span.end) continue;
@@ -198,7 +192,7 @@ function insideWords(span: Span, words: TimedWord[]): boolean {
 }
 
 // Finds breaths: quiet broadband air noise that starts from a pause, well under the speech and above the room, below sibilant frequencies, and outside spoken words when timings exist.
-export function detectBreaths(samples: Float32Array, rate: number, channels = 1, words: TimedWord[] = []): BreathSpan[] {
+export function detectBreaths(samples: Float32Array, rate: number, channels = 1, words: Span[] = []): BreathSpan[] {
   assertPcm(samples, rate, channels);
   const frames = analyzeFrames(monoMix(samples, channels), rate);
   const levels = levelsOf(frames);
@@ -404,7 +398,7 @@ export function improveContinuity(
   samples: Float32Array,
   rate: number,
   channels = 1,
-  words: TimedWord[] = [],
+  words: Span[] = [],
 ): { samples: Float32Array; report: ContinuityReport; breaths: BreathSpan[] } {
   assertPcm(samples, rate, channels);
   const filled = fillDigitalSilence(samples, rate, channels);
