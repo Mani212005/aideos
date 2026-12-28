@@ -127,9 +127,7 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
 
   if (sectionMix) {
     mixSections(soundtrack, delivery).forEach((section, i) => {
-      // The native mixer upmixes a mono source at -3.01 dB itself, so the same factor folded into the section's gain for frame audio comes out.
-      const sectionLevel = section.gain * (section.sourceChannels === 1 ? Math.SQRT2 : 1);
-      const gain = (f: number) => sectionLevel * sectionEnvelope(section, f - section.from) *
+      const gain = (f: number) => section.gain * sectionEnvelope(section, f - section.from) *
         (section.duck ? speechGain(f / fps, measuredVoice, soundtrack.mix, story / fps) : dbGain(soundtrack.mix.musicOnlyGainDb));
       add(`music-${i}`, section.src, {
         startFrame: section.from, durationFrames: section.durationInFrames, sourceStartMs: (section.trimBefore / fps) * 1000,
