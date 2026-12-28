@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment } from "../../../backend/studioChat/types";
+import { noAnswerSentence } from "./ask";
 
 /** How often the conversation is read while the agent works, and otherwise (ms). */
 const WORKING_POLL_MS = 700;
@@ -69,7 +70,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
     try {
       const res = await fetch(`/api/chat/${filmId}${path}`, init);
       const body = (await res.json().catch(() => null)) as (ChatView & { error?: string }) | null;
-      if (!res.ok || !body) return body?.error ?? `The Studio did not answer (${res.status}).`;
+      if (!res.ok || !body) return noAnswerSentence(res.status, body);
       if (turn === asked.current) setView(body);
       return null;
     } catch {
