@@ -9,10 +9,9 @@ import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-rea
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
-import { agentName, chatSeat, type AgentStatus } from "../../state/useAgentStatus";
+import type { MakerAndWish } from "../../state/useMakerAndWish";
 import { SeatPicker } from "../team/SeatPicker";
 import type { Seat } from "../../../../backend/team/types";
-import { inSentence, whyNot } from "../team/teamWords";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Goldfish } from "../Goldfish";
 import { Button, Note, Spinner, cn } from "../ui";
@@ -201,7 +200,7 @@ export interface FilmChatProps {
   /** Shows the words that wait for a yes. */
   onWords: () => void;
   onExport: () => void;
-  status: AgentStatus | null;
+  maker: MakerAndWish;
   /** The makers the owner can give the work to. */
   connections: Connection[];
   /** Gives the work to somebody else from the next message on; answers with why not. */
@@ -220,22 +219,16 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, status, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
-  const name = agentName(status);
-  const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
+export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
+  const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
+  const { busy } = chat;
   const [problem, setProblem] = useState<string | null>(null);
-  const missing = status !== null && !status.chatAgent;
-  const seat = chatSeat(status);
-  const trouble = chat.answers && !chat.answers.checking ? whyNot(chat.answers) : null;
   // While a wish is open the owner talks to the team, unless they chose the one agent. Comments always go to the one agent.
   const [chosen, setChosen] = useState<Who | null>(null);
-  const { open, wishes } = team;
+  const { wishes } = team;
   const openId = open?.lead.id;
   useEffect(() => setChosen(null), [openId]);
   const who: Who = comments.waiting.length > 0 ? "alone" : chosen ?? (open ? "team" : "alone");
-  const asking = open && [open.lead, ...open.jobs].find((work) => work.state === "needs_you");
-  const teamWorks = open !== null && [open.lead, ...open.jobs].some((work) => work.state === "working");
-  const word = open ? (asking ? "needs you" : teamWorks ? "at work" : "waits") : !status ? "Connecting" : missing ? "Not connected" : busy ? "working" : trouble ? inSentence(trouble) : "ready";
 
   const latest = chat.messages[chat.messages.length - 1];
   const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
@@ -293,7 +286,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(320px,28vw,420px)] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
-        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", open ? (asking ? "bg-warn" : teamWorks ? "animate-pulse bg-info" : "bg-ink-mute") : !status || missing ? "bg-ink-mute" : busy ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
+        <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", chatTone)} />
         <h2 className="min-w-0 flex-1 truncate font-sans text-sm text-ink-soft"><strong className="font-semibold text-ink">{open ? "Your team" : name}</strong>, {word}</h2>
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
@@ -318,7 +311,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
           <div className="mt-auto flex flex-col gap-3">
             <p className="font-sans text-sm text-ink-soft">Click the film where something should be different, or write it here in your own words. {name} sees the moment you are at.</p>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_REQUESTS.map((request) => <Button key={request} size="sm" disabled={!status} onClick={() => say(request)}>{request}</Button>)}
+              {QUICK_REQUESTS.map((request) => <Button key={request} size="sm" disabled={connecting} onClick={() => say(request)}>{request}</Button>)}
             </div>
           </div>
         ) : null}
@@ -350,7 +343,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, st
       </div>
 
       <ApprovalCard filmId={film.id} />
-      <Composer key={film.id} film={film} agentName={name} disabled={!status || missing} busy={busy} comments={comments} onSend={send}
+      <Composer key={film.id} film={film} agentName={name} disabled={connecting || missing} busy={busy} comments={comments} onSend={send}
         forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : "Tell your team what you want"}
         picker={seat ? (
           <span className="flex min-w-0 items-center">

@@ -1,7 +1,7 @@
 /**
  * File Description: The words the owner reads about a maker: connected or not, what is left, when an empty allowance is back, and which model with which thinking level works.
  * Inputs and outputs: a connection or a seat -> a short plain text.
- * Used by: editor/src/components/team/{Connect,SeatPicker,WhoDoesWhat}.tsx, editor/src/components/chat/FilmChat.tsx, editor/src/App.tsx.
+ * Used by: editor/src/components/team/{Connect,SeatPicker,WhoDoesWhat}.tsx, editor/src/state/useMakerAndWish.ts.
  */
 
 import { CONNECTION_LABEL, effortsFor, MAKERS_OWN, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
