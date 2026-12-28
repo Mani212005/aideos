@@ -10,6 +10,7 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { buildCaptionsVtt, type ProduceAudioResult } from "../audio";
 import { buildDesign } from "../designSpec/build";
+import { encodeWav } from "../pcm";
 import { readFilm } from "../pipeline/filmStore";
 import { createReelContext } from "../reelCut/constraints";
 import type { ReelCut } from "../reelCut/schema";
@@ -27,11 +28,7 @@ const REEL_SHOT_SECONDS = [3, 3, 4];
 
 /** Writes a silent 8 kHz WAV narration of `seconds` (the fixture package has no recording). */
 export function silentWav(file: string, seconds: number): void {
-  const n = Math.round(8000 * seconds);
-  const h = Buffer.alloc(44);
-  h.write("RIFF", 0); h.writeUInt32LE(36 + n, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
-  h.writeUInt32LE(8000, 24); h.writeUInt32LE(8000, 28); h.writeUInt16LE(1, 32); h.writeUInt16LE(8, 34); h.write("data", 36); h.writeUInt32LE(n, 40);
-  fs.writeFileSync(file, Buffer.concat([h, Buffer.alloc(n, 128)]));
+  fs.writeFileSync(file, encodeWav(new Float32Array(Math.round(8000 * seconds)), 8000));
 }
 
 /** Makes a narration result with exact shot boundaries and evenly spaced words for the real cue matcher. */
