@@ -11,6 +11,7 @@ import library from "../../../audio/library.json";
 import { filmSchema, type Film } from "../../../src/dl/schema";
 import type { SoundtrackEdit } from "../../../backend/designSpec/soundtrackStudio";
 import { Button, Range, cn } from "./ui";
+import { changeSoundtrack, previewTrack } from "../state/panelRequests";
 import { formatTimecode } from "../utils/time";
 
 interface SoundtrackPanelProps {
@@ -83,11 +84,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
     setError("");
     const base = film;
     try {
-      const response = await fetch(`/api/soundtrack/${film.id}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ film, edit }),
-      });
-      const payload: unknown = await response.json();
-      if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(payload).error);
+      const payload = await changeSoundtrack(film.id, { film, edit });
       const next = z.object({ film: filmSchema }).parse(payload).film;
       if (!mounted.current) return;
       if (currentFilm.current !== base) throw new Error("The film changed during the rebuild. Try this edit again.");
@@ -115,9 +112,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
     setPreviewLoading(item);
     setError("");
     try {
-      const response = await fetch(`/api/audio-library/${encodeURIComponent(item)}/preview`, { method: "POST" });
-      const payload: unknown = await response.json();
-      if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(payload).error);
+      const payload = await previewTrack(item);
       const { src } = z.object({ src: z.string() }).parse(payload);
       if (request !== previewRequest.current) return;
       const player = new Audio(src);

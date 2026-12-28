@@ -5,6 +5,7 @@
  */
 
 import { wholeTitle } from "../../../backend/scriptIntake";
+import { jsonInit, noAnswerSentence, refusalSentence, reply } from "./ask";
 import type { Film } from "../../../src/dl/schema";
 import type { VisionAnswers } from "../../../src/vision";
 
@@ -48,27 +49,14 @@ export async function startFilm(story: string, vision: VisionAnswers, taken: rea
   const used = [...taken];
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const id = uniqueFilmId(title, used);
-    let res: Response;
-    try {
-      res = await fetch("/api/projects/new", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, id, script: text, autoCompile: true, vision }),
-      });
-    } catch {
-      throw new Error("No answer from the server.");
-    }
+    const res = await reply<{ film?: Film }>("/api/projects/new", jsonInit("POST", { title, id, script: text, autoCompile: true, vision }));
     if (res.status === 409) {
       used.push(id);
       continue;
     }
-    let data: { film?: Film; error?: string } | null;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error(`Start failed (${res.status}): the server returned an invalid response.`);
-    }
-    if (!res.ok || !data?.film) throw new Error(data?.error ?? `Start failed (${res.status}).`);
+    const data = res.data;
+    if (res.ok && data === null) throw new Error(noAnswerSentence(res.status, null));
+    if (!res.ok || !data?.film) throw new Error(refusalSentence(res, (status) => `Start failed (${status}).`));
     return data.film;
   }
   throw new Error("Start failed: every film name is taken.");

@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Film, Image as ImageIcon, Music, Plus, Upload } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Note, PanelHeader, Spinner, cn } from "./ui";
+import { uploadMedia } from "../state/panelRequests";
 
 export interface MediaAsset {
   id: string;
@@ -87,18 +88,10 @@ export const AssetBin: React.FC<AssetBinProps> = ({ onInsertAssetAsShot }) => {
     reader.onload = async () => {
       try {
         const base64Data = (reader.result as string).split(",")[1];
-        const res = await fetch("/api/media/upload", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filename: file.name, base64Data }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || "Upload failed");
-        }
-        const data = await res.json();
-        if (data.asset) {
-          setAssets((prev) => [data.asset as MediaAsset, ...prev.filter((a) => a.id !== data.asset.id)]);
+        const data = await uploadMedia<{ asset?: MediaAsset }>(file.name, base64Data);
+        const asset = data.asset;
+        if (asset) {
+          setAssets((prev) => [asset, ...prev.filter((a) => a.id !== asset.id)]);
         }
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : String(err));

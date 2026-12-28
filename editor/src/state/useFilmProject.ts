@@ -28,7 +28,7 @@ import {
   type SyncState,
   type Transition,
 } from "./filmSyncMachine";
-import { readResponseJson } from "./readResponseJson";
+import { noAnswerSentence, refusalSentence, reply } from "./ask";
 
 /** How many past states the editor keeps. Deep enough for a long session, bounded for memory. */
 const HISTORY_LIMIT = 80;
@@ -129,23 +129,22 @@ function saveBody(film: Film, baseRev: string | null): string {
 }
 
 /** Persist a film to the dev server; a stale base revision comes back as a conflict. A `closing` save is finished by the browser after the page is gone. */
-async function persistFilm(film: Film, baseRev: string | null, closing: boolean): Promise<PersistResult> {
+export async function persistFilm(film: Film, baseRev: string | null, closing: boolean): Promise<PersistResult> {
   try {
-    const res = await fetch(`/api/films/${film.id}`, {
+    const res = await reply<{ ok?: boolean; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }>(`/api/films/${film.id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: saveBody(film, baseRev),
       keepalive: closing,
     });
-    const payload = (await readResponseJson(res)) as
-      | { ok?: boolean; error?: string; issues?: string[]; rev?: string; order?: number; film?: Film; code?: string }
-      | null;
+    const payload = res.data;
     if (res.status === 409 && payload?.code === "stale_revision" && payload.film) {
       return { kind: "conflict", remote: { rev: payload.rev ?? null, order: payload.order ?? 0, film: parseFilm(payload.film), sameAsLocal: false } };
     }
     if (!res.ok) {
-      return { kind: "failed", error: payload?.issues?.join("\n") ?? payload?.error ?? `Save failed (${res.status})` };
+      return { kind: "failed", error: payload?.issues?.join("\n") ?? refusalSentence(res, (status) => `Save failed (${status})`) };
     }
+    if (payload === null) return { kind: "failed", error: noAnswerSentence(res.status, null) };
     if (payload?.ok !== true || typeof payload.rev !== "string" || !payload.rev.trim()) {
       return { kind: "failed", error: payload?.error || "The server did not confirm a saved revision." };
     }
@@ -201,10 +200,11 @@ class FilmReadError extends Error {
 }
 
 /** Fetch a film and the revision it has on disk, or null when there is none; throws FilmReadError when the server cannot read it. */
-async function fetchFilm(id: string): Promise<{ rev: string | null; order: number; film: Film } | null> {
-  const res = await fetch(`/api/films/${id}`);
-  const data = (await readResponseJson(res)) as { ok?: boolean; film?: Film; rev?: string; order?: number; error?: string } | null;
+export async function fetchFilm(id: string): Promise<{ rev: string | null; order: number; film: Film } | null> {
+  const res = await reply<{ ok?: boolean; film?: Film; rev?: string; order?: number }>(`/api/films/${id}`);
+  const data = res.data;
   if (res.status >= 500) throw new FilmReadError(id, data?.error || `the server answered ${res.status}`);
+  if (res.ok && data === null) throw new FilmReadError(id, noAnswerSentence(res.status, null));
   if (!data?.ok || !data.film) return null;
   return { rev: data.rev ?? null, order: data.order ?? 0, film: data.film };
 }
