@@ -4,7 +4,6 @@
  * Used by: backend/defaultSoundtrack.ts, backend/designSpec/soundtrackStudio.ts, backend/reelCut/build.ts, backend/beatTiming/{cli,reel}.ts.
  */
 
-import fs from "node:fs";
 import path from "node:path";
 import { buildTimeline } from "../../src/dl/camera";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsParser";
@@ -22,11 +21,12 @@ import { resolvePackageDir } from "../videoPackageLoader";
 import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatPlanInput, type MusicSpan, type Span } from "./plan";
 import { holderOf, withoutBeatTiming } from "./record";
 import { sha256Hex } from "../sha256";
+import { readTimedWords } from "../timedWords";
 
 // Reads the measured words that lie beside a narration file.
 function measuredWords(file: string): TimedWord[] {
   const measured = path.join(path.dirname(file), "voiceover_words.json");
-  return fs.existsSync(measured) ? (JSON.parse(fs.readFileSync(measured, "utf8")) as { words?: TimedWord[] }).words ?? [] : [];
+  return readTimedWords(measured);
 }
 
 // Whether the film plays its narration file as it was recorded, so times measured in the file are times in the film.
