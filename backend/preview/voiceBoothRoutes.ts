@@ -8,11 +8,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { publishOwnNarration, splitScriptIntoSegments, writeNarrationTimings } from "../audio";
+import { publishOwnNarration, writeNarrationTimings } from "../audio";
 import { buildDesign } from "../designSpec/build";
-import { assertFilmTakes, giveVoice, VoiceNotUsedError, type NarrationSpine } from "../filmRetime";
-import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownNarration, ownVoiceState, type LineToRecord, type SaidLine } from "../ownVoice";
-import type { SegmentAudioInfo } from "../pcm";
+import { giveVoice } from "../filmRetime";
+import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord, type SaidLine } from "../ownVoice";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
 import { plainTextToTaggedScript } from "../scriptIntake";
@@ -27,6 +26,7 @@ import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { recogniseInBackground, setRecognitionAside, wordsOfTake } from "../audio/voiceBooth/takeWords";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
+import { spokenLines, filmLines, shortLines, shortLinesToRecord, allLinesToRecord, spineOf, refusedRecording } from "../audio/voiceBooth/filmLines";
 import { TAKE_ID, VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothAligner, type VoiceBoothAttachResult, type VoiceBoothCaptionStatus, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
@@ -519,59 +519,6 @@ function keepEarlierNarration(pkgDir: string, destDir: string, takeKind: "long" 
 // Keeps a copy of the owner's recording before another voice, chosen in the Studio, replaces it.
 export function keepOwnRecording(pkgDir: string): void {
   if (ownVoiceState(pkgDir)) keepEarlierNarration(pkgDir, pkgDir, "long");
-}
-
-// The lines a script speaks, or none when it has none.
-function spokenLines(script: string | undefined): string[] {
-  try {
-    return script?.trim() ? splitScriptIntoSegments(script) : [];
-  } catch {
-    return [];
-  }
-}
-
-// The spoken lines of the script a package has now.
-function filmLines(pkgDir: string): string[] {
-  const file = path.join(pkgDir, "script.md");
-  return fs.existsSync(file) ? spokenLines(fs.readFileSync(file, "utf8")) : [];
-}
-
-// The lines of the Short's own cut that are kept, or none when the Short plays the film's narration.
-function shortLines(pkgDir: string): string[] {
-  try {
-    const cut = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel", "cut.json"), "utf8")) as { shots?: Array<{ narration?: string }> };
-    return (cut.shots ?? []).flatMap(({ narration }) => (narration ? [narration] : []));
-  } catch {
-    return [];
-  }
-}
-
-// The lines of the Short's cut that the owner's voice still lacks, marked as the Short's.
-function shortLinesToRecord(pkgDir: string, lines: string[]) {
-  return linesToRecord(pkgDir, lines).map((entry) => ({ ...entry, short: true as const }));
-}
-
-// Every line the owner's voice still lacks: the script's, and the ones the Short's cut words differently.
-function allLinesToRecord(pkgDir: string): LineToRecord[] {
-  return [...linesToRecord(pkgDir, filmLines(pkgDir)), ...shortLinesToRecord(pkgDir, shortLines(pkgDir))];
-}
-
-// What a film needs to know of a narration to follow it.
-function spineOf(segments: SegmentAudioInfo[], shotDurations: number[], totalSec: number): NarrationSpine {
-  return { lines: segments.map((segment) => segment.text), startOffsets: segments.map((segment) => segment.startOffset), shotDurations, totalSec };
-}
-
-// Says why the film cannot take the owner's recording, before its voice is replaced; null when it can.
-function refusedRecording(film: Film | undefined, pkgDir: string, texts: string[]): string | null {
-  if (!film) return null;
-  const own = ownNarration(pkgDir, texts);
-  try {
-    assertFilmTakes(film, spineOf(own.segments, own.shotDurations, own.totalSec));
-    return null;
-  } catch (error) {
-    if (error instanceof VoiceNotUsedError) return error.message;
-    throw error;
-  }
 }
 
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
