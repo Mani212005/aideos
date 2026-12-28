@@ -423,7 +423,7 @@ export function isNarrationDeliveryError(err: unknown): err is Error {
 }
 
 /** Inputs for the shared last step that cleans, verifies and publishes a staged narration WAV. */
-export interface VerifyAndPublishNarrationInput {
+interface VerifyAndPublishNarrationInput {
   /** Where the narration was written before it is allowed to become the voiceover (removed on any failure). */
   stagedPath: string;
   /** Where the cleaned and verified narration is published. */
@@ -444,7 +444,7 @@ export interface VerifyAndPublishNarrationInput {
  * in-sentence gap check and pronunciation check on the FINAL cleaned audio, then publish. A narration that fails any
  * step is never published and its staged file is removed.
  */
-export async function verifyAndPublishNarration(
+async function verifyAndPublishNarration(
   input: VerifyAndPublishNarrationInput,
 ): Promise<{ cleanup: NarrationCleanupReport; flowCheck: NarrationFlowReport; pronunciationCheck: PronunciationCheckReport }> {
   try {
