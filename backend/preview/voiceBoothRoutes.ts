@@ -4,7 +4,6 @@
  * Used by: backend/server/studioServer.ts, backend/server/routes/voiceover.ts and backend/voiceBoothRoutes.test.ts.
  */
 
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -21,7 +20,7 @@ import { scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { falseStarts } from "../audio/voiceBooth/falseStarts";
-import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
+import { cliChild, probeAudioDurationSecAsync, runAsync, runAsyncOutput, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { recogniseInBackground, setRecognitionAside, wordsOfTake } from "../audio/voiceBooth/takeWords";
@@ -152,24 +151,17 @@ const LEGACY_AUDIO_FILES = new Set([
 /** Longest a child cleanup may run: whisper-cli (up to 10 min) plus the neural enhancer (up to 30 min) plus the FFmpeg passes. */
 export const VOICE_CLEANUP_TIMEOUT_MS = 45 * 60_000;
 
-// Measures integrated LUFS and true peak dBTP of a WAV file with the FFmpeg loudnorm analysis pass, without blocking the event loop.
+// Measures integrated LUFS and true peak dBTP of a WAV file with the FFmpeg loudnorm analysis pass, without blocking the event loop. A run that fails or prints no finite reading is refused, never filled in.
 async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: number; truePeakDbtp: number }> {
-  const res = await new Promise<string>((resolve) => {
-    const child = spawn("ffmpeg", ["-v", "info", "-i", wavPath, "-af", "loudnorm=I=-16:TP=-1.5:LRA=9:print_format=json", "-f", "null", "-"],
-      { stdio: ["ignore", "ignore", "pipe"] });
-    const err: Buffer[] = [];
-    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", () => { clearTimeout(timer); resolve(""); });
-    child.on("close", () => { clearTimeout(timer); resolve(Buffer.concat(err).toString("utf8")); });
-  });
-  const match = /\{[\s\S]*"input_i"\s*:\s*"([^"]+)"[\s\S]*"input_tp"\s*:\s*"([^"]+)"[\s\S]*\}/.exec(res);
-  const integratedLufs = match ? Number.parseFloat(match[1]) : -16;
-  const truePeakDbtp = match ? Number.parseFloat(match[2]) : -1.5;
-  return {
-    integratedLufs: Number.isFinite(integratedLufs) ? Number(integratedLufs.toFixed(1)) : -16,
-    truePeakDbtp: Number.isFinite(truePeakDbtp) ? Number(truePeakDbtp.toFixed(1)) : -1.5,
-  };
+  const { stderr } = await runAsyncOutput("ffmpeg", ["-hide_banner", "-nostats", "-nostdin", "-v", "info", "-i", wavPath, "-af", "loudnorm=I=-16:TP=-1.5:LRA=9:print_format=json", "-f", "null", "-"],
+    { timeoutMs: 120_000 }, "Measuring the loudness of the cleaned take");
+  const match = /\{[\s\S]*"input_i"\s*:\s*"([^"]+)"[\s\S]*"input_tp"\s*:\s*"([^"]+)"[\s\S]*\}/.exec(stderr);
+  const integratedLufs = match ? Number.parseFloat(match[1]) : Number.NaN;
+  const truePeakDbtp = match ? Number.parseFloat(match[2]) : Number.NaN;
+  if (!Number.isFinite(integratedLufs) || !Number.isFinite(truePeakDbtp)) {
+    throw new Error(`Could not measure the loudness of the cleaned take: ffmpeg gave ${match ? `${match[1]} LUFS and ${match[2]} dBTP` : "no loudness reading"}.`);
+  }
+  return { integratedLufs: Number(integratedLufs.toFixed(1)), truePeakDbtp: Number(truePeakDbtp.toFixed(1)) };
 }
 
 // Describes in plain sentences what the cleanup really ran, including what is missing on this machine.
@@ -295,7 +287,10 @@ async function cleanTake(opts: {
   const report = result.report;
   const rawDurationSec = await probeAudioDurationSecAsync(rawWavPath);
   const masterDurationSec = await probeAudioDurationSecAsync(masterWavPath);
-  const loudness = await measureAudioLoudness(masterWavPath);
+  const loudness = await measureAudioLoudness(masterWavPath).catch((err: unknown) => {
+    fs.rmSync(masterWavPath, { force: true });
+    throw err;
+  });
   const metrics: VoiceBoothProcessMetrics = {
     rawDurationSec,
     masterDurationSec,
