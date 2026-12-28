@@ -321,10 +321,11 @@ export const themeSchema = z.object({
   drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 
-/** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
+/** Caption size for the whole film in both formats. An absent size means usual. */
 export const captionSizeSchema = z.enum(["small", "usual", "large"]);
 export type CaptionSize = z.infer<typeof captionSizeSchema>;
 
+/** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
 export const captionPlacementSchema = z.object({
   x: z.number().min(0).max(1).default(0.5),
   y: z.number().min(0).max(1),
