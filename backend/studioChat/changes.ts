@@ -4,7 +4,7 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/chat.test.ts.
  */
 
-import { parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
+import { isVoiceoverClip, parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { effectDuckGain, isLibrarySource, soundtrackItem } from "../../src/dl/audio/sectionMixer";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
@@ -14,10 +14,6 @@ import { splitOrigin } from "../../src/dl/validateLayeredFilm";
 import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import { changedPictures, redrawn, type Drawings, type Span } from "./pictureChange";
 import type { ChatChange } from "./types";
-
-type AudioClips = NonNullable<Film["audioClips"]>;
-/** Whether a sound clip plays the voice. */
-const isVoice = ({ channel }: AudioClips[number]) => (channel ?? "voiceover") === "voiceover";
 
 /** Fields that only say when something plays. */
 const TIMES = new Set(["timeSec", "startSec", "endSec", "position", "speech", "quiet", "from", "to"]);
@@ -29,7 +25,7 @@ const same = (a: unknown, b: unknown): boolean => sameValue(a, b, (field) => (SE
 
 // What the voice plays of its recording: a split where it goes straight on is no change. A film without voice clips plays all of it.
 function spoken({ audioClips, voiceover }: Film): object[] {
-  const clips = audioClips?.filter(isVoice).map(({ id: _id, channel: _channel, ...clip }) => clip) ?? [];
+  const clips = audioClips?.filter(isVoiceoverClip).map(({ id: _id, channel: _channel, ...clip }) => clip) ?? [];
   if (clips.length === 0) return voiceover ? [{ src: voiceover.src, position: 0, start: 0, end: voiceover.durationSec, volume: 1, speed: 1 }] : [];
   return clips.reduce<typeof clips>((joined, clip) => {
     const last = joined[joined.length - 1];
@@ -40,7 +36,7 @@ function spoken({ audioClips, voiceover }: Film): object[] {
 }
 
 const SOUNDS = "The music and sounds";
-const soundsOf = (film: Film): unknown[] => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoice(clip)) ?? []];
+const soundsOf = (film: Film): unknown[] => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoiceoverClip(clip)) ?? []];
 /** What of a film is not a scene: what the owner calls it, and what it is made of. */
 const PARTS: Array<[name: string, of: (film: Film) => unknown[]]> = [
   [SOUNDS, soundsOf],
