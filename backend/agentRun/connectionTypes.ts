@@ -129,3 +129,48 @@ export const SIGN_IN_COMMANDS: Partial<Record<AgentId, { cmd: string; args: read
   codex: { cmd: "codex", args: ["login"] },
   agy: { cmd: "agy", args: ["login"] },
 };
+
+/** Why a run ended. */
+export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
+
+/** How a run ended. */
+export interface RunResult {
+  taskId: string;
+  ok: boolean;
+  /** The process exit code; null when it never started or was stopped by a signal. */
+  exitCode: number | null;
+  /** The last lines the agent said or printed. */
+  summary: string;
+  /** Why the run ended, when the driver knows. */
+  stop?: RunStop;
+  /** What to do about a model or login failure, when the output shows one. */
+  hint?: string;
+  /** The saved conversation is gone. A fresh turn needs the previous messages. */
+  sessionLost?: boolean;
+  /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
+  alternatives?: AgentAlternative[];
+  cancelled?: boolean;
+  endedAt: string;
+}
+
+/** One line of what the agent did, from its real tool calls and its start and end. */
+export interface RunActivity {
+  seq: number;
+  at: string;
+  text: string;
+}
+
+/** What the Agent sheet shows. */
+export interface RunnerStatus {
+  installed: AgentId[];
+  agent?: AgentId;
+  agentLabel?: string;
+  model?: string;
+  effort?: string;
+  /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
+  chatAgent?: AgentId;
+  running?: { taskId: string; eventType: string; filmId: string; startedAt: string; agentLabel: string };
+  queued: number;
+  lastResult?: RunResult;
+  activity: RunActivity[];
+}

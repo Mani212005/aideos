@@ -114,7 +114,6 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
   const leaseMs = 2_000;
   const killWaves = options.killWaves ?? 3;
   const killFraction = options.killFraction ?? 0.1;
-  const p95Factor = P95_FACTOR;
   const timeoutMs = 240_000;
   const paths = farmPaths(options.root);
   for (const dir of [paths.root, paths.logsDir, paths.workRoot]) fs.mkdirSync(dir, { recursive: true });
@@ -271,7 +270,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
     { name: "a repeated submission costs no render", ok: metrics.cacheHits + metrics.coalesced === expectedDuplicates, detail: `${metrics.cacheHits} cache hits and ${metrics.coalesced} coalesced for ${expectedDuplicates} repeats` },
     { name: "every output equals the deterministic expectation (so a repeated task gives the same bytes)", ok: identical === done.length && done.length > 0, detail: `${identical} of ${done.length} identical` },
     { name: "killed workers' tasks were repeated", ok: killWaves === 0 || (killed > 0 && killedTasks >= killed), detail: `${killed} workers killed mid-render, ${killedTasks} tasks needed a second attempt` },
-    { name: `p95 completion within ${p95Factor} times the ideal`, wallClock: true, ok: idealMakespanSeconds > 0 && p95Finish <= p95Factor * idealMakespanSeconds, detail: `p95 ${p95Finish.toFixed(1)} s, ideal ${idealMakespanSeconds.toFixed(1)} s, ratio ${(idealMakespanSeconds ? p95Finish / idealMakespanSeconds : 0).toFixed(2)}` },
+    { name: `p95 completion within ${P95_FACTOR} times the ideal`, wallClock: true, ok: idealMakespanSeconds > 0 && p95Finish <= P95_FACTOR * idealMakespanSeconds, detail: `p95 ${p95Finish.toFixed(1)} s, ideal ${idealMakespanSeconds.toFixed(1)} s, ratio ${(idealMakespanSeconds ? p95Finish / idealMakespanSeconds : 0).toFixed(2)}` },
   ];
 
   queue.close();

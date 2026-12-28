@@ -22,7 +22,8 @@ import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
 import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
-import type { RunEvent, RunStop } from "./driver";
+import type { RunEvent } from "./driver";
+import type { RunActivity, RunResult, RunnerStatus, RunStop } from "./connectionTypes";
 import { takeProgramSlot, WAITING_FOR_PLACE } from "./programSlots";
 import { runSeat } from "./seatRun";
 
@@ -59,48 +60,6 @@ export interface RunConversation {
   onEvent(event: RunEvent): void;
   /** Called once with how it ended, also when it never started; `answer` is everything the agent said last. */
   end(result: RunResult, answer: string): void;
-}
-
-/** How a run ended. */
-export interface RunResult {
-  taskId: string;
-  ok: boolean;
-  /** The process exit code; null when it never started or was stopped by a signal. */
-  exitCode: number | null;
-  /** The last lines the agent said or printed. */
-  summary: string;
-  /** Why the run ended, when the driver knows. */
-  stop?: RunStop;
-  /** What to do about a model or login failure, when the output shows one. */
-  hint?: string;
-  /** The saved conversation is gone. A fresh turn needs the previous messages. */
-  sessionLost?: boolean;
-  /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
-  alternatives?: AgentAlternative[];
-  cancelled?: boolean;
-  endedAt: string;
-}
-
-/** One line of what the agent did, from its real tool calls and its start and end. */
-export interface RunActivity {
-  seq: number;
-  at: string;
-  text: string;
-}
-
-/** What the Agent sheet shows. */
-export interface RunnerStatus {
-  installed: RunAgent[];
-  agent?: RunAgent;
-  agentLabel?: string;
-  model?: string;
-  effort?: string;
-  /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
-  chatAgent?: RunAgent;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string; agentLabel: string };
-  queued: number;
-  lastResult?: RunResult;
-  activity: RunActivity[];
 }
 
 /** The persisted choice. */

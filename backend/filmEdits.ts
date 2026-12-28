@@ -11,6 +11,7 @@ import { isLibrarySource } from "../src/dl/audio/sectionMixer";
 import { splitCaptionDescendants } from "../src/dl/captionPlacement";
 import { soundtrackMixSchema, type ArtworkBeforeCut, type Film, type SoundtrackMix } from "../src/dl/schema";
 import { clockOf, hasOwnTimes, placeQuiet, sameValue, timeMap, uncutArtwork, withPlacedArtwork, type Clock, type TimeMap } from "../src/dl/scene/followCut";
+import { splitOrigin } from "../src/dl/validateLayeredFilm";
 import { withoutBeatTiming } from "./beatTiming/record";
 
 /** One part that an edit and the newly made film changed in different ways. */
@@ -196,7 +197,7 @@ function lostInCut(unedited: Film, remade: Film, placed: Film, map: TimeMap): Ed
 
 // Whether the music and effects of a cut film are those of the film before, only cut with it.
 function onlyCutSound(unedited: Film, current: Film, map: TimeMap): boolean {
-  const sounds = (film: Film) => convertFilmToLayeredFilm(film).clips.flatMap((clip) => (clip.kind === "audio" && isSoundtrackClipId(clip.id) ? [{ ...clip, root: clip.id.replace(/(?:-[ab][a-z0-9]{4})+$/, "") }] : []));
+  const sounds = (film: Film) => convertFilmToLayeredFilm(film).clips.flatMap((clip) => (clip.kind === "audio" && isSoundtrackClipId(clip.id) ? [{ ...clip, root: splitOrigin(clip.id) }] : []));
   const [before, now] = [sounds(unedited), sounds(current)];
   const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
   return now.every((piece) => {

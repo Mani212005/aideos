@@ -6,9 +6,9 @@
 
 import { z } from "zod";
 
-/** The green-list bases a source record may cite: an open licence, or a public release or chart the owner credits (stills only); kept here so the CLI can name them without loading the rights store. */
 /** The rights classes of an asset, in the order the rights log and the record name them. */
 export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
+/** The green-list bases a source record may cite: an open licence, or a public release or chart the owner credits (stills only); kept here so the CLI can name them without loading the rights store. */
 export const GREEN_BASES = ["open-license", "public-release-chart"] as const;
 
 /** The schema tag every asset record carries. */

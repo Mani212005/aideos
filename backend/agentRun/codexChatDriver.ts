@@ -6,7 +6,8 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { agentEnvironment } from "./agents";
-import type { AgentDriver, RunOutcome, RunStop } from "./driver";
+import type { AgentDriver, RunOutcome } from "./driver";
+import type { RunStop } from "./connectionTypes";
 import { signalTree, tail, trackAgentStop } from "./processGroup";
 
 interface Item {
