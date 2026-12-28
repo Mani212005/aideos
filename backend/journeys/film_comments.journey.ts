@@ -8,15 +8,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
-import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
-import { runFixtureProduction } from "../testSupport/fixtureProduction";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
-import { journeyRequest, writeSceneDesign } from "./sceneFilm";
+import { designedSceneFilm } from "./sceneFilm";
+import { inStudio } from "../testSupport/inStudio";
 
 const SLUG = "film-comments";
 const packageDir = () => path.join(getVideosDir(), SLUG);
@@ -31,50 +27,34 @@ const stripAt = (y: number) => `(() => {
 })()`;
 
 journey("Comments on the film: two are pinned, survive a reload and go to Claude, the change lands where one asked for it, and Undo opens it again", async (ctx) => {
-  const chrome = findChromeBinary();
-  if (!chrome) throw new Error("Chrome is needed for this journey");
-  const request = journeyRequest(SLUG, { formats: ["long"], stopAfter: "assemble" });
-  await runFixtureProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(SLUG);
-  assert.equal(buildDesign(SLUG, "hand-built").state, "passed");
-  assert.equal((await runFixtureProduction(request)).status, "stopped");
+  await designedSceneFilm(SLUG);
   const { fps } = readFilm(SLUG)!;
 
-  const bin = path.join(ctx.workDir, "bin"), calls = installFakeClaude(bin);
-  const realMakersBack = onlyFakeClaude(bin);
-  const server = await startEditor(getVideosDir());
-  realMakersBack();
-  const page = await StudioPage.open(chrome);
-  const frame = () => page.eval<number>("Number(document.querySelector('input[type=range]').value)");
-  const pins = () => page.eval<string[]>("[...document.querySelectorAll('[data-comment-pin]')].map((pin) => pin.dataset.commentPin)");
-  const list = () => page.eval<string>("document.querySelector('[data-testid=\"comment-list\"]')?.innerText ?? ''");
-  const inCard = (label: string) => page.eval(`[...document.querySelectorAll('[data-testid="comment-card"] button')].find((button) => button.innerText === ${JSON.stringify(label)}).click()`);
-  const click = async (x: number, y: number) => {
-    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-  };
-  const goTo = async (at: number) => {
-    await page.waitFor(`document.querySelector('input[type=range]')?.disabled === false`, "the film to be open");
-    await page.eval(`(() => { const range = document.querySelector('input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(range, String(${at})); range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await page.waitFor(`Number(document.querySelector('input[type=range]').value) === ${at}`, `frame ${at}`);
-  };
-  // Places a comment with the mouse and the keyboard, as the owner does.
-  const comment = async (at: number, x: number, y: number, text: string) => {
-    await goTo(at);
-    await page.waitFor(`document.querySelector('[data-testid="comment-place"]')`, "the film to wait for a spot");
-    const box = await page.eval<{ left: number; top: number; width: number; height: number }>(`(() => { const { left, top, width, height } = document.querySelector('[data-testid="comment-place"]').getBoundingClientRect(); return { left, top, width, height }; })()`);
-    await click(box.left + box.width * x, box.top + box.height * y);
-    await page.waitFor(`document.activeElement?.dataset.testid === 'comment-field'`, "the cursor in the comment");
-    await page.typeText(text);
-    await inCard("Add");
-    await page.waitFor(`!document.querySelector('[data-comment-draft]') && document.querySelector('[data-testid="comment-list"]')?.innerText.includes(${JSON.stringify(text)})`, "the comment to be saved");
-  };
+  await inStudio(ctx.workDir, SLUG, async ({ page, calls }) => {
+    const frame = () => page.eval<number>("Number(document.querySelector('input[type=range]').value)");
+    const pins = () => page.eval<string[]>("[...document.querySelectorAll('[data-comment-pin]')].map((pin) => pin.dataset.commentPin)");
+    const list = () => page.eval<string>("document.querySelector('[data-testid=\"comment-list\"]')?.innerText ?? ''");
+    const inCard = (label: string) => page.eval(`[...document.querySelectorAll('[data-testid="comment-card"] button')].find((button) => button.innerText === ${JSON.stringify(label)}).click()`);
+    const click = async (x: number, y: number) => {
+      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    };
+    const goTo = async (at: number) => {
+      await page.waitFor(`document.querySelector('input[type=range]')?.disabled === false`, "the film to be open");
+      await page.eval(`(() => { const range = document.querySelector('input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(range, String(${at})); range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await page.waitFor(`Number(document.querySelector('input[type=range]').value) === ${at}`, `frame ${at}`);
+    };
+    // Places a comment with the mouse and the keyboard, as the owner does.
+    const comment = async (at: number, x: number, y: number, text: string) => {
+      await goTo(at);
+      await page.waitFor(`document.querySelector('[data-testid="comment-place"]')`, "the film to wait for a spot");
+      const box = await page.eval<{ left: number; top: number; width: number; height: number }>(`(() => { const { left, top, width, height } = document.querySelector('[data-testid="comment-place"]').getBoundingClientRect(); return { left, top, width, height }; })()`);
+      await click(box.left + box.width * x, box.top + box.height * y);
+      await page.waitFor(`document.activeElement?.dataset.testid === 'comment-field'`, "the cursor in the comment");
+      await page.typeText(text);
+      await inCard("Add");
+      await page.waitFor(`!document.querySelector('[data-comment-draft]') && document.querySelector('[data-testid="comment-list"]')?.innerText.includes(${JSON.stringify(text)})`, "the comment to be saved");
+    };
 
-  try {
-    await page.goto(server.url);
-    await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(SLUG)})`);
-    await page.goto(`${server.url}#cut`);
-    await page.reload();
-    await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.innerText.includes("Claude, ready")`, "Claude to be ready");
     const [first, second] = [2 * fps, 8 * fps];
     await comment(first, 0.4, 0.15, 'write "Look here" here');
     await comment(second, 0.25, 0.5, "this can stay as it is");
@@ -131,8 +111,5 @@ journey("Comments on the film: two are pinned, survive a reload and go to Claude
     await page.waitFor(`document.querySelector('input[type=range]')?.disabled === false && document.querySelector('[data-film-preview] canvas').dataset.stageFrame === "${second}"`, "the picture of the comment's moment");
     assert.equal(await frame(), second, "the comment leads to another moment");
     assert.equal((await pins()).length, 1, "the comment is not pinned on the tall film");
-  } finally {
-    await page.close();
-    server.stop();
-  }
+  });
 });

@@ -10,13 +10,14 @@ import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import { agentName, chatSeat, type AgentStatus } from "../../state/useAgentStatus";
-import { SeatPicker, type Seat } from "../team/SeatPicker";
+import { SeatPicker } from "../team/SeatPicker";
+import type { Seat } from "../../../../backend/team/types";
 import { inSentence, whyNot } from "../team/teamWords";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Goldfish } from "../Goldfish";
 import { Button, Note, Spinner, cn } from "../ui";
 import type { FilmComments } from "../../state/useFilmComments";
-import { clock } from "./filmWords";
+import { formatTimecode } from "../../utils/time";
 import { AnswerText } from "./AnswerText";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer, type FilmInView } from "./Composer";
@@ -119,7 +120,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         ) : null}
         {moment ? (
           <button type="button" onClick={() => onSee(moment.atSec)} className="mt-1 font-sans text-xs text-ink-soft hover:underline" title="Go to this moment">
-            At {clock(moment.atSec)}{moment.point ? ", the spot you pointed at" : ""}
+            At {formatTimecode(moment.atSec)}{moment.point ? ", the spot you pointed at" : ""}
           </button>
         ) : null}
       </div>
@@ -132,7 +133,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
           <Goldfish working className="mr-1 mt-3 h-14 w-14" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-ink">{name} is working</p>
-            <p className="line-clamp-2 text-ink-soft">{message.doing}<span className="tabular-nums">, {clock(elapsed)}</span></p>
+            <p className="line-clamp-2 text-ink-soft">{message.doing}<span className="tabular-nums">, {formatTimecode(elapsed)}</span></p>
           </div>
           <Button size="sm" onClick={onStop}><Square className="h-3 w-3" aria-hidden /> Stop</Button>
         </div>
@@ -143,7 +144,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
         <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-none">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
-            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${clock(change.fromSec)} to ${clock(change.toSec)}`}</p>
+            <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>
           </div>
           {change.undone ? null : (
             <>
@@ -219,7 +220,6 @@ export interface FilmChatProps {
   onClose: () => void;
 }
 
-/** The chat panel. */
 export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, status, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
   const name = agentName(status);
   const busy = chat.messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");

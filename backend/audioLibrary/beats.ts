@@ -4,16 +4,13 @@
  * Used by: backend/beatTiming/apply.ts.
  */
 
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { writeJsonAtomic } from "../fsAtomic";
 import { getAudioItemCachePath, verifyAudioItem } from "./library";
+import { decodeMono } from "./musicProfile";
 import type { AudioItem } from "./schema";
-
-const execute = promisify(execFile);
 
 /** Sample rate the track is analysed at. */
 export const BEAT_SAMPLE_RATE = 22050;
@@ -277,15 +274,6 @@ export function findBeat(samples: Float32Array): TrackBeat | null {
   };
 }
 
-// Decodes a music file to mono samples at the analysis rate.
-async function decode(file: string): Promise<Float32Array> {
-  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(BEAT_SAMPLE_RATE), "-f", "f32le", "-"],
-    { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
-  const samples = new Float32Array(Math.floor(stdout.length / 4));
-  for (let i = 0; i < samples.length; i++) samples[i] = stdout.readFloatLE(i * 4);
-  return samples;
-}
-
 /** Returns where the beat of a cached track is kept: beside the track itself. */
 export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">): string {
   return path.join(path.dirname(getAudioItemCachePath(item)), `${item.id}.beat.json`);
@@ -304,7 +292,7 @@ export async function trackBeat(item: AudioItem): Promise<TrackBeat | null> {
   }
   const cached = verifyAudioItem(item);
   if (cached.status !== "valid") throw new Error(`${item.id} is not in the audio cache; run "aideos audio fetch --item ${item.id}"`);
-  const beat = findBeat(await decode(getAudioItemCachePath(item)));
+  const beat = findBeat(await decodeMono(getAudioItemCachePath(item), BEAT_SAMPLE_RATE));
   writeJsonAtomic(file, { schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat });
   return beat;
 }

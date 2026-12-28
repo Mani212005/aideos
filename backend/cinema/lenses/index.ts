@@ -12,9 +12,7 @@ export { paintersDeskLens, paintersDeskSpecSchema, type PaintersDeskSpec } from 
 export {
   heldFrameIndex,
   parseHexRgb,
-  probeMp4Stream,
   streamRgbaFramesToMp4,
-  type ProbedVideoStream,
 } from "./ffmpegPipe";
 export type {
   HeldFrameCadence,

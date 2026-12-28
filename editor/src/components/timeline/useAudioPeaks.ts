@@ -79,7 +79,14 @@ async function loadPeaks(src: string): Promise<void> {
 export interface AudioPeaks {
   peaks: number[];
   durationSec: number;
-  status: "idle" | "loading" | "ready" | "failed";
+}
+
+/** What a clip without a source, with peaks still loading or with peaks that failed shows: none. */
+const NO_PEAKS: AudioPeaks = { peaks: [], durationSec: 0 };
+
+/** The address the Studio serves an audio source from: a full address or a root path as it is, a package path under the root. */
+export function peaksUrl(src: string): string {
+  return src.startsWith("http") || src.startsWith("/") ? src : `/${src}`;
 }
 
 /** Load and cache the waveform peaks for one audio source. */
@@ -105,11 +112,9 @@ export function useAudioPeaks(src: string | undefined): AudioPeaks {
     };
   }, [src]);
 
-  if (!src) return { peaks: [], durationSec: 0, status: "idle" };
-  const entry = peakCache.get(src);
-  if (!entry || entry === "pending") return { peaks: [], durationSec: 0, status: "loading" };
-  if (entry === "failed") return { peaks: [], durationSec: 0, status: "failed" };
-  return { peaks: entry.peaks, durationSec: entry.durationSec, status: "ready" };
+  const entry = src ? peakCache.get(src) : undefined;
+  if (!entry || entry === "pending" || entry === "failed") return NO_PEAKS;
+  return { peaks: entry.peaks, durationSec: entry.durationSec };
 }
 
 /**

@@ -29,7 +29,8 @@ import {
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import type { VcdErrorCode } from "../../../backend/vcdClient";
+import type { NarrationLogEntry } from "../../../backend/narrationLog";
+import type { VcdServiceStatus } from "../../../backend/vcdClient";
 import { voiceTrouble } from "../../../backend/voiceTrouble";
 import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
@@ -168,34 +169,22 @@ const VOICES = [
   },
 ];
 
-/** One entry of the narration change list, as the server returns it. */
-interface NarrationEntry {
-  id: number;
-  at: string;
-  source: "user" | "agent";
-  kind: "added" | "edited" | "removed";
-  before?: string;
-  after?: string;
-}
-
-/** Availability summary for the local vcd cloned-voice service. */
-interface VoiceServiceStatus {
-  available: boolean;
-  url: string;
-  voiceId: string | null;
-  voiceName: string | null;
-  message: string | null;
-  problem: VcdErrorCode | null;
-}
+/** The groups of the voice picker: the label shown and the provider of the voices in it. */
+const VOICE_GROUPS = [
+  { label: "My own voice", provider: "My Cloned Voice" },
+  { label: "Kokoro Local Neural (ONNX)", provider: "Kokoro Neural" },
+  { label: "Deepgram Aura Neural", provider: "Deepgram Aura" },
+  { label: "macOS System High-Definition", provider: "macOS System" },
+] as const;
 
 /** The server's view of the narration: the change list plus which lines already have a recording. */
 interface NarrationState {
   revision: string;
-  entries: NarrationEntry[];
+  entries: NarrationLogEntry[];
   /** `recorded`: the chosen voice has this line stored. `heard`: the film says it now, in whichever voice. */
   lines: Array<{ text: string; recorded: boolean; heard: boolean }>;
   projectVoice?: string | null;
-  voiceService?: VoiceServiceStatus | null;
+  voiceService?: VcdServiceStatus | null;
 }
 
 /** True when a section's title is just the opening words of its first paragraph, so it need not be shown twice. */
@@ -300,9 +289,6 @@ function StoryParagraphRow({
   );
 }
 
-/**
- * Story-first Script & Narration Editor component with scene building, agent prompting, and server-backed voiceover synthesis.
- */
 export function ScriptEditor({
   film,
   onUpdateFilm,
@@ -647,7 +633,6 @@ export function ScriptEditor({
     await refreshNarration();
     setTryingVoice(false);
   };
-  /** Opens the list of voices. */
   const chooseVoice = () => {
     voiceList.current?.focus();
     voiceList.current?.showPicker();
@@ -744,9 +729,6 @@ export function ScriptEditor({
     }
   };
 
-  /**
-   * Toggles audio playback for the generated voiceover track.
-   */
   const togglePlayAudio = () => {
     if (!audioRef.current) return;
     if (isPlaying) {
@@ -1141,42 +1123,15 @@ export function ScriptEditor({
               data-testid="voice-selector"
               className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-none focus:border-select font-medium"
             >
-              <optgroup label="My own voice">
-                {VOICES.filter((v) => v.provider === "My Cloned Voice").map(
-                  (v) => (
+              {VOICE_GROUPS.map(({ label, provider }) => (
+                <optgroup key={provider} label={label}>
+                  {VOICES.filter((v) => v.provider === provider).map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
                     </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="Kokoro Local Neural (ONNX)">
-                {VOICES.filter((v) => v.provider === "Kokoro Neural").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="Deepgram Aura Neural">
-                {VOICES.filter((v) => v.provider === "Deepgram Aura").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="macOS System High-Definition">
-                {VOICES.filter((v) => v.provider === "macOS System").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
+                  ))}
+                </optgroup>
+              ))}
               {!VOICES.some((v) => v.id === selectedVoice) && (
                 <optgroup label="Saved Project Voice">
                   <option value={selectedVoice}>{selectedVoice}</option>

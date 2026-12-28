@@ -3,11 +3,11 @@
  * Inputs and outputs: a card's layout context, the block's target value, label, format and suffix and the box it is laid out in -> the block's height and its entering group of value groups visible over the frames each value is on screen.
  * Used by: backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import { MS, frames } from "../../src/dl/motion";
 import { counterNumberText } from "../../src/dl/numberFormat";
 import type { Node } from "./schema";
-import { monoId, motionTrack, progressAt, type LayoutCtx } from "./emitCard";
+import { monoId, progressAt, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 
 /** The height of a StatCounter (a number line, a one-grid gap and its label line), which depends on the format only. */
 export function statCounterHeight(ctx: LayoutCtx): number {
@@ -73,12 +73,5 @@ export function statCounterNodes(ctx: LayoutCtx, id: string, block: { to: number
     groups.push({ kind: "group", id: `${id}-v${v}`, visible: { fromFrame: f, toFrame: end }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children });
     f = end;
   }
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (fr: number) => progressAt(fr, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (fr) => (1 - enter(fr)) * rise, from, from + enterFrames)],
-    children: groups,
-  };
+  return enteringGroup(ctx, id, from, groups);
 }

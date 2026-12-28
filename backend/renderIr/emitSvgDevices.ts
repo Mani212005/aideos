@@ -3,12 +3,12 @@
  * Inputs and outputs: a card's layout context, the block, its box, start and index, the shot's duration and frame span -> the block's entering group holding the svg node, and the asset and package file it registers in the context.
  * Used by: backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import { SERIF } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Keyframe, Node } from "./schema";
-import { rgbHex } from "./irValues";
-import { monoId, motionTrack, progressAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
+import { rgbHex, snapBox } from "./irValues";
+import { monoId, progressAt, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
@@ -35,14 +35,7 @@ function svgDeviceNode(ctx: LayoutCtx, id: string, from: number, fit: { scale: n
   const path = `visuals/${id}.svg`;
   ctx.extras.assets.push({ kind: "svg", id: assetId, path, elementIds: asset.elementIds });
   ctx.extras.files.push({ path, text: asset.svg });
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children: [{ kind: "svg", id: `${id}-svg`, asset: assetId, x: fit.x, y: fit.y, scale: fit.scale, rotation: 0, layer: 0, tracks: [], elementTracks: asset.tracks as Extract<Node, { kind: "svg" }>["elementTracks"] }],
-  };
+  return enteringGroup(ctx, id, from, [{ kind: "svg", id: `${id}-svg`, asset: assetId, x: fit.x, y: fit.y, scale: fit.scale, rotation: 0, layer: 0, tracks: [], elementTracks: asset.tracks as Extract<Node, { kind: "svg" }>["elementTracks"] }]);
 }
 
 /**
@@ -67,7 +60,7 @@ export function plotNodes(ctx: LayoutCtx, id: string, block: PlotBlock, start: n
  */
 export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const g = ctx.layout.grid;
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const font = monoId(400);
   const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
   // The note is a label-style block under the SVG, as wide as the column: one that does not fit wraps to more lines.
@@ -76,9 +69,7 @@ export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionA
   const svgH = box.h - (noteText ? g + labelLineH * noteLines.length : 0);
   const fit = meetFit({ x: box.x, y: box.y, w: box.w, h: svgH }, ATTENTION_ARCS_WIDTH, ATTENTION_ARCS_HEIGHT);
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
+  const sweep = sweepAt(ctx, start, duration);
   const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted) };
   const node = svgDeviceNode(ctx, id, from, fit, attentionArcsAsset(block, colours, sweep, span.from, span.to, fit.viewport));
   if (noteText && node.kind === "group") {
@@ -100,9 +91,7 @@ export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionA
 export function vectorSpaceNodes(ctx: LayoutCtx, id: string, block: VectorSpaceBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const fit = meetFit(box, VECTOR_SPACE_WIDTH, VECTOR_SPACE_HEIGHT);
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const sweep = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
+  const sweep = sweepAt(ctx, start, duration);
   const colours = { axes: ctx.tokens.rule(2), point: ctx.tokens.rule(2.8), muted: rgbHex(ctx.tokens.muted), faint: ctx.tokens.faint, accent: ctx.accent, mono: "JetBrains Mono", serif: SERIF };
   return svgDeviceNode(ctx, id, from, fit, vectorSpaceAsset(block, colours, sweep, span.from, span.to, fit.viewport));
 }
@@ -116,9 +105,8 @@ export function vectorSpaceNodes(ctx: LayoutCtx, id: string, block: VectorSpaceB
 export function scaleBarNodes(ctx: LayoutCtx, id: string, block: ScaleBarBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const fit = meetFit(box, SCALE_BAR_WIDTH, SCALE_BAR_HEIGHT);
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const grow = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * block.value;
+  const sweep = sweepAt(ctx, start, duration);
+  const grow = (f: number) => sweep(f) * block.value;
   const colours = { rule: ctx.tokens.rule(2), accent: ctx.accent, tick: ctx.tokens.faint, font: "JetBrains Mono" };
   return svgDeviceNode(ctx, id, from, fit, scaleBarAsset(block, colours, grow, span.from, span.to, fit.viewport));
 }

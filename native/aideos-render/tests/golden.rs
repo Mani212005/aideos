@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use aideos_render::{Format, Renderer};
 use aideos_render_ir::types::Asset;
 use serde::{Deserialize, Serialize};
-use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
+use skia_safe::{AlphaType, ColorType, ImageInfo};
 
-/// The same tolerance as the journeys' native goldens (backend/journeys/nativeGoldens.ts): never loosen it.
-const MEAN_ABS_MAX: f64 = 0.05;
-const CHANGED_SHARE_MAX: f64 = 0.001;
-/// A pixel counts as changed when any channel differs by more than this.
-const CHANGED_THRESHOLD: u8 = 8;
+/// The tolerance is the journeys' native goldens' (backend/journeys/nativeGoldens.ts), kept in tests/common: never loosen it.
+use common::{
+    decode_png, diff, GOLDEN_CHANGED_SHARE_MAX as CHANGED_SHARE_MAX,
+    GOLDEN_MEAN_ABS_MAX as MEAN_ABS_MAX,
+};
 /// The golden scale: every frame is box-averaged 4x4 (a quarter of each side).
 const SHRINK: u32 = 4;
 
@@ -189,54 +189,6 @@ fn encode_png(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
         .to_vec()
 }
 
-/// Decodes a PNG into straight RGB.
-fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
-    let image = Image::from_encoded(Data::new_copy(bytes)).expect("the golden PNG decodes");
-    let (w, h) = (image.width() as u32, image.height() as u32);
-    let info = ImageInfo::new(
-        (w as i32, h as i32),
-        ColorType::RGBA8888,
-        AlphaType::Unpremul,
-        None,
-    );
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    assert!(
-        image.read_pixels(
-            &info,
-            &mut rgba,
-            w as usize * 4,
-            (0, 0),
-            skia_safe::image::CachingHint::Allow
-        ),
-        "read the golden pixels"
-    );
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in rgba.chunks(4) {
-        rgb.extend_from_slice(&px[..3]);
-    }
-    (w, h, rgb)
-}
-
-/// Mean absolute channel difference and the share of pixels with any channel more than the threshold apart.
-fn diff(a: &[u8], b: &[u8]) -> (f64, f64) {
-    assert_eq!(a.len(), b.len(), "frames differ in size");
-    let n = a.len() / 3;
-    let mut total = 0u64;
-    let mut changed = 0usize;
-    for i in 0..n {
-        let mut max = 0u8;
-        for c in 0..3 {
-            let d = a[i * 3 + c].abs_diff(b[i * 3 + c]);
-            total += u64::from(d);
-            max = max.max(d);
-        }
-        if max > CHANGED_THRESHOLD {
-            changed += 1;
-        }
-    }
-    (total as f64 / (n * 3) as f64, changed as f64 / n as f64)
-}
-
 /// Builds a self-contained non-character 3D prop stage package (ground SVG, foreground SVG, animated cube + fin with toon, basic, ink outline, polygonOffset, optional dots-v1 samples/edges/spans and optional lit look `/13`) for Vulkan parity and lit shadow tests.
 #[cfg(all(feature = "wgpu-stage", target_os = "linux"))]
 fn stage3d_prop_package(
@@ -263,110 +215,60 @@ fn stage3d_prop_package(
     .expect("write foreground");
 
     // Closed cube of half-size 180 (for cel/lit casting and ink extrusion) plus an angled fin triangle.
-    let s = 1.0_f32 / 3.0_f32.sqrt();
     let h = 180.0_f32;
-    let cube_pos: [[f32; 3]; 8] = [
-        [-h, -h, h],
-        [h, -h, h],
-        [h, h, h],
-        [-h, h, h],
-        [-h, -h, -h],
-        [h, -h, -h],
-        [h, h, -h],
-        [-h, h, -h],
+    let mut parts = vec![
+        common::cube("cube", h),
+        common::Part::Triangles {
+            id: "fin",
+            positions: vec![
+                [-220.0, -40.0, 200.0],
+                [220.0, -40.0, 200.0],
+                [0.0, 220.0, 200.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            indices: vec![0, 1, 2],
+        },
     ];
-    let cube_nrm: [[f32; 3]; 8] = [
-        [-s, -s, s],
-        [s, -s, s],
-        [s, s, s],
-        [-s, s, s],
-        [-s, -s, -s],
-        [s, -s, -s],
-        [s, s, -s],
-        [-s, s, -s],
-    ];
-    let cube_idx: [u32; 36] = [
-        0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7,
-        4, 5, 1, 4, 1, 0,
-    ];
-    let fin_pos: [[f32; 3]; 3] = [
-        [-220.0, -40.0, 200.0],
-        [220.0, -40.0, 200.0],
-        [0.0, 220.0, 200.0],
-    ];
-    let fin_nrm: [[f32; 3]; 3] = [[0.0, 0.0, 1.0]; 3];
-    let fin_idx: [u32; 3] = [0, 1, 2];
 
     // Optional dots-v1 sample points over the cube front face and edge line segments along its rim.
-    let mut dot_pos: Vec<[f32; 3]> = Vec::new();
-    let mut dot_nrm: Vec<[f32; 3]> = Vec::new();
-    let mut dot_rank: Vec<f32> = Vec::new();
-    for iy in 0..12 {
-        for ix in 0..12 {
-            dot_pos.push([
-                -165.0 + ix as f32 * 30.0,
-                -165.0 + iy as f32 * 30.0,
-                h + 1.0,
-            ]);
-            dot_nrm.push([0.0, 0.0, 1.0]);
-            dot_rank.push(((ix * 7 + iy * 13) % 20) as f32 / 20.0);
+    if with_dots {
+        let mut samples = Vec::new();
+        for iy in 0..12 {
+            for ix in 0..12 {
+                samples.push((
+                    [
+                        -165.0 + ix as f32 * 30.0,
+                        -165.0 + iy as f32 * 30.0,
+                        h + 1.0,
+                    ],
+                    ((ix * 7 + iy * 13) % 20) as f32 / 20.0,
+                ));
+            }
         }
+        parts.push(common::Part::Points {
+            id: "cube.dots",
+            samples,
+        });
+        parts.push(common::Part::Lines {
+            id: "cube.edges",
+            ends: vec![
+                [-h, -h, h + 2.0],
+                [h, -h, h + 2.0],
+                [h, -h, h + 2.0],
+                [h, h, h + 2.0],
+                [h, h, h + 2.0],
+                [-h, h, h + 2.0],
+                [-h, h, h + 2.0],
+                [-h, -h, h + 2.0],
+            ],
+        });
     }
-    let edge_ends: [[f32; 3]; 8] = [
-        [-h, -h, h + 2.0],
-        [h, -h, h + 2.0],
-        [h, -h, h + 2.0],
-        [h, h, h + 2.0],
-        [h, h, h + 2.0],
-        [-h, h, h + 2.0],
-        [-h, h, h + 2.0],
-        [-h, -h, h + 2.0],
-    ];
-
-    let mut mesh = b"AIDMESH\x01".to_vec();
-    let part_count: u32 = if with_dots { 4 } else { 2 };
-    mesh.extend(part_count.to_le_bytes());
-    // Header table: (vertices, indices, flags)
-    for (v, i, flags) in [
-        (cube_pos.len() as u32, cube_idx.len() as u32, 0u32),
-        (fin_pos.len() as u32, fin_idx.len() as u32, 0u32),
-    ] {
-        mesh.extend(v.to_le_bytes());
-        mesh.extend(i.to_le_bytes());
-        mesh.extend(flags.to_le_bytes());
-    }
-    if with_dots {
-        mesh.extend((dot_pos.len() as u32).to_le_bytes());
-        mesh.extend(0u32.to_le_bytes());
-        mesh.extend(16u32.to_le_bytes()); // points flag
-        mesh.extend((edge_ends.len() as u32).to_le_bytes());
-        mesh.extend(0u32.to_le_bytes());
-        mesh.extend(32u32.to_le_bytes()); // lines flag
-    }
-    let push_f32 =
-        |buf: &mut Vec<u8>, slice: &[f32]| slice.iter().for_each(|f| buf.extend(f.to_le_bytes()));
-    cube_pos.iter().for_each(|v| push_f32(&mut mesh, v));
-    cube_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
-    cube_idx.iter().for_each(|i| mesh.extend(i.to_le_bytes()));
-    fin_pos.iter().for_each(|v| push_f32(&mut mesh, v));
-    fin_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
-    fin_idx.iter().for_each(|i| mesh.extend(i.to_le_bytes()));
-    if with_dots {
-        dot_pos.iter().for_each(|v| push_f32(&mut mesh, v));
-        dot_nrm.iter().for_each(|v| push_f32(&mut mesh, v));
-        dot_rank.iter().for_each(|r| push_f32(&mut mesh, &[*r]));
-        edge_ends.iter().for_each(|v| push_f32(&mut mesh, v));
-    }
-    std::fs::write(package.join("meshes/stage.mesh"), &mesh).expect("write mesh");
-
-    let mut mesh_parts = vec![
-        json!({"id": "cube", "vertices": cube_pos.len(), "indices": cube_idx.len(), "uv": false}),
-        json!({"id": "fin", "vertices": fin_pos.len(), "indices": fin_idx.len(), "uv": false}),
-    ];
-    if with_dots {
-        mesh_parts.push(json!({"id": "cube.dots", "kind": "points", "vertices": dot_pos.len(), "indices": 0, "uv": false}));
-        mesh_parts.push(json!({"id": "cube.edges", "kind": "lines", "vertices": edge_ends.len(), "indices": 0, "uv": false}));
-    }
+    std::fs::write(
+        package.join("meshes/stage.mesh"),
+        common::mesh_bytes(&parts),
+    )
+    .expect("write mesh");
+    let mesh_parts: Vec<serde_json::Value> = parts.iter().map(common::Part::declare).collect();
 
     let mut cube_drawable = json!({
         "id": "prop.cube", "node": "prop.cube", "part": "cube",
@@ -484,25 +386,17 @@ fn wgpu_stage_matches_the_cpu_reference() {
         let (doc, package) = stage3d_prop_package(name, with_dots, "#0A0A0B");
         let text = doc.to_string();
         for format in [Format::Long, Format::Reel] {
-            let cpu = Renderer::new(
-                aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
-                &package,
-            )
-            .expect("cpu renderer opens");
-            let renderer = Renderer::new(
-                aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
-                &package,
-            )
-            .expect("gpu renderer opens")
-            .with_stage_gpu(gpu.clone());
-            let repeat_r = repeat.as_ref().map(|g| {
+            // Each call is a fresh renderer, so the repeat keeps its own device and stage.
+            let open = || {
                 Renderer::new(
                     aideos_render_ir::load_from_str(&text).expect("prop stage IR loads"),
                     &package,
                 )
-                .expect("repeat renderer opens")
-                .with_stage_gpu(g.clone())
-            });
+                .expect("renderer opens")
+            };
+            let cpu = open();
+            let renderer = open().with_stage_gpu(gpu.clone());
+            let repeat_r = repeat.as_ref().map(|g| open().with_stage_gpu(g.clone()));
             for frame in [0u32, 1, 2] {
                 let label = format!("{name}-{format:?}-{frame}");
                 let full = renderer
@@ -516,10 +410,9 @@ fn wgpu_stage_matches_the_cpu_reference() {
                         full == second,
                         "{label}: independent lavapipe renders differ"
                     );
-                    eprintln!(
-                        "lavapipe RGBA SHA-256 {label} {}",
-                        aideos_render::sha256::sha256_hex(&full.rgba)
-                    );
+                    let hash = aideos_render::sha256::sha256_hex(&full.rgba);
+                    eprintln!("lavapipe RGBA SHA-256 {label} {hash}");
+                    common::record_lavapipe_hash(&label, &hash);
                 }
                 let reference = cpu
                     .render_frame(format, frame)

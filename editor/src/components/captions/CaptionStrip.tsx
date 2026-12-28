@@ -39,7 +39,6 @@ export function describeArtWarning(message: string, fps: number): { text: string
   };
 }
 
-// Renders the actions for the selected captions.
 export function CaptionStrip({
   size,
   onSize,

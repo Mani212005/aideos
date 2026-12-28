@@ -291,43 +291,32 @@ done`);
   });
 
   it("passes --gemini-dir scratch to agy and treats recorded PR 426 errors as sign_in_needed", async () => {
-    await withTempDir(async (dir) => {
-      const argsLog = path.join(dir, "agy-args.txt");
-      writeExecutable(
-        dir,
-        "agy",
-        `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
+    const recordedErrors = [
+      '{"code":-32000,"message":"Authentication required"}',
+      '{"code":-32603,"message":"No browser is available to sign in"}',
+    ];
+    for (const error of recordedErrors) {
+      await withTempDir(async (dir) => {
+        const argsLog = path.join(dir, "agy-args.txt");
+        writeExecutable(
+          dir,
+          "agy",
+          `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
 printf "%s\\n" "$*" >> "${argsLog}"
 while IFS= read -r line; do
   if [[ "$line" == *'"method":"initialize"'* ]]; then
     echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
   elif [[ "$line" == *'"method":"session/new"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required"}}'
+    echo '{"jsonrpc":"2.0","id":3,"error":${error}}'
   fi
 done`,
-      );
-      const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
-      assert.equal(res.state, "sign_in_needed");
-      // Must pass --gemini-dir so global MCP servers never launch during passive probe.
-      assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
-    });
-
-    await withTempDir(async (dir) => {
-      writeExecutable(
-        dir,
-        "agy",
-        `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
-while IFS= read -r line; do
-  if [[ "$line" == *'"method":"initialize"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
-  elif [[ "$line" == *'"method":"session/new"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"No browser is available to sign in"}}'
-  fi
-done`,
-      );
-      const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
-      assert.equal(res.state, "sign_in_needed");
-    });
+        );
+        const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
+        assert.equal(res.state, "sign_in_needed", error);
+        // Must pass --gemini-dir so global MCP servers never launch during passive probe.
+        assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
+      });
+    }
   });
 
   it("drops opencode/big-pickle when probing OpenCode ACP", async () => {

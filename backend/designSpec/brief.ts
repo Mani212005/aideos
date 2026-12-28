@@ -13,7 +13,7 @@ import { CAPTION_SAFE_SQUARE, FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "..
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
 import { LOCKED_PALETTE } from "../designCheck/designCheck";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
-import { designDir } from "./build";
+import { designDir } from "./buildRecord";
 import { filmGuide } from "../filmGuide";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { TYPEFACES } from "../../src/dl/tokens";

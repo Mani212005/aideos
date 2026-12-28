@@ -9,6 +9,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../fsAtomic";
 import { narrationCheckStatus } from "../narrationCheckStatus";
 import { checkView, type CheckView } from "./checkView";
 import { sha256Hex } from "../sha256";
@@ -66,15 +67,6 @@ export function readAcceptance(pkgDir: string): AcceptanceFile {
   return { schema: "aideos.acceptance/1", toolWrites: [], formats: {} };
 }
 
-// Saves a package's acceptance file atomically.
-function writeAcceptance(pkgDir: string, file: AcceptanceFile): void {
-  fs.mkdirSync(pkgDir, { recursive: true });
-  const target = acceptancePath(pkgDir);
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(file, null, 2) + "\n");
-  fs.renameSync(temp, target);
-}
-
 // The record of one format, or an empty one when nothing was recorded.
 export function readRecord(pkgDir: string, format: AcceptanceFormat): AcceptanceRecord {
   return readAcceptance(pkgDir).formats[format] ?? initialRecord(format);
@@ -85,7 +77,7 @@ export function applyEvents(pkgDir: string, format: AcceptanceFormat, events: Ac
   const file = readAcceptance(pkgDir);
   let record = file.formats[format] ?? initialRecord(format);
   for (const event of events) record = transition(record, event);
-  writeAcceptance(pkgDir, { ...file, formats: { ...file.formats, [format]: record } });
+  writeJsonAtomic(acceptancePath(pkgDir), { ...file, formats: { ...file.formats, [format]: record } });
   return record;
 }
 
@@ -94,7 +86,7 @@ export function noteFilmWrite(pkgDir: string, contents: string): void {
   const file = readAcceptance(pkgDir);
   const hash = sha256Hex(contents);
   if (file.toolWrites[file.toolWrites.length - 1] === hash) return;
-  writeAcceptance(pkgDir, { ...file, toolWrites: withToolWrite(file.toolWrites, hash) });
+  writeJsonAtomic(acceptancePath(pkgDir), { ...file, toolWrites: withToolWrite(file.toolWrites, hash) });
 }
 
 // How a package's film.json stands against the films the tools wrote: clean, hand-edited, or untracked (no ledger yet).

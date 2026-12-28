@@ -4,23 +4,21 @@
  * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/components/chat/FilmChat.tsx.
  */
 
-import { CONNECTION_LABEL } from "../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../components/team/SeatPicker";
+import { CONNECTION_LABEL, type AgentId } from "../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
-
-type Agent = "claude" | "codex" | "agy" | "opencode";
 
 /** What /api/agent reports. */
 export interface AgentStatus {
   local: boolean;
-  installed: Agent[];
-  agent?: Agent;
+  installed: AgentId[];
+  agent?: AgentId;
   agentLabel?: string;
   model?: string;
   /** The chosen thinking level. */
   effort?: string;
   /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
-  chatAgent?: Agent;
+  chatAgent?: AgentId;
   running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
   queued: number;
   lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };

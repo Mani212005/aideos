@@ -7,18 +7,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSyncBounded } from "../../proc";
 import type { HeldFrameCadence } from "./types";
-
-/** Lightweight ffprobe summary of a rendered MP4 stream. */
-export interface ProbedVideoStream {
-  width: number;
-  height: number;
-  codecName: string;
-  durationSec: number;
-  frameCount: number;
-  hasAudio: boolean;
-}
 
 /** Options for streaming rendered RGBA frames directly into FFmpeg H.264 output. */
 export interface StreamRgbaToMp4Options {
@@ -57,14 +46,13 @@ export function parseHexRgb(hex: string, fallback: readonly [number, number, num
 function measureFrameStats(
   curr: Uint8Array,
   prev: Uint8Array | null,
-  stride = 19,
 ): { nonBlank: boolean; delta: number } {
   const len = curr.length;
   let minLum = 255;
   let maxLum = 0;
   let diffSum = 0;
   let samples = 0;
-  const step = stride * 4;
+  const step = 19 * 4;
   for (let i = 0; i < len; i += step) {
     const r = curr[i];
     const g = curr[i + 1];
@@ -175,43 +163,3 @@ export async function streamRgbaFramesToMp4(opts: StreamRgbaToMp4Options): Promi
   };
 }
 
-// Probes an MP4 file with ffprobe and returns verified video stream dimensions, codec, duration, and audio presence.
-export function probeMp4Stream(mp4Path: string): ProbedVideoStream {
-  const res = spawnSyncBounded("ffprobe", [
-    "-v", "error",
-    "-print_format", "json",
-    "-show_streams",
-    "-show_format",
-    mp4Path,
-  ], { encoding: "utf8" });
-  if (res.status !== 0) {
-    throw new Error(`ffprobe failed for ${mp4Path}: ${String(res.stderr ?? "").trim()}`);
-  }
-  const parsed = JSON.parse(String(res.stdout ?? "{}")) as {
-    streams?: Array<{
-      codec_type?: string;
-      codec_name?: string;
-      width?: number;
-      height?: number;
-      nb_frames?: string;
-      duration?: string;
-    }>;
-    format?: { duration?: string };
-  };
-  const streams = parsed.streams ?? [];
-  const video = streams.find((s) => s.codec_type === "video");
-  if (!video || !video.width || !video.height) {
-    throw new Error(`No valid video stream found in ${mp4Path}`);
-  }
-  const hasAudio = streams.some((s) => s.codec_type === "audio");
-  const durationSec = Number(video.duration ?? parsed.format?.duration ?? 0);
-  const frameCount = Number(video.nb_frames ?? 0);
-  return {
-    width: video.width,
-    height: video.height,
-    codecName: video.codec_name ?? "unknown",
-    durationSec,
-    frameCount,
-    hasAudio,
-  };
-}

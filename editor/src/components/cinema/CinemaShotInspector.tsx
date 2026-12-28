@@ -64,17 +64,6 @@ function swatchCss(entry: [number, number, number] | string | undefined): string
   return rgbTupleToCss(entry);
 }
 
-// Commits an updated Cinema manifest into the open Film so Studio's global Undo tracks every tweak.
-function commitCinemaManifest(
-  film: Film,
-  format: Format,
-  nextManifest: CinemaManifest,
-  label: string,
-  onCommit: (nextFilm: Film, label: string) => void,
-): void {
-  onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, nextManifest) }, label);
-}
-
 // Shot-level Minute Tweaks panel for cue-bound Cinema films.
 export function CinemaShotInspector({
   film,
@@ -133,14 +122,12 @@ export function CinemaShotInspector({
   // What the owner calls the selected shot in the name of a step.
   const sceneName = `scene ${(manifest?.shots.findIndex((s) => s.id === selectedManifestShot?.id) ?? 0) + 1}`;
 
-  // Finds captions overlapping the selected shot's frame span.
   const shotCaptions = timeline && selectedResolvedShot
     ? timeline.captions.filter(
         (c) => c.endFrame > selectedResolvedShot.startFrame && c.startFrame < selectedResolvedShot.endFrame,
       )
     : [];
 
-  // Finds audio cues triggered within the selected shot's frame span.
   const shotAudioCues = timeline && selectedResolvedShot
     ? timeline.audioCues.filter(
         (a) => a.frame >= selectedResolvedShot.startFrame && a.frame < selectedResolvedShot.endFrame,
@@ -152,7 +139,8 @@ export function CinemaShotInspector({
     if (!manifest || readOnly) return;
     const cloned = JSON.parse(JSON.stringify(manifest)) as CinemaManifest;
     const next = updater(cloned);
-    commitCinemaManifest(film, format, next, label, onCommit);
+    // One commit per tweak, so Studio's global Undo tracks each of them.
+    onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, next) }, label);
   };
 
   // Updates the selected shot's cue offset in seconds.

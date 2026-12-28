@@ -60,7 +60,12 @@ export interface NarrationBeat {
  * the shot's duration reliably returns something a fraction of a second shorter, and the tail of
  * the shot renders black. Asking for a second more absorbs the quantisation with room to spare.
  */
-export const FOOTAGE_HEADROOM_SEC = 1;
+const FOOTAGE_HEADROOM_SEC = 1;
+
+/** The b-roll request of one shot: its prompt and a length of the shot plus headroom, within the budget. The design stage and the resume path build it the same way, or the clip comes back different and assembly drops it. */
+export function footageRequestFor(shotId: string, prompt: string, dur: number, budgetSec: number): FootageRequest {
+  return { shotId, prompt, seconds: Math.min(budgetSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)) };
+}
 
 /** Marker a screenplay uses to request GPU B-roll for a beat. */
 const FOOTAGE_MARKER = /\b(b-?roll|footage|live action|generated video|cinematic plate)\b/i;
@@ -460,7 +465,7 @@ export async function compileFilmFromScreenplayAsync(
   const activeVisuals: string[] = [];
 
   // Identify every beat that could hold a device so chart contents can be authored in one batch.
-  const candidateStates = new Map<number, ShotVisualState>();
+  const candidates = new Set<number>();
   beats.forEach((beat, i) => {
     const dur = shotDurations[i];
     if (options.textOnly) return;
@@ -469,9 +474,9 @@ export async function compileFilmFromScreenplayAsync(
       if (planned?.treatment !== "device") return;
     }
     if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
-    candidateStates.set(i, { narration: beat.narration });
+    candidates.add(i);
   });
-  const candidateOrder = [...candidateStates.keys()];
+  const candidateOrder = [...candidates];
 
   // Chart contents for the same candidates, also in one request: every chart kind the beat's
   // narration could support, since the final pick depends on the running rotation below.
@@ -511,8 +516,8 @@ export async function compileFilmFromScreenplayAsync(
 
     const planned = plannedShots.get(shotId);
     if (options.lookPlan && !planned) throw new Error(`look plan has no treatment for ${shotId}`);
-    const deviceEligible = !options.textOnly && (options.lookPlan ? planned?.treatment === "device" :
-      !wantsFootage && textBlocks.length > 0 && dur >= 4 && dur <= 25 && devicesUsed < maxDevices && !canvasDue);
+    // A beat that could hold a device (the candidates above) holds one only while the film is under its device and timing limits; a look plan names the devices itself.
+    const deviceEligible = candidates.has(i) && (Boolean(options.lookPlan) || (devicesUsed < maxDevices && !canvasDue));
 
     let deviceBlocks: Block[] | null = null;
     if (deviceEligible) {
@@ -613,11 +618,7 @@ export async function compileFilmFromScreenplayAsync(
     });
 
     if (wantsFootage) {
-      footage.push({
-        shotId,
-        prompt: beat.visual || beat.narration,
-        seconds: Math.min(maxFootageSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)),
-      });
+      footage.push(footageRequestFor(shotId, beat.visual || beat.narration, dur, maxFootageSec));
     }
 
     sinceTextBeat = stage === "frame" ? 0 : sinceTextBeat + dur;

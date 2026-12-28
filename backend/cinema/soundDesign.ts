@@ -5,13 +5,11 @@
  */
 
 import { createHash } from "node:crypto";
-import type { AudioItem } from "../audioLibrary/schema";
+import { automaticFoley, type AudioItem } from "../audioLibrary/schema";
 import { pickMusic, rankMusic, type MusicCandidate } from "../musicSelector";
 import type { ResolvedCinemaTimeline } from "./cues";
 import type { CinemaManifest, CinemaMusic } from "./schema";
 
-/** Longest library effect the planner lays (matches the canvas default scorer), in source seconds. */
-export const CINEMA_EFFECT_MAX_SOURCE_SEC = 4;
 /** Longest stretch of a library effect that plays; longer sweeps are trimmed with a short fade. */
 export const CINEMA_EFFECT_PLAY_MAX_SEC = 1.4;
 /** Furthest a peak-aligned effect may start before its visual event. */
@@ -216,9 +214,7 @@ function missingSound(what: string, timeSec: number, roles: readonly (readonly s
 
 // Plans every layered effect event: recorded layers on cuts, camera moves and contacts, authored cues as layers on the event they land on, and the hook on the first event; events the cache cannot voice stay in the plan with no layers.
 export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffects: readonly AudioItem[]): CinemaSoundPlan {
-  const effects = libraryEffects
-    .filter((item) => item.kind === "sfx" && item.foley === true && creditFree(item) && item.durationSec <= CINEMA_EFFECT_MAX_SOURCE_SEC)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const effects = automaticFoley(libraryEffects);
   const events: CinemaEffectEvent[] = [];
   const warnings: string[] = [];
 

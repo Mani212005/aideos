@@ -301,12 +301,6 @@ export function createRenderJob(
       }
       // A title library that delivery cannot use fails now with its reason, not after the full render.
       if (request.delivery) prepareDeliveryRoot();
-      if (request.format !== "long" && request.format !== "reel")
-        throw new Error(
-          `Invalid format "${request.format}". Supported formats are: long, reel`,
-        );
-      if (!Object.prototype.hasOwnProperty.call(RENDER_PROFILES, request.profile))
-        throw new Error(`Invalid render profile "${request.profile}"`);
       move("preparing");
       if (options.prepareFilm)
         request.film = structuredClone(await options.prepareFilm(request.film));
@@ -407,18 +401,12 @@ export function createRenderJob(
         if (request.noReplace) {
           await publishWithoutReplacing(request, attemptRequest.outPath);
         } else {
-          const attemptMasterReport = `${attemptRequest.outPath}.master.json`;
-          if (fs.existsSync(attemptMasterReport))
-            fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);
-          else fs.rmSync(`${request.outPath}.master.json`, { force: true });
-          // A render that uses user assets leaves the list of what was cleared beside it; one that does not leaves no stale list from an earlier render.
-          if (rightsManifest)
-            fs.renameSync(rightsManifestPath(attemptRequest.outPath), rightsManifestPath(request.outPath));
-          else fs.rmSync(rightsManifestPath(request.outPath), { force: true });
-          fs.renameSync(
-            `${attemptRequest.outPath}.render.json`,
-            `${request.outPath}.render.json`,
-          );
+          // A record the attempt made replaces the old one; one it did not make leaves no stale record from an earlier render (a render that uses no user assets leaves no list of what was cleared).
+          const attempted = sidecarPaths(attemptRequest.outPath);
+          sidecarPaths(request.outPath).forEach((target, i) => {
+            if (fs.existsSync(attempted[i])) fs.renameSync(attempted[i], target);
+            else fs.rmSync(target, { force: true });
+          });
           fs.renameSync(attemptRequest.outPath, request.outPath);
         }
       } finally {

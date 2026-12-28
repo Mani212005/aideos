@@ -70,7 +70,6 @@ o=vec4(c*al,al);
     G?.dispose();
     G = new T.WebGLRenderTarget(n, n, { type: T.HalfFloatType, count: 2, samples: 4 });
     c2.width = c2.height = n;
-    ink.uniforms.e.value = 1 / BOX;
   });
   // The reader beside the Voice Booth: a window of his own, painted only while it is on the screen.
   const rd = document.querySelector('.reader canvas');
@@ -91,6 +90,25 @@ o=vec4(c*al,al);
   rd.parentNode.onclick = () => {
     hi = 1;
     pg.glad = 1;
+  };
+  // Paints a scene into a two-texture target, hands the textures to the ink pass and copies the corner of the canvas to a 2D canvas; puts the light back first.
+  const print = (target, scene, camera, line, w, h, home, ctx) => {
+    r.setRenderTarget(target);
+    r.setClearColor(0, 0);
+    r.clear();
+    r.render(scene, camera);
+    L.fl.value.copy(keep);
+    L.home.value = home;
+    ink.uniforms.a.value = target.textures[0];
+    ink.uniforms.b.value = target.textures[1];
+    ink.uniforms.e.value = line;
+    r.setRenderTarget(null);
+    const p = r.getPixelRatio();
+    r.setViewport(0, 0, w / p, h / p);
+    r.render(fs, fc);
+    r.setViewport(0, 0, innerWidth, innerHeight);
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(r.domElement, 0, r.domElement.height - h, w, h, 0, 0, w, h);
   };
   const read = (t, dt) => {
     const b = rd.getBoundingClientRect();
@@ -116,28 +134,13 @@ o=vec4(c*al,al);
       dt,
       [clamp(dx / 260, -1, 1), clamp(-dy / 260, -1, 1)],
       near,
-      calm ? 0 : Math.min(1, Math.sin(Math.min(1, hi * 1.0) * Math.PI) * 2.2),
+      calm ? 0 : Math.min(1, Math.sin(Math.min(1, hi) * Math.PI) * 2.2),
     );
     keep.copy(L.fl.value);
     const h0 = L.home.value;
     L.fl.value.copy(dayLight).multiplyScalar(lerp(0.62, 1, pg.sun()));
     L.home.value = 0;
-    r.setRenderTarget(RG);
-    r.setClearColor(0, 0);
-    r.clear();
-    r.render(rsc, rcam);
-    L.fl.value.copy(keep);
-    L.home.value = h0;
-    ink.uniforms.a.value = RG.textures[0];
-    ink.uniforms.b.value = RG.textures[1];
-    ink.uniforms.e.value = 1.15 / RH;
-    r.setRenderTarget(null);
-    const p = r.getPixelRatio();
-    r.setViewport(0, 0, w / p, h / p);
-    r.render(fs, fc);
-    r.setViewport(0, 0, innerWidth, innerHeight);
-    rx.clearRect(0, 0, w, h);
-    rx.drawImage(r.domElement, 0, r.domElement.height - h, w, h, 0, 0, w, h);
+    print(RG, rsc, rcam, 1.15 / RH, w, h, h0, rx);
   };
   // A click near him makes him turn once.
   addEventListener('pointerdown', (e) => {
@@ -158,7 +161,7 @@ o=vec4(c*al,al);
       read(t, dt);
       const H = innerHeight;
       const top = scrollY - pg.top;
-      const w = pg.road(top, t);
+      const w = pg.road(top);
       const go = !calm && scrollY / H > pg.from && !w.home;
       if (go !== out) {
         out = go;
@@ -250,23 +253,8 @@ o=vec4(c*al,al);
       const n = px();
       cam.position.set(f.x, f.y + (0.12 * BOX) / U, f.z + D);
       cam.updateMatrixWorld();
-      r.setRenderTarget(G);
-      r.setClearColor(0, 0);
-      r.clear();
-      r.render(sc, cam);
-      L.fl.value.copy(keep);
-      L.home.value = h0;
+      print(G, sc, cam, clamp(CR.fish.scale.x / 0.8, 0.5, 1) / BOX, n, n, h0, x2);
       CR.day.value = 0;
-      ink.uniforms.a.value = G.textures[0];
-      ink.uniforms.b.value = G.textures[1];
-      ink.uniforms.e.value = clamp(CR.fish.scale.x / 0.8, 0.5, 1) / BOX;
-      r.setRenderTarget(null);
-      const q = r.getPixelRatio();
-      r.setViewport(0, 0, n / q, n / q);
-      r.render(fs, fc);
-      r.setViewport(0, 0, innerWidth, H);
-      x2.clearRect(0, 0, n, n);
-      x2.drawImage(r.domElement, 0, r.domElement.height - n, n, n, 0, 0, n, n);
     },
   };
 }

@@ -18,7 +18,7 @@ import { GoldfishMini } from "../Goldfish";
 import { Button, Range, Waveform, cn } from "../ui";
 import { LaneMenu, type LaneAction } from "./LaneMenu";
 import { TimelineRuler } from "./TimelineRuler";
-import { slicePeaks, useAudioPeaks } from "./useAudioPeaks";
+import { peaksUrl, slicePeaks, useAudioPeaks } from "./useAudioPeaks";
 import { useFilmKeys } from "./useFilmKeys";
 
 /** From this zoom on every word has room to stand alone (px per second). */
@@ -59,7 +59,7 @@ export interface CalmTimelineProps {
 // The voice as it sounds, in the width it has.
 function Voice({ clip, width, pxPerSec }: { clip: Clip; width: number; pxPerSec: number }) {
   const src = (clip.payload as AudioPayload).src;
-  const { peaks, durationSec } = useAudioPeaks(src.startsWith("http") || src.startsWith("/") ? src : `/${src}`);
+  const { peaks, durationSec } = useAudioPeaks(peaksUrl(src));
   const shown = useMemo(() => slicePeaks(peaks, durationSec, clip.start, clip.end, Math.max(1, Math.floor(width / BAR_PX))), [peaks, durationSec, clip.start, clip.end, width]);
   return <div className="absolute inset-y-0" style={{ left: clip.position * pxPerSec }}><Waveform peaks={shown} width={width} height={32} /></div>;
 }

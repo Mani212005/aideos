@@ -1,15 +1,14 @@
 /**
  * File Description: What every text card of the Render IR emitter shares: the layout context (the format, the layout tokens, the text measurer and the generated assets), the font asset ids and their weights, whether a film sets text in the italic serif, the shared entrance progress and its dense keyframes, Blink's pixel snapping of text and box edges, and the wrapping of an uppercase mono label.
  * Inputs and outputs: a card's layout context, numbers and strings -> font ids, snapped coordinates, entrance keyframes and the wrapped lines of a label (a label that cannot be wrapped is refused as unsupported).
- * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
+ * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts backend/renderIr/emitCaptions.ts, backend/renderIr/emitMatrixGrid.ts (the sweep) and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
  */
 
 import type { Film } from "../../src/dl/schema";
 import { parseSvgDocument, svgTypefaces } from "../../src/dl/scene/svgDocument";
-import { EXPO } from "../../src/dl/motion";
+import { EXPO, MS, frames } from "../../src/dl/motion";
 import { SERIF, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import type { Asset } from "./schema";
-import { linearKeyframes } from "./irValues";
 import { wrapLabel, type LabelLine } from "./labelWrap";
 import type { FootageProber } from "./emitFootage";
 import { chromeMonoAdvanceSize } from "./emitCards";
@@ -57,9 +56,11 @@ export function progressAt(f: number, from: number, duration: number): number {
   return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
 }
 
-/** Dense linear keyframes of an entrance-shaped value over the frames where it moves. */
-export function motionTrack(property: "opacity" | "y" | "x" | "scaleX", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
+/** The shot sweep of a device (devices.tsx `useSweep`): linear 0 to 1 from the entrance's end to a camera move before the shot's end. */
+export function sweepAt(ctx: Pick<LayoutCtx, "fps">, start: number, duration: number): (f: number) => number {
+  const sweepFrom = start + frames(MS.enter, ctx.fps);
+  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
+  return (f) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
 }
 
 /** Rounds a layout coordinate to a whole pixel as Blink's `ToRoundedVector2d` does (half away from zero). */
@@ -77,11 +78,4 @@ export function wrapCaption(ctx: LayoutCtx, text: string, available: number, fon
   const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
   if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
   return lines;
-}
-
-/** A box's edges as Blink paints its background and border: each edge rounded to a whole pixel. */
-export function snapBox(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number } {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
 }

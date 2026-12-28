@@ -103,11 +103,11 @@ Rules:
 - Keep the opening curiosity loop and the payoff that answers it (condensed to fit the reel budget). Drop smaller middle reveals before dropping either, and never keep a tease whose payoff shot you dropped.
 - When the long film ends by asking the viewer to do something, keep that request, spoken and naming this video's subject.
 - Keep every locked phrase verbatim under the cue matcher's case and punctuation normalization.
-- Condense, never add a fact or number. New content words will be flagged by \`aideos reel check\` for the captain's review. Every on-screen number in a kept shot must still be spoken there. The on-screen text below tells you which picture the narration must explain.
+- Condense, never add a fact or number. New content words will be flagged by \`aideos reel check\` for the owner's review. Every on-screen number in a kept shot must still be spoken there. The on-screen text below tells you which picture the narration must explain.
 - Keep more narration when the estimate falls below a shot's motion floor. Floors come from the compiled long camera curve under uniform retiming; the compiled reel design check is the final authority at shot boundaries and phrase cues.
 - Same voice and speed as the long. Nothing is automatically trimmed, accelerated or removed to fit.
 - Keep long.shots hashes exactly as listed. If a long line changes, rewrite its reel line and refresh that hash.
-- AI drafts may render before captain approval. Only the captain records approved: {"by":"captain","at":"<ISO timestamp>"}; approval is optional and never gates rendering.
+- AI drafts may render before the owner approves. Only the owner records approved (the stored word stays "captain"): {"by":"captain","at":"<ISO timestamp>"}; approval is optional and never gates rendering.
 
 ${context.shots
   .map(

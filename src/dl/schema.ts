@@ -774,7 +774,6 @@ export const subtitlePayloadSchema = z.object({
   endFrame: z.number().int().min(0).optional(),
 });
 
-export type TextPayload = z.infer<typeof textPayloadSchema>;
 export type ImagePayload = z.infer<typeof imagePayloadSchema>;
 export type SubtitlePayload = z.infer<typeof subtitlePayloadSchema>;
 

@@ -1,16 +1,15 @@
 /**
  * File Description: The LayerStack block of the Render IR emitter (devices.tsx `LayerStack`, P2.5c): the refusals for a stack too wide or too tall for its panel, and the layout of its bars with their label column, the sweep that lights one bar at a time and its nodes.
  * Inputs and outputs: a card's layout context, the block's layers, labels and count and the box it is laid out in (or the layout, format and stage for the width and height checks) -> the stack's entering group of nodes; or the reason the stack is not drawn natively.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the text cards).
  */
-
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { cssColor, hexAlpha, rgbHex } from "./irValues";
-import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
-import { chromeMonoAdvanceSize } from "./emitCards";
+import { cssColor, hexAlpha, rgbHex, snapBox } from "./irValues";
+import { MONO_ADVANCE_EM, monoId, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { chromeMonoAdvanceSize, enteringGroup } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { NativeUnsupportedError, type NativeFormat } from "./emitTypes";
@@ -25,7 +24,7 @@ export function layerStackTooWide(block: { count?: number; bottomLabel?: string;
   const named = block.layers ?? [];
   const rows = named.length > 0 ? named.length : block.count ?? 32;
   const stackW = Math.min(layout.px(named.length > 0 ? 640 : 460), (named.length > 0 ? 0.8 : 0.6) * available);
-  const labelSize = Number(layout.label().fontSize);
+  const labelSize = layout.label();
   const labelEm = MONO_ADVANCE_EM + 0.14;
   const labelColW = Math.max((block.topLabel ?? "").length, (block.bottomLabel ?? "").length, `${rows} / ${rows}`.length) * labelEm * labelSize;
   const needed = stackW + layout.grid * 2.5 + labelColW;
@@ -67,7 +66,7 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
   const px = ctx.layout.px;
   const g = ctx.layout.grid;
   // An optional prompt is a label-style block above the stack (the root column's first item, a grid above the stack row); one too wide for the column wraps.
-  const promptSize = Number(ctx.layout.label().fontSize);
+  const promptSize = ctx.layout.label();
   const promptLineH = blinkNormalLineHeight(ctx.metrics(monoId(400), promptSize));
   const promptText = block.prompt ? block.prompt.toUpperCase() : "";
   const promptLines = promptText ? wrapCaption(ctx, promptText, outer.w, monoId(400), promptSize) : [];
@@ -82,7 +81,7 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
   if (needed > box.h) throw new NativeUnsupportedError([`a LayerStack of ${rows} ${named.length > 0 ? "named" : "anonymous"} bars needs ${Math.round(needed)} px of height but its share of the column is ${Math.round(box.h)} px, so its bars overflow it (not drawn natively)`]);
   const shown = [...named].reverse();
   // The label column: label-style mono, as wide as its widest line; empty labels take no height.
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const font = monoId(400);
   const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
   // Chrome's label advance (letter spacing stays 0.14 em of the real size): the column's width sets where the stack snaps.
@@ -96,9 +95,8 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
   const stackH = box.h;
   const barY = (i: number) => box.y + i * (rowH + gapPx);
   // The sweep: the lit step, its displayed bar, and the frames each step holds.
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const stepAt = (f: number) => Math.min(rows - 1, Math.floor(Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * rows));
+  const sweep = sweepAt(ctx, start, duration);
+  const stepAt = (f: number) => Math.min(rows - 1, Math.floor(sweep(f) * rows));
   const litBar = (step: number) => (named.length > 0 ? rows - 1 - step : step);
   const steps: Array<{ step: number; from: number; to: number }> = [];
   for (let f = span.from; f < span.to; f++) {
@@ -195,12 +193,5 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
     }
   });
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
+  return enteringGroup(ctx, id, from, children);
 }

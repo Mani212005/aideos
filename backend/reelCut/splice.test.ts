@@ -14,7 +14,7 @@ import { compileCameraTrack, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from
 import type { ProduceAudioResult } from "../audio";
 import { compileDesign } from "../designSpec/compile";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
-import { checkDesignAgainstLook } from "../designSpec/build";
+import { bindDesignLook } from "../designSpec/build";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { createReelContext } from "./constraints";
 import { compileReel } from "./build";
@@ -163,7 +163,7 @@ test("captain decision 2026-11-15 (true 50 s reel cut): a cut reel's look contra
   const f = fixture();
   const { spec, look } = lookFixture(f);
   // The plan itself is honoured by the full long film, so any reel failure comes from the dropped shots alone.
-  assert.deepEqual(checkDesignAgainstLook(f.long, spec, f.words, f.pkg, look), []);
+  assert.deepEqual(bindDesignLook(f.long, spec, f.words, f.pkg, look).errors, []);
   for (const splice of [undefined, {}] as const) {
     const cut = cutDropping(f.long, DROPS, splice);
     const kept = cut.shots.filter((s) => !("drop" in s));

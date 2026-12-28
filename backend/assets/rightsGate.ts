@@ -4,9 +4,9 @@
  * Used by: backend/designCheck/designCheck.ts (the `rights` rule), backend/renderJob.ts (before any renderer starts), backend/assets/rightsOutputs.ts, the rights tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256FileChunked } from "../sha256";
 import { isSafeId } from "../studioRequest";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { assetFiles, type AssetRecord } from "./schema";
@@ -122,15 +122,7 @@ function cachedFileHash(file: string): string {
   const key = `${file}\0${stats.size}\0${stats.mtimeMs}`;
   const known = HASH_CACHE.get(key);
   if (known) return known;
-  const hash = crypto.createHash("sha256");
-  const fd = fs.openSync(file, "r");
-  try {
-    const buffer = Buffer.allocUnsafe(4 * 1024 * 1024);
-    for (let read = fs.readSync(fd, buffer, 0, buffer.length, null); read > 0; read = fs.readSync(fd, buffer, 0, buffer.length, null)) hash.update(buffer.subarray(0, read));
-  } finally {
-    fs.closeSync(fd);
-  }
-  const digest = hash.digest("hex");
+  const digest = sha256FileChunked(file);
   HASH_CACHE.set(key, digest);
   return digest;
 }

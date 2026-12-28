@@ -7,45 +7,10 @@ mod common;
 use aideos_render::{Format, RenderError, Renderer, StageBackend};
 use serde_json::{json, Value};
 
-use common::{at, pixel};
+use common::{at, cube, mesh_bytes, pixel, Part};
 
 /// The film background, #0B0D10.
 const BACKGROUND: [u8; 4] = [0x0B, 0x0D, 0x10, 0xFF];
-
-/// One synthetic part: positions (x, y, z per vertex), normals, optional uvs and indices.
-struct Part {
-    id: &'static str,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    uvs: Option<Vec<[f32; 2]>>,
-    indices: Vec<u32>,
-}
-
-/// Encodes parts as the AIDMESH format 1 file.
-fn mesh_bytes(parts: &[Part]) -> Vec<u8> {
-    let mut out = b"AIDMESH\x01".to_vec();
-    out.extend((parts.len() as u32).to_le_bytes());
-    for p in parts {
-        out.extend((p.positions.len() as u32).to_le_bytes());
-        out.extend((p.indices.len() as u32).to_le_bytes());
-        out.extend(u32::from(p.uvs.is_some()).to_le_bytes());
-    }
-    for p in parts {
-        for v in &p.positions {
-            v.iter().for_each(|f| out.extend(f.to_le_bytes()));
-        }
-        for v in &p.normals {
-            v.iter().for_each(|f| out.extend(f.to_le_bytes()));
-        }
-        if let Some(uvs) = &p.uvs {
-            for v in uvs {
-                v.iter().for_each(|f| out.extend(f.to_le_bytes()));
-            }
-        }
-        p.indices.iter().for_each(|i| out.extend(i.to_le_bytes()));
-    }
-    out
-}
 
 /// A scene description: parts, drawables, optional custom graph/channels/camera and stage extras.
 struct Scene {
@@ -58,8 +23,8 @@ struct Scene {
     after: Vec<Value>,
     before: Vec<Value>,
     opacity: Option<f64>,
-    camera: (f64, f64, f64),
-    camera_override: Option<Value>,
+    /// The camera channels of the scene; the default is a camera centred on the stage at zoom 1.
+    camera: Value,
     frames: u32,
     assets: Vec<Value>,
     /// The `/13` lit look of the stage node, when set.
@@ -77,8 +42,12 @@ impl Scene {
             after: Vec::new(),
             before: Vec::new(),
             opacity: None,
-            camera: (960.0, 960.0, 1.0),
-            camera_override: None,
+            camera: json!({
+                "centerX": [{"frame": 0, "value": 960.0}],
+                "centerY": [{"frame": 0, "value": 960.0}],
+                "zoom": [{"frame": 0, "value": 1.0}],
+                "rotation": [{"frame": 0, "value": 0}],
+            }),
             frames: 3,
             assets: Vec::new(),
             lit: None,
@@ -98,11 +67,7 @@ impl Scene {
         } else {
             self.nodes.clone()
         };
-        let parts: Vec<Value> = self
-            .parts
-            .iter()
-            .map(|p| json!({"id": p.id, "vertices": p.positions.len(), "indices": p.indices.len(), "uv": p.uvs.is_some()}))
-            .collect();
+        let parts: Vec<Value> = self.parts.iter().map(Part::declare).collect();
         let mut assets = vec![
             json!({"kind": "mesh", "id": "stage-mesh", "path": "meshes/stage.mesh", "parts": parts}),
         ];
@@ -126,14 +91,7 @@ impl Scene {
         let mut stage = self.before.clone();
         stage.push(stage3d);
         stage.extend(self.after.clone());
-        let camera = self.camera_override.clone().unwrap_or_else(|| {
-            json!({
-                "centerX": [{"frame": 0, "value": self.camera.0}],
-                "centerY": [{"frame": 0, "value": self.camera.1}],
-                "zoom": [{"frame": 0, "value": self.camera.2}],
-                "rotation": [{"frame": 0, "value": 0}],
-            })
-        });
+        let camera = self.camera.clone();
         let mut doc = json!({
             "schema": "aideos.render/2",
             "film": {"id": "stage3d-test", "fps": 30, "durationFrames": 6},
@@ -173,52 +131,11 @@ fn toon(id: &str, part: &str, side: &str) -> Value {
 
 /// A triangle facing the camera (counter-clockwise seen from +z) with the given corners in world units at depth z.
 fn triangle(id: &'static str, corners: [[f32; 2]; 3], z: f32, normal: [f32; 3]) -> Part {
-    Part {
+    Part::Triangles {
         id,
         positions: corners.iter().map(|c| [c[0], c[1], z]).collect(),
         normals: vec![normal; 3],
-        uvs: None,
         indices: vec![0, 1, 2],
-    }
-}
-
-/// A closed 3D cube centered at the origin with half-size `h` and smooth outward corner normals (for ink extrusion).
-fn cube(id: &'static str, h: f32) -> Part {
-    let s = 1.0_f32 / 3.0_f32.sqrt();
-    let corners = [
-        [-h, -h, h],
-        [h, -h, h],
-        [h, h, h],
-        [-h, h, h],
-        [-h, -h, -h],
-        [h, -h, -h],
-        [h, h, -h],
-        [-h, h, -h],
-    ];
-    let normals = [
-        [-s, -s, s],
-        [s, -s, s],
-        [s, s, s],
-        [-s, s, s],
-        [-s, -s, -s],
-        [s, -s, -s],
-        [s, s, -s],
-        [-s, s, -s],
-    ];
-    let indices = vec![
-        0, 1, 2, 0, 2, 3, // +z front
-        5, 4, 7, 5, 7, 6, // -z back
-        4, 0, 3, 4, 3, 7, // -x left
-        1, 5, 6, 1, 6, 2, // +x right
-        3, 2, 6, 3, 6, 7, // +y top
-        4, 5, 1, 4, 1, 0, // -y bottom
-    ];
-    Part {
-        id,
-        positions: corners.to_vec(),
-        normals: normals.to_vec(),
-        uvs: None,
-        indices,
     }
 }
 
@@ -485,7 +402,7 @@ fn stage3d_follows_animated_camera_pan_and_zoom() {
         [0.0, 0.0, 1.0],
     ));
     scene.drawables.push(toon("marker", "marker", "front"));
-    scene.camera_override = Some(json!({
+    scene.camera = json!({
         "centerX": [
             {"frame": 0, "value": 960, "ease": "hold"},
             {"frame": 2, "value": 1260, "ease": "hold"},
@@ -497,7 +414,7 @@ fn stage3d_follows_animated_camera_pan_and_zoom() {
             {"frame": 4, "value": 2.0}
         ],
         "rotation": [{"frame": 0, "value": 0}],
-    }));
+    });
     let renderer = scene.renderer("camera-pan-zoom");
 
     let f0 = renderer.render_frame(Format::Long, 0).unwrap();

@@ -188,7 +188,6 @@ function Words({ text, onText, hint, ideas = [], action, write, onSave, free, ch
   );
 }
 
-// A new comment.
 function Draft({ comments, draft }: { comments: FilmComments; draft: DraftComment }) {
   const { scenes, words } = comments;
   const isPart = draft.toSec !== undefined;

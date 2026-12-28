@@ -38,12 +38,12 @@ import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/rec
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
-import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
-import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { bindLookContract, contractErrors, cameraTargetsFor, realizeLookContract, type PlanItem } from "../lookPlan/contract";
+import { designDir, designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
+import { readTimedWords } from "../timedWords";
 
 
 /** The outcome of one build, as written to design/status.json. */
@@ -86,10 +86,6 @@ export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" v
 </svg>
 `;
 
-export function designDir(filmId: string): string {
-  return path.join(resolvePackageDir(filmId), "design");
-}
-
 // Reads a film's last build status, or null when it has never been built.
 export function readDesignStatus(filmId: string): DesignBuildStatus | null {
   const file = path.join(designDir(filmId), "status.json");
@@ -109,7 +105,7 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
-    const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+    const words = readTimedWords(wordsFile);
     const cues = createCues(narrationTimingForFilm(film, words), film.fps);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
@@ -149,11 +145,6 @@ export function bindDesignLook(film: Film, spec: DesignSpec, words: TimedWord[],
   ]));
   const cues = createCues(narrationTimingForFilm(film, words), film.fps, options);
   return bindLookContract(film, spec, plan, { idsByAsset, cues, choices: readVisualChoices(film.id)?.shots ?? {}, collapsed: options.collapsed });
-}
-
-// Preserves the existing validation interface while deriving its errors from the contract ledger.
-export function checkDesignAgainstLook(film: Film, spec: DesignSpec, words: TimedWord[], pkg: string, plan: LookPlan, options: { collapsed?: ReadonlyMap<string, number> } = {}): string[] {
-  return bindDesignLook(film, spec, words, pkg, plan, options).errors;
 }
 
 function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
@@ -273,8 +264,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     }
   } catch (error) { return fail([error instanceof Error ? error.message : String(error)]); }
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = buildFilm.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+  const words = buildFilm.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
 
   // Legacy packages without a plan still build; new production runs always require one first.
   let lookPlan: LookPlan | undefined;
@@ -315,11 +305,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = (spec.camera ?? []).map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus }));
-    cameraTargets = (lookPlan?.film.camera ?? []).map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * buildFilm.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(lookPlan?.film.camera ?? [], authoredPoses, cues, buildFilm.fps);
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
@@ -413,7 +399,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       if (reelFilm) {
         const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
         const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
-        const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
+        const reelWords = readTimedWords(reelWordsFile);
         const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.

@@ -42,7 +42,7 @@ export function narration(texts: string[], durations: number[], dir = ""): Produ
     const tokens = text.split(/\s+/);
     const words = tokens.map((word, k) => ({ word, punctuated_word: word, start: k * duration / tokens.length, end: (k + 1) * duration / tokens.length }));
     cursor += duration;
-    return { text, duration, startOffset, words, utterances: [] };
+    return { text, duration, startOffset, words };
   });
   const words = segments.flatMap((s) => s.words.map((w) => ({ ...w, start: s.startOffset + w.start, end: s.startOffset + w.end })));
   return { segments, words, shotDurations: durations, totalAudioDuration: cursor,

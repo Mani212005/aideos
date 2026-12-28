@@ -12,6 +12,7 @@ import { type Film, filmSchema } from "../../../src/dl/schema";
 import { newProjectFilmTheme } from "../../../src/projectTheme";
 import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
+import { slugify } from "../../scriptIntake";
 import { hasFilm, readFilm, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
 import { readActiveFilmId, setActiveFilm } from "../../pipeline/generatedFiles";
@@ -79,10 +80,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
         sendJson(res, 400, { error: 'Project title is required.' });
         return;
       }
-      const cleanId = (id || title)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
+      const cleanId = slugify(id || title);
 
       if (!FILM_ID.test(cleanId)) {
         sendJson(res, 400, { error: `"${cleanId}" is not a valid project ID (lowercase alphanumeric and hyphens).` });

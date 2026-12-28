@@ -7,7 +7,8 @@
 import { useId, type ReactNode } from "react";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { cn } from "../ui";
-import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../../../../backend/team/types";
 import { effortsFor } from "../../../../backend/agentRun/connectionTypes";
 import { OtherModel } from "./OtherModel";
 import { effortWord, inSentence, modelsToShow, seatWords, whyNot, withEffort, withModel } from "./teamWords";
@@ -51,13 +52,6 @@ function Column({ title, choices, className, children }: { title: string; choice
       {children}
     </div>
   );
-}
-
-/** Who works. Without a model or a thinking level the maker's own choice counts. */
-export interface Seat {
-  agent: AgentId;
-  model?: string;
-  effort?: string;
 }
 
 export interface SeatPickerProps {

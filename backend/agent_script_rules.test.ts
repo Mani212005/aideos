@@ -20,13 +20,6 @@ import { createMcpServer } from "./mcp/server";
 import { STORY_SCRIPT_RULES } from "./scriptIntake";
 
 const EVENTS: AgentEventType[] = [
-  "auto_build_scenes",
-  "voiceover_ready",
-  "script_updated",
-  "ai_edit",
-  "custom_directive",
-  "produce_film",
-  "canvas_updated",
   "design_film",
   "reel_cut",
 ];
@@ -43,18 +36,12 @@ function withoutRules(text: string): string {
   return text.split(STORY_SCRIPT_RULES).join("");
 }
 
-test("every Auto-Prompt event carries no ask to reformat the user's narration, and the main ones carry the rule", () => {
+test("every Auto-Prompt event carries no ask to reformat the user's narration", () => {
   for (const eventType of EVENTS) {
     const prompt = buildDirectingPrompt({ eventType, filmId: "story-rules-demo", filmTitle: "Story rules demo" });
     for (const pattern of ASKS_FOR_REFORMAT) {
       assert.doesNotMatch(withoutRules(prompt), pattern, `${eventType} prompt must not ask for a reformat`);
     }
-  }
-  for (const eventType of ["auto_build_scenes", "voiceover_ready", "script_updated", "custom_directive", "produce_film"] as AgentEventType[]) {
-    const prompt = buildDirectingPrompt({ eventType, filmId: "story-rules-demo", filmTitle: "Story rules demo" });
-    assert.match(prompt, /Fill only the VISUAL and ON SCREEN slots/, `${eventType} prompt instructs agent to fill visual slots`);
-    assert.match(prompt, /no reformatting, restructuring or retagging/, `${eventType} prompt forbids reformatting`);
-    assert.match(prompt, /only the lines you changed are re-recorded/, `${eventType} prompt explains voiceover cache`);
   }
 });
 

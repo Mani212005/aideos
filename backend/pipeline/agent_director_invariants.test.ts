@@ -87,7 +87,6 @@ test("Agent Director: compiles 67-beat script across 16 sections without invaria
       duration: dur,
       startOffset: shotDurations.slice(0, i).reduce((a, b) => a + b, 0),
       words: [],
-      utterances: [],
     });
   }
 
@@ -139,7 +138,6 @@ test("Agent Director: handles boundary case of 1 section (satisfying min 2 nodes
     text: `Narration beat ${i + 1}`,
     duration: dur,
     words: [],
-    utterances: [],
     startOffset: durations.slice(0, i).reduce((a, b) => a + b, 0),
   }));
 
@@ -166,7 +164,6 @@ test("Agent Director: handles boundary case of 32 sections (capping nodes to 24 
       text: `Narration for section ${s}`,
       duration: dur,
       words: [],
-      utterances: [],
       startOffset: (s - 1) * 4.0,
     });
   }

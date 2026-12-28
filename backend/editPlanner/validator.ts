@@ -22,6 +22,7 @@ import {
 } from "../../src/dl/layeredSchema";
 import { shotSchema } from "../../src/dl/schema";
 import { editProgramSchema, type EditOp } from "./schema";
+import { errorMessage } from "../fsErrors";
 import { applyEditProgram } from "./interpreter";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 
@@ -273,7 +274,7 @@ export function validateEditProgram(
       errors.push(`Simulation failed for ${rej.op.op}: ${rej.reason}`);
     }
   } catch (err: unknown) {
-    const dryRunError = err instanceof Error ? err.message : String(err);
+    const dryRunError = errorMessage(err);
     errors.push(`Dry-run simulation failed: ${dryRunError}`);
   }
 

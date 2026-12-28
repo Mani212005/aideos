@@ -21,7 +21,6 @@
   /* The one blue of the day; at night the same places turn to warm gold. */
   --nb-primary: #3452ae;
   --nb-primary-ink: #ffffff;
-  --nb-on-bright: #000000;
   --nb-select: #3452ae;
   --nb-select-text: var(--nb-select);
   --nb-select-ink: #ffffff;

@@ -8,15 +8,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
-import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
-import { runFixtureProduction } from "../testSupport/fixtureProduction";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
-import { journeyRequest, writeSceneDesign } from "./sceneFilm";
+import { designedSceneFilm } from "./sceneFilm";
+import { inStudio } from "../testSupport/inStudio";
 
 const SLUG = "undo-asks";
 const packageDir = () => path.join(getVideosDir(), SLUG);
@@ -42,51 +38,29 @@ const newLamp = (scale: string) => [
 ];
 
 journey("Undo asks first and is final: the arrow, the keys and the chat open one window, and each yes takes back one whole step", async (ctx) => {
-  const chrome = findChromeBinary();
-  if (!chrome) throw new Error("Chrome is needed for this journey");
-  const request = journeyRequest(SLUG, { formats: ["long"], stopAfter: "assemble" });
-  await runFixtureProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(SLUG);
-  assert.equal(buildDesign(SLUG, "hand-built").state, "passed");
-  assert.equal((await runFixtureProduction(request)).status, "stopped");
+  await designedSceneFilm(SLUG);
 
-  const bin = path.join(ctx.workDir, "bin");
-  installFakeClaude(bin);
-  const realMakersBack = onlyFakeClaude(bin);
-  const server = await startEditor(getVideosDir());
-  realMakersBack();
-  const page = await StudioPage.open(chrome);
-  const WINDOW = `document.querySelector('[role="dialog"]')`;
-  const windowText = () => page.eval<string>(`${WINDOW}?.innerText ?? ""`);
-  const undoKeys = () => page.eval(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }))`);
-  const press = async (key: "Escape" | "Tab" | "Enter") => {
-    const windowsVirtualKeyCode = { Escape: 27, Tab: 9, Enter: 13 }[key];
-    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode, ...(key === "Enter" ? { text: "\r" } : {}) });
-    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
-  };
-  const ARROW = `document.querySelector('header button[aria-label="Undo"]')`;
-  const undone = () => page.eval<number>(`[...document.querySelectorAll('[data-testid="chat-change"]')].filter((card) => card.innerText.includes("Undone.")).length`);
-  const saved = () => page.waitFor(`[...document.querySelectorAll("button")].some((button) => (button.title || "").startsWith("Save the project") && button.textContent.trim() === "Saved")`, "the save", 15_000);
-  let asked = 0;
-  /** Sends the agent to work with these tool calls and returns what it said. */
-  const ask = async (name: string, steps: unknown[]): Promise<string> => {
-    await page.focus('[data-testid="chat-field"]');
-    await page.typeText(`use the tools ${JSON.stringify(steps)}`);
-    await page.clickButton("Send (Enter)");
-    asked += 1;
-    await page.waitFor(`document.querySelectorAll('[data-chat-state="answered"]').length === ${asked}`, name, 60_000);
-    const answer = await page.eval<string>(`[...document.querySelectorAll('[data-chat-state="answered"]')].pop().innerText`);
-    assert.doesNotMatch(answer, /Nothing was changed/, `${name}: a change was refused`);
-    assert.equal(await page.eval(`document.querySelectorAll('[data-testid="chat-change"]').length`), asked, `${name}: the film did not change. ${answer}`);
-    return answer;
-  };
+  await inStudio(ctx.workDir, SLUG, async ({ page }) => {
+    const WINDOW = `document.querySelector('[role="dialog"]')`;
+    const windowText = () => page.eval<string>(`${WINDOW}?.innerText ?? ""`);
+    const undoKeys = () => page.eval(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }))`);
+    const ARROW = `document.querySelector('header button[aria-label="Undo"]')`;
+    const undone = () => page.eval<number>(`[...document.querySelectorAll('[data-testid="chat-change"]')].filter((card) => card.innerText.includes("Undone.")).length`);
+    const saved = () => page.waitFor(`[...document.querySelectorAll("button")].some((button) => (button.title || "").startsWith("Save the project") && button.textContent.trim() === "Saved")`, "the save", 15_000);
+    let asked = 0;
+    /** Sends the agent to work with these tool calls and returns what it said. */
+    const ask = async (name: string, steps: unknown[]): Promise<string> => {
+      await page.focus('[data-testid="chat-field"]');
+      await page.typeText(`use the tools ${JSON.stringify(steps)}`);
+      await page.clickButton("Send (Enter)");
+      asked += 1;
+      await page.waitFor(`document.querySelectorAll('[data-chat-state="answered"]').length === ${asked}`, name, 60_000);
+      const answer = await page.eval<string>(`[...document.querySelectorAll('[data-chat-state="answered"]')].pop().innerText`);
+      assert.doesNotMatch(answer, /Nothing was changed/, `${name}: a change was refused`);
+      assert.equal(await page.eval(`document.querySelectorAll('[data-testid="chat-change"]').length`), asked, `${name}: the film did not change. ${answer}`);
+      return answer;
+    };
 
-  try {
-    await page.goto(server.url);
-    await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(SLUG)})`);
-    await page.goto(`${server.url}#cut`);
-    await page.reload();
-    await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.innerText.includes("Claude, ready")`, "Claude to be ready");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the film");
     assert.equal(await page.eval(`${ARROW}.disabled`), true, "there is nothing to undo yet");
 
@@ -118,12 +92,12 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     assert.match(await windowText(), /^Undo "use the tools [^]*The film goes back to how it was before\.\s+This can't be reverted\.[^]*Cancel\s+Undo$/);
     await undoKeys();
     assert.equal(await page.eval(`document.querySelectorAll('[role="dialog"]').length`), 1);
-    await press("Escape");
+    await page.key("Escape");
     await page.waitFor(`!${WINDOW}`, "Escape to close the window");
     await page.eval(`${ARROW}.focus(), ${ARROW}.click()`);
     await page.waitFor(WINDOW, "the window of the arrow");
     assert.equal(await page.eval(`document.activeElement.textContent`), "Cancel");
-    await press("Enter");
+    await page.key("Enter");
     await page.waitFor(`!${WINDOW}`, "Cancel to close the window");
     assert.equal(await page.eval(`document.activeElement === ${ARROW}`), true, "the focus did not go back to the arrow");
     assert.deepEqual(filesNow(), afterDrawing, "Cancel changed something");
@@ -137,8 +111,8 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     assert.equal(await undone(), 1);
     await undoKeys();
     await page.waitFor(WINDOW, "the window for the step before");
-    await press("Tab");
-    await press("Enter");
+    await page.key("Tab");
+    await page.key("Enter");
     await page.waitFor(`!${WINDOW}`, "the second Undo");
     assert.deepEqual(filesNow(), afterHand, "Undo of a new drawing");
     assert.equal(await undone(), 2);
@@ -158,8 +132,5 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     assert.deepEqual(readFilm(SLUG), untouched);
     assert.equal(await page.eval(`${ARROW}.disabled`), true);
     assert.equal(await page.eval(`[...document.querySelectorAll("button")].some((button) => /redo/i.test(button.title + button.ariaLabel + button.textContent))`), false);
-  } finally {
-    await page.close();
-    server.stop();
-  }
+  });
 });

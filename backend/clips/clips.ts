@@ -8,10 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
-import { assetFiles, assetIdSchema, singleLine, type AssetRecord } from "../assets/schema";
+import { assetFiles, assetIdSchema, sha256Schema, singleLine, type AssetRecord } from "../assets/schema";
 import { acceptedExtension, hashFile, readAsset, addAsset } from "../assets/store";
 import { headEntry, readRightsLog } from "../assets/rights";
 import { readFilm, wireFootageIntoFilm } from "../pipeline/filmStore";
+import { writeJsonAtomic } from "../fsAtomic";
 
 /** The schema tag of a take record. */
 export const CLIP_SCHEMA = "aideos.clip/1";
@@ -53,7 +54,6 @@ export class ClipRefusal extends Error {
 /** A shot id as a folder name: letters, digits, dashes and underscores only, so it can never leave `clips/`. */
 const SHOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
 
 /** The record written for each take. */
 export const clipTakeSchema = z.strictObject({
@@ -149,15 +149,6 @@ function takeFile(shot: string, take: number): string {
 // The pin path of a shot, relative to the package.
 function pinFile(shot: string): string {
   return `${CLIPS_DIR}/${shot}/pin.json`;
-}
-
-// Writes a file inside a package atomically (a temporary file, then one rename), creating its folder.
-function writeAtomic(pkg: string, rel: string, text: string): void {
-  const target = path.join(pkg, rel);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, text);
-  fs.renameSync(temp, target);
 }
 
 /** How long a hand-over waits for another hand-over or pin of the same shot to finish, in milliseconds. */
@@ -345,7 +336,7 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
         createdAt: new Date().toISOString(),
         addedBy,
       });
-      writeAtomic(pkg, takeFile(input.shot, number), `${JSON.stringify(take, null, 2)}\n`);
+      writeJsonAtomic(path.join(pkg, takeFile(input.shot, number)), take);
     }
     let pinError: string | null = null;
     if (input.pin === true) {
@@ -386,7 +377,7 @@ function pinHeld(pkg: string, film: string, shot: string, take: number): ClipPin
   const master = `videos/${film}/${assetFiles(asset.id, asset.extension, asset.kind).master}`;
   wireFootageIntoFilm(film, shot, master, "");
   const pin: ClipPin = clipPinSchema.parse({ schema: CLIP_PIN_SCHEMA, shot, take, assetId: record.assetId, sha256: record.sha256, pinnedAt: new Date().toISOString() });
-  writeAtomic(pkg, pinFile(shot), `${JSON.stringify(pin, null, 2)}\n`);
+  writeJsonAtomic(path.join(pkg, pinFile(shot)), pin);
   return pin;
 }
 

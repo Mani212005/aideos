@@ -1,7 +1,7 @@
 /**
  * File Description: The node-graph canvas of the Render IR emitter (native renderer Phase 2, P2.2b): lowers `CanvasGraph.tsx` into one generated SVG asset in canvas units plus the tracks that animate it, and gives the camera `camAt` solves as IR camera keyframes. Every number is read from the modules the Remotion render reads (`camera.ts` for the timeline, camera, arrivals and edge paths, `motion.ts` for the entrance curve, `tokens.ts` for the accent and muted colours), and each piece of the component is drawn as Chrome draws it: a card is its 145 degree gradient under its border (Chrome draws the `1.5px` border at 1 px, centred on its own band so the rounded corners match), its CSS `box-shadow` list becomes SVG filter shadows (blur radius / 2 as the deviation, outer shadows cut out of the box, inset ones kept inside the padding box), its text is laid out as the flex column lays it out (packed from the top when it overflows, as Chrome does), and the live state, the entrance, the beacon pulse, the breathing glow and the travelling packets are element, colour and dash offset tracks sampled per frame. Remotion's `interpolateColors` rounding is reproduced so a border's colour matches frame for frame. The card's `backdrop-filter` is drawn as Chrome draws it: a copy of what lies behind it (the canvas colour and the edges that pass under it) clipped to its box and mirrored at the box's edges, blurred and cut to the rounded box. While the canvas is dimmed under a panel (opacity below 1) it is the card's backdrop root, so the copy then leaves out the colour under the canvas (P2.4d). A card that overlaps an earlier card blurs it too: each card is drawn by `drawCard` under an id prefix, and the earlier cards it overlaps are drawn into its backdrop copy (un-lifted, each with its own backdrop; the measured shapes are a card over one earlier card under any camera angle and a chain of three on a flat or top-down camera, every other cluster stays on Remotion). A later card lit alone over its resting earlier card is refused (`nodeGraphCanvasReasons`): it measured under the 0.995 bar. Seen through a CSS 3D camera angle (P2.3: `isometric`, `cinematic-tilt`, `low-angle`, `orbit`), the canvas also gets an `aideos.render/10` projection: the angle's perspective and transform functions (`cameraAngleView` of camera.ts) as a 4 x 4 per frame where it changes, with the edges grouped as one composited layer and each card as a layer drawn through its render surface, their bounds laid out as Chrome lays them out (a card's border box grown by its box shadows; the edges' `<svg>` box joined with each painted path's stroke bounds).
  * Inputs and outputs: a node-graph film, its timeline, a format, the text measurer and the frame clock -> the canvas SVG source, its element ids, element and colour tracks, the canvas opacity track, the camera keyframes and, for a camera angle, the projection with its layers.
- * Used by: backend/renderIr/emit.ts (build, for every node-graph film).
+ * Used by: backend/renderIr/emitStageArt.ts (the canvas of every node-graph film), backend/renderIr/emitSupport.ts (the support reasons).
  */
 
 import { camAt, cameraAngleView, edgePath, nodeArrivals, shotAt, type CameraAngleStep, type TimedShot } from "../../src/dl/camera";
@@ -9,7 +9,7 @@ import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { stageCenterY } from "../../src/dl/fullScreenHeroLayout";
 import type { Film, Shot } from "../../src/dl/schema";
 import { accentAt } from "../../src/dl/tokens";
-import { cssColor, linearKeyframes } from "./irValues";
+import { cssColor, linearKeyframes, snapBox } from "./irValues";
 import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
 import type { LineMetrics, MeasureRun } from "./emitTypes";
 
@@ -431,8 +431,7 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
 
     // The tag chip and the beacon, centred in the tag row.
     // Blink paints a box at whole pixels (its edges rounded), so the chip's fractional width (its text run) is snapped.
-    const snap = (b: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.x + b.w) - Math.round(b.x), h: Math.round(b.y + b.h) - Math.round(b.y) });
-    const chipBox = snap({ x: contentX, y: tops[0] + (rowH - chipH) / 2, w: chipW, h: chipH });
+    const chipBox = snapBox(contentX, tops[0] + (rowH - chipH) / 2, chipW, chipH);
     parts.push(`<rect id="${id(`${p}-chip`)}" ${rect(chipBox, 6)} fill="#FFFFFF" fill-opacity="1"/>`);
     colorTrack(`${p}-chip`, "fill", (f) => (live(node.id, f) ? accentAt(accent, 0.16) : "rgba(255, 255, 255, 0.06)"));
     const chipBorder = { x: chipBox.x + 0.5, y: chipBox.y + 0.5, w: chipBox.w - 1, h: chipBox.h - 1 };

@@ -11,20 +11,9 @@ import path from "node:path";
 import test from "node:test";
 import { startEditor } from "./testSupport/studioDriver";
 import { FILMS_DIR, readActiveFilmSource, restoreActiveFilmSource } from "./pipeline/filmStore";
-import { encodeWav } from "./pcm";
+import { ensureFixtureAudio } from "./testSupport/fixtureAudio";
 
 const FILM_ID = "asset-guard-live";
-const FIXTURE_AUDIO = path.resolve(process.cwd(), "test_fixtures", "test_audio.wav");
-
-/** Makes sure the real audio file the accepted save points at exists, since *.wav is gitignored and only audio.test.ts would otherwise create it. */
-function ensureFixtureAudio(): void {
-  if (fs.existsSync(FIXTURE_AUDIO)) return;
-  fs.mkdirSync(path.dirname(FIXTURE_AUDIO), { recursive: true });
-  const sampleRate = 48000;
-  const samples = new Float32Array(sampleRate * 2);
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.5;
-  fs.writeFileSync(FIXTURE_AUDIO, encodeWav(samples, sampleRate));
-}
 
 /** A minimal valid film whose one audio clip points at `src`. */
 function filmWithAudio(src: string) {

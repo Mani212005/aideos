@@ -2,7 +2,7 @@
 // Inputs and outputs: an AudioPlan (voiceover, music and effect clips with placement and gain) and the film duration -> a stereo f32 buffer, its peak and clipped-sample count, and a WAV file.
 // Used by: src/encode.rs, src/main.rs, tests/encode.rs.
 
-use crate::probe::{command_output, probe_cancellable};
+use crate::probe::{command_output, is_cancelled, probe_cancellable};
 use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 /// The mix sample rate: every clip is resampled to it, and the muxed AAC track uses it.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -391,15 +391,9 @@ fn decode_clip(
         path: path.to_path_buf(),
         message,
     };
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(AudioError::Cancelled);
-    }
     let facts = probe_cancellable(&tools.ffprobe, path, cancel)
         .map_err(&fail)?
         .ok_or(AudioError::Cancelled)?;
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(AudioError::Cancelled);
-    }
     let channels = facts
         .audio()
         .ok_or_else(|| fail("has no audio stream".to_string()))?
@@ -491,14 +485,14 @@ pub(crate) fn mix_plan_cancellable(
             "the film duration must be above 0".to_string(),
         ));
     }
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if is_cancelled(cancel) {
         return Err(AudioError::Cancelled);
     }
     validate_plan(plan, total_sec)?;
     let total_samples = (total_sec * SAMPLE_RATE as f64).round() as usize;
     let mut decoded: Vec<(usize, Decoded)> = Vec::with_capacity(plan.clips.len());
     for clip in &plan.clips {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        if is_cancelled(cancel) {
             return Err(AudioError::Cancelled);
         }
         let start = (clip.start_sec * SAMPLE_RATE as f64).round() as usize;
@@ -526,7 +520,7 @@ pub(crate) fn mix_plan_cancellable(
             });
         decoded.push((start, decode_clip(tools, clip, path, duration_sec, cancel)?));
     }
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if is_cancelled(cancel) {
         return Err(AudioError::Cancelled);
     }
     let speech = match &plan.speech {

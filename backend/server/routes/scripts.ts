@@ -125,7 +125,7 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
   // Handle /api/parse-script-scenes (Intelligently construct shots, visual directions & nodes from screenplay)
   if (url === '/api/parse-script-scenes' && req.method === 'POST') {
     void readBody(req).then(async (body) => {
-      const { script, targetDurationSec, projectId = "kvcache" } = (body as ParseScriptScenesBody | null) || {};
+      const { script, targetDurationSec, projectId } = (body as ParseScriptScenesBody | null) || {};
       if (!projectId || !FILM_ID.test(projectId)) {
         sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
         return;

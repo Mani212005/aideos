@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type test from "node:test";
 import type { Film } from "../../src/dl/schema";
+import { REPO_ROOT } from "../paths";
 import { readFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 
@@ -35,6 +36,15 @@ export function filmFrom(t: test.TestContext, fixture: string, prefix: string): 
   fs.rmSync(path.join(pkg, "visuals/generated"), { recursive: true, force: true });
   t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
   return { id, pkg };
+}
+
+/** Puts a copy of hello-scene, a film without a design, into the throwaway videos directory under the given film name; returns its folder. */
+export function helloScene(film: string): string {
+  const folder = path.join(getVideosDir(), film);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), folder, { recursive: true });
+  const file = path.join(folder, "film.json");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
+  return folder;
 }
 
 /** The AnalogyInset sources of a shot in the film as stored. */

@@ -7,7 +7,7 @@ mod common;
 use aideos_render::{Format, Renderer};
 use serde_json::{json, Value};
 
-use common::{at, pixel};
+use common::{at, mesh_bytes, pixel, Part};
 
 /// The film background, #0B0D10.
 const BACKGROUND: [u8; 4] = [0x0B, 0x0D, 0x10, 0xFF];
@@ -21,77 +21,6 @@ const PAPER_LINEAR: [f64; 3] = [
 const PAPER: [u8; 4] = [10, 10, 11, 255];
 /// The lit white of the cel toon material at this normal and light (band 2).
 const CEL: [u8; 4] = [248, 248, 248, 255];
-
-/// One synthetic part: triangles, a dot sample field (positions, normals, ranks) or line segment end points.
-enum Part {
-    Triangle {
-        id: &'static str,
-        corners: [[f32; 3]; 3],
-    },
-    Points {
-        id: &'static str,
-        samples: Vec<([f32; 3], f32)>,
-    },
-    Lines {
-        id: &'static str,
-        ends: Vec<[f32; 3]>,
-    },
-}
-
-impl Part {
-    /// The part's IR declaration.
-    fn declare(&self) -> Value {
-        match self {
-            Part::Triangle { id, .. } => {
-                json!({"id": id, "vertices": 3, "indices": 3, "uv": false})
-            }
-            Part::Points { id, samples } => {
-                json!({"id": id, "kind": "points", "vertices": samples.len(), "indices": 0, "uv": false})
-            }
-            Part::Lines { id, ends } => {
-                json!({"id": id, "kind": "lines", "vertices": ends.len(), "indices": 0, "uv": false})
-            }
-        }
-    }
-}
-
-/// Encodes parts as the AIDMESH format 1 file (flag bit 4: points, bit 5: lines).
-fn mesh_bytes(parts: &[Part]) -> Vec<u8> {
-    let mut out = b"AIDMESH\x01".to_vec();
-    out.extend((parts.len() as u32).to_le_bytes());
-    for p in parts {
-        let (v, i, flags) = match p {
-            Part::Triangle { .. } => (3, 3, 0u32),
-            Part::Points { samples, .. } => (samples.len(), 0, 16),
-            Part::Lines { ends, .. } => (ends.len(), 0, 32),
-        };
-        out.extend((v as u32).to_le_bytes());
-        out.extend((i as u32).to_le_bytes());
-        out.extend(flags.to_le_bytes());
-    }
-    let floats =
-        |out: &mut Vec<u8>, values: &[f32]| values.iter().for_each(|f| out.extend(f.to_le_bytes()));
-    for p in parts {
-        match p {
-            Part::Triangle { corners, .. } => {
-                corners.iter().for_each(|c| floats(&mut out, c));
-                (0..3).for_each(|_| floats(&mut out, &[0.0, 0.0, 1.0]));
-                [0u32, 1, 2]
-                    .iter()
-                    .for_each(|i| out.extend(i.to_le_bytes()));
-            }
-            Part::Points { samples, .. } => {
-                samples.iter().for_each(|(p, _)| floats(&mut out, p));
-                samples
-                    .iter()
-                    .for_each(|_| floats(&mut out, &[0.0, 0.0, 1.0]));
-                samples.iter().for_each(|(_, r)| floats(&mut out, &[*r]));
-            }
-            Part::Lines { ends, .. } => ends.iter().for_each(|e| floats(&mut out, e)),
-        }
-    }
-    out
-}
 
 /// A scene with one paper triangle (cel toon, dots paper) and optional dots and edges on it.
 struct Scene {
@@ -120,10 +49,7 @@ impl Scene {
     /// A paper triangle drawn in the given group treatment.
     fn new(group: &'static str) -> Scene {
         Scene {
-            parts: vec![Part::Triangle {
-                id: "paper",
-                corners: BIG,
-            }],
+            parts: vec![Part::triangle("paper", BIG)],
             default: "cel-v1",
             group,
             spans: Vec::new(),

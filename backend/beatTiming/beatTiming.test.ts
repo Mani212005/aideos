@@ -28,6 +28,7 @@ import { setBeatCuts, withoutBeatTiming } from "./record";
 import { shortAfterSave } from "./reel";
 import { registerBeatCommand } from "./cli";
 import { mapFrames, planBeats, type BeatPlanInput, type Span } from "./plan";
+import { encodeWav } from "../pcm";
 
 const FPS = 30;
 /** The package the test film lives in. */
@@ -41,16 +42,13 @@ interface TimedWord { word: string; start: number; end: number }
 
 // Writes narration as a tone under every word and true silence between them.
 function writeNarration(file: string, words: TimedWord[], seconds: number): void {
-  const samples = Math.round(seconds * SAMPLE_RATE), body = Buffer.alloc(44 + samples * 2);
-  body.write("RIFF", 0); body.writeUInt32LE(36 + samples * 2, 4); body.write("WAVEfmt ", 8); body.writeUInt32LE(16, 16);
-  body.writeUInt16LE(1, 20); body.writeUInt16LE(1, 22); body.writeUInt32LE(SAMPLE_RATE, 24); body.writeUInt32LE(SAMPLE_RATE * 2, 28);
-  body.writeUInt16LE(2, 32); body.writeUInt16LE(16, 34); body.write("data", 36); body.writeUInt32LE(samples * 2, 40);
+  const samples = new Float32Array(Math.round(seconds * SAMPLE_RATE));
   for (const { start, end } of words) {
-    for (let i = Math.round(start * SAMPLE_RATE); i < Math.min(samples, Math.round(end * SAMPLE_RATE)); i++) {
-      body.writeInt16LE(Math.round(9000 * Math.sin((2 * Math.PI * 220 * i) / SAMPLE_RATE)), 44 + i * 2);
+    for (let i = Math.round(start * SAMPLE_RATE); i < Math.min(samples.length, Math.round(end * SAMPLE_RATE)); i++) {
+      samples[i] = (9000 / 32767) * Math.sin((2 * Math.PI * 220 * i) / SAMPLE_RATE);
     }
   }
-  fs.writeFileSync(file, body);
+  fs.writeFileSync(file, encodeWav(samples, SAMPLE_RATE));
 }
 
 // Builds a narrated film of two chapters with its measured words beside the voice, and gives every synthetic track a steady beat.

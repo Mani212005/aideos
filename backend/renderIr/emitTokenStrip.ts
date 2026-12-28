@@ -1,16 +1,16 @@
 /**
  * File Description: The TokenStrip block of the Render IR emitter (devices.tsx `TokenStrip`, P2.5b): the refusal for a caption too wide for its column, the layout of the mono chips in a wrapping row with an optional label-style caption below, and the chips' and caption's nodes with the lit chips' entrance.
  * Inputs and outputs: a card's layout context, the block's tokens, lit chips and caption and the box it is laid out in (or the layout, format and stage for the width check) -> the strip's rows, height and entering group of nodes; or the reason the strip is not drawn natively.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { cssColor, hexAlpha, rgbHex } from "./irValues";
+import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
-import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_ADVANCE_EM, monoId, wrapCaption, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
@@ -23,7 +23,7 @@ export function tokenStripTooWide(block: { caption?: string }, layout: DLLayout,
   // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
   if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
   const available = panelColumnBox(layout, format, stage, captions).w;
-  const size = Number(layout.label().fontSize);
+  const size = layout.label();
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
   return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column, which is not measured against Remotion yet` : undefined;
 }
@@ -47,7 +47,7 @@ export function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; capt
     const textW = ctx.width_({ text, font, size, letterSpacing: 0 });
     return { text, textW, w: textW + 3 * g + 2 };
   });
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const labelM = ctx.metrics(font, labelSize);
   const caption = block.caption ? block.caption.toUpperCase() : "";
   const captionW = caption ? ctx.width_({ text: caption, font, size: labelSize, letterSpacing: 0.14 * labelSize }) : 0;
@@ -98,13 +98,10 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
     const cy = top + chip.y;
     // Blink paints a box's background and border pixel-snapped (each edge rounded to a whole pixel), so the 1 px border is one
     // crisp row; the text inside keeps its fractional position.
-    const bx = Math.round(cx);
-    const by = Math.round(cy);
-    const bw = Math.round(cx + chip.w) - bx;
-    const bh = Math.round(cy + L.chipH) - by;
+    const b = snapBox(cx, cy, chip.w, L.chipH);
     return [
-      { kind: "rect", id: `${key}-fill`, fill, radius, tracks: fillTracks, placement: { [ctx.format]: { x: bx, y: by, w: bw, h: bh } } },
-      { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: border, width: 1 }, placement: { [ctx.format]: { x: bx + 0.5, y: by + 0.5, w: bw - 1, h: bh - 1 } } },
+      { kind: "rect", id: `${key}-fill`, fill, radius, tracks: fillTracks, placement: { [ctx.format]: { x: b.x, y: b.y, w: b.w, h: b.h } } },
+      { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: border, width: 1 }, placement: { [ctx.format]: { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1, h: b.h - 1 } } },
       {
         kind: "text", id: `${key}-text`, text: chip.text, font: L.font, color: ink, align: "left", lineHeight: L.m.height / L.size, letterSpacing: 0, tracks: [],
         placement: { [ctx.format]: { x: cx + 1 + 1.5 * L.g, y: cy + 1 + L.g, w: chip.textW + L.size, h: L.m.height, fontSize: L.size } },
@@ -137,12 +134,5 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
     });
   });
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
+  return enteringGroup(ctx, id, from, children);
 }

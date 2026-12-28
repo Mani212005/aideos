@@ -15,7 +15,8 @@ import { addFakeAsset, filmUsingAssets, GREEN_SOURCE, makeRightsPackage } from "
 import { makeClip, runCli } from "../testSupport/assetFixtures";
 import { forAll, pick, randInt } from "../testSupport/propertyTest";
 import { AssetRefusal } from "./limits";
-import { declareRights, headEntry, readRightsLog, rightsLogPath, RIGHTS_CLASSES, type RightsDeclaration } from "./rights";
+import { declareRights, headEntry, readRightsLog, rightsLogPath, type RightsDeclaration } from "./rights";
+import { RIGHTS_CLASSES } from "./schema";
 import { assessFilmRights } from "./rightsGate";
 import { buildRightsManifest, rightsManifestPath } from "./rightsOutputs";
 import { readAsset, retireAsset } from "./store";

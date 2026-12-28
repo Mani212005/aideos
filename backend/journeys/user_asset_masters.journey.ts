@@ -9,19 +9,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { journeyRequest, writeSceneDesign } from "./sceneFilm";
 import { declareRights } from "../assets/rights";
 import { addAsset } from "../assets/store";
 import { addClip } from "../clips/clips";
-import { buildDesign } from "../designSpec/build";
 import { checkRenderPackage } from "../nativeRenderer";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import { createRenderJob, type Renderer } from "../renderJob";
 import { INTAKE_FORMS, makeClip, makeIntakeForm } from "../testSupport/assetFixtures";
-import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { getVideosDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 import type { NativeFormat } from "../renderIr/emit";
+import { designedSceneFilm } from "./sceneFilm";
 
 const SLUG = "footage-hero";
 
@@ -80,11 +78,7 @@ async function exportUntilDrawing(slug: string, workDir: string): Promise<string
 journey("user assets: a film whose scene plays the owner's pinned clip can be exported, and one whose clip is gone cannot", async ({ workDir }) => {
   const slug = "pinned-clip-export";
   try {
-    const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
-    await runProduction({ ...request, stopAfter: "look" });
-    writeSceneDesign(slug);
-    assert.equal(buildDesign(slug, "hand-built").state, "passed");
-    assert.equal((await runProduction(request)).status, "stopped");
+    await designedSceneFilm(slug);
     const pkg = path.join(getVideosDir(), slug), shot = readFilm(slug)!.shots[1].id;
     const { take, pinned, pinError } = await addClip(pkg, slug, { shot, file: makeClip(workDir, "own", { size: [320, 180], seconds: 12 }), prompt: "a paper glider", tool: "camera", pin: true });
     assert.ok(pinned, pinError ?? "the clip was not pinned");

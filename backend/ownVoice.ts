@@ -428,7 +428,7 @@ export function ownNarration(pkgDir: string, texts: readonly string[], part: Own
     });
     const duration = clock / rate - startOffset;
     const text = scene.map((part) => part.text).join(" ");
-    segments.push({ text, duration, startOffset, words: relative, utterances: [{ start: 0, end: duration, transcript: text }] });
+    segments.push({ text, duration, startOffset, words: relative });
     shotDurations.push(duration);
     words.push(...shiftWords(relative, startOffset));
   }

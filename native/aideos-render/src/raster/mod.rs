@@ -27,7 +27,7 @@ use skia_safe::{
 
 use crate::eval::{self, captions::Phrase, CameraPose, Format, NodeTransform};
 use crate::renderer::RenderError;
-use crate::svg::color::{parse_color, Rgba};
+use crate::svg::color::ir_color;
 use crate::svg::SvgDocument;
 
 use self::text::{to_color, Fonts, TextSpec};
@@ -57,16 +57,6 @@ struct StageView {
     width: u32,
     height: u32,
     pose: CameraPose,
-}
-
-/// Reads an IR colour (`#RRGGBB` or `#RRGGBBAA`). The loader's schema guarantees that format for every colour field of a loaded IR, so a parse failure is unreachable there: no silent black fallback and no panic on bad input. The opaque black fallback only keeps this a total function for hand-built IR that skipped the loader.
-pub fn ir_color(s: &str) -> Rgba {
-    parse_color(s).unwrap_or(Rgba {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 1.0,
-    })
 }
 
 /// A caption card a frame draws, in frame pixels after pixel snapping, with the phrase it shows: what the editor rings.
@@ -909,10 +899,7 @@ fn draw_gradient(
     let colors: Vec<Color4f> = g
         .stops
         .iter()
-        .map(|s| {
-            let c = ir_color(&s.color);
-            Color4f::new(c.r, c.g, c.b, c.a)
-        })
+        .map(|s| svg::color4f(ir_color(&s.color)))
         .collect();
     let pos: Vec<f32> = g.stops.iter().map(|s| s.offset as f32).collect();
     let gradient = Gradient::new(

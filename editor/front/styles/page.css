@@ -14,7 +14,6 @@
   --soft: #5a4753;
   --dim: #3a57b5;
   --ring: #3a57b5;
-  --edge: #2a1a2818;
   position: relative;
   z-index: 1;
   isolation: isolate;
@@ -31,7 +30,6 @@
   --soft: #c6d0f5;
   --dim: #a9bdf2;
   --ring: #ffd98a;
-  --edge: #fff4dc22;
 }
 :root {
   --sky: url('../assets/night.jpg');
@@ -284,7 +282,7 @@ html {
 .come {
   position: relative;
   z-index: 1;
-  transform: translateY(calc((1 - var(--k, 1)) * 110px)) rotate(calc((1 - var(--k, 1)) * -4deg))
+  transform: translateY(calc((1 - var(--k, 1)) * 110px)) rotate(calc((1 - var(--k, 1)) * var(--tilt, -4deg)))
     scale(calc(0.9 + 0.1 * var(--k, 1) - 0.05 * var(--o, 0)));
   will-change: transform;
 }
@@ -295,13 +293,9 @@ html {
     0 24px 60px -34px #2a1a2899;
 }
 [data-come='3'] {
-  transform: translateY(calc((1 - var(--k, 1)) * 110px)) rotate(calc((1 - var(--k, 1)) * 4deg))
-    scale(calc(0.9 + 0.1 * var(--k, 1) - 0.05 * var(--o, 0)));
+  --tilt: 4deg;
 }
 /* Old film: the painted border is one tile for each frame; its holes are real holes. */
-:root {
-  --film: url('../assets/film.webp');
-}
 .strip {
   --fw: clamp(330px, 37vw, 620px);
   width: 115vw;
@@ -329,7 +323,7 @@ html {
   aspect-ratio: 960/684;
   border: 0;
   padding: 0;
-  background: var(--film) 0 0/100% 100%;
+  background: url('../assets/film.webp') 0 0/100% 100%;
   cursor: pointer;
 }
 .page .reel img,
@@ -581,10 +575,6 @@ html {
   line-height: 80px;
   padding: 0 44px;
   font-size: 25px;
-}
-.page .two {
-  margin-top: 30px;
-  justify-content: flex-start;
 }
 .page .alt {
   background: #2a1a28;
@@ -867,7 +857,6 @@ footer a:hover {
   height: 54px;
   border-radius: 50%;
   border: 5px solid #6b3420;
-  outline-offset: 3px;
   padding: 0;
   background: #16255f;
   box-shadow:
@@ -1077,9 +1066,5 @@ footer a:hover {
     width: 100vw;
     overflow-x: auto;
     touch-action: auto;
-  }
-  #copy.ok em,
-  #copy.ok code {
-    animation: none;
   }
 }
