@@ -620,6 +620,15 @@ function lookWithCues(shotIds: string[], cues: string[]): LookPlan {
 }
 
 // Writes a valid fixture look and a cue-timed scene design into an isolated test package.
+// Makes a finished probe film: the run up to its design, the probe design, and the run again. Returns the request that made it.
+async function finishedProbeFilm(slug: string): Promise<ProductionRequest> {
+  const request = inlineRequest(slug);
+  await runProduction(request);
+  writeProbeDesign(slug);
+  await runProduction(request);
+  return request;
+}
+
 function writeProbeDesign(slug: string, look: LookPlan = probeLook(slug)): void {
   const pkg = path.join(VIDEOS_DIR, slug);
   fs.mkdirSync(path.join(pkg, "design"), { recursive: true });
@@ -759,10 +768,7 @@ test("runProduction: default needs_look has exact next steps and resumes an exte
 test("runProduction: a rerun keeps an edit the owner saved before it started and one saved while it works", async () => {
   const slug = `probe-rerun-edit-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     const lastShot = readFilm(slug)!.shots.length - 1;
     writeFilm(slug, { ...readFilm(slug)!, title: "Saved before the rerun" }, { owner: true });
 
@@ -788,10 +794,7 @@ test("runProduction: a rerun keeps an edit the owner saved before it started and
 test("runProduction: a rerun of a film with chosen music that was cut in the Studio keeps the cut and does not take its own measurements for an edit", async () => {
   const slug = `probe-rerun-music-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     // Chosen music, and no record of edits, as in a film made before AIDeos kept one.
     const { defaultScore: _generated, ...chosen } = readFilm(slug)!.soundtrack!;
     writeFilm(slug, { ...readFilm(slug)!, soundtrack: { ...chosen, mix: { ...chosen.mix, duckDb: -26 } } }, { owner: true });
@@ -814,10 +817,7 @@ test("runProduction: a rerun of a film with chosen music that was cut in the Stu
 test("Design build: a finished film keeps its edited title and the way its effects play through a Studio save and a rebuild", async () => {
   const slug = `probe-rebuild-effects-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    await finishedProbeFilm(slug);
     // The film as it was finished in November: a quieter effect, the library of that time, and nothing recorded about how effects play.
     const { defaultScore: _generated, ...soundtrack } = readFilm(slug)!.soundtrack!;
     const { effectCutsFrom: _cuts, effectStart: _start, ...mix } = soundtrack.mix;
@@ -844,10 +844,7 @@ test("Design build: a finished film keeps its edited title and the way its effec
 test("runProduction: a film whose folder was deleted is made anew under the same name", async () => {
   const slug = `probe-rerun-deleted-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     writeFilm(slug, { ...readFilm(slug)!, title: "The title of the deleted film" }, { owner: true });
     // The generated copy of a film lies outside its folder, so it outlives the film.
     fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true });
@@ -864,10 +861,7 @@ test("runProduction: a film whose folder was deleted is made anew under the same
 test("runProduction: a new script that changes the line the owner edited stops the run and leaves the film alone", async () => {
   const slug = `probe-rerun-clash-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     const film = readFilm(slug)!, line = film.shots[0].scriptText!;
     writeFilm(slug, { ...film, shots: film.shots.map((shot, i) => (i === 0 ? { ...shot, scriptText: "The owner's line." } : shot)) }, { owner: true });
     const file = path.join(VIDEOS_DIR, slug, "film.json"), before = fs.readFileSync(file, "utf8");
@@ -1004,10 +998,7 @@ test("runProduction: look edits reopen design and assembly; invalid edits cannot
 test("runProduction: changed narration refreshes base-film; forced upstream work invalidates cached downstream stages", async () => {
   const slug = `probe-retime-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     const script = SCRIPT.replace("Which is the lesson underneath all of it", "Which is the final lesson");
     const events: ProductionProgress[] = [];
     const result = await runProduction({ ...request, script }, (e) => events.push(e));
@@ -1249,10 +1240,7 @@ test("Design build: the look's cast, motion, device override and camera are enfo
 test("runProduction: broken and missing design artifacts reopen design rather than using a cached scene", async () => {
   const slug = `probe-broken-artifacts-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     const file = path.join(VIDEOS_DIR, slug, "design/design.json");
     fs.writeFileSync(file, "bad JSON");
     assert.equal((await runProduction(request)).status, "needs_design");
@@ -1314,10 +1302,7 @@ test("Compile: a plan controls scene and card treatments without visual-choice l
 test("runProduction: lost narration artifacts and legacy state without a look stage resume safely", async () => {
   const slug = `probe-resume-artifacts-${Date.now().toString(36)}`;
   try {
-    const request = inlineRequest(slug);
-    await runProduction(request);
-    writeProbeDesign(slug);
-    await runProduction(request);
+    const request = await finishedProbeFilm(slug);
     const pkg = path.join(VIDEOS_DIR, slug);
     fs.rmSync(path.join(pkg, "voiceover_words.json"));
     const events: ProductionProgress[] = [];
