@@ -17,14 +17,13 @@ import { buildDesign } from "../designSpec/build";
 import { decodeWav } from "../pcm";
 import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
 import { designedSceneFilm, SCENE_BEATS } from "./sceneFilm";
 import { boothTake } from "../testSupport/boothTake";
+import { inStudio } from "../testSupport/inStudio";
 
 const NEW_LINE = "It arrives at the listening port. The latch closes, and nothing can shake the payload loose again.";
 const packageOf = (slug: string) => path.join(getVideosDir(), slug);
@@ -122,40 +121,17 @@ async function standInVoice(): Promise<{ url: string; close: () => void }> {
 // The owner takes a moment to read: far longer than the 3 s after its message in which the Studio counts film updates as the agent's.
 const ownerReads = () => new Promise((resolve) => setTimeout(resolve, 10_000));
 
-// Opens the film in the real Studio with the stand-in claude on its PATH.
-async function inStudio(workDir: string, slug: string, body: (desk: { page: StudioPage; ask: (text: string) => Promise<void>; says: (text: string) => string }) => Promise<void>): Promise<void> {
-  const chrome = findChromeBinary();
-  if (!chrome) throw new Error("Chrome is needed for this journey");
-  installFakeClaude(path.join(workDir, "bin"));
-  const voice = await standInVoice();
-  const realMakersBack = onlyFakeClaude(path.join(workDir, "bin"));
-  const { AIDEOS_VCD_URL: voiceBefore } = process.env;
-  Object.assign(process.env, { AIDEOS_VCD_URL: voice.url });
-  const server = await startEditor(getVideosDir());
-  Object.assign(process.env, { AIDEOS_VCD_URL: voiceBefore });
-  realMakersBack();
-  const page = await StudioPage.open(chrome);
-  const says = (text: string) => `document.querySelector('[data-testid="film-chat"]')?.innerText.includes(${JSON.stringify(text)})`;
-  try {
-    await page.goto(server.url);
-    await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(slug)})`);
-    await page.goto(`${server.url}#cut`);
-    await page.reload();
-    await page.waitFor(says("Claude, ready"), "the panel to say that Claude is ready", 60_000);
-    await body({
-      page, says,
-      ask: async (text) => {
-        await page.focus('[data-testid="chat-field"]');
-        await page.typeText(text);
-        await page.clickButton("Send (Enter)");
-        await page.waitFor(`document.querySelector('[data-testid="chat-spoken"]')`, "the new line to be shown", 30_000);
-      },
-    });
-  } finally {
-    await page.close();
-    server.stop();
-    voice.close();
-  }
+// Opens the film in the real Studio with the stand-in claude and a stand-in voice; `ask` sends a message and waits for its spoken line.
+function chatInStudio(workDir: string, slug: string, body: (desk: { page: StudioPage; ask: (text: string) => Promise<void>; says: (text: string) => string }) => Promise<void>): Promise<void> {
+  return inStudio(workDir, slug, ({ page, says }) => body({
+    page, says,
+    ask: async (text) => {
+      await page.focus('[data-testid="chat-field"]');
+      await page.typeText(text);
+      await page.clickButton("Send (Enter)");
+      await page.waitFor(`document.querySelector('[data-testid="chat-spoken"]')`, "the new line to be shown", 30_000);
+    },
+  }), { voice: standInVoice });
 }
 
 journey("Spoken words in the chat: the computer voice says only the new line, the film follows with every edit, and Undo brings it all back", async (ctx) => {
@@ -164,7 +140,7 @@ journey("Spoken words in the chat: the computer voice says only the new line, th
   ownerEdits(slug);
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
   let said: Record<string, string> = {};
-  await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
+  await chatInStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
     for (const text of [SCENE_BEATS[1], NEW_LINE, "The same voice says only this line again."]) assert.ok(await page.eval(says(text)), `the panel does not show: ${text}`);
     assert.deepEqual(filesOf(slug), start, "the film changed before the owner agreed");
@@ -196,7 +172,7 @@ journey("Spoken words in the chat: with the owner's own recording only they say 
   const start = filesOf(slug), before = { film: readFilm(slug)!, words: wordsOf(slug), wav: samplesOf(slug) };
   const { "script.md": _script, ...voiceAndFilm } = start;
   let said: Record<string, string> = {};
-  await inStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
+  await chatInStudio(ctx.workDir, slug, async ({ page, ask, says }) => {
     await ask(`change "${SCENE_BEATS[1]}" to "${NEW_LINE}"`);
     assert.ok(await page.eval(says("Your own voice speaks this film, so you record only this line.")));
     assert.equal(await page.eval(`[...document.querySelectorAll('[data-testid="chat-spoken"] button')].some((button) => button.innerText.includes("Change it"))`), false, "a button would replace the owner's voice");
