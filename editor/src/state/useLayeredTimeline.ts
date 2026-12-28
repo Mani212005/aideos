@@ -11,7 +11,8 @@ import { useCallback, useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
 import type { Clip, Layer, LayeredFilm } from "../../../src/dl/layeredSchema";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../../src/dl/convertFilm";
-import { clipName, clock } from "../components/chat/filmWords";
+import { clipName } from "../components/chat/filmWords";
+import { formatTimecode } from "../utils/time";
 import {
   importMediaAssetToLayeredFilm,
   moveLayerClip,
@@ -175,7 +176,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
 
   const splitClip = useCallback(
     (clipId: string, atSec: number) =>
-      apply(`Split at ${clock(atSec)}`, () => splitLayerClipAtTime(layered, clipId, atSec)),
+      apply(`Split at ${formatTimecode(atSec)}`, () => splitLayerClipAtTime(layered, clipId, atSec)),
     [apply, layered],
   );
 

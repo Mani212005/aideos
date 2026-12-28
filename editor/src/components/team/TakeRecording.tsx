@@ -8,8 +8,8 @@ import { useEffect, useState } from "react";
 import type { RecordedTake } from "../../../../backend/team/types";
 import { takeRecording } from "../../state/narration";
 import { readResponseJson } from "../../state/readResponseJson";
-import { clock } from "../chat/filmWords";
 import { Button, Spinner, cn } from "../ui";
+import { formatTimecode } from "../../utils/time";
 
 interface Said {
   said: Array<{ line: number; written: string; said: string }>;
@@ -81,7 +81,7 @@ export function TakeRecording({ filmId, takes, onRecordAgain }: TakeRecordingPro
         {takes.map(({ id, at, sec, heard }) => (
           <button key={id} type="button" role="radio" aria-checked={id === take.id} disabled={busy} onClick={() => setChosen(id)}
             className={cn("rounded-lg border px-3 py-2 text-left font-sans text-sm", id === take.id ? "border-select bg-select-tint" : "border-line hover:bg-sunken")}>
-            <span className="block font-semibold tabular-nums text-ink">{whenOf(at)}, {clock(sec)} long</span>
+            <span className="block font-semibold tabular-nums text-ink">{whenOf(at)}, {formatTimecode(sec)} long</span>
             {heard ? <span className="line-clamp-1 text-xs text-ink-soft">{heard}</span> : null}
           </button>
         ))}

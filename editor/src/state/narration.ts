@@ -6,6 +6,7 @@
 
 import type { Film } from "../../../src/dl/schema";
 import { withBuiltScenes } from "../../../backend/scriptIntake";
+import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
 import { readResponseJson } from "./readResponseJson";
 
 /** The voice of a film: the one that speaks it, else the kind its owner asked for at the start, and without an answer their cloned voice. */
@@ -55,33 +56,9 @@ export async function buildScenes(film: Film, script: string): Promise<{ film: F
   return { film: withBuiltScenes(film, data), scenes: data.shots.length };
 }
 
-/** A line of the script the owner's recording does not have yet. */
-export interface LineToRecord {
-  line: number;
-  text: string;
-  why: string;
-  /** Set for a line of the Short's own cut. */
-  short?: true;
-}
-
-/** What came of taking a recording. */
-export interface TakenRecording {
-  filmId: string;
-  takeId: string;
-  takeKind: "long" | "short";
-  attachedPath: string;
-  alreadyAttached: boolean;
-  keptPreviousPath: string | null;
-  captions: { status: "retimed" | "saved" | "kept" | "out-of-date" | "waiting"; wordCount?: number; message: string };
-  /** The film keeps its voice until these lines are recorded too. */
-  linesToRecord?: LineToRecord[];
-  /** The team had waited for it and works on. */
-  teamGoesOn?: true;
-}
-
 /** Makes a recording the voice of the film; where the owner said a line in other words, the script follows them. `readScript` is what they read, when it was not the whole script; a cleaned copy of a narration is not `asSpoken`. */
-export async function takeRecording(filmId: string, takeId: string, { readScript, asSpoken = true }: { readScript?: string; asSpoken?: boolean } = {}): Promise<TakenRecording> {
-  const { ok, data } = await post<TakenRecording>("/api/voice-booth/attach", { filmId, takeId, asSpoken, ...(readScript ? { script: readScript } : {}) });
+export async function takeRecording(filmId: string, takeId: string, { readScript, asSpoken = true }: { readScript?: string; asSpoken?: boolean } = {}): Promise<VoiceBoothAttachResult> {
+  const { ok, data } = await post<VoiceBoothAttachResult>("/api/voice-booth/attach", { filmId, takeId, asSpoken, ...(readScript ? { script: readScript } : {}) });
   if (!ok) throw new Error(data.error || "The recording could not be used.");
   return data;
 }
