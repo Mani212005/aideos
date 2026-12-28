@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId, Connection } from "../../../backend/agentRun/connectionTypes";
+import { noAnswerSentence } from "./ask";
 
 /** How often a maker that is looked at or signed in to is read (ms): soon enough to feel like it happens by itself. */
 const BUSY_POLL_MS = 1_500;
@@ -53,7 +54,7 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
     try {
       const res = await fetch(`/api/connections${path}`, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
       const answer = (await res.json().catch(() => null)) as Answer | null;
-      if (!res.ok || !answer) throw new Error(answer?.error ?? `The Studio did not answer (${res.status}).`);
+      if (!res.ok || !answer) throw new Error(noAnswerSentence(res.status, answer));
       const { connections: all, connection: one } = answer;
       if (all) {
         setConnections(all);

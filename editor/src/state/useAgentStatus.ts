@@ -7,6 +7,7 @@
 import { CONNECTION_LABEL, type RunnerStatus } from "../../../backend/agentRun/connectionTypes";
 import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
+import { noAnswerSentence } from "./ask";
 
 /** What /api/agent reports: the runner's status and whether this Studio runs on the owner's own computer. */
 export type AgentStatus = RunnerStatus & { local: boolean };
@@ -53,7 +54,7 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
     try {
       const res = await fetch("/api/agent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(seat) });
       const answer = await res.json().catch(() => null);
-      if (!res.ok || !answer) return answer?.error ?? `The Studio did not answer (${res.status}).`;
+      if (!res.ok || !answer) return noAnswerSentence(res.status, answer);
       setStatus(answer as AgentStatus);
       return null;
     } catch {
