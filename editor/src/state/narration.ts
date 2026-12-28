@@ -6,7 +6,7 @@
 
 import type { Film } from "../../../src/dl/schema";
 import { withBuiltScenes } from "../../../backend/scriptToFilm";
-import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
+import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { readResponseJson } from "./readResponseJson";
 
 /** The voice of a film: the one that speaks it, else the kind its owner asked for at the start, and without an answer their cloned voice. */
