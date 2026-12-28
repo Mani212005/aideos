@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { ask } from "../editor/src/state/ask";
 import { buildScenes, speakScript, storeScript, takeRecording } from "../editor/src/state/narration";
 import {
-  cancelAgent, changeSoundtrack, listAssets, previewTrack, reelOf, saveAssetConsent, setAssetPreviews, startFootage, tagAsset, uploadAsset, uploadMedia, youtubeStep,
+  cancelAgent, changeSoundtrack, cinemaLookTests, cinemaProject, cinemaShotRender, designOverview, postDesignAction, listAssets, previewTrack, reelOf, saveAssetConsent, setAssetPreviews, startFootage, tagAsset, uploadAsset, uploadMedia, youtubeStep,
 } from "../editor/src/state/panelRequests";
+import { getReadyToFollow } from "../editor/src/utils/followVoice";
 import { startFilm } from "../editor/src/state/startFilm";
 import { fetchFilm, persistFilm } from "../editor/src/state/filmRequests";
 import type { Film } from "../src/dl/schema";
@@ -53,6 +54,8 @@ interface Place {
   call: () => Promise<unknown>;
   /** What the place says when the server refuses and says nothing. */
   own?: (status: number) => string;
+  /** True when a good answer is all the place needs, so one that cannot be read is no problem. */
+  needsNoBody?: boolean;
 }
 
 const film = { id: "demo", title: "Demo" } as unknown as Film;
@@ -72,9 +75,15 @@ const places: Place[] = [
   { name: "panel.reelOf (build)", call: () => reelOf("demo", true), own: (s) => `Reel request failed (${s}).` },
   { name: "panel.changeSoundtrack", call: () => changeSoundtrack("demo", {}) },
   { name: "panel.previewTrack", call: () => previewTrack("song") },
-  { name: "panel.startFootage", call: () => startFootage({}), own: (s) => `HTTP ${s}` },
+  { name: "panel.startFootage", call: () => startFootage({}), },
   { name: "panel.uploadMedia", call: () => uploadMedia("a.png", "AAAA"), own: () => "Upload failed" },
   { name: "panel.cancelAgent", call: () => cancelAgent() },
+  { name: "panel.designOverview", call: () => designOverview("demo", new AbortController().signal) },
+  { name: "panel.postDesignAction", call: () => postDesignAction("demo", {}) },
+  { name: "panel.cinemaProject", call: () => cinemaProject({}) },
+  { name: "panel.cinemaShotRender", call: () => cinemaShotRender({}) },
+  { name: "panel.cinemaLookTests", call: () => cinemaLookTests({}) },
+  { name: "followVoice.getReadyToFollow", call: () => getReadyToFollow(), needsNoBody: true },
   { name: "panel.youtubeStep", call: () => youtubeStep("/api/youtube/demo"), own: (s) => `the Studio answered ${s}` },
 ];
 
@@ -84,7 +93,7 @@ for (const place of places) {
     assert.equal(await sentence({ kind: "gone" }, place.call), NOT_RUNNING);
   });
   test(`${place.name}: a good answer that cannot be read says the Studio did not answer`, async () => {
-    assert.equal(await sentence({ kind: "page", status: 200 }, place.call), noAnswer(200));
+    assert.equal(await sentence({ kind: "page", status: 200 }, place.call), place.needsNoBody ? "(it did not throw)" : noAnswer(200));
   });
   test(`${place.name}: a refusal that cannot be read says the place's own sentence`, async () => {
     assert.equal(await sentence({ kind: "page", status: 502 }, place.call), own(502));
@@ -120,8 +129,12 @@ test("startFilm names a good answer without a film by its status", async () => {
   assert.equal(await sentence({ kind: "json", status: 200, body: {} }, () => startFilm("A story.", {} as VisionAnswers, [])), "Start failed (200).");
 });
 
+test("postDesignAction says its reason before its error text", async () => {
+  assert.equal(await sentence({ kind: "json", status: 400, body: { reason: "Not ready.", error: "Bad." } }, () => postDesignAction("demo", {})), "Not ready.");
+});
+
 test("startFootage counts ok: false in a good answer as a refusal", async () => {
-  assert.equal(await sentence({ kind: "json", status: 200, body: { ok: false } }, () => startFootage({})), "HTTP 200");
+  assert.equal(await sentence({ kind: "json", status: 200, body: { ok: false } }, () => startFootage({})), noAnswer(200));
   assert.equal(await sentence({ kind: "json", status: 200, body: { ok: false, error: "No GPU." } }, () => startFootage({})), "No GPU.");
 });
 

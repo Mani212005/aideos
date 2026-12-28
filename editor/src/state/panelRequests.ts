@@ -1,10 +1,10 @@
 /**
- * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, footage, media bin, agent cancel, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
+ * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, footage, media bin, agent cancel, Cinema, Design, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
  * Inputs and outputs: ids, files and bodies -> the JSON the Studio answered (typed by the caller), or an Error whose message the owner can read.
- * Used by: editor/src/components/UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, LookFootage.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
+ * Used by: editor/src/components/DesignView.tsx, editor/src/state/useDesignOverview.ts, editor/src/components/cinema/CinemaShotInspector.tsx, CinemaLookScout.tsx, UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, LookFootage.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
  */
 
-import { answerOf, answered, jsonInit, reply, send } from "./ask";
+import { answerOf, jsonInit, noAnswerSentence, reply, send } from "./ask";
 
 /** The clips of one film with the previews switch. */
 export function listAssets<T>(filmId: string): Promise<T> {
@@ -59,8 +59,8 @@ export function previewTrack(item: string): Promise<Record<string, unknown>> {
 /** Starts the footage job of one shot. */
 export async function startFootage(body: unknown): Promise<void> {
   const answer = await reply<{ ok?: boolean }>("/api/broll/generate", jsonInit("POST", body));
-  const data = answerOf(answer, (status) => `HTTP ${status}`);
-  if (data.ok === false) throw new Error(data.error || `HTTP ${answer.status}`);
+  const data = answerOf(answer);
+  if (data.ok === false) throw new Error(data.error || noAnswerSentence(answer.status, null));
 }
 
 /** Adds one file to the media bin; answers the asset it became. */
@@ -73,7 +73,34 @@ export async function cancelAgent(): Promise<void> {
   await send("/api/agent/cancel", { method: "POST" });
 }
 
+/** What the Design view shows of one film. */
+export function designOverview<T>(filmId: string, signal: AbortSignal): Promise<T> {
+  return send<T>(`/api/design/${filmId}`, { signal });
+}
+
+/** Posts to a design action and returns its JSON body; a refusal says its reason first, then its error text. */
+export async function postDesignAction<T>(path: string, body: unknown): Promise<T> {
+  const answer = await reply<T & { reason?: string }>(`/api/design/${path}`, jsonInit("POST", body));
+  if (!answer.ok && answer.data?.reason) throw new Error(answer.data.reason);
+  return answerOf(answer);
+}
+
+/** The resolved Cinema project of a film (what it is, its timeline, its manifest). */
+export function cinemaProject<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>("/api/cinema/project", { ...jsonInit("POST", body), signal });
+}
+
+/** Renders one Cinema shot. */
+export function cinemaShotRender<T>(body: unknown): Promise<T> {
+  return send<T>("/api/cinema/shot-render", jsonInit("POST", body));
+}
+
+/** Renders the look tests of a Cinema manifest. */
+export function cinemaLookTests<T>(body: unknown): Promise<T> {
+  return send<T>("/api/cinema/look-tests", jsonInit("POST", body));
+}
+
 /** Asks one YouTube route for its state (a body makes it one step). */
 export function youtubeStep<T>(path: string, init?: RequestInit): Promise<T> {
-  return send<T>(path, init, answered);
+  return send<T>(path, init, (status) => `the Studio answered ${status}`);
 }
