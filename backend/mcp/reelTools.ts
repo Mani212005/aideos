@@ -17,7 +17,7 @@ import { loadReelContext, readReelCut, writeReelBrief } from "../reelCut/brief";
 import { checkReelCut, formatReelReport } from "../reelCut/check";
 import { reelCutSchema } from "../reelCut/schema";
 import { reelBudgetFor } from "../reelCut/store";
-import { reply } from "./reply";
+import { guarded, reply } from "./reply";
 
 // Validates a film id and resolves its writable package folder.
 function writableFilm(filmId: string): { pkg: string; film: NonNullable<ReturnType<typeof readFilm>> } {
@@ -48,7 +48,6 @@ export function writeAndCheckReelCut(filmId: string, rawCut: unknown): {
   delete sanitized.approved;
   const stamped = { ...sanitized, source: "agent" as const };
   const cutFile = path.join(pkg, "reel/cut.json");
-  fs.mkdirSync(path.dirname(cutFile), { recursive: true });
   writeJsonAtomic(cutFile, stamped);
   const report = checkReelCut(stamped, loadReelContext(filmId), reelBudgetFor(film));
   return {
@@ -72,15 +71,11 @@ export function registerReelTools(server: McpServer): void {
         filmId: z.string().describe("Film id"),
       },
     },
-    async ({ filmId }) => {
-      try {
-        const { film } = writableFilm(filmId);
-        const briefFile = writeReelBrief(filmId, reelBudgetFor(film));
-        return reply(fs.readFileSync(briefFile, "utf8"));
-      } catch (err) {
-        return reply(err instanceof Error ? err.message : String(err), true);
-      }
-    },
+    async ({ filmId }) => guarded(async () => {
+      const { film } = writableFilm(filmId);
+      const briefFile = writeReelBrief(filmId, reelBudgetFor(film));
+      return reply(fs.readFileSync(briefFile, "utf8"));
+    }),
   );
 
   server.registerTool(
@@ -95,14 +90,10 @@ export function registerReelTools(server: McpServer): void {
         cut: z.string().describe("Complete reel/cut.json object as a JSON string"),
       },
     },
-    async ({ filmId, cut }) => {
-      try {
-        const result = writeAndCheckReelCut(filmId, cut);
-        return reply(JSON.stringify(result, null, 2), !result.ok);
-      } catch (err) {
-        return reply(err instanceof Error ? err.message : String(err), true);
-      }
-    },
+    async ({ filmId, cut }) => guarded(async () => {
+      const result = writeAndCheckReelCut(filmId, cut);
+      return reply(JSON.stringify(result, null, 2), !result.ok);
+    }),
   );
 
   server.registerTool(
@@ -114,14 +105,10 @@ export function registerReelTools(server: McpServer): void {
         filmId: z.string().describe("Film id"),
       },
     },
-    async ({ filmId }) => {
-      try {
-        const { film } = writableFilm(filmId);
-        const report = checkReelCut(readReelCut(filmId), loadReelContext(filmId), reelBudgetFor(film));
-        return reply(formatReelReport(report), !report.ok);
-      } catch (err) {
-        return reply(err instanceof Error ? err.message : String(err), true);
-      }
-    },
+    async ({ filmId }) => guarded(async () => {
+      const { film } = writableFilm(filmId);
+      const report = checkReelCut(readReelCut(filmId), loadReelContext(filmId), reelBudgetFor(film));
+      return reply(formatReelReport(report), !report.ok);
+    }),
   );
 }
