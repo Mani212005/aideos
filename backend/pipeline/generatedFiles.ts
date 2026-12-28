@@ -18,7 +18,6 @@ import path from "path";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { buildSvgSources } from "../scene/buildSvgSources";
-import { fitsReel } from "../../src/dl/delivery";
 
 /** Repo root, resolved from this module so the pipeline works from any cwd. */
 export const ROOT = repositoryRoot;
@@ -47,17 +46,11 @@ export function filmFromModule(text: string): Film {
 
 /** The generated module that points Remotion's CLI render at one film. */
 function activeFilmModule(slug: string): string {
-  const file = path.join(resolvePackageDir(slug), "film.json");
-  const long = JSON.parse(fs.readFileSync(file, "utf8")) as Film;
-  const identity = fitsReel(long) && !long.beatTiming;
-  const hasReel = !identity && fs.existsSync(path.join(resolvePackageDir(slug), "reel/film.json"));
   const scope = environment.AIDEOS_VIDEOS_DIR ? "// AIDEOS_VIDEOS_DIR\n" : "";
   return `${scope}import { ${exportName(slug)} } from "./films/${slug}";
-${hasReel ? `import { ${exportName(slug)} as reelFilm } from "./films/${slug}.reel";` : ""}
 import type { Film } from "./schema";
 
 export const ACTIVE_FILM: Film = ${exportName(slug)};
-export const ACTIVE_REEL_FILM: Film = ${hasReel ? "reelFilm" : "ACTIVE_FILM"};
 `;
 }
 
@@ -101,21 +94,15 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
     else firstExample ??= slug;
     if (slug === protectedSlug) continue;
     if (writeIfChanged(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film))) shadows++;
-    const reelFile = path.join(resolvePackageDir(slug), "reel/film.json");
-    if (fs.existsSync(reelFile)) {
-      try {
-        const reel = dropLegacyFilmBlocks(JSON.parse(fs.readFileSync(reelFile, "utf8")) as Film);
-        if (reel.id === slug && writeIfChanged(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(reel))) shadows++;
-      } catch { /* An invalid derived film is refused by the render guard. */ }
-    } else fs.rmSync(path.join(FILMS_DIR, `${slug}.reel.ts`), { force: true });
   }
   // A shadow whose package is gone (a deleted video, or a test fixture from an earlier run) would
-  // still be listed by the studio, so only shadows of packages on disk are kept.
+  // still be listed by the studio, so only shadows of packages on disk are kept. A reel shadow
+  // (<slug>.reel.ts) is no longer made, so one left from before goes too.
   const available = new Set(listVideoPackages());
   if (protectedSlug) available.add(protectedSlug);
   if (fs.existsSync(FILMS_DIR)) {
     for (const file of fs.readdirSync(FILMS_DIR)) {
-      if (file.endsWith(".ts") && !available.has(file.replace(/(?:\.reel)?\.ts$/, ""))) fs.rmSync(path.join(FILMS_DIR, file), { force: true });
+      if (file.endsWith(".reel.ts") || (file.endsWith(".ts") && !available.has(file.replace(/\.ts$/, "")))) fs.rmSync(path.join(FILMS_DIR, file), { force: true });
     }
   }
   const svgAssets = buildSvgSources();

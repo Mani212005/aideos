@@ -167,7 +167,7 @@ test("on: the last track keeps its place, so the film still closes on its last n
   assert.equal(lastNote(forced), lastNote(off), "a shift saved on the last track by an earlier version is not played");
 });
 
-after(() => { for (const ending of ["ts", "reel.ts"]) fs.rmSync(path.join(FILMS_DIR, `${SLUG}.${ending}`), { force: true }); });
+after(() => fs.rmSync(path.join(FILMS_DIR, `${SLUG}.ts`), { force: true }));
 
 // Puts the narrated film into an empty package, made by AIDeos and scored, with its cuts where the script puts them.
 async function storedFilm(): Promise<Film> {

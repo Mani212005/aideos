@@ -1,6 +1,6 @@
 /**
  * File Description: Persists derived reel films and resolves each delivery's film, words, look-plan provenance and source identity.
- * Inputs and outputs: package slug and derived Film -> reel manifest, generated shadow and checked delivery inputs with plan provenance.
+ * Inputs and outputs: package slug and derived Film -> reel manifest and checked delivery inputs with plan provenance.
  * Used by: reel build, production rendering, deterministic review and all-check.
  */
 import fs from "node:fs";
@@ -12,7 +12,6 @@ import { withoutBeatTiming } from "../beatTiming/record";
 import { writeJsonAtomic } from "../fsAtomic";
 import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated, type EditClash } from "../filmEdits";
 import { asStored, filmFileRevision, reelFilmFilePath, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
-import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
 import {
@@ -100,7 +99,7 @@ export function withShortEdits(slug: string, made: Film): RemadeReel {
 /** How a Short is written: which Short the write is based on (the one on disk now when left out), and the Short without edits when it was made anew. */
 export interface WriteReelOptions { baseRev?: string | null; unedited?: Film }
 
-// Writes only the derived reel manifest, its shadow and its record of the Short without edits, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
+// Writes only the derived reel manifest and its record of the Short without edits, without mutating the long owner record. With `baseRev`, a Short that has changed since is not overwritten.
 export function writeReelFilm(slug: string, film: Film, { baseRev, unedited }: WriteReelOptions = {}): Film {
   const validated = asStored(film, longFilm(slug));
   if (validated.id !== slug) throw new Error(`reel film id must be ${slug}`);
@@ -111,8 +110,6 @@ export function writeReelFilm(slug: string, film: Film, { baseRev, unedited }: W
   replaceFilmFile(file, JSON.stringify(validated, null, 2) + "\n", baseRev === undefined ? before?.rev ?? null : baseRev, {
     name: `the Short of ${slug}`,
     afterWrite: () => {
-      fs.mkdirSync(FILMS_DIR, { recursive: true });
-      fs.writeFileSync(path.join(FILMS_DIR, `${slug}.reel.ts`), filmModule(validated));
       if (record) writeJsonAtomic(uneditedReelPath(slug), record);
     },
   });
