@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
+import { DELIVERY_CONFIG, deliveryTimeline, fitsReel, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
 import { withoutBeatTiming } from "../beatTiming/record";
 import { writeJsonAtomic } from "../fsAtomic";
 import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated, type EditClash } from "../filmEdits";
@@ -138,7 +138,7 @@ export function formatInputs(slug: string, format: DeliveryFormat): { film: stri
       plan: resolvePackageLookPlan({ packageDir: pkg, format: "long", longFilm: long }),
     };
   }
-  const identity = Boolean(long && deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec);
+  const identity = Boolean(long && fitsReel(long));
   if (identity && !long?.soundtrack?.defaultScore && !long?.beatTiming) {
     return {
       film: longFile,
@@ -174,7 +174,7 @@ export function reelForRender(slug: string): Film {
   if (cinemaInputs(slug, "reel").independent) throw new ProductionError("render", "Independent Cinema reel requires aideos film --final-export");
   const pkg = resolvePackageDir(slug);
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
-  if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.soundtrack?.defaultScore && !long.beatTiming) return long;
+  if (fitsReel(long) && !long.soundtrack?.defaultScore && !long.beatTiming) return long;
   const statusFile = path.join(pkg, "reel/status.json");
   const status: unknown = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, "utf8")) : null;
   if (status && typeof status === "object" && "stop" in status && typeof status.stop === "string") throw new ProductionError("render", status.stop);

@@ -8,7 +8,7 @@ import path from "node:path";
 import { parseFilm, type Film, type OverlayClip, type VideoClip } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
-import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { deliveryTimeline, fitsReel } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, type DesignFinding } from "../designCheck/designCheck";
@@ -250,8 +250,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
   const pkg = reelPackageDir(slug);
   // The reel has its own music and its own cuts, so it starts from the long film before its cuts met the beat.
   const long = withoutBeatTiming(parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"))));
-  const delivered = deliveryTimeline(long, "reel");
-  const mode = delivered.totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec ? "identity" : "cut";
+  const mode = fitsReel(long) ? "identity" : "cut";
   const status: ReelBuildStatus = { state: "failed", mode, fingerprint: reelSourceFingerprint(slug), at: new Date().toISOString(), errors: [], findings: [] };
   // Puts in what was changed in the Short alone, then its music and its cuts on the beat, and writes it.
   const finish = async (made: Film, withMusic: (film: Film, format: "reel") => Promise<Film>): Promise<Film> => {

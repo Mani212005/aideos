@@ -153,3 +153,8 @@ export function deliveryTimeline(
     cardWords,
   };
 }
+
+/** Whether the long film, with the reel's end card, fits the reel's length cap, so the reel can be the long film itself. */
+export function fitsReel(film: Film): boolean {
+  return deliveryTimeline(film, "reel").totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec;
+}

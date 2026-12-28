@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
+import { DELIVERY_CONFIG, fitsReel, type DeliveryFormat } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { endCardHandleForDir } from "../channels/handle";
 import { cueShot } from "../designSpec/cues";
@@ -133,7 +133,7 @@ export function resolvePackageLookPlan(options: {
     }
   }
 
-  const fitsCap = Boolean(longFilm && deliveryTimeline(longFilm, "reel").totalFrames / longFilm.fps <= DELIVERY_CONFIG.reel.maxSec);
+  const fitsCap = Boolean(longFilm && fitsReel(longFilm));
   const usesCutAudio = Boolean(options.reelFilm?.voiceover?.src?.endsWith("/reel/voiceover.wav"));
   const identityReel = options.isIdentityReel ?? (
     (fitsCap && !usesCutAudio && statusObj?.mode !== "cut" && !hasCutFile) ||
