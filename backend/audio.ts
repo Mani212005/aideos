@@ -22,7 +22,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { type Film, parseFilm } from "../src/dl/schema";
 import { buildAtempoFilter, getRetimedAudioFilename } from "../src/dl/audio/retime";
-import { assertScriptReadyForSynthesis, detectChapterStartsFromScript, extractSpokenBlocks, hasScreenplayTags, plainTextToTaggedScript } from "./scriptIntake";
+import { assertScriptReadyForSynthesis, detectChapterStartsFromScript, extractSpokenBlocks, hasScreenplayTags, plainTextToTaggedScript, slugify } from "./scriptIntake";
 import type { ScriptIssue } from "./screenplayLines";
 import { LEXICON_KEY_MARK, pacedVoiceKey, synthesizeLines } from "./voiceLines";
 import { hearWithBooth, learnTake, linesToRecord, OwnVoiceLinesError, ownNarration, ownVoiceState, type OwnVoicePart } from "./ownVoice";
@@ -766,11 +766,7 @@ export function buildFilmFromAudioResult(
     sfx?: Array<{ timeSec: number; src: string; volume?: number }>;
   },
 ): Film {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48) || "produced-film";
+  const slug = slugify(title).slice(0, 48) || "produced-film";
 
   const numShots = audioResult.segments.length;
   // Create 2-6 concept entities reflecting screenplay structure
