@@ -17,6 +17,7 @@ import { checkDesignAgainstLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
+import { cameraTargetsFor } from "../lookPlan/contract";
 import { resolveSoundtrack } from "../designSpec/soundtrack";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { applyBeatTiming } from "../beatTiming/apply";
@@ -232,12 +233,7 @@ export function compileReel(input: {
   reel = renumberReelChapters(long, reel);
   const cues = createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed });
   const authored = spec?.camera?.map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus })) ?? [];
-  const cameraTargets = (keptLook?.film.camera ?? []).map((pose) => {
-    const frame = resolveCue(pose.at, cues);
-    const closest = authored.reduce<typeof authored[number] | undefined>((best, candidate) =>
-      !best || Math.abs(candidate.frame - frame) < Math.abs(best.frame - frame) ? candidate : best, undefined);
-    return { frame, focus: pose.focus, authoredFocus: closest?.focus };
-  });
+  const cameraTargets = cameraTargetsFor(keptLook?.film.camera ?? [], authored, cues, reel.fps);
   const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
   // A reel joined from the owner's recordings identifies its own narrator.
   const { narration: narrator, allowOtherVoice } = narratorContext(pkg);

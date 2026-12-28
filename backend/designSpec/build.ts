@@ -38,8 +38,7 @@ import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/rec
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
-import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
-import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
+import { bindLookContract, contractErrors, cameraTargetsFor, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { designDir, designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
@@ -310,11 +309,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = (spec.camera ?? []).map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus }));
-    cameraTargets = (lookPlan?.film.camera ?? []).map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * buildFilm.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(lookPlan?.film.camera ?? [], authoredPoses, cues, buildFilm.fps);
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }

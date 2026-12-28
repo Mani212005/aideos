@@ -45,7 +45,7 @@ import type { ShotVisual } from "../shotVisualTypes";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
-import { matchCameraPose } from "../lookPlan/contract";
+import { cameraTargetsFor } from "../lookPlan/contract";
 import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
@@ -615,11 +615,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
       frame: resolveCue(pose.at, cues),
       focus: typeof pose.focus === "string" ? pose.focus : undefined,
     }));
-    cameraTargets = parsed.data.film.camera.map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * film.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(parsed.data.film.camera, authoredPoses, cues, film.fps);
   } catch {
     cameraTargets = [];
   }
