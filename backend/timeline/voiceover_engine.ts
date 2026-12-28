@@ -9,7 +9,7 @@
  */
 
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
-import { resolveLayerCollisions } from "./layer_engine";
+import { minClipDuration, resolveLayerCollisions, round3 } from "./layer_engine";
 
 /**
  * Close an audio gap at gapStartSec of length gapLengthSec (U-9).
@@ -53,10 +53,16 @@ export function closeAudioGapWithDependencies(
       continue;
     }
 
-    // Case 3: Clip straddles across the gap -> trim its out-point to end at gap boundary
-    const trimmedDur = Number((gapStartSec - clipStart).toFixed(3));
+    // Case 3: Clip straddles across the gap. When it runs past the gap too, shorten it by the gap
+    // instead of chopping its whole tail off; otherwise trim its out-point to the gap boundary.
+    // Never shorten a clip below its minimum duration (0.5 s for scenes).
+    const targetDur = clipEnd > gapEndSec + 0.001
+      ? round3(clipDur - gapLengthSec)
+      : round3(gapStartSec - clipStart);
+    const minDur = minClipDuration(clip);
+    const trimmedDur = clipDur >= minDur ? Math.min(clipDur, Math.max(targetDur, minDur)) : targetDur;
     if (trimmedDur > 0) {
-      clip.end = Number((clip.start + trimmedDur).toFixed(3));
+      clip.end = round3(clip.start + trimmedDur);
     }
   }
 

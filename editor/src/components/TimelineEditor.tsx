@@ -60,8 +60,10 @@ import {
   type SnapTarget,
 } from "../../../backend/timeline/snap";
 import {
+  MIN_CLIP_DURATION,
   clipDuration,
   clipEndSec,
+  minClipDuration,
 } from "../../../backend/timeline/layer_engine";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
 import { sceneName } from "../utils/sceneName";
@@ -878,11 +880,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       return null;
     const origin = drag.originById[drag.primaryClipId];
     if (!origin) return null;
+    const clip = clipById.get(drag.primaryClipId);
+    const minDur = clip ? minClipDuration(clip) : MIN_CLIP_DURATION;
     const originDur = origin.end - origin.start;
     if (drag.mode === "trim-start") {
       const start = Math.min(
         drag.candidateSec,
-        origin.position + originDur - 0.05,
+        origin.position + originDur - minDur,
       );
       return {
         laneId: origin.layerId,
@@ -890,9 +894,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
         endSec: origin.position + originDur,
       };
     }
-    const end = Math.max(drag.candidateSec, origin.position + 0.05);
+    const end = Math.max(drag.candidateSec, origin.position + minDur);
     return { laneId: origin.layerId, startSec: origin.position, endSec: end };
-  }, [drag]);
+  }, [clipById, drag]);
 
   const dropLaneId = drag.mode === "move" && drag.hasMoved ? drag.targetLayerId : null;
 
