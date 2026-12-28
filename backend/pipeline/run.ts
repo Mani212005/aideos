@@ -45,9 +45,8 @@ import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
-import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay, footageRequestFor, type FootageRequest } from "./design";
+import { compileFilmFromScreenplayAsync, flattenScreenplay, type FootageRequest } from "./design";
 import { writeVisualChoices } from "./visualChoices";
 import {
   ROOT,
@@ -65,7 +64,7 @@ import {
 import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
-import { describeVideo } from "./render";
+import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
@@ -149,61 +148,6 @@ function lookPlanFingerprint(slug: string): string | null {
   if (!fs.existsSync(file)) return null;
   // The empty list is where a film once named its characters; it keeps the keys of films already made.
   return fingerprint(fs.readFileSync(file, "utf8"), []);
-}
-
-/**
- * Expands a screenplay's visual direction into a self-contained text-to-video prompt.
- *
- * The generator sees only this string, so it has to carry the whole look: the design language's
- * dark canvas and single indigo accent, real camera motion, and an explicit ban on the text and
- * logos diffusion models like to hallucinate into a frame that already has typography over it.
- */
-export function buildFootagePrompt(direction: string): string {
-  const subject = direction.replace(/\b(b-?roll|footage|live action|generated video|cinematic plate)\b[:,]?\s*/gi, "").trim();
-  return (
-    `${subject}. Cinematic macro photography, slow deliberate camera movement, ` +
-    "near-black background, deep indigo and violet key light, thin volumetric haze, " +
-    "shallow depth of field, high contrast, photoreal, no text, no logos, no captions, no watermark"
-  );
-}
-
-/** Negative prompt paired with every footage job. */
-const FOOTAGE_NEGATIVE =
-  "text, letters, words, captions, subtitles, watermark, logo, ui, interface, distorted faces, " +
-  "extra limbs, low quality, blurry, oversaturated, flicker";
-
-/** Drives one B-roll job to completion on the configured engine and fetches the clip. */
-async function renderOneClip(
-  engineName: string,
-  request: FootageRequest,
-  destPath: string,
-  emit: (message: string, progress?: number) => void,
-): Promise<void> {
-  const engine = createEngine(engineName);
-  const spec = {
-    prompt: buildFootagePrompt(request.prompt),
-    negativePrompt: FOOTAGE_NEGATIVE,
-    seconds: request.seconds,
-  };
-
-  const handle = await engine.submit(spec);
-  emit(`${request.shotId}: job ${handle.jobId} submitted`, 0);
-
-  try {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 15000));
-      const status = await engine.status(handle.jobId);
-      if (status.state === "failed") throw new Error(status.error || `b-roll job for ${request.shotId} failed`);
-      emit(`${request.shotId}: ${status.state}`, status.progress);
-      if (status.state === "done") break;
-    }
-    await engine.fetchOutput(handle.jobId, destPath);
-  } finally {
-    // Be a good citizen on a shared box: never leave a tmux session behind.
-    await engine.cancel(handle.jobId).catch((error) => {
-      console.warn(`Could not release B-roll job ${handle.jobId}`, error);
-    });
-  }
 }
 
 /**
@@ -823,55 +767,19 @@ export async function runProduction(
     if (shouldStop("reel")) return buildResult("reel");
 
     // ---- broll: render footage on the GPU and wire it into the film --------------------------
-    // On a resume the design stage is cached, so its footage requests have to be rebuilt from
-    // the film. They are rebuilt the same way the design stage builds them - same budget, same
-    // headroom - because a request that differs returns a clip the assemble stage then drops.
-    const footageRequests = !wantsBroll
-      ? []
-      : design.footage.length > 0
-        ? design.footage
-        : readFilm(slug)?.shots
-            .filter((s) => s.needsFootage)
-            .map((s) => footageRequestFor(s.id, s.visualDirection ?? s.scriptText ?? "", s.dur, compileOptions.maxFootageSec)) ?? [];
-
+    const footageRequests = resolveFootageRequests({
+      slug, wantsBroll, designFootage: design.footage, maxFootageSec: compileOptions.maxFootageSec,
+    });
+    const brollEngine = request.brollEngine ?? "ssh-wangp";
     const brollClips = await runPlainStage<BrollClip[]>(
       "broll",
-      fingerprint(footageRequests, wantsBroll, request.brollEngine ?? "ssh-wangp"),
-      () => !wantsBroll || footageRequests.length === 0 ? [] :
-        state.brollClips.length > 0 && state.brollClips.every((c) => fs.existsSync(c.path)) ? state.brollClips : null,
+      fingerprint(footageRequests, wantsBroll, brollEngine),
+      () => checkCachedBroll({ wantsBroll, footageRequests, savedClips: state.brollClips }),
       async () => {
-        if (!wantsBroll || footageRequests.length === 0) {
-          emit("broll", "running", "no footage requested");
-          state.brollClips = [];
-          return [];
-        }
-        const engineName = request.brollEngine ?? "ssh-wangp";
-        const footageDir = path.join(pkgDir, "footage");
-        await fsp.mkdir(footageDir, { recursive: true });
-
-        const clips: BrollClip[] = [];
-        for (const [index, job] of footageRequests.entries()) {
-          const dest = path.join(footageDir, `${job.shotId}.mp4`);
-          if (fs.existsSync(dest)) {
-            emit("broll", "running", `${job.shotId}: reusing the clip already on disk`);
-          } else {
-            emit("broll", "running", `rendering clip ${index + 1}/${footageRequests.length} for ${job.shotId}`,
-              index / footageRequests.length);
-            await renderOneClip(engineName, job, dest, (message, progress) =>
-              emit("broll", "running", message, (index + (progress ?? 0)) / footageRequests.length));
-          }
-          const probe = describeVideo("long", dest);
-          clips.push({
-            shotId: job.shotId,
-            prompt: job.prompt,
-            path: dest,
-            // public/videos is a symlink to videos/, so this is what staticFile() resolves.
-            staticPath: `videos/${slug}/footage/${job.shotId}.mp4`,
-            durationSec: probe.durationSec,
-            width: probe.width,
-            height: probe.height,
-          });
-        }
+        const clips = await renderBrollClips({
+          slug, pkgDir, wantsBroll, footageRequests, engineName: brollEngine,
+          onProgress: (message, progress) => emit("broll", "running", message, progress),
+        });
         state.brollClips = clips;
         return clips;
       },
