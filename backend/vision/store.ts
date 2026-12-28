@@ -63,7 +63,6 @@ export function saveVision(slug: string, answers: Partial<Record<keyof VisionAns
   const record: FilmVision = {
     schema: "aideos.vision/1", film: slug, answers: checkVision({ ...readVision(slug)?.answers, ...answers }), writtenBy, at: new Date().toISOString(),
   };
-  fs.mkdirSync(packageDir(slug), { recursive: true });
   writeJsonAtomic(visionPath(slug), record);
   return record;
 }
