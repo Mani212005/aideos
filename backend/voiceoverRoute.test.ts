@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { FILMS_DIR } from "./pipeline/generatedFiles";
+import { MIN_SCENE_DURATION_SEC } from "../src/dl/schema";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { startEditor } from "./testSupport/studioDriver";
@@ -118,14 +119,34 @@ test("200: a voiceover is made, the film is timed to it and the files are writte
   for (const file of ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json"]) assert.ok(fs.existsSync(path.join(answer.dir, file)), `${file} is written`);
 });
 
-test("422: a voice the film cannot follow (its last line is shorter than the shortest scene) is refused and nothing is changed", async () => {
-  const slug = "vo-short";
+test("200: a last line shorter than the shortest scene is accepted: it gets just enough silence after it, and the film keeps one scene for every line", async () => {
+  const slug = "vo-short-last";
+  seedFilm(slug);
+  const lines = [LONG, `${LONG} Another.`, `${LONG} A third.`, "Hi."];
+  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: lines.join("\n\n") });
+  assert.equal(answer.status, 200, JSON.stringify(answer.json).slice(0, 200));
+  const durations = (answer.json.film.shots as Array<{ dur: number }>).map((shot) => shot.dur);
+  assert.equal(durations.length, 4, "one scene for every line");
+  assert.ok(durations[3] >= MIN_SCENE_DURATION_SEC, `the last scene lasts ${durations[3]} s, not less than ${MIN_SCENE_DURATION_SEC}`);
+  assert.ok(durations[3] < MIN_SCENE_DURATION_SEC + 0.01, "only just enough silence was added");
+  // Picture and voice start together on every line: the scene of a line starts where the line is spoken.
+  const narration = JSON.parse(fs.readFileSync(path.join(answer.dir, "narration.json"), "utf8")) as { segments: Array<{ text: string; startOffset: number }> };
+  let clock = 0;
+  narration.segments.forEach((segment, i) => {
+    assert.ok(Math.abs(clock - segment.startOffset) < 0.002, `scene ${i + 1} starts at ${clock} s, its line at ${segment.startOffset} s`);
+    clock += durations[i];
+  });
+  assert.equal(narration.segments[3].text, "Hi.");
+});
+
+test("422: a voice that makes the whole film shorter than the shortest film is still refused, and nothing is changed", async () => {
+  const slug = "vo-too-brief";
   seedFilm(slug);
   const filmBefore = fs.readFileSync(path.join(videosDir, slug, "film.json"), "utf8");
-  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: [LONG, LONG, LONG, "Hi."].join("\n\n") });
+  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: ["Hi.", "Yes.", "No.", "Ok."].join("\n\n") });
   assert.equal(answer.status, 422);
   assert.equal(answer.json.code, "voice_not_used");
-  assert.match(answer.json.error, /The film cannot follow this voice/);
+  assert.match(answer.json.error, /a film has to last at least/);
   assert.equal(fs.readFileSync(path.join(videosDir, slug, "film.json"), "utf8"), filmBefore, "the film is as it was");
   assert.equal(fs.existsSync(path.join(answer.dir, "voiceover.wav")), false, "the old voice stays: nothing was published");
 });

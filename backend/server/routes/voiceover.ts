@@ -26,9 +26,9 @@ import { probeDuration } from "../../media/probe";
 import { writeScriptWithLog } from "../../narrationLog";
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
-import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations } from "../../pcm";
+import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, padShortScenes } from "../../pcm";
 import { traceBus } from "../../agentBridge/index";
-import type { Film } from "../../../src/dl/schema";
+import { MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
 import { getVideosDir } from "../../videoPackageLoader";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 import { readBody, sendJson } from "../http";
@@ -212,13 +212,17 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     })),
   );
   const { gapMs, chapterGapMs, chunkGapMs } = narrationGapsAt(narrationRate);
-  const assembled = assembleSegments(segmentChunks, {
-    ...DEFAULT_ASSEMBLE_OPTIONS,
-    segmentGapMs: gapMs,
-    chapterGapMs,
-    chunkGapMs,
-    sampleRate: rate,
-  });
+  // A line shorter than the shortest scene gets just enough silence after it: the film keeps one scene for every line.
+  const assembled = padShortScenes(
+    assembleSegments(segmentChunks, {
+      ...DEFAULT_ASSEMBLE_OPTIONS,
+      segmentGapMs: gapMs,
+      chapterGapMs,
+      chunkGapMs,
+      sampleRate: rate,
+    }),
+    MIN_SCENE_DURATION_SEC,
+  );
   const lines = assembled.segments.map((segment) => segment.text);
   const filmNow = readStoredFilm(projectId);
   if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
