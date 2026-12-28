@@ -8,7 +8,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { GROUND_WISH, GROUND_WISHES, VISION_QUESTIONS, VISION_QUESTION_IDS, YOU_DECIDE, questionList, visionText, type VisionQuestionId } from "../../src/vision";
-import { errorMessage } from "../fsErrors";
+import { guarded, reply } from "./reply";
 import { saveVision } from "../vision/store";
 
 /** Registers the vision tool on a server. */
@@ -26,12 +26,6 @@ export function registerVisionTools(server: McpServer): void {
         "Call it again with one answer to change that answer.",
       inputSchema: { slug: z.string().describe("Package slug under videos/, the same one you give aideos_produce_film."), ...answers, ground: z.enum(GROUND_WISHES).optional().describe(GROUND_WISH) },
     },
-    async ({ slug, ...given }) => {
-      try {
-        return { content: [{ type: "text" as const, text: `Saved for "${slug}":\n${visionText(saveVision(slug, given, "an agent").answers)}` }] };
-      } catch (error) {
-        return { content: [{ type: "text" as const, text: errorMessage(error) }], isError: true };
-      }
-    },
+    ({ slug, ...given }) => guarded(() => reply(`Saved for "${slug}":\n${visionText(saveVision(slug, given, "an agent").answers)}`)),
   );
 }

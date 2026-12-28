@@ -7,6 +7,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { answerToolboxQuestion } from "../toolbox/catalog";
+import { guarded, reply } from "./reply";
 
 /** Registers the toolbox tool on a server. */
 export function registerToolboxTools(server: McpServer): void {
@@ -20,12 +21,6 @@ export function registerToolboxTools(server: McpServer): void {
       inputSchema: { what: z.string().optional().describe('An area ("music"), a tool id ("light/dots") or any words ("horror"). Leave out for the short list.') },
       annotations: { readOnlyHint: true },
     },
-    async ({ what }) => {
-      try {
-        return { content: [{ type: "text" as const, text: answerToolboxQuestion(what) }] };
-      } catch (error) {
-        return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
-      }
-    },
+    ({ what }) => guarded(() => reply(answerToolboxQuestion(what))),
   );
 }
