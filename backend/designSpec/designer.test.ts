@@ -129,3 +129,28 @@ test("Designer CLI: design build defaults its source to hand-built", () => {
     cleanup();
   }
 });
+
+// Fault 9: a Short-only film (production.formats = ["reel"]) never gets a "(long)" warning or soundtrack score on design build.
+test("Designer CLI: design build on a Short-only film never warns about (long)", () => {
+  freshPackage();
+  try {
+    const filmPath = path.join(PKG, "film.json");
+    const film = JSON.parse(fs.readFileSync(filmPath, "utf8"));
+    film.production = { ...(film.production ?? {}), formats: ["reel"] };
+    delete film.soundtrack;
+    fs.writeFileSync(filmPath, JSON.stringify(film, null, 2));
+    fs.copyFileSync(path.join(DEMO, "design/design.json"), path.join(PKG, "design/design.json"));
+    fs.cpSync(path.join(DEMO, "visuals"), path.join(PKG, "visuals"), { recursive: true });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "design-build", ID], {
+      cwd: ROOT,
+      env: { ...process.env, AIDEOS_VIDEOS_DIR: TEST_VIDEOS_DIR },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const combined = `${result.stdout}\n${result.stderr}`;
+    assert.doesNotMatch(combined, /\(long\)/i, `Short-only design build should never mention (long):\n${combined}`);
+    assert.doesNotMatch(combined, /was not selected in the film's production formats/i);
+  } finally {
+    cleanup();
+  }
+});

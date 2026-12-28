@@ -96,6 +96,42 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
   return gaps;
 }
 
+/** One Studio Check-lens fix item derived from the delivery gate gaps. */
+export interface DeliveryFixItem {
+  id: string;
+  text: string;
+  blocks: true;
+  go?: { target: "cut"; label: string };
+}
+
+/** Formats delivery gate gaps for the Studio Check lens: missing music/sfx grouped, missing end card plain, and every other gap (voice, captions, format, timing) shown as its own blocking item with its own message. */
+export function deliveryFixItems(film: Film, format: DeliveryFormat, config: DeliveryConfig = DELIVERY_CONFIG): DeliveryFixItem[] {
+  let gaps: DeliveryGap[] = [];
+  try {
+    gaps = deliveryGaps(film, format, config);
+  } catch {
+    // A film the timeline cannot measure has no delivery answer here; the validation item says why.
+    return [];
+  }
+  const items: DeliveryFixItem[] = [];
+  const missingMusic = gaps.find((g) => g.requirement === "music" && film.production?.music !== "off");
+  const missingSfx = gaps.find((g) => g.requirement === "sound-effects" && film.production?.sfx !== "off");
+  const missingEndCard = gaps.find((g) => g.requirement === "end-card" && film.production?.cta !== "off");
+  if (missingMusic || missingSfx) {
+    const text = missingMusic && missingSfx ? "No music or sound effects." : missingMusic ? "No music." : "No sound effects.";
+    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
+  }
+  if (missingEndCard) {
+    items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
+  }
+  const handled = new Set([missingMusic, missingSfx, missingEndCard].filter(Boolean));
+  for (const gap of gaps) {
+    if (handled.has(gap)) continue;
+    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: gap.message, blocks: true });
+  }
+  return items;
+}
+
 // Throws a DeliveryRefusedError when any of the given film cuts is missing music, sound effects or the end card (the browser-safe half; deliveries call assertVideoDeliverable in backend/deliveryGround.ts).
 export function assertDeliverable(cuts: Array<{ film: Film; format: DeliveryFormat }>): void {
   const gaps = cuts.flatMap(({ film, format }) => deliveryGaps(film, format));
