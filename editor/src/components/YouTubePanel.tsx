@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { biggestDrop, type RetentionPoint } from "../../../backend/youtube/numbers";
 import type { YoutubeView } from "../../../backend/youtube/routes";
 import { YouTubeAccount } from "./YouTubeAccount";
+import { answeredSentence } from "../state/ask";
 import { Button, Field, Input, Note, Panel, PanelBody, PanelHeader, Spinner } from "./ui";
 
 /** Chart box in its own units; the drawing scales to the panel. */
@@ -96,7 +97,7 @@ export function YouTubePanel({ filmId, filmSeconds, readOnly }: { filmId: string
     try {
       const response = await fetch(`/api/youtube/${encodeURIComponent(filmId)}${path}`, { ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), signal });
       const answer = (await response.json()) as YoutubeView & { error?: string };
-      if (!response.ok) throw new Error(answer.error ?? `the Studio answered ${response.status}`);
+      if (!response.ok) throw new Error(answeredSentence(response.status, answer));
       setView(answer);
     } catch (cause) {
       if (signal?.aborted) return;
