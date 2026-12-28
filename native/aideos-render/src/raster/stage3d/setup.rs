@@ -217,11 +217,7 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
         }
     }
     draws.sort_by_key(|x| (x.key, x.drawable, x.look == Look::Edge));
-    let camera = DotsCamera {
-        camera_z: scene.camera_z,
-        near: scene.near,
-        far: scene.far,
-    };
+    let camera = scene.camera;
     for draw in &draws {
         let d = &scene.drawables[draw.drawable];
         let m = &world[d.node];
