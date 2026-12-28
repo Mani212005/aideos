@@ -460,7 +460,7 @@ export async function compileFilmFromScreenplayAsync(
   const activeVisuals: string[] = [];
 
   // Identify every beat that could hold a device so chart contents can be authored in one batch.
-  const candidateStates = new Map<number, ShotVisualState>();
+  const candidates = new Set<number>();
   beats.forEach((beat, i) => {
     const dur = shotDurations[i];
     if (options.textOnly) return;
@@ -469,9 +469,9 @@ export async function compileFilmFromScreenplayAsync(
       if (planned?.treatment !== "device") return;
     }
     if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
-    candidateStates.set(i, { narration: beat.narration });
+    candidates.add(i);
   });
-  const candidateOrder = [...candidateStates.keys()];
+  const candidateOrder = [...candidates];
 
   // Chart contents for the same candidates, also in one request: every chart kind the beat's
   // narration could support, since the final pick depends on the running rotation below.
@@ -511,8 +511,8 @@ export async function compileFilmFromScreenplayAsync(
 
     const planned = plannedShots.get(shotId);
     if (options.lookPlan && !planned) throw new Error(`look plan has no treatment for ${shotId}`);
-    const deviceEligible = !options.textOnly && (options.lookPlan ? planned?.treatment === "device" :
-      !wantsFootage && textBlocks.length > 0 && dur >= 4 && dur <= 25 && devicesUsed < maxDevices && !canvasDue);
+    // A beat that could hold a device (the candidates above) holds one only while the film is under its device and timing limits; a look plan names the devices itself.
+    const deviceEligible = candidates.has(i) && (Boolean(options.lookPlan) || (devicesUsed < maxDevices && !canvasDue));
 
     let deviceBlocks: Block[] | null = null;
     if (deviceEligible) {
