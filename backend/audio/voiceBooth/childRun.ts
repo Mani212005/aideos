@@ -1,6 +1,6 @@
 /**
  * File Description: Runs a Voice Booth program in its own process group without blocking the Studio server, with a time limit, a way to stop it, and (for background work) a guarantee that it ends when the server does.
- * Inputs and outputs: a program with its arguments and limits -> its stdout, or a plain error saying why it failed.
+ * Inputs and outputs: a program with its arguments and limits -> its stdout (or both streams), or a plain error saying why it failed.
  * Used by: backend/preview/voiceBoothRoutes.ts and backend/audio/voiceBooth/takeWords.ts.
  */
 import { spawn } from "node:child_process";
@@ -39,7 +39,12 @@ export interface RunLimits {
 }
 
 /** Runs a program without blocking the event loop and resolves with its stdout; rejects with its stderr on failure or with a plain timeout message. */
-export function runAsync(program: string, args: string[], limits: RunLimits, label: string): Promise<string> {
+export async function runAsync(program: string, args: string[], limits: RunLimits, label: string): Promise<string> {
+  return (await runAsyncOutput(program, args, limits, label)).stdout;
+}
+
+/** Like runAsync, but gives both streams of a run that succeeded: for a program such as ffmpeg that prints its result in its log. */
+export function runAsyncOutput(program: string, args: string[], limits: RunLimits, label: string): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const guarded = limits.endWithServer !== undefined && process.platform !== "win32";
     const [file, argv] = guarded ? ["/bin/sh", ["-c", END_WITH_SERVER, limits.endWithServer ?? "", program, ...args]] : [program, args];
@@ -73,10 +78,11 @@ export function runAsync(program: string, args: string[], limits: RunLimits, lab
     });
     child.on("close", (code, signal) => {
       settled();
-      const errText = Buffer.concat(stderr).toString("utf8").trim().slice(-1200);
+      const errAll = Buffer.concat(stderr).toString("utf8");
+      const errText = errAll.trim().slice(-1200);
       if (timedOut) reject(new Error(`${label} timed out after ${Math.round(limits.timeoutMs / 1000)} s and was stopped.`));
       else if (code !== 0) reject(new Error(`${label} failed (${signal ? `signal ${signal}` : `exit ${code}`})${errText ? `: ${errText}` : "."}`));
-      else resolve(Buffer.concat(stdout).toString("utf8"));
+      else resolve({ stdout: Buffer.concat(stdout).toString("utf8"), stderr: errAll });
     });
   });
 }
