@@ -28,7 +28,6 @@ function remembered(key: string): string | null {
   }
 }
 
-/** Remembers a value. */
 function remember(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
@@ -79,7 +78,6 @@ export function useTimelinePane(format: Format, area: RefObject<HTMLElement | nu
   const grip = useRef(0);
   useEffect(() => {
     if (!resizing) return;
-    /** Follows the pointer. */
     const move = (event: PointerEvent) => {
       const bottom = area.current?.getBoundingClientRect().bottom;
       if (bottom !== undefined) setHeight(bottom - event.clientY + grip.current);

@@ -133,14 +133,12 @@ export function CinemaShotInspector({
   // What the owner calls the selected shot in the name of a step.
   const sceneName = `scene ${(manifest?.shots.findIndex((s) => s.id === selectedManifestShot?.id) ?? 0) + 1}`;
 
-  // Finds captions overlapping the selected shot's frame span.
   const shotCaptions = timeline && selectedResolvedShot
     ? timeline.captions.filter(
         (c) => c.endFrame > selectedResolvedShot.startFrame && c.startFrame < selectedResolvedShot.endFrame,
       )
     : [];
 
-  // Finds audio cues triggered within the selected shot's frame span.
   const shotAudioCues = timeline && selectedResolvedShot
     ? timeline.audioCues.filter(
         (a) => a.frame >= selectedResolvedShot.startFrame && a.frame < selectedResolvedShot.endFrame,
