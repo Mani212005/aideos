@@ -61,6 +61,7 @@ import { assessFilmRights } from "../assets/rightsGate";
 
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
 import { readTimedWords } from "../timedWords";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
 /** The locked design-system palette; a film may add its own accent. */
@@ -496,7 +497,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
   findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
-  const assets: EnvironmentAsset[] = scene ? [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])] : [];
+  const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
     for (const e of result.errors) {

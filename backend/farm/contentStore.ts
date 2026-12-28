@@ -249,12 +249,8 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
         }
         for (const name of names) {
           if (!isDigest(name)) continue;
-          try {
-            const stat = fs.statSync(path.join(objectsDir, shard, name));
-            out.push({ digest: name, size: stat.size, mtimeMs: stat.mtimeMs });
-          } catch {
-            // Removed while listing.
-          }
+          const found = this.stat(name);
+          if (found) out.push(found);
         }
       }
       return out;
