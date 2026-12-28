@@ -100,9 +100,8 @@ function shown(id: string, from: number, to: number, children: Node[]): Node {
   return { kind: "group", id, visible: { fromFrame: from, toFrame: to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children };
 }
 
-/** A block's entering group (a rise of 12 px and a fade in, ease-out-expo, staggered by its index), as `useEntrance` makes it. */
-export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timing: SimpleTiming, children: Node[]): Node {
-  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
+/** A group that enters from `from`: a rise of 12 px and a fade in, ease-out-expo over the enter time, as `useEntrance` makes it. */
+export function enteringGroup(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, from: number, children: Node[]): Node {
   const enterFrames = frames(MS.enter, ctx.fps);
   const enter = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
   return {
@@ -110,6 +109,11 @@ export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timin
     tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * ctx.layout.px(12), from, from + enterFrames)],
     children,
   };
+}
+
+/** A block's entering group (a rise of 12 px and a fade in, ease-out-expo, staggered by its index), as `useEntrance` makes it. */
+export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timing: SimpleTiming, children: Node[]): Node {
+  return enteringGroup(ctx, id, timing.start + frames(MS.stagger * timing.index, ctx.fps), children);
 }
 
 /** One left-aligned text node on a line box `h` tall whose top left is (`x`, `y`), as wide as its text run plus one size. */

@@ -3,14 +3,13 @@
  * Inputs and outputs: a card's layout context, the block's text and the box it is laid out in -> the paragraph's lines, its height and one text node per word inside the entering group; the first unmeasured character of a text.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { prettyLines, type WordPosition } from "./bodyWrap";
 import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
-import { progressAt, sansId, type LayoutCtx } from "./emitCard";
-import { motionTrack } from "./irValues";
+import { sansId, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 
 /** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
 function collapseCssSpace(text: string): string {
@@ -83,12 +82,5 @@ export function bodyNodes(ctx: LayoutCtx, id: string, block: { text: string }, s
     }
   });
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
+  return enteringGroup(ctx, id, from, children);
 }
