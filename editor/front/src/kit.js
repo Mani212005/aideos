@@ -3,6 +3,8 @@
 // Used by: every script in editor/front/src.
 import * as T from 'three';
 export { T };
+// A point in the scene.
+export const V = (x, y, z = 0) => new T.Vector3(x, y, z);
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const lerp = (a, b, t) => a + (b - a) * t;
 // 0 before a, 1 after b, a soft slope between them.

@@ -1,9 +1,7 @@
 // File Description: what is inside the cafe: six rooms with somebody at work in each, the goldfish who carries the idea, and the slip of paper it is written on.
 // Inputs and outputs: the painter and helpers of the cafe -> meshes in the scene and one update per frame
 // Used by: editor/front/src/opening.js.
-import { T, lerp, clamp, rnd, calm } from './kit.js';
-// A point in the scene.
-const V = (x, y, z = 0) => new T.Vector3(x, y, z);
+import { T, V, lerp, clamp, rnd, calm } from './kit.js';
 // Left, right, floor, ceiling of each room, in the order the work is handed on.
 const ROOMS = [
   [0.92, 2.35, 0.46, 1.72],
