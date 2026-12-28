@@ -6,7 +6,7 @@
 
 import { buildTimeline } from "../camera";
 import { cuesToVtt, parseVtt, type VttCue } from "../captionsParser";
-import type { ArtworkBeforeCut, Film } from "../schema";
+import { isVoiceoverClip, type ArtworkBeforeCut, type Film } from "../schema";
 import { computeShotStartTimes, getShotDuration } from "../shotTiming";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "./cameraTrack";
 import { propertySlots, type SvgAnimationClip } from "./svgAnimation";
@@ -41,7 +41,7 @@ export function clockOf(film: Film): Clock {
     line: "scene", key: splitOrigin(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
   }));
   if (film.production?.voice === "off") return scenes;
-  const clips = (film.audioClips ?? []).filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  const clips = (film.audioClips ?? []).filter(isVoiceoverClip);
   const voice = clips.map((clip): Piece => ({ line: "voice", key: clip.src, at: clip.position, length: clip.end - (clip.start ?? 0), from: (clip.start ?? 0) * (clip.speed ?? 1), speed: clip.speed ?? 1 }));
   if (clips.length === 0 && film.voiceover?.src) {
     const length = film.voiceover.durationSec || scenes.reduce((sum, scene) => sum + scene.length, 0);
