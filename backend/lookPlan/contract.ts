@@ -62,6 +62,19 @@ export function matchCameraPose(target: CameraEvidence, poses: readonly CameraEv
       Math.abs(pose.frame - target.frame) < Math.abs(nearest.frame - target.frame) ? pose : nearest, undefined);
 }
 
+/** What the design check needs of each planned camera pose: its frame, its focus and the focus of the authored pose that lands within the shared cue tolerance of it. */
+export function cameraTargetsFor(
+  planned: ReadonlyArray<{ at: Parameters<typeof resolveCue>[0]; focus?: string }>,
+  authored: readonly CameraEvidence[],
+  cues: Cues,
+  fps: number,
+): Array<{ frame: number; focus: string | undefined; authoredFocus: string | undefined }> {
+  return planned.map((pose) => {
+    const frame = resolveCue(pose.at, cues);
+    return { frame, focus: pose.focus, authoredFocus: matchCameraPose({ frame, focus: pose.focus }, authored, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * fps)?.focus };
+  });
+}
+
 export type JudgeState = "passed" | "failed" | "skipped";
 export type DesignJudgment = { state: "built" } | { state: "judged"; judge: JudgeState; reason: string };
 
