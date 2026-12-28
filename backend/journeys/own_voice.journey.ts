@@ -14,7 +14,7 @@ import { keptOwnNarration } from "../audio";
 import { decodeWav } from "../pcm";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import type { ProductionRequest } from "../pipeline/types";
-import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
+import { attachVoiceBoothTake } from "../audio/voiceBooth/attachTake";
 import type { VoiceBoothAttachResult } from "../audio/voiceBooth/boothTypes";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { findChromeBinary } from "../scene/chromeBinary";

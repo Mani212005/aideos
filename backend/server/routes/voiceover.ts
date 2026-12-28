@@ -15,7 +15,7 @@ import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes, toSpokenForm } from 
 import { splitSentencesForTTS } from "../../narrationFlow";
 import { trimSilence } from "../../pcm";
 import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
-import { keepOwnRecording } from "../../preview/voiceBoothRoutes";
+import { keepOwnRecording } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
 import { holdVoice } from "../../voiceVersions";
 import { ownVoiceState } from "../../ownVoice";

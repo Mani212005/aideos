@@ -14,7 +14,7 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/co
 import { encodeWav } from "./pcm";
 import { retimeFilm } from "./filmRetime";
 import { ensureGenerated, readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
-import { attachVoiceBoothTake } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake } from "./audio/voiceBooth/attachTake";
 import { boothTake } from "./testSupport/boothTake";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";

@@ -13,7 +13,7 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
-import { attachVoiceBoothTake, whatWasSaid } from "../preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
 import { readNarrationLog } from "../narrationLog";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { leaveLine, resendMessage, viewChat } from "../studioChat/chat";

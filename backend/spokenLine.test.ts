@@ -18,7 +18,7 @@ import { RespeakError } from "./filmRespeak";
 import { afterFailedBuild } from "./mcp/filmFileTools";
 import { distributeWordTimings, encodeWav, type TimedWord } from "./pcm";
 import { FILMS_DIR, readStoredFilm, writeFilm } from "./pipeline/filmStore";
-import { attachVoiceBoothTake } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake } from "./audio/voiceBooth/attachTake";
 import { planSpokenLine, speakLine } from "./spokenLine";
 import { describeChange } from "./studioChat/changes";
 import { sayLine, undoMessage, viewChat } from "./studioChat/chat";
