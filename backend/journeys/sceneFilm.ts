@@ -4,6 +4,7 @@
  * Used by: backend/journeys/*.journey.ts and scripts/nightly_budget.ts.
  */
 
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
@@ -177,6 +178,19 @@ export function journeyRequest(slug: string, overrides: Partial<ProductionReques
     },
     ...overrides,
   };
+}
+
+/**
+ * Makes a designed packet film in the stand-in computer voice: the long film up to its look, the hand-built design
+ * (changed first by `edit`, when given), then the film again up to its stop. Returns the request that made it.
+ */
+export async function designedSceneFilm(slug: string, edit?: (design: Loose) => void): Promise<ProductionRequest> {
+  const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
+  await runProduction({ ...request, stopAfter: "look" });
+  writeSceneDesign(slug, edit);
+  assert.equal(buildDesign(slug, "hand-built").state, "passed");
+  assert.equal((await runProduction(request)).status, "stopped");
+  return request;
 }
 
 /** What a scene production leaves behind, plus the frame the decisive arrival clip starts on. */
