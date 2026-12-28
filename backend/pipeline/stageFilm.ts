@@ -3,7 +3,7 @@
  * carries authored soundtrack, music, legacy sfx, and own-recording voiceover versions across
  * script recompiles while preserving Studio edits through remakeFilm.
  * Inputs and outputs: slug, rebuilt Film, ownRecording flag, and progress callback -> remade Film and optional warning.
- * Used by: backend/pipeline/run.ts.
+ * Used by: backend/pipeline/designStage.ts, backend/pipeline/run.ts.
  */
 
 import type { Film } from "../../src/dl/schema";
