@@ -23,7 +23,7 @@ export const CALLOUT_ATTR = "data-callout";
 export const ANCHOR_ATTR = "data-anchor";
 
 /** One link of an element's ancestor chain: its id (for animated state), authored transform and opacity. */
-export type ChainLink = { id?: string; transform: Affine; opacity: number };
+type ChainLink = { id?: string; transform: Affine; opacity: number };
 
 /** One drawn part of an SVG asset the composition rules measure. */
 export interface Part {
@@ -44,7 +44,7 @@ export interface Part {
 }
 
 /** One callout group of an asset: its id, the picture it names and whether it marks an anchor. */
-export interface CalloutGroup {
+interface CalloutGroup {
   name: string;
   picture: string;
   anchors: number;
