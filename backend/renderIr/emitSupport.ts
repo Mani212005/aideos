@@ -8,7 +8,7 @@ import type { EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { buildTimeline } from "../../src/dl/camera";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
-import { BACKGROUND_THEMES, layoutFor } from "../../src/dl/tokens";
+import { layoutFor } from "../../src/dl/tokens";
 import { IMAGE_ELEMENT_PROPERTIES, ID_PATTERN } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
@@ -73,14 +73,13 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
   reasons.push(...overlayClipReasons(film));
-  const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage
   // (P2.4d) Film.tsx draws the texture too, but the scene's ground plane paints the opaque theme canvas over the whole frame,
   // so the texture never shows and the plain theme canvas is the picture (measured by the anchor_inset journey).
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
-  const frameLayout = layoutFor(frameSize.width, frameSize.height, theme);
+  const frameLayout = layoutFor(frameSize.width, frameSize.height);
   const captions = film.subtitles !== false && film.captions !== "off";
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
@@ -89,7 +88,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // imported clip into) on a `frame` or `anchor` stage is drawn natively; it covers its whole panel (z-index 50, clipped by
     // the panel), so the shot's other blocks are never seen and are not checked. Every other AnalogyInset form is
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
-    reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, Number(frameLayout.label(14).fontSize), frameLayout.margin.left, frameSize));
+    reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, frameLayout.label(14), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
       // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
       // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a

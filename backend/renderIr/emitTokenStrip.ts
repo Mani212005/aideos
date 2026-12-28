@@ -23,7 +23,7 @@ export function tokenStripTooWide(block: { caption?: string }, layout: DLLayout,
   // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
   if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
   const available = panelColumnBox(layout, format, stage, captions).w;
-  const size = Number(layout.label().fontSize);
+  const size = layout.label();
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
   return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column, which is not measured against Remotion yet` : undefined;
 }
@@ -47,7 +47,7 @@ export function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; capt
     const textW = ctx.width_({ text, font, size, letterSpacing: 0 });
     return { text, textW, w: textW + 3 * g + 2 };
   });
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const labelM = ctx.metrics(font, labelSize);
   const caption = block.caption ? block.caption.toUpperCase() : "";
   const captionW = caption ? ctx.width_({ text: caption, font, size: labelSize, letterSpacing: 0.14 * labelSize }) : 0;

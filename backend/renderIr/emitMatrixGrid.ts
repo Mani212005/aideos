@@ -39,7 +39,7 @@ export function matrixGridLayout(ctx: FlowCtx, block: MatrixGridBlock) {
   const cellH = cellN + 2 * px(7);
   const gridW = 2 + 2 * px(10) + cols * cellW + (cols - 1) * px(4);
   const gridH = 2 * px(6) + rows * cellH + (rows - 1) * px(4);
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const labelN = blinkNormalLineHeight(ctx.metrics(MONO, labelSize));
   const labels = [block.rowLabel, block.colLabel, block.valueLabel].filter((t): t is string => !!t).map((text) => ({ text: text.toUpperCase(), width: ctx.width_({ text: text.toUpperCase(), font: MONO, size: labelSize, letterSpacing: 0.14 * labelSize }) }));
   const labelsW = labels.length ? Math.max(...labels.map((l) => l.width)) : 0;

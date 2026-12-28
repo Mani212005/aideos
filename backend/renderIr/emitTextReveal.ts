@@ -121,7 +121,7 @@ export function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film[
   const refuse = (why: string) => new NativeUnsupportedError([`overlay clip ${clip.id}: ${why}`]);
   if (!(box.w > 0)) throw refuse("its point leaves no room for its text inside the frame");
   if (clip.kind === "subtitle" || clip.payload.size === "caption") {
-    const size = Number(ctx.layout.label().fontSize);
+    const size = ctx.layout.label();
     const font = monoId(400);
     const text = clip.payload.text.toUpperCase();
     const w = ctx.width_({ text, font, size, letterSpacing: 0.14 * size });

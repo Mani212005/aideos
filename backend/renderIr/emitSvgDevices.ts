@@ -67,7 +67,7 @@ export function plotNodes(ctx: LayoutCtx, id: string, block: PlotBlock, start: n
  */
 export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionArcsBlock, start: number, index: number, box: { x: number; y: number; w: number; h: number }, duration: number, span: { from: number; to: number }): Node {
   const g = ctx.layout.grid;
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const font = monoId(400);
   const labelLineH = blinkNormalLineHeight(ctx.metrics(font, labelSize));
   // The note is a label-style block under the SVG, as wide as the column: one that does not fit wraps to more lines.
