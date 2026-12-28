@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { RENDER_IR_VERSION_4, RENDER_IR_VERSION_EFFECTS } from "./schema";
 import { validateRenderIr } from "./validate";
-import { RENDER_IR_SCHEMA_EFFECTS_PATH, renderIrJsonSchemaEffectsText } from "./jsonSchema";
+import { renderIrSchemaFiles } from "./jsonSchema";
 
 // Reads an actual native effects document shared with the renderer tests.
 function fixture(name: string): Record<string, unknown> {
@@ -17,7 +17,9 @@ function fixture(name: string): Record<string, unknown> {
 }
 
 test("native effects require their version and match the generated schema", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_EFFECTS_PATH, "utf8"), renderIrJsonSchemaEffectsText());
+  const effects = renderIrSchemaFiles().find(([file]) => path.basename(file) === "aideos.render.6.schema.json");
+  assert.ok(effects);
+  assert.equal(fs.readFileSync(effects[0], "utf8"), effects[1]);
   for (const name of ["fade", "wipe", "particles"]) {
     const doc = fixture(name);
     assert.equal(doc.schema, RENDER_IR_VERSION_EFFECTS);
