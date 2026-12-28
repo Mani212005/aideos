@@ -342,6 +342,9 @@ export type CaptionPlacementByFormat = z.infer<typeof captionPlacementByFormatSc
 /** The semantic metaphor cue a shot may carry, shared by the film shot and the layered shot payload. */
 export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-scale", "clock-gears", "rocket-launch", "character-throw", "glowing-cluster", "typing-cursor-quote", "custom"]);
 
+/** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
+export const MIN_SCENE_DURATION_SEC = 0.5;
+
 export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   captionPlacement: captionPlacementByFormatSchema.optional(),
@@ -358,7 +361,7 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   layerId: z.string().optional(),
   /** Legacy alias for position */
   startSec: z.number().min(0).optional(),
-  dur: z.number().min(0.5).max(90),
+  dur: z.number().min(MIN_SCENE_DURATION_SEC).max(90),
   /** Legacy alias for start */
   inSec: z.number().min(0).optional(),
   /** Legacy alias for layer */
