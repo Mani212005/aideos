@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import type { Film } from "../../src/dl/schema";
 import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
-import { ensureRetimedAudio } from "../audio";
+import { ensureRetimedAudio } from "../audioRetime";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
