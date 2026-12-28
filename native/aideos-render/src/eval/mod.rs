@@ -13,7 +13,7 @@ use aideos_render_ir::types::{
     NodeTrack, RenderIr, SvgNode, Visible,
 };
 
-use crate::svg::color::{parse_color, Rgba};
+use crate::svg::color::{ir_color, Rgba, OPAQUE_BLACK};
 
 use self::track::{ease_expo_out, quantize, sample_at};
 
@@ -186,15 +186,7 @@ pub fn boxed_transform_at(
     frame: f64,
     dur: u32,
 ) -> NodeTransform {
-    let identity = NodeTransform {
-        x: 0.0,
-        y: 0.0,
-        scale: 1.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: 0.0,
-        opacity: 1.0,
-    };
+    let identity = NodeTransform::placed(0.0, 0.0, 1.0, 0.0);
     placed_transform_at(identity, static_opacity, tracks, frame, dur)
 }
 
@@ -274,23 +266,9 @@ pub fn element_states_at(node: &SvgNode, frame: f64, dur: u32) -> BTreeMap<Strin
 /// last keyframe; between two, held or each straight-alpha channel moved linearly (Remotion's `interpolateColors` mix,
 /// unrounded).
 pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
-    let colour = |k: &ColorKeyframe| {
-        parse_color(&k.color).unwrap_or(Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        })
-    };
+    let colour = |k: &ColorKeyframe| ir_color(&k.color);
     let (k0, k1, t) = match track::segment_at(keyframes, frame, |k| k.frame.0) {
-        None => {
-            return Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            }
-        }
+        None => return OPAQUE_BLACK,
         Some(track::Segment::Held(k)) => return colour(k),
         Some(track::Segment::Between(k0, k1, t)) => (k0, k1, t as f32),
     };

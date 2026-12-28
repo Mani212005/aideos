@@ -407,12 +407,7 @@ impl Worker {
         match request {
             Request::Load { key, ir, package } => {
                 let started = Instant::now();
-                let package = match package {
-                    Some(p) => p,
-                    None => ir
-                        .parent()
-                        .map_or_else(|| PathBuf::from("."), PathBuf::from),
-                };
+                let package = crate::renderer::package_dir_of(&ir, package.as_deref());
                 let renderer = Renderer::open(&ir, Some(&package)).map_err(|e| e.to_string())?;
                 let size =
                     |format: Format| renderer.frame_size(format).ok().map(|(w, h)| json!([w, h]));
