@@ -3,14 +3,13 @@
  * Inputs and outputs: a card's layout context, the block's layers, labels and count and the box it is laid out in (or the layout, format and stage for the width and height checks) -> the stack's entering group of nodes; or the reason the stack is not drawn natively.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the text cards).
  */
-
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
-import { MONO_ADVANCE_EM, monoId, progressAt, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
-import { chromeMonoAdvanceSize } from "./emitCards";
+import { cssColor, hexAlpha, rgbHex, snapBox } from "./irValues";
+import { MONO_ADVANCE_EM, monoId, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { chromeMonoAdvanceSize, enteringGroup } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { NativeUnsupportedError, type NativeFormat } from "./emitTypes";
@@ -194,12 +193,5 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
     }
   });
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
+  return enteringGroup(ctx, id, from, children);
 }
