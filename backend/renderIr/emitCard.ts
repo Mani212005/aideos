@@ -1,12 +1,12 @@
 /**
  * File Description: What every text card of the Render IR emitter shares: the layout context (the format, the layout tokens, the text measurer and the generated assets), the font asset ids and their weights, whether a film sets text in the italic serif, the shared entrance progress and its dense keyframes, Blink's pixel snapping of text and box edges, and the wrapping of an uppercase mono label.
  * Inputs and outputs: a card's layout context, numbers and strings -> font ids, snapped coordinates, entrance keyframes and the wrapped lines of a label (a label that cannot be wrapped is refused as unsupported).
- * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts backend/renderIr/emitCaptions.ts and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
+ * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts backend/renderIr/emitCaptions.ts, backend/renderIr/emitMatrixGrid.ts (the sweep) and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
  */
 
 import type { Film } from "../../src/dl/schema";
 import { parseSvgDocument, svgTypefaces } from "../../src/dl/scene/svgDocument";
-import { EXPO } from "../../src/dl/motion";
+import { EXPO, MS, frames } from "../../src/dl/motion";
 import { SERIF, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import type { Asset } from "./schema";
 import { wrapLabel, type LabelLine } from "./labelWrap";
@@ -54,6 +54,13 @@ export function usesSerif({ film, svgSources }: Pick<EmitInput, "film" | "svgSou
 /** Ease-out-expo progress through `[from, from + duration]` at a frame (motionHooks.ts `useProgress`). */
 export function progressAt(f: number, from: number, duration: number): number {
   return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
+}
+
+/** The shot sweep of a device (devices.tsx `useSweep`): linear 0 to 1 from the entrance's end to a camera move before the shot's end. */
+export function sweepAt(ctx: Pick<LayoutCtx, "fps">, start: number, duration: number): (f: number) => number {
+  const sweepFrom = start + frames(MS.enter, ctx.fps);
+  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
+  return (f) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan));
 }
 
 /** Rounds a layout coordinate to a whole pixel as Blink's `ToRoundedVector2d` does (half away from zero). */
