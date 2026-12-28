@@ -25,6 +25,7 @@ import {
   monoOf,
   musicGuardGain,
   rmsOverSpeech,
+  slidingMean,
   speechDuckEnvelope,
   stereoRms,
   toDb,
@@ -440,23 +441,6 @@ function slidingMax(input: Float32Array, windowSize: number): Float32Array {
     const minValid = i - half;
     while (tail > head && deque[head] < minValid) head++;
     out[i] = input[deque[head]];
-  }
-  return out;
-}
-
-// O(N) centered sliding mean filter matching scipy.ndimage.uniform_filter1d.
-function slidingMean(input: Float32Array, windowSize: number): Float32Array {
-  const n = input.length;
-  const out = new Float32Array(n);
-  if (n === 0) return out;
-  const w = Math.max(1, windowSize);
-  const half = Math.floor(w / 2);
-  const prefix = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + input[i];
-  for (let i = 0; i < n; i++) {
-    const lo = Math.max(0, i - half);
-    const hi = Math.min(n, i + half + 1);
-    out[i] = (prefix[hi] - prefix[lo]) / (hi - lo);
   }
   return out;
 }
