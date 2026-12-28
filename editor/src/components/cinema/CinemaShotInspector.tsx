@@ -12,6 +12,7 @@ import type { Format } from "../../formats";
 import type { CinemaManifest, CueRef } from "../../../../backend/cinema/schema";
 import type { CinemaProjectSnapshot } from "../../../../backend/preview/cinemaPreview";
 import { Badge, Button, PanelBody, PanelHeader, cn } from "../ui";
+import { httpSentence } from "../../state/ask";
 
 interface ShotClipResult {
   url: string;
@@ -94,7 +95,7 @@ export function CinemaShotInspector({
     })
       .then(async (res) => {
         const data = (await res.json()) as CinemaProjectSnapshot & { error?: string };
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(httpSentence(res.status, data));
         setSnapshot(data);
         setError(null);
         setLoading(false);
@@ -227,7 +228,7 @@ export function CinemaShotInspector({
         }),
       });
       const data = (await res.json()) as ShotClipResult & { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(httpSentence(res.status, data));
       setShotClip(data);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));

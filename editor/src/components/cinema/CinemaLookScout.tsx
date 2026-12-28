@@ -17,6 +17,7 @@ import {
 import type { Film } from "../../../../src/dl/schema";
 import type { Format } from "../../formats";
 import { Badge, Button, cn } from "../ui";
+import { httpSentence } from "../../state/ask";
 import type { CinemaManifest } from "../../../../backend/cinema/schema";
 import type { CinemaLookTestCard } from "../../../../backend/preview/cinemaPreview";
 
@@ -53,7 +54,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
         body: JSON.stringify({ slug: film.id, format, film }),
       });
       const proj = (await projRes.json()) as { available: boolean; manifest: CinemaManifest | null; error?: string };
-      if (!projRes.ok) throw new Error(proj.error ?? `HTTP ${projRes.status}`);
+      if (!projRes.ok) throw new Error(httpSentence(projRes.status, proj));
       if (!proj.available || !proj.manifest) {
         throw new Error(`No Cinema manifest found for "${film.id}" (${format}).`);
       }
@@ -65,7 +66,7 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
         body: JSON.stringify({ slug: film.id, format, manifest: proj.manifest }),
       });
       const data = (await testRes.json()) as LookTestsApiResponse & { error?: string };
-      if (!testRes.ok) throw new Error(data.error ?? `HTTP ${testRes.status}`);
+      if (!testRes.ok) throw new Error(httpSentence(testRes.status, data));
       setResult(data);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
