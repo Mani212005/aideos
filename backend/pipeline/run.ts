@@ -27,7 +27,7 @@ import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, produc
 import { ensureEndCardVoice } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
-import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
+import { planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
@@ -43,15 +43,15 @@ import {
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
-import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
+import { runCinemaBranch } from "./cinemaStage";
 import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
 import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
 import { findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
-import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { checkCachedRender, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
@@ -435,37 +435,16 @@ export async function runProduction(
     );
     if (shouldStop("narrate")) return buildResult("narrate");
     if (cinema || (independent && formats.length === 1)) {
-      const brief = await runPlainStage("look", stageFingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
-        async () => cinemaBrief(pkgDir, formats, cinemaPreset, production));
-      if (shouldStop("look")) return buildResult("look");
-      const plans: CinemaPlan[] = [];
-      for (const format of formats) {
-        const stage = format === "long" ? "design" : "reel";
-        const plan = await runStage<CinemaPlan>(stage, stageFingerprint(format, brief), () => null,
-          async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production));
-        if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
-        plans.push(plan);
-        primaryPlan ??= plan;
-        // What the draft already breaks is said now, while it is cheap to fix; only a passing film is exported.
-        if (plan.draftGate.checks.some((check) => check.status === "fail")) emit(stage, "running", formatGateReport(plan.draftGate));
-        if (shouldStop(stage)) return buildResult(stage);
-      }
-      const identity = stageFingerprint(plans.map((plan) => plan.inputHash), outDir);
-      await runPlainStage("assemble", identity, () => null, async () => plans);
-      if (!exportCinema || shouldStop("assemble")) {
-        // Keep matching cache entries across a draft-only pass without exposing them as new exports.
-        state.outputs = previousOutputs.filter((output) => plans.some((plan) =>
-          output.format === plan.format && output.cinema?.inputHash === plan.inputHash));
-        machine.save();
-        return buildResult("assemble");
-      }
-      outputResults = await runPlainStage("render", identity, () => null, async () => {
-        const outputs = await renderCinemaPlans({ plans, outDir, previousOutputs, noReplace: Boolean(request.outDir) });
-        state.outputs = outputs;
-        return outputs;
+      return await runCinemaBranch({
+        slug, pkgDir, outDir, customOutDir: Boolean(request.outDir), script, formats,
+        cinemaPreset, production, exportCinema, previousOutputs,
+        shouldStop, runStage, runPlainStage,
+        onProgress: (stage, message) => emit(stage, "running", message),
+        onPrimaryPlan: (plan) => { primaryPlan = plan; },
+        saveCachedOutputs: (outputs) => { state.outputs = outputs; machine.save(); },
+        setRenderedOutputs: (outputs) => { state.outputs = outputs; outputResults = outputs; },
+        buildResult, finishOutputs,
       });
-      if (shouldStop("render")) return buildResult("render");
-      return await finishOutputs(identity, outputResults.map((output, index) => ({ output, storySec: plans[index].durationSec })));
     }
     const shotDurations = authoredTiming ?? narrationResult!.shotDurations;
     const narrationSegments = narrationResult?.segments ?? [];
