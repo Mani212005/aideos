@@ -359,7 +359,8 @@ if [ "$#" -gt 0 ]; then
           exec "$AIDEOS_DIR/node_modules/.bin/tsx" "$AIDEOS_DIR/backend/cli.ts" reel "$@"
           ;;
         *)
-          ( export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"; cd "$AIDEOS_DIR" && npm run render:reel -- "$@" )
+          export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"
+          cd "$AIDEOS_DIR" && npm run render:reel -- "$@"
           ;;
       esac
       exit 0
