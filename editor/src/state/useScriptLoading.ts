@@ -9,7 +9,7 @@ import type { StorySection } from "../../../backend/storyScript";
 import type { NarrationLogEntry } from "../../../backend/narrationLog";
 import type { VcdServiceStatus } from "../../../backend/vcdClient";
 import { readStory } from "./readStory";
-import { readResponseJson } from "./readResponseJson";
+import { answerOf, reply } from "./ask";
 import { voiceOf } from "./narration";
 
 /** The server's view of the narration: the change list plus which lines already have a recording. */
@@ -65,8 +65,7 @@ export function useScriptLoading(
     userPickedVoiceRef.current = false;
     setSelectedVoice(voiceOf(currentFilm));
     setDiskChanged(false);
-    fetch(`/api/scripts/${film.id}`)
-      .then(readStory)
+    readStory(film.id)
       .then((sections) => {
         if (!isMounted) return;
         setStory(sections);
@@ -121,10 +120,9 @@ export function useScriptLoading(
    * flagged otherwise.
    */
   const syncNarration = async (adopt: boolean) => {
-    const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
+    const res = await reply<NarrationState>(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
     if (res.status === 404) return;
-    const data = (await readResponseJson(res)) as (NarrationState & { ok?: boolean; error?: string }) | null;
-    if (!res.ok || !data) throw new Error(data?.error || `Narration request failed (${res.status})`);
+    const data = answerOf(res, (status) => `Narration request failed (${status})`);
     setNarration(data);
     if (
       !userPickedVoiceRef.current &&
@@ -142,8 +140,7 @@ export function useScriptLoading(
       if (dirtyRef.current) {
         setDiskChanged(true);
       } else {
-        const scriptRes = await fetch(`/api/scripts/${film.id}`);
-        const sections = await readStory(scriptRes);
+        const sections = await readStory(film.id);
         if (filmRef.current.id !== film.id) return;
         if (dirtyRef.current) {
           setDiskChanged(true);
@@ -187,7 +184,7 @@ export function useScriptLoading(
   const reloadFromDisk = async () => {
     if (loadError) setLoading(true);
     try {
-      const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
+      const sections = await readStory(film.id);
       if (filmRef.current.id !== film.id) return;
       setStory(sections);
       setLoadError("");
