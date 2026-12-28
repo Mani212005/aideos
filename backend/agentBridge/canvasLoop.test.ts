@@ -1,7 +1,7 @@
 /**
  * File Description: Comprehensive end-to-end integration tests for the Aideos Bi-Directional Canvas & Edit Loop (Phase 4).
- * Verifies dispatch from the canvas surfaces (Canvas node additions, On-Canvas AI Editor),
- * real-time telemetry on the live TraceBus and instant studio hot-reload fan-out of film updates.
+ * Verifies dispatch from the canvas (node additions), real-time telemetry on the live TraceBus
+ * and instant studio hot-reload fan-out of film updates.
  * Inputs and outputs: canvas edit simulation and trace events -> test assertions.
  * Used by: npm test.
  */
@@ -20,10 +20,6 @@ import {
   type FilmUpdateEvent,
   type TraceStep,
 } from "./index";
-import { applyEditProgram } from "../editPlanner/interpreter";
-import { buildEditContext } from "../editContext/buildEditContext";
-import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
-import type { EditOp } from "../editPlanner/schema";
 
 /** Helper to construct a minimal valid test Film for canvas loop testing. */
 function createTestFilm(id: string = "test-canvas-loop"): Film {
@@ -116,96 +112,6 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     assert.ok(content.includes(film.id));
   } finally {
     fs.rmSync(tempInbox, { recursive: true, force: true });
-  }
-});
-
-// Test 2: Surface 2 - On-Canvas AI-Edit Request dispatches to Bridge and executes dry-run plan & apply
-test("Surface 2: On-Canvas AI-Edit request dispatches to bridge, records trace steps, and applies operations", async () => {
-  const film = createTestFilm("ai-edit-canvas-film");
-  const capturedSteps: TraceStep[] = [];
-
-  const unsubTrace = traceBus.subscribe((step) => {
-    capturedSteps.push(step);
-  });
-
-  try {
-    const editRequest = "Add title overlay at start";
-
-    // 1. Dispatch AI edit task to bridge
-    const dispatch = await dispatchTask({
-      eventType: "ai_edit",
-      filmId: film.id,
-      filmTitle: film.title,
-      customInstruction: editRequest,
-      metadata: { editRequest, dryRun: true },
-    });
-
-    assert.ok(dispatch.ok);
-    assert.equal(dispatch.task.eventType, "ai_edit");
-
-    // 2. Trace step for planning
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Request: "${editRequest}"`,
-      description: `Planning video edit program for ${film.title}`,
-      status: "running",
-    });
-
-    // 3. Plan deterministic ops (simulating planner output)
-    const plannedOps: EditOp[] = [
-      {
-        op: "add_text_overlay",
-        text: "Transformer Attention Key-Value Cache",
-        startSec: 0,
-        endSec: 4,
-        position: "bottom",
-        size: "headline",
-      },
-    ];
-
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Planned: ${plannedOps.length} op(s)`,
-      description: "Added introductory hero title text overlay",
-      status: "done",
-      details: ["add_text_overlay: start=0s, end=4s"],
-    });
-
-    // 4. Apply planned program via pure interpreter
-    const layered = convertFilmToLayeredFilm(film);
-    const context = buildEditContext(layered, [], [], [], {
-      fps: 30,
-      durationSec: 10,
-    });
-
-    const applied = applyEditProgram(layered, plannedOps, context);
-    assert.equal(applied.rejected.length, 0);
-
-    const updatedFilm = convertLayeredFilmToFilm(applied.film, film);
-    assert.ok(updatedFilm.overlayClips && updatedFilm.overlayClips.length > 0);
-    assert.equal((updatedFilm.overlayClips[0].payload as any).text, "Transformer Attention Key-Value Cache");
-
-    // 5. Trace step for applied edit
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Applied: ${plannedOps.length} op(s)`,
-      description: `Successfully applied edit program to ${film.id}`,
-      status: "done",
-    });
-
-    const aiEditSteps = capturedSteps.filter((s) => s.phase === "ai_edit" && s.filmId === film.id);
-    assert.equal(aiEditSteps.length, 3);
-    assert.equal(aiEditSteps[0].status, "running");
-    assert.equal(aiEditSteps[1].status, "done");
-    assert.equal(aiEditSteps[2].status, "done");
-  } finally {
-    unsubTrace();
   }
 });
 

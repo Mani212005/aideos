@@ -12,8 +12,7 @@ const SPEECH_FLOOR_DB = -40;
 export const ACTIVITY_FRAME_SEC = 0.01;
 // Silence shorter than this is a pause inside a phrase (music stays down); silence this long or longer is a gap (music may rise).
 export const HOLD_SEC = 0.6;
-export type VoiceState = "speech" | "pause" | "gap";
-export type VoiceEvent = "active" | "quiet" | "hold-expired";
+type VoiceState = "speech" | "pause" | "gap";
 
 export interface VoiceSegment extends SpeechInterval {
   state: "speech" | "pause";
@@ -34,34 +33,6 @@ export interface VoiceContext {
   nextStartSec: number;
 }
 
-/** Raised when an event arrives in a state that cannot receive it. */
-export class VoiceActivityError extends Error {
-  // Names the impossible transition so a caller sees which state and event disagreed.
-  constructor(state: VoiceState, event: VoiceEvent) {
-    super(`Impossible voice activity transition: "${event}" while in "${state}"`);
-    this.name = "VoiceActivityError";
-  }
-}
-
-// Applies one event to a voice state; the table is the whole machine and an event with no row throws.
-export function transitionVoiceState(state: VoiceState, event: VoiceEvent): VoiceState {
-  switch (state) {
-    case "gap":
-      if (event === "active") return "speech";
-      if (event === "quiet") return "gap";
-      break;
-    case "speech":
-      if (event === "active") return "speech";
-      if (event === "quiet") return "pause";
-      break;
-    case "pause":
-      if (event === "active") return "speech";
-      if (event === "quiet") return "pause";
-      return "gap";
-  }
-  throw new VoiceActivityError(state, event);
-}
-
 // Reports whether a narration level is audible speech under the shared floor.
 export function isActiveLevel(levelDb: number): boolean {
   return Number.isFinite(levelDb) && levelDb > SPEECH_FLOOR_DB;
@@ -79,12 +50,11 @@ function normalizeRuns(runs: SpeechInterval[]): SpeechInterval[] {
   return merged;
 }
 
-// Runs the state machine over active speech runs and records the speech, pause and phrase spans it visits.
+// Walks the active speech runs and records the speech, pause and phrase spans it visits.
 export function buildVoiceTimeline(runs: SpeechInterval[], holdSec: number = HOLD_SEC): VoiceTimeline {
   const active = normalizeRuns(runs);
   const segments: VoiceSegment[] = [];
   const phrases: SpeechInterval[] = [];
-  let state: VoiceState = "gap";
   active.forEach((run, index) => {
     const previous = active[index - 1];
     if (previous) {
@@ -92,17 +62,13 @@ export function buildVoiceTimeline(runs: SpeechInterval[], holdSec: number = HOL
         segments.push({ state: "pause", startSec: previous.endSec, endSec: run.startSec });
         phrases[phrases.length - 1].endSec = run.endSec;
       } else {
-        state = transitionVoiceState(state, "hold-expired");
         phrases.push({ startSec: run.startSec, endSec: run.endSec });
       }
     } else {
       phrases.push({ startSec: run.startSec, endSec: run.endSec });
     }
-    state = transitionVoiceState(state, "active");
     segments.push({ state: "speech", startSec: run.startSec, endSec: run.endSec });
-    state = transitionVoiceState(state, "quiet");
   });
-  if (active.length) transitionVoiceState(state, "hold-expired");
   return { segments, phrases };
 }
 
