@@ -269,7 +269,7 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
       const cues = createCues(narrationTimingForFilm(film, words), film.fps);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];
-      checkSoundtrack(scored, findings, { formats: film.production?.formats ?? ["long"] });
+      checkSoundtrack(scored, findings, { formats: [primaryFormatFor(film)] });
       if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
     }
   }

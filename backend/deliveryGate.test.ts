@@ -12,7 +12,7 @@ import { deliveryTimeline, endCardSeconds, parseDeliveryConfig } from "../src/dl
 import type { Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import { defaultEffects, hasExplicitEffects, hasExplicitMusic } from "./defaultSoundtrack";
-import { assertDeliverable, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
+import { assertDeliverable, deliveryFixItems, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { soundtrackMixDefault } from "../src/dl/schema";
 import { silentFilm } from "./testSupport/fixtureFilms";
@@ -92,4 +92,33 @@ test("captain's rule: aideos end-card <film> off is retired with a message sayin
   const result = spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "end-card", "fixture-canvas-a", "off"], { cwd: ROOT, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /The end card is compulsory/);
+});
+
+test("Check lens delivery items show voice, captions, format and timing gaps as blocking items with their own messages", () => {
+  const film: Film = {
+    ...scoredFilm(),
+    voiceover: { src: "videos/x/voiceover.wav", volume: 1 },
+    subtitles: true,
+    production: {
+      formats: ["reel"],
+      voice: "off",
+      captions: "off",
+      timeSource: { kind: "shots", seconds: [999] },
+    },
+  };
+  const items = deliveryFixItems(film, "long");
+  const byId = new Map(items.map((item) => [item.id, item]));
+  assert.equal(byId.get("delivery-format-long")?.blocks, true);
+  assert.match(byId.get("delivery-format-long")?.text ?? "", /was not selected in the film's production formats/);
+  assert.equal(byId.get("delivery-voice-long")?.blocks, true);
+  assert.match(byId.get("delivery-voice-long")?.text ?? "", /declares voice off/);
+  assert.equal(byId.get("delivery-captions-long")?.blocks, true);
+  assert.match(byId.get("delivery-captions-long")?.text ?? "", /caption track that disagrees/);
+  assert.equal(byId.get("delivery-timing-long")?.blocks, true);
+  assert.match(byId.get("delivery-timing-long")?.text ?? "", /authored shot durations/);
+  assert.equal(byId.has("sound"), false, "non-sound gaps must not be misreported as missing sound");
+
+  // Missing music and sound effects still group into the sound fix item.
+  const silentItems = deliveryFixItems(silentFilm(), "long");
+  assert.deepEqual(silentItems.map((i) => [i.id, i.text, i.blocks]), [["sound", "No music or sound effects.", true]]);
 });

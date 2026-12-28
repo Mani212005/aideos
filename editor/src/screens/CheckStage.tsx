@@ -8,7 +8,7 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
 import { holdsAnyClip } from "../../../src/dl/footageWiring";
-import { deliveryGaps } from "../../../backend/deliveryGate";
+import { deliveryFixItems } from "../../../backend/deliveryGate";
 import type { CheckResult, CheckView } from "../../../backend/filmAcceptance/checkView";
 import type { ProjectValidation } from "../state/useFilmProject";
 import { useAcceptanceCheck } from "../state/useAcceptanceCheck";
@@ -68,28 +68,6 @@ export function shotsNeedingFootage(film: Film): number[] {
   return waiting;
 }
 
-/** What the delivery gate says the cut lacks, as fix items: music, sound effects and the end card. The export refuses a film that lacks any of them. */
-function deliveryItems(film: Film, format: "long" | "reel"): FixItem[] {
-  let gaps: ReturnType<typeof deliveryGaps> = [];
-  try {
-    gaps = deliveryGaps(film, format);
-  } catch {
-    // A film the timeline cannot measure has no delivery answer here; the validation item says why.
-    return [];
-  }
-  const items: FixItem[] = [];
-  const sound = gaps
-    .filter((g) => g.requirement === "music" || g.requirement === "sound-effects")
-    .map((g) => g.requirement);
-  if (sound.length > 0) {
-    const text = sound.length === 2 ? "No music or sound effects." : sound[0] === "music" ? "No music." : "No sound effects.";
-    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
-  }
-  if (gaps.some((g) => g.requirement === "end-card"))
-    items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
-  return items;
-}
-
 /** Plural of "shot" with its verb, for example "1 shot needs footage." */
 function footageText(count: number): string {
   return count === 1 ? "1 shot needs footage." : `${count} shots need footage.`;
@@ -145,7 +123,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         blocks: true,
         go: { target: "cut", label: "Film" },
       });
-    list.push(...deliveryItems(renderFilm, format));
+    list.push(...deliveryFixItems(renderFilm, format));
     if (!film.voiceover?.src)
       list.push({
         id: "voice",
