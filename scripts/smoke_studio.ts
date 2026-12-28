@@ -13,10 +13,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSyncBounded } from "../backend/proc";
-import { findChromeBinary } from "../backend/scene/renderStill";
+import { findChromeBinary } from "../backend/scene/chromeBinary";
 import { startEditor, StudioPage } from "../backend/testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../backend/testSupport/fakeVcd";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "../backend/journeys/playerFrames";
+import { LOAD_BALANCER_SCREENPLAY } from "../backend/testSupport/loadBalancerScreenplay";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -26,14 +27,6 @@ const SLUG = "smoke-studio";
 // An element that only exists once the React app has rendered its shell.
 // Owner decision 2026-12-27: the bar with the production stages is gone; the header is on every page.
 const RENDERED_SELECTOR = 'header [aria-label="Front page"]';
-const SCRIPT = [
-  "## 0:00 - Idea",
-  "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
-  "[VISUAL] A row of servers",
-  "## 0:10 - Check",
-  "[NARRATION] Every few seconds it asks each server whether it is healthy, and it stops sending work to any server that stays silent.",
-  "[VISUAL] A heartbeat line",
-].join("\n");
 
 /** Reads the timeline's `m:ss:ff` readouts (playhead, then total) and returns them as frame numbers. */
 async function readFrames(page: StudioPage, fps: number): Promise<{ at: number; total: number }> {
@@ -69,12 +62,12 @@ async function waitForClipCount(page: StudioPage, accept: (count: number) => boo
 }
 
 /**
- * Sends one Ctrl+Z (or Ctrl+Shift+Z) to the window as a single event. A real key press lets React re-render
+ * Sends one Ctrl+Z to the window as a single event. A real key press lets React re-render
  * between two window listeners, which can hide a second undo handler on the same key; one dispatched event
  * reaches every listener first, so a duplicate handler undoes twice here every time.
  */
-async function pressShortcut(page: StudioPage, key: string): Promise<void> {
-  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
+async function pressUndo(page: StudioPage): Promise<void> {
+  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`);
 }
 
 /**
@@ -189,7 +182,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   for (let i = 0; i < 15; i++) await page.key("ArrowRight");
   await page.key("s");
   const afterSecond = await waitForClipCount(page, (n) => n > after, "the second split to add clips");
-  await pressShortcut(page, "z");
+  await pressUndo(page);
   await page.confirmUndo();
   const undone = await waitForClipCount(page, (n) => n < afterSecond, "Ctrl+Z to take back the second split");
   if (undone !== after) problems.push(`one Ctrl+Z left ${undone} clips, expected ${after}: it must undo only the second split`);
@@ -227,7 +220,7 @@ async function main(): Promise<void> {
   let page: StudioPage | undefined;
   try {
     const { runProduction } = await import("../backend/pipeline/run");
-    const produced = await runProduction({ script: SCRIPT, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null, exemptFromOwnerApproval: true });
+    const produced = await runProduction({ script: LOAD_BALANCER_SCREENPLAY, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null, exemptFromOwnerApproval: true });
     if (produced.status !== "stopped") throw new Error(`could not prepare the smoke film: ${produced.status} ${produced.warnings.join("; ")}`);
 
     server = await startEditor(videosDir);

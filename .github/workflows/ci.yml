@@ -221,13 +221,20 @@ jobs:
           test -r "$VK_DRIVER_FILES"
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/lavapipe-runtime"
           install -d -m 700 "$XDG_RUNTIME_DIR"
+          # Each test writes its hashes to its own files (one per frame) in this folder, so parallel test output can never be spliced into a hash.
           for run in 1 2; do
-            log="$RUNNER_TEMP/lavapipe-$run.log"
+            export AIDEOS_LAVAPIPE_HASH_DIR="$RUNNER_TEMP/lavapipe-hashes-$run"
+            rm -rf "$AIDEOS_LAVAPIPE_HASH_DIR"
+            mkdir "$AIDEOS_LAVAPIPE_HASH_DIR"
             cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
-              --features wgpu-stage --test golden wgpu_ -- --nocapture 2>&1 | tee "$log"
-            grep '^lavapipe RGBA SHA-256 ' "$log" > "$log.hashes"
+              --features wgpu-stage --test golden wgpu_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/lavapipe-$run.log"
           done
-          diff -u "$RUNNER_TEMP/lavapipe-1.log.hashes" "$RUNNER_TEMP/lavapipe-2.log.hashes"
+          # wgpu_stage_matches_the_cpu_reference: 2 stage packages x 2 formats x 3 frames. A missing hash fails here, as does a different one.
+          for run in 1 2; do
+            count=$(find "$RUNNER_TEMP/lavapipe-hashes-$run" -name '*.sha256' | wc -l)
+            test "$count" -eq 12 || { echo "run $run recorded $count lavapipe hashes, expected 12"; exit 1; }
+          done
+          diff -ru "$RUNNER_TEMP/lavapipe-hashes-1" "$RUNNER_TEMP/lavapipe-hashes-2"
 
   # The journeys run as parallel shards: each leg runs a disjoint, deterministic share of the journey files
   # (scripts/ciJourneyShards.ts), and `needs.journeys.result` below is the aggregate of every leg. fail-fast is off

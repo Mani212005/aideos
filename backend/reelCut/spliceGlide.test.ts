@@ -9,11 +9,10 @@ import path from "node:path";
 import test from "node:test";
 import "../testSupport/fixtureVideosDir";
 import type { Film } from "../../src/dl/schema";
-import { compileCameraTrack, measureCameraMotion } from "../../src/dl/scene/cameraTrack";
+import { compileCameraTrack, measureCameraMotion, CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import { compileDesign } from "../designSpec/compile";
 import { narrationTimingForFilm } from "../sceneKit";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
-import { MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
 import { compileReel } from "./build";
 import type { ReelCut } from "./schema";
 import { cutDropping, narration, setupSplicePackage, spliceShotId as id } from "../testSupport/pictureReelCut";
@@ -78,7 +77,7 @@ function squeezed(f: ReturnType<typeof fixture>, reel: Film): Film {
 }
 
 const WIDTH = 1920;
-const LIMITS = { speed: WIDTH * MAX_CAMERA_PAN_WIDTHS, accel: WIDTH * MAX_CAMERA_PAN_ACCEL_WIDTHS, zoomStep: MAX_CAMERA_ZOOM_STEP };
+const LIMITS = { speed: WIDTH * CAMERA_PAN_CEILING, accel: WIDTH * CAMERA_PAN_ACCEL_CEILING, zoomStep: CAMERA_ZOOM_STEP_CEILING };
 
 test("reel splice glide: reproduction - squeezed into the splice window the pan breaks the camera rule with the measured numbers", () => {
   const f = fixture();

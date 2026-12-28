@@ -6,11 +6,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 import { packageDir } from "../pipeline/filmStore";
+import { silentWav } from "../testSupport/pictureReelCut";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { getVideosDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
@@ -18,17 +17,9 @@ import type { Film } from "../../src/dl/schema";
 const SLUG = "journey-legacy-sfx-preview";
 const SFX_COUNT = 8;
 
-// Writes a silent mono WAV so the journey needs no recording and no tone synthesis.
-function silentWav(file: string, seconds: number): void {
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", String(seconds), file]);
-}
-
 journey("legacy sfx with durationSec: the studio preview plays past more effects than the Player has audio tags", async () => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the legacy sfx preview journey");
-    return;
-  }
+  const chrome = chromeForJourney("the legacy sfx preview journey");
+  if (!chrome) return;
   const pkgDir = packageDir(SLUG);
   fs.mkdirSync(path.join(pkgDir, "audio"), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene/visuals"), path.join(pkgDir, "visuals"), { recursive: true });

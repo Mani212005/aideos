@@ -13,12 +13,7 @@ export interface VideoJobSpec {
   negativePrompt?: string;
   /** Target clip duration in seconds. */
   seconds: number;
-  width: number;
-  height: number;
-  fps: number;
   seed?: number;
-  /** Maps to a pinned settings template under backend/engine/profiles/. */
-  modelProfile: "small" | "mid";
 }
 
 /** Opaque per-job identifier returned by an engine on submit. */

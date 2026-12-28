@@ -11,7 +11,7 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { AssetRefusal } from "./limits";
-import { assetIdSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
+import { assetIdSchema, GREEN_BASES, RIGHTS_CLASSES, singleLine, type AssetRecord } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentFacesConsent } from "./vision";
 
@@ -22,7 +22,6 @@ export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
 export const RIGHTS_LOG_FILE = "assets/rights-log.jsonl";
 
 /** The rights states of an asset. Only `blocked`, which a person marks, keeps an asset out of a film; `unknown` is an asset nobody said anything about. */
-export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
 
 /** The hash a log's first line chains to. */
@@ -106,8 +105,7 @@ function defaultDeclarer(): string {
 /** Checks a typed rights class and refuses anything else with a reason that lists them. */
 export function parseRightsClass(value: unknown): RightsClass {
   if ((RIGHTS_CLASSES as readonly unknown[]).includes(value)) return value as RightsClass;
-  const word = typeof value === "string" ? value : String(value);
-  throw new AssetRefusal("bad-rights", `"${word}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
+  throw new AssetRefusal("bad-rights", `"${String(value)}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
 }
 
 /** Validates a declaration and turns it into the fields a log line carries (class, reason, source, by, via). Throws a `bad-rights` refusal that names what is missing. */

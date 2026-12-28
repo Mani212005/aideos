@@ -45,9 +45,8 @@ import type { ShotVisual } from "../shotVisualTypes";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
-import { matchCameraPose } from "../lookPlan/contract";
+import { cameraTargetsFor } from "../lookPlan/contract";
 import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
-import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
@@ -61,6 +60,8 @@ import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
+import { readTimedWords } from "../timedWords";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
 /** The locked design-system palette; a film may add its own accent. */
@@ -335,13 +336,6 @@ function checkHonestData(film: Film, findings: DesignFinding[]): void {
   }
 }
 
-/** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
-export const MAX_CAMERA_ZOOM_STEP = CAMERA_ZOOM_STEP_CEILING;
-/** Largest camera pan speed allowed, as a fraction of the scene width per second. */
-export const MAX_CAMERA_PAN_WIDTHS = CAMERA_PAN_CEILING;
-/** Largest pan acceleration allowed, as a fraction of the scene width per second squared (a stop-and-burst move is several times this). */
-export const MAX_CAMERA_PAN_ACCEL_WIDTHS = CAMERA_PAN_ACCEL_CEILING;
-
 // Resolves the scene-space position of a prop or animated element at a given frame, accounting for translations.
 function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, frame: number): { x: number; y: number } {
   const clips = prop.animation?.clips ?? [];
@@ -384,7 +378,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     if (frames > 0) {
       const durationSec = frames / scene.fps;
       const speed = dist / durationSec;
-      const maxSpeed = scene.sceneSize.w * MAX_CAMERA_PAN_WIDTHS;
+      const maxSpeed = scene.sceneSize.w * CAMERA_PAN_CEILING;
       if (speed > maxSpeed) {
         findings.push({ rule: "camera", severity: "error", where: `scene.camera segment ${p1.frame}-${p2.frame}`, message: `camera moves ${speed.toFixed(1)} px/s, exceeding the speed limit of 20% of frame width (${maxSpeed} px/s).` });
       }
@@ -401,10 +395,10 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   // The compiled curve is what the viewer sees: an eased move can stay under the average speed cap and still burst.
   const stats = measureCameraMotion(compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize, scene.fps), scene.fps);
   const hint = "Leave `easing` off the keyframes so the camera flows through them, or give the move more frames.";
-  if (stats.peakZoomStep > MAX_CAMERA_ZOOM_STEP) {
-    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
+  if (stats.peakZoomStep > CAMERA_ZOOM_STEP_CEILING) {
+    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
   }
-  const maxAccel = scene.sceneSize.w * MAX_CAMERA_PAN_ACCEL_WIDTHS;
+  const maxAccel = scene.sceneSize.w * CAMERA_PAN_ACCEL_CEILING;
   if (stats.peakPanAccel > maxAccel) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera pan accelerates at ${stats.peakPanAccel.toFixed(0)} px/s^2, above the limit of ${maxAccel.toFixed(0)} px/s^2, which reads as a jerk. ${hint}` });
   }
@@ -503,7 +497,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
   findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
-  const assets: EnvironmentAsset[] = scene ? [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])] : [];
+  const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
     for (const e of result.errors) {
@@ -607,8 +601,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookFile, "utf8")));
   if (!parsed.success) return checkFilmDesign(film, narrator);
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = film.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+  const words = film.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
   const designFile = path.join(pkg, "design", "design.json");
   let designCamera: Array<{ at: string | number; focus?: string }> = [];
   try {
@@ -623,11 +616,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
       frame: resolveCue(pose.at, cues),
       focus: typeof pose.focus === "string" ? pose.focus : undefined,
     }));
-    cameraTargets = parsed.data.film.camera.map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * film.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(parsed.data.film.camera, authoredPoses, cues, film.fps);
   } catch {
     cameraTargets = [];
   }

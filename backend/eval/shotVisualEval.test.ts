@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { SHOT_VISUALS, heuristicShotVisualSelection, type ShotVisual } from "../shotVisualHeuristic";
+import { heuristicShotVisualSelection } from "../shotVisualHeuristic";
+import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
 
 const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "shot_visual_cases.json"), "utf8")) as {
   narration: string;
@@ -24,6 +25,6 @@ test("ShotVisualEval: every case is labelled with a real shot visual and every v
 });
 
 test("ShotVisualEval: the offline heuristic keeps at least its measured 28/32 on the set", () => {
-  const hits = cases.filter((c) => heuristicShotVisualSelection({ narration: c.narration, onscreen: c.onscreen }) === c.want).length;
+  const hits = cases.filter((c) => heuristicShotVisualSelection({ narration: c.narration }) === c.want).length;
   assert.ok(hits >= 28, `heuristic regressed to ${hits}/${cases.length}`);
 });

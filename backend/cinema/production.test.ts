@@ -13,8 +13,8 @@ import { runFixtureDirector as runDirector, runFixtureProduction as runProductio
 import { resolvePackageDir } from "../videoPackageLoader";
 import { resolveTarget, reviewVideo } from "../review/review";
 import { synthesizeCadenceNarration } from "./craft/audioSynth";
-import { computeFileSha256 } from "./evidence";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
+import { sha256File } from "../sha256";
 import type { CinemaManifest } from "./schema";
 
 const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
@@ -83,8 +83,8 @@ test("Cinema director resumes the recorded script, gates export, verifies sideca
   const [long, reel] = exported.outputs;
   assert.ok(long.durationSec < 179);
   const protectedFiles = [longFile, path.join(dir, "voiceover.wav"), long.path, path.join(path.dirname(long.path), "stems/master.wav")];
-  const hashes = protectedFiles.map(computeFileSha256);
-  const original = computeFileSha256(reel.path);
+  const hashes = protectedFiles.map(sha256File);
+  const original = sha256File(reel.path);
   const reelDir = path.dirname(reelFile);
   const words = finishedWords();
   fs.writeFileSync(path.join(reelDir, "words.json"), JSON.stringify({ words }));
@@ -95,8 +95,8 @@ test("Cinema director resumes the recorded script, gates export, verifies sideca
   const updatedDraft = await runProduction({ ...request, script });
   assert.equal(updatedDraft.stoppedAfter, "assemble");
   const edited = await runProduction({ ...request, script, finalExport: true });
-  assert.deepEqual(protectedFiles.map(computeFileSha256), hashes);
-  assert.notEqual(computeFileSha256(edited.outputs[1].path), original);
+  assert.deepEqual(protectedFiles.map(sha256File), hashes);
+  assert.notEqual(sha256File(edited.outputs[1].path), original);
   const target = resolveTarget({ target: slug, format: "reel" });
   assert.equal(target.mp4, reel.path);
   assert.equal(target.words, reel.cinema!.words);

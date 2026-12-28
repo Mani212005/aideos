@@ -6,10 +6,11 @@
 
 import type { Command } from "commander";
 import type { DeliveryFormat } from "../../src/dl/delivery";
-import type { BeatTiming, Film } from "../../src/dl/schema";
+import type { Film } from "../../src/dl/schema";
+import type { OffBeatReason } from "./plan";
 
 /** Why a cut stays off the beat, in the owner's words. */
-const REASONS: Record<NonNullable<BeatTiming["cuts"][number]["why"]>, string> = {
+const REASONS: Record<OffBeatReason, string> = {
   voice: "the voice needs it here",
   "too-far": "no beat close enough",
   "no-beat": "the music plays no steady beat here",

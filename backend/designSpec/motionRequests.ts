@@ -11,13 +11,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
+import { errorMessage, isFileNotFound } from "../fsErrors";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { shotLookContext } from "../agentBridge/contextBuilder";
 import { readFilm, remakeFilm } from "../pipeline/filmStore";
-import { buildDesign, designDir, readDesignStatus } from "./build";
+import { buildDesign, readDesignStatus } from "./build";
+import { designDir, newRequestId } from "./buildRecord";
 import { closeBuildRequest, openBuildRequest } from "./buildRecord";
 import { writeDesignBrief } from "./brief";
 import { designWithServerModel } from "./designer";
@@ -51,12 +52,20 @@ function snapshotFile(filmId: string, requestId: string): string {
   return path.join(designDir(filmId), "history", `${requestId}.json`);
 }
 
-// Reads a film's request log, newest first.
+// Reads a film's request log, newest first: empty when none was written yet. A log that cannot be read or parsed is an error, so a later write never replaces the earlier requests with one.
 function readLog(filmId: string): MotionRequest[] {
+  const file = logFile(filmId);
+  let text: string;
   try {
-    return JSON.parse(fs.readFileSync(logFile(filmId), "utf8")) as MotionRequest[];
-  } catch {
-    return [];
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (isFileNotFound(err)) return [];
+    throw new Error(`Could not read the motion request log ${file}: ${errorMessage(err)}`);
+  }
+  try {
+    return JSON.parse(text) as MotionRequest[];
+  } catch (err) {
+    throw new Error(`The motion request log ${file} is damaged (${errorMessage(err)}); fix or remove it first, so the earlier requests are not lost.`);
   }
 }
 
@@ -139,7 +148,8 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   if (!shot) throw new Error(`the film has no shot "${shotId}"`);
   if (!prompt.trim()) throw new Error("describe what should move");
 
-  const id = `m-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  readLog(film.id); // A log that cannot be read stops the request before anything is copied or sent.
+  const id = newRequestId("m");
   const spec = path.join(designDir(film.id), "design.json");
   const hadDesign = fs.existsSync(spec);
   fs.mkdirSync(path.dirname(snapshotFile(film.id, id)), { recursive: true });

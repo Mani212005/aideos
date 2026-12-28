@@ -1,7 +1,7 @@
 /**
- * File Description: What every text card of the Render IR emitter shares: the layout context (the format, the layout tokens, the text measurer and the generated assets), the font asset ids and their weights, whether a film sets text in the italic serif, the shared entrance progress and its dense keyframes, Blink's pixel snapping of text and box edges, Blink's normal line height, and the wrapping of an uppercase mono label.
+ * File Description: What every text card of the Render IR emitter shares: the layout context (the format, the layout tokens, the text measurer and the generated assets), the font asset ids and their weights, whether a film sets text in the italic serif, the shared entrance progress and its dense keyframes, Blink's pixel snapping of text and box edges, and the wrapping of an uppercase mono label.
  * Inputs and outputs: a card's layout context, numbers and strings -> font ids, snapped coordinates, entrance keyframes and the wrapped lines of a label (a label that cannot be wrapped is refused as unsupported).
- * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts (the layout context and the entrance keyframes).
+ * Used by: backend/renderIr/emit.ts (build and every text card), backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitBody.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitStatCounter.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSvgDevices.ts, backend/renderIr/emitTextCards.ts backend/renderIr/emitCaptions.ts and backend/renderIr/emitMath.ts (the layout context, the font ids and the entrance keyframes).
  */
 
 import type { Film } from "../../src/dl/schema";
@@ -41,6 +41,9 @@ export const monoId = (weight: number) => `mono-${weight}`;
 export const SANS_WEIGHTS = [400, 500, 600, 700];
 export const MONO_WEIGHTS = [400, 500, 700];
 
+/** JetBrains Mono's advance for every Latin glyph, in em (600 of 1000 units): a mono run's width needs no measuring. */
+export const MONO_ADVANCE_EM = 0.6;
+
 /** Block kinds whose text is set in the italic serif. */
 const SERIF_BLOCKS = new Set(["Math", "Distribution", "MatrixGrid", "VectorSpace"]);
 /** Whether a card or the scene art of the film sets text in the italic serif, so its font asset is declared (and measured). */
@@ -74,11 +77,6 @@ export function wrapCaption(ctx: LayoutCtx, text: string, available: number, fon
   const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
   if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
   return lines;
-}
-
-/** Blink's `line-height: normal` for a face: the rounded ascent plus the rounded descent (the vendored fonts have no line gap). */
-export function blinkNormalLineHeight(m: LineMetrics): number {
-  return Math.round(m.ascent) + Math.round(m.descent);
 }
 
 /** A box's edges as Blink paints its background and border: each edge rounded to a whole pixel. */

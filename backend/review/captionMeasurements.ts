@@ -11,9 +11,14 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
+import type { Film } from "../../src/dl/schema";
+import { buildTimeline, shotAt } from "../../src/dl/camera";
+import { buildCaptionPhrases, type CaptionPhrase, type CaptionWord } from "../../src/dl/captionPhrases";
+import { resolveCaptionCardWidth, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
+import { subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
 const FONT_DIR = path.resolve(__dirname, "fonts");
 const widthsSchema = z.record(z.string(), z.number().finite().nonnegative());
 /** The vendored Geist 700 files of the Chrome fallback (one per Google Fonts subset) and the unicode range each serves. */
@@ -224,4 +229,32 @@ export async function measureCaptionWordsAsync(
   } finally {
     fs.rmSync(plan.directory, { recursive: true, force: true });
   }
+}
+
+/**
+ * The caption phrases a film's placed cards give: sizes the captions, measures the words only when a card has a fixed width,
+ * and places each phrase by the shot that starts it. Throws what the measuring throws; `timeline` and `words` may come from another
+ * film than the one that holds the placement.
+ */
+export function measuredCaptionPhrases(options: {
+  film: Film;
+  timeline: ReturnType<typeof buildTimeline>;
+  words: CaptionWord[];
+  fps: number;
+  format: "long" | "reel";
+  width: number;
+  height: number;
+  measureWords?: typeof measureCaptionWords;
+}): CaptionPhrase[] {
+  const { film, timeline, words, fps, format, width, height, measureWords = measureCaptionWords } = options;
+  const fixedWidth = timeline.some((timed) => resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed);
+  const widths = fixedWidth ? measureWords(words.map((word) => word.text), subtitleFontSize(width, height)) : {};
+  return buildCaptionPhrases({
+    words,
+    fps,
+    width,
+    format,
+    placementAt: (frame) => resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
+    measure: (text) => widths[text],
+  });
 }

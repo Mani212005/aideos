@@ -1,25 +1,24 @@
 /**
  * File Description: The keyframes of the Render IR emitter: turns the animation clips of one SVG asset into the IR element tracks (the latest started clip governs a slot, values hold before the first and after the last, evaluated up to the stage's last frame), and samples an IR track at a frame with the R2 evaluator's semantics.
  * Inputs and outputs: an environment asset (or the bindings of one element slot) and the stage's last frame -> element tracks of keyframes; a keyframe list and a frame -> the track's value there.
- * Used by: backend/renderIr/emit.ts (stageNodes), backend/renderIr/emit.test.ts and backend/renderIr/emitNodeGraph.test.ts (sampleTrack).
+ * Used by: backend/renderIr/emitStageArt.ts (stageNodes), backend/renderIr/emit.test.ts and backend/renderIr/emitNodeGraph.test.ts (sampleTrack).
  */
 
 import type { EnvironmentAsset } from "../../src/dl/scene/types";
-import { applySvgEasing, type SvgAnimationClip, type SvgEasing } from "../../src/dl/scene/svgAnimation";
+import { applySvgEasing, clipSpanForTarget, evaluateClipValue, propertySlots, type SvgAnimationClip, type SvgEasing } from "../../src/dl/scene/svgAnimation";
 import { ELEMENT_PROPERTIES, type Keyframe } from "./schema";
 
 /** One clip bound to one of its targets, as the scene compiler schedules it. */
 interface Binding {
   clip: SvgAnimationClip;
+  targetIndex: number;
   start: number;
   end: number;
 }
 
 /** The clip's value for one target at a frame: `from` before, `to` after, eased between (svgAnimation.ts). */
 function bindingValue(b: Binding, f: number): number {
-  if (f <= b.start) return b.clip.from;
-  if (f >= b.end) return b.clip.to;
-  return b.clip.from + (b.clip.to - b.clip.from) * applySvgEasing(b.clip.easing, (f - b.start) / b.clip.durationFrames);
+  return evaluateClipValue(b.clip, b.targetIndex, f);
 }
 
 /** The IR ease of a clip easing (the compiler's default is ease-out-expo). */
@@ -84,9 +83,9 @@ export function elementTracks(asset: EnvironmentAsset, lastFrame: number) {
   for (const clip of clips) {
     clip.targets.forEach((target, i) => {
       if (clip.origin) origins.set(target, clip.origin);
-      const start = clip.startFrame + (clip.staggerFrames ?? 0) * i;
-      const binding = { clip, start, end: start + clip.durationFrames };
-      for (const slot of clip.property === "scale" ? ["scaleX", "scaleY"] : [clip.property]) {
+      const { start, end } = clipSpanForTarget(clip, i);
+      const binding = { clip, targetIndex: i, start, end };
+      for (const slot of propertySlots(clip.property)) {
         const key = `${target}\u0000${slot}`;
         const entry = slots.get(key) ?? { target, slot, bindings: [] };
         entry.bindings.push(binding);

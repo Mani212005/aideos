@@ -25,17 +25,17 @@ import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 import { parseClaudeScript, buildBlocksForPrimitive, chaptersBySection, MAX_CHAPTERS, type ScriptSegment } from "../scriptIntake";
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
 import type { SegmentAudioInfo } from "../audio";
-import { stripSpokenMarkup } from "../narrationPronunciation";
+import { stripSpokenMarkup } from "../../src/dl/spokenMarkup";
 import { shotDurationsOnMillisecondGrid } from "../pcm";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";
 import {
   heuristicShotVisualSelection,
   SHOT_COMPLEX_VISUALS,
-  type ShotVisual,
   type ShotVisualResult,
   type ShotVisualState,
 } from "../shotVisualHeuristic";
+import type { ShotVisual } from "../shotVisualTypes";
 import { narrationSupportsVisual, readQuantity } from "../shotVisualCues";
 import { authorDeviceData, AUTHORED_DEVICES, type AuthoredDevices, type DeviceLlmCaller, type DeviceReport } from "./deviceData";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
@@ -469,14 +469,7 @@ export async function compileFilmFromScreenplayAsync(
       if (planned?.treatment !== "device") return;
     }
     if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
-    candidateStates.set(i, {
-      visual: beat.visual,
-      narration: beat.narration,
-      onscreen: beat.onscreen,
-      sceneTitle: beat.sectionTitle,
-      durationSec: dur,
-      wantsFootage: false,
-    });
+    candidateStates.set(i, { narration: beat.narration });
   });
   const candidateOrder = [...candidateStates.keys()];
 
@@ -523,15 +516,7 @@ export async function compileFilmFromScreenplayAsync(
 
     let deviceBlocks: Block[] | null = null;
     if (deviceEligible) {
-      const state: ShotVisualState = {
-        visual: beat.visual,
-        narration: beat.narration,
-        onscreen: beat.onscreen,
-        activeVisuals: [...activeVisuals],
-        sceneTitle: beat.sectionTitle,
-        durationSec: dur,
-        wantsFootage,
-      };
+      const state: ShotVisualState = { narration: beat.narration, activeVisuals: [...activeVisuals] };
       const namedVisual = planned?.device;
       const decision: ShotVisualResult = options.lookPlan
         ? { rawChoice: namedVisual, visual: choiceKindForReport(namedVisual), source: "look-plan", fallbackReason: "device named by look plan" }

@@ -8,16 +8,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 // A forwarded HTTP page exercises the same non-local decisions without exposing a server to the network.
 journey("Non-local Studio keeps Look browsable and explains how to edit locally", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the read-only Studio journey");
-    return;
-  }
+  const chrome = chromeForJourney("the read-only Studio journey");
+  if (!chrome) return;
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), path.join(workDir, "hello-scene"), { recursive: true });
   const server = await startEditor(workDir);
   let page: StudioPage | undefined;

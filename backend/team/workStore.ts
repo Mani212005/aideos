@@ -13,6 +13,8 @@ import { JOBS, type Work } from "./types";
 
 /** How many finished pieces of work one film keeps. */
 const KEEP_FINISHED = 40;
+/** What stands with work that ended because the Studio was closed. */
+export const STUDIO_CLOSED = "The Studio was closed while this was not finished. What is in the film stays.";
 const UNFINISHED: ReadonlySet<string> = new Set(["waiting", "working", "needs_you"]);
 
 const workSchema = z.object({
@@ -78,7 +80,7 @@ export function loadWork(folder: string, now: string): Work[] {
   if (!parsed.success) return [];
   const copies = path.join(folder, "team"), ids = new Set(parsed.data.map((work) => work.id));
   if (fs.existsSync(copies)) for (const id of fs.readdirSync(copies)) if (!ids.has(id)) fs.rmSync(path.join(copies, id), { recursive: true, force: true });
-  return parsed.data.map((work) => (isUnfinished(work) ? { ...withoutNow(work), state: "stopped", endedAt: now, result: "The Studio was closed while this was not finished. What is in the film stays." } : work));
+  return parsed.data.map((work) => (isUnfinished(work) ? { ...withoutNow(work), state: "stopped", endedAt: now, result: STUDIO_CLOSED } : work));
 }
 
 // Leaves out what only counts while somebody works.

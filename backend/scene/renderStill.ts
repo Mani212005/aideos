@@ -17,9 +17,7 @@ import { spawn } from "child_process";
 import type { CompiledFrame } from "../../src/dl/scene/compile";
 import { SceneView } from "../../src/dl/scene/SceneView";
 import { findChromeBinary, headlessChromeArgs } from "./chromeBinary";
-
-// Every headless-Chrome caller imports the binary lookup from here.
-export { findChromeBinary };
+import { sleepSync } from "../proc";
 
 export interface RenderStillOptions {
   /** Output width in pixels. Defaults to 1920. */
@@ -96,11 +94,6 @@ export function renderFrameStill(
   }
 
   return absOutputPath;
-}
-
-/** Blocks the calling thread for the given number of milliseconds without spinning the CPU. */
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**

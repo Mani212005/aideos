@@ -1,8 +1,8 @@
 /**
  * File Description: The seam between the studio's agent runner and the way one coding agent is driven. The runner owns the
- * queue, the scratch folder, the task states and the trace; a driver owns one agent process and what is said to it. Today a
- * driver is the one-shot headless command (Claude, Codex) or the ACP driver (Antigravity, OpenCode). Sign-in probes and model
- * lists join this interface with the Agent sheet work.
+ * queue, the scratch folder, the task states and the trace; a driver owns one agent process and what is said to it. The
+ * drivers are the one-shot headless command (oneShotDriver.ts), the chat drivers for Claude and Codex (claudeChatDriver.ts,
+ * codexChatDriver.ts) and the ACP driver (acpDriver.ts: Antigravity, OpenCode).
  * Inputs and outputs: a prompt, the studio MCP url, a scratch folder, an environment and an abort signal -> streamed run
  * events and one outcome.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.

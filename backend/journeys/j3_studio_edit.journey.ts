@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { journey } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
@@ -22,6 +22,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
+import { LOAD_BALANCER_SCREENPLAY } from "../testSupport/loadBalancerScreenplay";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -30,14 +31,6 @@ const ROOT = path.resolve(__dirname, "../..");
 const AI_SLUG = "journey-ai-edit";
 const NEW_SLUG = "journey-new-project";
 const NEW_ACCENT = "#ff5500";
-const SCRIPT = [
-  "## 0:00 - Idea",
-  "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
-  "[VISUAL] A row of servers",
-  "## 0:10 - Check",
-  "[NARRATION] Every few seconds it asks each server whether it is healthy, and it stops sending work to any server that stays silent.",
-  "[VISUAL] A heartbeat line",
-].join("\n");
 
 /** Runs `body` against a live studio on a throwaway videos folder, then restores the env, the generated shadows and the processes. */
 async function withStudio(
@@ -58,7 +51,7 @@ async function withStudio(
   let page: StudioPage | undefined;
   try {
     const { runFixtureProduction: runProduction } = await import("../testSupport/fixtureProduction");
-    const produced = await runProduction({ script: SCRIPT, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null });
+    const produced = await runProduction({ script: LOAD_BALANCER_SCREENPLAY, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null });
     assert.equal(produced.status, "stopped", `could not prepare the journey film: ${produced.status} ${produced.warnings.join("; ")}`);
     server = await startEditor(videosDir, cwd);
     page = await StudioPage.open(chrome);

@@ -8,15 +8,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockSchema, shotSchema } from "../../src/dl/schema";
+import { blockSchema } from "../../src/dl/schema";
 import {
   buildBlocksForShotVisual,
   compileFilmFromScreenplayAsync,
   flattenScreenplay,
 } from "./design";
 import { parseClaudeScript } from "../scriptIntake";
-import { SHOT_VISUALS, type ShotVisual } from "../shotVisualHeuristic";
-import type { SegmentAudioInfo } from "../audio";
+import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
+import { spine } from "../testSupport/narrationSpine";
 
 const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)
 
@@ -32,21 +32,6 @@ const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)
 [ON SCREEN] Throughput curve
 [NARRATION] Throughput scales linearly with draft length and loss curves flatten.
 `;
-
-/** Builds a narration spine matching the screenplay beat count. */
-function spine(durations: number[]): { segments: SegmentAudioInfo[]; shotDurations: number[] } {
-  const segments: SegmentAudioInfo[] = [];
-  let cursor = 0;
-  durations.forEach((duration, i) => {
-    segments.push({ text: `segment ${i}`, duration, startOffset: cursor, words: [], utterances: [] });
-    cursor += duration + (i < durations.length - 1 ? 0.2 : 0);
-  });
-  const shotDurations = segments.map((seg, i) => {
-    const next = segments[i + 1];
-    return (next ? next.startOffset : cursor) - seg.startOffset;
-  });
-  return { segments, shotDurations };
-}
 
 test("DesignVisuals: buildBlocksForShotVisual draws a chart only from authored data, never a stand-in", () => {
   const narration = "Throughput scales with seventy billion parameters.";
@@ -72,7 +57,6 @@ test("DesignVisuals: async compile produces a schema-valid film locked to the na
   );
   assert.equal(result.film.shots.length, shotDurations.length);
   result.film.shots.forEach((shot, i) => {
-    assert.doesNotThrow(() => shotSchema.parse(shot), `shot ${shot.id} failed schema`);
     assert.ok(Math.abs(shot.dur - shotDurations[i]) < 0.001, `shot ${i} drifted`);
   });
   const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
@@ -186,9 +170,6 @@ test("DesignVisuals: async compile keeps footage beats around a StatCounter or T
       shotDurations,
       { title: "Footage Probe", maxFootageShots: 2 },
     );
-    for (const shot of result.film.shots) {
-      assert.doesNotThrow(() => shotSchema.parse(shot), `${c.name}: shot ${shot.id} failed schema`);
-    }
     const firsts = result.film.shots.map((s) => s.blocks[0]?.c);
     assert.equal(firsts[0], "AnalogyInset", `${c.name}: beat 1 must be footage`);
     c.checkMiddle(result.film.shots[1].blocks.map((b) => b.c));

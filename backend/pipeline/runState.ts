@@ -9,6 +9,7 @@
 
 import fs from "fs";
 import path from "path";
+import { writeJsonAtomic } from "../fsAtomic";
 import { packageDir } from "./filmStore";
 import { applyStageEvent } from "./runMachine";
 import { processAlive } from "../proc";
@@ -55,11 +56,7 @@ function validBrollClip(value: unknown): value is BrollClip {
 /** Persists run state atomically so a kill mid-write never leaves a torn file. */
 export function saveRunState(state: RunState): void {
   state.updatedAt = new Date().toISOString();
-  const file = runStatePath(state.slug);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(temp, file);
+  writeJsonAtomic(runStatePath(state.slug), state);
 }
 
 /** The production controls a resumed run goes on with. Undefined when nothing usable is saved, as loadRunState then starts afresh. */

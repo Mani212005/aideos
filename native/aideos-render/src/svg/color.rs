@@ -251,6 +251,19 @@ fn parse_rgb_function(body: &str) -> Option<Rgba> {
     })
 }
 
+/// Opaque black: the colour of an empty colour track and of an IR colour that does not parse.
+pub const OPAQUE_BLACK: Rgba = Rgba {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 1.0,
+};
+
+/// Reads an IR colour (`#RRGGBB` or `#RRGGBBAA`). The loader's schema guarantees that format for every colour field of a loaded IR, so a parse failure is unreachable there: no silent black fallback and no panic on bad input. The opaque black fallback only keeps this a total function for hand-built IR that skipped the loader.
+pub fn ir_color(s: &str) -> Rgba {
+    parse_color(s).unwrap_or(OPAQUE_BLACK)
+}
+
 /// Parses a CSS colour, or None when the string is not one this renderer supports.
 pub fn parse_color(input: &str) -> Option<Rgba> {
     let s = input.trim();

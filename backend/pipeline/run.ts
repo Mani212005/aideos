@@ -17,7 +17,8 @@ import { stageSegments, storyRanges } from "../stageTimeline";
 import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
-import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
+import { designDir } from "../designSpec/buildRecord";
+import { buildDesign, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
 import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import type { LookPlan } from "../lookPlan/schema";
@@ -187,10 +188,6 @@ async function renderOneClip(
     prompt: buildFootagePrompt(request.prompt),
     negativePrompt: FOOTAGE_NEGATIVE,
     seconds: request.seconds,
-    width: 832,
-    height: 480,
-    fps: 16,
-    modelProfile: "small" as const,
   };
 
   const handle = await engine.submit(spec);

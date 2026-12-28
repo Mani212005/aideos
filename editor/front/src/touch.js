@@ -86,23 +86,19 @@ export function touch() {
     const dt = Math.min(0.033, (n - last) / 1000);
     last = n;
     let busy = false;
-    const boxes = letters.map((l) =>
-      l.b.parentNode.parentNode.getBoundingClientRect().bottom < -40 ? null : [l.b.offsetLeft + l.b.offsetWidth / 2, l.b],
-    );
+    const aboveWindow = letters.map((l) => l.b.parentNode.parentNode.getBoundingClientRect().bottom < -40);
     const root = letters[0]?.b.closest('.hop').getBoundingClientRect();
     if (root && root.bottom > -60 && root.top < innerHeight + 60) {
       letters.forEach((l, i) => {
-        const p = boxes[i];
-        if (!p) {
+        if (aboveWindow[i]) {
           return;
         }
         const cx = root.x + l.b.offsetLeft + l.b.offsetWidth / 2;
         const cy = root.y + l.b.offsetTop + l.b.offsetHeight / 2;
         const near = Math.exp(-(((cx - mx) / 95) ** 2 + ((cy - my) / 95) ** 2));
-        const to = near;
-        l.v += ((to - l.y) * 210 - l.v * 15) * dt;
+        l.v += ((near - l.y) * 210 - l.v * 15) * dt;
         l.y += l.v * dt;
-        if (Math.abs(l.v) + Math.abs(to - l.y) > 0.004) {
+        if (Math.abs(l.v) + Math.abs(near - l.y) > 0.004) {
           busy = true;
           l.b.style.transform = `translateY(${(-l.y * 0.17).toFixed(4)}em) rotate(${(l.y * (cx < mx ? -7 : 7)).toFixed(2)}deg)`;
         }

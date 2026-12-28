@@ -16,10 +16,11 @@ import { filmFrom as sharedFilmFrom, insetSources } from "../testSupport/fixture
 import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { encodePng, sha256Hex } from "../pictures/png";
+import { encodePng } from "../pictures/png";
 import { execFileSyncBounded } from "../proc";
 import type { DeclaredPictures } from "../pictures/cache";
 import { registerTakeTools, resolveHandoverFile } from "./takeTools";
+import { sha256Hex } from "../sha256";
 
 let work: string;
 

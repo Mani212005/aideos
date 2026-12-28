@@ -216,14 +216,3 @@ export function svgTypefaces(doc: SvgDocument): Set<string> {
   });
   return names;
 }
-
-/** Reads the four numbers of a viewBox attribute, or null when it is absent or malformed. */
-export function parseViewBox(
-  viewBox: string | null,
-): { minX: number; minY: number; width: number; height: number } | null {
-  if (!viewBox) return null;
-  const parts = viewBox.trim().split(/[\s,]+/).map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
-  if (parts[2] <= 0 || parts[3] <= 0) return null;
-  return { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] };
-}

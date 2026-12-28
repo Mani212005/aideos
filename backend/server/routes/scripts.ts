@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's script routes: the narration change list with the recorded and heard lines, reading and saving script.md, building scenes from a screenplay, and the edit provenance log.
  * Inputs and outputs: Incoming HTTP requests -> JSON replies, or false when the request is not one of these (an /api/scripts/ request that is neither GET nor POST goes on to the next handler).
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

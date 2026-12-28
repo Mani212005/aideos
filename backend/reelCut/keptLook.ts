@@ -6,13 +6,14 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DELIVERY_CONFIG, deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
+import { DELIVERY_CONFIG, fitsReel, type DeliveryFormat } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { endCardHandleForDir } from "../channels/handle";
 import { cueShot } from "../designSpec/cues";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { narrationHash } from "./constraints";
 import { reelCutSchema } from "./schema";
+import { sha256File } from "../sha256";
 
 /** Provenance status of the look plan resolved for one output. */
 export type FormatPlanSourceKind = "long" | "kept-from-cut" | "absent" | "missing-cut" | "stale-cut" | "invalid";
@@ -25,11 +26,6 @@ export interface FormatPlanSelection {
   plan: LookPlan | null;
   expectedShots: number | null;
   reason?: string;
-}
-
-// Computes the SHA-256 hex digest of a file's raw bytes.
-function fileSha256(filePath: string): string {
-  return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
 // Computes the reel source fingerprint for a package directory using the same inputs as reelSourceFingerprint.
@@ -97,7 +93,7 @@ export function resolvePackageLookPlan(options: {
   if (!fs.existsSync(lookPath)) {
     return { kind: "absent", lookHash: null, cutHash: null, plan: null, expectedShots: null };
   }
-  const lookHash = fileSha256(lookPath);
+  const lookHash = sha256File(lookPath);
   // A look plan that cannot be used for this format, and why.
   const failed = (kind: Exclude<FormatPlanSourceKind, "absent" | "long" | "kept-from-cut">, reason: string, cutHash: string | null = null): FormatPlanSelection =>
     ({ kind, lookHash, cutHash, plan: null, expectedShots: null, reason });
@@ -137,7 +133,7 @@ export function resolvePackageLookPlan(options: {
     }
   }
 
-  const fitsCap = Boolean(longFilm && deliveryTimeline(longFilm, "reel").totalFrames / longFilm.fps <= DELIVERY_CONFIG.reel.maxSec);
+  const fitsCap = Boolean(longFilm && fitsReel(longFilm));
   const usesCutAudio = Boolean(options.reelFilm?.voiceover?.src?.endsWith("/reel/voiceover.wav"));
   const identityReel = options.isIdentityReel ?? (
     (fitsCap && !usesCutAudio && statusObj?.mode !== "cut" && !hasCutFile) ||
@@ -158,7 +154,7 @@ export function resolvePackageLookPlan(options: {
     return failed("missing-cut", "derived reel is missing reel/cut.json; expected kept shots cannot be inferred from the rendered film");
   }
 
-  const cutHash = fileSha256(cutPath);
+  const cutHash = sha256File(cutPath);
   let cutRaw: unknown;
   try {
     cutRaw = JSON.parse(fs.readFileSync(cutPath, "utf8"));

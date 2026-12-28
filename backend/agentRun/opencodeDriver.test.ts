@@ -88,15 +88,19 @@ test("OpenCode's own free model is refused before anything is asked of it", asyn
   assert.ok(!asked().some((call) => call.method === "session/prompt"), "no question was asked, so nothing was spent");
 });
 
+// Runs the stand-in OpenCode once with the model, tool address and limits every run test here uses; only the prompt, the environment, the event sink and the stop signal differ.
+function runOpencode(dir: string, prompt: string, env: Record<string, string>, onEvent: (event: RunEvent) => void = () => undefined, signal: AbortSignal = new AbortController().signal) {
+  return acpDriver.run(
+    { agent: "opencode", prompt, scratch: dir, model: "deepseek/deepseek-flash", env, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
+    onEvent,
+    signal,
+  );
+}
+
 test("a shell request of OpenCode is refused and shown, and Stop ends a running turn at once", async (t) => {
   const { dir, asked } = setup(t, "shell");
   const events: RunEvent[] = [];
-  const run = (prompt: string, signal: AbortSignal) =>
-    acpDriver.run(
-      { agent: "opencode", prompt, scratch: dir, model: "deepseek/deepseek-flash", env: { PATH: dir }, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
-      (event) => events.push(event),
-      signal,
-    );
+  const run = (prompt: string, signal: AbortSignal) => runOpencode(dir, prompt, { PATH: dir }, (event) => events.push(event), signal);
   const done = await run("shell, list the files", new AbortController().signal);
   assert.equal(done.ok, true, done.output);
   assert.deepEqual(events.filter((event) => event.type === "blocked"), [{ type: "blocked", title: "shell" }]);
@@ -120,11 +124,7 @@ test("an OpenCode account with no money left says so in plain words", async (t) 
 test("the owner's own OpenCode config variables never reach a run or a check", async (t) => {
   const { dir, asked } = setup(t, "variables");
   const loose = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }), OPENCODE_PERMISSION: '{"bash":"allow"}' };
-  const outcome = await acpDriver.run(
-    { agent: "opencode", prompt: "hello", scratch: dir, model: "deepseek/deepseek-flash", env: { PATH: dir, ...loose }, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
-    () => undefined,
-    new AbortController().signal,
-  );
+  const outcome = await runOpencode(dir, "hello", { PATH: dir, ...loose });
   assert.equal(outcome.ok, true, outcome.output);
   assert.deepEqual(asked().find((call) => call.method === "session/new")?.inline, [], "the run started without them");
   assert.deepEqual(Object.keys(agentEnvironment("opencode", { PATH: dir, ...loose })), ["PATH"], "so does the check, which starts the program through the same function");
@@ -132,11 +132,7 @@ test("the owner's own OpenCode config variables never reach a run or a check", a
 
 test("an OpenCode older than the one the permission file was checked against is not run", async (t) => {
   const { dir, asked } = setup(t, "old");
-  const outcome = await acpDriver.run(
-    { agent: "opencode", prompt: "hello", scratch: dir, model: "deepseek/deepseek-flash", env: { PATH: dir, FAKE_OPENCODE_VERSION: "2.4.0" }, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
-    () => undefined,
-    new AbortController().signal,
-  );
+  const outcome = await runOpencode(dir, "hello", { PATH: dir, FAKE_OPENCODE_VERSION: "2.4.0" });
   assert.equal(outcome.ok, false);
   assert.match(outcome.hint ?? "", /update OpenCode to 2\.5\.1/);
   assert.ok(!asked().some((call) => call.method === "session/prompt"));

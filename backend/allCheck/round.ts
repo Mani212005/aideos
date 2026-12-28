@@ -11,14 +11,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { renderVideoForSlug, assertSlugDeliverable } from "./render";
+import { renderVideoForSlug } from "./render";
 import { backupPath } from "./best";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
 import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
-import { applyEvents, hashBytes, hashFileOrNull, readRecord } from "../filmAcceptance/store";
+import { applyEvents, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
 import type { ReviewReport } from "../review/types";
 import {
@@ -30,6 +30,7 @@ import {
   type CheckFormat,
   type FormatRoundRecord,
 } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** The tools a round uses; the defaults are the real ones. */
 export interface RoundDeps {
@@ -44,11 +45,8 @@ export interface RoundDeps {
 
 export function realRoundDeps(onProgress: (message: string) => void): RoundDeps {
   return {
-    render: (slug, format) => {
-      // The final videos come from this render, so refuse before it starts when music, sound effects or the end card is missing.
-      assertSlugDeliverable(slug, format);
-      return renderVideoForSlug(slug, format, onProgress);
-    },
+    // The render job refuses a film without music, sound effects or the end card before it draws a frame.
+    render: (slug, format) => renderVideoForSlug(slug, format, onProgress),
     measure: (req) => measuredReview({ target: req.target, film: req.film, words: req.words, outDir: req.outDir, onProgress }),
     gate: async (slug, format) => (await runExportGate({ target: slug, format, onProgress }))[0],
     durationOf: (video) => probeVideo(video).durationSec,
@@ -236,7 +234,7 @@ export async function measureVideo(
 }
 
 // Measures one format in one round and saves the record.
-export async function runFormatRound(req: RoundRequest, round: number, _config: AllCheckConfig, deps: RoundDeps): Promise<FormatRoundRecord> {
+export async function runFormatRound(req: RoundRequest, round: number, deps: RoundDeps): Promise<FormatRoundRecord> {
   const { slug, format } = req;
   if (format === "reel" && req.skipRender) reelForRender(slug);
   const pkg = resolvePackageDir(slug);
@@ -271,7 +269,7 @@ export async function runFormatRound(req: RoundRequest, round: number, _config: 
   if (fs.existsSync(renderSidecar)) fs.copyFileSync(renderSidecar, `${videoPath}.render.json`);
   else fs.rmSync(`${videoPath}.render.json`, { force: true });
 
-  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: hashBytes(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
+  const record = await measureVideo({ slug, format, round, dir, videoPath, filmHash: sha256Hex(fs.readFileSync(filmFile)), stillEverySec: req.stillEverySec }, deps);
   writeRecord(slug, record);
   recordRoundAcceptance(slug, record);
   return record;
@@ -304,7 +302,7 @@ export async function runRound(
   const formats = req.format === "both" ? selected : [req.format];
   const records: FormatRoundRecord[] = [];
   for (const format of formats) {
-    records.push(await runFormatRound({ ...req, format }, round, config, deps));
+    records.push(await runFormatRound({ ...req, format }, round, deps));
   }
   return records;
 }

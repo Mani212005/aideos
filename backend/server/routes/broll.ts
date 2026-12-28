@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's B-roll routes: GPU footage jobs on the remote host (start, poll, wire the footage into the film) and their live state with the footage already on disk.
  * Inputs and outputs: Incoming HTTP requests under /api/broll/ -> JSON replies, or false when the request is not one of these.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -43,10 +43,6 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
   const spec: VideoJobSpec = {
     prompt: promptText.replace(/\s*\n+\s*/g, ' ').trim(),
     seconds: Math.min(Math.max(seconds, 3), 8),
-    width: 832,
-    height: 480,
-    fps: 16,
-    modelProfile: 'small',
   };
 
   const handle = await engine.submit(spec);

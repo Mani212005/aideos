@@ -32,6 +32,7 @@ import { takesVoiceKey, withTakes, type TakeChoice, type TakeSelector, type Take
 import { createTtsBackend, PCM_SAMPLE_RATE, type TtsBackend, type TtsBackendName } from "./tts";
 import type { VcdLanguagePreference } from "./vcdClient";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
+import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import {
   checkNarrationFlow,
   DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
@@ -46,7 +47,6 @@ import {
   lexiconFingerprint,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
-  stripSpokenMarkup,
   toSpokenForm,
   type PronunciationCheckReport,
   type PronunciationEntry,
@@ -81,7 +81,6 @@ export { detectChapterStartsFromScript } from "./scriptIntake";
 export { splitIntoSentences, splitSentencesForTTS, checkNarrationFlow, NarrationFlowError } from "./narrationFlow";
 export {
   toSpokenForm,
-  stripSpokenMarkup,
   checkNarrationPronunciation,
   DEFAULT_PRONUNCIATION_LEXICON,
   PronunciationCheckError,
@@ -424,7 +423,7 @@ function mergeShortSegments(
 // Lists every sentence placement of an assembled narration as a flow-check span, in timeline order.
 export function narrationSentenceSpans(segments: AssembledSegment[]): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
-  segments.forEach((seg, segIdx) => {
+  segments.forEach((seg) => {
     const pieces = seg.chunks && seg.chunks.length > 0
       ? seg.chunks
       : [{ text: seg.text, startSec: seg.startSec, durationSec: seg.durationSec }];
@@ -433,7 +432,6 @@ export function narrationSentenceSpans(segments: AssembledSegment[]): SentenceSp
         text: piece.text,
         startSec: piece.startSec,
         endSec: piece.startSec + piece.durationSec,
-        segmentIndex: segIdx,
         sentenceIndex: spans.length,
       });
     }

@@ -8,14 +8,16 @@ import path from "node:path";
 import { parseFilm, type Film, type OverlayClip, type VideoClip } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
-import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { deliveryTimeline, fitsReel } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
-import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
+import { checkFilmDesign, narratorContext, type DesignFinding } from "../designCheck/designCheck";
+import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import { bindDesignLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
+import { cameraTargetsFor } from "../lookPlan/contract";
 import { resolveSoundtrack } from "../designSpec/soundtrack";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { applyBeatTiming } from "../beatTiming/apply";
@@ -38,9 +40,10 @@ import { spliceOptionsFor, type CameraGlideLimits } from "./splice";
 import { assertReelCap, reelBudgetFor, reelSourceFingerprint, ShortClashError, withShortEdits, writeReelFilm } from "./store";
 import { withLongEdits } from "../filmEdits";
 import { readUneditedFilm } from "../pipeline/filmStore";
+import { readTimedWords } from "../timedWords";
 
 /** The design check's own camera limits, handed to the splice so a stretched glide is planned against the rule that will judge it. */
-const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: MAX_CAMERA_PAN_WIDTHS, panAccelWidthsPerSec2: MAX_CAMERA_PAN_ACCEL_WIDTHS, zoomStepPerFrame: MAX_CAMERA_ZOOM_STEP };
+const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: CAMERA_PAN_CEILING, panAccelWidthsPerSec2: CAMERA_PAN_ACCEL_CEILING, zoomStepPerFrame: CAMERA_ZOOM_STEP_CEILING };
 
 export interface ReelBuildStatus {
   state: "passed" | "failed";
@@ -142,6 +145,12 @@ export function recordReelStatus(slug: string, status: ReelBuildStatus): void {
   writeJsonAtomic(path.join(reelPackageDir(slug), "reel", "status.json"), status);
 }
 
+// Puts the footage a shot of the long film already carries (its assembled inset clips) into the same shot of the reel.
+function withLongFootage<S extends { blocks: Array<{ c: string; src?: unknown }> }>(shot: S, longShot: S | undefined): S {
+  const footage = longShot?.blocks.filter((b) => b.c === "AnalogyInset" && b.src) ?? [];
+  return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
+}
+
 // Carries only kept owner placements, leaving dropped-shot exceptions on the authoritative long film.
 export function compileReel(input: {
   long: Film; base: Film; cut: ReelCut; narration: ProduceAudioResult;
@@ -158,9 +167,7 @@ export function compileReel(input: {
     const current = long.shots.find((s) => s.id === entry.id);
     if (!source || !current) throw new Error(`reel shot ${entry.id} is missing from the long or base film`);
     // Current footage is shared picture data, even when the undesigned base predates assembly.
-    const footage = current.blocks.filter((block) => block.c === "AnalogyInset" && block.src);
-    return { ...source, dur: narration.shotDurations[index], start: undefined, end: undefined, position: undefined, startSec: undefined, scriptText: entry.narration,
-      ...(footage.length ? { blocks: [...source.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : {}) };
+    return withLongFootage({ ...source, dur: narration.shotDurations[index], start: undefined, end: undefined, position: undefined, startSec: undefined, scriptText: entry.narration }, current);
   });
   let reel = carryCaptionPlacement({ ...long, shots: long.shots.filter((s) => keptIds.has(s.id)) }, {
     ...base, shots, captions: long.captions === "off" ? "off" : narration.captionsVttContent,
@@ -213,10 +220,7 @@ export function compileReel(input: {
     reel = compiled.film;
     collapsedClips = compiled.collapsedClips ?? [];
     // Shared shot overrides must retain footage already assembled onto the long film.
-    reel = { ...reel, shots: reel.shots.map((shot) => {
-      const footage = long.shots.find((s) => s.id === shot.id)?.blocks.filter((b) => b.c === "AnalogyInset" && b.src) ?? [];
-      return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
-    }) };
+    reel = { ...reel, shots: reel.shots.map((shot) => withLongFootage(shot, long.shots.find((s) => s.id === shot.id))) };
     if (keptLook) {
       const errors = bindDesignLook(reel, prepared.spec, words, pkg, keptLook, { collapsed }).errors;
       if (errors.length) return { errors, findings: [] };
@@ -229,12 +233,7 @@ export function compileReel(input: {
   reel = renumberReelChapters(long, reel);
   const cues = createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed });
   const authored = spec?.camera?.map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus })) ?? [];
-  const cameraTargets = (keptLook?.film.camera ?? []).map((pose) => {
-    const frame = resolveCue(pose.at, cues);
-    const closest = authored.reduce<typeof authored[number] | undefined>((best, candidate) =>
-      !best || Math.abs(candidate.frame - frame) < Math.abs(best.frame - frame) ? candidate : best, undefined);
-    return { frame, focus: pose.focus, authoredFocus: closest?.focus };
-  });
+  const cameraTargets = cameraTargetsFor(keptLook?.film.camera ?? [], authored, cues, reel.fps);
   const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
   // A reel joined from the owner's recordings identifies its own narrator.
   const { narration: narrator, allowOtherVoice } = narratorContext(pkg);
@@ -247,8 +246,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
   const pkg = reelPackageDir(slug);
   // The reel has its own music and its own cuts, so it starts from the long film before its cuts met the beat.
   const long = withoutBeatTiming(parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"))));
-  const delivered = deliveryTimeline(long, "reel");
-  const mode = delivered.totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec ? "identity" : "cut";
+  const mode = fitsReel(long) ? "identity" : "cut";
   const status: ReelBuildStatus = { state: "failed", mode, fingerprint: reelSourceFingerprint(slug), at: new Date().toISOString(), errors: [], findings: [] };
   // Puts in what was changed in the Short alone, then its music and its cuts on the beat, and writes it.
   const finish = async (made: Film, withMusic: (film: Film, format: "reel") => Promise<Film>): Promise<Film> => {
@@ -271,7 +269,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
           const spec = designSpecSchema.parse(JSON.parse(fs.readFileSync(specFile, "utf8")));
           if (spec.soundtrack) {
             const wordsFile = path.join(pkg, "voiceover_words.json");
-            const words: TimedWord[] = fs.existsSync(wordsFile) ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+            const words = readTimedWords(wordsFile);
             const cues = createCues(narrationTimingForFilm(long, words), long.fps);
             reelFilm = { ...long, soundtrack: resolveSoundtrack(spec.soundtrack, cues, long, "reel") };
           }

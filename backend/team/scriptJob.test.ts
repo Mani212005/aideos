@@ -13,7 +13,6 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
-import { sha256File } from "../audio/voiceBooth/takeWords";
 import { attachVoiceBoothTake, whatWasSaid } from "../preview/voiceBoothRoutes";
 import { readNarrationLog } from "../narrationLog";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
@@ -21,6 +20,7 @@ import { leaveLine, resendMessage, viewChat } from "../studioChat/chat";
 import { designedFilm, voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { OTHER_VOICE_OVERRIDE_ENV } from "../voiceOfChoice";
+import { sha256File } from "../sha256";
 
 // The words as a tagged script, one scene for each line.
 const scriptOf = (...lines: string[]) => lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim();
@@ -46,10 +46,9 @@ function speak(film: string, folder: string): string[] {
 async function desk(t: test.TestContext, film: string) {
   const team = await teamDesk(t, film);
   const giveScript = async (lead: Awaited<ReturnType<typeof team.give>>) => {
-    const { id } = await team.runner.give(lead.work.id, "script", "the words");
+    const { turn } = await team.giveFor(lead, "script", "the words");
     lead.turn.end("Given.");
-    await team.until((all) => all.some((one) => one.id === id && one.state === "working"));
-    return team.turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+    return turn;
   };
   return { ...team, giveScript };
 }
@@ -107,7 +106,7 @@ test("a script goes back with one press, and not when the owner changed it since
 });
 
 test("once the voice says the new words, the script stays with them; a drawing of the same wish still goes back", async (t) => {
-  const filmId = "words-voiced", { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId);
+  const filmId = "words-voiced", { folder, give, giveFor, giveScript, until, post, runner } = await desk(t, filmId);
   const lines = readStoredFilm(filmId)!.film.shots.map((shot) => shot.scriptText!), script = path.join(folder, "script.md"), drawing = path.join(folder, "visuals/query.svg");
   fs.writeFileSync(script, scriptOf("The old words."));
   const drawn = fs.readFileSync(drawing, "utf8");
@@ -119,9 +118,8 @@ test("once the voice says the new words, the script stays with them; a drawing o
   speak(filmId, folder);
   assert.equal((await post(`work/${lead.work.id}/answer`, { done: true, scriptRev: asks.script!.rev })).status, 200);
   await until((all) => all[0].state === "working");
-  const { id } = await runner.give(lead.work.id, "pictures", "draw");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  assert.equal((await turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!.call("aideos_change_file", { filmId, path: "visuals/query.svg", changes: [{ old: "</svg>", new: "<!-- new --></svg>" }] })).isError, false);
+  const { work: { id }, call: draw } = await giveFor(lead, "pictures", "draw");
+  assert.equal((await draw("aideos_change_file", { filmId, path: "visuals/query.svg", changes: [{ old: "</svg>", new: "<!-- new --></svg>" }] })).isError, false);
   runner.stopAll(filmId);
   await runner.whenIdle();
 
@@ -141,7 +139,7 @@ test("new words, a voice and a cut: the wish that wrote the words is refused for
   const { film: filmId } = designedFilm(t), stored = () => readStoredFilm(filmId)!;
   const { voiceover: _voice, ...silent } = stored().film;
   writeFilm(filmId, silent, { owner: false, baseRev: stored().rev });
-  const { folder, give, giveScript, until, post, runner, turns } = await desk(t, filmId), script = path.join(folder, "script.md"), design = path.join(folder, "design/design.json");
+  const { folder, give, giveFor, giveScript, until, post, runner } = await desk(t, filmId), script = path.join(folder, "script.md"), design = path.join(folder, "design/design.json");
   fs.writeFileSync(script, scriptOf("The old words."));
   const lead = await give(undefined, "write it, then come closer"), job = await giveScript(lead);
   await job.call("aideos_read_file", { filmId, path: "script.md" });
@@ -153,9 +151,7 @@ test("new words, a voice and a cut: the wish that wrote the words is refused for
   await until((all) => all[0].state === "working");
   const spoken = stored().film;
 
-  const { id } = await runner.give(lead.work.id, "flow", "come closer");
-  await until((all) => all.some((one) => one.id === id && one.state === "working"));
-  const { call } = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!, closer = JSON.parse(fs.readFileSync(design, "utf8")) as { camera: Array<{ zoom?: number }> };
+  const { work: { id }, call } = await giveFor(lead, "flow", "come closer"), closer = JSON.parse(fs.readFileSync(design, "utf8")) as { camera: Array<{ zoom?: number }> };
   closer.camera[2].zoom = 1.06;
   assert.equal((await call("aideos_write_file", { filmId, path: "design/design.json", content: JSON.stringify(closer, null, 2) })).isError, false);
   assert.match((await call("aideos_design_build", { filmId })).text, /PASS/);
@@ -307,7 +303,8 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   const [still] = await until((all) => all[0].state === "needs_you");
   assert.deepEqual([still.script?.takes?.length, still.result], [2, "Where is it?"]);
 
-  const wanted = [{ line: 2, written: script[1], said: said[1] }, { line: 4, written: script[3], said: said[3] }];
+  // What he said twice never becomes the script (28 December 2026); what he left out does.
+  const wanted = [{ line: 4, written: script[3], said: said[3] }];
   assert.deepEqual((await whatWasSaid({ filmId, takeId: newest, align })).said, wanted);
   assert.equal(runner.recorded(filmId), false, "nothing was taken yet");
   const taken = await attachVoiceBoothTake({ filmId, takeId: newest, align, asSpoken: true });
@@ -317,8 +314,42 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   assert.match(turns[turns.length - 1].prompt, /says yes/);
   assert.doesNotMatch(turns[turns.length - 1].prompt, /recorded this film already/);
   const { film } = readStoredFilm(filmId)!;
-  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), said, "the scenes say what the owner said");
+  assert.deepEqual(film.shots.map(({ scriptText }) => scriptText), [script[0], script[1], script[2], said[3]], "the scenes say what the owner said, once");
   assert.ok(film.voiceover?.src);
+});
+
+test("a Studio that was started again shows the recordings that wait at once, and taking one lets the team go on (first film, 28 December 2026)", async (t) => {
+  const filmId = "words-restarted", { folder, give, giveScript, until, turns, make } = await desk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+  const script = ["The harbour is quiet before the boats come in.", "A keeper climbs the tower and lights the old lamp.", "Every ship out there can read that light."], takeId = "long-20261227T181500Z-bbbbbb";
+  const lead = await give(undefined, "a film about a lighthouse"), job = await giveScript(lead);
+  await job.call("aideos_write_script", { filmId, content: scriptOf(...script) });
+  job.end("Written.");
+  await until((all) => all[0].state === "needs_you");
+  assert.equal(make().list(filmId)[0].state, "stopped", "without a recording there is nothing to ask again");
+  const align = recordTake(folder, takeId, "2026-12-27T18:15:00.000Z", ...script);
+
+  // The first look of the new Studio, and one after a Studio that only noted the stop.
+  const stopped = JSON.parse(fs.readFileSync(path.join(folder, "work.json"), "utf8"));
+  Object.assign(stopped[0], { state: "stopped", result: "The Studio was closed while this was not finished. What is in the film stays." });
+  for (const saved of [null, stopped]) {
+    if (saved) fs.writeFileSync(path.join(folder, "work.json"), JSON.stringify(saved));
+    const [asks] = make().list(filmId);
+    assert.deepEqual([asks.state, asks.script?.takes?.map(({ id }) => id), asks.result, asks.endedAt], ["needs_you", [takeId], undefined, undefined]);
+    assert.match(asks.question!, /You have recorded this film/);
+  }
+
+  const again = make(), before = turns.length;
+  again.list(filmId);
+  await attachVoiceBoothTake({ filmId, takeId, align, asSpoken: true });
+  assert.equal(again.recorded(filmId), true);
+  for (let i = 0; turns.length === before && i < 400; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.match(turns[before].prompt, /a film about a lighthouse[^]*says yes/, "a maker that starts anew gets the whole order");
+  again.stopAll(filmId);
+  await again.whenIdle();
+  // An owner who stopped the team is not asked again.
+  assert.equal(make().list(filmId)[0].state, "stopped");
 });
 
 test("the words job corrects titles: a scene's in the script and the film's own (first film, 27 December 2026)", async (t) => {

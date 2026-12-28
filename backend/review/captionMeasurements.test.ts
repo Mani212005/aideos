@@ -10,7 +10,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 
 // Terminates only the test worker's process group, allowing for a child that already exited.
 function killWorkerGroup(pid: number): void {

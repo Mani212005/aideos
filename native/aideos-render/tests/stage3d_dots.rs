@@ -4,8 +4,6 @@
 
 mod common;
 
-use std::sync::Arc;
-
 use aideos_render::{Format, Renderer};
 use serde_json::{json, Value};
 
@@ -492,40 +490,6 @@ fn a_dots_frame_is_deterministic_in_any_order_and_on_any_number_of_threads() {
     scene.edges = Some("edge");
     scene.spans = vec![(4, 6, "cel-v1")];
     let (ir, dir) = scene.write("dots-determinism");
-    let first = Renderer::open(&ir, Some(&dir)).expect("opens");
-    let reference: Vec<Vec<u8>> = (0..6u32)
-        .map(|f| first.render_frame(Format::Long, f).unwrap().rgba)
-        .collect();
+    let reference = common::assert_deterministic(&ir, &dir);
     assert!(reference[0] != reference[4], "the span changed nothing");
-    assert!(
-        first.render_frame(Format::Long, 0).unwrap().rgba == reference[0],
-        "a repeat render differs"
-    );
-    assert!(first.render_frame(Format::Long, 5).unwrap().rgba == reference[5]);
-    assert!(
-        first.render_frame(Format::Long, 1).unwrap().rgba == reference[1],
-        "a frame after another differs"
-    );
-    let shared = first.shared_assets();
-    assert!(shared.stage3d.is_some());
-    let reference = Arc::new(reference);
-    let handles: Vec<_> = (0..4u32)
-        .map(|t| {
-            let (ir, dir, shared, reference) =
-                (ir.clone(), dir.clone(), shared.clone(), reference.clone());
-            std::thread::spawn(move || {
-                let r = Renderer::open_shared(&ir, Some(&dir), shared).expect("opens");
-                for k in 0..6u32 {
-                    let f = (k * 5 + t) % 6;
-                    assert!(
-                        r.render_frame(Format::Long, f).unwrap().rgba == reference[f as usize],
-                        "thread {t} frame {f} differs"
-                    );
-                }
-            })
-        })
-        .collect();
-    for h in handles {
-        h.join().expect("a render thread panicked");
-    }
 }

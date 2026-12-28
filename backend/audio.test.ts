@@ -24,22 +24,12 @@ import {
 } from "./audio";
 import { measureLoudness } from "./review/media";
 import { buildAtempoFilter, getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";
-import { decodeWav, encodeWav } from "./pcm";
+import { decodeWav } from "./pcm";
 import { PCM_SAMPLE_RATE, type TtsBackend } from "./tts";
+import { ensureFixtureAudio } from "./testSupport/fixtureAudio";
 import { forAll, pick, randInt } from "./testSupport/propertyTest";
 
-const fixtureDir = path.resolve(process.cwd(), "test_fixtures");
-const testAudioPath = path.join(fixtureDir, "test_audio.wav");
-if (!fsSync.existsSync(fixtureDir)) fsSync.mkdirSync(fixtureDir, { recursive: true });
-if (!fsSync.existsSync(testAudioPath)) {
-  const sampleRate = 48000;
-  const numSamples = sampleRate * 2; // 2 seconds
-  const samples = new Float32Array(numSamples);
-  for (let i = 0; i < numSamples; i++) {
-    samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.5;
-  }
-  fsSync.writeFileSync(testAudioPath, encodeWav(samples, sampleRate));
-}
+const testAudioPath = ensureFixtureAudio();
 
 test("segment splitting handles shot-scoped multi-sentence and newline-separated scripts", () => {
   const script = "Welcome to Aideos. We build explainer videos as data.\n\nEvery node is a concept.";

@@ -14,34 +14,6 @@ use crate::{
     VERSION_3, VERSION_4, VERSION_5, VERSION_7, VERSION_8, VERSION_9, VERSION_EFFECTS,
 };
 
-/// The committed `/1` JSON Schema, embedded so a built binary needs no file next to it.
-const SCHEMA_JSON: &str = include_str!("../schema/aideos.render.1.schema.json");
-/// The committed `/2` JSON Schema.
-const SCHEMA_V2_JSON: &str = include_str!("../schema/aideos.render.2.schema.json");
-/// The committed `/3` JSON Schema.
-const SCHEMA_V3_JSON: &str = include_str!("../schema/aideos.render.3.schema.json");
-/// The committed /4 JSON Schema.
-const SCHEMA_V4_JSON: &str = include_str!("../schema/aideos.render.4.schema.json");
-/// The committed `/5` JSON Schema.
-const SCHEMA_V5_JSON: &str = include_str!("../schema/aideos.render.5.schema.json");
-
-/// The committed native effects JSON Schema.
-const SCHEMA_EFFECTS_JSON: &str = include_str!("../schema/aideos.render.6.schema.json");
-/// The committed `/7` JSON Schema.
-const SCHEMA_V7_JSON: &str = include_str!("../schema/aideos.render.7.schema.json");
-/// The committed `/8` JSON Schema.
-const SCHEMA_V8_JSON: &str = include_str!("../schema/aideos.render.8.schema.json");
-/// The committed `/9` JSON Schema.
-const SCHEMA_V9_JSON: &str = include_str!("../schema/aideos.render.9.schema.json");
-/// The committed `/10` JSON Schema.
-const SCHEMA_V10_JSON: &str = include_str!("../schema/aideos.render.10.schema.json");
-/// The committed `/11` JSON Schema.
-const SCHEMA_V11_JSON: &str = include_str!("../schema/aideos.render.11.schema.json");
-/// The committed `/12` JSON Schema.
-const SCHEMA_V12_JSON: &str = include_str!("../schema/aideos.render.12.schema.json");
-/// The committed `/13` JSON Schema.
-const SCHEMA_V13_JSON: &str = include_str!("../schema/aideos.render.13.schema.json");
-
 /// One problem in a document: a stable machine code, a JSON Pointer to the offending value and a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
@@ -116,22 +88,67 @@ fn compile(text: &str) -> jsonschema::Validator {
         .expect("the embedded Render IR schema is a valid JSON Schema")
 }
 
-/// Every supported version with its embedded JSON Schema, in version order.
+/// Every supported version with its committed JSON Schema, embedded so a built binary needs no file next to it, in version order.
 const SCHEMAS: [(&str, &str); 13] = [
-    (VERSION, SCHEMA_JSON),
-    (VERSION_2, SCHEMA_V2_JSON),
-    (VERSION_3, SCHEMA_V3_JSON),
-    (VERSION_4, SCHEMA_V4_JSON),
-    (VERSION_5, SCHEMA_V5_JSON),
-    (VERSION_EFFECTS, SCHEMA_EFFECTS_JSON),
-    (VERSION_7, SCHEMA_V7_JSON),
-    (VERSION_8, SCHEMA_V8_JSON),
-    (VERSION_9, SCHEMA_V9_JSON),
-    (VERSION_10, SCHEMA_V10_JSON),
-    (VERSION_11, SCHEMA_V11_JSON),
-    (VERSION_12, SCHEMA_V12_JSON),
-    (VERSION_13, SCHEMA_V13_JSON),
+    (
+        VERSION,
+        include_str!("../schema/aideos.render.1.schema.json"),
+    ),
+    (
+        VERSION_2,
+        include_str!("../schema/aideos.render.2.schema.json"),
+    ),
+    (
+        VERSION_3,
+        include_str!("../schema/aideos.render.3.schema.json"),
+    ),
+    (
+        VERSION_4,
+        include_str!("../schema/aideos.render.4.schema.json"),
+    ),
+    (
+        VERSION_5,
+        include_str!("../schema/aideos.render.5.schema.json"),
+    ),
+    (
+        VERSION_EFFECTS,
+        include_str!("../schema/aideos.render.6.schema.json"),
+    ),
+    (
+        VERSION_7,
+        include_str!("../schema/aideos.render.7.schema.json"),
+    ),
+    (
+        VERSION_8,
+        include_str!("../schema/aideos.render.8.schema.json"),
+    ),
+    (
+        VERSION_9,
+        include_str!("../schema/aideos.render.9.schema.json"),
+    ),
+    (
+        VERSION_10,
+        include_str!("../schema/aideos.render.10.schema.json"),
+    ),
+    (
+        VERSION_11,
+        include_str!("../schema/aideos.render.11.schema.json"),
+    ),
+    (
+        VERSION_12,
+        include_str!("../schema/aideos.render.12.schema.json"),
+    ),
+    (
+        VERSION_13,
+        include_str!("../schema/aideos.render.13.schema.json"),
+    ),
 ];
+
+/// True when `schema` is a supported version at or after `floor` (each version is a superset of the one before it); false for a version that is not supported.
+pub(crate) fn version_at_least(schema: &str, floor: &str) -> bool {
+    let position = |version: &str| SCHEMAS.iter().position(|(v, _)| *v == version);
+    matches!((position(schema), position(floor)), (Some(at), Some(from)) if at >= from)
+}
 
 /// The compiled JSON Schema validator of a supported version, built once per version; None for any other version.
 fn validator(version: &str) -> Option<&'static jsonschema::Validator> {
@@ -223,19 +240,18 @@ pub fn load_from_str(text: &str) -> Result<RenderIr, LoadError> {
             ))
         }
     };
-    if !SCHEMAS.iter().any(|(v, _)| *v == found) {
+    let Some(validator) = validator(found) else {
         return Err(LoadError::UnsupportedVersion {
             found: found.to_string(),
             supported: SUPPORTED,
         });
-    }
+    };
     let removed = removed_character_issues(&value);
     if !removed.is_empty() {
         return Err(LoadError::Invalid(removed));
     }
     // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
-    let structural: Vec<Issue> = validator(found)
-        .expect("the version passed the gate above")
+    let structural: Vec<Issue> = validator
         .iter_errors(&value)
         .map(|e| Issue {
             code: "schema".into(),
