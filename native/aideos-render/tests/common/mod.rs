@@ -47,8 +47,12 @@ pub fn record_lavapipe_hash(label: &str, hash: &str) {
         None => return,
     };
     let file = dir.join(format!("{label}.sha256"));
-    assert!(!file.exists(), "{label}: a lavapipe hash was recorded twice");
-    std::fs::write(&file, format!("{hash}\n")).unwrap_or_else(|err| panic!("{}: {err}", file.display()));
+    assert!(
+        !file.exists(),
+        "{label}: a lavapipe hash was recorded twice"
+    );
+    std::fs::write(&file, format!("{hash}\n"))
+        .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
 }
 
 /// The RGBA value of one pixel.
