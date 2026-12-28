@@ -11,11 +11,8 @@
  * Used by: backend/cli.ts, backend/mcp/server.ts, backend/pipeline/director.ts.
  */
 
-import { environment } from "../env";
-
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
-import { setBeatCuts, wantsBeatCuts } from "../beatTiming/record";
-import crypto from "crypto";
+import { setBeatCuts } from "../beatTiming/record";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
@@ -23,23 +20,19 @@ import type { Film } from "../../src/dl/schema";
 import type { ProduceAudioResult } from "../audio";
 import { splitIntoSentences } from "../narrationFlow";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
-import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
+import { productionCaptionsOff } from "../../src/dl/productionControls";
 import { ensureEndCardVoice } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs } from "../reelCut/store";
-import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
+import { parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
 import { flattenScreenplay } from "./design";
 import {
-  ROOT,
   changeFilm,
-  packageDir,
   readActiveFilmSource,
   readFilm,
   restoreActiveFilmSource,
-  slugify,
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
@@ -52,18 +45,13 @@ import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
 import { findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { settleProductionRequest } from "./settleRequest";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
-import { resolveChannelDefaults } from "../channels/store";
-import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
-import { requireVision, voiceForVision } from "../vision/store";
-import { settleFilm, settlingAnswers } from "../filmSettings";
-import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { boundTheme } from "../../src/projectTheme";
 import { createRunMachine, isInputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
-import { loadRunState, saveRunState } from "./runState";
+import { saveRunState } from "./runState";
 import {
   PRODUCTION_STAGES,
-  DESIGN_MODES,
   ProductionError,
   type BrollClip,
   type ProductionFormat,
@@ -77,15 +65,6 @@ import {
 /** Called for every progress event a run emits. */
 export type ProgressHandler = (event: ProductionProgress) => void;
 
-// Returns the saved controls with "cut on the beat" as the film itself has it, because the owner may have used the switch in the Studio since the last run.
-function beatSwitchOf(slug: string, saved: ProductionControls | undefined): ProductionControls | undefined {
-  const film = readFilm(slug);
-  if (!film) return saved;
-  const { cutOnBeat: _saved, ...others } = saved ?? {};
-  const current: ProductionControls = wantsBeatCuts(film) ? { ...others, cutOnBeat: "on" } : others;
-  return Object.keys(current).length ? current : undefined;
-}
-
 /**
  * Produces a complete film from a script.
  *
@@ -97,105 +76,14 @@ export async function runProduction(
   onProgress?: ProgressHandler,
 ): Promise<ProductionResult> {
   const startedAt = Date.now();
-  const warnings: string[] = [];
-
-  const title = request.title?.trim() || "Untitled Aideos Film";
-  const slug = request.slug?.trim() || slugify(title);
-  const pkgDir = packageDir(slug);
-  const outDir = request.outDir ? path.resolve(ROOT, request.outDir) : path.join(pkgDir, "renders");
-  const deliver = request.deliver === true && !request.renderFrames && !request.outDir;
-  const resume = request.resume ?? true;
-  const forced = new Set(request.force ?? []);
-  const mode = request.bespoke === false ? "templates" : request.design ?? "inline";
-  if (!(DESIGN_MODES as readonly string[]).includes(mode)) throw new ProductionError("look", `invalid design mode "${mode}"; use ${DESIGN_MODES.join(", ")}`);
-  const delivery = {
-    mode, skipAgent: request.skipAgent ?? Boolean(environment.NODE_TEST_CONTEXT),
-    agentTimeoutMs: request.designAgentTimeoutMs, llmCaller: request.designLlmCaller,
-    judgeRunner: request.designJudgeRunner,
-  };
-
-  // B-roll is opt-in, and deliberately so: a clip costs roughly ten minutes of shared GPU
-  // time. Treating an unset flag as consent meant any caller that simply did not mention
-  // b-roll - a test, an MCP client, a script - silently submitted jobs to the remote box
-  // and then blocked polling them.
-  const wantsBroll = request.broll === true;
-
-  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
-  // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
-  const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
-  const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
-
-  const runId = crypto.randomUUID();
-  const owner = { pid: process.pid, runId };
-  const loaded = loadRunState(slug, title, runId);
-  const state = loaded.state;
-  const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
-  const channelSlug = approved?.record.channel ?? request.channel;
-  const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
-  warnings.push(...(channelDefaults?.notices ?? []));
-  const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
-  // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
-  const musicFile = approved ? approved.musicFile : request.music;
-  const settings = readScriptSettings(request.script ?? "");
-  const chosenControls = request.production !== undefined
-    ? productionControlsSchema.parse(request.production)
-    : resume ? beatSwitchOf(slug, state.production) : undefined;
-  const cutOnBeat = request.cutOnBeat ?? request.production?.cutOnBeat ?? settings.cutOnBeat;
-  const savedControls = cutOnBeat ? { ...chosenControls, cutOnBeat } : chosenControls;
-  if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
-    throw new ProductionError("intake", "direction differs from the production controls");
-  }
-  if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.direction) {
-    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approvalStyleName(approved.record)}" uses "${approved.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
-  }
-  const resolvedDirection = approved ? approved.direction :
-    request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
-  const askedControls = resolvedDirection === undefined ? savedControls :
-    productionControlsSchema.parse({
-      ...savedControls, direction: resolvedDirection,
-      ...(approved ? { music: approved.music } : {}),
-      formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
-    });
-  const answers = settlingAnswers(slug, vision, !resume);
-  // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
-  const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
-    ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
-  warnings.push(...ruleNotes);
-  if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
-    throw new ProductionError("intake", `the narrator is the owner's answer, not a setting. Save it with: aideos vision ${slug} --voice <answer>.`);
-  }
-  const cinema = controls?.direction === "cinema";
-  const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
-  if (controls?.formats && requestedFormats &&
-      (controls.formats.length !== requestedFormats.length || requestedFormats.some((format) => !controls.formats!.includes(format)))) {
-    throw new ProductionError("intake", "formats differs from the production controls");
-  }
-  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? channelDefaults?.formats ?? (cinema ? ["long"] : ["long", "reel"]);
-  const exportCinema = request.finalExport ?? request.deliver ?? false;
-  const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
-  if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
-  if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
-  if ((cinema || independent) && hasOwnSettings(controls) && (controls?.music === "off" || controls?.sfx === "off")) {
-    throw new ProductionError("intake", "Cinema always plays music and sound effects, and this film asks to leave them out. Make it a canvas film, or keep them on.");
-  }
-  const production = controls && { ...controls, formats };
-  // Cuts meet the beat after every stage below has its film, so the switch alone never makes one run again.
-  const { cutOnBeat: _applied, ...designControls } = controls ?? {};
-  const stageControls = Object.keys(designControls).length ? { ...designControls, formats } : undefined;
-  const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
-  const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
-    named: { backend: request.ttsBackend, voice: request.voice },
-    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
-    silent: authoredTiming !== undefined,
-  });
-  if (voiceNotice) warnings.push(voiceNotice);
-  if (production?.music === "off" && musicFile) {
-    throw new ProductionError("intake", "a music source conflicts with music: off");
-  }
-  state.production = production;
-  state.title = title;
+  const {
+    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, cinemaPreset,
+    recipeTheme, musicFile, intakeScript, cinema, formats, exportCinema, independent,
+    production, stageControls, authoredTiming, effectiveTtsBackend, effectiveVoice,
+    warnings,
+  } = settleProductionRequest(request);
   const machine = createRunMachine(state, saveRunState);
-  warnings.push(...loaded.notices);
 
   let current: ProductionStage = "intake";
   let narrationResult: ProduceAudioResult | null = null;
@@ -361,7 +249,7 @@ export async function runProduction(
     // ---- intake: validate the script and park it in the package ------------------------------
     // A plain-text story is converted to the internal tagged script right here, deterministically and with no
     // agent, so the user's narration is never reformatted later; a tagged script passes through unchanged.
-    const script = plainTextToTaggedScript(settings.script, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
+    const script = plainTextToTaggedScript(intakeScript, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
     await runPlainStage(
       "intake",
       stageFingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
@@ -423,7 +311,7 @@ export async function runProduction(
       () => readRecordedNarration(pkgDir, script),
       async () => {
         const narrated = await runNarrateStage({
-          slug, pkgDir, script, intakeSource: settings.script,
+          slug, pkgDir, script, intakeSource: intakeScript,
           ttsBackend: effectiveTtsBackend, voice: effectiveVoice,
           language: request.language, speed: request.speed,
           production, cinema,
@@ -451,8 +339,7 @@ export async function runProduction(
 
     // ---- look: measured beats are available before the first picture is authored -------------
     // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
-    const recipeTheme = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
-    const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readPackageFilm(slug));
+    const chosenTheme = recipeTheme ?? boundTheme(readPackageFilm(slug));
     const compileOptions = {
       title, slug,
       production,
