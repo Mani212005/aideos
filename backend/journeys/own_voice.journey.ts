@@ -9,8 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
 import { journey } from "./harness";
-import { SCENE_BEATS, sceneScript, journeyRequest, writeSceneDesign } from "./sceneFilm";
-import { buildDesign } from "../designSpec/build";
+import { designedSceneFilm, SCENE_BEATS, sceneScript } from "./sceneFilm";
 import { keptOwnNarration } from "../audio";
 import { decodeWav, encodeWav } from "../pcm";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
@@ -59,15 +58,10 @@ function record(slug: string, lines: string[], hz: number) {
 // Makes a designed film in the computer voice and returns the request that made it.
 async function filmInComputerVoice(slug: string): Promise<ProductionRequest> {
   slugs.push(slug);
-  const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
-  await runProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(slug, (design) => {
+  return designedSceneFilm(slug, (design) => {
     // The packet keeps travelling through a longer spoken lead-in until the arrival cue.
     design.clips.find((clip: { id: string }) => clip.id === "packet-travel").end = 'beat-02:"arrives"';
   });
-  assert.equal(buildDesign(slug, "hand-built").state, "passed");
-  assert.equal((await runProduction(request)).status, "stopped");
-  return request;
 }
 
 // The frame the packet starts moving into the dock, and the frame the voice says "arrives".

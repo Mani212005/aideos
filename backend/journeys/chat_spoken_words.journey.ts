@@ -20,11 +20,10 @@ import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
-import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
-import { journeyRequest, SCENE_BEATS, writeSceneDesign } from "./sceneFilm";
+import { designedSceneFilm, SCENE_BEATS } from "./sceneFilm";
 
 const RATE = 48000;
 const NEW_LINE = "It arrives at the listening port. The latch closes, and nothing can shake the payload loose again.";
@@ -44,11 +43,7 @@ function filesOf(slug: string): Record<string, string> {
 // Makes a designed film in the stand-in computer voice.
 async function designedFilm(slug: string): Promise<void> {
   slugs.push(slug);
-  const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
-  await runFixtureProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(slug);
-  assert.equal(buildDesign(slug, "hand-built").state, "passed");
-  assert.equal((await runFixtureProduction(request)).status, "stopped");
+  await designedSceneFilm(slug);
 }
 
 // The owner's own changes: a title over the last scene and another accent colour.
