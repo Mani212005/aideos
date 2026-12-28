@@ -21,7 +21,8 @@ import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
-import { clock, describeSelection, messageName, sceneAt, sceneStart } from "./components/chat/filmWords";
+import { formatTimecode } from "./utils/time";
+import { describeSelection, messageName, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
@@ -399,7 +400,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 onSeat={agent.choose}
                 film={{
                   id: film.id,
-                  label: `At ${clock(atSec)}${scene ? `, scene ${scene}` : ""}`,
+                  label: `At ${formatTimecode(atSec)}${scene ? `, scene ${scene}` : ""}`,
                   moment: { atSec, format, ...(selection.length ? { selected: selection } : {}) },
                   picture: preview.getContainerNode,
                   onWrite: preview.pause,

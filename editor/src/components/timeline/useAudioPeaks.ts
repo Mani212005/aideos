@@ -5,10 +5,19 @@
  * Results are cached per source for the life of the page so scrubbing, zooming and re-renders never
  * re-decode, and any failure degrades to "no waveform" rather than breaking the lane.
  * Inputs and outputs: audio source URL and sample count -> waveform peak amplitude array.
- * Used by: editor/src/components/timeline/ClipBody.tsx.
+ * Used by: editor/src/components/TimelineEditor.tsx and timeline/{ClipBody,CalmTimeline}.tsx.
  */
 
 import { useEffect, useState } from "react";
+import type { Clip } from "../../../../src/dl/layeredSchema";
+
+/** Audio source a clip should draw a waveform from, when it has one. */
+export function waveformSourceFor(clip: Clip): string | undefined {
+  if (clip.kind !== "audio") return undefined;
+  const src = clip.payload.src;
+  if (!src) return undefined;
+  return src.startsWith("http") || src.startsWith("/") ? src : `/${src}`;
+}
 
 /** Number of amplitude buckets extracted per source. Enough detail for a full-width timeline. */
 const PEAK_BUCKETS = 1600;

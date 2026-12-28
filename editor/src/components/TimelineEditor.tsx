@@ -83,6 +83,7 @@ import {
 } from "./ui";
 import { ClipBody, type ClipPointerMode } from "./timeline/ClipBody";
 import { LaneHeader } from "./timeline/LaneHeader";
+import { waveformSourceFor } from "./timeline/useAudioPeaks";
 import { TimelineRuler } from "./timeline/TimelineRuler";
 import type { FilmComment } from "../../../backend/studioChat/types";
 import { formatFrameTimecode } from "../utils/time";
@@ -166,14 +167,6 @@ export function clipLabel(film: Film, clip: Clip): string {
     default:
       return clip.id;
   }
-}
-
-/** Audio source a clip should draw a waveform from, when it has one. */
-function waveformSourceFor(clip: Clip): string | undefined {
-  if (clip.kind !== "audio") return undefined;
-  const src = (clip.payload as AudioPayload).src;
-  if (!src) return undefined;
-  return src.startsWith("http") || src.startsWith("/") ? src : `/${src}`;
 }
 
 /** Subtitle cues are derived from the caption track, so the timeline never moves, trims or splits them. A click still selects one. */

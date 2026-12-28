@@ -5,7 +5,7 @@
  */
 
 import { CONNECTION_LABEL, effortsFor, MAKERS_OWN, type Connection, type SeatedMaker } from "../../../../backend/agentRun/connectionTypes";
-import type { Seat } from "./SeatPicker";
+import type { Seat } from "../../../../backend/team/types";
 
 // Says when an allowance is back: the time, and the day when it is not today.
 function backAt(iso: string | undefined): string {

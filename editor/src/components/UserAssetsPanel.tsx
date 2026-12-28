@@ -6,16 +6,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CloudOff, RefreshCw, ScanFace, Scissors, Sparkles, Upload } from "lucide-react";
+import type { PreviewSetting } from "../../../backend/assets/previewSetting";
 import type { AssetRecord } from "../../../backend/assets/schema";
 import type { TagJobState } from "../../../backend/assets/tagJobs";
 import { currentFacesConsent, currentVision } from "../../../backend/assets/vision";
 import { Badge, Button, Card, EmptyState, Note, PanelHeader, Spinner, Switch, Textarea } from "./ui";
 
-interface PreviewsState {
-  allowed: boolean;
-  source: "file" | "default" | "unreadable";
-  notice: string;
-}
+type PreviewsState = PreviewSetting & { notice: string };
 
 interface ListReply {
   assets: AssetRecord[];

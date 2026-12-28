@@ -5,27 +5,12 @@
  */
 
 import { CONNECTION_LABEL } from "../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../components/team/SeatPicker";
+import type { RunnerStatus } from "../../../backend/agentRun/runner";
+import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
 
-type Agent = "claude" | "codex" | "agy" | "opencode";
-
 /** What /api/agent reports. */
-export interface AgentStatus {
-  local: boolean;
-  installed: Agent[];
-  agent?: Agent;
-  agentLabel?: string;
-  model?: string;
-  /** The chosen thinking level. */
-  effort?: string;
-  /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
-  chatAgent?: Agent;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
-  queued: number;
-  lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };
-  activity: Array<{ seq: number; at: string; text: string }>;
-}
+export type AgentStatus = RunnerStatus & { local: boolean };
 
 /** Reads the status from /api/agent, or throws the server's error. */
 async function readStatus(): Promise<AgentStatus> {

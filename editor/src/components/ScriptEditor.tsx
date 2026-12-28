@@ -29,7 +29,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import type { VcdErrorCode } from "../../../backend/vcdClient";
+import type { VcdServiceStatus } from "../../../backend/vcdClient";
 import { voiceTrouble } from "../../../backend/voiceTrouble";
 import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
@@ -178,16 +178,6 @@ interface NarrationEntry {
   after?: string;
 }
 
-/** Availability summary for the local vcd cloned-voice service. */
-interface VoiceServiceStatus {
-  available: boolean;
-  url: string;
-  voiceId: string | null;
-  voiceName: string | null;
-  message: string | null;
-  problem: VcdErrorCode | null;
-}
-
 /** The server's view of the narration: the change list plus which lines already have a recording. */
 interface NarrationState {
   revision: string;
@@ -195,7 +185,7 @@ interface NarrationState {
   /** `recorded`: the chosen voice has this line stored. `heard`: the film says it now, in whichever voice. */
   lines: Array<{ text: string; recorded: boolean; heard: boolean }>;
   projectVoice?: string | null;
-  voiceService?: VoiceServiceStatus | null;
+  voiceService?: VcdServiceStatus | null;
 }
 
 /** True when a section's title is just the opening words of its first paragraph, so it need not be shown twice. */
