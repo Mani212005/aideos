@@ -63,13 +63,12 @@ import {
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
-import { assertFilmFinished, assertFilmsFinished, ExportGateError, formatGateReport } from "../exportGate";
+import { assertFilmFinished, formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { withFootage } from "../../src/dl/footageWiring";
-import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo } from "./render";
+import { verifyCinemaOutput, analyseAudio, contactSheet, describeVideo } from "./render";
+import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { CAPTION_FRAMES } from "../../src/dl/captionPlacement";
-import { writeDescriptionCredits } from "../masterAudio";
-import { assertVideoDeliverable } from "../deliveryGround";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
 import { requireVision, voiceForVision } from "../vision/store";
@@ -77,9 +76,6 @@ import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
-import { createRenderJob } from "../renderJob";
-import { deliveryRoot, hasDeliveredMaster } from "../deliveredMaster";
-import { createNativeRenderer } from "../nativeRenderer";
 import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
 import {
@@ -672,13 +668,7 @@ export async function runProduction(
         return buildResult("assemble");
       }
       outputResults = await runPlainStage("render", identity, () => null, async () => {
-        const refused = plans.filter((plan) => plan.draftGate.checks.some((check) => check.status === "fail"));
-        if (refused.length) throw new ExportGateError(refused.map((plan) => plan.draftGate));
-        const outputs: RenderedOutput[] = [];
-        for (const plan of plans) {
-          const previous = previousOutputs.find((item) => item.format === plan.format);
-          outputs.push(await renderCinemaOutput(plan, outDir, previous, Boolean(request.outDir)));
-        }
+        const outputs = await renderCinemaPlans({ plans, outDir, previousOutputs, noReplace: Boolean(request.outDir) });
         state.outputs = outputs;
         return outputs;
       });
@@ -969,21 +959,9 @@ export async function runProduction(
     if ((reelPlan && !exportCinema) || shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
-    const stageBackend = environment.AIDEOS_STAGE_BACKEND;
-    const renderFingerprint = fingerprint(
-      assembled,
-      reelFilm,
-      formats,
-      brollClips.map((c) => c.staticPath),
-      "master-audio-v1",
-      ...(reelPlan ? ["independent-cinema"] : []),
-      // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
-      ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
-      deliver ? deliveryRoot() : outDir,
-      deliver,
-      // Partial renders have a separate cache identity.
-      ...(request.renderFrames ? [request.renderFrames] : []),
-    );
+    const renderFingerprint = fingerprint(...renderFingerprintParts({
+      assembled, reelFilm, formats, brollClips, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
+    }));
 
     // The native fingerprint covers the long. Check the independent reel separately.
     let reusableLong: RenderedOutput | undefined;
@@ -993,50 +971,20 @@ export async function runProduction(
       "render",
       renderFingerprint,
       async () => {
-        const cached = state.outputs.filter((o) => formats.includes(o.format));
-        if (cached.length !== formats.length || cached.some((o) => !o.cinema && !fs.existsSync(o.path))) return null;
-        if (deliver && !(await Promise.all(cached.filter((output) => !output.cinema).map(hasDeliveredMaster))).every(Boolean)) return null;
-        if (reelPlan) {
-          reusableLong = cached.find((output) => output.format === "long");
-          return null;
-        }
-        return cached;
+        const checked = await checkCachedRender({ savedOutputs: state.outputs, formats, deliver, reelPlan });
+        reusableLong = checked.reusableLong;
+        return checked.cached;
       },
       async () => {
-        // Keep the existing all-format deliverable preflight before producing any output.
-        const nativeFormats = reelPlan ? formats.filter((format) => format !== "reel") : formats;
-        assertVideoDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
-        if (!request.renderFrames) {
-          if (reelPlan?.draftGate.checks.some((check) => check.status === "fail")) throw new ExportGateError([reelPlan.draftGate]);
-          await assertFilmsFinished(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })),
-            (message) => emit("render", "running", message));
-        }
-        const produced: RenderedOutput[] = [];
-        for (const format of formats) {
-          if (format === "long" && reusableLong) {
-            produced.push(reusableLong);
-            continue;
-          }
-          if (format === "reel" && reelPlan) {
-            produced.push(await renderCinemaOutput(reelPlan, outDir, previousOutputs.find((o) => o.format === "reel"), Boolean(request.outDir)));
-            continue;
-          }
-          const outputFilm = format === "reel" ? reelForRender(slug) : assembled;
-          const outPath = request.outDir ? path.join(outDir, `${slug}-${format}.mp4`) : path.join(outDir, `${format}.mp4`);
-          // The native renderer draws every format; a film it cannot draw fails this stage with the reason.
-          const renderer = createNativeRenderer({ onLog: (message, progress) => emit("render", "running", message, progress) });
-          const job = createRenderJob({
-            film: outputFilm, format, outPath, profile: "final", frames: request.renderFrames,
-            delivery: deliver ? { title: assembled.title } : undefined, noReplace: Boolean(request.outDir),
-          }, renderer, { onLog: (message) => emit("render", "running", message) });
-          const { output, master } = await job.run();
-          gated.add(format);
-          if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
-          produced.push(output);
-        }
-        writeDescriptionCredits(path.join(pkgDir, "renders"), [assembled, ...(reelFilm ? [reelFilm] : [])]);
-        state.outputs = produced;
-        return produced;
+        const rendered = await renderFilmOutputs({
+          slug, pkgDir, assembled, reelFilm, reelPlan, formats, outDir,
+          customOutDir: Boolean(request.outDir), deliver, renderFrames: request.renderFrames,
+          reusableLong, previousOutputs, onProgress: (message, progress) => emit("render", "running", message, progress),
+        });
+        warnings.push(...rendered.warnings);
+        for (const format of rendered.gated) gated.add(format);
+        state.outputs = rendered.outputs;
+        return rendered.outputs;
       },
     );
     outputResults = outputs;
