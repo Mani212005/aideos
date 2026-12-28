@@ -14,7 +14,7 @@ import { taskQueue } from "../agentBridge/taskQueue";
 import type { DesignLlmCaller, ReelDeliveryMode } from "../pipeline/deliveryTypes";
 import type { LineSynthesizer } from "../endCard/voice";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { fitsReel } from "../../src/dl/delivery";
 import { buildReel } from "./build";
 import { reelPackageDir, writeReelBrief } from "./brief";
 import { reelBudgetFor } from "./store";
@@ -64,7 +64,7 @@ function cutFileState(file: string): string | null {
 export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): Promise<ReelOutcome> {
   const pkg = reelPackageDir(slug), cutFile = path.join(pkg, "reel/cut.json");
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
-  if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec) {
+  if (fitsReel(long)) {
     return { status: "passed", film: await buildReel(slug, opts) };
   }
   const briefFile = writeReelBrief(slug, reelBudgetFor(long));
