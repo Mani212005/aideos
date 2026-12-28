@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import { filmRevision } from "../filmRevision";
-import { writeJsonAtomic } from "../fsAtomic";
+import { copyFileAtomic, writeJsonAtomic } from "../fsAtomic";
 import { putPicturesBack } from "../pictures/cache";
 import { showPinnedTakes } from "../pictures/cli";
 import { isHandEdited, packageDir, readStoredFilm, undoFilm } from "../pipeline/filmStore";
@@ -36,13 +36,7 @@ function filesIn(dir: string, ending: string): string[] {
 
 /** Replaces one file by a copy, atomically, or removes it when the copy has none. */
 export function mirrorFile(from: string, to: string): void {
-  if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
-  if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) return;
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  const temp = `${to}.${process.pid}.tmp`;
-  // A clone that takes no room where the file system can do that, a plain copy elsewhere.
-  fs.copyFileSync(from, temp, fs.constants.COPYFILE_FICLONE);
-  fs.renameSync(temp, to);
+  copyFileAtomic(from, to, true);
 }
 
 // Makes the design files and drawings of one folder equal to those of another, as far as `parts` names them.

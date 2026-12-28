@@ -9,7 +9,7 @@ import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { followWords } from "./designSpec/followWords";
-import { writeJsonAtomic } from "./fsAtomic";
+import { copyFileAtomic, writeJsonAtomic } from "./fsAtomic";
 import { narrationLogPath, readScriptText, writeScriptWithLog } from "./narrationLog";
 import { changeScriptLine, scriptLines } from "./storyScript";
 
@@ -24,15 +24,6 @@ const KEPT = 12;
 const versionsDir = (pkgDir: string): string => path.join(pkgDir, "voiceover_versions");
 // A film whose voice was never changed names no version.
 const dirOf = (pkgDir: string, film: Film): string => path.join(versionsDir(pkgDir), encodeURIComponent(film.voiceover?.version ?? "first"));
-
-// Replaces one file by a copy, or removes it when there is none. On a disk that can, the copy shares the bytes and takes no room.
-function copyFile(from: string, to: string): void {
-  if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  const temp = `${to}.${process.pid}.tmp`;
-  fs.copyFileSync(from, temp, fs.constants.COPYFILE_FICLONE);
-  fs.renameSync(temp, to);
-}
 
 /** The script line of one change, as it was and as it is. */
 interface LineChange {
@@ -58,7 +49,7 @@ function scriptOf(pkgDir: string, film: Film): string | null {
 export function keepVoiceVersion(pkgDir: string, film: Film, script = readScriptText(pkgDir)): void {
   const dir = dirOf(pkgDir, film), [spoken, kept] = [pkgDir, dir].map((at) => path.join(at, "voiceover_words.json"));
   const known = fs.existsSync(path.join(dir, SCRIPT)) && fs.existsSync(spoken) && fs.existsSync(kept) && fs.readFileSync(spoken).equals(fs.readFileSync(kept));
-  for (const name of [...FILES, ...CUED]) copyFile(path.join(pkgDir, name), path.join(dir, name));
+  for (const name of [...FILES, ...CUED]) copyFileAtomic(path.join(pkgDir, name), path.join(dir, name));
   if (!known) fs.writeFileSync(path.join(dir, SCRIPT), script, "utf8");
   fs.utimesSync(dir, new Date(), new Date());
   const all = fs.readdirSync(versionsDir(pkgDir)).map((name) => ({ name, at: fs.statSync(path.join(versionsDir(pkgDir), name)).mtimeMs })).sort((a, b) => b.at - a.at);
@@ -101,7 +92,7 @@ export function holdVoice(pkgDir: string, film?: Film): () => void {
 // Puts the kept narration of a film back into its package, with the design that was kept with it when that is wanted.
 function restoreVoiceVersion(pkgDir: string, film: Film, withDesign = true): void {
   const dir = dirOf(pkgDir, film), cued = withDesign ? CUED.filter((one) => fs.existsSync(path.join(dir, one))) : [];
-  for (const name of [...FILES, ...cued]) copyFile(path.join(dir, name), path.join(pkgDir, name));
+  for (const name of [...FILES, ...cued]) copyFileAtomic(path.join(dir, name), path.join(pkgDir, name));
 }
 
 /** Moves the cues of a film's design from the words of one film to those of another. */
