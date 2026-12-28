@@ -20,19 +20,13 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
-import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
+import type { ProduceAudioResult } from "../audio";
 import { splitIntoSentences } from "../narrationFlow";
-import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
-import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
-import { HOUSE_PACE, narrationAt } from "../../src/dl/pacingProfile";
-import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
-import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
+import { ensureEndCardVoice } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
-import { ownVoiceState } from "../ownVoice";
-import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
@@ -55,6 +49,7 @@ import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./asse
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
 import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
 import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
+import { findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
@@ -402,30 +397,16 @@ export async function runProduction(
     if (shouldStop("intake")) return buildResult("intake");
 
     // ---- narrate: synthesize the voiceover and derive the timing spine -----------------------
-    const spokenAt = production?.narrationRate === undefined
-      ? { narrationRate: HOUSE_PACE.narrationRate, speed: request.speed } : narrationAt(production.narrationRate);
-    const narrationFingerprint = stageFingerprint(
-      script,
-      effectiveTtsBackend ?? "auto",
-      effectiveVoice ?? "default",
-      spokenAt.speed ?? DEFAULT_KOKORO_SPEED,
-      // The narration rate, pronunciation lexicon and voice cleanup setting all shape the final narration.
-      `rate:${spokenAt.narrationRate}`,
-      `lex:${lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON)}`,
-      narrationCleanupFingerprint(),
-      ...(request.language && request.language !== "auto" ? [request.language] : []),
-      ...(production?.cta ? [production.cta] : []),
-    );
-    const narrationCachePath = path.join(pkgDir, "narration.json");
-
-    // A package that already carries narration spoken from this script (a recorded voice, or one made
-    // before run-state.json existed or was copied along) is resumed as is: re-synthesizing it would
-    // replace the voice and move every cue the design was timed to. With keepRecordedNarration a finished
-    // narrate stage stamped by another synthesizer is kept too; an interrupted stage always runs again.
-    // A deliberate re-narration is force.
-    const narrateRecord = machine.record("narrate");
-    const keepsRecorded = !narrateRecord.fingerprint || (request.keepRecordedNarration === true && narrateRecord.status === "done");
-    const recorded = !authoredTiming && resume && !forced.has("narrate") && keepsRecorded ? readRecordedNarration(pkgDir, script) : null;
+    const narrationFingerprint = narrateFingerprint({
+      script, ttsBackend: effectiveTtsBackend, voice: effectiveVoice,
+      narrationRate: production?.narrationRate, speed: request.speed,
+      language: request.language, cta: production?.cta,
+    });
+    const recorded = findAdoptableNarration({
+      pkgDir, script, record: machine.record("narrate"),
+      hasAuthoredTiming: Boolean(authoredTiming), resume, forced: forced.has("narrate"),
+      keepRecordedNarration: request.keepRecordedNarration,
+    });
     if (recorded) {
       machine.adopt("narrate", narrationFingerprint);
       emit("narrate", "running", `using the recorded narration in the package (voiceover.wav, ${recorded.totalAudioDuration.toFixed(2)}s, ${recorded.ttsBackend}); not synthesizing it again`);
@@ -441,59 +422,15 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
-        // Old takes without metadata cannot be safely matched to script lines.
-        const recording = ownVoiceState(pkgDir);
-        if (recording?.state === "untimed" && !fs.existsSync(voiceBoothTakesDir(pkgDir, recording.takeId, "take.json"))) {
-          throw new Error(`The narration of "${slug}" is the owner's own recording (Voice Booth take ${recording.takeId}). Open the Voice Booth to time it before continuing. Your recording was kept.`);
-        }
-        const result = await produceAudioPipeline(script, pkgDir, {
-          intakeSource: settings.script,
-          backend: effectiveTtsBackend,
-          voice: effectiveVoice,
-          language: request.language,
-          ...spokenAt,
-          onProgress: (done, total, label) =>
-            emit("narrate", "running", `synthesizing ${done}/${total}: "${label}"`, done / total),
-          onIntakeNotice: (issue) => emit("narrate", "running", issue.message),
+        const narrated = await runNarrateStage({
+          slug, pkgDir, script, intakeSource: settings.script,
+          ttsBackend: effectiveTtsBackend, voice: effectiveVoice,
+          language: request.language, speed: request.speed,
+          production, cinema,
+          onProgress: (message, progress) => emit("narrate", "running", message, progress),
         });
-        await fsp.writeFile(narrationCachePath, JSON.stringify(result, null, 2), "utf8");
-        emit(
-          "narrate",
-          "running",
-          `${result.segments.length} segment(s), ${result.totalAudioDuration.toFixed(2)}s via ${result.ttsBackend}`,
-        );
-        if (result.cleanup) {
-          emit("narrate", "running", `voice cleanup: ${result.cleanup.summary}`);
-        }
-        if (result.flowCheck) {
-          emit("narrate", "running", `flow check: ${result.flowCheck.summary}`);
-        }
-        if (result.pronunciationCheck) {
-          const check = result.pronunciationCheck;
-          emit(
-            "narrate",
-            "running",
-            check.reason
-              ? `pronunciation check (${check.status}): ${check.reason}`
-              : `pronunciation check (${check.status}, ${check.method}): ${check.terms.length} lexicon term(s) checked`,
-          );
-          for (const note of narrationLineNotes(check)) {
-            emit("narrate", "running", note);
-            if (/^(NOT CHECKED|CHECK THIS WORD)/.test(note)) warnings.push(note);
-          }
-        }
-        // The end card's spoken line, once, in the voice the story was just narrated in.
-        const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
-        const voice = narrationVoiceOf(result);
-        if (!cinema && production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
-          try {
-            const record = await synthesizeEndCardLine(pkgDir, line, pacedVoice(voice, production));
-            emit("narrate", "running", `end card line, ${record.durationSec.toFixed(2)}s`);
-          } catch (err) {
-            warnings.push(`end card line was not synthesized (${err instanceof Error ? err.message : String(err)}); the card stays silent`);
-          }
-        }
-        return result;
+        warnings.push(...narrated.warnings);
+        return narrated.result;
       },
     );
     if (shouldStop("narrate")) return buildResult("narrate");

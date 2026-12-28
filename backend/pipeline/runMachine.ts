@@ -5,7 +5,7 @@
  * `running`), so a killed process leaves `running` on disk instead of a stale `done`. "Needs input"
  * is a state with a value (`InputNeeded`), not an exception. Pure apart from the injected `persist`.
  * Inputs and outputs: RunState plus stage events -> new stage records, persisted through `persist`.
- * Used by: backend/pipeline/run.ts, backend/pipeline/runState.ts, backend/pipeline/lookStage.ts, backend/pipeline/designStage.ts, backend/pipeline/reelStage.ts.
+ * Used by: backend/pipeline/run.ts, backend/pipeline/runState.ts, backend/pipeline/narrateStage.ts, backend/pipeline/lookStage.ts, backend/pipeline/designStage.ts, backend/pipeline/reelStage.ts.
  */
 
 import crypto from "crypto";
