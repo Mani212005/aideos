@@ -5,7 +5,7 @@
  */
 
 import { deliveryTimeline, DELIVERY_CONFIG, type DeliveryConfig, type DeliveryFormat } from "../src/dl/delivery";
-import { normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
+import { isVoiceoverClip, normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
 import { productionCaptionsOff } from "../src/dl/productionControls";
 
 /** The things no video ships without: music, sound effects, the end card (this file) and its own textured ground (backend/deliveryGround.ts). */
@@ -75,10 +75,10 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
     gaps.push({ requirement: "format", format, message: `${label} was not selected in the film's production formats (${controls.formats.join(", ")}).` });
   }
   if (controls?.voice === "off" && (film.voiceover || film.endCardVoice || (film.scene && film.scene.audioSource !== "none") ||
-      film.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover"))) {
+      film.audioClips?.some(isVoiceoverClip))) {
     gaps.push({ requirement: "voice", format, message: `${label} declares voice off but still has a narration source.` });
   }
-  if (controls?.voice === "on" && !film.voiceover?.src && !film.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover")) {
+  if (controls?.voice === "on" && !film.voiceover?.src && !film.audioClips?.some(isVoiceoverClip)) {
     gaps.push({ requirement: "voice", format, message: `${label} declares voice on and requires a narration source.` });
   }
   const captionsOff = film.subtitles === false || film.captions === "off";

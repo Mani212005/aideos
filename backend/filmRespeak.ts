@@ -6,7 +6,7 @@
 
 import { buildTimeline, MIN_SHOT_FRAMES } from "../src/dl/camera";
 import { captionWordsToVtt, parseVtt } from "../src/dl/captionsParser";
-import type { Film } from "../src/dl/schema";
+import { isVoiceoverClip, type Film } from "../src/dl/schema";
 import { placeClips } from "./beatTiming/apply";
 import { withoutBeatTiming } from "./beatTiming/record";
 import type { TimedWord } from "./pcm";
@@ -113,7 +113,7 @@ interface Stretch {
 
 // The pieces of the narration a film plays, in playing order: the whole file, or the clips the owner cut it into.
 function stretchesOf(film: Film, change: Change, before: SpokenTrack, after: SpokenTrack): Stretch[] {
-  const cut = (film.audioClips ?? []).filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  const cut = (film.audioClips ?? []).filter(isVoiceoverClip);
   if (cut.length === 0) {
     if ((film.voiceover?.speed ?? 1) !== 1) throw new RespeakError("The voice of this film plays at another speed. Set it back to normal speed first, then change the line.");
     return [{ speed: 1, before: { at: 0, from: 0, to: before.totalSec }, now: { at: 0, from: 0, to: after.totalSec } }];
