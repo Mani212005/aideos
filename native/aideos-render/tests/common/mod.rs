@@ -40,6 +40,21 @@ pub fn scratch_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// Records one lavapipe RGBA hash in its own file, named after the label, in the folder that AIDEOS_LAVAPIPE_HASH_DIR names (CI sets it), so the output of parallel tests can never be mixed into a hash. Does nothing when the variable is not set.
+pub fn record_lavapipe_hash(label: &str, hash: &str) {
+    let dir = match std::env::var_os("AIDEOS_LAVAPIPE_HASH_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => return,
+    };
+    let file = dir.join(format!("{label}.sha256"));
+    assert!(
+        !file.exists(),
+        "{label}: a lavapipe hash was recorded twice"
+    );
+    std::fs::write(&file, format!("{hash}\n"))
+        .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
+}
+
 /// The RGBA value of one pixel.
 pub fn pixel(frame: &RenderedFrame, x: u32, y: u32) -> [u8; 4] {
     let i = ((y * frame.width + x) * 4) as usize;
