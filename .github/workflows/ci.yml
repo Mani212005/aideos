@@ -72,7 +72,7 @@ jobs:
         run: pipx install "ruff==${RUFF_VERSION}"
       - name: Restore static tool cache
         id: static-tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /home/runner/.local/aideos-static-tools
           key: static-tools-${{ runner.os }}-${{ runner.arch }}-sc-${{ env.SHELLCHECK_VERSION }}-al-${{ env.ACTIONLINT_VERSION }}
