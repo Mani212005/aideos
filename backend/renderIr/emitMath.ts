@@ -7,7 +7,8 @@
 import { MS, frames } from "../../src/dl/motion";
 import { line } from "./emitCards";
 import type { Node } from "./schema";
-import { motionTrack, progressAt, type LayoutCtx } from "./emitCard";
+import { progressAt, type LayoutCtx } from "./emitCard";
+import { motionTrack } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type Flow, type FlowCtx } from "./emitSerifFlow";
 
 /** `MathLine`'s CSS `line-height` for the equation. */

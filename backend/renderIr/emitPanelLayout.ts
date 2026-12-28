@@ -11,8 +11,8 @@ import { MS, frames } from "../../src/dl/motion";
 import { getInsetRegion, getStageCardRect } from "../../src/dl/fullScreenHeroLayout";
 import { CONTENT_FADE_START, panelPadding, stagePanelAt, type PanelFrame } from "../../src/dl/stagePanel";
 import type { Node } from "./schema";
-import { cssColor, rgbHex } from "./irValues";
-import { motionTrack, type LayoutCtx } from "./emitCard";
+import { cssColor, motionTrack, rgbHex } from "./irValues";
+import { type LayoutCtx } from "./emitCard";
 import { FORMAT_SIZE, type NativeFormat } from "./emitTypes";
 
 /**
