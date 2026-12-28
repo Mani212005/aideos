@@ -1,7 +1,7 @@
 /**
  * File Description: The TextReveal block of the Render IR emitter (a headline whose words enter one by one, the accent word underlined) and the text overlay clips that reuse it: the block's type, measured words and greedy flex-wrapped rows, its per-word text nodes with their entrance, and the content of a text or subtitle overlay (a headline TextReveal or a caption-size label).
  * Inputs and outputs: a card's layout context, the block's text, size and accent word and the box it is laid out in (or an overlay clip, its frame span and the story's length) -> the rows and height of the block and its entering text nodes; an overlay a layout was not measured for is refused as unsupported.
- * Used by: backend/renderIr/emit.ts (the block column, the text cards and the overlay clips).
+ * Used by: backend/renderIr/emit.ts (the overlay clips), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import type { Film } from "../../src/dl/schema";

@@ -1,7 +1,7 @@
 /**
  * File Description: The TokenStrip block of the Render IR emitter (devices.tsx `TokenStrip`, P2.5b): the refusal for a caption too wide for its column, the layout of the mono chips in a wrapping row with an optional label-style caption below, and the chips' and caption's nodes with the lit chips' entrance.
  * Inputs and outputs: a card's layout context, the block's tokens, lit chips and caption and the box it is laid out in (or the layout, format and stage for the width check) -> the strip's rows, height and entering group of nodes; or the reason the strip is not drawn natively.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals, the block column and the text cards).
+ * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import type { Shot } from "../../src/dl/schema";
