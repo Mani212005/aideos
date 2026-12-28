@@ -591,11 +591,9 @@ export function VoiceBoothModal({
     const script = lines.map(({ text }) => `[NARRATION] ${text}`).join("\n\n");
     setScriptText(script);
     setDecks(splitScriptIntoDecks(script));
-    setActiveWordIndex(0);
-    lastScrolledLineRef.current = -1;
     setLongTake(null);
-    setStep("record-long");
-  }, []);
+    beginReading("record-long");
+  }, [beginReading]);
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {

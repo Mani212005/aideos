@@ -171,8 +171,8 @@ export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, play
     },
   });
   const audio = clips.filter((clip) => clip.kind === "audio");
-  const voices = audio.filter((clip) => (clip.payload as AudioPayload).channel === "voiceover");
-  const music = audio.filter((clip) => (clip.payload as AudioPayload).channel === "music");
+  const voices = audio.filter((clip) => clip.payload.channel === "voiceover");
+  const music = audio.filter((clip) => clip.payload.channel === "music");
   const part = dragged ?? comments?.part ?? null;
   const marking = comments?.marking ?? false;
   // A phone has room for what can be pointed at; the voice and the music follow on a larger window.

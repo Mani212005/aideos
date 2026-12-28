@@ -6,7 +6,7 @@
 
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
-import { splitFrom } from "../../src/dl/scene/followCut";
+import { splitOrigin } from "../../src/dl/validateLayeredFilm";
 import { readBaseFilm } from "../pipeline/filmStore";
 
 // Moves the film a design starts from onto a narration that was recorded again in the Studio, so the design is timed to the voice the film has now.
@@ -31,7 +31,7 @@ export function startingFilm(filmId: string, current: Film): Film {
 /** The film as a designer plans it: the scenes a build starts from, each with what stands in it now. */
 export function filmToPlan(filmId: string, current: Film): Film {
   const shots = startingFilm(filmId, current).shots.map((shot) => {
-    const now = current.shots.find(({ id }) => splitFrom(id) === splitFrom(shot.id));
+    const now = current.shots.find(({ id }) => splitOrigin(id) === splitOrigin(shot.id));
     return now ? { ...now, id: shot.id, dur: shot.dur, scriptText: shot.scriptText } : shot;
   });
   return { ...current, shots };

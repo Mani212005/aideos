@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx, editor/src/components/shell/UndoWindow.tsx.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { ChatMessage } from "../../../backend/studioChat/types";
 import { JOB_LABEL, type Work } from "../../../backend/team/types";
 import { messageName } from "../components/chat/filmWords";
@@ -57,7 +57,7 @@ export function useUndo(project: FilmProject, chat: FilmChat, team: FilmTeam, re
     if (target && !question) setQuestion({ target, working: false, refusal: null });
   };
   const { undoStep, undoMessage } = project, { undo: undoInChat } = chat, { undo: undoWork, wishes } = team;
-  const confirm = useCallback(() => {
+  const confirm = () => {
     if (!question || question.refusal || working.current) return;
     working.current = true;
     const { target } = question;
@@ -67,7 +67,7 @@ export function useUndo(project: FilmProject, chat: FilmChat, team: FilmTeam, re
       .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
       .then((refusal) => setQuestion(refusal ? { target, working: false, refusal } : null))
       .finally(() => { working.current = false; });
-  }, [question, undoStep, undoMessage, undoInChat, undoWork, wishes]);
+  };
 
   return {
     next,

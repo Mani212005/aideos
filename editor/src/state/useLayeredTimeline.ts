@@ -61,7 +61,7 @@ export interface LayeredTimelineApi {
   addLane: (label: string) => boolean;
   removeLane: (layerId: string) => boolean;
   renameLane: (layerId: string, label: string) => boolean;
-  setLaneFlag: (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted" | "height">>) => boolean;
+  setLaneFlag: (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted">>) => boolean;
   shiftLane: (layerId: string, direction: "up" | "down") => boolean;
 }
 
@@ -72,7 +72,7 @@ export interface UseLayeredTimelineOptions {
 }
 
 /** What a changed switch of a lane is called, turned on and turned off. */
-const LANE_STEPS = { hidden: ["Hide", "Show"], muted: ["Mute", "Unmute"], locked: ["Lock", "Unlock"], height: ["Resize", "Resize"] } as const;
+const LANE_STEPS = { hidden: ["Hide", "Show"], muted: ["Mute", "Unmute"], locked: ["Lock", "Unlock"] } as const;
 
 /** Derive the layer model for a film and expose every timeline edit as one undoable operation. */
 export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelineOptions): LayeredTimelineApi {
@@ -256,7 +256,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
   );
 
   const setLaneFlag = useCallback(
-    (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted" | "height">>) => {
+    (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted">>) => {
       const key = Object.keys(patch)[0] as keyof typeof LANE_STEPS;
       return apply(`${LANE_STEPS[key][patch[key] ? 0 : 1]} ${laneOf(layerId)}`, () => setLayerProperty(layered, layerId, patch));
     },

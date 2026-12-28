@@ -11,7 +11,7 @@ import { DELIVERY_CONFIG, deliveryTimeline, fitsReel, type DeliveryConfig, type 
 import { withoutBeatTiming } from "../beatTiming/record";
 import { writeJsonAtomic } from "../fsAtomic";
 import { describeClashes, keepEdits, uneditedAfterOwnWork, withoutGenerated, type EditClash } from "../filmEdits";
-import { asStored, filmFileRevision, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
+import { asStored, filmFileRevision, reelFilmFilePath, readStoredFilm, replaceFilmFile } from "../pipeline/filmStore";
 import { FILMS_DIR, filmModule } from "../pipeline/generatedFiles";
 import { ProductionError } from "../pipeline/types";
 import { parseReelBudget, type ReelBudget } from "./schema";
@@ -35,7 +35,7 @@ export function reelSourceFingerprint(slug: string): string {
 
 // Reads the derived reel film with the revision of its file, or null when the package has none.
 export function readStoredReel(slug: string): { film: Film; rev: string } | null {
-  const file = path.join(resolvePackageDir(slug), "reel/film.json"), rev = filmFileRevision(file);
+  const file = reelFilmFilePath(resolvePackageDir(slug)), rev = filmFileRevision(file);
   return rev === null ? null : { film: parseFilm(JSON.parse(fs.readFileSync(file, "utf8"))), rev };
 }
 
@@ -89,7 +89,7 @@ export function withShortEdits(slug: string, made: Film): RemadeReel {
   if (!recorded) {
     const replaced = keepEdits(next, now, next).kept;
     if (replaced.length === 0) return { film: made, rev: stored.rev, notes: [] };
-    fs.copyFileSync(path.join(resolvePackageDir(slug), "reel/film.json"), path.join(resolvePackageDir(slug), REEL_BEFORE_REBUILD));
+    fs.copyFileSync(reelFilmFilePath(resolvePackageDir(slug)), path.join(resolvePackageDir(slug), REEL_BEFORE_REBUILD));
     return { film: made, rev: stored.rev, notes: [`this Short was last built before AIDeos kept a record of edits, so it cannot tell whether these were its own work or an edit: ${replaced.join(", ")}. The new Short replaced them. The Short as it was is in videos/${slug}/${REEL_BEFORE_REBUILD}`] };
   }
   const { film, kept, clashes } = keepEdits(withoutGenerated(recorded), now, next);
@@ -128,7 +128,7 @@ export function readReelFilm(slug: string): Film | null {
 export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
   if (cinemaInputs(slug, format).independent) throw new Error("Independent Cinema reel requires Cinema inputs");
-  const reelFile = path.join(pkg, "reel/film.json");
+  const reelFile = reelFilmFilePath(pkg);
   const longFile = path.join(pkg, "film.json");
   const long = fs.existsSync(longFile) ? parseFilm(JSON.parse(fs.readFileSync(longFile, "utf8"))) : null;
   if (format === "long") {

@@ -9,7 +9,8 @@ import { buildTimeline } from "../../src/dl/camera";
 import { effectDuckGain, isLibrarySource, soundtrackItem } from "../../src/dl/audio/sectionMixer";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { parseVtt } from "../../src/dl/captionsParser";
-import { clockOf, hasOwnTimes, sameValue, splitFrom, timeMap } from "../../src/dl/scene/followCut";
+import { clockOf, hasOwnTimes, sameValue, timeMap } from "../../src/dl/scene/followCut";
+import { splitOrigin } from "../../src/dl/validateLayeredFilm";
 import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import { changedPictures, redrawn, type Drawings, type Span } from "./pictureChange";
 import type { ChatChange } from "./types";
@@ -182,11 +183,11 @@ export function describeChange(earlier: Film, later: Film, drawings: readonly [D
   const pictures = changedPictures(before, after, drawings);
   const touched: number[] = [], retimed: number[] = [];
   timeline.forEach(({ shot, from, to }, index) => {
-    const now = scenesNow[index], was = scenesBefore.find(({ id }) => id === shot.id) ?? scenesBefore.find(({ id }) => splitFrom(id) === splitFrom(shot.id));
+    const now = scenesNow[index], was = scenesBefore.find(({ id }) => id === shot.id) ?? scenesBefore.find(({ id }) => splitOrigin(id) === splitOrigin(shot.id));
     if (!was || !same(inScene(was), inScene(now)) || pictures.some((span) => span.from < to && span.to > from)) touched.push(index);
     else if (!same({ ...was, id: "" }, { ...now, id: "" })) retimed.push(index);
   });
-  const removed = before.shots.filter(({ id }) => !after.shots.some((one) => splitFrom(one.id) === splitFrom(id))).length;
+  const removed = before.shots.filter(({ id }) => !after.shots.some((one) => splitOrigin(one.id) === splitOrigin(id))).length;
   const moved = timeMap(clockOf(before), clockOf(after)) !== null;
   const parts = PARTS.filter(([, of]) => !same(partAs(of(before), moved), partAs(of(after), moved))).map(([name]) => name);
   const clips = !same(before.videoClips, after.videoClips) || !same(before.layers, after.layers) || !same(before.overlayClips, after.overlayClips);
