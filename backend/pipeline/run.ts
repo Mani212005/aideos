@@ -43,8 +43,7 @@ import { ownVoiceState } from "../ownVoice";
 import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
-import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
+import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
@@ -65,7 +64,7 @@ import {
 } from "./filmStore";
 import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
-import { withFootage } from "../../src/dl/footageWiring";
+import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
 import { describeVideo } from "./render";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
@@ -882,46 +881,21 @@ export async function runProduction(
 
     // ---- assemble: wire footage in, install as the active film, validate ---------------------
     // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
-    const footageForAssembly = (film: Film): Film => brollClips.reduce((current, clip) => {
-      const shot = current.shots.find((candidate) => candidate.id === clip.shotId);
-      if (!shot || clipFallsShort(clip.durationSec, shot.dur)) return current;
-      const inset = shot.blocks.find((block) => block.c === "AnalogyInset");
-      const caption = inset && "caption" in inset ? inset.caption : shot.ch ?? "";
-      return withFootage(current, clip.shotId, clip.staticPath, caption);
-    }, film);
-    const expectedAssembled = footageForAssembly(design.film);
-    const expectedReel = reelFilm ? footageForAssembly(reelFilm) : false;
-    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(
-      withoutEndCardVoice(long), reel && withoutEndCardVoice(reel), brollClips.map((clip) => clip.staticPath),
-    );
+    const expectedAssembled = wireFootageClips(design.film, brollClips);
+    const expectedReel = reelFilm ? wireFootageClips(reelFilm, brollClips) : false;
+    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(...assemblyFingerprintParts(long, reel, brollClips));
     const assembled = await runPlainStage<Film>(
       "assemble",
       assemblyFingerprint(expectedAssembled, expectedReel),
       () => readFilm(slug),
       async () => {
-        for (const clip of brollClips) {
-          const shot = design.film.shots.find((s) => s.id === clip.shotId);
-          if (!shot) {
-            warnings.push(`clip for "${clip.shotId}" has no matching shot and was not wired in`);
-            continue;
-          }
-          if (clipFallsShort(clip.durationSec, shot.dur)) {
-            warnings.push(
-              `clip for "${clip.shotId}" is ${clip.durationSec.toFixed(2)}s but its shot runs ` +
-                `${shot.dur.toFixed(2)}s; the tail would render black, so the clip was dropped`,
-            );
-          }
-        }
-
-        const film = await changeFilm(slug, footageForAssembly, { owner: false, generated: true });
-        if (expectedReel) {
-          reelFilm = writeReelFilm(slug, { ...expectedReel, endCardVoice: film.endCardVoice });
-          const status = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel/status.json"), "utf8")) as ReelBuildStatus;
-          recordReelStatus(slug, { ...status, fingerprint: reelSourceFingerprint(slug) });
-        }
-        const wired = film.shots.filter((s) => s.blocks.some((b) => b.c === "AnalogyInset" && Boolean(b.src))).length;
-        emit("assemble", "running", `${wired} shot(s) carry B-roll`);
-        return film;
+        const result = await assembleFilm({
+          slug, pkgDir, designFilm: design.film, expectedReel, brollClips,
+          onProgress: (message) => emit("assemble", "running", message),
+        });
+        warnings.push(...result.warnings);
+        if (result.reelFilm) reelFilm = result.reelFilm;
+        return result.film;
       },
       () => assemblyFingerprint(readFilm(slug)!, reelFilm || false),
       () => [{ stage: "reel", fingerprint: reelFingerprint() }],
@@ -974,18 +948,6 @@ export async function runProduction(
     // A stage this run still holds as running (an exit outside runStage) must not stay running on disk.
     machine.release(runId, "interrupted: the run ended before this stage finished");
   }
-}
-
-/** True when a b-roll clip is too short for its shot, so assembly leaves it out (and the warning says so). */
-function clipFallsShort(clipSec: number, shotSec: number): boolean {
-  return clipSec + 0.05 < shotSec;
-}
-
-// The film minus its derived end card line, for fingerprints of what the design produced.
-function withoutEndCardVoice(film: Film): Film {
-  const rest = { ...film };
-  delete rest.endCardVoice;
-  return rest;
 }
 
 /** Every stage name, in order. Exported so callers can render a progress UI without guessing. */
