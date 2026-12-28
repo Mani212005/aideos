@@ -86,7 +86,7 @@ interface GenerateVoiceoverBody {
 }
 
 /** What the route says back: a status and a JSON body. */
-interface Answer {
+export interface Answer {
   status: number;
   body: unknown;
 }
@@ -254,39 +254,35 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
   };
 }
 
-/** The answer for a narration that could not be made: the film cannot follow the voice (422), the voice service or a delivery check refused (503) or no provider could speak (503 with every reason). */
-function answerForFailure(err: unknown): Answer {
-  let synthesisError: VoiceSynthesisError | undefined;
-  let vcdError: Error | undefined;
-  let narrationError: Error | undefined;
-  if (err instanceof VcdUnavailableError || err instanceof AideosConfigError) vcdError = err;
-  else if (err instanceof VoiceSynthesisError) synthesisError = err;
-  else if (err instanceof VoiceNotUsedError || isNarrationDeliveryError(err)) narrationError = err;
-  console.warn('[TTS] synthesis failed:', err instanceof VcdUnavailableError || err instanceof AideosConfigError || err instanceof VoiceNotUsedError || isNarrationDeliveryError(err) ? err.message : err);
-
-  if (narrationError) {
-    if (narrationError instanceof VoiceNotUsedError) return { status: 422, body: { error: narrationError.message, code: narrationError.code } };
-    return { status: 503, body: { error: voiceErrorInWords(narrationError), code: narrationError.name } };
-  }
-  if (vcdError) {
-    return {
-      status: 503,
-      body: {
-        error: vcdError.message,
-        ...(vcdError instanceof VcdUnavailableError ? { code: vcdError.code } : {}),
-        attempts: [{ provider: 'vcd', reason: vcdError.message }],
-      },
-    };
-  }
-  const vcdOnly = synthesisError?.attempts.length === 1 && synthesisError.attempts[0].provider === 'vcd';
+/** The answer when no provider could speak: the one reason when only the cloned voice was asked, else every reason. */
+function synthesisFailureAnswer(err: VoiceSynthesisError | undefined): Answer {
+  const vcdOnly = err?.attempts.length === 1 && err.attempts[0].provider === 'vcd';
   return {
     status: 503,
     body: {
-      error: vcdOnly ? synthesisError!.attempts[0].reason : 'Failed to synthesize voiceover audio.',
-      detail: vcdOnly ? undefined : synthesisError?.message,
-      attempts: synthesisError?.attempts,
+      error: vcdOnly ? err!.attempts[0].reason : 'Failed to synthesize voiceover audio.',
+      detail: vcdOnly ? undefined : err?.message,
+      attempts: err?.attempts,
     },
   };
+}
+
+/** The answer for a narration that could not be made: the film cannot follow the voice (422), the voice service or a delivery check refused (503) or no provider could speak (503 with every reason). */
+export function answerForFailure(err: unknown): Answer {
+  console.warn('[TTS] synthesis failed:', err instanceof VcdUnavailableError || err instanceof AideosConfigError || err instanceof VoiceNotUsedError || isNarrationDeliveryError(err) ? err.message : err);
+  if (err instanceof VoiceNotUsedError) return { status: 422, body: { error: err.message, code: err.code } };
+  if (isNarrationDeliveryError(err)) return { status: 503, body: { error: voiceErrorInWords(err), code: err.name } };
+  if (err instanceof VcdUnavailableError || err instanceof AideosConfigError) {
+    return {
+      status: 503,
+      body: {
+        error: err.message,
+        ...(err instanceof VcdUnavailableError ? { code: err.code } : {}),
+        attempts: [{ provider: 'vcd', reason: err.message }],
+      },
+    };
+  }
+  return synthesisFailureAnswer(err instanceof VoiceSynthesisError ? err : undefined);
 }
 
 /** After the narration is published: keeps the script, measures the file, times the film to it and builds the answer. */

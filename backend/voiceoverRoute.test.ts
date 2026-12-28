@@ -14,6 +14,14 @@ import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { startEditor } from "./testSupport/studioDriver";
 import { OWN_RECORDING } from "./voiceOfChoice";
+import { AideosConfigError } from "./aideosConfig";
+import { NarrationFlowError } from "./narrationFlow";
+import { NarrationCleanupError } from "./narrationCleanup";
+import { PronunciationCheckError } from "./narrationPronunciation";
+import { VoiceNotUsedError } from "./filmRetime";
+import { answerForFailure } from "./server/routes/voiceover";
+import { VcdUnavailableError } from "./vcdClient";
+import { VoiceSynthesisError } from "./voiceSynthesis";
 
 const videosDir = path.resolve(".tmp", `voiceover-route-${process.pid}`);
 const slugs = new Set<string>();
@@ -151,5 +159,43 @@ test("503: the owner's cloned voice being out of reach is said with its code and
     else process.env.AIDEOS_VCD_URL = previousUrl;
     process.env.NODE_OPTIONS = fakeOptions;
     unreachable?.stop();
+  }
+});
+
+test("each kind of failure has its own answer: a delivery check that fails says so in words (503), the film that cannot follow the voice says 422, the voice service says its code and no provider says every reason", () => {
+  const quiet = console.warn;
+  console.warn = () => {};
+  try {
+    const flow = answerForFailure(new NarrationFlowError({ passed: false, maxGapSec: 0.3, sentencesChecked: 1, gaps: [], summary: "a 0.9 s silence inside a sentence" }));
+    assert.deepEqual(flow, { status: 503, body: { error: "a 0.9 s silence inside a sentence", code: "NarrationFlowError" } });
+
+    const pronunciation = answerForFailure(new PronunciationCheckError({ failures: ["Anthropic heard as Anthropoc"] } as never));
+    assert.equal(pronunciation.status, 503);
+    assert.deepEqual(pronunciation.body, { error: "Narration check failed: Anthropic heard as Anthropoc", code: "PronunciationCheckError" });
+
+    const cleanup = answerForFailure(new NarrationCleanupError("command_failed", "cleanup exited 1 with a path in it"));
+    assert.deepEqual(cleanup, { status: 503, body: { error: "The step that cleans the voice stopped with an error.", code: "NarrationCleanupError" } });
+
+    const notUsed = answerForFailure(new VoiceNotUsedError("The film cannot follow this voice."));
+    assert.deepEqual(notUsed, { status: 422, body: { error: "The film cannot follow this voice.", code: "voice_not_used" } });
+
+    const vcd = answerForFailure(new VcdUnavailableError("unreachable", "run `vcd serve`"));
+    assert.equal(vcd.status, 503);
+    assert.equal((vcd.body as { code: string }).code, "unreachable");
+    assert.deepEqual((vcd.body as { attempts: unknown }).attempts, [{ provider: "vcd", reason: (vcd.body as { error: string }).error }]);
+
+    const config = answerForFailure(new AideosConfigError("aideos.config.json: voiceClone must be an object"));
+    assert.deepEqual(config, { status: 503, body: { error: "aideos.config.json: voiceClone must be an object", attempts: [{ provider: "vcd", reason: "aideos.config.json: voiceClone must be an object" }] } });
+
+    const onlyVcd = answerForFailure(new VoiceSynthesisError([{ provider: "vcd", reason: "the voice service said no" }]));
+    assert.equal((onlyVcd.body as { error: string }).error, "the voice service said no");
+    const many = answerForFailure(new VoiceSynthesisError([{ provider: "deepgram", reason: "skipped" }, { provider: "say", reason: "skipped" }]));
+    assert.equal((many.body as { error: string }).error, "Failed to synthesize voiceover audio.");
+    assert.equal((many.body as { attempts: unknown[] }).attempts.length, 2);
+
+    const unknown = answerForFailure(new Error("something nobody planned for"));
+    assert.deepEqual(unknown, { status: 503, body: { error: "Failed to synthesize voiceover audio.", detail: undefined, attempts: undefined } });
+  } finally {
+    console.warn = quiet;
   }
 });
