@@ -20,7 +20,8 @@ import { speechWindows } from "../soundtrack";
 import type { TimedWord } from "../pcm";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatPlanInput, type MusicSpan, type Span } from "./plan";
-import { holderOf, sha256, withoutBeatTiming } from "./record";
+import { holderOf, withoutBeatTiming } from "./record";
+import { sha256Hex } from "../sha256";
 
 // Reads the measured words that lie beside a narration file.
 function measuredWords(file: string): TimedWord[] {
@@ -325,7 +326,7 @@ export async function applyBeatTiming(film: Film, format: DeliveryFormat, onNote
       return { shot, offMs, ...(onBeat ? {} : { why: reason ?? "no-beat" }) };
     }),
     changed,
-    ...(captions === null ? {} : { captions: { was: plain.captions ?? null, wrote: sha256(captions) } }),
+    ...(captions === null ? {} : { captions: { was: plain.captions ?? null, wrote: sha256Hex(captions) } }),
   };
   const landed = record.cuts.filter((cut) => cut.why === undefined).length;
   onNote(`Cut on the beat: ${landed} of ${record.cuts.length} cuts are on a beat${landed < record.cuts.length ? "; the others stay with the voice" : ""}.`);

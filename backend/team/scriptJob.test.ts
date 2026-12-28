@@ -13,7 +13,6 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
-import { sha256File } from "../audio/voiceBooth/takeWords";
 import { attachVoiceBoothTake, whatWasSaid } from "../preview/voiceBoothRoutes";
 import { readNarrationLog } from "../narrationLog";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
@@ -21,6 +20,7 @@ import { leaveLine, resendMessage, viewChat } from "../studioChat/chat";
 import { designedFilm, voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { OTHER_VOICE_OVERRIDE_ENV } from "../voiceOfChoice";
+import { sha256File } from "../sha256";
 
 // The words as a tagged script, one scene for each line.
 const scriptOf = (...lines: string[]) => lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim();

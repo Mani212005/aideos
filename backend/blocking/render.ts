@@ -12,8 +12,9 @@ import { packageDir } from "../pipeline/filmStore";
 import { evaluatePage } from "./browser";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { planFrames, type FramePlanEntry } from "./camera";
-import { outputHash, sceneHash, sha256Hex } from "./hash";
+import { outputHash, sceneHash } from "./hash";
 import { formatBlockingIssues, parseBlockingScene, type BlockingIssue, type BlockingScene } from "./schema";
+import { sha256Hex } from "../sha256";
 import type { PageImage, PageRequest } from "./pageTypes";
 
 /** The manifest schema id. */

@@ -17,8 +17,8 @@ import { assetFiles } from "../assets/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { makeClip, makeTransparentPng, refusedWith } from "../testSupport/assetFixtures";
 import { filmFrom, insetSources } from "../testSupport/fixtureFilms";
-import { sha256Hex } from "../pictures/png";
 import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
+import { sha256Hex } from "../sha256";
 
 const SHOT = "hook-1";
 

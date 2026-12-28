@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { RasterSource } from "../../src/dl/scene/types";
-import { readPngHeader, sha256Hex } from "./png";
+import { readPngHeader } from "./png";
 import { composePicturePrompt, type PictureAspect, type PictureRole } from "./policy";
+import { sha256Hex } from "../sha256";
 
 /** Bump to make every stored picture a different fingerprint when the way prompts are composed changes. */
 const CACHE_VERSION = 1;
