@@ -16,6 +16,7 @@ import {
   type CinemaEffectEvent,
   type CinemaMusicDecision,
 } from "../soundDesign";
+import { EFFECT_ONSET_SHARE } from "../../audioLibrary/musicProfile";
 import { loadCinemaSoundAssets, type CinemaSoundAssets } from "./libraryAudio";
 import { rng as seededRandom } from "../../sceneKit/svg";
 import {
@@ -843,8 +844,6 @@ function gainToBeHeard(
   }
   return Number.isFinite(best) ? best : 0;
 }
-/** A library clip's sound starts at its first sample above this share of the clip's peak (recordings carry lead-in silence). */
-const EFFECT_ONSET_SHARE = 0.05;
 /** Fade applied where a library effect is trimmed, in seconds. */
 const EFFECT_TRIM_FADE_SEC = 0.04;
 

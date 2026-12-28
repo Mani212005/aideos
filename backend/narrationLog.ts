@@ -11,6 +11,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./fsAtomic";
 import { diffNarration, narrationLines, type NarrationChangeKind } from "./storyScript";
 
 /** Who made a narration change: the person in the studio, or the connected agent. */
@@ -86,9 +87,7 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
 export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
   fs.mkdirSync(pkgDir, { recursive: true });
   syncNarrationLog(pkgDir, "agent");
-  const temp = path.join(pkgDir, `script.md.${process.pid}.tmp`);
-  fs.writeFileSync(temp, text, "utf8");
-  fs.renameSync(temp, path.join(pkgDir, "script.md"));
+  writeFileAtomic(path.join(pkgDir, "script.md"), text);
   syncNarrationLog(pkgDir, by);
 }
 

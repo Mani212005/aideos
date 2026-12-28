@@ -150,7 +150,6 @@ c=mix(c,vec3(1.,.975,.90),bn*exp(-pow((e2+.012)/.030,2.)));
 float gr=no(p*.9)*.5+no(p*.45+7.)*.5,pg=fb(p*.012+3.);
 c*=1.+(gr-.5)*.15+(pg-.5)*.10;
 c+=wt.z*vec3(.025,.05,.085)*(.6+.8*no(p*.06));
-float side=min(min(p.x,res.x/px-p.x),min(p.y,res.y/px-p.y));
 vec2 lr=vec2(min(p.x,res.x/px-p.x),min(p.y,res.y/px-p.y));
 float sx=step(res.x/px*.5,p.x),best=-99.;
 for(int k=-1;k<=1;k++){
@@ -190,7 +189,6 @@ o=vec4(mix(pap,c,al),1.);
     // Draw the scene, blur its glow and put everything on paper.
     draw(scene, cam) {
       r.setRenderTarget(G0);
-      r.clear();
       r.render(scene, cam);
       pass(blur, B0, { a: G0.textures[0], cut: 0.8 });
       blur.uniforms.d.value.set(1 / 240, 0);

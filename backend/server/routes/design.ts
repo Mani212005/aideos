@@ -11,7 +11,7 @@ import { loadReelContext, readStudioReelInputs, reelPackageDir } from "../../ree
 import { checkReelCut } from "../../reelCut/check";
 import { reelBudgetFor, reelSourceFingerprint } from "../../reelCut/store";
 import { REEL_MAX_SEC, reelCutSchema } from "../../reelCut/schema";
-import { DELIVERY_CONFIG, deliveryTimeline } from "../../../src/dl/delivery";
+import { deliveryTimeline, fitsReel } from "../../../src/dl/delivery";
 import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from "../../designSpec/soundtrackStudio";
 import fs from "node:fs";
 import path from "node:path";
@@ -92,7 +92,7 @@ export function handleReelRoute(req: IncomingMessage, res: ServerResponse, url: 
       const writable = path.resolve(pkg).startsWith(`${path.resolve(videosDir)}${path.sep}`);
       const reelFilmPath = reelFilmFilePath(pkg);
       const { status, cut } = readStudioReelInputs(slug);
-      const identity = deliveryTimeline(film, 'reel').totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec && !film.soundtrack?.defaultScore;
+      const identity = fitsReel(film) && !film.soundtrack?.defaultScore;
       const current = status?.state === 'passed' && 'fingerprint' in status && status.fingerprint === reelSourceFingerprint(slug);
       // The reel's shorter end card moves the music, so cuts on the beat are timed for each format.
       const previewFilm = identity && !film.beatTiming ? film : current && fs.existsSync(reelFilmPath)

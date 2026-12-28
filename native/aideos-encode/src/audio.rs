@@ -391,15 +391,9 @@ fn decode_clip(
         path: path.to_path_buf(),
         message,
     };
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(AudioError::Cancelled);
-    }
     let facts = probe_cancellable(&tools.ffprobe, path, cancel)
         .map_err(&fail)?
         .ok_or(AudioError::Cancelled)?;
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(AudioError::Cancelled);
-    }
     let channels = facts
         .audio()
         .ok_or_else(|| fail("has no audio stream".to_string()))?

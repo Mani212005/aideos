@@ -47,7 +47,6 @@ import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { matchCameraPose } from "../lookPlan/contract";
 import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
-import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
@@ -61,6 +60,7 @@ import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
+import { readTimedWords } from "../timedWords";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
 /** The locked design-system palette; a film may add its own accent. */
@@ -600,8 +600,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookFile, "utf8")));
   if (!parsed.success) return checkFilmDesign(film, narrator);
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = film.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+  const words = film.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
   const designFile = path.join(pkg, "design", "design.json");
   let designCamera: Array<{ at: string | number; focus?: string }> = [];
   try {

@@ -10,7 +10,7 @@ import { FILM_ID } from "../pipeline/filmStore";
 import { sceneHash } from "../blocking/hash";
 import { renderBlockingScene } from "../blocking/render";
 import { BLOCKING_LIMITS, BLOCKING_SCHEMA_ID, formatBlockingIssues, parseBlockingScene } from "../blocking/schema";
-import { text } from "./takeTools";
+import { reply } from "./reply";
 
 /** What the scene looks like, written once for both tool descriptions. */
 const SCENE_HELP =
@@ -32,8 +32,8 @@ export function registerBlockingTools(server: McpServer): void {
     },
     async ({ scene }) => {
       const parsed = parseBlockingScene(scene);
-      if (!parsed.ok) return text(`FAIL\n${formatBlockingIssues(parsed.issues)}`, true);
-      return text(`PASS ${parsed.scene.name} (scene hash ${sceneHash(parsed.scene)}, ${parsed.scene.shots.length} shot(s))`);
+      if (!parsed.ok) return reply(`FAIL\n${formatBlockingIssues(parsed.issues)}`, true);
+      return reply(`PASS ${parsed.scene.name} (scene hash ${sceneHash(parsed.scene)}, ${parsed.scene.shots.length} shot(s))`);
     },
   );
 
@@ -53,9 +53,9 @@ export function registerBlockingTools(server: McpServer): void {
       },
     },
     async ({ filmId, scene }) => {
-      if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
+      if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
       const result = await renderBlockingScene(scene, { film: filmId });
-      return text(JSON.stringify({
+      return reply(JSON.stringify({
         film: result.film,
         dir: result.dir,
         sceneHash: result.sceneHash,

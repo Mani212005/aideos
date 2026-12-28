@@ -8,15 +8,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
-import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
-import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
-import { journeyRequest, writeSceneDesign } from "./sceneFilm";
+import { designedSceneFilm } from "./sceneFilm";
 
 const SLUG = "undo-asks";
 const packageDir = () => path.join(getVideosDir(), SLUG);
@@ -44,11 +42,7 @@ const newLamp = (scale: string) => [
 journey("Undo asks first and is final: the arrow, the keys and the chat open one window, and each yes takes back one whole step", async (ctx) => {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("Chrome is needed for this journey");
-  const request = journeyRequest(SLUG, { formats: ["long"], stopAfter: "assemble" });
-  await runFixtureProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(SLUG);
-  assert.equal(buildDesign(SLUG, "hand-built").state, "passed");
-  assert.equal((await runFixtureProduction(request)).status, "stopped");
+  await designedSceneFilm(SLUG);
 
   const bin = path.join(ctx.workDir, "bin");
   installFakeClaude(bin);
