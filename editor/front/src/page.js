@@ -583,13 +583,8 @@ export function page() {
     lamp.setAttribute('aria-pressed', on);
     lamp.title = on ? 'Day version' : 'Night version';
   };
-  let kept;
-  try {
-    kept = localStorage.getItem('aideos-night');
-  } catch {
-    kept = null; // Storage is blocked: start with the day version.
-  }
-  dark(kept === '1');
+  // index.html has already put the class there for those who chose the night version (it does so before the first paint).
+  dark(document.documentElement.classList.contains('night'));
   lamp.onclick = () => {
     const on = !document.documentElement.classList.contains('night');
     dark(on);

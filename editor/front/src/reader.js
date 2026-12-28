@@ -1,24 +1,9 @@
 // File Description: the reader beside the Voice Booth: curly hair, big headphones, yellow coat, the fish's scarf, a sheet of lines and an old round microphone.
 // Inputs and outputs: the painter and helpers of the cafe, a group to stand in -> meshes and act(t, look, wave) for every frame
 // Used by: editor/front/src/outside.js.
-import { T, lerp, clamp, ramp, rnd, calm } from './kit.js';
-const V = (x, y, z = 0) => new T.Vector3(x, y, z);
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { T, V, lerp, clamp, ramp, rnd, calm } from './kit.js';
 const UP = V(0, 1, 0);
-// Many small shapes as one, so they count as one brush stroke and draw fast.
-const merge = (list) => {
-  const g = new T.BufferGeometry();
-  for (const k of ['position', 'normal', 'uv']) {
-    const a = list.map((q) => q.attributes[k].array);
-    const o = new Float32Array(a.reduce((s, x) => s + x.length, 0));
-    let i = 0;
-    for (const x of a) {
-      o.set(x, i);
-      i += x.length;
-    }
-    g.setAttribute(k, new T.BufferAttribute(o, k === 'uv' ? 2 : 3));
-  }
-  return g;
-};
 // Build the reader inside the group `into`; act moves them.
 export function reader({ paint, add, box, into }) {
   const all = new T.Group();
@@ -239,7 +224,7 @@ export function reader({ paint, add, box, into }) {
     );
     curls.push(c);
   }
-  add(merge(curls), hairm, 0, 0, 0, h);
+  add(mergeGeometries(curls), hairm, 0, 0, 0, h);
   // Headphones over the curls.
   add(ring(0.262, 0.0165, Math.PI), dark, 0, 0.012, -0.006, h).scale.y = 1.05;
   add(ring(0.262, 0.0085, 1.5), red, 0, 0.028, 0.004, h).rotation.z = 0.82;

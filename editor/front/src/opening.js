@@ -1,7 +1,7 @@
 // File Description: the opening of the front page: a small red house at night, painted live, that opens like a dollhouse to show the crew, and lights up when the film is done.
 // Inputs and outputs: scroll, pointer, typed letters, pictures and example films -> the moving picture behind the headlines.
 // Used by: editor/front/index.html.
-import { T, $, stage, run, ask, film, load, play, pause, seek, moment, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
+import { T, V, $, stage, run, ask, film, load, play, pause, seek, moment, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
 import { films, pictures } from './assets.js';
 import { crew } from './crew.js';
 import { page } from './page.js';
@@ -9,7 +9,7 @@ import { outside } from './outside.js';
 import { flight } from './flight.js';
 import { picture } from './picture.js';
 import { starFilm } from './starFilm.js';
-import { V, DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
+import { DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
 const pg = page();
 if (!document.documentElement.classList.contains('flat')) {
   const s = stage();
@@ -726,27 +726,20 @@ o1=vec4(0.);
     (on ? nightEl : stageEl).prepend(r.domElement);
   };
   const c0m = new T.PerspectiveCamera(36, 1, 0.1, 90);
-  pg.chimney = () => {
-    const v = KEY[0][1];
+  // Where a point of the scene lands, in pixels, when the camera stands at a stop of the opening.
+  const seen = (stop, point) => {
+    const v = stop[1];
     c0m.aspect = s.W / s.H;
     c0m.updateProjectionMatrix();
     c0m.position.set(v[0], v[1], v[2]);
     c0m.lookAt(v[3], v[4], v[5]);
     c0m.updateMatrixWorld();
-    const q = V(4.25, 5.62, -1.5).project(c0m);
+    const q = point.project(c0m);
     return [(q.x * 0.5 + 0.5) * s.W, (0.5 - q.y * 0.5) * s.H];
   };
+  pg.chimney = () => seen(KEY[0], V(4.25, 5.62, -1.5));
   // The door of the house as it stands in the last picture of the opening: the thread of light starts there.
-  pg.door = () => {
-    const v = KEY.at(-1)[1];
-    c0m.aspect = s.W / s.H;
-    c0m.updateProjectionMatrix();
-    c0m.position.set(v[0], v[1], v[2]);
-    c0m.lookAt(v[3], v[4], v[5]);
-    c0m.updateMatrixWorld();
-    const q = V(DOOR[0] + 0.05, 0.6, 0.05).project(c0m);
-    return [(q.x * 0.5 + 0.5) * s.W, (0.5 - q.y * 0.5) * s.H];
-  };
+  pg.door = () => seen(KEY.at(-1), V(DOOR[0] + 0.05, 0.6, 0.05));
   s.onfit(() => pg.refresh());
   // He comes home: from where he was on the page into the room, then he swims to his bowl himself.
   pg.landed = (x, y) => {
@@ -897,8 +890,6 @@ o1=vec4(0.);
       }
       if (!pond.out) {
         CR.swim(aim, sz, look, t, dt, { ...o, held });
-      }
-      if (!pond.out) {
         CR.eyes(mx * (p < 0.5 ? 1 : 0.4), my);
       }
     }

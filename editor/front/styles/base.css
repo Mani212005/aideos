@@ -15,9 +15,6 @@
   src: url('../assets/fonts/gochi-hand.woff2');
   font-display: swap;
 }
-:root {
-  --f: F;
-}
 * {
   box-sizing: border-box;
 }
@@ -33,7 +30,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font:
-    500 17px/1.35 var(--f),
+    500 17px/1.35 F,
     system-ui,
     sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -176,7 +173,7 @@ form.ask {
   border-radius: 99px;
   padding: 0 17px;
   font:
-    650 15px/38px var(--f),
+    650 15px/38px F,
     system-ui,
     sans-serif;
   left: 50%;
