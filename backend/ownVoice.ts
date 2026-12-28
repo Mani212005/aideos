@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sha256File, wordsOfTake } from "./audio/voiceBooth/takeWords";
+import { wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
 import { writeJsonAtomic } from "./fsAtomic";
 import { falseStarts } from "./audio/voiceBooth/falseStarts";
@@ -15,6 +15,7 @@ import { DEFAULT_PRONUNCIATION_LEXICON, type NarrationLineReport } from "./narra
 import { decodeWav, distributeWordTimings, encodeWav, type PunctuatedWord, type SegmentAudioInfo, type TimedWord } from "./pcm";
 import { oneLine } from "./storyScript";
 import { OWN_RECORDING } from "./voiceOfChoice";
+import { sha256File } from "./sha256";
 
 /** The part of a take that speaks one line, in samples, with the line's words timed from the start of that part. */
 interface OwnLine {

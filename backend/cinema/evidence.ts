@@ -4,7 +4,6 @@
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedCinemaTimeline } from "./cues";
@@ -13,6 +12,7 @@ import type { HudCheckSummary } from "./craft/hudOverlay";
 import type { ScreenRect } from "./craft/math3d";
 import type { RenderStageMetrics } from "./craft/metalStage";
 import type { CinemaClaim, CueRef } from "./schema";
+import { sha256File } from "../sha256";
 
 /** Schema identifier for Cinema verifiable render sidecar evidence. */
 export const CINEMA_EVIDENCE_SCHEMA = "aideos.cinema-evidence/1" as const;
@@ -130,13 +130,6 @@ export interface CinemaEvidence {
   };
 }
 
-// Computes the SHA-256 hex digest of a file on disk.
-export function computeFileSha256(filePath: string): string {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
-}
-
 // Rounds seconds to 4 decimals for stable evidence output.
 function round4(value: number): number {
   return Number(value.toFixed(4));
@@ -207,7 +200,7 @@ export function writeCinemaEvidence(params: {
   pauses?: string;
 }): CinemaEvidence {
   const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence, pauses } = params;
-  const mp4Sha256 = computeFileSha256(mp4Path);
+  const mp4Sha256 = sha256File(mp4Path);
 
   const sx = width / timeline.manifest.width;
   const sy = height / timeline.manifest.height;

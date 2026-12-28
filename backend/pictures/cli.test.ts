@@ -11,8 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { addPicture } from "./cli";
 import { archivedPictureFiles, pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures } from "./cache";
-import { sha256Hex } from "./png";
 import { picturesFilm, pngFile } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 const film = (t: test.TestContext) => picturesFilm(t, "pictures-no-overwrite");
 

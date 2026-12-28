@@ -7,7 +7,8 @@
 import fs from "node:fs";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
-import { decodePng, sha256Hex, type RgbaImage } from "./png";
+import { decodePng, type RgbaImage } from "./png";
+import { sha256Hex } from "../sha256";
 
 /** A pixel at or below this alpha (0 to 255) is cut-out background, outside a picture's visible bounds. */
 export const ALPHA_FLOOR = 8;

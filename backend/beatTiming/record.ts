@@ -4,8 +4,8 @@
  * Used by: backend/beatTiming/{apply,cli,reel}.ts, backend/pipeline/{filmStore,run}.ts, backend/filmRetime.ts, backend/defaultSoundtrack.ts, backend/designSpec/{build,soundtrackStudio}.ts, backend/reelCut/build.ts.
  */
 
-import { createHash } from "node:crypto";
 import type { Film } from "../../src/dl/schema";
+import { sha256Hex } from "../sha256";
 
 /** Whether a film asks for its cuts on the beat. */
 export function wantsBeatCuts(film: Film): boolean {
@@ -48,14 +48,10 @@ export function withoutBeatTiming(film: Film): Film {
     else holder[key] = was;
   }
   const captions = film.beatTiming.captions;
-  if (captions && rest.captions !== undefined && sha256(rest.captions) === captions.wrote) {
+  if (captions && rest.captions !== undefined && sha256Hex(rest.captions) === captions.wrote) {
     if (captions.was === null) delete rest.captions;
     else rest.captions = captions.was;
   }
   return rest;
 }
 
-/** Fingerprints a text. */
-export function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
