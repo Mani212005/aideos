@@ -150,10 +150,8 @@ export function assetVisionModel(explicit?: string): string {
 
 // Validates the optional narrationCleanup section, defaulting to enabled: true and an empty command until configured.
 function parseNarrationCleanup(raw: unknown): NarrationCleanupConfig {
-  const section = (raw as { narrationCleanup?: Record<string, unknown> } | undefined)?.narrationCleanup;
-  if (section === undefined) {
-    return { enabled: true, command: "", timeoutSec: 600 };
-  }
+  const given = (raw as { narrationCleanup?: Record<string, unknown> } | undefined)?.narrationCleanup;
+  const section = given === undefined ? {} : given;
   if (!section || typeof section !== "object" || Array.isArray(section)) {
     throw new AideosConfigError(`aideos.config.json: narrationCleanup must be an object`);
   }

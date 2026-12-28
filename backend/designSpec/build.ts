@@ -29,7 +29,7 @@ import { checkLookPlan } from "../lookPlan/check";
 import { startingFilm } from "./startingFilm";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues, narrationTimingForFilm } from "../sceneKit";
+import { cuesOfFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -106,7 +106,7 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
     const words = readTimedWords(wordsFile);
-    const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+    const cues = cuesOfFilm(film, words);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
       .map((f) => `look.json ${f.where}: ${f.message}`);
@@ -143,7 +143,7 @@ export function bindDesignLook(film: Film, spec: DesignSpec, words: TimedWord[],
   const idsByAsset = new Map<string, string[]>(spec.assets.map((a): [string, string[]] => [a.id,
     "file" in a ? collectSvgElementIds(parseSvgDocument(fs.readFileSync(path.join(pkg, a.file), "utf8"))) : [],
   ]));
-  const cues = createCues(narrationTimingForFilm(film, words), film.fps, options);
+  const cues = cuesOfFilm(film, words, options);
   return bindLookContract(film, spec, plan, { idsByAsset, cues, choices: readVisualChoices(film.id)?.shots ?? {}, collapsed: options.collapsed });
 }
 
@@ -280,7 +280,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Pictures come from the cache by fingerprint and must be the pinned, approved files; nothing is generated here.
   const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${filmId}`) : { sources: {}, errors: [] };
   if (pictures.errors.length) return fail(pictures.errors);
-  const cues = createCues(narrationTimingForFilm(buildFilm, words), buildFilm.fps);
+  const cues = cuesOfFilm(buildFilm, words);
   let prepared: ReturnType<typeof prepareExhibitDesign>;
   try {
     prepared = prepareExhibitDesign(pkg, filmId, spec, cues, buildFilm.fps);
@@ -413,7 +413,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
         const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
         const reelWords = readTimedWords(reelWordsFile);
-        const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
+        const reelCues = cuesOfFilm(reelFilm, reelWords);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
         if (!reelFilm.beatTiming) {
