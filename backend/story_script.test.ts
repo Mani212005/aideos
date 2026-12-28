@@ -15,7 +15,6 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  buildFilmPartsFromScript,
   checkScriptIntake,
   estimateNarrationSeconds,
   extractSpokenBlocks,
@@ -24,6 +23,7 @@ import {
   plainTextToSegments,
   plainTextToTaggedScript,
 } from "./scriptIntake";
+import { buildFilmPartsFromScript } from "./scriptToFilm";
 import { diffNarration, narrationLines, scriptToStory, storyToScript } from "./storyScript";
 import { readNarrationLog, syncNarrationLog } from "./narrationLog";
 import { flattenScreenplay } from "./pipeline/design";
