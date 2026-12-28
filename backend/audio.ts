@@ -423,7 +423,7 @@ export function isNarrationDeliveryError(err: unknown): err is Error {
 }
 
 /** Inputs for the shared last step that cleans, verifies and publishes a staged narration WAV. */
-export interface VerifyAndPublishNarrationInput {
+interface VerifyAndPublishNarrationInput {
   /** Where the narration was written before it is allowed to become the voiceover (removed on any failure). */
   stagedPath: string;
   /** Where the cleaned and verified narration is published. */
@@ -444,7 +444,7 @@ export interface VerifyAndPublishNarrationInput {
  * in-sentence gap check and pronunciation check on the FINAL cleaned audio, then publish. A narration that fails any
  * step is never published and its staged file is removed.
  */
-export async function verifyAndPublishNarration(
+async function verifyAndPublishNarration(
   input: VerifyAndPublishNarrationInput,
 ): Promise<{ cleanup: NarrationCleanupReport; flowCheck: NarrationFlowReport; pronunciationCheck: PronunciationCheckReport }> {
   try {
@@ -641,7 +641,8 @@ export async function produceAudioPipeline(
     lexicon,
     cleanup: options?.cleanup,
     pronunciationTranscriber: options?.pronunciationTranscriber,
-    language: options?.language,
+    // The checks get the language the voice really spoke (the backend's own), else the one that was asked for.
+    language: backend.language ?? options?.language,
     backend,
     stretch,
     lineCounts,
@@ -649,7 +650,7 @@ export async function produceAudioPipeline(
 }
 
 /** What the shared last part of a narration needs: the assembled audio and how it was spoken. */
-interface PublishAssembledNarrationInput {
+export interface PublishAssembledNarrationInput {
   /** The folder the narration is published in (voiceover.wav, the timing files). */
   outDir: string;
   assembled: AssembledAudio;
@@ -662,13 +663,17 @@ interface PublishAssembledNarrationInput {
   /** The pitch-preserving stretch applied to every line (1 when none). */
   stretch: number;
   lineCounts: { recorded: number; reused: number };
+  /** Runs once the file is staged and before it can replace the voiceover (the Studio keeps the owner's own recording here). */
+  beforeReplacing?: () => void;
 }
 
 /**
  * The shared last part of a narration: normalizes the peak, stages the file, brings it to the review loudness, runs the last checks
  * (`verifyAndPublishNarration`), publishes voiceover.wav, writes the timing files and returns the record.
  */
-async function publishAssembledNarration(input: PublishAssembledNarrationInput): Promise<ProduceAudioResult> {
+export async function publishAssembledNarration(
+  input: PublishAssembledNarrationInput,
+): Promise<ProduceAudioResult & Required<Pick<ProduceAudioResult, "cleanup" | "flowCheck" | "pronunciationCheck">>> {
   const { outDir, assembled, lexicon, backend, stretch, lineCounts } = input;
   const normalized = normalizePeak(assembled.samples);
 
@@ -686,6 +691,7 @@ async function publishAssembledNarration(input: PublishAssembledNarrationInput):
     await fs.rm(normalizedStagedPath, { force: true });
   }
 
+  input.beforeReplacing?.();
   // Last audio processing step: local voice cleanup on the generated narration only (never reference recordings; no
   // plain-and-cleaned pair), then the standing flow and pronunciation checks on the FINAL cleaned audio, then publish.
   const { cleanup, flowCheck, pronunciationCheck } = await verifyAndPublishNarration({

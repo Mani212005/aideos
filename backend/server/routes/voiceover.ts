@@ -10,7 +10,7 @@ import { voiceErrorInWords } from "../../narrationCleanup";
 import fs from "node:fs";
 import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
-import { isNarrationDeliveryError, type ProduceAudioResult, verifyAndPublishNarration, writeNarrationTimings } from "../../audio";
+import { isNarrationDeliveryError, type ProduceAudioResult, publishAssembledNarration } from "../../audio";
 import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
 import { keepOwnRecording } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
@@ -26,7 +26,7 @@ import { probeDuration } from "../../media/probe";
 import { writeScriptWithLog } from "../../narrationLog";
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
-import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, narrationWordTimings, normalizePeak } from "../../pcm";
+import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations } from "../../pcm";
 import { traceBus } from "../../agentBridge/index";
 import type { Film } from "../../../src/dl/schema";
 import { getVideosDir } from "../../videoPackageLoader";
@@ -153,7 +153,7 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
       let resolvedVcdLanguage: VcdLanguagePreference | undefined;
       let cacheVoiceKey = requestedVoiceKey(voice);
       let narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'> | undefined;
-      let narrationChecks: Awaited<ReturnType<typeof verifyAndPublishNarration>> | undefined;
+      let narrationChecks: Pick<Awaited<ReturnType<typeof publishAssembledNarration>>, 'cleanup' | 'flowCheck' | 'pronunciationCheck'> | undefined;
       const isClonedVoice = isVcdStudioVoice(voice);
       const narrationRate = filmNarrationRate(projectId);
 
@@ -198,40 +198,26 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         const filmNow = readStoredFilm(projectId);
         if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
         putVoiceBack = holdVoice(pkgDir, filmNow?.film);
-        const normalized = normalizePeak(assembled.samples);
-        const stagedPath = path.join(pkgDir, 'voiceover.pending.wav');
-        fs.writeFileSync(stagedPath, encodeWav(normalized, rate));
-        // The owner chose to replace their own recording; a copy of it is kept.
-        keepOwnRecording(pkgDir);
-        // The same last step the production pipeline runs: cleanup, then the gap and pronunciation checks on the final audio, then publish.
-        narrationChecks = await verifyAndPublishNarration({
-          stagedPath,
-          publishPath: publicPath,
-          segments: assembled.segments,
+        // The same last part the production pipeline runs: peak, loudness, cleanup, then the gap and pronunciation checks on the final audio, then publish and the timing files.
+        // The owner chose to replace their own recording; a copy of it is kept before the file can be replaced.
+        const record = await publishAssembledNarration({
+          outDir: pkgDir,
+          assembled,
           lexicon: DEFAULT_PRONUNCIATION_LEXICON,
           language: resolvedVcdLanguage,
+          // The voice that actually spoke (not the requested one) is the narrator of record.
+          backend: { name: narratingVoiceKey(lineResult.lines, cacheVoiceKey), voice: resolvedVcdVoiceId, speed: undefined },
+          stretch: 1,
+          lineCounts: { recorded: lineSummary.recorded, reused: lineSummary.reused },
+          beforeReplacing: () => keepOwnRecording(pkgDir),
         });
+        narrationChecks = { cleanup: record.cleanup, flowCheck: record.flowCheck, pronunciationCheck: record.pronunciationCheck };
         console.log(`[TTS] voice cleanup: ${narrationChecks.cleanup.summary}`);
         console.log(`[TTS] flow check: ${narrationChecks.flowCheck.summary}`);
         console.log(`[TTS] pronunciation check (${narrationChecks.pronunciationCheck.status}): ${narrationChecks.pronunciationCheck.reason ?? narrationChecks.pronunciationCheck.method}`);
         for (const note of narrationLineNotes(narrationChecks.pronunciationCheck)) console.log(`[TTS] ${note}`);
 
-        // The word timings and captions always follow the audio that was just published, whoever speaks it.
-        const { words, segments } = narrationWordTimings(assembled.segments);
-        narrated = { segments, shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec) };
-        const timings = writeNarrationTimings(pkgDir, words);
-        const record: ProduceAudioResult = {
-          ...narrated,
-          totalAudioDuration: assembled.totalSec,
-          voiceoverPath: publicPath,
-          ...timings,
-          // The voice that actually spoke (not the requested one) is the narrator of record.
-          ttsBackend: narratingVoiceKey(lineResult.lines, cacheVoiceKey),
-          voice: resolvedVcdVoiceId ?? null,
-          speed: null,
-          lines: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-          ...narrationChecks,
-        };
+        narrated = { segments: record.segments, shotDurations: record.shotDurations };
         // A built-in voice leaves the pipeline's narration record as it was, unless that record still names the recording it replaced.
         if (isClonedVoice || replacesOwnRecording) {
           fs.writeFileSync(path.join(pkgDir, 'narration.json'), JSON.stringify(record, null, 2), 'utf8');
