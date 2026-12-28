@@ -86,7 +86,6 @@ export interface VoiceBoothProcessMetrics {
   trimmedSec: number;
   roomNoiseMode: "quiet" | "busy";
   /** "whisper" only when whisper-cli really aligned the take; "silence" when cuts came from pauses alone. */
-  autoTrimMode: "whisper" | "silence" | "supplied";
   integratedLufs: number;
   truePeakDbtp: number;
   cleanup: VoiceBoothCleanup;
@@ -303,7 +302,6 @@ async function cleanTake(opts: {
     masterDurationSec,
     trimmedSec: Number(Math.max(0, rawDurationSec - masterDurationSec).toFixed(2)),
     roomNoiseMode: opts.roomNoiseMode,
-    autoTrimMode: report.transcriptSource === "supplied" ? "supplied" : report.transcriptSource === "whisper-cli" ? "whisper" : "silence",
     integratedLufs: loudness.integratedLufs,
     truePeakDbtp: loudness.truePeakDbtp,
     cleanup: cleanupRecord(report),
