@@ -52,7 +52,7 @@ export function sidecarWords(file: string): string | undefined {
 }
 
 // Writes JSON with two-space indentation and a trailing newline.
-function writeJson(file: string, data: unknown): void {
+export function writeJson(file: string, data: unknown): void {
   fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 }
 

@@ -4,7 +4,7 @@
  * Used by: backend/audio/voiceBooth/autoTrim.ts.
  */
 import { biquad, section } from "./biquad";
-import { voiceLevels, type TimedWord } from "./voiceContinuity";
+import { voiceLevels } from "./voiceContinuity";
 import type { Span } from "./trimPlan";
 
 const FRAME_SEC = 0.01;
@@ -67,7 +67,7 @@ function frameDb(samples: Float32Array, size: number): Float32Array {
 
 // Finds the pauses between spoken phrases. A pause may hold breaths, rustles and clicks; it never holds part of a word.
 // Word timings, when there are any, protect a very quiet word from being taken for a rustle.
-export function findPauses(samples: Float32Array, rate: number, channels = 1, words: TimedWord[] = []): Span[] {
+export function findPauses(samples: Float32Array, rate: number, channels = 1, words: Span[] = []): Span[] {
   const levels = voiceLevels(samples, rate, channels);
   if (!levels || levels.speechDb - levels.floorDb < 15) return [];
   const voice = mono(samples, channels);
@@ -171,7 +171,7 @@ export function hushPauses(
 }
 
 // Natural length of one pause: longest after a sentence, shorter after a comma, shortest inside a phrase. Without words, only the recorded length can tell.
-export function pauseLength(pause: Span, words: TimedWord[] & { word?: string }[]): number {
+export function pauseLength(pause: Span, words: Span[] & { word?: string }[]): number {
   const middle = (pause.start + pause.end) / 2;
   let before: { word?: string } | undefined;
   for (const item of words) {
@@ -185,7 +185,7 @@ export function pauseLength(pause: Span, words: TimedWord[] & { word?: string }[
 
 // Cuts that bring each long pause to its natural length and take out removed speech (fillers, restarts) together with the pauses around it. A cut starts and ends inside a pause wherever there is one, so the words around it keep their full attack and ending.
 export function pauseCuts(
-  pauses: Span[], removed: Span[], words: TimedWord[] & { word?: string }[], duration: number, crossfadeSec: number,
+  pauses: Span[], removed: Span[], words: Span[] & { word?: string }[], duration: number, crossfadeSec: number,
 ): Span[] {
   const spans = [...pauses, ...removed].sort((a, b) => a.start - b.start);
   const cuts: Span[] = [];
