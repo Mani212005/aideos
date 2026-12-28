@@ -27,7 +27,7 @@ import type { DesignMode } from "../pipeline/types";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
 import { designSpecSchema } from "./spec";
-import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
+import { cuesOfFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
@@ -266,7 +266,7 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
     if (spec.soundtrack) {
       const wordsFile = path.join(resolvePackageDir(filmId), "voiceover_words.json");
       const words = readTimedWords(wordsFile);
-      const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+      const cues = cuesOfFilm(film, words);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];
       checkSoundtrack(scored, findings, { formats: ["long"] });
