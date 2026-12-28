@@ -649,7 +649,7 @@ export async function produceAudioPipeline(
 }
 
 /** What the shared last part of a narration needs: the assembled audio and how it was spoken. */
-export interface PublishAssembledNarrationInput {
+interface PublishAssembledNarrationInput {
   /** The folder the narration is published in (voiceover.wav, the timing files). */
   outDir: string;
   assembled: AssembledAudio;
@@ -668,7 +668,7 @@ export interface PublishAssembledNarrationInput {
  * The shared last part of a narration: normalizes the peak, stages the file, brings it to the review loudness, runs the last checks
  * (`verifyAndPublishNarration`), publishes voiceover.wav, writes the timing files and returns the record.
  */
-export async function publishAssembledNarration(input: PublishAssembledNarrationInput): Promise<ProduceAudioResult> {
+async function publishAssembledNarration(input: PublishAssembledNarrationInput): Promise<ProduceAudioResult> {
   const { outDir, assembled, lexicon, backend, stretch, lineCounts } = input;
   const normalized = normalizePeak(assembled.samples);
 
