@@ -175,10 +175,8 @@ function parseNarrationCleanup(raw: unknown): NarrationCleanupConfig {
 
 // Validates the optional voiceClone section, defaulting to the local loopback vcd endpoint.
 function parseVoiceClone(raw: unknown): VoiceCloneConfig {
-  const section = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
-  if (section === undefined) {
-    return { url: DEFAULT_VCD_URL, voiceId: "", language: "auto" };
-  }
+  const given = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
+  const section = given === undefined ? {} : given;
   if (!section || typeof section !== "object" || Array.isArray(section)) {
     throw new AideosConfigError(`aideos.config.json: voiceClone must be an object`);
   }

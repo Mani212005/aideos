@@ -21,7 +21,6 @@ import {
   type FormatPlanSelection,
 } from "./keptLook";
 
-export type { FormatPlanSelection, FormatPlanSourceKind } from "./keptLook";
 
 // Derives the writer's card reserve from the same rounded span Remotion delivers.
 export function reelBudgetFor(film: Film, config: DeliveryConfig = DELIVERY_CONFIG): ReelBudget {

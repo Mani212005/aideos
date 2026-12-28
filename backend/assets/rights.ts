@@ -11,7 +11,7 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { AssetRefusal } from "./limits";
-import { assetIdSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
+import { assetIdSchema, GREEN_BASES, RIGHTS_CLASSES, singleLine, type AssetRecord } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentFacesConsent } from "./vision";
 
@@ -22,7 +22,6 @@ export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
 export const RIGHTS_LOG_FILE = "assets/rights-log.jsonl";
 
 /** The rights states of an asset. Only `blocked`, which a person marks, keeps an asset out of a film; `unknown` is an asset nobody said anything about. */
-export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
 
 /** The hash a log's first line chains to. */

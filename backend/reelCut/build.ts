@@ -139,9 +139,14 @@ function retimeVideoAndLinkedAudio(long: Film, intervals: KeptTimelineInterval[]
 }
 
 // Records the build outcome so a failed or stale reel can never be rendered as a passing one.
-export function recordReelStatus(slug: string, status: ReelBuildStatus): ReelBuildStatus {
+export function recordReelStatus(slug: string, status: ReelBuildStatus): void {
   writeJsonAtomic(path.join(reelPackageDir(slug), "reel", "status.json"), status);
-  return status;
+}
+
+// Puts the footage a shot of the long film already carries (its assembled inset clips) into the same shot of the reel.
+function withLongFootage<S extends { blocks: Array<{ c: string; src?: unknown }> }>(shot: S, longShot: S | undefined): S {
+  const footage = longShot?.blocks.filter((b) => b.c === "AnalogyInset" && b.src) ?? [];
+  return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
 }
 
 // Carries only kept owner placements, leaving dropped-shot exceptions on the authoritative long film.
@@ -160,9 +165,7 @@ export function compileReel(input: {
     const current = long.shots.find((s) => s.id === entry.id);
     if (!source || !current) throw new Error(`reel shot ${entry.id} is missing from the long or base film`);
     // Current footage is shared picture data, even when the undesigned base predates assembly.
-    const footage = current.blocks.filter((block) => block.c === "AnalogyInset" && block.src);
-    return { ...source, dur: narration.shotDurations[index], start: undefined, end: undefined, position: undefined, startSec: undefined, scriptText: entry.narration,
-      ...(footage.length ? { blocks: [...source.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : {}) };
+    return withLongFootage({ ...source, dur: narration.shotDurations[index], start: undefined, end: undefined, position: undefined, startSec: undefined, scriptText: entry.narration }, current);
   });
   let reel = carryCaptionPlacement({ ...long, shots: long.shots.filter((s) => keptIds.has(s.id)) }, {
     ...base, shots, captions: long.captions === "off" ? "off" : narration.captionsVttContent,
@@ -215,10 +218,7 @@ export function compileReel(input: {
     reel = compiled.film;
     collapsedClips = compiled.collapsedClips ?? [];
     // Shared shot overrides must retain footage already assembled onto the long film.
-    reel = { ...reel, shots: reel.shots.map((shot) => {
-      const footage = long.shots.find((s) => s.id === shot.id)?.blocks.filter((b) => b.c === "AnalogyInset" && b.src) ?? [];
-      return footage.length ? { ...shot, blocks: [...shot.blocks.filter((b) => b.c !== "AnalogyInset"), ...footage] } : shot;
-    }) };
+    reel = { ...reel, shots: reel.shots.map((shot) => withLongFootage(shot, long.shots.find((s) => s.id === shot.id))) };
     if (keptLook) {
       const errors = checkDesignAgainstLook(reel, prepared.spec, words, pkg, keptLook, { collapsed });
       if (errors.length) return { errors, findings: [] };
