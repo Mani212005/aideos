@@ -114,6 +114,7 @@ export function resolvePackageDir(slug: string): string {
 /**
  * Resolves a repo-relative asset path a film names ("videos/<slug>/visuals/x.svg",
  * "examples/<slug>/..."). A "videos/" path follows AIDEOS_VIDEOS_DIR, then the cwd, then the root.
+ * The editor dev server runs from editor/, so a cwd-only lookup would miss its assets.
  */
 export function resolveRepoAssetPath(rel: string): string {
   if (path.isAbsolute(rel)) return rel;

@@ -57,14 +57,13 @@ export function parseHexRgb(hex: string, fallback: readonly [number, number, num
 function measureFrameStats(
   curr: Uint8Array,
   prev: Uint8Array | null,
-  stride = 19,
 ): { nonBlank: boolean; delta: number } {
   const len = curr.length;
   let minLum = 255;
   let maxLum = 0;
   let diffSum = 0;
   let samples = 0;
-  const step = stride * 4;
+  const step = 19 * 4;
   for (let i = 0; i < len; i += step) {
     const r = curr[i];
     const g = curr[i + 1];

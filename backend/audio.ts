@@ -45,7 +45,6 @@ import {
   checkNarrationPronunciation,
   DEFAULT_PRONUNCIATION_LEXICON,
   lexiconFingerprint,
-  mergePronunciationLexicon,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
   toSpokenForm,
@@ -145,8 +144,6 @@ export interface ProduceAudioOptions {
    * If omitted and script is a screenplay, chapter boundaries are inferred from script sections.
    */
   isChapterStart?: boolean[];
-  /** Silence between chunks inside one segment, in milliseconds. */
-  chunkGapMs?: number;
   /** Pin a specific synthesizer instead of auto-selecting. */
   backend?: TtsBackendName;
   /** Voice id, interpreted by the chosen backend. */
@@ -175,12 +172,8 @@ export interface ProduceAudioOptions {
   onProgress?: (done: number, total: number, label: string) => void;
   /** A synthesizer to use instead of creating one from `backend` (tests inject a counting one). */
   ttsBackendInstance?: TtsBackend;
-  /** Optional custom pronunciation entries merged over DEFAULT_PRONUNCIATION_LEXICON for spoken-form synthesis and checks. */
-  pronunciationLexicon?: readonly PronunciationEntry[];
   /** Compact unwanted engine-inserted mid-sentence silences during assembly (default true). */
   compactInternalPauses?: boolean;
-  /** Maximum silence (seconds) allowed strictly inside a sentence before the standing flow gate fails (default 0.35 s). */
-  maxInSentenceGapSec?: number;
   /** Optional transcriber for the standing pronunciation check (tests inject a deterministic stub; production uses offline Whisper; AIDEOS_PRONUNCIATION_CHECK=off turns the check off). */
   pronunciationTranscriber?: PronunciationTranscriber;
   /** Local post-synthesis voice cleanup options (defaults to ON via AIDEOS_NARRATION_CLEANUP_CMD / aideos.config.json; AIDEOS_NARRATION_CLEANUP=off disables). */
@@ -239,9 +232,6 @@ export function splitScriptIntoSegments(script: string | string[]): string[] {
     return list;
   }
 
-  if (!script || typeof script !== "string") {
-    throw new Error("A shot with no narration is not allowed mid-script in v1");
-  }
   const trimmed = script.trim();
   if (!trimmed) {
     throw new Error("A shot with no narration is not allowed mid-script in v1");
@@ -254,13 +244,6 @@ export function splitScriptIntoSegments(script: string | string[]): string[] {
   const rawSegments: string[] = hasScreenplayTags(trimmed)
     ? extractSpokenBlocks(trimmed)
     : extractSpokenBlocks(plainTextToTaggedScript(trimmed));
-
-  for (const p of rawSegments) {
-    if (!p) {
-      // Empty paragraph mid-script
-      throw new Error("A shot with no narration is not allowed mid-script in v1");
-    }
-  }
 
   if (rawSegments.length === 0) {
     throw new Error("A shot with no narration is not allowed mid-script in v1");
@@ -329,17 +312,6 @@ export function effectiveTakeSelector(backend: Pick<TtsBackend, "synthesizeTake"
   return backend.synthesizeTake || selector.maxTakes === 1 ? selector : { ...selector, maxTakes: 1 };
 }
 
-/** Synthesizes one segment's text sentence by sentence in spoken form, re-paced by `stretch`. */
-async function synthesizeChunks(
-  text: string,
-  backend: TtsBackend,
-  stretch: number,
-  lexicon: readonly PronunciationEntry[],
-  onChunk?: (text: string) => void,
-): Promise<PcmChunk[]> {
-  return (await synthesizeTakeChunks(text, backend, stretch, null, lexicon, onChunk)).chunks;
-}
-
 /**
  * Synthesizes one take of a segment as whole sentences (falling back to clause boundaries only when a single
  * sentence exceeds backend.maxChars). Spoken-form pronunciation rules are applied only to the text sent to TTS,
@@ -385,19 +357,19 @@ function logDegradedTake(choice: TakeChoice): void {
 }
 
 /**
- * Synthesize every segment's sentences through the backend, reporting progress as it goes. With a line
- * store, a segment whose fingerprint (its words plus the voice, pace, lexicon and chunk limit) already has a
- * recording is reused and the backend is not called for it.
+ * Synthesize every segment's sentences through the backend, reporting progress as it goes. A segment
+ * whose fingerprint (its words plus the voice, pace, lexicon and chunk limit) already has a recording
+ * is reused and the backend is not called for it.
  */
 async function synthesizeSegments(
   segmentTexts: string[],
   backend: TtsBackend,
   stretch: number,
   lexicon: readonly PronunciationEntry[],
-  onProgress?: ProduceAudioOptions["onProgress"],
-  store?: { pkgDir: string },
+  onProgress: ProduceAudioOptions["onProgress"],
+  store: { pkgDir: string },
   takes?: { selector: TakeSelector; onChoice?: (choice: TakeChoice) => void },
-): Promise<{ chunks: PcmChunk[][]; lines?: { recorded: number; reused: number } }> {
+): Promise<{ chunks: PcmChunk[][]; lines: { recorded: number; reused: number } }> {
   const total = segmentTexts.reduce((sum, text) => sum + splitSentencesForTTS(text, backend.maxChars).length, 0);
   let done = 0;
   const report = (text: string) => {
@@ -405,15 +377,12 @@ async function synthesizeSegments(
     onProgress?.(done, total, text.slice(0, 48));
   };
 
-  if (!store) {
-    const out: PcmChunk[][] = [];
-    for (const text of segmentTexts) out.push(await synthesizeChunks(text, backend, stretch, lexicon, report));
-    return { chunks: out };
-  }
-
   const selector = takes ? effectiveTakeSelector(backend, takes.selector) : undefined;
   const voiceKey = lineVoiceKey(backend, stretch, selector, lexicon);
-  const synthesizeOne = async (text: string) => ({ sampleRate: PCM_SAMPLE_RATE, chunks: await synthesizeChunks(text, backend, stretch, lexicon, report) });
+  const synthesizeOne = async (text: string) => ({
+    sampleRate: PCM_SAMPLE_RATE,
+    chunks: (await synthesizeTakeChunks(text, backend, stretch, null, lexicon, report)).chunks,
+  });
   const synthesizeTake: TakeSynthesizer | null = takes
     ? async (text, take) => {
         // Only the first take reports progress: later takes are retries of a line already counted.
@@ -490,7 +459,6 @@ export interface VerifyAndPublishNarrationInput {
   segments: AssembledSegment[];
   lexicon: readonly PronunciationEntry[];
   cleanup?: NarrationCleanupOptions;
-  maxInSentenceGapSec?: number;
   pronunciationTranscriber?: PronunciationTranscriber;
   /** True when the synthesizer carries no speech (the tone placeholder). */
   speechless?: boolean;
@@ -511,7 +479,7 @@ export async function verifyAndPublishNarration(
 
     const finalWav = decodeWav(await fs.readFile(input.stagedPath));
     const flowCheck = checkNarrationFlow(finalWav.samples, finalWav.sampleRate, narrationSentenceSpans(input.segments), {
-      maxGapSec: input.maxInSentenceGapSec ?? DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
+      maxGapSec: DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
     });
     if (!flowCheck.passed) throw new NarrationFlowError(flowCheck);
 
@@ -616,7 +584,6 @@ export async function produceAudioPipeline(
   const segmentTexts = splitScriptIntoSegments(script);
   const gapMs = options?.gapMs ?? DEFAULT_ASSEMBLE_OPTIONS.segmentGapMs;
   const chapterGapMs = options?.chapterGapMs ?? DEFAULT_ASSEMBLE_OPTIONS.chapterGapMs;
-  const chunkGapMs = options?.chunkGapMs ?? DEFAULT_ASSEMBLE_OPTIONS.chunkGapMs;
 
   let chapterStarts: boolean[] | undefined;
   if (options?.isChapterStart) {
@@ -650,12 +617,11 @@ export async function produceAudioPipeline(
   }
   console.error(`[narration] synthesizing ${segmentTexts.length} segment(s) with ${backend.name}${stretch !== 1 ? ` at ${stretch}x (pitch-preserving stretch)` : ""}`);
 
-  const lexicon = mergePronunciationLexicon(options?.pronunciationLexicon);
+  const lexicon = DEFAULT_PRONUNCIATION_LEXICON;
   const compactInternalPauses = options?.compactInternalPauses ?? DEFAULT_ASSEMBLE_OPTIONS.compactInternalPauses;
-  const maxInSentenceGapSec = options?.maxInSentenceGapSec ?? DEFAULT_MAX_IN_SENTENCE_GAP_SEC;
 
   let segmentChunks: PcmChunk[][];
-  let lineCounts: { recorded: number; reused: number } | undefined;
+  let lineCounts: { recorded: number; reused: number };
   try {
     const synthesized = await synthesizeSegments(
       segmentTexts,
@@ -668,7 +634,7 @@ export async function produceAudioPipeline(
     );
     segmentChunks = synthesized.chunks;
     lineCounts = synthesized.lines;
-    if (lineCounts) console.error(`[narration] ${lineCounts.recorded} line(s) recorded, ${lineCounts.reused} reused`);
+    console.error(`[narration] ${lineCounts.recorded} line(s) recorded, ${lineCounts.reused} reused`);
   } finally {
     await backend.close?.();
   }
@@ -679,7 +645,6 @@ export async function produceAudioPipeline(
     segmentGapMs: gapMs,
     chapterGapMs,
     isChapterStart: chapterStarts,
-    chunkGapMs,
     compactInternalPauses,
   };
 
@@ -723,7 +688,6 @@ export async function produceAudioPipeline(
     segments: assembled.segments,
     lexicon,
     cleanup: options?.cleanup,
-    maxInSentenceGapSec,
     pronunciationTranscriber: options?.pronunciationTranscriber,
     speechless: backend.name === "tone",
     language: options?.language,
@@ -744,7 +708,7 @@ export async function produceAudioPipeline(
     voice: backend.voice ?? null,
     speed: backend.speed ?? null,
     ...(stretch !== 1 ? { timeStretch: stretch } : {}),
-    ...(lineCounts ? { lines: lineCounts } : {}),
+    lines: lineCounts,
     cleanup,
     flowCheck,
     pronunciationCheck,
@@ -784,8 +748,6 @@ import { generateRelationshipAwareCanvas, type ConceptEntity } from "./ideation/
 import { getVideosDir } from "./videoPackageLoader";
 import { execFileSyncBounded } from "./proc";
 
-export { buildAtempoFilter };
-
 /**
  * The part of a narration result a film is built from: the spoken segments and their
  * durations. Narrowed from ProduceAudioResult so callers (and tests) can construct a film
@@ -801,7 +763,6 @@ export function buildFilmFromAudioResult(
   title: string,
   audioResult: FilmTimingSpine,
   options?: {
-    music?: { src: string; volume?: number; duckUnderVoiceover?: boolean };
     sfx?: Array<{ timeSec: number; src: string; volume?: number }>;
   },
 ): Film {
@@ -864,7 +825,6 @@ export function buildFilmFromAudioResult(
     shots,
     voiceover: { src: "voiceover.wav", volume: 1, durationSec: audioResult.totalAudioDuration },
     captions: "bottom",
-    ...(options?.music ? { music: options.music } : {}),
     ...(options?.sfx ? { sfx: options.sfx } : {}),
   };
 

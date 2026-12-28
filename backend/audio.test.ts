@@ -18,13 +18,12 @@ import {
   buildFilmFromAudioResult,
   retimeAudioSync,
   ensureRetimedAudio,
-  buildAtempoFilter,
   resolveAudioSourcePath,
   normalizeNarrationLoudness,
   NARRATION_LOUDNESS_TARGET,
 } from "./audio";
 import { measureLoudness } from "./review/media";
-import { getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";
+import { buildAtempoFilter, getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";
 import { decodeWav } from "./pcm";
 import { PCM_SAMPLE_RATE, type TtsBackend } from "./tts";
 import { ensureFixtureAudio } from "./testSupport/fixtureAudio";

@@ -18,7 +18,7 @@ import { compileDesign } from "./compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "./cues";
 import { designSpecSchema, type DesignSpec } from "./spec";
-import { bindDesignLook, checkDesignAgainstLook } from "./build";
+import { bindDesignLook } from "./build";
 import { parseLookPlan } from "../lookPlan/schema";
 
 const PKG = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
@@ -59,7 +59,7 @@ test("DesignSpec: planned scene motion must start within 0.4s of its spoken cue"
   const focusedPlan = { ...plan, film: { ...plan.film, camera: [], cast: plan.film.cast.map((item) => ({ ...item, changes: item.changes.filter((change) => change.at === shot.id) })) }, shots: [shot] };
   const design = spec();
   design.clips = [];
-  const failed = checkDesignAgainstLook(base(), design, words(), PKG, focusedPlan);
+  const failed = bindDesignLook(base(), design, words(), PKG, focusedPlan).errors;
   assert.ok(failed.some((error) => error.includes(`look scene shot "${shot.id}" cue "${shot.cue}"`)), failed.join("\n"));
 
   const castId = shot.carries[0];
@@ -75,7 +75,7 @@ test("DesignSpec: planned scene motion must start within 0.4s of its spoken cue"
     start: `${shot.id}:"${shot.cue}"`,
     end: `${shot.id}@0.5`,
   }];
-  const passed = checkDesignAgainstLook(base(), design, words(), PKG, focusedPlan);
+  const passed = bindDesignLook(base(), design, words(), PKG, focusedPlan).errors;
   assert.deepEqual(passed, []);
 });
 

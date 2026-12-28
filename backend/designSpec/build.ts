@@ -147,11 +147,6 @@ export function bindDesignLook(film: Film, spec: DesignSpec, words: TimedWord[],
   return bindLookContract(film, spec, plan, { idsByAsset, cues, choices: readVisualChoices(film.id)?.shots ?? {}, collapsed: options.collapsed });
 }
 
-// Preserves the existing validation interface while deriving its errors from the contract ledger.
-export function checkDesignAgainstLook(film: Film, spec: DesignSpec, words: TimedWord[], pkg: string, plan: LookPlan, options: { collapsed?: ReadonlyMap<string, number> } = {}): string[] {
-  return bindDesignLook(film, spec, words, pkg, plan, options).errors;
-}
-
 function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
   fs.mkdirSync(designDir(filmId), { recursive: true });
   if (status.ledger) fs.writeFileSync(path.join(designDir(filmId), "plan-ledger.json"), JSON.stringify(status.ledger, null, 2) + "\n");

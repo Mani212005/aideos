@@ -13,7 +13,7 @@ import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from 
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
 import { checkFilmDesign, narratorContext, type DesignFinding } from "../designCheck/designCheck";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
-import { checkDesignAgainstLook } from "../designSpec/build";
+import { bindDesignLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
@@ -222,7 +222,7 @@ export function compileReel(input: {
     // Shared shot overrides must retain footage already assembled onto the long film.
     reel = { ...reel, shots: reel.shots.map((shot) => withLongFootage(shot, long.shots.find((s) => s.id === shot.id))) };
     if (keptLook) {
-      const errors = checkDesignAgainstLook(reel, prepared.spec, words, pkg, keptLook, { collapsed });
+      const errors = bindDesignLook(reel, prepared.spec, words, pkg, keptLook, { collapsed }).errors;
       if (errors.length) return { errors, findings: [] };
     }
   } else if (spec?.soundtrack) {

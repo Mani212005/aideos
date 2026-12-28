@@ -37,7 +37,7 @@ function step(program: string, args: string[], label: string): void {
 }
 
 // Puts one weight file in place: kept when already right, copied from an earlier local install, otherwise downloaded.
-async function placeWeights(name: string, expected: string, say: (line: string) => void): Promise<void> {
+async function placeWeights(name: string, expected: string): Promise<void> {
   const target = path.join(ENHANCER_HOME, "weights", "enhancer_stage2", name);
   if (fs.existsSync(target) && await sha256(target) === expected) return;
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -45,11 +45,11 @@ async function placeWeights(name: string, expected: string, say: (line: string) 
   const earlier = path.join(os.homedir(), ".aideos/voice-booth-venv/lib/python3.11/site-packages/resemble_enhance/model_repo/enhancer_stage2", name);
   try {
     if (fs.existsSync(earlier) && await sha256(earlier) === expected) {
-      say(`Copying ${name} from the earlier local install`);
+      console.log(`Copying ${name} from the earlier local install`);
       // A clone shares disk blocks where the file system can, and still survives removal of the original.
       fs.copyFileSync(earlier, part, fs.constants.COPYFILE_FICLONE);
     } else {
-      say(`Downloading ${name}`);
+      console.log(`Downloading ${name}`);
       const response = await fetch(`${MODEL_URL}/${name}`);
       if (!response.ok || !response.body) throw new Error(`Download of ${name} failed with status ${response.status}`);
       await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), fs.createWriteStream(part));
@@ -62,7 +62,7 @@ async function placeWeights(name: string, expected: string, say: (line: string) 
 }
 
 // Installs or repairs the enhancer. The ready marker goes away first and comes back only after the self test passed.
-export async function setupEnhancer(say: (line: string) => void = console.log): Promise<string> {
+export async function setupEnhancer(): Promise<string> {
   const ready = path.join(ENHANCER_HOME, READY_FILE);
   const python = path.join(ENHANCER_HOME, "bin", "python");
   if (!fs.existsSync(ready)) {
@@ -75,13 +75,13 @@ export async function setupEnhancer(say: (line: string) => void = console.log): 
   }
   fs.rmSync(ready, { force: true });
   if (!fs.existsSync(python)) {
-    say(`Creating ${ENHANCER_HOME}`);
+    console.log(`Creating ${ENHANCER_HOME}`);
     step("uv", ["venv", "--allow-existing", "--python", "3.11", ENHANCER_HOME], "Creating the Python environment (needs uv: https://docs.astral.sh/uv)");
   }
-  say("Installing pinned packages");
+  console.log("Installing pinned packages");
   step("uv", ["pip", "install", "--python", python, "--no-deps", "-r", path.join(__dirname, "enhancer-requirements.txt")], "Installing packages");
-  for (const [name, expected] of Object.entries(WEIGHTS)) await placeWeights(name, expected, say);
-  say("Testing the enhancer on one second of sound");
+  for (const [name, expected] of Object.entries(WEIGHTS)) await placeWeights(name, expected);
+  console.log("Testing the enhancer on one second of sound");
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "voice-enhancer-"));
   try {
     const input = path.join(work, "in.wav");
