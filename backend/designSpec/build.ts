@@ -44,6 +44,7 @@ import { designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
+import { readTimedWords } from "../timedWords";
 
 
 /** The outcome of one build, as written to design/status.json. */
@@ -109,7 +110,7 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
-    const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+    const words = readTimedWords(wordsFile);
     const cues = createCues(narrationTimingForFilm(film, words), film.fps);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
@@ -272,8 +273,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     }
   } catch (error) { return fail([error instanceof Error ? error.message : String(error)]); }
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = buildFilm.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+  const words = buildFilm.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
 
   // Legacy packages without a plan still build; new production runs always require one first.
   let lookPlan: LookPlan | undefined;
@@ -412,7 +412,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       if (reelFilm) {
         const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
         const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
-        const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
+        const reelWords = readTimedWords(reelWordsFile);
         const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.

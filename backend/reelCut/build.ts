@@ -39,6 +39,7 @@ import { spliceOptionsFor, type CameraGlideLimits } from "./splice";
 import { assertReelCap, reelBudgetFor, reelSourceFingerprint, ShortClashError, withShortEdits, writeReelFilm } from "./store";
 import { withLongEdits } from "../filmEdits";
 import { readUneditedFilm } from "../pipeline/filmStore";
+import { readTimedWords } from "../timedWords";
 
 /** The design check's own camera limits, handed to the splice so a stretched glide is planned against the rule that will judge it. */
 const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: CAMERA_PAN_CEILING, panAccelWidthsPerSec2: CAMERA_PAN_ACCEL_CEILING, zoomStepPerFrame: CAMERA_ZOOM_STEP_CEILING };
@@ -273,7 +274,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
           const spec = designSpecSchema.parse(JSON.parse(fs.readFileSync(specFile, "utf8")));
           if (spec.soundtrack) {
             const wordsFile = path.join(pkg, "voiceover_words.json");
-            const words: TimedWord[] = fs.existsSync(wordsFile) ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+            const words = readTimedWords(wordsFile);
             const cues = createCues(narrationTimingForFilm(long, words), long.fps);
             reelFilm = { ...long, soundtrack: resolveSoundtrack(spec.soundtrack, cues, long, "reel") };
           }
