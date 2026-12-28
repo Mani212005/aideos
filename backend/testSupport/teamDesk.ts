@@ -12,7 +12,6 @@ import type test from "node:test";
 import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
 import type { runSeat } from "../agentRun/seatRun";
-import { REPO_ROOT } from "../paths";
 import { FILMS_DIR } from "../pipeline/filmStore";
 import { readBody, sendJson } from "../server/http";
 import { handleTeamRoute } from "../team/routes";
@@ -20,16 +19,9 @@ import { TeamRunner, type TeamRunnerDeps } from "../team/teamRunner";
 import { TeamStore } from "../team/teamStore";
 import type { Work } from "../team/types";
 import { getVideosDir } from "../videoPackageLoader";
+import { helloScene } from "./fixtureFilms";
 
 type Outcome = Awaited<ReturnType<typeof runSeat>>;
-
-// Puts a copy of hello-scene, a film without a design, into the throwaway videos directory.
-function helloScene(film: string): void {
-  const folder = path.join(getVideosDir(), film);
-  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), folder, { recursive: true });
-  const file = path.join(folder, "film.json");
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
-}
 
 /** A Studio with a stand-in maker whose turns end when the test says so. Without a film that is there already it makes a small one. */
 export async function teamDesk(t: test.TestContext, film: string, deps: Partial<TeamRunnerDeps> = {}) {

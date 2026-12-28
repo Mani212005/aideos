@@ -1,7 +1,7 @@
 /**
  * File Description: Writes a file (JSON, text or bytes) whole or not at all, through a temp file and a rename. It sits below the stores that save records, so any of them can use it without importing the others.
  * Inputs and outputs: a file path and a JSON value, text or bytes -> the file on disk, never half written.
- * Used by: backend/designSpec/buildRecord.ts, backend/designSpec/build.ts, backend/channels/store.ts, backend/vision/store.ts, backend/reelCut/build.ts, backend/filmApproval/record.ts.
+ * Used by: backend/designSpec/buildRecord.ts, backend/designSpec/build.ts, backend/channels/store.ts, backend/vision/store.ts, backend/reelCut/build.ts, backend/filmApproval/record.ts, backend/pipeline/filmStore.ts.
  */
 
 import fs from "node:fs";
