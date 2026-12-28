@@ -9,10 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
 import { journey } from "./harness";
-import { SCENE_BEATS, sceneScript, journeyRequest, writeSceneDesign } from "./sceneFilm";
-import { buildDesign } from "../designSpec/build";
+import { designedSceneFilm, SCENE_BEATS, sceneScript } from "./sceneFilm";
 import { keptOwnNarration } from "../audio";
-import { decodeWav, encodeWav } from "../pcm";
+import { decodeWav } from "../pcm";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import type { ProductionRequest } from "../pipeline/types";
 import { attachVoiceBoothTake, type VoiceBoothAttachResult } from "../preview/voiceBoothRoutes";
@@ -22,6 +21,7 @@ import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { buildTimeline } from "../../src/dl/camera";
 import { sha256File } from "../sha256";
+import { boothTake } from "../testSupport/boothTake";
 
 const RATE = 48000;
 const packageOf = (slug: string) => path.join(getVideosDir(), slug);
@@ -34,24 +34,9 @@ after(() => slugs.forEach((slug) => fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`)
 
 // Records made-up lines (a tone for every word, slower than the computer voice) as a finished Booth take and returns its id, audio and word times.
 function record(slug: string, lines: string[], hz: number) {
-  const words: Array<{ word: string; start: number; end: number }> = [];
-  let clock = 0.3;
-  for (const line of lines) {
-    for (const word of line.split(" ")) {
-      words.push({ word, start: clock, end: clock + 0.45 });
-      clock += 0.5;
-    }
-    clock += 0.6;
-  }
-  const samples = new Float32Array(Math.round(clock * RATE));
-  for (const { start, end } of words) for (let i = Math.round(start * RATE); i < end * RATE; i += 1) samples[i] = 0.2 * Math.sin((2 * Math.PI * hz * i) / RATE);
   const takeId = `long-20261225T12000${takes}Z-abcde${takes}`;
   takes += 1;
-  const dir = path.join(packageOf(slug), "voice-booth", "takes", takeId);
-  fs.mkdirSync(dir, { recursive: true });
-  const master = encodeWav(samples, RATE);
-  fs.writeFileSync(path.join(dir, "master.wav"), master);
-  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording" }));
+  const { dir, master, words } = boothTake(packageOf(slug), takeId, lines, hz);
   fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(path.join(dir, "master.wav")), words }));
   return { takeId, master, use: (): Promise<VoiceBoothAttachResult> => attachVoiceBoothTake({ filmId: slug, takeId, align: () => words }) };
 }
@@ -59,15 +44,10 @@ function record(slug: string, lines: string[], hz: number) {
 // Makes a designed film in the computer voice and returns the request that made it.
 async function filmInComputerVoice(slug: string): Promise<ProductionRequest> {
   slugs.push(slug);
-  const request = journeyRequest(slug, { formats: ["long"], stopAfter: "assemble" });
-  await runProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(slug, (design) => {
+  return designedSceneFilm(slug, (design) => {
     // The packet keeps travelling through a longer spoken lead-in until the arrival cue.
     design.clips.find((clip: { id: string }) => clip.id === "packet-travel").end = 'beat-02:"arrives"';
   });
-  assert.equal(buildDesign(slug, "hand-built").state, "passed");
-  assert.equal((await runProduction(request)).status, "stopped");
-  return request;
 }
 
 // The frame the packet starts moving into the dock, and the frame the voice says "arrives".

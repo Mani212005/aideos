@@ -13,7 +13,8 @@ import { picturePath, pictureType } from "../studioChat/store";
 import { MAX_COMMENTS_SENT } from "../studioChat/types";
 import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
-import { afterFailedBuild, type Content, guarded, MAX_FIND_BYTES, registerFilmFileTools, reply } from "./filmFileTools";
+import { afterFailedBuild, MAX_FIND_BYTES, registerFilmFileTools } from "./filmFileTools";
+import { type Content, guarded, reply } from "./reply";
 import { registerTakeTools } from "./takeTools";
 import { registerSpokenLineTool } from "./wordTools";
 

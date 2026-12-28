@@ -25,14 +25,14 @@ export interface OpenBuildRequest {
   openedAt: string;
 }
 
-// The design folder of a film package.
-function designFolder(filmId: string): string {
+/** The design folder of a film package. */
+export function designDir(filmId: string): string {
   return path.join(resolvePackageDir(filmId), "design");
 }
 
 // The file holding the film's open request.
 function requestFile(filmId: string): string {
-  return path.join(designFolder(filmId), "request.json");
+  return path.join(designDir(filmId), "request.json");
 }
 
 /** A new request id. */

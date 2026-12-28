@@ -648,7 +648,7 @@ export function applyEditProgram(
       applied.push(op);
       warnings.push(...result.warnings);
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = errorMessage(err);
       rejected.push({ op, reason: errorMsg });
 
       recordTraceStep({

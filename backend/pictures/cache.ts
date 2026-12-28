@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "../fsAtomic";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { readPngHeader } from "./png";
 import { composePicturePrompt, type PictureAspect, type PictureRole } from "./policy";
@@ -175,21 +176,13 @@ function nextPictureTake(takes: PictureTake[]): number {
   return takes.reduce((max, t) => Math.max(max, t.take), 0) + 1;
 }
 
-/** Writes a file inside a package atomically (a temporary file in the same folder, then one rename). */
-function writeAtomic(pkgDir: string, rel: string, data: string | Uint8Array): void {
-  const target = path.join(pkgDir, rel);
-  const tmp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, data);
-  fs.renameSync(tmp, target);
-}
-
 /** Copies the image and record currently under a fingerprint to sha256-suffixed archive names when not already kept. */
 function archiveCurrent(pkgDir: string, fingerprint: string, sha256: string): void {
   const files = pictureFiles(fingerprint);
   const archived = archivedPictureFiles(fingerprint, sha256);
-  if (!fs.existsSync(path.join(pkgDir, archived.png))) writeAtomic(pkgDir, archived.png, fs.readFileSync(path.join(pkgDir, files.png)));
+  if (!fs.existsSync(path.join(pkgDir, archived.png))) writeFileAtomic(path.join(pkgDir, archived.png), fs.readFileSync(path.join(pkgDir, files.png)));
   if (fs.existsSync(path.join(pkgDir, files.record)) && !fs.existsSync(path.join(pkgDir, archived.record))) {
-    writeAtomic(pkgDir, archived.record, fs.readFileSync(path.join(pkgDir, files.record)));
+    writeFileAtomic(path.join(pkgDir, archived.record), fs.readFileSync(path.join(pkgDir, files.record)));
   }
 }
 
@@ -205,7 +198,7 @@ export function putPicturesBack(copy: string, pkgDir: string): void {
     const now = storedPictureSha256(pkgDir, fingerprint);
     if (now) archiveCurrent(pkgDir, fingerprint, now);
   }
-  for (const name of changed) writeAtomic(pkgDir, `${PICTURE_DIR}/${name}`, fs.readFileSync(path.join(copy, name)));
+  for (const name of changed) writeFileAtomic(path.join(pkgDir, `${PICTURE_DIR}/${name}`), fs.readFileSync(path.join(copy, name)));
 }
 
 /**
@@ -223,8 +216,8 @@ export function selectPictureTake(pkgDir: string, request: PictureRequest, take:
   const now = takes.find((t) => t.current);
   if (now) archiveCurrent(pkgDir, fingerprint, now.record.sha256);
   const source = archivedPictureFiles(fingerprint, chosen.record.sha256);
-  writeAtomic(pkgDir, files.png, fs.readFileSync(path.join(pkgDir, source.png)));
-  writeAtomic(pkgDir, files.record, fs.readFileSync(path.join(pkgDir, source.record)));
+  writeFileAtomic(path.join(pkgDir, files.png), fs.readFileSync(path.join(pkgDir, source.png)));
+  writeFileAtomic(path.join(pkgDir, files.record), fs.readFileSync(path.join(pkgDir, source.record)));
   const after = listPictureTakes(pkgDir, request).find((t) => t.take === take && t.current);
   if (!after) throw new Error(`take ${take} could not be made current; its files are still under ${PICTURE_DIR}/${fingerprint}.${chosen.record.sha256}.*`);
   return after;
@@ -296,8 +289,8 @@ export function storePicture(
   };
   const dir = path.join(pkgDir, PICTURE_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  writeAtomic(pkgDir, files.png, png);
-  writeAtomic(pkgDir, files.record, `${JSON.stringify(record, null, 2)}\n`);
+  writeFileAtomic(path.join(pkgDir, files.png), png);
+  writeFileAtomic(path.join(pkgDir, files.record), `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
 

@@ -14,7 +14,7 @@ import { hasVoice, planSpokenLine } from "../spokenLine";
 import { scriptLines } from "../storyScript";
 import type { SpokenLinePlan } from "../studioChat/types";
 import { MAX_WRITE_BYTES, resolveFilmFile } from "./designTools";
-import { guarded, reply } from "./filmFileTools";
+import { guarded, reply } from "./reply";
 
 /** The file with the words of a film. */
 export const SCRIPT = "script.md";
