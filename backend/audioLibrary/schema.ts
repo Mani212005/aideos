@@ -90,7 +90,7 @@ export function parseAudioLibrary(raw: unknown): AudioLibrary {
 }
 
 /** Longest library effect a score lays by itself, in source seconds (the owner's rule of 2026-12-24 for the canvas scorer and the cinema planner alike). */
-export const AUTOMATIC_FOLEY_MAX_SEC = 4;
+const AUTOMATIC_FOLEY_MAX_SEC = 4;
 
 /** The effects a score may lay by itself, by id: recorded foley only (paper, latch, click, soft whoosh), never synthesized or tech sounds, with no credit line, and short (owner, 2026-12-24). */
 export function automaticFoley(items: readonly AudioItem[]): AudioItem[] {
