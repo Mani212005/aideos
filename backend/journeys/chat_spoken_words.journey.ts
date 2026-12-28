@@ -16,7 +16,7 @@ import type { Film } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
 import { decodeWav } from "../pcm";
 import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
-import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
+import { attachVoiceBoothTake } from "../audio/voiceBooth/attachTake";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
 import { StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
