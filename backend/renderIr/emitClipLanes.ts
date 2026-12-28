@@ -9,7 +9,7 @@
  * comes from the caller.
  * Inputs and outputs: a film, its timeline, the delivery numbers and a footage prober -> the footage sound clips, and the
  * reasons a film's imported video clips are not drawn natively yet.
- * Used by: backend/renderIr/emit.ts (nativeSupport), backend/renderIr/emitAudio.ts (resolveAudio).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitAudio.ts (resolveAudio).
  */
 
 import type { Film } from "../../src/dl/schema";

@@ -1,7 +1,7 @@
 /**
  * File Description: Lays out the Distribution device (src/dl/devices.tsx `Distribution`, native serif slice) for the Render IR overlay: an optional italic-serif prompt (the blank `___` in ink), one bar row per item sorted by probability (mono label right-aligned in a 90 px column, a sunken track with its fill growing with the entrance, mono value), the "sampled" chip that lands after the bars (the label chip and the winner in the italic serif) and an optional label-style note. Chrome pixel-snaps every box, so each growing fill is one snapped rect per distinct width, shown for the frames that width lasts. Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: a Distribution block, the frame context and the room the column gives it -> the block's height and its entering group of rects and text nodes.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { EXPO, MS, frames } from "../../src/dl/motion";
