@@ -19,9 +19,8 @@ import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
 import { createMcpServer } from "../mcp/server";
-import { filmEditState } from "../filmAcceptance/store";
-import { FILMS_DIR, readStoredFilm, restoreFilmFile, writeFilm } from "../pipeline/filmStore";
-import { filmFromModule } from "../pipeline/generatedFiles";
+import { acceptancePath, filmEditState } from "../filmAcceptance/store";
+import { readStoredFilm, restoreFilmFile, writeFilm } from "../pipeline/filmStore";
 import { startEditor } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey, REPO_ROOT } from "./harness";
@@ -106,7 +105,6 @@ async function withTwoWriters(slug: string, body: (desk: Desk) => Promise<void>,
     await mcp.close();
     studio.stop();
     fs.rmSync(pkg, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
   }
 }
 
@@ -143,7 +141,7 @@ journey("Two writers: an agent edit to the thing the owner just changed is refus
   });
 });
 
-journey("Studio reports a moved film.json without recreating it from the generated copy", async () => {
+journey("Studio reports a moved film.json without recreating it", async () => {
   await withTwoWriters("clash-moved", async (desk) => {
     await desk.ownerSaves((film) => ({ ...film, title: "Before the move" }));
     const { film, rev } = await desk.read();
@@ -189,28 +187,29 @@ journey("Two writers: a Studio save based on an older film is refused with the f
   });
 });
 
-journey("Two writers: a second writer cannot step in between a film and the copies written beside it", async () => {
+journey("Two writers: a second writer cannot step in between a film and the record of its revision", async () => {
   await withTwoWriters("clash-race", async (desk) => {
-    const pkg = path.dirname(desk.filmFile), shadow = path.join(FILMS_DIR, "clash-race.ts");
+    const pkg = path.dirname(desk.filmFile);
     // Saves the film the way any program on this machine does.
     const save = (title: string) => { const { film, rev } = readStoredFilm("clash-race")!; writeFilm("clash-race", { ...film, title }, { owner: true, baseRev: rev }); };
-    const write = fs.writeFileSync;
+    const rename = fs.renameSync;
     let tried = 0;
-    // The moment the first save writes one of the copies, the second one starts, if the lock on the film lets it.
-    fs.writeFileSync = ((file: fs.PathOrFileDescriptor, ...rest: [string, fs.WriteFileOptions?]) => {
-      if (tried === 0 && file === shadow) {
+    // Try to enter after the manifest lands but before the store records its hash.
+    fs.renameSync = (from, to) => {
+      if (tried === 0 && to === acceptancePath(pkg)) {
         tried++;
+        assert.equal(onDisk(desk.filmFile).title, "The first save");
         if (!lockfile.checkSync(pkg, { realpath: false, lockfilePath: path.join(pkg, ".film.lock") })) save("The second save");
       }
-      write(file, ...rest);
-    }) as typeof fs.writeFileSync;
+      rename(from, to);
+    };
     try {
       save("The first save");
     } finally {
-      fs.writeFileSync = write;
+      fs.renameSync = rename;
     }
-    assert.equal(tried, 1, "the first save writes its shadow copy");
-    assert.equal(filmFromModule(fs.readFileSync(shadow, "utf8")).title, onDisk(desk.filmFile).title, "the shadow copy is the film on disk");
+    assert.equal(tried, 1, "the first save records its hash");
+    assert.equal(onDisk(desk.filmFile).title, "The first save");
     assert.equal(filmEditState(pkg), "clean", "the film on disk is known as a tool's own, not as a hand edit");
   });
 });

@@ -87,9 +87,7 @@ async function startBrollJob(filmId: string, shotId: string, promptText: string,
           record.progress = 1;
           record.finishedAt = Date.now();
 
-          // Auto-wire footage into the film so it persists immediately. videos/<id>/film.json
-          // is the authoritative copy the editor reads; the store keeps the generated
-          // src/dl/films/<id>.ts shadow in step with it.
+          // Wire footage into the package immediately so the editor sees it on reload.
           try {
             wireStudioFootage(filmId, shotId, relPath, promptText);
             traceBus.recordStep({

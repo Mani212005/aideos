@@ -7,12 +7,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after } from "node:test";
 import { journey } from "./harness";
 import { designedSceneFilm, SCENE_BEATS, sceneScript } from "./sceneFilm";
 import { keptOwnNarration } from "../audio";
 import { decodeWav } from "../pcm";
-import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
+import { readFilm } from "../pipeline/filmStore";
 import type { ProductionRequest } from "../pipeline/types";
 import { attachVoiceBoothTake } from "../audio/voiceBooth/attachTake";
 import type { VoiceBoothAttachResult } from "../audio/voiceBooth/boothTypes";
@@ -29,9 +28,6 @@ const packageOf = (slug: string) => path.join(getVideosDir(), slug);
 const voiceOf = (slug: string) => fs.readFileSync(path.join(packageOf(slug), "voiceover.wav"));
 const secondsOf = (slug: string) => readFilm(slug)!.shots.reduce((sum, shot) => sum + shot.dur, 0);
 let takes = 0;
-const slugs: string[] = [];
-// A generated film left behind would be read as the film of the next run's empty package.
-after(() => slugs.forEach((slug) => fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true })));
 
 // Records made-up lines (a tone for every word, slower than the computer voice) as a finished Booth take and returns its id, audio and word times.
 function record(slug: string, lines: string[], hz: number) {
@@ -44,7 +40,6 @@ function record(slug: string, lines: string[], hz: number) {
 
 // Makes a designed film in the computer voice and returns the request that made it.
 async function filmInComputerVoice(slug: string): Promise<ProductionRequest> {
-  slugs.push(slug);
   return designedSceneFilm(slug, (design) => {
     // The packet keeps travelling through a longer spoken lead-in until the arrival cue.
     design.clips.find((clip: { id: string }) => clip.id === "packet-travel").end = 'beat-02:"arrives"';

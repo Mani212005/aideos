@@ -4,8 +4,7 @@
  * that made it: that the manifest parses,
  * that its scene passes the scene engine's node-side validation against the fixture's SVG assets,
  * that the film renders identically twice, that the narration
- * recorded in the manifest is the narration that was measured, and that the generated shadow is
- * rebuilt from the manifest.
+ * recorded in the manifest is the narration that was measured, and that the renderer gets the manifest.
  * Inputs and outputs: still-talking video package fixtures -> regression test assertions.
  * Used by: npm test.
  */
@@ -21,11 +20,10 @@ import { validateSceneWithNodeAssets } from "./scene/validateSceneNode";
 import { compileScene } from "../src/dl/scene/compile";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { renderFrameSvgMarkup } from "./scene/renderStill";
-import { ensureGenerated } from "./pipeline/generatedFiles";
+import { resolveRenderTarget } from "./renderArgs";
 import { BEATS } from "../test_fixtures/stillTalking/beats";
 import { getVideosDir } from "./videoPackageLoader";
 
-const ROOT = path.resolve(__dirname, "..");
 const PACKAGE_DIR = path.join(getVideosDir(), "still-talking");
 
 /** Reads the shipped manifest, which is the authoritative description of the film. */
@@ -92,15 +90,7 @@ test("still-talking: the same frame renders identically twice", () => {
   }
 });
 
-test("still-talking: the generated shadow is rebuilt from the manifest", () => {
+test("still-talking: the renderer receives the film in the manifest", () => {
   const filmJson = fs.readFileSync(path.join(PACKAGE_DIR, "film.json"), "utf8");
-  ensureGenerated();
-  const shadow = fs.readFileSync(path.join(ROOT, "src/dl/films/still-talking.ts"), "utf8");
-  const shadowJson = shadow.match(/=\s*(\{[\s\S]*\})\s*;/);
-  assert.ok(shadowJson, "The generated shadow module must hold the film as plain JSON");
-  assert.deepEqual(
-    JSON.parse(shadowJson[1]),
-    JSON.parse(filmJson),
-    "src/dl/films/still-talking.ts was not regenerated from film.json",
-  );
+  assert.deepEqual(resolveRenderTarget("still-talking").film, JSON.parse(filmJson));
 });

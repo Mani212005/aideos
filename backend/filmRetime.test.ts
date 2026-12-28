@@ -13,7 +13,7 @@ import { buildTimeline } from "../src/dl/camera";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { encodeWav } from "./pcm";
 import { retimeFilm } from "./filmRetime";
-import { ensureGenerated, readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
 import { attachVoiceBoothTake } from "./audio/voiceBooth/attachTake";
 import { boothTake } from "./testSupport/boothTake";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
@@ -33,11 +33,7 @@ const line = (what: string) => `Now the ${what} moves slowly over the whole tabl
 // A film of three scenes with an earlier voice and the record of what AIDeos made; the last scene's line was changed in the film since.
 function spokenFilm(t: test.TestContext, slug: string) {
   const base = loadFixtureFilm("fixture-canvas-a"), pkg = path.join(getVideosDir(), slug);
-  t.after(() => {
-    removeFilmPackage(slug);
-    // A save in the Studio made this film the open one.
-    ensureGenerated();
-  });
+  t.after(() => removeFilmPackage(slug));
   const shots = [0, 1, 2].map((i) => ({ ...base.shots[Math.min(i, base.shots.length - 1)], id: `s${i}`, dur: 6, scriptText: `Old line ${i}.`, ...(i === 0 ? { move: "cut" as const } : {}) }));
   const film = { ...base, id: slug, shots, voiceover: { src: `videos/${slug}/voiceover.wav`, volume: 1, durationSec: 18 } };
   writeFixtureFilm(slug, film, { uneditedFilm: film });

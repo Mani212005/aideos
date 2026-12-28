@@ -212,7 +212,6 @@ async function main(): Promise<void> {
   // folder, so the journey never touches anyone's own videos and needs no model or key.
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-smoke-videos-"));
   environment.AIDEOS_VIDEOS_DIR = videosDir;
-  const shadow = path.join(ROOT, "src/dl/films", `${SLUG}.ts`);
   let server: Awaited<ReturnType<typeof startEditor>> | undefined;
   let page: StudioPage | undefined;
   try {
@@ -246,7 +245,6 @@ async function main(): Promise<void> {
   } finally {
     await page?.close();
     server?.stop();
-    fs.rmSync(shadow, { force: true });
     fs.rmSync(videosDir, { recursive: true, force: true });
   }
 }

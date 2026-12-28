@@ -7,8 +7,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after } from "node:test";
-import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
+import { readFilm } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
 import { designedSceneFilm } from "./sceneFilm";
@@ -16,7 +15,6 @@ import { inStudio } from "../testSupport/inStudio";
 
 const SLUG = "undo-asks";
 const packageDir = () => path.join(getVideosDir(), SLUG);
-after(() => fs.rmSync(path.join(FILMS_DIR, `${SLUG}.ts`), { force: true }));
 
 /** Everything a change can touch: the film, its design with the look in words, its drawings and its voice. */
 function filesNow(): Record<string, string> {

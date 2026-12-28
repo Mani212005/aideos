@@ -103,12 +103,8 @@ export default defineConfig({
       allow: ['..', ...(audioLibraryOverride ? [path.dirname(path.resolve(audioLibraryOverride))] : [])]
     },
     watch: {
-      // Saving a film rewrites its generated module and package manifest. Those are data, not
-      // editor source, so watching them would hot-reload the page on every autosave and throw the
-      // user back to the first stage mid-edit.
+      // Watching package data would reload the page on every autosave and interrupt editing.
       ignored: [
-        path.resolve(__dirname, '../src/dl/films/**'),
-        path.resolve(__dirname, '../src/dl/activeFilm.ts'),
         path.resolve(__dirname, '../videos/**'),
         path.resolve(__dirname, '../out/**'),
       ]

@@ -9,13 +9,12 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { after } from "node:test";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { buildTimeline } from "../../src/dl/camera";
 import type { Film } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
 import { decodeWav } from "../pcm";
-import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { attachVoiceBoothTake } from "../audio/voiceBooth/attachTake";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
 import { StudioPage } from "../testSupport/studioDriver";
@@ -30,8 +29,6 @@ const packageOf = (slug: string) => path.join(getVideosDir(), slug);
 const samplesOf = (slug: string) => decodeWav(fs.readFileSync(path.join(packageOf(slug), "voiceover.wav")));
 const wordsOf = (slug: string) => (JSON.parse(fs.readFileSync(path.join(packageOf(slug), "voiceover_words.json"), "utf8")) as { words: Array<{ word: string; punctuated_word?: string; start: number; end: number }> }).words;
 const shown = (film: Film) => captionWordsForFilm(film).map((word) => word.text).join(" ");
-const slugs: string[] = [];
-after(() => slugs.forEach((slug) => fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true })));
 
 /** Every file that says what the film is and what it says. */
 function filesOf(slug: string): Record<string, string> {
@@ -41,7 +38,6 @@ function filesOf(slug: string): Record<string, string> {
 
 // Makes a designed film in the stand-in computer voice.
 async function designedFilm(slug: string): Promise<void> {
-  slugs.push(slug);
   await designedSceneFilm(slug);
 }
 

@@ -12,8 +12,7 @@ import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPre
 import { createPreviewEngine, PreviewRequestError, PreviewSessionGone, type PreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal } from "./previewWorker";
 import { filmPicture } from "./filmPicture";
-import { readStoredFilm } from "../pipeline/filmStore";
-import { FILM_ID } from "../pipeline/generatedFiles";
+import { FILM_ID, readStoredFilm } from "../pipeline/filmStore";
 import { isLocalStudioPage } from "../studioApiGuard";
 
 /** What the routes borrow from the Studio server. */

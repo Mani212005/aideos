@@ -30,10 +30,8 @@ import {
   readActiveFilmSource,
   restoreActiveFilmSource,
   VIDEOS_DIR,
-  FILMS_DIR,
   undoFilm,
 } from "./filmStore";
-import { filmModule } from "./generatedFiles";
 import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
@@ -227,7 +225,7 @@ test("buildFootagePrompt: strips the marker and bans hallucinated on-screen text
   assert.ok(prompt.includes("no text"), "the frame already carries typography; the plate must not");
 });
 
-test("writeFilm keeps the package manifest and its generated shadow in sync", async () => {
+test("writeFilm persists the package manifest without a TypeScript copy", async () => {
   const slug = `probe-${Date.now().toString(36)}`;
   const { segments, shotDurations } = spine([6, 8, 9, 7, 8, 10]);
   const { film } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, { title: "Probe Film", slug });
@@ -235,14 +233,9 @@ test("writeFilm keeps the package manifest and its generated shadow in sync", as
   try {
     writeFilm(slug, film);
     const jsonPath = path.join(VIDEOS_DIR, slug, "film.json");
-    const shadowPath = path.join(FILMS_DIR, `${slug}.ts`);
     assert.ok(fs.existsSync(jsonPath), "the authoritative manifest must be written");
-    assert.ok(fs.existsSync(shadowPath), "the generated shadow must be written alongside it");
-
-    const shadow = fs.readFileSync(shadowPath, "utf8");
-    assert.ok(shadow.startsWith('import type { Film } from "../schema";'));
-    const shadowFilm = JSON.parse(shadow.match(/=\s*(\{[\s\S]*\})\s*;/)?.[1] ?? "null");
-    assert.deepEqual(shadowFilm, JSON.parse(fs.readFileSync(jsonPath, "utf8")));
+    assert.deepEqual(readFilm(slug), JSON.parse(fs.readFileSync(jsonPath, "utf8")));
+    assert.equal(fs.existsSync(path.resolve(__dirname, "../../src/dl/films", `${slug}.ts`)), false, "a save must not create a TypeScript copy");
 
     const wired = wireFootageIntoFilm(slug, film.shots[0].id, `videos/${slug}/footage/x.mp4`, "a caption");
     const inset = wired.shots[0].blocks.find((b) => b.c === "AnalogyInset");
@@ -259,7 +252,7 @@ test("writeFilm keeps the package manifest and its generated shadow in sync", as
 });
 
 // Captain's habits slice 5 (2026-11-22): a corrupt film.json is an error, never a silent read of the older shadow.
-test("readFilm refuses a corrupt film.json instead of serving the stale generated shadow", async () => {
+test("readFilm refuses a corrupt film.json and reports a missing one", async () => {
   const slug = `probe-${Date.now().toString(36)}`;
   const { segments, shotDurations } = spine([6, 8, 9, 7, 8, 10]);
   const { film } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, { title: "Probe Film", slug });
@@ -844,9 +837,8 @@ test("runProduction: a film whose folder was deleted is made anew under the same
   try {
     const request = await finishedProbeFilm(slug);
     writeFilm(slug, { ...readFilm(slug)!, title: "The title of the deleted film" }, { owner: true });
-    // The generated copy of a film lies outside its folder, so it outlives the film.
     fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true });
-    assert.ok(fs.existsSync(path.join(FILMS_DIR, `${slug}.ts`)));
+    assert.equal(readFilm(slug), null);
 
     const again = await runProduction(request);
     assert.equal(again.status, "needs_look", JSON.stringify(again.warnings));
@@ -1070,17 +1062,16 @@ test("CLI: produce leaves a package that already has a film or a recording byte 
   } finally { removeFilmPackage(slug); }
 });
 
-test("CLI: produce creates a new film when a stale generated copy remains after its folder was removed", () => {
+test("CLI: produce recreates a removed film and selects the new package", () => {
   const root = path.resolve(__dirname, "../..");
-  const slug = `probe-produce-shadow-${Date.now().toString(36)}`;
+  const slug = `probe-produce-deleted-${Date.now().toString(36)}`;
   const activeBefore = readActiveFilmSource();
   try {
     approveFixtureFilm(slug);
-    const staleShadow = parseFilm({ ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
-    fs.mkdirSync(FILMS_DIR, { recursive: true });
-    fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(staleShadow), "utf8");
     const filmFile = path.join(VIDEOS_DIR, slug, "film.json");
-    assert.equal(fs.existsSync(filmFile), false);
+    writeFilm(slug, { ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
+    fs.rmSync(filmFile);
+    assert.equal(readFilm(slug), null);
     const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
     const script = "Water falls in silence and every ripple carries the rhythm forward across the still surface of the pond.\n\n" +
       "A second drop follows close behind and widens the rings until they meet the dark edge of the frame.";
@@ -1090,7 +1081,9 @@ test("CLI: produce creates a new film when a stale generated copy remains after 
       { cwd: root, env, encoding: "utf8" },
     );
     assert.equal(run.status, 0, run.stdout + run.stderr);
-    assert.equal(fs.existsSync(filmFile), true, "produce writes the new film.json despite the stale generated shadow");
+    assert.equal(readActiveFilmSource(), slug);
+    assert.deepEqual(readFilm(slug), JSON.parse(fs.readFileSync(filmFile, "utf8")));
+    assert.notEqual(readFilm(slug)?.title, "Earlier deleted film");
     assert.equal(readFilm(slug)?.id, slug);
   } finally {
     removeFilmPackage(slug);

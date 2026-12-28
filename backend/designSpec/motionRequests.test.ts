@@ -31,7 +31,7 @@ function setup() {
   return parseFilm(JSON.parse(fs.readFileSync(path.join(PKG, "film.json"), "utf8")));
 }
 
-// Removes the throwaway package and its generated shadow module.
+// Removes the throwaway package.
 const teardown = () => removeDemo(ID);
 
 const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });

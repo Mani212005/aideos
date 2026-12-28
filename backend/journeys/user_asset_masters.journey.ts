@@ -13,7 +13,7 @@ import { declareRights } from "../assets/rights";
 import { addAsset } from "../assets/store";
 import { addClip } from "../clips/clips";
 import { checkRenderPackage } from "../nativeRenderer";
-import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
+import { readFilm } from "../pipeline/filmStore";
 import { createRenderJob, type Renderer } from "../renderJob";
 import { INTAKE_FORMS, makeClip, makeIntakeForm } from "../testSupport/assetFixtures";
 import { getVideosDir } from "../videoPackageLoader";
@@ -87,6 +87,6 @@ journey("user assets: a film whose scene plays the owner's pinned clip can be ex
     fs.rmSync(path.join(pkg, "assets", take.assetId, "master.mp4"));
     assert.notEqual(await exportUntilDrawing(slug, workDir), "drawing began");
   } finally {
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    fs.rmSync(path.join(getVideosDir(), slug), { recursive: true, force: true });
   }
 });

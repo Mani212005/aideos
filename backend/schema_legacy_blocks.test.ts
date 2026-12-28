@@ -15,7 +15,7 @@ import { blockSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } fr
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 import { getVideosDir } from "./videoPackageLoader";
-import { ensureGenerated, FILMS_DIR } from "./pipeline/generatedFiles";
+import { resolveRenderTarget } from "./renderArgs";
 import { readFilm } from "./pipeline/filmStore";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
@@ -74,10 +74,8 @@ test("legacy blocks: the editor timeline opens an old film it received unparsed"
   assert.doesNotThrow(() => validateLayeredFilm(layered));
 });
 
-test("legacy blocks: an old package reads and generates without its retired blocks", () => {
-  // readFilm serves film.json unparsed (studio, MCP tools), and the shadow is typed as Film and
-  // type-checked through activeFilm.ts, so both must hold only live blocks.
-  const slug = "legacy-blocks-shadow";
+test("legacy blocks: the store and renderer open an old film without retired blocks", () => {
+  const slug = "legacy-blocks-package";
   const pkgDir = path.join(getVideosDir(), slug);
   fs.mkdirSync(pkgDir, { recursive: true });
   fs.writeFileSync(path.join(pkgDir, "film.json"), JSON.stringify({ ...loadFixtureFilm("fixture-canvas-a"), id: slug }));
@@ -87,15 +85,12 @@ test("legacy blocks: an old package reads and generates without its retired bloc
     const kinds = blockKinds(read).flat();
     assert.ok(kinds.includes("TextReveal") && !kinds.some((kind) => (LEGACY_BLOCK_KINDS as readonly string[]).includes(kind)));
 
-    ensureGenerated();
-    const shadow = fs.readFileSync(path.join(FILMS_DIR, `${slug}.ts`), "utf8");
-    assert.ok(shadow.includes('"TextReveal"'), "the shadow keeps the live blocks");
-    for (const kind of LEGACY_BLOCK_KINDS) assert.ok(!shadow.includes(`"${kind}"`), `${kind} is dropped from the shadow`);
+    assert.deepEqual(resolveRenderTarget(slug).film, read);
   } finally {
     fs.rmSync(pkgDir, { recursive: true, force: true });
-    ensureGenerated();
   }
-  assert.ok(!fs.existsSync(path.join(FILMS_DIR, `${slug}.ts`)), "the shadow is removed with its package");
+  assert.equal(readFilm(slug), null);
+  assert.throws(() => resolveRenderTarget(slug), /No film found/);
 });
 
 test("legacy blocks: new content cannot name a retired block", () => {

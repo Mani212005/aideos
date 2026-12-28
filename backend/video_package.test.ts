@@ -1,7 +1,7 @@
 /**
- * File Description: Test suite for a video package and its generated shadow module, run against the
+ * File Description: Test suite for a video package and its manifest, run against the
  * committed sample-explainer fixture (personal videos are gitignored, so tests never read them).
- * Verifies loading, schema conformance, layer conversion, and that the shadow module is regenerated from film.json.
+ * Verifies loading, schema conformance, layer conversion, and active film selection.
  * Inputs and outputs: sample-explainer video package fixture -> package validation test assertions.
  * Used by: npm test.
  */
@@ -15,7 +15,7 @@ import path from "node:path";
 import { loadVideoPackage, getVideosDir } from "./videoPackageLoader";
 import { parseFilm } from "../src/dl/schema";
 import { validateFilmAudioAndAssets } from "../src/dl/validateFilm";
-import { ensureGenerated, readActiveFilmId, readFilm, setActiveFilm } from "./pipeline/filmStore";
+import { readActiveFilmId, readFilm, setActiveFilm } from "./pipeline/filmStore";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 
@@ -38,17 +38,18 @@ test("Video Package: loads the sample-explainer package correctly", () => {
   assert.strictEqual(pkg.film.accent, "#635BFF");
 });
 
-test("Video Package: the generated shadow TypeScript module is rebuilt from film.json", async () => {
-  ensureGenerated();
-  const pkgDir = path.join(getVideosDir(), SLUG);
-  const parsedFromJson = JSON.parse(fs.readFileSync(path.join(pkgDir, "film.json"), "utf8"));
-
-  const shadow = await import(path.resolve(__dirname, "../src/dl/films", `${SLUG}.ts`));
-  assert.deepStrictEqual(
-    parsedFromJson,
-    shadow.sampleExplainerFilm,
-    "Expected the generated shadow to be structurally identical to film.json",
-  );
+test("Video Package: selecting a film reads subsequent changes from film.json", () => {
+  const file = path.join(getVideosDir(), SLUG, "film.json");
+  const text = fs.readFileSync(file, "utf8");
+  const edited = { ...JSON.parse(text), title: "Edited after selection" };
+  try {
+    setActiveFilm(SLUG);
+    assert.deepEqual(readFilm(SLUG), JSON.parse(text));
+    fs.writeFileSync(file, JSON.stringify(edited));
+    assert.deepEqual(readFilm(readActiveFilmId()!), edited);
+  } finally {
+    fs.writeFileSync(file, text);
+  }
 });
 
 // Verifies that the film satisfies all schema requirements, pacing rules, and layout invariants.
@@ -82,7 +83,7 @@ test("an unscoped validation and film selection leave the Studio library's activ
     fs.cpSync(path.resolve(__dirname, "../examples"), path.join(root, "examples"), { recursive: true });
     process.env.AIDEOS_PROJECT_ROOT = root;
     delete process.env.AIDEOS_VIDEOS_DIR;
-    ensureGenerated();
+    execFileSync(process.execPath, ["--import", "tsx", "scripts/ensure_generated.ts"], { cwd: path.resolve(__dirname, "..") });
     const other = readActiveFilmId();
     assert.ok(other && other !== SLUG);
     const result = execFileSync(process.execPath, ["--import", "tsx", "scripts/validate_film.ts"], {

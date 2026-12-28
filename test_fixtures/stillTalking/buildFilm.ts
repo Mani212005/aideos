@@ -2,8 +2,8 @@
  * File Description: Builds the "Still Talking" video package from its beat sheet and its narration.
  * Writes the vector artwork, derives every shot's frame span from the measured voiceover, attaches
  * the film's single animated scene, validates the result against both the film schema and the scene
- * engine's own node-side validator, and then writes the two files that must never drift apart:
- * videos/still-talking/film.json and its generated shadow src/dl/films/still-talking.ts.
+ * engine's own node-side validator, and then writes
+ * videos/still-talking/film.json.
  * Inputs and outputs: slug, beat sheet, and voiceover audio -> built and validated Still Talking film package.
  * Used by: backend/still_talking_film.test.ts.
  */
@@ -141,8 +141,6 @@ export function buildPackage(): void {
   const assets = loadSceneAssets(scene);
   const compiled = compileScene(scene, { assetElementIds: assets.elementIdsByAssetId, clockMs: 0 });
 
-  // film.json and its generated shadow are only ever written together, by the project's own
-  // store, which validates before either lands.
   writeFilm(SLUG, film, { owner: false, baseRev: readStoredFilm(SLUG)?.rev ?? null });
   setActiveFilm(SLUG);
   buildSvgSources();
