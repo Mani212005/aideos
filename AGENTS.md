@@ -35,7 +35,7 @@ Do not copy `backend/cli.ts`. It is too long, and it writes films past the store
 - Code in `src/dl/`, `backend/scriptIntake.ts`, `backend/editContext/`, `backend/editPlanner/interpreter.ts` and `backend/timeline/voiceover_engine.ts` also runs in the browser. Import no Node modules there.
 - The editor build compiles backend code with stricter rules. It refuses enums, namespaces, constructor parameter properties and dynamic imports without a file extension. The root type check does not notice.
 - `backend/` files that the dev server loads run as ES modules. A bare `require.main === module` breaks them.
-- `src/dl/films/`, `src/dl/activeFilm.ts` and `svgSources.generated.ts` are generated. Run `bun run ensure:generated` instead of editing them.
+- `src/dl/films/` and `svgSources.generated.ts` are generated. Run `bun run ensure:generated` instead of editing them.
 - `src/dl/camera.ts` rounds the running total of the timeline, not each shot. Rounding each shot lets picture and voice drift apart.
 - Join narration as samples (`backend/pcm.ts`), never as encoded files.
 - After you edit an engine file listed in `src/dl/scene/rigs/registry.ts`, run `bunx tsx scripts/freeze_stage_resources.ts`.

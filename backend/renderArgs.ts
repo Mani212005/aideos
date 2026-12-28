@@ -8,8 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { callerWorkingDirectory } from "./paths";
-import { readActiveFilmId, readFilm, readPackageFilm } from "./pipeline/filmStore";
-import { FILM_ID } from "./pipeline/generatedFiles";
+import { FILM_ID, readActiveFilmId, readFilm } from "./pipeline/filmStore";
 
 /** Parsed command-line options for `aideos render` / `aideos reel` / `scripts/render_active.ts`. */
 export interface RenderCliOptions {
@@ -70,13 +69,10 @@ export function resolveRenderTarget(
   requestedSlug?: string,
   { activeSlug = () => readActiveFilmId() ?? "" }: { activeSlug?: () => string } = {},
 ): { slug: string; film: Film } {
-  if (requestedSlug !== undefined) {
-    if (!FILM_ID.test(requestedSlug)) throw new Error(`Invalid film id "${requestedSlug}": lowercase letters, digits and dashes only`);
-    const film = readPackageFilm(requestedSlug);
-    if (!film) throw new Error(`No film found for "${requestedSlug}"`);
-    return { slug: requestedSlug, film };
+  if (requestedSlug !== undefined && !FILM_ID.test(requestedSlug)) {
+    throw new Error(`Invalid film id "${requestedSlug}": lowercase letters, digits and dashes only`);
   }
-  const slug = activeSlug();
+  const slug = requestedSlug ?? activeSlug();
   if (!slug) throw new Error("No active film found. Ensure a video package exists in videos/ or examples/.");
   const film = readFilm(slug);
   if (!film) throw new Error(`No film found for "${slug}"`);

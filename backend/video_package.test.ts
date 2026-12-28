@@ -10,6 +10,7 @@ import test from "node:test";
 import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadVideoPackage, getVideosDir } from "./videoPackageLoader";
 import { parseFilm } from "../src/dl/schema";
@@ -84,6 +85,10 @@ test("an unscoped validation and film selection leave the Studio library's activ
     ensureGenerated();
     const other = readActiveFilmId();
     assert.ok(other && other !== SLUG);
+    const result = execFileSync(process.execPath, ["--import", "tsx", "scripts/validate_film.ts"], {
+      cwd: path.resolve(__dirname, ".."), encoding: "utf8",
+    });
+    assert.ok(result.includes(path.join(root, "examples", other, "film.json")), result);
     setActiveFilm(other);
     // Even an explicit Studio library pointing at the default videos folder has its own selection.
     process.env.AIDEOS_VIDEOS_DIR = path.join(root, "videos");
