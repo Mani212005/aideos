@@ -11,7 +11,7 @@ import test from "node:test";
 import { encodeWav } from "../../pcm";
 import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom } from "./analyzeRoom";
-import { autoTrim } from "./autoTrim";
+import { autoTrim, cleanBoothTake } from "./autoTrim";
 import { saidInstead } from "../../narrationLines";
 import { cachedModel, pieces as soundPieces, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
@@ -231,6 +231,50 @@ test("what the script repeats and what the speaker adds are no false starts", ()
     + "Now carry a piece of the glass up the stairs, and it can still shine, because the lamp doesn't only burn oil. So the keeper is never alone up there.";
   assert.deepEqual(cutReading(own).cuts, []);
   assert.deepEqual(cutReading("Row, row, row your boat. Row, row home.", ["Row, row, row your boat. Row, row home."]).cuts, []);
+  // An added sentence or intended repetition that happens to share words with a later scripted line, or an inserted clause echoing a phrase, must stay untouched.
+  assert.deepEqual(cutReading(`${LIGHT[0]} Notice how every ship can see it from miles away. ${LIGHT[1]}`).cuts, []);
+  assert.deepEqual(cutReading(`${LIGHT[0]} Read it once, read it twice, and remember it. ${LIGHT[1]}`).cuts, []);
+  assert.deepEqual(cutReading(`The keeper climbs the tall tower, because the tall tower stands above the fog, before the sun goes down. ${LIGHT[1]}`).cuts, []);
+});
+
+test("consecutive opening false starts stay separate cuts when a shorter retry sits between them, and cleanBoothTake handles every slip kind", (t) => {
+  const { cuts, left } = cutReading(
+    `The keeper climbs the tall tower before the. The keeper climbs the tall tower. ${LIGHT[0]} ${LIGHT[1]}`,
+  );
+  assert.deepEqual(cuts, ["The keeper climbs the tall tower before the.", "The keeper climbs the tall tower."]);
+  assert.equal(left, `${LIGHT[0]} ${LIGHT[1]}`);
+
+  const withSlip = cutReading(
+    `The keeper climbs the small tower before the, the keeper climbs the tall tower, ${LIGHT[0]} ${LIGHT[1]}`,
+  );
+  assert.deepEqual(withSlip.cuts, ["The keeper climbs the small tower before the,", "the keeper climbs the tall tower,"]);
+  assert.equal(withSlip.left, `${LIGHT[0]} ${LIGHT[1]}`);
+
+  // Run all four slip kinds through the same cleanBoothTake path the Studio uses.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "booth-fault8-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "raw.wav");
+  const output = path.join(dir, "master.wav");
+  const deck = [
+    ...scriptSplit(LIGHT.join(" ")).longDeck.map((line) => line.text),
+    "Step by step, step by step, the beam sweeps the dark bay.",
+  ];
+  const words = heardAs(
+    `The keeper climbs the tall tower before the. The keeper climbs the tall tower. ${LIGHT[0]} `
+    + `${LIGHT[1]} ${LIGHT[1]} `
+    + "Now carry a piece, a piece of the glass up the stairs, and it can still shine, because the lamp doesn't only burn oil. "
+    + "Step by step, step by step, the beam sweeps the dark bay.",
+  );
+  const duration = words[words.length - 1].end + 0.4;
+  const voice = Float32Array.from({ length: Math.round(duration * RATE) }, (_, i) =>
+    0.2 * Math.sin(2 * Math.PI * 210 * i / RATE));
+  fs.writeFileSync(input, encodeWav(voice, RATE));
+  const { report } = cleanBoothTake(input, output, { room: "quiet", whisper: false, transcript: words, expectedLines: deck });
+  assert.deepEqual(
+    report.retakeCuts?.map((cut) => cut.text),
+    ["The keeper climbs the tall tower before the.", "The keeper climbs the tall tower.", LIGHT[1], "a piece,"],
+  );
+  assert.equal(report.removedRetakes, 4);
 });
 
 test("a second hearing in short pieces adds the repeats the first one wrote only once, and nothing else", () => {

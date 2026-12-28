@@ -14,7 +14,7 @@ const SAY_TWICE = 2.2;
 const NOT_WRITTEN = 0.6;
 const NOT_SAID = 0.5;
 /** The most it costs to leave out a longer part. */
-const PART_NOT_SAID = 4;
+const PART_NOT_SAID = 6;
 /** A later try may miss this many words of the earlier one and still be the complete one. */
 const MAY_MISS = 1;
 /** The share of an earlier try that has to be the script's words; below it the speaker said something of their own there. */
@@ -106,34 +106,57 @@ export function falseStarts(words: ReadonlyArray<{ word: string }>, lines: reado
   const sameWord = (a: number, b: number) => heard[a].forms[0] === heard[b].forms[0];
   const real = runs.filter((run, r) => r === 0 || run.length > 1 || (sameWord(run[0].at, run[0].at - 1) && places[run[0].at - 1] === run[0].place));
   const out: FalseStart[] = [];
+  const dropped: Array<[number, number]> = [];
   // Takes heard units [a, b) out.
-  const drop = (a: number, b: number) => out.push({ from: owner[heard[a].from], to: b < heard.length ? owner[heard[b].from] : words.length });
+  const drop = (a: number, b: number) => {
+    if (b <= a) return;
+    dropped.push([a, b]);
+    out.push({ from: owner[heard[a].from], to: b < heard.length ? owner[heard[b].from] : words.length });
+  };
+  // Counts remaining (not yet dropped) heard units strictly between two unit indices.
+  const unwrittenBetween = (after: number, before: number): number => {
+    let count = 0;
+    for (let u = after + 1; u < before; u += 1) {
+      if (!dropped.some(([a, b]) => u >= a && u < b)) count += 1;
+    }
+    return count;
+  };
+  // Stops a cut where an already-dropped try starts, so consecutive restarts stay separate and restorable.
+  const stopBeforeDropped = (after: number, before: number): number =>
+    dropped.reduce((stop, [a]) => (a > after && a < stop ? a : stop), before);
   // Whether these words were a try at the script, said just before the run that tries it again.
-  const isTry = (said: Array<{ at: number; place: number }>, retry: Array<{ at: number; place: number }>): boolean => {
-    const [next, then] = retry, last = said[said.length - 1], between = next.at - last.at - 1;
+  const isTry = (said: Array<{ at: number; place: number }>, retry: Array<{ at: number; place: number }>, following?: Array<{ at: number; place: number }>): boolean => {
+    const [next, then] = retry, last = said[said.length - 1], between = unwrittenBetween(last.at, next.at);
     // One word counts when it comes again at once, or after one other word when the script goes on from there ("as the, as a").
     if (said.length === 1) return sameWord(last.at, next.at) && (between === 0 || (between === 1 && then?.at === next.at + 1 && then.place === next.place + 1));
+    // A restart replaces a try that started near the same place in the script, not stray words matched deep inside an unstarted later line.
+    if (said[0].place - next.place > NEAR) return false;
     // Words the next try never comes to were no try at the same place.
     const reach = retry[retry.length - 1].place;
     if (said.filter(({ place }) => place <= reach).length < WRITTEN_SHARE * said.length) return false;
     // Words of the speaker's own that only use the same words again ("the old lamp, and that is the lamp of his father") replace nothing.
     const again = retry.filter(({ place }) => place <= last.place);
-    if (again.length <= WRITTEN_SHARE * (again[again.length - 1].at - next.at + 1)) return false;
+    if (again.length === 0 || again.length <= WRITTEN_SHARE * (again[again.length - 1].at - next.at + 1)) return false;
+    // An inserted clause that echoes a phrase and adds several unwritten words before resuming ("because the tall tower stands above the fog, before...") is no restart.
+    const after = retry.find(({ place }) => place > last.place);
+    if (after && unwrittenBetween(again[again.length - 1].at, after.at) > 2) return false;
+    // Stray words matched deep in an unstarted later line (the next run starts much earlier in the script) are an ad-lib, not a retake.
+    if (!after && following !== undefined && next.place - following[0].place > NEAR) return false;
     return said.length / (last.at - said[0].at + 1) >= WRITTEN_SHARE && between <= MOST_BETWEEN;
   };
   let kept = real[0] ?? [];
   real.slice(1).forEach((run, r) => {
-    const first = run[0].place, end = kept[kept.length - 1].place;
+    const first = run[0].place, end = kept[kept.length - 1].place, next = real[r + 2];
     const before = kept.filter(({ place }) => place >= first), again = run.filter(({ place }) => place <= end);
     if (before.length - again.length <= MAY_MISS) {
-      if (isTry(before, run)) drop(before[0].at, run[0].at);
+      if (isTry(before, run, next)) drop(before[0].at, stopBeforeDropped(before[before.length - 1].at, run[0].at));
       kept = [...kept.filter(({ place }) => place < first), ...run];
       return;
     }
     // The earlier try is the complete one. The later goes when it was broken off for another, or only says the end once more.
-    const next = real[r + 2], last = again[again.length - 1];
+    const last = again[again.length - 1];
     const wholeEnd = last !== undefined && again.length >= WRITTEN_SHARE * (last.place - first + 1) && again.length >= WRITTEN_SHARE * (last.at - run[0].at + 1);
-    const brokenOff = next !== undefined && Math.abs(next[0].place - first) <= NEAR && isTry(run, next);
+    const brokenOff = next !== undefined && Math.abs(next[0].place - first) <= NEAR && isTry(run, next, real[r + 3]);
     if (brokenOff) drop(run[0].at, next[0].at);
     else if (wholeEnd && end - last.place <= MAY_MISS && run.length > again.length) drop(run[0].at, last.at + 1);
     if (run.length > again.length) kept = [...kept, ...run.slice(again.length)];
