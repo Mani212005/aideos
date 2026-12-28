@@ -14,7 +14,7 @@ import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { buildTimeline } from "../../src/dl/camera";
 import type { Film } from "../../src/dl/schema";
 import { buildDesign } from "../designSpec/build";
-import { decodeWav, encodeWav } from "../pcm";
+import { decodeWav } from "../pcm";
 import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
 import { findChromeBinary } from "../scene/chromeBinary";
@@ -24,8 +24,8 @@ import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
 import { designedSceneFilm, SCENE_BEATS } from "./sceneFilm";
+import { boothTake } from "../testSupport/boothTake";
 
-const RATE = 48000;
 const NEW_LINE = "It arrives at the listening port. The latch closes, and nothing can shake the payload loose again.";
 const packageOf = (slug: string) => path.join(getVideosDir(), slug);
 const samplesOf = (slug: string) => decodeWav(fs.readFileSync(path.join(packageOf(slug), "voiceover.wav")));
@@ -58,23 +58,8 @@ function ownerEdits(slug: string): void {
 
 // Records made-up lines, a tone for every word, as a finished Booth take.
 function record(slug: string, lines: string[], hz: number) {
-  const words: Array<{ word: string; start: number; end: number }> = [];
-  let clock = 0.3;
-  for (const line of lines) {
-    for (const word of line.split(" ")) {
-      words.push({ word, start: clock, end: clock + 0.45 });
-      clock += 0.5;
-    }
-    clock += 0.6;
-  }
-  const samples = new Float32Array(Math.round(clock * RATE));
-  for (const { start, end } of words) for (let i = Math.round(start * RATE); i < end * RATE; i += 1) samples[i] = 0.2 * Math.sin((2 * Math.PI * hz * i) / RATE);
   const takeId = `long-20261226T1200${String(hz).slice(0, 2)}Z-abcde${hz % 10}`;
-  const dir = path.join(packageOf(slug), "voice-booth", "takes", takeId);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "master.wav"), encodeWav(samples, RATE));
-  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording" }));
-  return { takeId, words };
+  return { takeId, words: boothTake(packageOf(slug), takeId, lines, hz).words };
 }
 
 // Checks that only the second line changed: the rest is heard sample for sample, everything after it is moved by one amount, and what the owner chose is still there.
