@@ -12,7 +12,6 @@ import type test from "node:test";
 import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
 import type { runSeat } from "../agentRun/seatRun";
-import { FILMS_DIR } from "../pipeline/filmStore";
 import { readBody, sendJson } from "../server/http";
 import { handleTeamRoute } from "../team/routes";
 import { TeamRunner, type TeamRunnerDeps } from "../team/teamRunner";
@@ -20,6 +19,7 @@ import { TeamStore } from "../team/teamStore";
 import type { Work } from "../team/types";
 import { getVideosDir } from "../videoPackageLoader";
 import { helloScene } from "./fixtureFilms";
+import { removeFilmPackage } from "./writeFixtureFilm";
 
 type Outcome = Awaited<ReturnType<typeof runSeat>>;
 
@@ -82,8 +82,7 @@ export async function teamDesk(t: test.TestContext, film: string, deps: Partial<
     page.abort();
     server.closeAllConnections();
     server.close();
-    fs.rmSync(folder, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${film}.ts`), { force: true });
+    removeFilmPackage(film);
   });
   // Sends one request of the page.
   const post = async (address: string, body: unknown = {}) => {

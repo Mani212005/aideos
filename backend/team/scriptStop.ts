@@ -8,7 +8,7 @@ import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { readScriptText } from "../narrationLog";
 import { linesToRecord, ownVoiceState } from "../ownVoice";
 import { packageDir, readPackageFilm } from "../pipeline/filmStore";
-import { isDesigned } from "../scriptIntake";
+import { isDesigned } from "../scriptToFilm";
 import { hasVoice, unspokenLines } from "../spokenLine";
 import { scriptLines } from "../storyScript";
 import type { ScriptStop } from "./types";

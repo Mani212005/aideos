@@ -25,8 +25,6 @@ export type MixedSection = {
   durationInFrames: number;
   trimBefore: number;
   gain: number;
-  /** The source's probed channel count (`sourceChannels`): a mono source's -3.01 dB upmix is folded into `gain`, since frame audio copies mono to both channels at unity. */
-  sourceChannels?: number;
   duck: boolean;
   fadeInFrames: number;
   fadeOutFrames: number;
@@ -177,9 +175,7 @@ export function mixSections(soundtrack: Soundtrack, delivery: DeliveryTimeline):
     if (fadeIn + fadeOut > durationInFrames) throw new Error(`Soundtrack section ${item.id} is too short for its crossfades`);
     return {
       src, from, durationInFrames, trimBefore,
-      gain: dbGain(soundtrack.mix.targetLufs - item.loudness.integratedLufs) * (section.volume ?? 1) *
-        (section.sourceChannels === 1 ? Math.SQRT1_2 : 1),
-      sourceChannels: section.sourceChannels,
+      gain: dbGain(soundtrack.mix.targetLufs - item.loudness.integratedLufs) * (section.volume ?? 1),
       duck: section.duckUnderVoiceover ?? true,
       fadeInFrames: fadeIn || Math.min(Math.round(0.25 * fps), durationInFrames),
       fadeOutFrames: last && available < to - from

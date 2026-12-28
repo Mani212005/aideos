@@ -12,7 +12,7 @@ import {
   heuristicShotVisualSelection,
 } from "./shotVisualHeuristic";
 import { readQuantity } from "./shotVisualCues";
-import { buildBlocksForPrimitive } from "./scriptIntake";
+import { buildBlocksForPrimitive } from "./scriptToFilm";
 
 test("PrimitiveHeuristic: buildBlocksForPrimitive builds valid blocks for all 7 primitives", () => {
   const group = {

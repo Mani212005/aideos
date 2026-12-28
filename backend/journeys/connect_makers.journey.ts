@@ -224,12 +224,7 @@ journey("Model and thinking level: chosen for the team and in the Start box, kep
   const levels = () => page.eval<string[]>(`[...document.querySelectorAll('[aria-label="Thinking"] button')].map((one) => one.innerText.trim())`);
   const picker = (part: string) => `document.querySelector('${part} [aria-haspopup="dialog"]')`;
   const home = '[data-testid="films-home"] form', chat = '[data-testid="film-chat"] form';
-  const say = async (text: string) => {
-    await page.focus('[data-testid="chat-field"]');
-    await page.typeText(text);
-    await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
-    await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
-  };
+  const say = (text: string) => send(page, text);
   try {
     await page.goto(`${server.url}#films`);
     // Another film than the journeys before, whose conversations are still there.
@@ -280,7 +275,7 @@ journey("Model and thinking level: chosen for the team and in the Start box, kep
     await page.waitFor(`${picker(chat)}.innerText.trim() === "Claude"`, "Claude to be chosen");
     await press(chat, "Another model...");
     await page.typeText("claude-opus-5-6");
-    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await page.key("Enter");
     await page.waitFor(`${picker(chat)}.innerText.includes("claude-opus-5-6")`, "the typed name to be chosen");
     await say("and now you");
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("You said: and now you")`, "the answer of Claude");

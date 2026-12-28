@@ -10,7 +10,7 @@ import { scriptToStory, storyToScript, type StorySection } from "../../../../bac
 import type { ScriptStop } from "../../../../backend/team/types";
 import { useFilmSave } from "../../state/FilmSaveContext";
 import { buildScenes, speakScript, storeScript, voiceOf } from "../../state/narration";
-import { readResponseJson } from "../../state/readResponseJson";
+import { ask } from "../../state/useFilmTeam";
 import { TakeRecording } from "./TakeRecording";
 import { Button, SkeletonRows, Spinner, cn } from "../ui";
 
@@ -23,13 +23,6 @@ interface WordsPageProps {
   onYes: (mark: string) => Promise<string | null>;
   /** Opens the Voice Booth. */
   onRecord: () => void;
-}
-
-// Reads an address of the Studio, or throws the sentence that says why not.
-async function read<T>(path: string): Promise<T> {
-  const res = await fetch(path), data = (await readResponseJson(res)) as (T & { error?: string }) | null;
-  if (!res.ok || !data) throw new Error(data?.error ?? `The Studio did not answer (${res.status}).`);
-  return data;
 }
 
 /** The page with the words. */
@@ -48,7 +41,7 @@ export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPage
   useEffect(() => {
     let here = true;
     setStory(null);
-    read<{ script: string; mark: string }>(`/api/scripts/${film.id}`)
+    ask<{ script: string; mark: string }>(`/api/scripts/${film.id}`)
       .then((now) => {
         if (!here) return;
         const read = scriptToStory(now.script);
@@ -94,7 +87,7 @@ export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPage
       if (needs === "recording" || (needs === "voice" && mine)) return onRecord();
       if (needs === "voice") {
         setDoing("Making the voice");
-        const { projectVoice } = await read<{ projectVoice?: string | null }>(`/api/narration/${film.id}`);
+        const { projectVoice } = await ask<{ projectVoice?: string | null }>(`/api/narration/${film.id}`);
         const { ok, data } = await speakScript(film.id, text, film.voiceover?.voice ?? projectVoice ?? voiceOf(film));
         if (!ok) throw new Error([data.error ?? "The voice could not be made.", data.detail].filter(Boolean).join(" "));
         if (data.film) await keep(data.film, "Record voiceover", { savedAs: { rev: data.rev, order: data.order ?? 0 } });

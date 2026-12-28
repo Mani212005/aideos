@@ -11,6 +11,7 @@ import { computeShotStartTimes, getShotDuration } from "../shotTiming";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "./cameraTrack";
 import { propertySlots, type SvgAnimationClip } from "./svgAnimation";
 import type { CameraKeyframe, EnvironmentAsset, Keyframe, Scene } from "./types";
+import { splitOrigin } from "../validateLayeredFilm";
 
 /** Says which part of a recording or of a scene plays at which time of the film. */
 export type Clock = ArtworkBeforeCut["clock"];
@@ -32,15 +33,12 @@ const ACCENT_SEC = 0.6;
 /** Room above the camera limits of the design check, for a move that has to be made faster. */
 const CAMERA_MARGIN = 1.1;
 
-/** The scene a scene was split from: the halves keep its name with an ending of their own. */
-export const splitFrom = (id: string): string => id.replace(/(?:-[ab][a-z0-9]{4})+$/, "");
-
 /** Reads the clock of a film: where its voice plays, and where its scenes play for the time without a voice. */
 export function clockOf(film: Film): Clock {
   const starts = computeShotStartTimes(film.shots);
   const scenes = film.shots.map((shot, i): Piece => ({
     // The halves of a split scene keep their place inside the scene they were split from.
-    line: "scene", key: splitFrom(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
+    line: "scene", key: splitOrigin(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
   }));
   if (film.production?.voice === "off") return scenes;
   const clips = (film.audioClips ?? []).filter((clip) => (clip.channel ?? "voiceover") === "voiceover");

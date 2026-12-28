@@ -1,7 +1,7 @@
 /**
  * File Description: A finished Voice Booth take made up for journeys: a tone for every word of the given lines, with the word times a recognizer would give.
  * Inputs and outputs: a film's package folder, a take id, lines and a tone -> master.wav and take.json in the take's folder, plus the audio and the word times.
- * Used by: backend/journeys/own_voice.journey.ts, backend/journeys/chat_spoken_words.journey.ts.
+ * Used by: backend/journeys/own_voice.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/filmRetime.test.ts.
  */
 
 import fs from "node:fs";

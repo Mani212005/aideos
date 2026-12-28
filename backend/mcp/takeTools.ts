@@ -17,17 +17,11 @@ import { jpegSize } from "../jpegSize";
 import { readPngHeader } from "../pictures/png";
 import { FILM_ID } from "../pipeline/filmStore";
 import { execFileSyncBounded } from "../proc";
-import { reply } from "./reply";
+import { guarded, reply } from "./reply";
 
 // Wraps a JSON payload in the content shape MCP tool results use: one text block of 2-space JSON.
 export function json(payload: unknown) {
   return reply(JSON.stringify(payload, null, 2));
-}
-
-// Turns whatever a tool body threw into a tool error: an Error (every refusal is one) shows its message, anything else is rethrown.
-function failure(error: unknown) {
-  if (error instanceof Error) return reply(error.message, true);
-  throw error;
 }
 
 const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
@@ -176,23 +170,19 @@ export function registerTakeTools(server: McpServer, options: TakeToolOptions = 
         pin: z.boolean().optional().describe("Also make this take the one the film plays in the shot"),
       },
     },
-    async ({ filmId, shot, file, prompt, tool, model, seed, take, sha256, pin }) => {
-      try {
-        const pkg = packageOf(filmId);
-        const result = await addClip(pkg, filmId, { shot, file: resolveHandoverFile(file, "video", handoverOpts), prompt, tool, model, seed, take, sha256, pin, addedBy: "agent" });
-        const takes = listClipTakes(pkg, shot)[0];
-        const number = result.take.take;
-        const next = result.pinError === null
-          ? null
-          : `take ${number} was stored (unpinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (shot "${shot}", take ${number})`;
-        return json({
-          ok: result.pinError === null, stored: true, created: result.created, pinned: result.pinned, pinError: result.pinError, next,
-          take: result.take, rights: result.rights, takes: describeTakes(takes),
-        });
-      } catch (error) {
-        return failure(error);
-      }
-    },
+    async ({ filmId, shot, file, prompt, tool, model, seed, take, sha256, pin }) => guarded(async () => {
+      const pkg = packageOf(filmId);
+      const result = await addClip(pkg, filmId, { shot, file: resolveHandoverFile(file, "video", handoverOpts), prompt, tool, model, seed, take, sha256, pin, addedBy: "agent" });
+      const takes = listClipTakes(pkg, shot)[0];
+      const number = result.take.take;
+      const next = result.pinError === null
+        ? null
+        : `take ${number} was stored (unpinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (shot "${shot}", take ${number})`;
+      return json({
+        ok: result.pinError === null, stored: true, created: result.created, pinned: result.pinned, pinError: result.pinError, next,
+        take: result.take, rights: result.rights, takes: describeTakes(takes),
+      });
+    }),
   );
 
   server.registerTool(
@@ -220,21 +210,21 @@ export function registerTakeTools(server: McpServer, options: TakeToolOptions = 
     async ({ filmId, pictureId, file, tool, model, seed, take, prompt, seconds, replace, pin }) => {
       let tmpDir: string | undefined;
       try {
-        packageOf(filmId);
-        const resolved = resolveHandoverFile(file, "png", handoverOpts);
-        const isJpeg = JPEG_EXTENSIONS.includes(path.extname(resolved).slice(1).toLowerCase());
-        const pngPath = isJpeg
-          ? convertJpegToPng(resolved, (tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-pic-convert-"))))
-          : resolved;
-        const result = addPicture(filmId, pictureId, pngPath, {
-          seconds: seconds ?? 0, pin, replace, model, seed: seed === undefined ? undefined : String(seed), take, givenPrompt: prompt, tool,
+        return await guarded(async () => {
+          packageOf(filmId);
+          const resolved = resolveHandoverFile(file, "png", handoverOpts);
+          const isJpeg = JPEG_EXTENSIONS.includes(path.extname(resolved).slice(1).toLowerCase());
+          const pngPath = isJpeg
+            ? convertJpegToPng(resolved, (tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-pic-convert-"))))
+            : resolved;
+          const result = addPicture(filmId, pictureId, pngPath, {
+            seconds: seconds ?? 0, pin, replace, model, seed: seed === undefined ? undefined : String(seed), take, givenPrompt: prompt, tool,
+          });
+          const next = result.pinError === null
+            ? null
+            : `take ${result.take} was stored (not pinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (pictureId "${pictureId}", take ${result.take})`;
+          return json({ ok: result.pinError === null, stored: true, pinned: result.pinned, pinError: result.pinError, next, message: result.message.split("\n"), takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, tool: t.record.tool, model: t.record.model, seed: t.record.seed, sha256: t.record.sha256 })) });
         });
-        const next = result.pinError === null
-          ? null
-          : `take ${result.take} was stored (not pinned); the pin was refused: ${result.pinError}. Fix the cause, then pin it with aideos_pin_take (pictureId "${pictureId}", take ${result.take})`;
-        return json({ ok: result.pinError === null, stored: true, pinned: result.pinned, pinError: result.pinError, next, message: result.message.split("\n"), takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, tool: t.record.tool, model: t.record.model, seed: t.record.seed, sha256: t.record.sha256 })) });
-      } catch (error) {
-        return failure(error);
       } finally {
         if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
       }
@@ -252,17 +242,13 @@ export function registerTakeTools(server: McpServer, options: TakeToolOptions = 
         pictureId: z.string().optional().describe("The takes of this declared picture instead of clips"),
       },
     },
-    async ({ filmId, shot, pictureId }) => {
-      try {
-        const pkg = packageOf(filmId);
-        if (pictureId !== undefined) {
-          return json({ filmId, pictureId, takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, file: t.file, record: t.record })) });
-        }
-        return json({ filmId, shots: listClipTakes(pkg, shot) });
-      } catch (error) {
-        return failure(error);
+    async ({ filmId, shot, pictureId }) => guarded(async () => {
+      const pkg = packageOf(filmId);
+      if (pictureId !== undefined) {
+        return json({ filmId, pictureId, takes: pictureTakes(filmId, pictureId).map((t) => ({ take: t.take, pinned: t.pinned, current: t.current, file: t.file, record: t.record })) });
       }
-    },
+      return json({ filmId, shots: listClipTakes(pkg, shot) });
+    }),
   );
 
   server.registerTool(
@@ -277,18 +263,14 @@ export function registerTakeTools(server: McpServer, options: TakeToolOptions = 
         pictureId: z.string().optional().describe("The declared picture whose take to pin"),
       },
     },
-    async ({ filmId, take, shot, pictureId }) => {
-      try {
-        const pkg = packageOf(filmId);
-        if ((shot === undefined) === (pictureId === undefined)) return reply("give exactly one of shot (a clip take) or pictureId (a picture take)", true);
-        if (shot !== undefined) {
-          const pin = await pinClipTake(pkg, filmId, shot, take);
-          return json({ ok: true, pinned: pin });
-        }
-        return json({ ok: true, message: pinPictureTake(filmId, pictureId as string, take) });
-      } catch (error) {
-        return failure(error);
+    async ({ filmId, take, shot, pictureId }) => guarded(async () => {
+      const pkg = packageOf(filmId);
+      if ((shot === undefined) === (pictureId === undefined)) return reply("give exactly one of shot (a clip take) or pictureId (a picture take)", true);
+      if (shot !== undefined) {
+        const pin = await pinClipTake(pkg, filmId, shot, take);
+        return json({ ok: true, pinned: pin });
       }
-    },
+      return json({ ok: true, message: pinPictureTake(filmId, pictureId as string, take) });
+    }),
   );
 }

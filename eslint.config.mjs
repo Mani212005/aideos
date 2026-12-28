@@ -169,6 +169,7 @@ export default [
     // The editor browser bundle loads these same data-only modules.
     files: [
       "backend/scriptIntake.ts",
+      "backend/scriptToFilm.ts",
       "backend/editContext/**/*.ts",
       "backend/editPlanner/interpreter.ts",
       "backend/timeline/{drag_machine,voiceover_engine}.ts",

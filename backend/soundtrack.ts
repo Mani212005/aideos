@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSyncBounded } from "./proc";
 import { probeMedia } from "./media/probe";
-import type { Film, SpeechInterval } from "../src/dl/schema";
+import { isVoiceoverClip, type Film, type SpeechInterval } from "../src/dl/schema";
 import { isActiveLevel, mergeVoicePhrases } from "../src/dl/audio/voiceActivity";
 import { isLibrarySource, soundtrackItem, soundtrackItemSrc, usesSectionMixer } from "../src/dl/audio/sectionMixer";
 import { resolveAudioSourcePath } from "./audio";
@@ -111,7 +111,7 @@ export function prepareSoundtrack(film: Film): Film {
   });
   const prepared = sections.every((section, i) => section === soundtrack.sections[i])
     ? film : { ...film, soundtrack: { ...soundtrack, sections } };
-  const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
+  const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => ({
     src: clip.src, position: clip.position, start: clip.start ?? 0, end: clip.end, speed: clip.speed ?? 1,
     volume: clip.volume ?? 1,

@@ -40,7 +40,7 @@ export interface FilmTeam {
 export const isOpen = ({ state }: Work): boolean => state === "waiting" || state === "working" || state === "needs_you";
 
 /** Sends one request; answers with what came back, or throws the sentence that says why not. */
-async function ask<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function ask<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
@@ -91,24 +91,22 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
   }, [held, film]);
   const open = wishes.find(({ lead }) => isOpen(lead)) ?? null;
 
-  return useMemo(() => {
-    const post = (path: string, body: unknown = {}) => refusalOf(ask(`${place}/work${path}`, "POST", body));
-    return {
-      team, wishes, open,
-      start: (text, made) => refusalOf(ask(`/api/films/${made ?? film}/work`, "POST", { text })),
-      answer: (id, text) => post(`/${id}/answer`, { text }),
-      agree: (id, scriptRev) => post(`/${id}/answer`, { done: true, ...(scriptRev ? { scriptRev } : {}) }),
-      stop: (id) => post(`/${id}/stop`),
-      undo: (id) => post(`/${id}/undo`),
-      seat: (job, seat) => refusalOf((async () => {
-        await ask("/api/team/usual", "PUT", { team: { ...team, [job]: seat } });
-        if (place) await ask(`${place}/team`, "PUT", { usual: true });
-        await readTeam();
-      })()),
-      instead: (job, agent) => refusalOf((async () => {
-        await ask(`${place}/team`, "PUT", { team: { ...team, [job]: { agent } } });
-        await readTeam();
-      })()),
-    };
-  }, [team, wishes, open, film, place, readTeam]);
+  const post = (path: string, body: unknown = {}) => refusalOf(ask(`${place}/work${path}`, "POST", body));
+  return {
+    team, wishes, open,
+    start: (text, made) => refusalOf(ask(`/api/films/${made ?? film}/work`, "POST", { text })),
+    answer: (id, text) => post(`/${id}/answer`, { text }),
+    agree: (id, scriptRev) => post(`/${id}/answer`, { done: true, ...(scriptRev ? { scriptRev } : {}) }),
+    stop: (id) => post(`/${id}/stop`),
+    undo: (id) => post(`/${id}/undo`),
+    seat: (job, seat) => refusalOf((async () => {
+      await ask("/api/team/usual", "PUT", { team: { ...team, [job]: seat } });
+      if (place) await ask(`${place}/team`, "PUT", { usual: true });
+      await readTeam();
+    })()),
+    instead: (job, agent) => refusalOf((async () => {
+      await ask(`${place}/team`, "PUT", { team: { ...team, [job]: { agent } } });
+      await readTeam();
+    })()),
+  };
 }

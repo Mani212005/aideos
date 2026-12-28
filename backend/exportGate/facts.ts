@@ -6,8 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Film } from "../../src/dl/schema";
-import { normalizeFilmSoundtrack } from "../../src/dl/schema";
+import { isVoiceoverClip, normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
 import { filmDirection, hasOwnSettings, type ProductionControls } from "../../src/dl/productionControls";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { resolveAudioSourcePath } from "../audio";
@@ -44,7 +43,7 @@ function sentencesFromFile(file: string | null): Known<SpokenSentence[]> {
 
 // Finds the word timings saved beside the narration a film plays.
 export function filmWordsFile(film: Film): string | null {
-  const src = film.voiceover?.src ?? film.audioClips?.find((clip) => (clip.channel ?? "voiceover") === "voiceover")?.src;
+  const src = film.voiceover?.src ?? film.audioClips?.find(isVoiceoverClip)?.src;
   if (!src) return null;
   try {
     const audio = resolveAudioSourcePath(src);

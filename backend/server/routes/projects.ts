@@ -13,7 +13,7 @@ import { newProjectFilmTheme } from "../../../src/projectTheme";
 import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
 import { slugify } from "../../scriptIntake";
-import { hasFilm, readFilm, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
+import { hasFilm, readFilm, readPackageRevision, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
 import { readActiveFilmId, setActiveFilm } from "../../pipeline/generatedFiles";
 import { checkVision, saveVision } from "../../vision/store";
@@ -238,7 +238,7 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
       // disk so the studio can keep both versions instead of the last writer silently winning.
       let currentRev: string | null;
       try {
-        currentRev = readStoredFilm(id)?.rev ?? null;
+        currentRev = readPackageRevision(id)?.rev ?? null;
       } catch (error) {
         sendFilmReadError(res, error);
         return;
