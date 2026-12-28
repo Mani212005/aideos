@@ -18,9 +18,8 @@ import path from "node:path";
 import { applyCaptionPlacementDraft } from "../../designCheck/captionPlacement";
 import { checkCaptionPlacementDraftAsync } from "../../designCheck/captionPlacementDraft";
 import { type Film, filmSchema } from "../../../src/dl/schema";
-import { readFilm, reelFilmFilePath, writtenFilmFilePath } from "../../pipeline/filmStore";
+import { readActiveFilmId, readFilm, reelFilmFilePath, writtenFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir } from "../../videoPackageLoader";
-import { readActiveFilmId } from "../../pipeline/generatedFiles";
 import { readBody, sendFilmReadError, sendJson } from "../http";
 
 const captionCheckRequest = z.object({ film: filmSchema, previewFilm: filmSchema, format: z.enum(['long', 'reel']), shotId: z.string(), frame: z.number().finite().min(0) }).strict();

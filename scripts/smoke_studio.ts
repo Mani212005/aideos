@@ -213,9 +213,6 @@ async function main(): Promise<void> {
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-smoke-videos-"));
   environment.AIDEOS_VIDEOS_DIR = videosDir;
   const shadow = path.join(ROOT, "src/dl/films", `${SLUG}.ts`);
-  // The studio server rewrites the generated active-film module when a project is opened; put it back afterwards.
-  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
-  const activeBefore = fs.existsSync(activeFile) ? fs.readFileSync(activeFile, "utf8") : null;
   let server: Awaited<ReturnType<typeof startEditor>> | undefined;
   let page: StudioPage | undefined;
   try {
@@ -250,7 +247,6 @@ async function main(): Promise<void> {
     await page?.close();
     server?.stop();
     fs.rmSync(shadow, { force: true });
-    if (activeBefore !== null && fs.readFileSync(activeFile, "utf8") !== activeBefore) fs.writeFileSync(activeFile, activeBefore);
     fs.rmSync(videosDir, { recursive: true, force: true });
   }
 }

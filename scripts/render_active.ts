@@ -1,5 +1,5 @@
 /**
- * File Description: Renders and delivers a named film (or the active film when no slug is given) in Long (16:9) or Reel (9:16) format, without switching activeFilm.ts. The showRail prop can hide the chapter rail.
+ * File Description: Renders and delivers a named film (or the active film when no slug is given) in Long (16:9) or Reel (9:16) format, without changing the active film. The showRail prop can hide the chapter rail.
  * Inputs and outputs: format argument, optional film slug (`<slug>` or `--film <slug>`), optional `--channel` and `--props` -> delivered MP4 and a receipt.
  * Used by: package.json (npm run render, npm run render:reel), bin/aideos.
  */

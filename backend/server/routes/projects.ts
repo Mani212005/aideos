@@ -13,9 +13,8 @@ import { newProjectFilmTheme } from "../../../src/projectTheme";
 import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
 import { slugify } from "../../scriptIntake";
-import { hasFilm, readFilm, readPackageRevision, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
+import { readActiveFilmId, setActiveFilm, hasFilm, readFilm, readPackageRevision, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
-import { readActiveFilmId, setActiveFilm } from "../../pipeline/generatedFiles";
 import { checkVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
@@ -30,7 +29,6 @@ import { traceBus } from "../../agentBridge/index";
 import { REPO_ROOT } from "../../paths";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 
-const filmsDir = path.join(REPO_ROOT, 'src/dl/films');
 // Media sources in a film are relative to public/ (what staticFile() resolves against).
 const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
 
@@ -119,11 +117,8 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
       fs.writeFileSync(path.join(newPkgDir, 'script.md'), storyScript, 'utf8');
       syncNarrationLog(newPkgDir, 'user');
 
-      // 2. Create videos/<id>/film.json (authoritative, read by the editor Player) and
-      // its generated src/dl/films/<id>.ts shadow in one store write.
       const { film: createdFilm } = writeFilm(cleanId, newFilm, { owner: false, baseRev: null });
 
-      // 3. Point activeFilm.ts to new film
       setActiveFilm(cleanId);
 
       sendJson(res, 200, {
@@ -139,7 +134,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
   // Handle /api/active-film (Get or Set the active film ID)
   if (url === '/api/active-film') {
     if (req.method === 'GET') {
-      sendJson(res, 200, { ok: true, activeId: readActiveFilmId() ?? 'kvcache' });
+      sendJson(res, 200, { ok: true, activeId: readActiveFilmId() });
       return true;
     }
     if (req.method === 'POST') {
@@ -149,8 +144,7 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
           sendJson(res, 400, { error: `"${id}" is not a valid film ID.` });
           return;
         }
-        const filmFile = path.join(filmsDir, `${id}.ts`);
-        if (!fs.existsSync(filmFile)) {
+        if (!hasFilm(id)) {
           sendJson(res, 404, { error: `Film "${id}" not found on disk.` });
           return;
         }
@@ -169,16 +163,7 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
   if (url !== '/api/films' && !url.startsWith('/api/films/')) return false;
 
   if (url === '/api/films' && req.method === 'GET') {
-    const set = new Set<string>();
-    if (fs.existsSync(filmsDir)) {
-      fs.readdirSync(filmsDir)
-        .filter(f => f.endsWith('.ts') && f !== 'index.ts')
-        .forEach(f => set.add(f.replace(/\.ts$/, '')));
-    }
-    for (const slug of listVideoPackages()) {
-      if (hasFilm(slug)) set.add(slug);
-    }
-    sendJson(res, 200, Array.from(set).sort());
+    sendJson(res, 200, listVideoPackages().filter(hasFilm));
     return true;
   }
 
@@ -214,9 +199,6 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
     return true;
   }
 
-  // The film is parsed here rather than trusted: the editor is the only
-  // writer of src/dl/films, so anything that reaches disk has to be
-  // something `npm run validate` and the render would accept.
   void readBody(req)
     .then(body => {
       const raw = body as { film?: unknown; baseRev?: string | null } | null;
@@ -233,7 +215,7 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
         sendJson(res, 400, { error: `film id "${parsed.data.id}" does not match /api/films/${id}` });
         return;
       }
-      const file = path.join(filmsDir, `${id}.ts`);
+      const file = writtenFilmFilePath(id);
       // A save names the revision it started from; a stale one is refused with the film now on
       // disk so the studio can keep both versions instead of the last writer silently winning.
       let currentRev: string | null;

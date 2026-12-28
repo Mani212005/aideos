@@ -1,22 +1,15 @@
 /**
- * File Description: Builds the generated, gitignored files (first made for Remotion's CLI bundle, which is gone; only the
- * active-film pointer still reads them): one shadow module per video package (src/dl/films/<slug>.ts), the bundled SVG
- * source map and src/dl/activeFilm.ts. Personal videos live in videos/ (or AIDEOS_VIDEOS_DIR) and
- * are never committed, so none of these can be committed either; `ensureGenerated` rebuilds all of
- * them from whatever packages are on disk, falling back to the committed examples/ on a fresh
- * clone. It is run by npm's postinstall and by the pre-hooks of every script that bundles them.
- * Deliberately free of the trace bus and the model clients so a bare install can run it.
+ * File Description: Generates legacy film modules and bundled SVG sources for local packages.
  * Inputs and outputs: video package manifests and SVGs -> generated TypeScript shadow files.
- * Used by: scripts/ensure_generated.ts, scripts/render_active.ts, backend/pipeline/filmStore.ts, backend/reelCut/store.ts, backend/allCheck/best.ts, backend/lessons/verdict.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
+ * Used by: scripts/ensure_generated.ts and backend/pipeline/filmStore.ts.
  */
 
-import { environment } from "../env";
 import { REPO_ROOT as repositoryRoot } from "../paths";
 
 import fs from "fs";
 import path from "path";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
-import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
+import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { buildSvgSources } from "../scene/buildSvgSources";
 
 /** Repo root, resolved from this module so the pipeline works from any cwd. */
@@ -44,16 +37,6 @@ export function filmFromModule(text: string): Film {
   return dropLegacyFilmBlocks(JSON.parse(json) as Film);
 }
 
-/** The generated module that points Remotion's CLI render at one film. */
-function activeFilmModule(slug: string): string {
-  const scope = environment.AIDEOS_VIDEOS_DIR ? "// AIDEOS_VIDEOS_DIR\n" : "";
-  return `${scope}import { ${exportName(slug)} } from "./films/${slug}";
-import type { Film } from "./schema";
-
-export const ACTIVE_FILM: Film = ${exportName(slug)};
-`;
-}
-
 /** Writes a file only when its text differs, so an idle rebuild never makes Vite hot-reload. */
 function writeIfChanged(file: string, text: string): boolean {
   if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return false;
@@ -62,22 +45,9 @@ function writeIfChanged(file: string, text: string): boolean {
   return true;
 }
 
-/**
- * Rebuilds every generated, gitignored file from the packages on disk: one shadow module per
- * package (src/dl/films/<slug>.ts), the bundled SVG source map, and an activeFilm.ts when none
- * exists. Safe to run at any time; a fresh clone gets the committed example, an owner gets all
- * of their videos. Shadows with no package behind them are removed. Packages whose film.json does
- * not parse are skipped, never fatal.
- */
-export function ensureGenerated(): { shadows: number; svgAssets: number; activeFilm: string } {
-  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
-  const source = fs.existsSync(activeFile) ? fs.readFileSync(activeFile, "utf8") : "";
-  const activeId = readActiveFilmId();
-  const protectedSlug = !environment.AIDEOS_VIDEOS_DIR && source.startsWith("// AIDEOS_VIDEOS_DIR\n")
-    ? activeId ?? undefined : undefined;
+/** Refreshes legacy modules and SVG assets without changing the active film. */
+export function ensureGenerated(): { shadows: number; svgAssets: number } {
   let shadows = 0;
-  let firstPersonal: string | null = null;
-  let firstExample: string | null = null;
   for (const slug of listVideoPackages()) {
     if (!FILM_ID.test(slug)) continue;
     const file = path.join(resolvePackageDir(slug), "film.json");
@@ -90,42 +60,16 @@ export function ensureGenerated(): { shadows: number; svgAssets: number; activeF
       continue;
     }
     if (film.id !== slug) continue;
-    if (file.startsWith(getVideosDir() + path.sep)) firstPersonal ??= slug;
-    else firstExample ??= slug;
-    if (slug === protectedSlug) continue;
     if (writeIfChanged(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film))) shadows++;
   }
   // A shadow whose package is gone (a deleted video, or a test fixture from an earlier run) would
   // still be listed by the studio, so only shadows of packages on disk are kept. A reel shadow
   // (<slug>.reel.ts) is no longer made, so one left from before goes too.
   const available = new Set(listVideoPackages());
-  if (protectedSlug) available.add(protectedSlug);
   if (fs.existsSync(FILMS_DIR)) {
     for (const file of fs.readdirSync(FILMS_DIR)) {
       if (file.endsWith(".reel.ts") || (file.endsWith(".ts") && !available.has(file.replace(/\.ts$/, "")))) fs.rmSync(path.join(FILMS_DIR, file), { force: true });
     }
   }
-  const svgAssets = buildSvgSources();
-
-  let activeFilm = "";
-  if (!protectedSlug && activeId && fs.existsSync(path.join(FILMS_DIR, `${activeId}.ts`))) {
-    activeFilm = activeId;
-  } else if (firstPersonal ?? firstExample) {
-    activeFilm = (firstPersonal ?? firstExample) as string;
-  }
-  if (activeFilm && !protectedSlug) setActiveFilm(activeFilm);
-  return { shadows, svgAssets, activeFilm };
-}
-
-/** The film id src/dl/activeFilm.ts points at, or null when the file or its import line is missing. */
-export function readActiveFilmId(): string | null {
-  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
-  if (!fs.existsSync(activeFile)) return null;
-  return /from\s+["']\.\/films\/([a-z0-9-]+)["']/.exec(fs.readFileSync(activeFile, "utf8"))?.[1] ?? null;
-}
-
-/** Points src/dl/activeFilm.ts at a package so Remotion's CLI render bundles that film. */
-export function setActiveFilm(slug: string): void {
-  if (!FILM_ID.test(slug)) throw new Error(`invalid film id "${slug}"`);
-  writeIfChanged(path.join(ROOT, "src/dl/activeFilm.ts"), activeFilmModule(slug));
+  return { shadows, svgAssets: buildSvgSources() };
 }

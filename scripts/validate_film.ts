@@ -7,6 +7,7 @@
  * Used by: npm run validate, npm run validate:film, bin/aideos validate, scripts/ci.ts.
  */
 
+import { filmFilePath, readActiveFilmId, readFilm } from "../backend/pipeline/filmStore";
 import { callerWorkingDirectory } from "../backend/paths";
 
 import fs from "node:fs";
@@ -21,7 +22,7 @@ const USAGE = `
 Usage:
   npx tsx scripts/validate_film.ts [path-to-film.json | path-to-film.ts]
 
-With no path it validates the active film (src/dl/activeFilm.ts).
+With no path it validates the active film from its package.
 
 Examples:
   npx tsx scripts/validate_film.ts examples/hello-scene/film.json
@@ -40,8 +41,9 @@ function isFilmLike(value: unknown): boolean {
 // Loads the raw film the CLI was pointed at: a JSON file, a TypeScript film module, or the active film.
 async function loadRawFilm(arg: string | undefined): Promise<{ raw: unknown; source: string }> {
   if (!arg) {
-    const { ACTIVE_FILM } = await import("../src/dl/activeFilm");
-    return { raw: ACTIVE_FILM, source: "src/dl/activeFilm.ts" };
+    const id = readActiveFilmId();
+    if (!id) throw new Error("No active film found in videos/ or examples/.");
+    return { raw: readFilm(id), source: filmFilePath(id) };
   }
   const target = path.resolve(callerWorkingDirectory(), arg);
   if (!fs.existsSync(target)) throw new Error(`film file not found: ${target}`);

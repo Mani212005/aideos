@@ -172,7 +172,7 @@ target
       const filmJsonPath = path.join(packagePath, "film.json");
       console.log(`Saved film JSON to ${filmJsonPath}`);
       setActiveFilm(slug);
-      console.log(`Updated activeFilm.ts to use ${slug}.`);
+      console.log(`Selected ${slug} as the active film.`);
 
       console.log(`Validating...`);
       const { execFileSyncBounded } = await import("./proc");
