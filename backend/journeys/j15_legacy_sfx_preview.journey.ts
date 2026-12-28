@@ -8,8 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 import { packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { getVideosDir } from "../videoPackageLoader";
@@ -24,11 +23,8 @@ function silentWav(file: string, seconds: number): void {
 }
 
 journey("legacy sfx with durationSec: the studio preview plays past more effects than the Player has audio tags", async () => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the legacy sfx preview journey");
-    return;
-  }
+  const chrome = chromeForJourney("the legacy sfx preview journey");
+  if (!chrome) return;
   const pkgDir = packageDir(SLUG);
   fs.mkdirSync(path.join(pkgDir, "audio"), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene/visuals"), path.join(pkgDir, "visuals"), { recursive: true });
