@@ -501,15 +501,46 @@ test("Regression: trimming or ripple-trimming a scene below 0.5 s is refused bef
   }
 });
 
-test("Regression: closing a voiceover gap never leaves a straddling scene shorter than 0.5 s", () => {
+test("Regression: closing a voiceover gap keeps a scene that runs past the gap whole and synced with later scenes", () => {
   const film = createMockLayeredFilm();
-  // Gap [0.2, 5.0] starts only 0.2 s into clip-anim-1 (0..4 s) and covers the rest of it.
-  const { film: closed } = closeAudioGapWithDependencies(film, 0.2, 4.8);
+  // clip-anim-1 is [0, 4.0], clip-anim-2 is [4.0, 10.0]. Gap [0.2, 1.0] (0.8 s) runs inside clip-anim-1 with only 0.2 s before it.
+  const { film: closed } = closeAudioGapWithDependencies(film, 0.2, 0.8);
+  const scenes = closed.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+  assert.equal(scenes.length, 2, "clip-anim-1 stays one scene instead of leaving a 0.2 s piece");
+  assert.equal(scenes[0].position, 0);
+  assert.equal(Number((scenes[0].end - scenes[0].start).toFixed(3)), 3.2);
+  assert.equal(scenes[1].position, 3.2, "clip-anim-2 shifts left by exactly 0.8 s with zero drift");
+  assert.equal(Number((scenes[1].end - scenes[1].start).toFixed(3)), 6.0);
   const folded = convertLayeredFilmToFilm(closed);
   for (const shot of folded.shots) {
     assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
   }
   assert.doesNotThrow(() => validateLayeredFilm(closed));
+});
+
+test("Regression: closing a voiceover gap absorbs a sub-0.5 s scene rest into its neighbour, and refuses when no neighbour exists", () => {
+  const film = createMockLayeredFilm();
+  // Gap [0.2, 5.0] leaves only 0.2 s of clip-anim-1 (0..4 s) and takes 1.0 s from clip-anim-2 (4..10 s).
+  const { film: closed } = closeAudioGapWithDependencies(film, 0.2, 4.8);
+  const scenes = closed.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+  assert.equal(scenes.length, 1);
+  assert.equal(scenes[0].position, 0);
+  assert.equal(Number((scenes[0].end - scenes[0].start).toFixed(3)), 5.2);
+  const folded = convertLayeredFilmToFilm(closed);
+  for (const shot of folded.shots) {
+    assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
+  }
+  assert.doesNotThrow(() => validateLayeredFilm(closed));
+
+  // Single-scene film cut down to 0.2 s has no neighbour to take the rest -> refused in plain words.
+  const singleScene: LayeredFilm = {
+    ...film,
+    clips: film.clips.filter((c) => c.id !== "clip-anim-2"),
+  };
+  assert.throws(
+    () => closeAudioGapWithDependencies(singleScene, 0.2, 3.8),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
 });
 
 test("Regression: splitting with the playhead outside a clip uses plain human language without raw ranges", () => {
