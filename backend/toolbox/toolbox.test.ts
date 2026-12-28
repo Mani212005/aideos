@@ -76,6 +76,7 @@ test("owner rule 2026-12-25: the short list stays short, and details come on req
   for (const folded of ["parchment", "ranked-chances", "noir-grain"]) assert.ok(list.includes(folded), `${folded} is hidden inside its family`);
   const [music, one, horror] = ["music", "light/dots", "horror"].map((question) => answerToolboxQuestion(question, cards));
   assert.match(music, /music\/mk-615 - Tapis/);
+  assert.doesNotMatch(music, /with one of its roles|change at chapter cuts/);
   assert.match(one, /Good for: .*\n {2}Not for: .*\n {2}Use: /);
   assert.match(horror, /ending\/last-image/);
   assert.throws(() => answerToolboxQuestion("no-such-tool", cards), /Areas: look, light/);

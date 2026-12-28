@@ -180,21 +180,30 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
           </div> : null}
           {!sections.length ? <p className="text-xs text-ink-mute">No music sections. Ask your agent to add a soundtrack.</p> : sections.map((section, index) => {
             const title = library.items.find((item) => item.id === section.item)?.title ?? section.item;
-            const choices = library.items.filter((item) => item.kind === "music" && item.roles.includes(section.role));
+            const musicItems = library.items.filter((item) => item.kind === "music" && item.licence.attribution === null);
+            const fitting = musicItems.filter((item) => item.roles.includes(section.role));
+            const others = musicItems.filter((item) => !item.roles.includes(section.role));
+            const renderChoice = (item: (typeof musicItems)[number]) => <div key={item.id} className="flex items-start gap-1">
+              <Button size="sm" disabled={busy || previewLoading !== null} aria-label={`${previewing === item.id ? "Stop" : "Preview"} ${item.title}`} onClick={() => void preview(item.id)}>
+                {previewing === item.id ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              </Button>
+              <button type="button" disabled={busy || item.id === section.item} onClick={() => void apply({ kind: "swap", section: index, item: item.id })}
+                className="min-w-0 flex-1 break-words border border-transparent px-1 py-1 text-left text-xs leading-relaxed hover:border-line hover:bg-paper disabled:opacity-50">
+                {item.title}<span className="mt-0.5 block font-mono text-xs text-ink-mute">{previewLoading === item.id ? "Loading preview..." : item.id === section.item ? "Current track" : `${formatTimecode(item.durationSec)} / ${item.artist}`}</span>
+              </button>
+            </div>;
             return <div key={`${index}-${section.item}`} className="border border-line bg-paper-2 p-2">
               <div className="flex justify-between gap-2 font-mono text-xs"><span>{section.role}</span><span className="shrink-0">{formatTimecode(section.from)} - {formatTimecode(section.to)}</span></div>
               <p className="my-1 break-words text-xs font-semibold leading-relaxed" title={title}>{title}</p>
               <Button size="sm" disabled={busy} aria-expanded={swapping === index} onClick={() => setSwapping(swapping === index ? null : index)}>Swap track</Button>
               {swapping === index ? <div className="mt-2 space-y-2 border-t border-line pt-2">
-                {!choices.length ? <p className="text-xs text-ink-mute">No library tracks match this role.</p> : choices.map((item) => <div key={item.id} className="flex items-start gap-1">
-                  <Button size="sm" disabled={busy || previewLoading !== null} aria-label={`${previewing === item.id ? "Stop" : "Preview"} ${item.title}`} onClick={() => void preview(item.id)}>
-                    {previewing === item.id ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  </Button>
-                  <button type="button" disabled={busy || item.id === section.item} onClick={() => void apply({ kind: "swap", section: index, item: item.id })}
-                    className="min-w-0 flex-1 break-words border border-transparent px-1 py-1 text-left text-xs leading-relaxed hover:border-line hover:bg-paper disabled:opacity-50">
-                    {item.title}<span className="mt-0.5 block font-mono text-xs text-ink-mute">{previewLoading === item.id ? "Loading preview..." : item.id === section.item ? "Current track" : `${formatTimecode(item.durationSec)} / ${item.artist}`}</span>
-                  </button>
-                </div>)}
+                {!musicItems.length ? <p className="text-xs text-ink-mute">No library music tracks available.</p> : <>
+                  {fitting.map(renderChoice)}
+                  {others.length ? <>
+                    {fitting.length ? <p className="border-t border-line pt-1.5 text-xs text-ink-mute">Other tracks</p> : null}
+                    {others.map(renderChoice)}
+                  </> : null}
+                </>}
               </div> : null}
             </div>;
           })}

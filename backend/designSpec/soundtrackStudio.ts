@@ -152,8 +152,8 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
     const section = authored.sections[edit.section];
     if (!section) throw new Error("This music section no longer exists. Select it again.");
     const item = library.items.find((candidate) => candidate.id === edit.item);
-    if (!item || item.kind !== "music" || !item.roles.includes(section.role)) {
-      throw new Error(`Choose a music track with the ${section.role} role.`);
+    if (!item || item.kind !== "music") {
+      throw new Error("Choose a music track from the library.");
     }
     section.item = item.id;
     swappedIn = item;
