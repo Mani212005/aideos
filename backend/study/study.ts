@@ -97,14 +97,21 @@ function maskCuts(series: SpeedSeries, cutTimes: number[], fps: number): SpeedSe
   return out;
 }
 
+/** Refuses a URL and a missing file, with the reason; returns the path (resolved against `cwd` when one is given). */
+export function requireLocalVideo(reference: string, cwd?: string): string {
+  if (isRemoteReference(reference)) {
+    throw new Error(`"${reference}" is a URL. aideos study reads local files only: it never downloads or scrapes anything. Save the video yourself where you are allowed to, then pass its path.`);
+  }
+  const file = cwd === undefined ? reference : path.resolve(cwd, reference);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
+  return file;
+}
+
 // Studies one local reference video and returns its bible. Throws a clear error for a URL, a missing file or an unreadable video.
 export async function studyReference(file: string, options: StudyOptions = {}): Promise<StudyBible> {
   const deps = options.deps ?? {};
   const say = deps.onProgress ?? (() => undefined);
-  if (isRemoteReference(file)) {
-    throw new Error(`"${file}" is a URL. aideos study reads local files only: it never downloads or scrapes anything. Save the video yourself where you are allowed to, then pass its path.`);
-  }
-  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
+  requireLocalVideo(file);
   const video = probeVideo(file);
   const notMeasured: NotMeasured[] = [];
   say(`probed ${path.basename(file)}: ${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s, ${video.fps} fps`);

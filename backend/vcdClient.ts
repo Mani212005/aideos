@@ -49,7 +49,6 @@ export interface VcdServiceStatus {
   available: boolean;
   url: string;
   voiceId: string | null;
-  voiceName: string | null;
   message: string | null;
   /** Why it cannot speak, for a surface with its own words; null when it can. */
   problem: VcdErrorCode | null;
@@ -346,7 +345,6 @@ export async function probeVcdService(
       available: true,
       url: resolved.url,
       voiceId: resolved.voiceId,
-      voiceName: resolved.voiceName,
       message: null,
       problem: null,
     };
@@ -355,7 +353,6 @@ export async function probeVcdService(
       available: false,
       url: rawUrl,
       voiceId: options.voiceId?.trim() || null,
-      voiceName: null,
       message: err instanceof Error ? err.message : String(err),
       problem: err instanceof VcdUnavailableError ? err.code : "bad_response",
     };

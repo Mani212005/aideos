@@ -102,7 +102,6 @@ export interface VoiceBoothModalProps {
   shortOnly?: boolean;
   /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
   withShort?: boolean;
-  initialScript: string;
   readOnly: boolean;
   /** The team waits for this recording, so taking it lets them go on. */
   teamWaits: boolean;
@@ -173,14 +172,13 @@ export function VoiceBoothModal({
   filmTitle,
   shortOnly = false,
   withShort = false,
-  initialScript,
   readOnly,
   teamWaits,
   onClose,
   onNotify,
 }: VoiceBoothModalProps) {
   const [step, setStep] = useState<BoothStep>("setup");
-  const [scriptText, setScriptText] = useState(initialScript);
+  const [scriptText, setScriptText] = useState("");
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
   const [splitting, setSplitting] = useState(false);
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
@@ -263,7 +261,7 @@ export function VoiceBoothModal({
     const lines = fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean }>) : null))
       .catch(() => null);
-    const script = initialScript.trim() ? Promise.resolve(initialScript) : fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
+    const script = fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ script?: string }>) : null))
       .then((data) => (typeof data?.script === "string" ? data.script : ""))
       // Without a script from the Studio the owner can still paste one.
@@ -277,7 +275,7 @@ export function VoiceBoothModal({
       setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId, initialScript]);
+  }, [open, filmId]);
 
   // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
   useEffect(() => {
