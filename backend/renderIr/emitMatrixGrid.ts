@@ -4,11 +4,11 @@
  * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
-import { MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha } from "./irValues";
 import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifFlow";
 import type { DistributionTiming } from "./emitDistribution";
 import { entering, line } from "./emitCards";
+import { sweepAt } from "./emitCard";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -83,10 +83,9 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
   const right = snap(gridX + L.gridW - 1, gridY, 1, L.gridH);
   children.push({ kind: "rect", id: `${id}-border-l`, fill: border, radius: 0, tracks: [], placement: { [fmt]: left } });
   children.push({ kind: "rect", id: `${id}-border-r`, fill: border, radius: 0, tracks: [], placement: { [fmt]: right } });
-  const sweepFrom = timing.start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, timing.duration - frames(MS.enter + MS.move, ctx.fps));
+  const sweep = sweepAt(ctx, timing.start, timing.duration);
   const total = block.sweep === "row" ? L.rows : L.rows * L.cols;
-  const head = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * total;
+  const head = (f: number) => sweep(f) * total;
   block.values.forEach((row, r) => {
     row.forEach((v, c) => {
       const key = `${id}-c${r}-${c}`;

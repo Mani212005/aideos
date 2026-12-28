@@ -9,7 +9,7 @@ import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, rgbHex } from "./irValues";
-import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, sweepAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
 import { chromeMonoAdvanceSize } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
@@ -96,9 +96,8 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
   const stackH = box.h;
   const barY = (i: number) => box.y + i * (rowH + gapPx);
   // The sweep: the lit step, its displayed bar, and the frames each step holds.
-  const sweepFrom = start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, duration - frames(MS.enter + MS.move, ctx.fps));
-  const stepAt = (f: number) => Math.min(rows - 1, Math.floor(Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * rows));
+  const sweep = sweepAt(ctx, start, duration);
+  const stepAt = (f: number) => Math.min(rows - 1, Math.floor(sweep(f) * rows));
   const litBar = (step: number) => (named.length > 0 ? rows - 1 - step : step);
   const steps: Array<{ step: number; from: number; to: number }> = [];
   for (let f = span.from; f < span.to; f++) {
