@@ -102,11 +102,6 @@ export function findAdoptableNarration(input: AdoptNarrationInput): ProduceAudio
     : null;
 }
 
-/** Reuses the package's stored narration when complete and still spoken from this script. */
-export function checkCachedNarration(pkgDir: string, script: string): ProduceAudioResult | null {
-  return readRecordedNarration(pkgDir, script);
-}
-
 /** Runs narration synthesis, saves narration.json, emits diagnostics, and synthesizes the end-card line. */
 export async function runNarrateStage(input: RunNarrateStageInput): Promise<RunNarrateStageResult> {
   const { slug, pkgDir, script, intakeSource, ttsBackend, voice, language, speed, production, cinema, onProgress } = input;

@@ -25,6 +25,7 @@ import { splitIntoSentences } from "../narrationFlow";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
 import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
 import { ensureEndCardVoice } from "../endCard/voice";
+import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs } from "../reelCut/store";
@@ -48,7 +49,7 @@ import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./asse
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
 import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
 import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
-import { checkCachedNarration, findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
+import { findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
@@ -419,7 +420,7 @@ export async function runProduction(
     } else narrationResult = await runPlainStage<ProduceAudioResult>(
       "narrate",
       narrationFingerprint,
-      () => checkCachedNarration(pkgDir, script),
+      () => readRecordedNarration(pkgDir, script),
       async () => {
         const narrated = await runNarrateStage({
           slug, pkgDir, script, intakeSource: settings.script,
