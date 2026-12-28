@@ -12,7 +12,7 @@ import {
   cancelAgent, changeSoundtrack, listAssets, previewTrack, reelOf, saveAssetConsent, setAssetPreviews, startFootage, tagAsset, uploadAsset, uploadMedia, youtubeStep,
 } from "../editor/src/state/panelRequests";
 import { startFilm } from "../editor/src/state/startFilm";
-import { fetchFilm, persistFilm } from "../editor/src/state/useFilmProject";
+import { fetchFilm, persistFilm } from "../editor/src/state/filmRequests";
 import type { Film } from "../src/dl/schema";
 import type { VisionAnswers } from "../src/vision";
 
