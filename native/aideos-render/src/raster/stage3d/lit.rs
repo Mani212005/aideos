@@ -8,6 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::{util::DeviceExt, *};
 
 use super::super::dots::{window_depth, DotsCamera};
+use super::super::light::Lit;
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
 use super::super::{Stage3dScene, SUBPIXEL};
@@ -163,20 +164,14 @@ impl LitFrame {
         device: &Device,
         pipelines: &LitPipelines,
         scene: &Stage3dScene,
+        lit: &Lit,
         prepared: &Prepared,
         crop: Crop,
     ) -> Result<Self, String> {
-        let lit = scene
-            .lit
-            .as_ref()
-            .ok_or("the lit pass drew a stage without the lit look")?;
         let inputs = prepared
             .lit
             .as_ref()
             .ok_or("the lit stage's frame was prepared without its lit inputs")?;
-        if crop.x != 0 || crop.y != 0 {
-            return Err("the lit stage draws over the whole frame".into());
-        }
         // Every cel drawable casts with its whole mesh, except the ink hulls (an outline would cast a fattened copy).
         let mut casters: Vec<[f32; 3]> = Vec::new();
         for (index, drawable) in scene.drawables.iter().enumerate() {
@@ -227,9 +222,7 @@ impl LitFrame {
                     material.tint[..3].copy_from_slice(&lit.diffuse[drawable]);
                 }
                 let at = tri.v[i] as usize * 3;
-                let position = world
-                    .get(at..at + 3)
-                    .ok_or("a lit triangle's vertex has no world position")?;
+                let position = &world[at..at + 3];
                 lit_vertices.push(LitVertex {
                     position: v.position,
                     attribute: v.attribute,
