@@ -5,6 +5,7 @@
  */
 
 import { NO_LOGO_RULE, NO_TEXT_RULE, promptProblems } from "../pictures/policy";
+import { oneLine } from "../storyScript";
 
 /** The schema tag of a prompt pack. */
 export const PROMPT_PACK_SCHEMA = "aideos.promptpack/1";
@@ -181,11 +182,6 @@ function secs(value: number): number {
 /** Formats seconds the way the audio lines show them ("2.5"). */
 function secText(value: number): string {
   return String(secs(value));
-}
-
-/** Collapses whitespace so a prompt never carries line breaks from the screenplay. */
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** Ends a sentence with a full stop when it has no closing mark. */

@@ -35,7 +35,8 @@ import {
 import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
-import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
+import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult } from "../audio";
+import type { SegmentAudioInfo, TimedWord } from "../pcm";
 import { spine } from "../testSupport/narrationSpine";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
@@ -482,7 +483,7 @@ function writeRecordedNarration(pkgDir: string): ProduceAudioResult {
   }));
   const last = placed[placed.length - 1];
   const totalSec = (last.startSample + last.lengthSamples) / PCM_SAMPLE_RATE;
-  const words: WordInfo[] = [];
+  const words: TimedWord[] = [];
   const segments: SegmentAudioInfo[] = placed.map((seg) => {
     const relative = distributeWordTimings(seg.text, seg.durationSec);
     for (const w of relative) words.push({ word: w.word, punctuated_word: w.punctuated_word, start: Number((seg.startSec + w.start).toFixed(3)), end: Number((seg.startSec + w.end).toFixed(3)) });

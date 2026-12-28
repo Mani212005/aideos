@@ -16,7 +16,7 @@ import type { SegmentAudioInfo } from "../pcm";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
 import { buildFilmPartsFromScript, isDesigned, plainTextToTaggedScript, withBuiltScenes } from "../scriptIntake";
-import { scriptSaying } from "../storyScript";
+import { oneLine, scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";
 import { falseStarts } from "../audio/voiceBooth/falseStarts";
@@ -353,8 +353,7 @@ function takeWithoutFalseStarts(filmId: string, takeId: string, words: ReadonlyA
     if (!takeId.startsWith("long-") || !words?.length || !fs.existsSync(file) || !fs.existsSync(path.join(source, "raw.wav"))) return takeId;
     const { expectedLines, restoredStarts } = JSON.parse(await fs.promises.readFile(file, "utf8")) as { expectedLines: string[]; restoredStarts: number[] };
     const take: VoiceBoothProcessResult & { createdAt: string } = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
-    const flat = (all: string[]) => all.join(" ").replace(/\s+/g, " ").trim();
-    if (take.source !== "recording" || restoredStarts.length > 0 || flat(expectedLines) === flat(lines) || falseStarts(words, lines).length === 0) return takeId;
+    if (take.source !== "recording" || restoredStarts.length > 0 || oneLine(expectedLines.join(" ")) === oneLine(lines.join(" ")) || falseStarts(words, lines).length === 0) return takeId;
     const done = recordedTakes(resolvePackageDir(filmId)).find(({ cleanedFrom }) => cleanedFrom === takeId);
     if (done) return done.id;
     const next = createTakeDir(root, "long");
