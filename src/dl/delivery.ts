@@ -158,3 +158,8 @@ export function deliveryTimeline(
 export function fitsReel(film: Film): boolean {
   return deliveryTimeline(film, "reel").totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec;
 }
+
+/** Whether the reel is the long film itself: it fits the reel's length cap, and neither its default score nor its cuts on the beat depend on the length of the end card. */
+export function reelIsLongFilm(film: Film): boolean {
+  return fitsReel(film) && !film.soundtrack?.defaultScore && !film.beatTiming;
+}
