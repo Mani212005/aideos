@@ -11,31 +11,37 @@ pub use load::{load_from_path, load_from_str, Issue, LoadError};
 pub use semantic::is_safe_relative_path;
 pub use types::RenderIr;
 
-/// The first document version: SVG scene films.
-pub const VERSION: &str = "aideos.render/1";
-/// The second version, a strict superset of the first: adds the stage3d node and the mesh asset.
-pub const VERSION_2: &str = "aideos.render/2";
-/// The third version, a strict superset of the second: adds the image stage node (a pinned picture).
-pub const VERSION_3: &str = "aideos.render/3";
-/// The fourth version adds optional glyph tracks and 2D shutter sampling.
-pub const VERSION_4: &str = "aideos.render/4";
-/// The fifth version, a strict superset of the fourth: adds colour tracks and the dash offset element track on svg nodes.
-pub const VERSION_5: &str = "aideos.render/5";
-/// Native transition and particle effects version.
-pub const VERSION_EFFECTS: &str = "aideos.render/6";
-/// The seventh version, a strict superset of the sixth: adds the `underlay`, frame-space nodes drawn under the stage.
-pub const VERSION_7: &str = "aideos.render/7";
-/// The eighth version, a strict superset of the seventh: the overlay may also hold svg nodes (a device drawn in a card).
-pub const VERSION_8: &str = "aideos.render/8";
-/// The ninth version, a strict superset of the eighth: footage (the pinned video asset and the video node, drawn in frame space) and the text shadow.
-pub const VERSION_9: &str = "aideos.render/9";
-/// The tenth version, a strict superset of the ninth: the optional 3D projection of a stage svg node (the node-graph camera angles).
-pub const VERSION_10: &str = "aideos.render/10";
-/// The eleventh version, a strict superset of the tenth: the overlay may also hold image nodes, drawn in frame space (the editor's image overlay clips).
-pub const VERSION_11: &str = "aideos.render/11";
-/// The twelfth version, a strict superset of the eleventh: the optional clip box of a group (a footage hero clipped to its inset or anchored panel).
-pub const VERSION_12: &str = "aideos.render/12";
-/// The thirteenth version, a strict superset of the twelfth: the optional lit look of the Three stage (soft cast shadows of its directional light and a tone map).
-pub const VERSION_13: &str = "aideos.render/13";
-/// The versions this crate reads, as the `supported` text of an unsupported-version refusal.
-pub const SUPPORTED: &str = "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13";
+// Each release supplies its public constant, exact wire name and embedded schema together.
+// The error message is also a string literal, so callers still get the same static string.
+macro_rules! render_versions {
+    ($($name:ident = $number:literal),+ $(,)?) => {
+        $(
+            #[doc = concat!("Render document version ", $number, ".")]
+            pub const $name: &str = concat!("aideos.render/", $number);
+        )+
+        const SCHEMAS: &[(&str, &str)] = &[
+            $(($name, include_str!(concat!("../schema/aideos.render.", $number, ".schema.json")))),+
+        ];
+        /// All accepted wire names, in release order.
+        pub const SUPPORTED: &str = render_versions!(@names $($number),+);
+    };
+    (@names $first:literal $(, $rest:literal)*) => {
+        concat!("aideos.render/", $first $(, ", aideos.render/", $rest)*)
+    };
+}
+
+render_versions! {
+    VERSION = 1,         // SVG scenes
+    VERSION_2 = 2,       // Three stage and mesh assets
+    VERSION_3 = 3,       // Pinned pictures
+    VERSION_4 = 4,       // Glyph tracks and shutter sampling
+    VERSION_5 = 5,       // SVG colour tracks and dash offsets
+    VERSION_EFFECTS = 6, // Transitions and particles
+    VERSION_7 = 7,       // Underlay
+    VERSION_8 = 8,       // Overlay SVGs
+    VERSION_9 = 9,       // Footage and text shadows
+    VERSION_10 = 10,     // SVG projection
+    VERSION_11 = 11,     // Overlay images
+    VERSION_12 = 12,     // Group clips
+    VERSION_13 = 13,     // Lit Three stage
+}
