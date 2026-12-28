@@ -26,10 +26,10 @@ import {
   metaphorSchema,
   timelineLayerSchema,
 } from "./schema";
-import type { TextPayload, ImagePayload, SubtitlePayload } from "./schema";
+import type { ImagePayload, SubtitlePayload } from "./schema";
 
 export { textPayloadSchema, imagePayloadSchema, subtitlePayloadSchema };
-export type { TextPayload, ImagePayload, SubtitlePayload };
+export type { ImagePayload, SubtitlePayload };
 
 /** A user-created track. Pure ordering and display state: the film schema's timeline lane, defined once there. */
 export const layerSchema = timelineLayerSchema;
