@@ -13,7 +13,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { environment } from "../env";
 import { answersFor as answers } from "../testSupport/visionAnswers";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
@@ -23,19 +22,13 @@ import { cinemaBrief } from "../pipeline/cinema";
 import { prepareNarration } from "./runner";
 import { parseCinemaManifest } from "./schema";
 
-const channels = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-pauses-rule-"));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-pauses-pkg-"));
-const previous = environment.AIDEOS_CHANNELS_DIR;
-environment.AIDEOS_CHANNELS_DIR = channels;
 initChannelProfile("slow", "tech-explainer");
 updateChannelRules("slow", () => ({ silence: { rule: "Let each line land.", sets: { pauses: "long" } } }));
 initChannelProfile("plain", "tech-explainer");
 
 after(() => {
-  fs.rmSync(channels, { recursive: true, force: true });
   fs.rmSync(scratch, { recursive: true, force: true });
-  if (previous === undefined) delete environment.AIDEOS_CHANNELS_DIR;
-  else environment.AIDEOS_CHANNELS_DIR = previous;
 });
 
 const RAW_MANIFEST = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));

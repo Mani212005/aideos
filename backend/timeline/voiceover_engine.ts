@@ -61,7 +61,8 @@ export function closeAudioGapWithDependencies(
   }
 
   // Resolve collisions once across every layer. The earliest clip on each layer anchors the pass
-  // and everything after it ripples downstream, which is a single linear sweep per layer.
+  // and everything after it ripples downstream, which is a single linear sweep per layer. Two clips
+  // that overlapped before the gap closed and moved by the same amount keep their overlap; an overlap the ripple made is pushed apart.
   const anchors: number[] = [];
   for (const layer of film.layers) {
     let earliest = -1;
@@ -72,5 +73,5 @@ export function closeAudioGapWithDependencies(
     if (earliest !== -1) anchors.push(earliest);
   }
 
-  return { film: { ...film, clips: resolveLayerCollisions(newClips, anchors) } };
+  return { film: { ...film, clips: resolveLayerCollisions(newClips, anchors, film.clips) } };
 }

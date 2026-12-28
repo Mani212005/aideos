@@ -8,13 +8,11 @@
  */
 
 import type { Film } from "../../../src/dl/schema";
-import type { NoteTone } from "../components/ui";
 import { ScriptEditor } from "../components/ScriptEditor";
 
 export interface ScriptStageProps {
   film: Film;
   commit: (next: Film, label: string) => void;
-  notify: (tone: NoteTone, text: string) => number;
   onGoToCut: () => void;
   /** Who would design the scenes; null when nobody is connected. */
   designer: string | null;

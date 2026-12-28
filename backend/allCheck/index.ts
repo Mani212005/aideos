@@ -146,7 +146,7 @@ export function startAllCheck(options: AllCheckOptions, deps: StartDeps = realSt
     deps.lock,
   );
   try {
-    const problems = runPreflight({ slug, agent: owner ? null : (agent.agent as AgentName), socketPath: herdrSocket(deps.env) }, deps.preflight, deps.herdr);
+    const problems = runPreflight({ slug, agent: owner ? null : (agent.agent as AgentName), socketPath: herdrSocket(deps.env) }, deps.preflight);
     if (problems.length) throw new AllCheckError(formatPreflight(slug, problems));
 
     if (previousWorkspace) closeIdleWorkspace(previousWorkspace, deps.herdr);

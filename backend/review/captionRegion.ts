@@ -5,15 +5,14 @@
  */
 import type { Film } from "../../src/dl/schema";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { buildCaptionPhrases, captionPhraseAtFrame } from "../../src/dl/captionPhrases";
+import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import {
   captionCardRect,
   resolveCaptionPlacement,
-  resolveCaptionCardWidth,
 } from "../../src/dl/captionPlacement";
-import { captionFontSize, type CaptionRect } from "../../src/dl/fullScreenHeroLayout";
-import { measureCaptionWords } from "./captionMeasurements";
+import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
+import { measureCaptionWords, measuredCaptionPhrases } from "./captionMeasurements";
 import { THRESHOLDS } from "./thresholds";
 
 /** Platform HUD obstruction zone names on 9:16 vertical reels/shorts. */
@@ -96,35 +95,14 @@ export function prepareCaptionReview(
   const format = width < height ? "reel" : "long";
   if (!hasCaptionPlacementForFormat(film, format)) return undefined;
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const fontSize = captionFontSize(width, height, film.captionSize);
-  const words = captionWordsForFilm(film);
-  const variableWidth = timeline.some(
-    (timed) =>
-      resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed,
-  );
-  let widths: Record<string, number>;
+  let phrases;
   try {
-    widths = variableWidth || (film.captionSize && film.captionSize !== "usual")
-      ? measureWords(
-        words.map((word) => word.text),
-        fontSize,
-      )
-      : {};
+    phrases = measuredCaptionPhrases({ film, timeline, words: captionWordsForFilm(film), fps: film.fps, format, width, height, measureWords });
   } catch (error) {
     return {
       unavailable: error instanceof Error ? error.message : String(error),
     };
   }
-  const phrases = buildCaptionPhrases({
-    words,
-    fps: film.fps,
-    size: film.captionSize,
-    width,
-    format,
-    placementAt: (frame) =>
-      resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
-    measure: (text) => widths[text],
-  });
   // Returns the declared region for a sampled time; gaps use the shot's ghost card.
   return (t: number) => {
     const frame = Math.round(t * film.fps);

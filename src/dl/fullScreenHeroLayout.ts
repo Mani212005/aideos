@@ -1,5 +1,5 @@
 /**
- * File Description: Computes the format-safe media, scrim and caption geometry for full-screen B-roll heroes,
+ * File Description: Computes the format-safe scrim and caption geometry for full-screen B-roll heroes,
  * owns the single definition of where the burned-in subtitle band starts so the two never collide,
  * and owns the fixed inset region a device beat occupies over a scene stage in each format.
  * Inputs and outputs: format, frame size and caption presence -> shared margins, stage safe region, hero and inset rectangles.
@@ -120,9 +120,9 @@ export function getStageCardRect(
  */
 export const SUBTITLE_BAND_TOP_RATIO = 0.78;
 
-// Keep the original ratio for films without a size. Both formats share the same short side.
+// Both formats share a short side. Keep the original ratio for films without a size.
 const FONT_RATIO = { small: 36 / 1080, usual: 0.042, large: 65 / 1080 };
-export function captionFontSize(width: number, height: number, size: CaptionSize = "usual"): number {
+export function subtitleFontSize(width: number, height: number, size: CaptionSize = "usual"): number {
   return Math.round(Math.min(width, height) * FONT_RATIO[size]);
 }
 /** Line height (a multiple of font size) and vertical padding (px, each side) of the burned-in subtitle card. */
@@ -138,7 +138,7 @@ export const subtitleCardHeight = (
   lines = SUBTITLE_MAX_LINES,
   size?: CaptionSize,
 ): number => {
-  const fontSize = captionFontSize(width, height, size);
+  const fontSize = subtitleFontSize(width, height, size);
   return SUBTITLE_CARD_PADDING_Y * 2 + 2 + (fontSize * SUBTITLE_LINE_HEIGHT + 8) * lines;
 };
 
@@ -160,27 +160,9 @@ export type FullScreenHeroLayoutInput = {
 };
 
 export type FullScreenHeroLayout = {
-  media: {
-    width: "100%";
-    height: "100%";
-    objectFit: "cover";
-    objectPosition: string;
-  };
   /** Top-and-bottom scrim keeping the caption and the chapter HUD readable over live footage. */
   scrimStops: { offset: number; alpha: number }[];
   caption: { left: number; top?: number };
-};
-
-/**
- * A `fullScreenHero` block owns the frame, so the media covers it in both formats rather than
- * being letterboxed. The focal bias sits slightly above centre because framed B-roll subjects
- * sit above the midline more often than below it.
- */
-const MEDIA: FullScreenHeroLayout["media"] = {
-  width: "100%",
-  height: "100%",
-  objectFit: "cover",
-  objectPosition: "50% 45%",
 };
 
 /** Darkens only the two edges that carry text, leaving the middle of the shot at full exposure. */
@@ -192,7 +174,7 @@ const SCRIM_STOPS = [
 ];
 
 /**
- * Returns edge-to-edge media plus a caption placement that clears every piece of bottom chrome.
+ * Returns the scrim stops plus a caption placement that clears every piece of bottom chrome.
  *
  * The bottom of either frame is already spoken for: both formats burn in the subtitle card over the
  * bottom fifth, and both cuts draw the chapter rail just above the bottom margin. So the hero
@@ -207,7 +189,6 @@ export const getFullScreenHeroLayout = ({
 }: FullScreenHeroLayoutInput): FullScreenHeroLayout => {
   const labelTop = captionRect && captionRect.y < height / 2 ? height - margin.bottom - labelHeight : margin.top;
   return {
-    media: MEDIA,
     scrimStops: SCRIM_STOPS,
     caption: { left: margin.left, top: labelTop },
   };

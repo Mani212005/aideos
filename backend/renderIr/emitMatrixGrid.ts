@@ -1,7 +1,7 @@
 /**
  * File Description: Lays out the MatrixGrid device (src/dl/devices.tsx `MatrixGrid`, native serif slice) for the Render IR overlay: an italic-serif "A", a grid of mono value cells between two rule borders (a cell is unlit, then lit as the shot's sweep reaches it, hot above 0.4), and the row, column and value labels in a column to its right, all centred as one flex row. Chrome pixel-snaps every box, so each cell is drawn at its snapped box in its unlit and lit state, shown for the frames that state lasts. Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: a MatrixGrid block, the frame context and the room the column gives it -> the block's size and its entering group of rects and text nodes.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals, columnTops, textCards).
+ * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { MS, frames } from "../../src/dl/motion";

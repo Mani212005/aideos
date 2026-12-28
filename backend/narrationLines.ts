@@ -1,7 +1,7 @@
 /**
  * File Description: Compares what speech recognition heard with the narration script, line by line. Finds lines that are missing, cut off or said twice, and single words that were heard differently. Names, numbers and abbreviations are matched by how they sound when written in several ways; a line that is not English is named as not judged instead of passing silently. Pure: no I/O.
  * Inputs and outputs: written lines, a transcript and the pronunciation lexicon -> per line faults, differently heard words and the part of the transcript that belongs to the line.
- * Used by: backend/narrationPronunciation.ts, backend/ownVoice.ts.
+ * Used by: backend/narrationPronunciation.ts, backend/ownVoice.ts, backend/audio/voiceBooth/falseStarts.ts.
  */
 import type { PronunciationEntry } from "./narrationPronunciation";
 
@@ -47,7 +47,7 @@ interface Step {
 }
 
 /** Two spellings at least this alike count as the same word heard. */
-const SAME_WORD = 0.6;
+export const SAME_WORD = 0.6;
 /** Below this likeness a word heard in place of a written one is reported ("ship" for "chip", but not "models" for "model"). */
 const DIFFERENT_WORD = 0.8;
 /** The share of a line's words that must be heard, below which the whole line counts as missing. */
@@ -87,8 +87,8 @@ function joinSpelled(list: string[]): string[] {
   return out;
 }
 
-// Turns words into comparable units: any run of digits and number words is one number, and signs and fillers are left out.
-function units(list: string[], line: number): Unit[] {
+/** Turns words into comparable units: any run of digits and number words is one number, and signs and fillers are left out. */
+export function units(list: string[], line: number): Unit[] {
   const out: Unit[] = [];
   let inNumber = false;
   for (const [index, word] of list.entries()) {
@@ -105,8 +105,8 @@ function units(list: string[], line: number): Unit[] {
   return out;
 }
 
-// The units of one written line; a listed name is one unit that matches every spelling the recogniser may use for it.
-function lineUnits(text: string, line: number, lexicon: readonly PronunciationEntry[]): Unit[] {
+/** The units of one written line; a listed name is one unit that matches every spelling the recogniser may use for it. */
+export function lineUnits(text: string, line: number, lexicon: readonly PronunciationEntry[]): Unit[] {
   const plain = transcriptWords(text);
   const names = lexicon.flatMap((entry) => [entry.written, ...(entry.aliases ?? [])].map((form) => ({ key: transcriptWords(form), entry })))
     .filter(({ key }) => key.length > 0).sort((a, b) => b.key.length - a.key.length);
@@ -130,8 +130,8 @@ function lineUnits(text: string, line: number, lexicon: readonly PronunciationEn
   return out;
 }
 
-// How alike two spellings are, from 0 to 1, by the letters that must change.
-function likeness(a: string, b: string): number {
+/** How alike two spellings are, from 0 to 1, by the letters that must change. */
+export function likeness(a: string, b: string): number {
   if (a === b) return 1;
   const longest = Math.max(a.length, b.length);
   if (Math.min(a.length, b.length) / longest < 0.4) return 0;
@@ -277,7 +277,14 @@ export function saidInstead(written: string, heard: readonly string[]): string {
     else out.push(word);
     return out;
   }, []);
-  const a = tokens(written.split(/\s+/).filter(Boolean)), b = tokens(heard.filter((word) => !FILLERS.has(plain(word))));
+  const a = tokens(written.split(/\s+/).filter(Boolean)), b = tokens(heard.filter((word, i) => !FILLERS.has(plain(word)) && !(plain(word) === "not" && /n't$/i.test(heard[i - 1] ?? ""))));
+  // A number said digit by digit is often heard with small words in it ("one of the four" for "one one four").
+  for (const digits of a.filter((word) => word.includes(" ")).map((word) => word.split(" ").map(plain))) {
+    const from = b.findIndex((word, i) => plain(word) === digits[0] && b.slice(i + 2, i + 2 + digits.length - 1).some((end) => plain(end) === digits[digits.length - 1]));
+    if (from < 0) continue;
+    const to = b.findIndex((word, i) => i > from + 1 && plain(word) === digits[digits.length - 1]);
+    b.splice(from, to - from + 1, b.slice(from, to + 1).join(" "));
+  }
   // How well two words match; nothing counts below the likeness of the same word.
   const alike = a.map((one) => b.map((other) => {
     const value = isNumber(one.split(" ")[0]) && isNumber(other.split(" ")[0]) ? 1 : likeness(plain(one), plain(other));
@@ -293,7 +300,10 @@ export function saidInstead(written: string, heard: readonly string[]): string {
     if (pairs(i, j)) {
       // Beside a change the pause is the spoken one, not the written one.
       const changes = i + 1 < a.length || j + 1 < b.length ? !pairs(i + 1, j + 1) : false;
-      out.push(changes ? a[i].replace(mark, mark.exec(b[j])![0]) : a[i]);
+      const word = changes ? a[i].replace(mark, mark.exec(b[j])![0]) : a[i];
+      // A sentence that goes on where a new one was written needs no capital.
+      const goesOn = i > 0 && /[.!?]$/.test(a[i - 1]) && out.length > 0 && !/[.!?]$/.test(out[out.length - 1]);
+      out.push(goesOn && b[j][0] === word[0].toLowerCase() ? b[j][0] + word.slice(1) : word);
       [i, j] = [i + 1, j + 1];
       continue;
     }

@@ -8,28 +8,18 @@ import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { generateWordsFromFilm } from "../../src/dl/captionsParser";
+import { formatDurationSec } from "../formatDurationSec";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
 
 /** How many earlier messages an agent without a session of its own is told about. */
 const HISTORY_KEPT = 12;
-
-/** Formats seconds as m:ss. */
-export function clock(sec: number): string {
-  const whole = Math.max(0, Math.floor(sec));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
-// How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.
-function rules(film: Film, paints = false): string {
-  return rulesTemplate(film.title, film.id, paints);
-}
 
 /** Short hash of the chat rules and paint capability so existing sessions resend updated rules automatically. */
 export function chatRulesHash(paints = false): string {
   return crypto.createHash("sha256").update(rulesTemplate("<title>", "<id>", paints)).digest("hex").slice(0, 16);
 }
 
-// Builds the rule text from title and id placeholders.
+// How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.
 function rulesTemplate(title: string, id: string, paints = false): string {
   const pictureRule = paints
     ? `- You can paint pictures with your own image tool. When the owner asks for a painted or new picture, do it all in this one message: declare it in design/design.json (pictures.items, and an asset that shows it), paint it, hand the file over with aideos_add_picture (pin: true), and build with aideos_design_build. Take out what it replaces. You have no shell: never run a command, also not to measure or convert the picture. aideos_add_picture tells you its size and converts it.
@@ -93,7 +83,7 @@ function describeMoment(film: Film, moment: ChatMoment, lead = "They are at"): s
   const frame = Math.round(moment.atSec * film.fps);
   const index = timeline.findIndex((shot) => frame >= shot.from && frame < shot.to);
   const shot = timeline[index]?.shot;
-  const lines = [`${lead} ${clock(moment.atSec)} (second ${moment.atSec.toFixed(2)}, frame ${frame}) of the ${moment.format === "reel" ? "tall (9:16)" : "wide (16:9)"} film${shot ? `, in scene ${index + 1} (id "${shot.id}")` : ""}.`];
+  const lines = [`${lead} ${formatDurationSec(moment.atSec, "floor")} (second ${moment.atSec.toFixed(2)}, frame ${frame}) of the ${moment.format === "reel" ? "tall (9:16)" : "wide (16:9)"} film${shot ? `, in scene ${index + 1} (id "${shot.id}")` : ""}.`];
   if (shot?.scriptText) lines.push(`The voice says there: "${shot.scriptText}"`);
   if (moment.point) lines.push(`They pointed at a spot in the picture: ${Math.round(moment.point.x * 100)}% from the left and ${Math.round(moment.point.y * 100)}% from the top. "This" means what is there.`);
   const there = [
@@ -126,7 +116,7 @@ function spokenOutcome({ state, before, after }: SpokenProposal): string {
 
 // Names the titles laid over the picture, which somebody may mean by "the title" as well as the name of the film.
 function titlesOver(film: Film): string[] {
-  const titles = (film.overlayClips ?? []).flatMap((clip) => (clip.kind === "text" ? [`"${clip.payload.text}" at ${clock(clip.position)}`] : []));
+  const titles = (film.overlayClips ?? []).flatMap((clip) => (clip.kind === "text" ? [`"${clip.payload.text}" at ${formatDurationSec(clip.position, "floor")}`] : []));
   return titles.length ? [`Besides its name "${film.title}", the film has titles over the picture: ${titles.join("; ")}.`] : [];
 }
 
@@ -135,10 +125,11 @@ export function chatPrompt(film: Film, message: ChatMessage, earlier: ChatMessag
   const answered = earlier.filter((one) => one.state !== "waiting" && one.state !== "working");
   const references = message.pictures.filter((picture) => picture.kind === "reference").length;
   const last = answered[answered.length - 1];
+  const rules = rulesTemplate(film.title, film.id, options.paints);
   const ruleBlock = !continued
-    ? [rules(film, options.paints)]
+    ? [rules]
     : options.replacedRules
-      ? [`These rules replace the earlier ones of this conversation.\n\n${rules(film, options.paints)}`]
+      ? [`These rules replace the earlier ones of this conversation.\n\n${rules}`]
       : [];
   return [
     ...ruleBlock,

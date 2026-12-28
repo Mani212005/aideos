@@ -3,8 +3,9 @@
  * Inputs and outputs: a program with its arguments and limits -> its stdout, or a plain error saying why it failed.
  * Used by: backend/preview/voiceBoothRoutes.ts and backend/audio/voiceBooth/takeWords.ts.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import path from "node:path";
+import { signalTree } from "../../agentRun/processGroup";
 import { REPO_ROOT } from "../../paths";
 
 /** A Booth child: by default one of the repo's own CLI commands under tsx. Tests inject another program to prove failures and timeouts are reported. */
@@ -22,16 +23,6 @@ export function cliChild(command: string, timeoutMs: number): BoothChild {
     prefixArgs: [path.join(REPO_ROOT, "backend", "cli.ts"), command],
     timeoutMs,
   };
-}
-
-// Stops a detached child and everything it started; falls back to the child alone when it has no group of its own.
-function stopProcessGroup(child: ChildProcess): void {
-  try {
-    if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-    else child.kill("SIGKILL");
-  } catch {
-    child.kill("SIGKILL");
-  }
 }
 
 // Reads a pipe only the server holds open. However the server ends, even by SIGKILL, the read returns and the whole group is stopped.
@@ -61,9 +52,9 @@ export function runAsync(program: string, args: string[], limits: RunLimits, lab
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      stopProcessGroup(child);
+      signalTree(child, "SIGKILL");
     }, limits.timeoutMs);
-    const stop = (): void => stopProcessGroup(child);
+    const stop = (): void => signalTree(child, "SIGKILL");
     const settled = (): void => {
       clearTimeout(timer);
       limits.signal?.removeEventListener("abort", stop);

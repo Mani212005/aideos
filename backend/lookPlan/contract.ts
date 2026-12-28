@@ -66,7 +66,7 @@ export type JudgeState = "passed" | "failed" | "skipped";
 export type DesignJudgment = { state: "built" } | { state: "judged"; judge: JudgeState; reason: string };
 
 /** Minimal outcome returned by an external visual judge runner. */
-export interface DesignJudgeResult {
+interface DesignJudgeResult {
   filmId: string;
   passed: boolean | null;
   skipped?: string;
