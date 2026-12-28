@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
+import { asStored, BEFORE_REBUILD, copyFilmFile, filmDisplayPath, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
@@ -229,10 +229,11 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (!fs.existsSync(baseFile) && !options.checkOnly) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
+  let baseFilm: Film;
   let keptScore: Film["soundtrack"];
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
-    const baseFilm = startingFilm(filmId, activeFilm);
+    baseFilm = startingFilm(filmId, activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     if (!spec.soundtrack && activeFilm.soundtrack?.defaultScore) keptScore = activeFilm.soundtrack;
@@ -309,10 +310,22 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
+  const captionPlacementSourceFor = (target: Film) => (scope: string, format: "long" | "reel"): string => {
+    const baseEntry = scope === "film"
+      ? baseFilm.captionPlacement?.[format]
+      : baseFilm.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    const targetEntry = scope === "film"
+      ? target.captionPlacement?.[format]
+      : target.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    return baseEntry && targetEntry && JSON.stringify(baseEntry) === JSON.stringify(targetEntry)
+      ? `videos/${filmId}/design/base-film.json`
+      : filmDisplayPath(filmId);
+  };
   const checkContext: DesignCheckContext = {
     ...(builtFilm.production?.voice === "off" ? {} : narratorContext(pkg)),
     ...(cameraTargets.length ? { cameraTargets } : {}),
     ...(lookPlan ? { lookPlan } : {}),
+    captionPlacementSource: captionPlacementSourceFor(builtFilm),
   };
   const report = checkFilmDesign(builtFilm, checkContext);
   if (!report.ok) return fail([], report.findings);
@@ -365,7 +378,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   const notes = [...unsureNotes(filmId, remade), ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
-    const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
+    const faults = (film: Film) => checkFilmDesign(film, { ...checkContext, captionPlacementSource: captionPlacementSourceFor(film) }).findings.filter((finding) => finding.severity === "error");
     const known = new Set(faults(stored.film).map((finding) => `${finding.rule}|${finding.where}`));
     const together = faults(remade.film).filter((finding) => !known.has(`${finding.rule}|${finding.where}`));
     if (together.length > 0) {

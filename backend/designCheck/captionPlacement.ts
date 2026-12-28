@@ -11,17 +11,18 @@ import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { measureCaptionWordsAsync, measuredCaptionPhrases, needsCaptionWidths } from "../review/captionMeasurements";
 import {
   CAPTION_FRAMES,
-  DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
   MIN_CAPTION_WIDTH,
   captionBounds,
   captionCardRect,
   captionRectsOverlap,
-  resolveCaptionPlacement,
   clampCaptionPlacement,
+  isCaptionPlacementInBounds,
   migrateLegacyReelPlacement,
+  resolveCaptionPlacement,
 } from "../../src/dl/captionPlacement";
 import { getInsetRegion, subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
+import { filmDisplayPath } from "../pipeline/filmStore";
 import { prepareSvgProjection } from "./insetRegion";
 import type { DesignFinding } from "./types";
 // Applies draft placement fields to the active disk film without accepting request-owned scene data.
@@ -77,6 +78,7 @@ export function checkCaptionPlacements(
   sample?: { format: "long" | "reel"; shotId: string; frame: number },
   timingFilm: Film = film,
   formats: ReadonlyArray<"long" | "reel"> = ["long", "reel"],
+  placementSource?: (scope: string, format: "long" | "reel") => string | undefined,
 ): DesignFinding[] {
   const findings: DesignFinding[] = [];
   if (film.captions === "off" || film.subtitles === false) return findings;
@@ -103,27 +105,19 @@ export function checkCaptionPlacements(
       ),
     ] as const) {
       if (!savedEntry) continue;
-      const entry = migrateLegacyReelPlacement(savedEntry, format);
-      const safe = clampCaptionPlacement(entry, format);
-      const formatDefault = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
-      const isDefaultPosition =
-        entry.w === undefined &&
-        entry.x === formatDefault.x &&
-        entry.y === formatDefault.y;
-      if (
-        !isDefaultPosition &&
-        Math.abs(safe.x - entry.x) +
-          Math.abs(safe.y - entry.y) +
-          (entry.w === undefined ? 0 : Math.abs((safe.w ?? 0) - entry.w)) >
-          1e-6
-      )
+      if (!isCaptionPlacementInBounds(savedEntry, format)) {
+        const entry = migrateLegacyReelPlacement(savedEntry, format);
+        const safe = clampCaptionPlacement(entry, format);
+        const sourceFile = placementSource?.(where, format) ?? (film.id ? filmDisplayPath(film.id) : undefined);
+        const fromNote = sourceFile ? ` (from ${sourceFile})` : "";
         findings.push({
           rule: "caption-placement",
           severity: "error",
           where: `${where} / ${format}`,
           message:
-            `caption card is outside the format bounds or width limits (${formatCaptionBoundsHint(entry, safe, format, width, height)}); reset it or move and resize it inside the safe area.`,
+            `caption card${fromNote} is outside the format bounds or width limits (${formatCaptionBoundsHint(entry, safe, format, width, height)}); reset it or move and resize it inside the safe area.`,
         });
+      }
     }
     const phrases = measuredCaptionPhrases({ film, timeline, words, fps: timingFilm.fps, format, width, height });
     for (const phrase of phrases) {

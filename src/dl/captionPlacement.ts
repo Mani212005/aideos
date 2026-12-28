@@ -350,6 +350,42 @@ function sameCaptionPlacement(a: CaptionPlacement | undefined, b: CaptionPlaceme
   return !!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w &&
     a.locked === b.locked;
 }
+/** True when a saved placement entry sits within the format's safe area and width limits. */
+export function isCaptionPlacementInBounds(
+  savedEntry: CaptionPlacement,
+  format: CaptionFormat,
+): boolean {
+  const entry = migrateLegacyReelPlacement(savedEntry, format);
+  const safe = clampCaptionPlacement(entry, format);
+  const formatDefault = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
+  const isDefaultPosition =
+    entry.w === undefined &&
+    entry.x === formatDefault.x &&
+    entry.y === formatDefault.y;
+  return (
+    isDefaultPosition ||
+    Math.abs(safe.x - entry.x) +
+      Math.abs(safe.y - entry.y) +
+      (entry.w === undefined ? 0 : Math.abs((safe.w ?? 0) - entry.w)) <=
+      1e-6
+  );
+}
+// Merges two caption-placement maps per format; an unlocked out-of-bounds previous entry counts as absent so a rebuild can replace or drop it.
+function mergeCarriedCaptionPlacement(
+  prev?: CaptionPlacementByFormat,
+  incoming?: CaptionPlacementByFormat,
+  agentEdit = false,
+): CaptionPlacementByFormat | undefined {
+  if (!prev) return incoming;
+  const result: CaptionPlacementByFormat = { ...incoming };
+  for (const format of ["long", "reel"] as const) {
+    const entry = prev[format];
+    if (!entry) continue;
+    if (!entry.locked && !isCaptionPlacementInBounds(entry, format)) continue;
+    if (!agentEdit || entry.locked || !incoming?.[format]) result[format] = entry;
+  }
+  return result.long || result.reel ? result : undefined;
+}
 // Carries owner caption settings and legacy endCard entry across rebuilds while allowing owner writes to change them.
 export function carryCaptionPlacement(
   previous: Film | null,
@@ -364,19 +400,6 @@ export function carryCaptionPlacement(
       : [shot];
   });
   const mergedNext = { ...next, shots: nextShots };
-  // Merges the two format entries without introducing fields on untouched films.
-  const carry = (
-    prev?: CaptionPlacementByFormat,
-    incoming?: CaptionPlacementByFormat,
-  ): CaptionPlacementByFormat | undefined => {
-    if (!prev) return incoming;
-    const result = { ...incoming };
-    for (const format of ["long", "reel"] as const) {
-      if (prev[format] && (!agentEdit || prev[format].locked || !incoming?.[format]))
-        result[format] = prev[format];
-    }
-    return result;
-  };
   const orphans = previous.shots.filter((shot) => {
     if (!shot.captionPlacement || mergedNext.shots.some((s) => s.id === shot.id)) return false;
     const descendants = splitCaptionDescendants(mergedNext.shots, shot.id);
@@ -391,7 +414,7 @@ export function carryCaptionPlacement(
     throw new Error(
       `caption-placement: rebuild removes shots with owner placement: ${orphans.map((s) => s.id).join(", ")}. Reset those exceptions before rebuilding.`,
     );
-  const filmPlacement = carry(previous.captionPlacement, mergedNext.captionPlacement);
+  const filmPlacement = mergeCarriedCaptionPlacement(previous.captionPlacement, mergedNext.captionPlacement, agentEdit);
   const endCard = previous.endCard
     ? { ...mergedNext.endCard, enabled: previous.endCard.enabled }
     : mergedNext.endCard;
@@ -402,9 +425,10 @@ export function carryCaptionPlacement(
     ...(endCard ? { endCard } : {}),
     shots: mergedNext.shots.map((shot) => {
       const previousShot = previous.shots.find((s) => s.id === shot.id);
-      const placement = carry(
+      const placement = mergeCarriedCaptionPlacement(
         previousShot?.captionPlacement,
         shot.captionPlacement,
+        agentEdit,
       );
       if (!placement) return shot;
       const effective = { ...placement };
