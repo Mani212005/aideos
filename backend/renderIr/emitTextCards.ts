@@ -259,7 +259,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   const full = { [ctx.format]: snappedPanelRect(panel) };
   const storyLast = Math.max(0, storyFrames - 1);
   const frames = linearKeyframes((f) => sourceFrameAt(probe, Math.min(f, storyLast) - t.from, ctx.fps), span.from, span.to - 1);
-  const size = Number(layout.label(14).fontSize);
+  const size = layout.label(14);
   const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
   const heroLayout = getFullScreenHeroLayout({
     ...layout,

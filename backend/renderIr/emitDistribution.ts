@@ -40,7 +40,7 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const g = ctx.layout.grid;
   const px = ctx.layout.px;
   const caption = ctx.layout.type("caption").fontSize;
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const sorted = [...block.items].sort((a, b) => b.p - a.p);
   const promptSize = ctx.layout.type("body").fontSize;
   const serifN = blinkNormalLineHeight(ctx.metrics(SERIF_FONT_ID, promptSize));

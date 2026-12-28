@@ -37,7 +37,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const { width, height } = FORMAT_SIZE[format];
   const theme = BACKGROUND_THEMES[film.theme?.background ?? "paper-white"] ?? BACKGROUND_THEMES["paper-white"];
   const tokens = tokensFor(theme);
-  const layout = layoutFor(width, height, theme);
+  const layout = layoutFor(width, height);
   const accent = rgbHex(film.accent ?? PALETTE.accent);
   const fps = film.fps;
   const timeline = buildTimeline(film);

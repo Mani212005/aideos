@@ -55,7 +55,7 @@ export interface MathLayout {
 export function mathLayout(ctx: FlowCtx, block: { text: string }, rect: { w: number }): MathLayout {
   const gap = ctx.layout.grid * 2;
   const fs = ctx.layout.type("subhead").fontSize * 0.85;
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const labelM = ctx.metrics("mono-400", labelSize);
   const labelAscent = Math.round(labelM.ascent);
   // JetBrains Mono advances 0.6 em per glyph and the label sets 0.14 em of letter spacing after each of its four letters.
