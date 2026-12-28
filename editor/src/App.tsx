@@ -532,7 +532,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             withShort={made && !shortOnly && film.production?.formats?.length !== 1}
             filmId={film.id}
             filmTitle={film.title}
-            readOnly={readOnly}
             teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
             onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
             onNotify={notify}

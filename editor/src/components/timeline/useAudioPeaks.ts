@@ -84,6 +84,11 @@ export interface AudioPeaks {
 /** What a clip without a source, with peaks still loading or with peaks that failed shows: none. */
 const NO_PEAKS: AudioPeaks = { peaks: [], durationSec: 0 };
 
+/** The address the Studio serves an audio source from: a full address or a root path as it is, a package path under the root. */
+export function peaksUrl(src: string): string {
+  return src.startsWith("http") || src.startsWith("/") ? src : `/${src}`;
+}
+
 /** Load and cache the waveform peaks for one audio source. */
 export function useAudioPeaks(src: string | undefined): AudioPeaks {
   const [, setTick] = useState(0);

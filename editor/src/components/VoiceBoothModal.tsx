@@ -1,6 +1,6 @@
 /**
  * File Description: Voice Booth pop-up modal: one script and one recording, and a second one for the Short of a film that has its voice already, with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
- * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
+ * Inputs and outputs: Open film metadata and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
 
@@ -102,7 +102,6 @@ export interface VoiceBoothModalProps {
   shortOnly?: boolean;
   /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
   withShort?: boolean;
-  readOnly: boolean;
   /** The team waits for this recording, so taking it lets them go on. */
   teamWaits: boolean;
   onClose: () => void;
@@ -172,7 +171,6 @@ export function VoiceBoothModal({
   filmTitle,
   shortOnly = false,
   withShort = false,
-  readOnly,
   teamWaits,
   onClose,
   onNotify,
@@ -599,7 +597,7 @@ export function VoiceBoothModal({
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {
-    if (readOnly || isRecording || processing) return;
+    if (isRecording || processing) return;
     setMicError(null);
     setCadencePaused(false);
     try {
@@ -669,7 +667,7 @@ export function VoiceBoothModal({
       setIsRecording(false);
       setMicError(err instanceof Error ? err.message : "Microphone permission denied. Use Upload Audio below.");
     }
-  }, [readOnly, isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
+  }, [isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
 
   // Stops the active MediaRecorder session and triggers auto-clean + Studio Polish.
   const stopRecording = useCallback(() => {
@@ -715,7 +713,7 @@ export function VoiceBoothModal({
   const useOrLeave = !previewTake ? null : attachedByTake[previewTake.takeId] ? (
     <Button tone="primary" onClick={onClose}>Return to Studio</Button>
   ) : (
-    <Button tone="primary" disabled={processing || readOnly || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
+    <Button tone="primary" disabled={processing || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
       {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
       <span>{teamWaits && previewTake.takeKind === "long" ? "Use it, the team goes on" : `Use for ${filmName}`}</span>
     </Button>
@@ -798,7 +796,7 @@ export function VoiceBoothModal({
                 size="sm"
                 tone="ghost"
                 data-testid="vb-clean-narration"
-                disabled={readOnly || processing}
+                disabled={processing}
                 onClick={() => void cleanCurrentNarration("long")}
                 title="Make a cleaned copy of the narration this film already uses: room tone instead of digital silence, quieter breaths, less noise, same timing"
               >
@@ -808,7 +806,7 @@ export function VoiceBoothModal({
               {withShort && (<Button
                 size="sm"
                 tone="ghost"
-                disabled={readOnly || processing}
+                disabled={processing}
                 onClick={() => void cleanCurrentNarration("short")}
                 title="Make a cleaned copy of this film's reel narration (reel/voiceover.wav), same timing"
               >
@@ -834,7 +832,7 @@ export function VoiceBoothModal({
                   ))}
                 </ul>
               </div>
-              <Button tone="primary" disabled={readOnly || processing} onClick={() => recordOnly(linesToRecord)}>
+              <Button tone="primary" disabled={processing} onClick={() => recordOnly(linesToRecord)}>
                 <Mic className="h-4 w-4" />
                 <span>{linesToRecord.length === 1 ? "Record this line" : "Record these lines"}</span>
               </Button>
@@ -1121,7 +1119,7 @@ export function VoiceBoothModal({
                       <li key={start} className="flex items-center gap-3 border-t border-line py-2 text-xs">
                         <span className="shrink-0 font-mono">{start.toFixed(1)}s - {end.toFixed(1)}s</span>
                         <span className="min-w-0 flex-1 break-words">{text}</span>
-                        <Button size="sm" tone="ghost" disabled={processing || readOnly || attachingTakeId !== null}
+                        <Button size="sm" tone="ghost" disabled={processing || attachingTakeId !== null}
                           onClick={() => void uploadAndProcessTake({ takeId: previewTake.takeId, start }, previewTake.takeKind)}>
                           {restoring === start ? <Spinner /> : "Restore"}
                         </Button>
@@ -1307,7 +1305,7 @@ export function VoiceBoothModal({
                             <Button
                               size="sm"
                               tone="ghost"
-                              disabled={processing || readOnly || attachingTakeId !== null}
+                              disabled={processing || attachingTakeId !== null}
                               onClick={() => void attachTake(take)}
                             >
                               Use for {filmName}
@@ -1331,7 +1329,7 @@ export function VoiceBoothModal({
               </span>
               <Button
                 tone="primary"
-                disabled={readOnly || !decks || decks.longDeck.length === 0}
+                disabled={!decks || decks.longDeck.length === 0}
                 onClick={() => beginReading("record-long")}
               >
                 <span>{firstVoice ? "Start" : `Start Take 1 (${primaryFormat})`}</span>
@@ -1387,7 +1385,6 @@ export function VoiceBoothModal({
               <Button
                 size="lg"
                 tone={isRecording ? "danger" : "primary"}
-                disabled={readOnly}
                 onClick={() => {
                   if (isRecording) stopRecording();
                   else void startRecording();
@@ -1411,7 +1408,7 @@ export function VoiceBoothModal({
               <Button
                 size="md"
                 tone="ghost"
-                disabled={readOnly || isRecording}
+                disabled={isRecording}
                 onClick={() => fileInputRef.current?.click()}
                 title="Upload a pre-recorded audio file instead of using the microphone"
               >

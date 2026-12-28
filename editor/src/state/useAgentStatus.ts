@@ -5,7 +5,7 @@
  */
 
 import { CONNECTION_LABEL, type AgentId } from "../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../components/team/SeatPicker";
+import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
 
 /** What /api/agent reports. */
