@@ -4,7 +4,6 @@
  * Used by: backend/agentBridge/dispatcher.ts, backend/agentBridge/index.ts.
  */
 
-
 import fs from "node:fs";
 import path from "node:path";
 import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
@@ -138,16 +137,15 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
     return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the captain after rendering.`;
   }
   // The only other event is design_film. The brief is the whole contract; the prompt only points at it and at the one gate.
-  {
-    const shotId = typeof opts.metadata?.shotId === "string" ? opts.metadata.shotId : null;
-    const requestId = typeof opts.metadata?.requestId === "string" ? opts.metadata.requestId : null;
-    const buildCommand = `aideos design build ${ctx.filmId}${requestId ? ` --source agent --request ${requestId}` : ""}`;
-    if (shotId) {
-      const look = shotLookContext(ctx.filmId, shotId);
-      const lookText = look
-        ? `Look plan for this shot: treatment is \`${look.treatment}\`; carried cast: ${look.cast.length ? look.cast.map((item) => `\`${item.id}\` (${item.what})`).join(", ") : "none listed"}.\n`
-        : "No valid look-plan entry is available for this shot yet. Resolve the look plan before changing the design.\n";
-      return `🎬 [Aideos Studio] Redesign shot ${shotId} of "${title}" (${ctx.filmId})
+  const shotId = typeof opts.metadata?.shotId === "string" ? opts.metadata.shotId : null;
+  const requestId = typeof opts.metadata?.requestId === "string" ? opts.metadata.requestId : null;
+  const buildCommand = `aideos design build ${ctx.filmId}${requestId ? ` --source agent --request ${requestId}` : ""}`;
+  if (shotId) {
+    const look = shotLookContext(ctx.filmId, shotId);
+    const lookText = look
+      ? `Look plan for this shot: treatment is \`${look.treatment}\`; carried cast: ${look.cast.length ? look.cast.map((item) => `\`${item.id}\` (${item.what})`).join(", ") : "none listed"}.\n`
+      : "No valid look-plan entry is available for this shot yet. Resolve the look plan before changing the design.\n";
+    return `🎬 [Aideos Studio] Redesign shot ${shotId} of "${title}" (${ctx.filmId})
 
 The human asked for a new design for this one shot${opts.customInstruction ? `: "${opts.customInstruction}"` : "."}
 ${opts.metadata?.says ? `It says: ${opts.metadata.says}\n` : ""}
@@ -157,8 +155,8 @@ ${bindingContext}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.m
    If there is no design.json yet, design the whole film as the brief describes, giving ${shotId} particular care.
 4. Run \`${buildCommand}\` until it prints PASS, then \`aideos design check ${ctx.filmId} --stills\` and look at ${shotId}'s still.
 The studio reloads the film on its own once a build passes.`;
-    }
-    return `🎬 [Aideos Studio] Design the picture for "${title}" (${ctx.filmId})
+  }
+  return `🎬 [Aideos Studio] Design the picture for "${title}" (${ctx.filmId})
 
 This film gets its own design. The design brief holds everything you need.
 ${bindingContext}
@@ -167,5 +165,4 @@ ${bindingContext}
 3. Run \`${buildCommand}\` and fix what it reports until it prints PASS.
 4. Run \`aideos design check ${ctx.filmId} --stills\`, look at the stills in .frames/${ctx.filmId}/, and improve anything that reads badly, then build again.
 The studio reloads the film on its own once a build passes.${opts.customInstruction ? `\n\nFix these first, exactly as reported:\n${opts.customInstruction}` : ""}`;
-  }
 }

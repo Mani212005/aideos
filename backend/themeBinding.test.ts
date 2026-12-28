@@ -97,11 +97,9 @@ test("themeBinding: the chosen accent is in the project context and every agent 
   withPackage("theme-bound", film, () => {
     const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-bound" });
     assert.deepEqual(ctx.theme, { background: "smooth-dark", accent: ORANGE });
-    for (const eventType of ["design_film"] as const) {
-      const prompt = buildDirectingPrompt({ eventType, filmId: "theme-bound" });
-      assert.ok(prompt.includes(ORANGE), `${eventType} prompt must name the chosen accent`);
-      assert.ok(prompt.includes("Smooth Dark"), `${eventType} prompt must name the chosen theme`);
-    }
+    const prompt = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound" });
+    assert.ok(prompt.includes(ORANGE), "the design_film prompt must name the chosen accent");
+    assert.ok(prompt.includes("Smooth Dark"), "the design_film prompt must name the chosen theme");
     const shot = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound", metadata: { shotId: "any" } });
     assert.ok(shot.includes(ORANGE), "a single-shot redesign carries the accent too");
   });
@@ -179,9 +177,7 @@ test("themeBinding: a legacy project carrying the old purple default without the
     assert.ok(readFilm("theme-legacy"), "the legacy package still reads");
     const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-legacy" });
     assert.equal(ctx.theme, null);
-    for (const eventType of ["design_film"] as const) {
-      assert.ok(!buildDirectingPrompt({ eventType, filmId: "theme-legacy" }).includes("Theme (binding)"), `${eventType} prompt carries no binding paragraph`);
-    }
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-legacy" }).includes("Theme (binding)"), "the design_film prompt carries no binding paragraph");
   });
 });
 
