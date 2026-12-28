@@ -60,7 +60,12 @@ export interface NarrationBeat {
  * the shot's duration reliably returns something a fraction of a second shorter, and the tail of
  * the shot renders black. Asking for a second more absorbs the quantisation with room to spare.
  */
-export const FOOTAGE_HEADROOM_SEC = 1;
+const FOOTAGE_HEADROOM_SEC = 1;
+
+/** The b-roll request of one shot: its prompt and a length of the shot plus headroom, within the budget. The design stage and the resume path build it the same way, or the clip comes back different and assembly drops it. */
+export function footageRequestFor(shotId: string, prompt: string, dur: number, budgetSec: number): FootageRequest {
+  return { shotId, prompt, seconds: Math.min(budgetSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)) };
+}
 
 /** Marker a screenplay uses to request GPU B-roll for a beat. */
 const FOOTAGE_MARKER = /\b(b-?roll|footage|live action|generated video|cinematic plate)\b/i;
@@ -613,11 +618,7 @@ export async function compileFilmFromScreenplayAsync(
     });
 
     if (wantsFootage) {
-      footage.push({
-        shotId,
-        prompt: beat.visual || beat.narration,
-        seconds: Math.min(maxFootageSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)),
-      });
+      footage.push(footageRequestFor(shotId, beat.visual || beat.narration, dur, maxFootageSec));
     }
 
     sinceTextBeat = stage === "frame" ? 0 : sinceTextBeat + dur;
