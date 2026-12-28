@@ -16,6 +16,8 @@ import { runFixtureProduction as runProduction } from "../testSupport/fixturePro
 import { removeFilmPackage } from "../testSupport/writeFixtureFilm";
 import type { LookPlan } from "../lookPlan/schema";
 import { packageDir, readFilm } from "./filmStore";
+import { readReelFilm } from "../reelCut/store";
+import { buildDesign } from "../designSpec/build";
 import { runStatePath } from "./runState";
 import { ProductionError, type ProductionProgress, type ProductionRequest, type RenderedOutput, type RunState } from "./types";
 
@@ -35,7 +37,7 @@ const SCRIPT = `# Reel Resume Probe
 `;
 
 // Builds a minimal passing look plan + scene design with an authored soundtrack (identity reel where reelIsLongFilm is true).
-function writeShortAuthoredDesign(slug: string): void {
+function writeShortAuthoredDesign(slug: string, options: { sfx?: "authored" | "empty" } = {}): void {
   const pkg = packageDir(slug);
   const film = readFilm(slug)!;
   const words = JSON.parse(fs.readFileSync(path.join(pkg, "voiceover_words.json"), "utf8")).words as Array<{
@@ -112,7 +114,9 @@ function writeShortAuthoredDesign(slug: string): void {
       shots: Object.fromEntries(shotIds.map((id) => [id, { blocks: [], stage: "none" }])),
       soundtrack: {
         sections: [{ role: "explain", item: "test-music-a", start: shotIds[0], end: "end", volume: 0.4 }],
-        sfx: [{ item: "test-sfx-impact", at: `${shotIds[1]}:"${cues[1]}"`, event: "visual-event", volume: 1 }],
+        sfx: options.sfx === "empty"
+          ? []
+          : [{ item: "test-sfx-impact", at: `${shotIds[1]}:"${cues[1]}"`, event: "visual-event", volume: 1 }],
       },
     }),
   );
@@ -194,6 +198,60 @@ test("runProduction: resuming an unchanged short long+reel film reuses assemble 
     const savedAfter = JSON.parse(fs.readFileSync(stateFile, "utf8")) as RunState;
     assert.equal(savedAfter.stages.find((s) => s.stage === "assemble")?.fingerprint, assembleFingerprintBefore);
     assert.equal(savedAfter.stages.find((s) => s.stage === "render")?.fingerprint, renderFingerprintBefore);
+  } finally {
+    removeFilmPackage(slug);
+  }
+});
+
+test("cached design rebuild keeps the reel end-card sound when design.json has soundtrack.sfx: []", async () => {
+  const slug = `probe-reel-endcard-sfx-${Date.now().toString(36)}`;
+  try {
+    const request: ProductionRequest = {
+      script: SCRIPT,
+      title: "Reel Endcard SFX Probe",
+      slug,
+      ttsBackend: "vcd",
+      design: "inline",
+      formats: ["long", "reel"],
+      broll: false,
+      skipAgent: true,
+      deviceCaller: null,
+      stopAfter: "assemble",
+      resume: true,
+      designJudgeRunner: async () => ({ filmId: slug, passed: true }),
+    };
+
+    await runProduction(request);
+    writeShortAuthoredDesign(slug, { sfx: "empty" });
+    await runProduction(request);
+
+    const beforeReel = readReelFilm(slug);
+    assert.ok(beforeReel, "reel/film.json must exist after assemble");
+    const beforeEndCard = beforeReel.soundtrack?.sfx.find((e) => e.event === "end-card");
+    assert.ok(beforeEndCard, "initial reel build must attach the generated end-card sound");
+
+    // A direct design rebuild (same path checkCachedDesign uses on resume) must keep the reel soundtrack identical.
+    const status = buildDesign(slug, "agent");
+    assert.equal(status.state, "passed", status.errors.join("; "));
+    const afterDirectBuild = readReelFilm(slug);
+    assert.ok(afterDirectBuild);
+    assert.ok(
+      afterDirectBuild.soundtrack?.sfx.some((e) => e.event === "end-card"),
+      "buildDesign must keep the reel's end-card sound when design.json has sfx: []",
+    );
+    assert.deepEqual(afterDirectBuild.soundtrack?.sfx, beforeReel.soundtrack?.sfx);
+
+    // Resuming the pipeline unchanged must also preserve the end-card sound and reuse assemble.
+    const events: ProductionProgress[] = [];
+    await runProduction(request, (event) => events.push(event));
+    const afterResume = readReelFilm(slug);
+    assert.ok(afterResume);
+    assert.deepEqual(afterResume.soundtrack?.sfx, beforeReel.soundtrack?.sfx);
+    assert.deepEqual(
+      events.filter((e) => e.stage === "assemble").map((e) => e.status),
+      ["skipped"],
+      "assemble must stay cached when resuming a design with soundtrack.sfx: []",
+    );
   } finally {
     removeFilmPackage(slug);
   }
