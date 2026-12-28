@@ -183,7 +183,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
 
   if (delivered) {
     request.by = "agent";
-    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the Firstmate inbox";
+    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the agent inbox";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }

@@ -138,7 +138,7 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
   // What binds every task on this film: the owner's vision, the channel's rules and the chosen theme.
   const bindingContext = [FILM_ID.test(ctx.filmId) && filmContextText(ctx.filmId), themeDirective(ctx.theme)].filter(Boolean).join("\n");
   if (opts.eventType === "reel_cut") {
-    return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the captain after rendering.`;
+    return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the owner after rendering.`;
   }
   if (opts.eventType === "design_film") {
     // The brief is the whole contract; the prompt only points at it and at the one gate.

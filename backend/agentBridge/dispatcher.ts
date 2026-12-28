@@ -87,7 +87,7 @@ export async function dispatchTask(opts: DispatchOptions): Promise<DispatchResul
     if (inbox.written) {
       channels.push("firstmate_inbox");
       task.inboxMessagePath = inbox.filePath;
-      message = `Wrote task ${task.id} to the Firstmate inbox`;
+      message = `Wrote task ${task.id} to the agent inbox`;
     }
   }
   task.dispatchedChannels = [...channels];

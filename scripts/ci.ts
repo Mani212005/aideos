@@ -422,7 +422,7 @@ export function notCoveredNotices(results: StepResult[]): string[] {
 /** Formats todo journey cases for the console, GitHub warning annotation and job summary. */
 export function knownGapNotices(results: StepResult[]): string[] {
   return results.flatMap((r) => r.job === "journeys" && r.step === "journey tests" ? [
-    `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}; J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and captain watch are separate.`,
+    `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}; J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and the owner's watch are separate.`,
   ] : []);
 }
 

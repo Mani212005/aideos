@@ -77,7 +77,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
   const caller = mode === "server" ? (opts.llmCaller === undefined ? generationCallerOrNull(slug) : opts.llmCaller) : null;
   if (mode === "server" && opts.llmCaller === null) throw new ProductionError("reel", "server reel writer is disabled");
   if (caller) {
-    const system = fs.readFileSync(briefFile, "utf8") + "\nReturn only the complete reel/cut.json object. Never record captain approval.";
+    const system = fs.readFileSync(briefFile, "utf8") + "\nReturn only the complete reel/cut.json object. Never record the owner's approval.";
     let previous = fs.existsSync(cutFile) ? fs.readFileSync(cutFile, "utf8") : "No cut yet.";
     for (let attempt = 1; attempt <= 3; attempt++) {
       opts.onProgress?.(`server model reel attempt ${attempt}/3`);
@@ -95,7 +95,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
     for (let attempt = 1; attempt <= 3; attempt++) {
       const before = cutFileState(cutFile);
       const dispatch = await (opts.dispatch ?? dispatchTask)({ eventType: "reel_cut", filmId: slug, filmTitle: long.title,
-        customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
+        customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record the owner's approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
       if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "Nobody is connected who could write the reel cut. Connect a subscription in the Studio, then try again.");
       opts.onProgress?.(`reel task delivered (${dispatch.channels.join(", ")}); waiting for cut.json`);
