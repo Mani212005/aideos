@@ -9,10 +9,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::types::RenderIr;
-use crate::{
-    semantic, SUPPORTED, VERSION, VERSION_10, VERSION_11, VERSION_12, VERSION_13, VERSION_2,
-    VERSION_3, VERSION_4, VERSION_5, VERSION_7, VERSION_8, VERSION_9, VERSION_EFFECTS,
-};
+use crate::{semantic, SCHEMAS, SUPPORTED};
 
 /// One problem in a document: a stable machine code, a JSON Pointer to the offending value and a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,62 +84,6 @@ fn compile(text: &str) -> jsonschema::Validator {
     jsonschema::validator_for(&schema)
         .expect("the embedded Render IR schema is a valid JSON Schema")
 }
-
-/// Every supported version with its committed JSON Schema, embedded so a built binary needs no file next to it, in version order.
-const SCHEMAS: [(&str, &str); 13] = [
-    (
-        VERSION,
-        include_str!("../schema/aideos.render.1.schema.json"),
-    ),
-    (
-        VERSION_2,
-        include_str!("../schema/aideos.render.2.schema.json"),
-    ),
-    (
-        VERSION_3,
-        include_str!("../schema/aideos.render.3.schema.json"),
-    ),
-    (
-        VERSION_4,
-        include_str!("../schema/aideos.render.4.schema.json"),
-    ),
-    (
-        VERSION_5,
-        include_str!("../schema/aideos.render.5.schema.json"),
-    ),
-    (
-        VERSION_EFFECTS,
-        include_str!("../schema/aideos.render.6.schema.json"),
-    ),
-    (
-        VERSION_7,
-        include_str!("../schema/aideos.render.7.schema.json"),
-    ),
-    (
-        VERSION_8,
-        include_str!("../schema/aideos.render.8.schema.json"),
-    ),
-    (
-        VERSION_9,
-        include_str!("../schema/aideos.render.9.schema.json"),
-    ),
-    (
-        VERSION_10,
-        include_str!("../schema/aideos.render.10.schema.json"),
-    ),
-    (
-        VERSION_11,
-        include_str!("../schema/aideos.render.11.schema.json"),
-    ),
-    (
-        VERSION_12,
-        include_str!("../schema/aideos.render.12.schema.json"),
-    ),
-    (
-        VERSION_13,
-        include_str!("../schema/aideos.render.13.schema.json"),
-    ),
-];
 
 /// True when `schema` is a supported version at or after `floor` (each version is a superset of the one before it); false for a version that is not supported.
 pub(crate) fn version_at_least(schema: &str, floor: &str) -> bool {
