@@ -4,7 +4,7 @@
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
 import { type Film } from "../../src/dl/schema";
-import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
+import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
@@ -22,7 +22,7 @@ import { resolveAudio } from "./emitAudio";
 import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
 import { overlayTextNodes } from "./emitTextReveal";
 import { textCards } from "./emitTextCards";
-import { nodeGraphStagePart, picturePackagePath, sceneStagePart } from "./emitStageArt";
+import { nodeGraphStagePart, sceneStagePart } from "./emitStageArt";
 import { captionsNode, railChapters } from "./emitCaptions";
 import { nativeSupport } from "./emitSupport";
 import { FORMAT_SIZE, NATIVE_FONT_FILES, NativeUnsupportedError, type EmitInput, type EmitResult, type MeasureFont, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
@@ -269,22 +269,12 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   const checked = validateRenderIr(built.ir);
   if (!checked.ok) throw new Error(`the emitted Render IR is invalid: ${JSON.stringify(checked.error)}`);
 
-  const scene = input.film.scene;
   const files: PackageFile[] = [
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
     { path: "fonts/JetBrainsMono-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.mono) },
     ...(usesSerif(input) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
     ...built.files,
   ];
-  for (const a of scene ? [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[] : []) {
-    if (a.raster) {
-      // The approved file itself, byte for byte: the renderer checks it against the pinned sha256.
-      const path = picturePackagePath(a.raster.sha256);
-      if (!files.some((f) => f.path === path)) files.push({ path, from: input.resolvePath(a.raster.src) });
-      continue;
-    }
-    files.push({ path: `visuals/${a.assetId}.svg`, text: input.svgSources[a.svgSource!] });
-  }
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });
   for (const a of built.audioSources) files.push({ path: a.path, from: input.resolvePath(a.source) });
   return { ir: checked.ir, files };

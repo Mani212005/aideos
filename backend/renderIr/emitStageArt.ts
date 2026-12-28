@@ -21,7 +21,7 @@ import { FORMAT_SIZE, NativeUnsupportedError, type EmitInput, type PackageFile }
 const imageAssetId = (assetId: string) => `img-${assetId}`;
 
 /** Where a picture is staged inside the render package: by its pinned sha256, so a picture used twice is copied once. */
-export const picturePackagePath = (sha256: string) => `pictures/${sha256}.png`;
+const picturePackagePath = (sha256: string) => `pictures/${sha256}.png`;
 
 /** The scene's stage nodes: background then props (or the `assets` given, for one plane of a Three film), each with its element tracks frozen after `lastFrame`. */
 function stageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFrame: number, assets = [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]): Node[] {
@@ -113,16 +113,21 @@ export function sceneStagePart(input: EmitInput, scene: Scene, frozen: (f: numbe
   const sceneLast = Math.min(storyLast, scene.durationFrames - 1);
   const svgIds: Record<string, string[]> = {};
   const assets: Asset[] = [];
+  const files: PackageFile[] = [];
   for (const a of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
     if (a.raster) {
       svgIds[a.assetId] = rasterElementIds(a);
-      assets.push({ kind: "image", id: imageAssetId(a.assetId), path: picturePackagePath(a.raster.sha256), sha256: a.raster.sha256, width: a.raster.width, height: a.raster.height });
+      const path = picturePackagePath(a.raster.sha256);
+      assets.push({ kind: "image", id: imageAssetId(a.assetId), path, sha256: a.raster.sha256, width: a.raster.width, height: a.raster.height });
+      // The approved file itself, byte for byte: the renderer checks it against the pinned sha256. A picture two props share is staged once.
+      if (!files.some((f) => f.path === path)) files.push({ path, from: input.resolvePath(a.raster.src) });
       continue;
     }
     const source = a.svgSource ? input.svgSources[a.svgSource] : undefined;
     if (source === undefined) throw new NativeUnsupportedError([`asset ${a.assetId} has no SVG source`]);
     svgIds[a.assetId] = collectSvgElementIds(parseSvgDocument(source));
     assets.push({ kind: "svg", id: `svg-${a.assetId}`, path: `visuals/${a.assetId}.svg`, elementIds: svgIds[a.assetId] });
+    files.push({ path: `visuals/${a.assetId}.svg`, text: source });
   }
   // Validates each timeline exactly as the compiler does (unknown targets, overlaps), without compiling frames.
   for (const a of [scene.background, ...scene.props].filter(Boolean) as EnvironmentAsset[]) {
@@ -145,7 +150,7 @@ export function sceneStagePart(input: EmitInput, scene: Scene, frozen: (f: numbe
     assets: [...assets, ...fonts, ...(stage3d ? [stage3d.mesh] : [])],
     camera,
     stage: stage3d ? threeStageNodes(scene, svgIds, sceneLast, stage3d) : stageNodes(scene, svgIds, sceneLast),
-    files: [],
+    files,
   };
 }
 
