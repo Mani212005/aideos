@@ -1,6 +1,6 @@
 /**
  * File Description: Voice Booth pop-up modal: one script and one recording, and a second one for the Short of a film that has its voice already, with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
- * Inputs and outputs: Open film metadata, readOnly flag, and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
+ * Inputs and outputs: Open film metadata and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
  * Used by: editor/src/App.tsx.
  */
 
@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
-import { takeRecording, type LineToRecord, type TakenRecording } from "../state/narration";
+import { takeRecording } from "../state/narration";
+import type { LineToRecord } from "../../../backend/ownVoice";
+import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
@@ -102,8 +104,6 @@ export interface VoiceBoothModalProps {
   shortOnly?: boolean;
   /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
   withShort?: boolean;
-  initialScript: string;
-  readOnly: boolean;
   /** The team waits for this recording, so taking it lets them go on. */
   teamWaits: boolean;
   onClose: () => void;
@@ -173,14 +173,12 @@ export function VoiceBoothModal({
   filmTitle,
   shortOnly = false,
   withShort = false,
-  initialScript,
-  readOnly,
   teamWaits,
   onClose,
   onNotify,
 }: VoiceBoothModalProps) {
   const [step, setStep] = useState<BoothStep>("setup");
-  const [scriptText, setScriptText] = useState(initialScript);
+  const [scriptText, setScriptText] = useState("");
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
   const [splitting, setSplitting] = useState(false);
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
@@ -209,7 +207,7 @@ export function VoiceBoothModal({
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
-  const [attachedByTake, setAttachedByTake] = useState<Record<string, TakenRecording>>({});
+  const [attachedByTake, setAttachedByTake] = useState<Record<string, VoiceBoothAttachResult>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
@@ -263,7 +261,7 @@ export function VoiceBoothModal({
     const lines = fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean }>) : null))
       .catch(() => null);
-    const script = initialScript.trim() ? Promise.resolve(initialScript) : fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
+    const script = fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ script?: string }>) : null))
       .then((data) => (typeof data?.script === "string" ? data.script : ""))
       // Without a script from the Studio the owner can still paste one.
@@ -277,7 +275,7 @@ export function VoiceBoothModal({
       setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId, initialScript]);
+  }, [open, filmId]);
 
   // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
   useEffect(() => {
@@ -601,7 +599,7 @@ export function VoiceBoothModal({
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {
-    if (readOnly || isRecording || processing) return;
+    if (isRecording || processing) return;
     setMicError(null);
     setCadencePaused(false);
     try {
@@ -671,7 +669,7 @@ export function VoiceBoothModal({
       setIsRecording(false);
       setMicError(err instanceof Error ? err.message : "Microphone permission denied. Use Upload Audio below.");
     }
-  }, [readOnly, isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
+  }, [isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
 
   // Stops the active MediaRecorder session and triggers auto-clean + Studio Polish.
   const stopRecording = useCallback(() => {
@@ -717,7 +715,7 @@ export function VoiceBoothModal({
   const useOrLeave = !previewTake ? null : attachedByTake[previewTake.takeId] ? (
     <Button tone="primary" onClick={onClose}>Return to Studio</Button>
   ) : (
-    <Button tone="primary" disabled={processing || readOnly || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
+    <Button tone="primary" disabled={processing || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
       {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
       <span>{teamWaits && previewTake.takeKind === "long" ? "Use it, the team goes on" : `Use for ${filmName}`}</span>
     </Button>
@@ -800,7 +798,7 @@ export function VoiceBoothModal({
                 size="sm"
                 tone="ghost"
                 data-testid="vb-clean-narration"
-                disabled={readOnly || processing}
+                disabled={processing}
                 onClick={() => void cleanCurrentNarration("long")}
                 title="Make a cleaned copy of the narration this film already uses: room tone instead of digital silence, quieter breaths, less noise, same timing"
               >
@@ -810,7 +808,7 @@ export function VoiceBoothModal({
               {withShort && (<Button
                 size="sm"
                 tone="ghost"
-                disabled={readOnly || processing}
+                disabled={processing}
                 onClick={() => void cleanCurrentNarration("short")}
                 title="Make a cleaned copy of this film's reel narration (reel/voiceover.wav), same timing"
               >
@@ -836,7 +834,7 @@ export function VoiceBoothModal({
                   ))}
                 </ul>
               </div>
-              <Button tone="primary" disabled={readOnly || processing} onClick={() => recordOnly(linesToRecord)}>
+              <Button tone="primary" disabled={processing} onClick={() => recordOnly(linesToRecord)}>
                 <Mic className="h-4 w-4" />
                 <span>{linesToRecord.length === 1 ? "Record this line" : "Record these lines"}</span>
               </Button>
@@ -1123,7 +1121,7 @@ export function VoiceBoothModal({
                       <li key={start} className="flex items-center gap-3 border-t border-line py-2 text-xs">
                         <span className="shrink-0 font-mono">{start.toFixed(1)}s - {end.toFixed(1)}s</span>
                         <span className="min-w-0 flex-1 break-words">{text}</span>
-                        <Button size="sm" tone="ghost" disabled={processing || readOnly || attachingTakeId !== null}
+                        <Button size="sm" tone="ghost" disabled={processing || attachingTakeId !== null}
                           onClick={() => void uploadAndProcessTake({ takeId: previewTake.takeId, start }, previewTake.takeKind)}>
                           {restoring === start ? <Spinner /> : "Restore"}
                         </Button>
@@ -1309,7 +1307,7 @@ export function VoiceBoothModal({
                             <Button
                               size="sm"
                               tone="ghost"
-                              disabled={processing || readOnly || attachingTakeId !== null}
+                              disabled={processing || attachingTakeId !== null}
                               onClick={() => void attachTake(take)}
                             >
                               Use for {filmName}
@@ -1333,7 +1331,7 @@ export function VoiceBoothModal({
               </span>
               <Button
                 tone="primary"
-                disabled={readOnly || !decks || decks.longDeck.length === 0}
+                disabled={!decks || decks.longDeck.length === 0}
                 onClick={() => beginReading("record-long")}
               >
                 <span>{firstVoice ? "Start" : `Start Take 1 (${primaryFormat})`}</span>
@@ -1389,7 +1387,6 @@ export function VoiceBoothModal({
               <Button
                 size="lg"
                 tone={isRecording ? "danger" : "primary"}
-                disabled={readOnly}
                 onClick={() => {
                   if (isRecording) stopRecording();
                   else void startRecording();
@@ -1413,7 +1410,7 @@ export function VoiceBoothModal({
               <Button
                 size="md"
                 tone="ghost"
-                disabled={readOnly || isRecording}
+                disabled={isRecording}
                 onClick={() => fileInputRef.current?.click()}
                 title="Upload a pre-recorded audio file instead of using the microphone"
               >

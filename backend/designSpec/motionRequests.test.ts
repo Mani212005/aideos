@@ -35,7 +35,7 @@ function setup() {
 const teardown = () => removeDemo(ID);
 
 const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });
-const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue", "file_inbox"] });
+const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue"] });
 
 test("MotionRequests: an agent request is settled by the next design build", async () => {
   const film = setup();
@@ -64,6 +64,24 @@ test("MotionRequests: an agent request is settled by the next design build", asy
     assert.equal(listMotionRequests(ID)[0].state, "sent");
     const late = listMotionRequests(ID, () => Date.parse(second.at) + 31 * 60 * 1000)[0];
     assert.deepEqual([late.state, late.message], ["failed", "still wrong"]);
+  } finally {
+    teardown();
+  }
+});
+
+test("MotionRequests: a damaged request log stops a new request and is never written over", async () => {
+  const film = setup();
+  try {
+    await requestMotion(film, "beat-02", "first", { dispatch: agentDispatch });
+    const log = path.join(PKG, "design/motion-requests.json");
+    fs.writeFileSync(log, "{ not json");
+    let sent = 0;
+    await assert.rejects(
+      requestMotion(film, "beat-03", "second", { dispatch: async () => { sent += 1; return { taskId: "t", channels: ["agent_run"] }; } }),
+      /motion request log .* is damaged/,
+    );
+    assert.equal(sent, 0, "nothing was sent to the agent");
+    assert.equal(fs.readFileSync(log, "utf8"), "{ not json", "the log is left as it was");
   } finally {
     teardown();
   }

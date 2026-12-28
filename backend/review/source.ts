@@ -24,6 +24,7 @@ import type { LookPlan } from "../lookPlan/schema";
 import { resolvePackageLookPlan, type FormatPlanSelection } from "../reelCut/keptLook";
 import { THRESHOLDS } from "./thresholds";
 import type { TimedWord } from "../pcm";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 
 /** One camera move found in the film data. */
 export interface CameraMove {
@@ -216,7 +217,7 @@ function nodeGraphCamera(film: Film, voiceSec: number | null): { camera: CameraF
 
 // Per boundary, which opacity-driven scene elements stay on stage and which of those are being transformed.
 function sceneBoundaries(scene: Scene, boundaryFrames: number[], fps: number, visibleAt: (frame: number) => string[]): { carry: BoundaryCarry[]; clipStarts: number[] } {
-  const assets = [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])];
+  const assets = sceneAssets(scene);
   const opacity = new Set<string>();
   const transforms = new Map<string, Array<{ start: number; end: number }>>();
   const clipStarts = new Set<number>();
@@ -323,7 +324,7 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
     const boundaryFrames = shotBoundaries.map((t) => Math.round(t * fps));
     const { carry, clipStarts } = sceneBoundaries(scene, boundaryFrames, fps, stageTime.visibleAt);
     const three = scene.renderer === "three";
-    const assets = [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])];
+    const assets = sceneAssets(scene);
     let shotStart = 0;
     const planShots = film.shots.map((shot, index) => {
       const startSec = shotStart;

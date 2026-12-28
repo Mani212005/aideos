@@ -17,7 +17,8 @@ import { stageSegments, storyRanges } from "../stageTimeline";
 import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
-import { buildDesign, designDir, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
+import { designDir } from "../designSpec/buildRecord";
+import { buildDesign, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
 import { designSpecSchema } from "../designSpec/spec";
 import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import type { LookPlan } from "../lookPlan/schema";
@@ -28,7 +29,8 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
-import { produceAudioPipeline, splitIntoSentences, type ProduceAudioResult } from "../audio";
+import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
+import { splitIntoSentences } from "../narrationFlow";
 import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
 import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
@@ -46,7 +48,7 @@ import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
+import { compileFilmFromScreenplayAsync, flattenScreenplay, footageRequestFor, type FootageRequest } from "./design";
 import { writeVisualChoices } from "./visualChoices";
 import {
   ROOT,
@@ -364,10 +366,6 @@ export async function runProduction(
   /** Maps production pipeline stages to unified trace phase categories. */
   const stageToPhase = (s: ProductionStage): string => {
     switch (s) {
-      case "intake":
-      case "design":
-      case "assemble":
-        return "authoring";
       case "narrate":
       case "render":
         return "synthesis";
@@ -504,7 +502,6 @@ export async function runProduction(
       }
       return true;
     });
-    machine.save();
     return buildResult();
   };
 
@@ -869,18 +866,13 @@ export async function runProduction(
     // On a resume the design stage is cached, so its footage requests have to be rebuilt from
     // the film. They are rebuilt the same way the design stage builds them - same budget, same
     // headroom - because a request that differs returns a clip the assemble stage then drops.
-    const footageBudget = request.brollSeconds ?? 8;
     const footageRequests = !wantsBroll
       ? []
       : design.footage.length > 0
         ? design.footage
         : readFilm(slug)?.shots
             .filter((s) => s.needsFootage)
-            .map((s) => ({
-              shotId: s.id,
-              prompt: s.visualDirection ?? s.scriptText ?? "",
-              seconds: Math.min(footageBudget, Math.max(3, s.dur + FOOTAGE_HEADROOM_SEC)),
-            })) ?? [];
+            .map((s) => footageRequestFor(s.id, s.visualDirection ?? s.scriptText ?? "", s.dur, compileOptions.maxFootageSec)) ?? [];
 
     const brollClips = await runPlainStage<BrollClip[]>(
       "broll",
@@ -931,7 +923,7 @@ export async function runProduction(
     // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
     const footageForAssembly = (film: Film): Film => brollClips.reduce((current, clip) => {
       const shot = current.shots.find((candidate) => candidate.id === clip.shotId);
-      if (!shot || clip.durationSec + 0.05 < shot.dur) return current;
+      if (!shot || clipFallsShort(clip.durationSec, shot.dur)) return current;
       const inset = shot.blocks.find((block) => block.c === "AnalogyInset");
       const caption = inset && "caption" in inset ? inset.caption : shot.ch ?? "";
       return withFootage(current, clip.shotId, clip.staticPath, caption);
@@ -952,12 +944,11 @@ export async function runProduction(
             warnings.push(`clip for "${clip.shotId}" has no matching shot and was not wired in`);
             continue;
           }
-          if (clip.durationSec + 0.05 < shot.dur) {
+          if (clipFallsShort(clip.durationSec, shot.dur)) {
             warnings.push(
               `clip for "${clip.shotId}" is ${clip.durationSec.toFixed(2)}s but its shot runs ` +
                 `${shot.dur.toFixed(2)}s; the tail would render black, so the clip was dropped`,
             );
-            continue;
           }
         }
 
@@ -1072,15 +1063,11 @@ export async function runProduction(
  * the window it was asked for. Only the story is held to having no long silence, because the end
  * card may be quiet by design.
  */
-export function deliveredOutputWarnings(input: {
+export function deliveredOutputWarnings(input: SilenceCheck & {
   film: Film;
-  format: ProductionFormat;
   durationSec: number;
   narrationSec: number;
-  silences: Array<{ startSec: number; durationSec: number }>;
   renderFrames?: [number, number];
-  allowSilencePauses?: boolean;
-  silenceToleranceSec?: number;
 }): string[] {
   const { film, format, durationSec, narrationSec, silences, renderFrames, allowSilencePauses, silenceToleranceSec } = input;
   const warnings: string[] = [];
@@ -1099,6 +1086,11 @@ export function deliveredOutputWarnings(input: {
     ? Math.max(0, Math.min(renderFrames[1] + 1, storyEndFrame) - renderFrames[0]) / delivery.fps
     : storyEndFrame / delivery.fps;
   return [...warnings, ...longSilenceWarnings({ format, storyEndSec, silences, allowSilencePauses, silenceToleranceSec })];
+}
+
+/** True when a b-roll clip is too short for its shot, so assembly leaves it out (and the warning says so). */
+function clipFallsShort(clipSec: number, shotSec: number): boolean {
+  return clipSec + 0.05 < shotSec;
 }
 
 interface SilenceCheck {

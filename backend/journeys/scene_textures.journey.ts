@@ -12,11 +12,12 @@ import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeF
 import { TOLERANCE, assertNativePrepares, goldenFile, matchNativeGolden } from "./nativeGoldens";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { encodePng, sha256Hex } from "../pictures/png";
+import { encodePng } from "../pictures/png";
 import { paint } from "../testSupport/pictureFixtures";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
+import { sha256Hex } from "../sha256";
 import type { NativeFormat } from "../renderIr/emit";
 
 /** The SVG fixture frames cover the rack, the inset counter and the end card. */

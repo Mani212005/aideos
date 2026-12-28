@@ -1,10 +1,8 @@
 // File Description: the paint of the house: where its openings and lamps are, how light falls, and one painted material for every part.
 // Inputs and outputs: two pigments and optional shader lines -> three.js materials that read the shared light values L.
 // Used by: editor/front/src/opening.js, starFilm.js and picture.js.
-import { T, lerp, rnd } from './kit.js';
+import { T, V, lerp, rnd } from './kit.js';
 import { LAMPS } from './crew.js';
-// A point in the scene.
-export const V = (x, y, z = 0) => new T.Vector3(x, y, z);
 // Where the openings and lamps of the house are; walls stand at z=0 and face the viewer.
 export const DOOR = [2.02, 1.6, 0.47, 1.0];
 export const WIN = [4.12, 2.02, 0.74, 0.6];

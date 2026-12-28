@@ -18,12 +18,12 @@ import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
 import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
-import { sha256File } from "./audio/voiceBooth/takeWords";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 import { processAlive } from "./proc";
+import { sha256File } from "./sha256";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
 function makeTestVoiceWav(): Buffer {
@@ -168,10 +168,10 @@ test("Voice Booth API routes split scripts, process Long and Short takes with ad
     takeId: string;
     rawUrl: string;
     masterUrl: string;
-    metrics: { rawDurationSec: number; masterDurationSec: number; trimmedSec: number; roomNoiseMode: string; autoTrimMode: string; integratedLufs: number };
+    metrics: { rawDurationSec: number; masterDurationSec: number; trimmedSec: number; roomNoiseMode: string; cleanup: { alignment: string }; integratedLufs: number };
   };
   assert.equal(longData.metrics.roomNoiseMode, "quiet");
-  assert.ok(longData.metrics.autoTrimMode === "whisper" || longData.metrics.autoTrimMode === "silence");
+  assert.ok(longData.metrics.cleanup.alignment === "whisper-cli" || longData.metrics.cleanup.alignment === "none");
   assert.ok(longData.metrics.rawDurationSec > 2.0);
   assert.ok(longData.metrics.trimmedSec > 0.2, "expected silence trim to shorten take");
   assert.equal(fs.existsSync(path.join(resolvePackageDir(filmId), "voiceover.wav")), false, "recording must not write the film's narration");
@@ -316,7 +316,6 @@ test("Voice Booth cleanup reports only what ran, keeps the upload and raw take u
 
   const { cleanup, measured } = take.metrics;
   // Tests run without whisper-cli and without the neural enhancer, and the report must say so.
-  assert.equal(take.metrics.autoTrimMode, "silence");
   assert.equal(cleanup.alignment, "none");
   assert.match(cleanup.alignmentSkipped ?? "", /not used in tests/);
   assert.equal(cleanup.denoise, "ffmpeg");

@@ -34,6 +34,12 @@ function assetRefusalStatus(code: AssetRefusalCode): number {
   }
 }
 
+/** Answers a failed asset request: a refusal with its own status and reason, anything else as 500. */
+function sendAssetError(res: ServerResponse, err: unknown): void {
+  if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
+  else sendJson(res, 500, { error: String(err) });
+}
+
 /** Answers one asset request and returns true, or returns false when the request is for another handler. */
 export function handleAssetsRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
   // Handle POST /api/assets/upload?film=<slug>&filename=<name> (a streamed upload of one user video or image into the film package's assets/)
@@ -48,12 +54,8 @@ export function handleAssetsRoute(req: IncomingMessage, res: ServerResponse, url
         const job = result.record.retired ? null : startTagJob(pkg, qs.get('film') ?? '', result.record.id);
         sendJson(res, result.created ? 201 : 200, { ok: true, created: result.created, asset: result.record, tagging: job });
       } catch (err) {
-        if (err instanceof AssetRefusal) {
-          res.setHeader('Connection', 'close');
-          sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-        } else {
-          sendJson(res, 500, { error: String(err) });
-        }
+        if (err instanceof AssetRefusal) res.setHeader('Connection', 'close');
+        sendAssetError(res, err);
       }
     })();
     return true;
@@ -67,8 +69,7 @@ export function handleAssetsRoute(req: IncomingMessage, res: ServerResponse, url
       const listed = listAssets(writablePackageDir(film), { includeRetired: qs.get('all') === '1' });
       sendJson(res, 200, { ok: true, assets: listed.assets, problems: listed.problems, tagging: tagJobsOf(film), previews: { ...readPreviewSetting(), notice: PREVIEWS_NOTICE } });
     } catch (err) {
-      if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-      else sendJson(res, 500, { error: String(err) });
+      sendAssetError(res, err);
     }
     return true;
   }
@@ -96,8 +97,7 @@ export function handleAssetsRoute(req: IncomingMessage, res: ServerResponse, url
       if (!listAssets(pkg).assets.some((asset) => asset.id === id)) throw new AssetRefusal('unknown-asset', `this film has no asset ${id} in use`);
       sendJson(res, 202, { ok: true, tagging: startTagJob(pkg, film, id, { retry: qs.get('retry') === '1' }) });
     } catch (err) {
-      if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-      else sendJson(res, 500, { error: String(err) });
+      sendAssetError(res, err);
     }
     return true;
   }
@@ -110,8 +110,7 @@ export function handleAssetsRoute(req: IncomingMessage, res: ServerResponse, url
       const record = recordFacesConsent(writablePackageDir(qs.get('film') ?? ''), qs.get('id') ?? '', typeof note === 'string' ? note : '', undefined);
       sendJson(res, 200, { ok: true, asset: record });
     }).catch((err) => {
-      if (err instanceof AssetRefusal) sendJson(res, assetRefusalStatus(err.code), { error: err.message, code: err.code });
-      else sendJson(res, 500, { error: String(err) });
+      sendAssetError(res, err);
     });
     return true;
   }

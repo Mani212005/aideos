@@ -16,13 +16,13 @@
  * and a growing drift between the narration and the visuals describing it.
  */
 
-import { callerWorkingDirectory, REPO_ROOT as repositoryRoot } from "./paths";
+import { callerWorkingDirectory, REPO_ROOT } from "./paths";
 
 import * as fs from "fs/promises";
 import * as path from "path";
 import { type Film, parseFilm } from "../src/dl/schema";
 import { buildAtempoFilter, getRetimedAudioFilename } from "../src/dl/audio/retime";
-import { assertScriptReadyForSynthesis, detectChapterStartsFromScript, extractSpokenBlocks, hasScreenplayTags, plainTextToTaggedScript } from "./scriptIntake";
+import { assertScriptReadyForSynthesis, detectChapterStartsFromScript, extractSpokenBlocks, hasScreenplayTags, plainTextToTaggedScript, slugify } from "./scriptIntake";
 import type { ScriptIssue } from "./screenplayLines";
 import { LEXICON_KEY_MARK, pacedVoiceKey, synthesizeLines } from "./voiceLines";
 import { hearWithBooth, learnTake, linesToRecord, OwnVoiceLinesError, ownNarration, ownVoiceState, type OwnVoicePart } from "./ownVoice";
@@ -45,7 +45,6 @@ import {
   checkNarrationPronunciation,
   DEFAULT_PRONUNCIATION_LEXICON,
   lexiconFingerprint,
-  mergePronunciationLexicon,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
   toSpokenForm,
@@ -74,32 +73,11 @@ import {
   type PcmChunk,
   type SegmentAudioInfo,
   type TimedWord,
-  type UtteranceInfo,
 } from "./pcm";
-
-export { trimSilence, CHAPTER_BREATH_GAP_MS } from "./pcm";
-export { detectChapterStartsFromScript } from "./scriptIntake";
-export { splitIntoSentences, splitSentencesForTTS, checkNarrationFlow, NarrationFlowError } from "./narrationFlow";
-export {
-  toSpokenForm,
-  checkNarrationPronunciation,
-  DEFAULT_PRONUNCIATION_LEXICON,
-  PronunciationCheckError,
-  PronunciationAsrUnavailableError,
-  narrationLineNotes,
-} from "./narrationPronunciation";
-export {
-  applyNarrationCleanup,
-  NarrationCleanupError,
-  narrationCleanupFingerprint,
-  resolveNarrationCleanupConfig,
-  NARRATION_CLEANUP_ENV,
-  NARRATION_CLEANUP_CMD_ENV,
-} from "./narrationCleanup";
 
 /** A narrated word with its offsets in seconds (the shared TimedWord). */
 export type WordInfo = TimedWord;
-export type { SegmentAudioInfo, UtteranceInfo };
+export type { SegmentAudioInfo };
 
 export interface ProduceAudioResult {
   segments: SegmentAudioInfo[];
@@ -145,8 +123,6 @@ export interface ProduceAudioOptions {
    * If omitted and script is a screenplay, chapter boundaries are inferred from script sections.
    */
   isChapterStart?: boolean[];
-  /** Silence between chunks inside one segment, in milliseconds. */
-  chunkGapMs?: number;
   /** Pin a specific synthesizer instead of auto-selecting. */
   backend?: TtsBackendName;
   /** Voice id, interpreted by the chosen backend. */
@@ -175,12 +151,8 @@ export interface ProduceAudioOptions {
   onProgress?: (done: number, total: number, label: string) => void;
   /** A synthesizer to use instead of creating one from `backend` (tests inject a counting one). */
   ttsBackendInstance?: TtsBackend;
-  /** Optional custom pronunciation entries merged over DEFAULT_PRONUNCIATION_LEXICON for spoken-form synthesis and checks. */
-  pronunciationLexicon?: readonly PronunciationEntry[];
   /** Compact unwanted engine-inserted mid-sentence silences during assembly (default true). */
   compactInternalPauses?: boolean;
-  /** Maximum silence (seconds) allowed strictly inside a sentence before the standing flow gate fails (default 0.35 s). */
-  maxInSentenceGapSec?: number;
   /** Optional transcriber for the standing pronunciation check (tests inject a deterministic stub; production uses offline Whisper; AIDEOS_PRONUNCIATION_CHECK=off turns the check off). */
   pronunciationTranscriber?: PronunciationTranscriber;
   /** Local post-synthesis voice cleanup options (defaults to ON via AIDEOS_NARRATION_CLEANUP_CMD / aideos.config.json; AIDEOS_NARRATION_CLEANUP=off disables). */
@@ -239,9 +211,6 @@ export function splitScriptIntoSegments(script: string | string[]): string[] {
     return list;
   }
 
-  if (!script || typeof script !== "string") {
-    throw new Error("A shot with no narration is not allowed mid-script in v1");
-  }
   const trimmed = script.trim();
   if (!trimmed) {
     throw new Error("A shot with no narration is not allowed mid-script in v1");
@@ -254,13 +223,6 @@ export function splitScriptIntoSegments(script: string | string[]): string[] {
   const rawSegments: string[] = hasScreenplayTags(trimmed)
     ? extractSpokenBlocks(trimmed)
     : extractSpokenBlocks(plainTextToTaggedScript(trimmed));
-
-  for (const p of rawSegments) {
-    if (!p) {
-      // Empty paragraph mid-script
-      throw new Error("A shot with no narration is not allowed mid-script in v1");
-    }
-  }
 
   if (rawSegments.length === 0) {
     throw new Error("A shot with no narration is not allowed mid-script in v1");
@@ -329,17 +291,6 @@ export function effectiveTakeSelector(backend: Pick<TtsBackend, "synthesizeTake"
   return backend.synthesizeTake || selector.maxTakes === 1 ? selector : { ...selector, maxTakes: 1 };
 }
 
-/** Synthesizes one segment's text sentence by sentence in spoken form, re-paced by `stretch`. */
-async function synthesizeChunks(
-  text: string,
-  backend: TtsBackend,
-  stretch: number,
-  lexicon: readonly PronunciationEntry[],
-  onChunk?: (text: string) => void,
-): Promise<PcmChunk[]> {
-  return (await synthesizeTakeChunks(text, backend, stretch, null, lexicon, onChunk)).chunks;
-}
-
 /**
  * Synthesizes one take of a segment as whole sentences (falling back to clause boundaries only when a single
  * sentence exceeds backend.maxChars). Spoken-form pronunciation rules are applied only to the text sent to TTS,
@@ -385,19 +336,19 @@ function logDegradedTake(choice: TakeChoice): void {
 }
 
 /**
- * Synthesize every segment's sentences through the backend, reporting progress as it goes. With a line
- * store, a segment whose fingerprint (its words plus the voice, pace, lexicon and chunk limit) already has a
- * recording is reused and the backend is not called for it.
+ * Synthesize every segment's sentences through the backend, reporting progress as it goes. A segment
+ * whose fingerprint (its words plus the voice, pace, lexicon and chunk limit) already has a recording
+ * is reused and the backend is not called for it.
  */
 async function synthesizeSegments(
   segmentTexts: string[],
   backend: TtsBackend,
   stretch: number,
   lexicon: readonly PronunciationEntry[],
-  onProgress?: ProduceAudioOptions["onProgress"],
-  store?: { pkgDir: string },
+  onProgress: ProduceAudioOptions["onProgress"],
+  store: { pkgDir: string },
   takes?: { selector: TakeSelector; onChoice?: (choice: TakeChoice) => void },
-): Promise<{ chunks: PcmChunk[][]; lines?: { recorded: number; reused: number } }> {
+): Promise<{ chunks: PcmChunk[][]; lines: { recorded: number; reused: number } }> {
   const total = segmentTexts.reduce((sum, text) => sum + splitSentencesForTTS(text, backend.maxChars).length, 0);
   let done = 0;
   const report = (text: string) => {
@@ -405,15 +356,12 @@ async function synthesizeSegments(
     onProgress?.(done, total, text.slice(0, 48));
   };
 
-  if (!store) {
-    const out: PcmChunk[][] = [];
-    for (const text of segmentTexts) out.push(await synthesizeChunks(text, backend, stretch, lexicon, report));
-    return { chunks: out };
-  }
-
   const selector = takes ? effectiveTakeSelector(backend, takes.selector) : undefined;
   const voiceKey = lineVoiceKey(backend, stretch, selector, lexicon);
-  const synthesizeOne = async (text: string) => ({ sampleRate: PCM_SAMPLE_RATE, chunks: await synthesizeChunks(text, backend, stretch, lexicon, report) });
+  const synthesizeOne = async (text: string) => ({
+    sampleRate: PCM_SAMPLE_RATE,
+    chunks: (await synthesizeTakeChunks(text, backend, stretch, null, lexicon, report)).chunks,
+  });
   const synthesizeTake: TakeSynthesizer | null = takes
     ? async (text, take) => {
         // Only the first take reports progress: later takes are retries of a line already counted.
@@ -441,14 +389,14 @@ async function synthesizeSegments(
 function mergeShortSegments(
   segmentChunks: PcmChunk[][],
   durations: number[],
-): PcmChunk[][] | null {
+): { merged: PcmChunk[][]; target: number } | null {
   const shortIdx = durations.findIndex((d) => d < SCHEMA_MIN_DUR);
   if (shortIdx < 0 || segmentChunks.length < 2) return null;
   const target = shortIdx > 0 ? shortIdx - 1 : 0;
   const merged = segmentChunks.map((c) => c.slice());
   merged[target] = [...merged[target], ...merged[target + 1]];
   merged.splice(target + 1, 1);
-  return merged;
+  return { merged, target };
 }
 
 // Lists every sentence placement of an assembled narration as a flow-check span, in timeline order.
@@ -490,7 +438,6 @@ export interface VerifyAndPublishNarrationInput {
   segments: AssembledSegment[];
   lexicon: readonly PronunciationEntry[];
   cleanup?: NarrationCleanupOptions;
-  maxInSentenceGapSec?: number;
   pronunciationTranscriber?: PronunciationTranscriber;
   /** True when the synthesizer carries no speech (the tone placeholder). */
   speechless?: boolean;
@@ -511,7 +458,7 @@ export async function verifyAndPublishNarration(
 
     const finalWav = decodeWav(await fs.readFile(input.stagedPath));
     const flowCheck = checkNarrationFlow(finalWav.samples, finalWav.sampleRate, narrationSentenceSpans(input.segments), {
-      maxGapSec: input.maxInSentenceGapSec ?? DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
+      maxGapSec: DEFAULT_MAX_IN_SENTENCE_GAP_SEC,
     });
     if (!flowCheck.passed) throw new NarrationFlowError(flowCheck);
 
@@ -616,7 +563,6 @@ export async function produceAudioPipeline(
   const segmentTexts = splitScriptIntoSegments(script);
   const gapMs = options?.gapMs ?? DEFAULT_ASSEMBLE_OPTIONS.segmentGapMs;
   const chapterGapMs = options?.chapterGapMs ?? DEFAULT_ASSEMBLE_OPTIONS.chapterGapMs;
-  const chunkGapMs = options?.chunkGapMs ?? DEFAULT_ASSEMBLE_OPTIONS.chunkGapMs;
 
   let chapterStarts: boolean[] | undefined;
   if (options?.isChapterStart) {
@@ -650,12 +596,11 @@ export async function produceAudioPipeline(
   }
   console.error(`[narration] synthesizing ${segmentTexts.length} segment(s) with ${backend.name}${stretch !== 1 ? ` at ${stretch}x (pitch-preserving stretch)` : ""}`);
 
-  const lexicon = mergePronunciationLexicon(options?.pronunciationLexicon);
+  const lexicon = DEFAULT_PRONUNCIATION_LEXICON;
   const compactInternalPauses = options?.compactInternalPauses ?? DEFAULT_ASSEMBLE_OPTIONS.compactInternalPauses;
-  const maxInSentenceGapSec = options?.maxInSentenceGapSec ?? DEFAULT_MAX_IN_SENTENCE_GAP_SEC;
 
   let segmentChunks: PcmChunk[][];
-  let lineCounts: { recorded: number; reused: number } | undefined;
+  let lineCounts: { recorded: number; reused: number };
   try {
     const synthesized = await synthesizeSegments(
       segmentTexts,
@@ -668,7 +613,7 @@ export async function produceAudioPipeline(
     );
     segmentChunks = synthesized.chunks;
     lineCounts = synthesized.lines;
-    if (lineCounts) console.error(`[narration] ${lineCounts.recorded} line(s) recorded, ${lineCounts.reused} reused`);
+    console.error(`[narration] ${lineCounts.recorded} line(s) recorded, ${lineCounts.reused} reused`);
   } finally {
     await backend.close?.();
   }
@@ -679,17 +624,14 @@ export async function produceAudioPipeline(
     segmentGapMs: gapMs,
     chapterGapMs,
     isChapterStart: chapterStarts,
-    chunkGapMs,
     compactInternalPauses,
   };
 
   let assembled = assembleSegments(segmentChunks, assembleOptions);
   for (;;) {
-    const shortIdx = assembled.segments.findIndex((s) => s.durationSec < SCHEMA_MIN_DUR);
-    if (shortIdx < 0 || segmentChunks.length < 2) break;
-    const target = shortIdx > 0 ? shortIdx - 1 : 0;
-    const merged = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
-    if (!merged) break;
+    const short = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
+    if (!short) break;
+    const { merged, target } = short;
     console.error(`[narration] a segment fell under ${SCHEMA_MIN_DUR}s; merging it into its neighbour`);
     segmentChunks = merged;
     if (chapterStarts && chapterStarts.length > target + 1) {
@@ -723,7 +665,6 @@ export async function produceAudioPipeline(
     segments: assembled.segments,
     lexicon,
     cleanup: options?.cleanup,
-    maxInSentenceGapSec,
     pronunciationTranscriber: options?.pronunciationTranscriber,
     speechless: backend.name === "tone",
     language: options?.language,
@@ -744,7 +685,7 @@ export async function produceAudioPipeline(
     voice: backend.voice ?? null,
     speed: backend.speed ?? null,
     ...(stretch !== 1 ? { timeStretch: stretch } : {}),
-    ...(lineCounts ? { lines: lineCounts } : {}),
+    lines: lineCounts,
     cleanup,
     flowCheck,
     pronunciationCheck,
@@ -784,8 +725,6 @@ import { generateRelationshipAwareCanvas, type ConceptEntity } from "./ideation/
 import { getVideosDir } from "./videoPackageLoader";
 import { execFileSyncBounded } from "./proc";
 
-export { buildAtempoFilter };
-
 /**
  * The part of a narration result a film is built from: the spoken segments and their
  * durations. Narrowed from ProduceAudioResult so callers (and tests) can construct a film
@@ -801,18 +740,12 @@ export function buildFilmFromAudioResult(
   title: string,
   audioResult: FilmTimingSpine,
   options?: {
-    music?: { src: string; volume?: number; duckUnderVoiceover?: boolean };
     sfx?: Array<{ timeSec: number; src: string; volume?: number }>;
   },
 ): Film {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48) || "produced-film";
+  const slug = slugify(title).slice(0, 48) || "produced-film";
 
   const numShots = audioResult.segments.length;
-  // Create 2-6 concept entities reflecting screenplay structure
   const conceptEntities: ConceptEntity[] = audioResult.segments.slice(0, Math.min(8, Math.max(3, numShots))).map((seg, i) => {
     const words = seg.text.replace(/[^\p{L}\p{N}\p{M}\s-]/gu, "").split(/\s+/).filter(Boolean);
     const label = words.slice(0, 3).join(" ") || `Concept ${i + 1}`;
@@ -864,7 +797,6 @@ export function buildFilmFromAudioResult(
     shots,
     voiceover: { src: "voiceover.wav", volume: 1, durationSec: audioResult.totalAudioDuration },
     captions: "bottom",
-    ...(options?.music ? { music: options.music } : {}),
     ...(options?.sfx ? { sfx: options.sfx } : {}),
   };
 
@@ -874,20 +806,12 @@ export function buildFilmFromAudioResult(
 /** Result of pitch-corrected WSOLA time-stretching for an audio track. */
 export interface RetimedAudioResult {
   filePath: string;
-  durationSec: number;
 }
-
-/**
- * Repo root, resolved from this module's own location rather than `process.cwd()`. The editor's
- * dev server is launched with `cd editor && npm run dev`, so its cwd is `editor/`, not the repo
- * root the pipeline CLI and tests run from; a cwd-only lookup silently failed to find any footage
- * asset (audio peaks, transcription) whenever the source was resolved from inside the editor.
- */
-const REPO_ROOT = repositoryRoot;
 
 /** Resolve an audio source URL or file reference to an absolute path on disk. */
 export function resolveAudioSourcePath(src: string): string {
   const cleanSrc = src.split("?")[0].split("#")[0];
+  // The repo root comes from this module's own location, not process.cwd(): the editor dev server runs from editor/, so a cwd-only lookup found no footage asset.
   const bases = [callerWorkingDirectory(), REPO_ROOT];
   const candidates = [path.resolve(cleanSrc)];
   for (const base of bases) {
@@ -923,91 +847,33 @@ export function retimeAudioSync(
     fsSync.mkdirSync(cacheDir, { recursive: true });
   }
 
-  // If 1.0x speed, measure original duration and return original file
-  if (Math.abs(speed - 1.0) < 0.001) {
-    let dur = 0;
-    try {
-      const buf = fsSync.readFileSync(resolved);
-      const dec = decodeWav(buf);
-      dur = Number((dec.samples.length / dec.sampleRate).toFixed(3));
-    } catch {
-      dur = 0;
-    }
-    return { filePath: resolved, durationSec: dur };
-  }
+  // At 1.0x speed the original file plays as it is
+  if (Math.abs(speed - 1.0) < 0.001) return { filePath: resolved };
 
   const outFilename = getRetimedAudioFilename(src, speed);
   const outPath = options?.outPath || path.join(cacheDir, outFilename);
 
   // Return cached result if already rendered and valid
-  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) {
-    let dur = 0;
-    try {
-      const buf = fsSync.readFileSync(outPath);
-      const dec = decodeWav(buf);
-      dur = Number((dec.samples.length / dec.sampleRate).toFixed(3));
-    } catch {
-      dur = 0;
-    }
-    return { filePath: outPath, durationSec: dur };
-  }
+  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) return { filePath: outPath };
 
   const filter = buildAtempoFilter(speed);
   execFileSyncBounded("ffmpeg", ["-y", "-i", resolved, "-filter:a", filter, "-vn", "-c:a", "pcm_s16le", outPath], {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  let durationSec = 0;
-  try {
-    const buf = fsSync.readFileSync(outPath);
-    const decoded = decodeWav(buf);
-    durationSec = Number((decoded.samples.length / decoded.sampleRate).toFixed(3));
-  } catch {
-    const durOutput = execFileSyncBounded("ffprobe", [
-      "-v",
-      "error",
-      "-show_entries",
-      "format=duration",
-      "-of",
-      "default=noprint_wrappers=1:nokey=1",
-      outPath,
-    ])
-      .toString()
-      .trim();
-    durationSec = Number(parseFloat(durOutput).toFixed(3));
-  }
-
-  return { filePath: outPath, durationSec };
+  return { filePath: outPath };
 }
 
 /** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically; `cacheDir` writes them to that folder instead of the working directory's `.tmp_audio`. */
 export function ensureRetimedAudio(film: Film, options: { cacheDir?: string } = {}): void {
-  if (film.voiceover?.src && film.voiceover.speed && Math.abs(film.voiceover.speed - 1.0) > 0.001) {
-    try {
-      retimeAudioSync(film.voiceover.src, film.voiceover.speed, options);
-    } catch {
-      // Best-effort pre-render
-    }
-  }
-  if (film.audioClips) {
-    for (const clip of film.audioClips) {
-      if (clip.src && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
-        try {
-          retimeAudioSync(clip.src, clip.speed, options);
-        } catch {
-          // Best-effort pre-render
-        }
-      }
-    }
-  }
   // The native mixer plays an imported clip's own sound track at its speed from this copy (backend/renderIr/emitClipLanes.ts).
-  for (const clip of film.videoClips ?? []) {
-    if (clip.src && !clip.muted && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
-      try {
-        retimeAudioSync(clip.src, clip.speed, options);
-      } catch {
-        // Best-effort pre-render: a clip with no sound track has nothing to retime
-      }
+  const tracks = [film.voiceover, ...(film.audioClips ?? []), ...(film.videoClips ?? []).filter((clip) => !clip.muted)];
+  for (const track of tracks) {
+    if (!track?.src || !track.speed || Math.abs(track.speed - 1.0) <= 0.001) continue;
+    try {
+      retimeAudioSync(track.src, track.speed, options);
+    } catch {
+      // Best-effort pre-render: a clip with no sound track has nothing to retime
     }
   }
 }

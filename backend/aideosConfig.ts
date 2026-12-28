@@ -12,7 +12,7 @@
  */
 
 import { environment } from "./env";
-import { REPO_ROOT as repositoryRoot } from "./paths";
+import { REPO_ROOT } from "./paths";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -87,7 +87,6 @@ export class AideosConfigError extends Error {}
 /** Server-side generation is unavailable for this film: no session or override is known, the recorded harness cannot run headless, or its model is unusable. Callers fall back to the session instead of failing. */
 export class NoGenerationModelError extends AideosConfigError {}
 
-const REPO_ROOT = repositoryRoot;
 
 /** Where the committed config lives; AIDEOS_CONFIG points elsewhere. */
 export function configPath(env: NodeJS.ProcessEnv = environment): string {
@@ -175,10 +174,8 @@ function parseNarrationCleanup(raw: unknown): NarrationCleanupConfig {
 
 // Validates the optional voiceClone section, defaulting to the local loopback vcd endpoint.
 function parseVoiceClone(raw: unknown): VoiceCloneConfig {
-  const section = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
-  if (section === undefined) {
-    return { url: DEFAULT_VCD_URL, voiceId: "", language: "auto" };
-  }
+  const given = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
+  const section = given === undefined ? {} : given;
   if (!section || typeof section !== "object" || Array.isArray(section)) {
     throw new AideosConfigError(`aideos.config.json: voiceClone must be an object`);
   }

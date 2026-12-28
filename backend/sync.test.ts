@@ -26,9 +26,9 @@ test("segment->shot brief mapping derives shot visuals strictly from segment tex
   // Verify buildFilmFromAudioResult maps segment briefs to shot list
   const dummyAudioResult = {
     segments: [
-      { text: seg1Text, duration: 4.0, startOffset: 0, words: [], utterances: [] },
-      { text: seg2Text, duration: 4.0, startOffset: 4.2, words: [], utterances: [] },
-      { text: "Conclusion summary segment.", duration: 3.5, startOffset: 8.4, words: [], utterances: [] },
+      { text: seg1Text, duration: 4.0, startOffset: 0, words: [] },
+      { text: seg2Text, duration: 4.0, startOffset: 4.2, words: [] },
+      { text: "Conclusion summary segment.", duration: 3.5, startOffset: 8.4, words: [] },
     ],
     shotDurations: [4.2, 4.2, 3.5],
     totalAudioDuration: 11.9,

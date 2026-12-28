@@ -6,7 +6,6 @@ mod common;
 
 use aideos_render::{Format, RenderedFrame, Renderer};
 use aideos_render_ir::types::{GlyphProperty, GlyphTrack, Keyframe, Node, Whole};
-use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
 use std::time::Instant;
 
 /// Loads the kinetic-type fixture through the public IR loader and renderer.
@@ -22,45 +21,20 @@ fn renderer(ir: aideos_render_ir::RenderIr) -> Renderer {
 
 /// Compares a full frame with a reviewed PNG at the native golden suite's strict tolerances.
 fn assert_golden(actual: &RenderedFrame, png: &[u8]) {
-    let image = Image::from_encoded(Data::new_copy(png)).expect("golden decodes");
-    assert_eq!(
-        (actual.width, actual.height),
-        (image.width() as u32, image.height() as u32)
-    );
-    let info = ImageInfo::new(
-        (image.width(), image.height()),
-        ColorType::RGBA8888,
-        AlphaType::Unpremul,
-        None,
-    );
-    let mut expected = vec![0u8; actual.rgba.len()];
-    assert!(image.read_pixels(
-        &info,
-        &mut expected,
-        actual.width as usize * 4,
-        (0, 0),
-        skia_safe::image::CachingHint::Allow
-    ));
-    let mut total = 0u64;
-    let mut changed = 0usize;
-    for (a, b) in actual.rgba.chunks_exact(4).zip(expected.chunks_exact(4)) {
-        let mut max = 0u8;
-        for c in 0..3 {
-            let d = a[c].abs_diff(b[c]);
-            total += u64::from(d);
-            max = max.max(d);
-        }
-        if max > 8 {
-            changed += 1;
-        }
-    }
-    let pixels = (actual.width * actual.height) as usize;
+    let (width, height, expected) = common::decode_png(png);
+    assert_eq!((actual.width, actual.height), (width, height));
+    let rgb: Vec<u8> = actual
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    let (mean, changed) = common::diff(&rgb, &expected);
     assert!(
-        total as f64 / (pixels * 3) as f64 <= 0.05,
+        mean <= common::GOLDEN_MEAN_ABS_MAX,
         "golden mean difference"
     );
     assert!(
-        changed as f64 / pixels as f64 <= 0.001,
+        changed <= common::GOLDEN_CHANGED_SHARE_MAX,
         "golden changed-pixel share"
     );
 }

@@ -1,14 +1,14 @@
 /**
  * File Description: Lays out the MatrixGrid device (src/dl/devices.tsx `MatrixGrid`, native serif slice) for the Render IR overlay: an italic-serif "A", a grid of mono value cells between two rule borders (a cell is unlit, then lit as the shot's sweep reaches it, hot above 0.4), and the row, column and value labels in a column to its right, all centred as one flex row. Chrome pixel-snaps every box, so each cell is drawn at its snapped box in its unlit and lit state, shown for the frames that state lasts. Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: a MatrixGrid block, the frame context and the room the column gives it -> the block's size and its entering group of rects and text nodes.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
-import { MS, frames } from "../../src/dl/motion";
-import { cssColor, hexAlpha } from "./irValues";
+import { cssColor, hexAlpha, snapBox } from "./irValues";
 import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifFlow";
 import type { DistributionTiming } from "./emitDistribution";
 import { entering, line } from "./emitCards";
+import { sweepAt } from "./emitCard";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -22,21 +22,6 @@ export function matrixGridProblem(block: MatrixGridBlock): string | undefined {
   if (block.values.some((row) => row.length !== block.values[0].length)) return "MatrixGrid rows of different lengths are not measured against Chrome";
   const label = [block.rowLabel, block.colLabel, block.valueLabel].find((t) => t !== undefined && !/^[\x20-\x7e]*$/.test(t));
   return label === undefined ? undefined : `MatrixGrid label ${JSON.stringify(label)} holds a character outside printable ASCII, which is not measured against Chrome`;
-}
-
-/** A box in render pixels. */
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Rounds a box's edges to whole pixels as Blink paints a background. */
-function snap(x: number, y: number, w: number, h: number): Box {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
 }
 
 /** The geometry of one MatrixGrid: its items' sizes, the row's total width and height. */
@@ -54,7 +39,7 @@ export function matrixGridLayout(ctx: FlowCtx, block: MatrixGridBlock) {
   const cellH = cellN + 2 * px(7);
   const gridW = 2 + 2 * px(10) + cols * cellW + (cols - 1) * px(4);
   const gridH = 2 * px(6) + rows * cellH + (rows - 1) * px(4);
-  const labelSize = Number(ctx.layout.label().fontSize);
+  const labelSize = ctx.layout.label();
   const labelN = blinkNormalLineHeight(ctx.metrics(MONO, labelSize));
   const labels = [block.rowLabel, block.colLabel, block.valueLabel].filter((t): t is string => !!t).map((text) => ({ text: text.toUpperCase(), width: ctx.width_({ text: text.toUpperCase(), font: MONO, size: labelSize, letterSpacing: 0.14 * labelSize }) }));
   const labelsW = labels.length ? Math.max(...labels.map((l) => l.width)) : 0;
@@ -79,21 +64,20 @@ export function matrixGridNode(ctx: FlowCtx, id: string, block: MatrixGridBlock,
   const gridX = x0 + L.aW + L.gap;
   const gridY = top + (L.height - L.gridH) / 2;
   const border = cssColor(ctx.tokens.rule(2));
-  const left = snap(gridX, gridY, 1, L.gridH);
-  const right = snap(gridX + L.gridW - 1, gridY, 1, L.gridH);
+  const left = snapBox(gridX, gridY, 1, L.gridH);
+  const right = snapBox(gridX + L.gridW - 1, gridY, 1, L.gridH);
   children.push({ kind: "rect", id: `${id}-border-l`, fill: border, radius: 0, tracks: [], placement: { [fmt]: left } });
   children.push({ kind: "rect", id: `${id}-border-r`, fill: border, radius: 0, tracks: [], placement: { [fmt]: right } });
-  const sweepFrom = timing.start + frames(MS.enter, ctx.fps);
-  const sweepSpan = Math.max(1, timing.duration - frames(MS.enter + MS.move, ctx.fps));
+  const sweep = sweepAt(ctx, timing.start, timing.duration);
   const total = block.sweep === "row" ? L.rows : L.rows * L.cols;
-  const head = (f: number) => Math.max(0, Math.min(1, (f - sweepFrom) / sweepSpan)) * total;
+  const head = (f: number) => sweep(f) * total;
   block.values.forEach((row, r) => {
     row.forEach((v, c) => {
       const key = `${id}-c${r}-${c}`;
       const order = block.sweep === "row" ? r : r * L.cols + c;
       const cx = gridX + 1 + px(10) + c * (L.cellW + px(4));
       const cy = gridY + px(6) + r * (L.cellH + px(4));
-      const box = snap(cx, cy, L.cellW, L.cellH);
+      const box = snapBox(cx, cy, L.cellW, L.cellH);
       const text = v.toFixed(2);
       const textW = ctx.width_({ text, font: MONO, size: L.cellSize, letterSpacing: 0 });
       const hot = v > 0.4;

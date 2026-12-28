@@ -16,7 +16,7 @@ import {
 } from "./design";
 import { parseClaudeScript } from "../scriptIntake";
 import { SHOT_VISUALS, type ShotVisual } from "../shotVisualTypes";
-import type { SegmentAudioInfo } from "../audio";
+import { spine } from "../testSupport/narrationSpine";
 
 const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)
 
@@ -32,21 +32,6 @@ const SCRIPT = `## 0:00 - 0:20 - The Opening (opening)
 [ON SCREEN] Throughput curve
 [NARRATION] Throughput scales linearly with draft length and loss curves flatten.
 `;
-
-/** Builds a narration spine matching the screenplay beat count. */
-function spine(durations: number[]): { segments: SegmentAudioInfo[]; shotDurations: number[] } {
-  const segments: SegmentAudioInfo[] = [];
-  let cursor = 0;
-  durations.forEach((duration, i) => {
-    segments.push({ text: `segment ${i}`, duration, startOffset: cursor, words: [], utterances: [] });
-    cursor += duration + (i < durations.length - 1 ? 0.2 : 0);
-  });
-  const shotDurations = segments.map((seg, i) => {
-    const next = segments[i + 1];
-    return (next ? next.startOffset : cursor) - seg.startOffset;
-  });
-  return { segments, shotDurations };
-}
 
 test("DesignVisuals: buildBlocksForShotVisual draws a chart only from authored data, never a stand-in", () => {
   const narration = "Throughput scales with seventy billion parameters.";

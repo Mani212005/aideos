@@ -61,7 +61,7 @@ function withPackage<T>(slug: string, film: unknown, body: () => T): T {
 // A two-beat screenplay with its narration timing, fresh for each compile.
 function twoBeats(): { script: string; segments: SegmentAudioInfo[]; durations: number[] } {
   const durations = [6, 6];
-  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
+  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [] }));
   const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
   return { script, segments, durations };
 }
@@ -95,13 +95,11 @@ test("themeBinding: an old film that still carries the narrator archetype opens 
 test("themeBinding: the chosen accent is in the project context and every agent task prompt", () => {
   const film = themedFilm(ORANGE, "smooth-dark");
   withPackage("theme-bound", film, () => {
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-bound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-bound" });
     assert.deepEqual(ctx.theme, { background: "smooth-dark", accent: ORANGE });
-    for (const eventType of ["produce_film", "design_film", "script_updated"] as const) {
-      const prompt = buildDirectingPrompt({ eventType, filmId: "theme-bound" });
-      assert.ok(prompt.includes(ORANGE), `${eventType} prompt must name the chosen accent`);
-      assert.ok(prompt.includes("Smooth Dark"), `${eventType} prompt must name the chosen theme`);
-    }
+    const prompt = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound" });
+    assert.ok(prompt.includes(ORANGE), "the design_film prompt must name the chosen accent");
+    assert.ok(prompt.includes("Smooth Dark"), "the design_film prompt must name the chosen theme");
     const shot = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound", metadata: { shotId: "any" } });
     assert.ok(shot.includes(ORANGE), "a single-shot redesign carries the accent too");
   });
@@ -111,9 +109,9 @@ test("themeBinding: a project with no chosen accent gets no theme paragraph rath
   const film = themedFilm(ORANGE);
   delete film.theme.accent;
   withPackage("theme-unbound", film, () => {
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-unbound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-unbound" });
     assert.equal(ctx.theme, null);
-    assert.ok(!buildDirectingPrompt({ eventType: "produce_film", filmId: "theme-unbound" }).includes("Theme (binding)"));
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-unbound" }).includes("Theme (binding)"));
   });
   assert.equal(themeDirective(null), "");
 });
@@ -177,11 +175,9 @@ test("themeBinding: a legacy project carrying the old purple default without the
   assert.equal(ruleFindings(legacy, "accent", { lookPlan: otherPlan }).length, 0);
   withPackage("theme-legacy", legacy, () => {
     assert.ok(readFilm("theme-legacy"), "the legacy package still reads");
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-legacy" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-legacy" });
     assert.equal(ctx.theme, null);
-    for (const eventType of ["produce_film", "design_film"] as const) {
-      assert.ok(!buildDirectingPrompt({ eventType, filmId: "theme-legacy" }).includes("Theme (binding)"), `${eventType} prompt carries no binding paragraph`);
-    }
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-legacy" }).includes("Theme (binding)"), "the design_film prompt carries no binding paragraph");
   });
 });
 

@@ -5,7 +5,7 @@
  * so the browser editor, the pipeline and the tests all read a script through the same machine.
  * Inputs and outputs: one script line plus its context -> a ClassifiedLine; a state plus a ClassifiedLine -> the next
  * state and the effects the caller applies; an impossible (state, class) pair throws ImpossibleTransitionError.
- * Used by: backend/scriptIntake.ts (parseClaudeScript, splitPlainStory, checkScriptIntake).
+ * Used by: backend/scriptIntake.ts (parseClaudeScript, readPlainStory, checkScriptIntake).
  */
 
 /** The three beat kinds a Claude screenplay segment can repeat in any order. */

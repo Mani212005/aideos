@@ -251,9 +251,9 @@ test("owner decision 2026-12-25: aideos produce binds an approved canvas-smooth-
     fs.writeFileSync(voiceover, encodeWav(new Float32Array(Math.round(10.9 * 8000)), 8000));
     const built = buildFilmFromAudioResult("Approval Test", {
       segments: [
-        { text: "A cache keeps useful data close.", duration: 3.0, startOffset: 0, words: [], utterances: [] },
-        { text: "It sits next to the processor.", duration: 4.0, startOffset: 3.2, words: [], utterances: [] },
-        { text: "Try it on your own laptop today.", duration: 3.5, startOffset: 7.4, words: [], utterances: [] },
+        { text: "A cache keeps useful data close.", duration: 3.0, startOffset: 0, words: [] },
+        { text: "It sits next to the processor.", duration: 4.0, startOffset: 3.2, words: [] },
+        { text: "Try it on your own laptop today.", duration: 3.5, startOffset: 7.4, words: [] },
       ],
       shotDurations: [3.2, 4.2, 3.5],
       totalAudioDuration: 10.9,

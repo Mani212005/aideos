@@ -16,6 +16,7 @@ import {
   type CinemaEffectEvent,
   type CinemaMusicDecision,
 } from "../soundDesign";
+import { EFFECT_ONSET_SHARE } from "../../audioLibrary/musicProfile";
 import { loadCinemaSoundAssets, type CinemaSoundAssets } from "./libraryAudio";
 import { rng as seededRandom } from "../../sceneKit/svg";
 import {
@@ -24,6 +25,7 @@ import {
   monoOf,
   musicGuardGain,
   rmsOverSpeech,
+  slidingMean,
   speechDuckEnvelope,
   stereoRms,
   toDb,
@@ -443,23 +445,6 @@ function slidingMax(input: Float32Array, windowSize: number): Float32Array {
   return out;
 }
 
-// O(N) centered sliding mean filter matching scipy.ndimage.uniform_filter1d.
-function slidingMean(input: Float32Array, windowSize: number): Float32Array {
-  const n = input.length;
-  const out = new Float32Array(n);
-  if (n === 0) return out;
-  const w = Math.max(1, windowSize);
-  const half = Math.floor(w / 2);
-  const prefix = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + input[i];
-  for (let i = 0; i < n; i++) {
-    const lo = Math.max(0, i - half);
-    const hi = Math.min(n, i + half + 1);
-    out[i] = (prefix[hi] - prefix[lo]) / (hi - lo);
-  }
-  return out;
-}
-
 // Resamples a mono Float32Array to targetSampleRate using linear interpolation.
 export function resampleMono(samples: Float32Array, fromRate: number, toRate: number): Float32Array {
   if (fromRate === toRate) return Float32Array.from(samples);
@@ -843,8 +828,6 @@ function gainToBeHeard(
   }
   return Number.isFinite(best) ? best : 0;
 }
-/** A library clip's sound starts at its first sample above this share of the clip's peak (recordings carry lead-in silence). */
-const EFFECT_ONSET_SHARE = 0.05;
 /** Fade applied where a library effect is trimmed, in seconds. */
 const EFFECT_TRIM_FADE_SEC = 0.04;
 

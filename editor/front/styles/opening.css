@@ -9,7 +9,6 @@
   --dim: #a9bdf2;
   --btn: #fff6e2;
   --btnink: #17214f;
-  --box: transparent;
   --boxink: #fff4dc;
   --go: #ffc247;
   --goink: #2a1408;
@@ -19,7 +18,6 @@ header {
   padding: clamp(30px, 4.4vh, 44px) clamp(30px, 4vw, 62px);
 }
 .logo {
-  font-family: F;
   font-weight: 600;
   letter-spacing: -0.04em;
   font-size: 28px;
@@ -244,7 +242,6 @@ nav {
   display: flex;
   align-items: center;
   gap: 22px;
-  pointer-events: none;
 }
 .gh {
   font:
@@ -259,7 +256,6 @@ nav {
 }
 .two {
   display: flex;
-  justify-content: center;
 }
 .two .go {
   margin: 0;

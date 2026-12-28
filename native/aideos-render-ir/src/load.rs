@@ -144,6 +144,12 @@ const SCHEMAS: [(&str, &str); 13] = [
     ),
 ];
 
+/// True when `schema` is a supported version at or after `floor` (each version is a superset of the one before it); false for a version that is not supported.
+pub(crate) fn version_at_least(schema: &str, floor: &str) -> bool {
+    let position = |version: &str| SCHEMAS.iter().position(|(v, _)| *v == version);
+    matches!((position(schema), position(floor)), (Some(at), Some(from)) if at >= from)
+}
+
 /// The compiled JSON Schema validator of a supported version, built once per version; None for any other version.
 fn validator(version: &str) -> Option<&'static jsonschema::Validator> {
     static VALIDATORS: [OnceLock<jsonschema::Validator>; SCHEMAS.len()] =

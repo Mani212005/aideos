@@ -13,7 +13,7 @@ import type { Loudness, Silence } from "./media";
 import type { RenderFacts } from "./renderFacts";
 import type { FilmFacts } from "./source";
 import { matchesScheduledCaption } from "./ocr";
-import { norm } from "../sceneKit/text";
+import { phraseStarts, phraseWords } from "../sceneKit/text";
 import { evaluateCaptionHudCollision, type CaptionHudZone } from "./captionRegion";
 import {
   captionMatch,
@@ -220,14 +220,9 @@ function cueStartSec(
   range?: { startSec?: number; endSec?: number },
 ): number | null {
   if (!narration?.timed) return null;
-  const cueWords = cue.split(/\s+/).map(norm).filter(Boolean);
+  const cueWords = phraseWords(cue);
   if (!cueWords.length) return null;
-  const matches: number[] = [];
-  for (let i = 0; i <= narration.words.length - cueWords.length; i++) {
-    if (cueWords.every((word, offset) => norm(narration.words[i + offset].word) === word)) {
-      matches.push(narration.words[i].start);
-    }
-  }
+  const matches = phraseStarts(narration.words, cueWords).map((i) => narration.words[i].start);
   if (!matches.length) return null;
   if (!range || (range.startSec === undefined && range.endSec === undefined)) {
     return matches[0];

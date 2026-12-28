@@ -113,17 +113,17 @@ test("TraceBus filters steps by filmId", () => {
 test("TaskQueue lifecycle keeps one trace step per task that shows its current state", () => {
   traceBus.clear();
   const task = taskQueue.createTask({
-    eventType: "auto_build_scenes",
+    eventType: "design_film",
     filmId: "film-trace-test",
     filmTitle: "Trace Test Film",
     prompt: "Prompt content",
     context: { filmId: "film-trace-test", filmTitle: "Trace Test Film" },
-    dispatchedChannels: ["mcp_queue", "firstmate_inbox"],
+    dispatchedChannels: ["mcp_queue", "agent_run"],
   });
 
   let steps = traceBus.getRecentSteps({ filmId: "film-trace-test" });
   assert.equal(steps.length, 1);
-  assert.equal(steps[0].title, "Task Dispatched: auto_build_scenes");
+  assert.equal(steps[0].title, "Task Dispatched: design_film");
   assert.equal(steps[0].status, "pending");
 
   taskQueue.claimTask(task.id, "crewmate-bot");
@@ -135,7 +135,7 @@ test("TaskQueue lifecycle keeps one trace step per task that shows its current s
   taskQueue.completeTask(task.id, { summary: "Built 6 scenes" });
   steps = traceBus.getRecentSteps({ filmId: "film-trace-test" });
   assert.equal(steps.length, 1, "no stale running row is left behind");
-  assert.equal(steps[0].title, "Task Completed: auto_build_scenes");
+  assert.equal(steps[0].title, "Task Completed: design_film");
   assert.equal(steps[0].status, "done");
 });
 

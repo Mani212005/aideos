@@ -18,13 +18,14 @@ import {
   isLensRegistered,
   listDarkroomPresets,
   listLenses,
-  probeMp4Stream,
   type Expressive2DSpec,
   type LensPlateProvider,
   type PaintersDeskSpec,
 } from "./index";
+import { probeMedia, probeVideo } from "../../media/probe";
 import { probeMiniatureSetTools } from "./miniature-set/kit";
-import { writeRgbaToPng, type PlateImage } from "./painters-desk/kit";
+import { type PlateImage } from "./painters-desk/kit";
+import { encodePng } from "../../pictures/png";
 
 // Generates a colorful layered watercolor-style PNG plate with transparent margins for parallax tests.
 function makeTestPlate(width: number, height: number, kind: "sky" | "hills" | "sun"): PlateImage {
@@ -124,9 +125,9 @@ test("painters-desk renders multi-plane 2.5D parallax with shadows, brush reveal
     const skyPng = path.join(tmpDir, "sky.png");
     const hillsPng = path.join(tmpDir, "hills.png");
     const sunPng = path.join(tmpDir, "sun.png");
-    writeRgbaToPng(makeTestPlate(180, 320, "sky"), skyPng);
-    writeRgbaToPng(makeTestPlate(180, 320, "hills"), hillsPng);
-    writeRgbaToPng(makeTestPlate(180, 320, "sun"), sunPng);
+    fs.writeFileSync(skyPng, encodePng(makeTestPlate(180, 320, "sky")));
+    fs.writeFileSync(hillsPng, encodePng(makeTestPlate(180, 320, "hills")));
+    fs.writeFileSync(sunPng, encodePng(makeTestPlate(180, 320, "sun")));
 
     let providerCalled = false;
     const mockProvider: LensPlateProvider = {
@@ -183,10 +184,10 @@ test("painters-desk renders multi-plane 2.5D parallax with shadows, brush reveal
     assert.equal(result.metrics?.nonBlankFrames, result.frameCount);
     assert.ok(Number(result.metrics?.meanFrameDelta ?? 0) > 0, "expected measurable 2.5D parallax motion");
 
-    const probed = probeMp4Stream(result.mp4Path);
+    const probed = probeVideo(result.mp4Path);
     assert.equal(probed.width, 180);
     assert.equal(probed.height, 320);
-    assert.equal(probed.codecName, "h264");
+    assert.equal(probeMedia(result.mp4Path).video?.codec, "h264");
     assert.ok(probed.durationSec >= 0.9);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -264,10 +265,10 @@ test("expressive-2d renders animated stick-figure and progressive doodle draw-on
     });
     assert.equal(fs.existsSync(graded.outputMp4), true);
 
-    const probed = probeMp4Stream(graded.outputMp4);
-    assert.equal(probed.width, 240);
-    assert.equal(probed.height, 360);
-    assert.equal(probed.codecName, "h264");
+    const probed = probeMedia(graded.outputMp4).video;
+    assert.equal(probed?.width, 240);
+    assert.equal(probed?.height, 360);
+    assert.equal(probed?.codec, "h264");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

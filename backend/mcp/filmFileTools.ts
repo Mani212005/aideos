@@ -12,6 +12,7 @@ import { readFilm } from "../pipeline/filmStore";
 import { sharedCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { sharedPreviewEngine } from "../preview/previewRoutes";
 import { READABLE, resolveFilmFile, WRITABLE, writeDesignFile } from "./designTools";
+import { type Content, guarded, reply } from "./reply";
 
 /** The width of a still in each format: enough to judge a picture, small enough to look at several. */
 const STILL_WIDTH = { long: 1280, reel: 720 } as const;
@@ -27,22 +28,6 @@ export const MAX_FIND_BYTES = 9_000;
 
 /** How many moments of a film are drawn in one look. */
 export const MAX_MOMENTS = 6;
-
-export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
-
-/** Wraps text or pictures in the shape MCP results use. */
-export function reply(content: string | Content[], isError = false) {
-  return { content: typeof content === "string" ? [{ type: "text" as const, text: content }] : content, ...(isError ? { isError: true } : {}) };
-}
-
-/** Runs a tool body and turns a throw into an answer the agent can act on. */
-export async function guarded(body: () => Promise<ReturnType<typeof reply>> | ReturnType<typeof reply>) {
-  try {
-    return await body();
-  } catch (error) {
-    return reply(error instanceof Error ? error.message : String(error), true);
-  }
-}
 
 // Numbers lines within both the line and byte budgets, returning the formatted slice and how many lines fit.
 function numberedBounded(lines: string[], from: number, maxLines: number, maxBytes: number): { text: string; count: number } {

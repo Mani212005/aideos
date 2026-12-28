@@ -8,7 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes, type AssetLimits } from "./limits";
+import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, type AssetLimits } from "./limits";
+import { freeDiskBytes } from "../farm/resources";
 import { acceptedExtension, addAsset, assetsDir, type AddAssetResult } from "./store";
 
 /** What the studio route passes in. */

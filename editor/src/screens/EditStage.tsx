@@ -263,35 +263,33 @@ export function EditStage({
                 </p>
               </div>
             ) : previewTimeline ? (
-              <>
-                <FilmPreviewCanvas
-                  controller={preview}
-                  film={previewFilm}
-                  format={format}
-                  controls
-                  controlsEnd={
-                    <>
-                      {watching ? null : (
-                        <Button size="sm" tone="ghost" disabled={readOnly} active={captionsSelected} aria-pressed={captionsSelected} className="shrink-0" onClick={() => { preview.pause(); comments?.cancel(); setCaptionsSelected(!captionsSelected); }} title="Move the captions">
-                          <Subtitles className="h-4 w-4" />
-                          <span className="hidden [@container(min-width:560px)]:inline">Captions</span>
-                        </Button>
-                      )}
-                      <Button size="sm" tone="ghost" className="shrink-0" onClick={() => { setCaptionsSelected(false); if (fullScreen) toggleFullScreen(); setWatch(!watching); }} title={watching ? "Back to editing" : "Just watch"} aria-label={watching ? "Back to editing" : "Just watch"}>
-                        {watching ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
-                        <span className="hidden [@container(min-width:460px)]:inline">{watching ? "Back to editing" : "Just watch"}</span>
+              <FilmPreviewCanvas
+                controller={preview}
+                film={previewFilm}
+                format={format}
+                controls
+                controlsEnd={
+                  <>
+                    {watching ? null : (
+                      <Button size="sm" tone="ghost" disabled={readOnly} active={captionsSelected} aria-pressed={captionsSelected} className="shrink-0" onClick={() => { preview.pause(); comments?.cancel(); setCaptionsSelected(!captionsSelected); }} title="Move the captions">
+                        <Subtitles className="h-4 w-4" />
+                        <span className="hidden [@container(min-width:560px)]:inline">Captions</span>
                       </Button>
-                      <Button size="sm" tone="ghost" iconOnly className="shrink-0" onClick={() => { setCaptionsSelected(false); toggleFullScreen(); }} title={fullScreen ? "Leave full screen" : "Full screen"} aria-label={fullScreen ? "Leave full screen" : "Full screen"}>
-                        {fullScreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-                      </Button>
-                    </>
-                  }
-                  clickToPlay={!captionsSelected && (watching || !comments)}
-                  refreshKey={pictureVersion}
-                  showHudOverlay={hudOverlay}
-                  overlay={comments && !watching ? <CommentPins comments={comments} moving={isPlaying} /> : null}
-                />
-              </>
+                    )}
+                    <Button size="sm" tone="ghost" className="shrink-0" onClick={() => { setCaptionsSelected(false); if (fullScreen) toggleFullScreen(); setWatch(!watching); }} title={watching ? "Back to editing" : "Just watch"} aria-label={watching ? "Back to editing" : "Just watch"}>
+                      {watching ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+                      <span className="hidden [@container(min-width:460px)]:inline">{watching ? "Back to editing" : "Just watch"}</span>
+                    </Button>
+                    <Button size="sm" tone="ghost" iconOnly className="shrink-0" onClick={() => { setCaptionsSelected(false); toggleFullScreen(); }} title={fullScreen ? "Leave full screen" : "Full screen"} aria-label={fullScreen ? "Leave full screen" : "Full screen"}>
+                      {fullScreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                    </Button>
+                  </>
+                }
+                clickToPlay={!captionsSelected && (watching || !comments)}
+                refreshKey={pictureVersion}
+                showHudOverlay={hudOverlay}
+                overlay={comments && !watching ? <CommentPins comments={comments} moving={isPlaying} /> : null}
+              />
             ) : (
               <p className="p-6 text-center font-sans text-sm text-ink-soft">
                 The cut did not build. Open Check.

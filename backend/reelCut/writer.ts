@@ -14,7 +14,7 @@ import { taskQueue } from "../agentBridge/taskQueue";
 import type { DesignLlmCaller, ReelDeliveryMode } from "../pipeline/deliveryTypes";
 import type { LineSynthesizer } from "../endCard/voice";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { fitsReel } from "../../src/dl/delivery";
 import { buildReel } from "./build";
 import { reelPackageDir, writeReelBrief } from "./brief";
 import { reelBudgetFor } from "./store";
@@ -64,7 +64,7 @@ function cutFileState(file: string): string | null {
 export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): Promise<ReelOutcome> {
   const pkg = reelPackageDir(slug), cutFile = path.join(pkg, "reel/cut.json");
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
-  if (deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec) {
+  if (fitsReel(long)) {
     return { status: "passed", film: await buildReel(slug, opts) };
   }
   const briefFile = writeReelBrief(slug, reelBudgetFor(long));
@@ -77,7 +77,7 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
   const caller = mode === "server" ? (opts.llmCaller === undefined ? generationCallerOrNull(slug) : opts.llmCaller) : null;
   if (mode === "server" && opts.llmCaller === null) throw new ProductionError("reel", "server reel writer is disabled");
   if (caller) {
-    const system = fs.readFileSync(briefFile, "utf8") + "\nReturn only the complete reel/cut.json object. Never record captain approval.";
+    const system = fs.readFileSync(briefFile, "utf8") + "\nReturn only the complete reel/cut.json object. Never record the owner's approval.";
     let previous = fs.existsSync(cutFile) ? fs.readFileSync(cutFile, "utf8") : "No cut yet.";
     for (let attempt = 1; attempt <= 3; attempt++) {
       opts.onProgress?.(`server model reel attempt ${attempt}/3`);
@@ -95,21 +95,20 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
     for (let attempt = 1; attempt <= 3; attempt++) {
       const before = cutFileState(cutFile);
       const dispatch = await (opts.dispatch ?? dispatchTask)({ eventType: "reel_cut", filmId: slug, filmTitle: long.title,
-        customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record captain approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
+        customInstruction: `Read ${briefFile}. Write only reel/cut.json, then run aideos reel check ${slug}. Keep voice, speed, picture and caption placement. Do not record the owner's approval. Attempt ${attempt}/3.\nFix these failures:\n${failure}`,
       });
       if (!reachedAgent(dispatch.channels)) throw new ProductionError("reel", "Nobody is connected who could write the reel cut. Connect a subscription in the Studio, then try again.");
       opts.onProgress?.(`reel task delivered (${dispatch.channels.join(", ")}); waiting for cut.json`);
       const deadline = Date.now() + (opts.agentTimeoutMs ?? 20 * 60 * 1000);
       let received = false;
-      // The Studio's own agent saves a first cut and goes on repairing it, so its cut counts when the task has ended. Nobody tells when a task in an inbox ends.
-      const ends = dispatch.channels.includes("agent_run");
+      // The Studio's own agent saves a first cut and goes on repairing it, so its cut counts when the task has ended.
       while (Date.now() < deadline) {
         const task = taskQueue.getTask(dispatch.taskId);
         if (task?.status === "failed") {
           throw new ProductionError("reel", task.error || "the agent could not deliver a reel cut");
         }
         const ended = task?.status === "completed";
-        if ((ended || !ends) && fs.existsSync(cutFile) && cutFileState(cutFile) !== before) {
+        if (ended && fs.existsSync(cutFile) && cutFileState(cutFile) !== before) {
           try { JSON.parse(fs.readFileSync(cutFile, "utf8")); received = true; break; }
           catch { /* A write still in progress is not an agent's finished answer. */ }
         }

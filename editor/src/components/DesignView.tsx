@@ -112,7 +112,7 @@ export function DesignView({ film, onSelectShot, selectedShotId, topPanel, choic
     setSending(true);
     try {
       const out = await postDesignAction<{ channels: string[] }>(film.id, { film });
-      setSent(out.channels.some((channel) => channel === "agent_run" || channel === "firstmate_inbox")
+      setSent(out.channels.includes("agent_run")
         ? "The design is being made. The film changes here when it is ready."
         : "Not sent. Nobody is connected who could design it. Connect a subscription, then ask again.");
     } catch (err) {

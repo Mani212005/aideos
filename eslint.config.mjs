@@ -67,7 +67,6 @@ const FILM_STORE = "backend/pipeline/filmStore.ts";
  */
 const LEGACY_FILM_PATHS = [
   "backend/agentBridge/contextBuilder.ts",
-  "backend/agentBridge/dispatcher.ts",
   "backend/allCheck/finish.ts",
   "backend/allCheck/preflight.ts",
   "backend/allCheck/round.ts",

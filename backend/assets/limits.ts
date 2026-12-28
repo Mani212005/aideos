@@ -1,10 +1,8 @@
 /**
  * File Description: The intake limits of user assets and the refusal error every intake step throws. A file over 2 GB or 10 minutes, a package over 10 GB, or a disk without room for the work is refused with a stable code and a plain reason; nothing is ever deleted to make room.
- * Inputs and outputs: a number of bytes or seconds -> a refusal (AssetRefusal) or nothing; the free bytes of a directory's disk.
+ * Inputs and outputs: a number of bytes or seconds -> a refusal (AssetRefusal) or nothing.
  * Used by: backend/assets/store.ts, backend/assets/upload.ts, backend/assets/cli.ts, backend/studioRequest.ts, the intake tests.
  */
-
-import fs from "node:fs";
 
 const GIB = 1024 ** 3;
 
@@ -78,18 +76,6 @@ export function formatBytes(bytes: number): string {
   if (bytes >= GIB) return `${(bytes / GIB).toFixed(1)} GB`;
   if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
   return `${Math.max(0, Math.round(bytes / 1024))} KB`;
-}
-
-/** Free bytes on the disk that holds `dir` (the nearest existing parent when `dir` does not exist yet). */
-export function freeDiskBytes(dir: string): number {
-  let at = dir;
-  while (!fs.existsSync(at)) {
-    const parent = at.slice(0, Math.max(at.lastIndexOf("/"), at.lastIndexOf("\\")));
-    if (!parent || parent === at) break;
-    at = parent;
-  }
-  const stats = fs.statfsSync(at);
-  return Number(stats.bavail) * Number(stats.bsize);
 }
 
 /** Refuses a size over the per-file cap, naming both sizes. */

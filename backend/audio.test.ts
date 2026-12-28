@@ -18,29 +18,19 @@ import {
   buildFilmFromAudioResult,
   retimeAudioSync,
   ensureRetimedAudio,
-  buildAtempoFilter,
   resolveAudioSourcePath,
   normalizeNarrationLoudness,
   NARRATION_LOUDNESS_TARGET,
 } from "./audio";
+import { probeDuration } from "./media/probe";
 import { measureLoudness } from "./review/media";
-import { getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";
-import { decodeWav, encodeWav } from "./pcm";
+import { buildAtempoFilter, getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";
+import { decodeWav } from "./pcm";
 import { PCM_SAMPLE_RATE, type TtsBackend } from "./tts";
+import { ensureFixtureAudio } from "./testSupport/fixtureAudio";
 import { forAll, pick, randInt } from "./testSupport/propertyTest";
 
-const fixtureDir = path.resolve(process.cwd(), "test_fixtures");
-const testAudioPath = path.join(fixtureDir, "test_audio.wav");
-if (!fsSync.existsSync(fixtureDir)) fsSync.mkdirSync(fixtureDir, { recursive: true });
-if (!fsSync.existsSync(testAudioPath)) {
-  const sampleRate = 48000;
-  const numSamples = sampleRate * 2; // 2 seconds
-  const samples = new Float32Array(numSamples);
-  for (let i = 0; i < numSamples; i++) {
-    samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.5;
-  }
-  fsSync.writeFileSync(testAudioPath, encodeWav(samples, sampleRate));
-}
+const testAudioPath = ensureFixtureAudio();
 
 test("segment splitting handles shot-scoped multi-sentence and newline-separated scripts", () => {
   const script = "Welcome to Aideos. We build explainer videos as data.\n\nEvery node is a concept.";
@@ -159,9 +149,9 @@ test("caption offset math correctly shifts timestamps by segment start offset", 
 test("buildFilmFromAudioResult produces valid film JSON matching audio result", () => {
   const dummyResult = {
     segments: [
-      { text: "First shot text.", duration: 3.0, startOffset: 0, words: [], utterances: [] },
-      { text: "Second shot text.", duration: 4.0, startOffset: 3.2, words: [], utterances: [] },
-      { text: "Third shot text.", duration: 3.5, startOffset: 7.4, words: [], utterances: [] },
+      { text: "First shot text.", duration: 3.0, startOffset: 0, words: [] },
+      { text: "Second shot text.", duration: 4.0, startOffset: 3.2, words: [] },
+      { text: "Third shot text.", duration: 3.5, startOffset: 7.4, words: [] },
     ],
     shotDurations: [3.2, 4.2, 3.5],
     totalAudioDuration: 10.9,
@@ -245,17 +235,19 @@ test("resolveAudioSourcePath finds a public/ source even when process.cwd() is n
 test("retimeAudioSync retimes audio across 0.8x, 1.2x, 1.5x, 2.0x speeds with WSOLA duration scaling", () => {
   const sourcePath = testAudioPath;
   const orig = retimeAudioSync(sourcePath, 1.0);
-  assert.ok(orig.durationSec > 0);
+  const origSec = probeDuration(orig.filePath);
+  assert.ok(origSec > 0);
 
   const speeds = [0.8, 1.2, 1.5, 2.0];
   for (const speed of speeds) {
     const retimed = retimeAudioSync(sourcePath, speed);
     assert.ok(retimed.filePath.endsWith(".wav"));
     // Expected duration is original duration divided by speed, within 2% tolerance
-    const expectedDur = orig.durationSec / speed;
+    const expectedDur = origSec / speed;
+    const gotSec = probeDuration(retimed.filePath);
     assert.ok(
-      Math.abs(retimed.durationSec - expectedDur) < expectedDur * 0.05,
-      `Duration mismatch at speed ${speed}: got ${retimed.durationSec}, expected ${expectedDur}`
+      Math.abs(gotSec - expectedDur) < expectedDur * 0.05,
+      `Duration mismatch at speed ${speed}: got ${gotSec}, expected ${expectedDur}`
     );
   }
 });
@@ -270,7 +262,7 @@ test("retimeAudioSync reuses its disk cache for generated speeds", () => {
       const after = fsSync.statSync(second.filePath, { bigint: true });
 
       assert.equal(second.filePath, first.filePath);
-      assert.equal(second.durationSec, first.durationSec);
+      assert.equal(probeDuration(second.filePath), probeDuration(first.filePath));
       assert.equal(after.mtimeNs, before.mtimeNs, "a cache hit must not rewrite the retimed file");
       assert.equal(after.size, before.size);
     }, { cases: 8 });

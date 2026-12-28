@@ -8,6 +8,7 @@ import { buildTimeline } from "../../../../src/dl/camera";
 import type { Clip } from "../../../../src/dl/layeredSchema";
 import type { Film } from "../../../../src/dl/schema";
 import type { ChatMessage } from "../../../../backend/studioChat/types";
+import { formatTimecode } from "../../utils/time";
 
 /** The longest name of a change, in letters. */
 const NAME_LENGTH = 60;
@@ -66,11 +67,5 @@ export function clipName(film: Film, clip: Clip | undefined): string {
     return `scene ${film.shots.findIndex((shot) => shot.id === shotId) + 1}`;
   }
   const names = { video: "clip", image: "picture", text: "title", subtitle: "caption", voiceover: "voice", music: "music", sfx: "sound", external: "sound" } as const;
-  return `the ${names[clip.kind === "audio" ? clip.payload.channel : clip.kind]} at ${clock(clip.position)}`;
-}
-
-/** Formats seconds as m:ss. */
-export function clock(sec: number): string {
-  const whole = Math.max(0, Math.floor(sec));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  return `the ${names[clip.kind === "audio" ? clip.payload.channel : clip.kind]} at ${formatTimecode(clip.position)}`;
 }

@@ -60,20 +60,12 @@ export interface TimedWord {
 /** A word as distributeWordTimings produces it: it always carries its punctuated spelling. */
 export type PunctuatedWord = Required<TimedWord>;
 
-/** One stretch of the transcript a narration segment speaks. */
-export interface UtteranceInfo {
-  start: number;
-  end: number;
-  transcript: string;
-}
-
 /** A narration segment as narration.json records it, with word timings relative to the segment start. */
 export interface SegmentAudioInfo {
   text: string;
   duration: number;
   startOffset: number;
   words: TimedWord[];
-  utterances: UtteranceInfo[];
 }
 
 /**
@@ -471,7 +463,6 @@ export function narrationWordTimings(segments: AssembledSegment[]): { words: Pun
       duration: seg.durationSec,
       startOffset: seg.startSec,
       words: relativeWords,
-      utterances: [{ start: 0, end: seg.durationSec, transcript: seg.text }],
     };
   });
   return { words, segments: records };

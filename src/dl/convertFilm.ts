@@ -120,9 +120,14 @@ export function defaultTimelineLayers(): Layer[] {
   ];
 }
 
+// The library file a soundtrack item plays: its pinned copy when it has a checksum, else the item's name.
+function librarySrc(entry: { item: string; sha256?: string }): string {
+  return entry.sha256 ? soundtrackItemSrc(soundtrackItem(entry.item, entry.sha256)) : entry.item;
+}
+
 // The file a soundtrack effect plays.
 function effectSrc(effect: Soundtrack["sfx"][number]): string {
-  return effect.src || (effect.sha256 ? soundtrackItemSrc(soundtrackItem(effect.item, effect.sha256)) : effect.item);
+  return effect.src || librarySrc(effect);
 }
 
 /**
@@ -220,7 +225,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
           end: offsetSec + Math.max(0.01, toSec - fromSec),
           kind: "audio",
           payload: {
-            src: sec.src || (sec.sha256 ? soundtrackItemSrc(soundtrackItem(sec.item, sec.sha256)) : sec.item),
+            src: sec.src || librarySrc(sec),
             channel: "music",
             duckUnderVoiceover: sec.duckUnderVoiceover ?? true,
             role: sec.role,
@@ -626,7 +631,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-music-section-(\d+)/.exec(c.id)?.[1]);
           const origSec = base.soundtrack?.sections[index];
-          const derivedSrc = origSec ? (origSec.sha256 ? soundtrackItemSrc(soundtrackItem(origSec.item, origSec.sha256)) : origSec.item) : undefined;
+          const derivedSrc = origSec ? librarySrc(origSec) : undefined;
           const keepSrc = origSec?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
           const sha256 = origSec?.sha256;
           return {
@@ -649,7 +654,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
           const origSfx = base.soundtrack?.sfx[index];
-          const derivedSrc = origSfx ? (origSfx.sha256 ? soundtrackItemSrc(soundtrackItem(origSfx.item, origSfx.sha256)) : origSfx.item) : undefined;
+          const derivedSrc = origSfx ? librarySrc(origSfx) : undefined;
           const keepSrc = origSfx?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
           const sha256 = origSfx?.sha256;
           const event = p?.event || origSfx?.event;
