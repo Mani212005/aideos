@@ -278,12 +278,12 @@ impl StageGpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let lit = match scene.lit {
-            Some(_) => {
+        let lit = match &scene.lit {
+            Some(look) => {
                 let pipelines = self.lit_pipelines()?;
                 Some((
                     pipelines,
-                    lit::LitFrame::new(device, pipelines, scene, prepared, crop)?,
+                    lit::LitFrame::new(device, pipelines, scene, look, prepared, crop)?,
                 ))
             }
             None => None,
