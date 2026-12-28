@@ -164,7 +164,6 @@ export interface FakeResponse {
   json: unknown;
 }
 
-/** One page of headless Chrome, driven like a user: keys, clicks, screenshots, waits. */
 /**
  * The Chrome a Studio journey drives. Without one the journey is skipped (null), except where AIDEOS_SMOKE_REQUIRED=1 (CI):
  * there a missing Chrome is a failure that names what needed it.
@@ -175,6 +174,7 @@ export function chromeForJourney(what: string): string | null {
   return chrome;
 }
 
+/** One page of headless Chrome, driven like a user: keys, clicks, screenshots, waits. */
 export class StudioPage {
   /** Uncaught exceptions and console.error lines seen since the page opened. */
   readonly errors: string[] = [];
