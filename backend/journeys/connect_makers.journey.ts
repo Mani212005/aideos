@@ -24,6 +24,14 @@ function withoutChoice(): () => void {
   };
 }
 
+// Types a message into the film chat and sends it once Send is ready.
+async function send(page: StudioPage, text: string): Promise<void> {
+  await page.focus('[data-testid="chat-field"]');
+  await page.typeText(text);
+  await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
+  await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
+}
+
 journey("Connect: the first start asks once, a sign-in shows by itself, and a tick decides who works, and the chosen model answers", async (ctx) => {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("Chrome is needed for this journey");
@@ -38,9 +46,6 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
   const saved = () => JSON.parse(fs.readFileSync(path.join(bin, "home/.aideos/connections.json"), "utf8")) as { enabled: Record<string, boolean> };
   const dialog = "document.querySelector('[role=\"dialog\"]')";
   const button = (label: string) => `[...document.querySelectorAll('[role="dialog"] button')].find((one) => (one.ariaLabel ?? one.innerText).startsWith(${JSON.stringify(label)}))`;
-  const press = async (key: string, code: number, text?: string) => {
-    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code, ...(type === "keyDown" && text ? { text } : {}) });
-  };
   try {
     await page.goto(`${server.url}#films`);
     await page.waitFor(`${dialog}?.innerText.includes("Who makes your films with you?") && ${button("Sign in")}`, "the first start");
@@ -75,17 +80,17 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     const opener = `document.querySelector('[aria-label="Choose who does the work"]')`;
     await page.waitFor(`${opener} && document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "the chat to be ready");
     await page.eval(`${opener}.focus()`);
-    await press("Enter", 13, "\r");
+    await page.key("Enter");
     const claude = `${dialog}?.querySelector('[role="checkbox"]')`;
     await page.waitFor(`${claude}?.ariaChecked === "true"`, "the tick at Claude");
-    await press("Tab", 9);
-    await press("Tab", 9);
+    await page.key("Tab");
+    await page.key("Tab");
     assert.equal(await page.eval(`document.activeElement === ${claude}`), true, "the second Tab does not reach the first maker");
-    await press(" ", 32, " ");
+    await page.key(" ");
     await page.waitFor(`${claude}.ariaChecked === "false"`, "the tick to go");
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Not connected")`, "the chat to say that nobody is connected");
     assert.equal(saved().enabled.claude, false);
-    await press(" ", 32, " ");
+    await page.key(" ");
     await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes("Claude, ready")`, "Claude to work again");
     // A press on the name shows the models and never turns the subscription off, as one press once did.
     const name = `${claude}.parentElement.querySelector('[aria-expanded]')`;
@@ -93,34 +98,31 @@ journey("Connect: the first start asks once, a sign-in shows by itself, and a ti
     await page.waitFor(`${dialog}.querySelector('[aria-label="The models of Claude"]')?.innerText.includes("Haiku")`, "the models of Claude");
     assert.equal(await page.eval(`${claude}.ariaChecked`), "true", "a press on the name took the tick away");
     assert.equal(saved().enabled.claude, true);
-    await press("Escape", 27);
+    await page.key("Escape");
     await page.waitFor(`!${dialog} && document.activeElement === ${opener}`, "the focus to come back to the button");
 
     // Who types nothing gets the maker's own choice; a choice counts from the next message on, also after a reload.
     const picker = `document.querySelector('[data-testid="film-chat"] form [aria-haspopup="dialog"]')`;
     const say = async (text: string) => {
-      await page.focus('[data-testid="chat-field"]');
-      await page.typeText(text);
-      await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
-      await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
+      await send(page, text);
       await page.waitFor(`document.querySelector('[data-testid="film-chat"]').innerText.includes(${JSON.stringify(`You said: ${text}`)})`, `the answer to ${text}`);
       const { args } = calls().slice(-1)[0];
       return ["--model", "--effort"].map((flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null));
     };
     assert.deepEqual(await say("first"), [null, null], "a model was named though none was chosen");
     await page.focus('[data-testid="film-chat"] form [aria-haspopup="dialog"]');
-    await press("Enter", 13, "\r");
+    await page.key("Enter");
     await page.waitFor(`document.activeElement?.role === "radio"`, "the choice to open");
-    await press("ArrowRight", 39);
-    await press("ArrowDown", 40);
-    await press("Enter", 13, "\r");
+    await page.key("ArrowRight");
+    await page.key("ArrowDown");
+    await page.key("Enter");
     await page.waitFor(`${picker}.innerText.includes("Opus")`, "Opus to be chosen");
-    await press("ArrowRight", 39);
-    await press("ArrowDown", 40);
-    await press("ArrowDown", 40);
-    await press("Enter", 13, "\r");
+    await page.key("ArrowRight");
+    await page.key("ArrowDown");
+    await page.key("ArrowDown");
+    await page.key("Enter");
     await page.waitFor(`${picker}.innerText.includes("Opus, High")`, "High to be chosen");
-    await press("Escape", 27);
+    await page.key("Escape");
     await page.waitFor(`document.activeElement === ${picker}`, "the focus to come back to the choice");
     await page.reload();
     await page.waitFor(`${picker}?.innerText.includes("Opus, High")`, "the choice to stay after a reload");
@@ -152,12 +154,6 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
   const says = (text: string) => `${chat}?.innerText.includes(${JSON.stringify(text)})`;
   const picker = `${chat}.querySelector('form [aria-haspopup="dialog"]')`;
   const lines = () => page.eval<string[]>(`[...document.querySelectorAll('[data-testid="chat-takes-over"]')].map((line) => line.innerText)`);
-  const send = async (text: string) => {
-    await page.focus('[data-testid="chat-field"]');
-    await page.typeText(text);
-    await page.waitFor(`document.querySelector('[aria-label="Send"]')?.disabled === false`, "the message to be ready");
-    await page.eval(`document.querySelector('[aria-label="Send"]').click()`);
-  };
   try {
     await page.goto(`${server.url}#cut`);
     // Another film than the journey before, whose conversation is still there.
@@ -165,7 +161,7 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
     await page.reload();
     await page.waitFor(says("Claude, ready"), "Claude to be ready");
     assert.equal(await page.eval(`document.querySelectorAll('[data-chat-state]').length`), 0, "the film has a conversation already");
-    await send("first");
+    await send(page, "first");
     await page.waitFor(says("You said: first"), "Claude's answer");
     assert.deepEqual(await lines(), [], "nobody took over yet");
 
@@ -173,7 +169,7 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
     const back = new Date(Date.now() + 3_600_000);
     back.setSeconds(0, 0);
     fs.writeFileSync(path.join(bin, "empty"), back.toISOString());
-    await send("second");
+    await send(page, "second");
     await page.waitFor(says("Use ChatGPT instead"), "the offer of the other maker");
     await page.waitFor(`${picker}?.innerText.startsWith("Claude, back ")`, "the button to say that Claude is empty");
     assert.equal(codexRuns().length, 0, "ChatGPT was started though nobody asked for it");
@@ -197,7 +193,7 @@ journey("Two makers: an empty one stays named with the reason, and the other tak
     await page.waitFor(`[...document.querySelectorAll('[role="radio"]')].some((one) => one.innerText === "Claude" && !one.disabled)`, "Claude to be free again");
     await page.eval(`[...document.querySelectorAll('[role="radio"]')].find((one) => one.innerText === "Claude").click()`);
     await page.waitFor(`${picker}.innerText.trim() === "Claude"`, "Claude to be chosen");
-    await send("third");
+    await send(page, "third");
     await page.waitFor(says("You said: third"), "Claude's answer after the change back");
     assert.deepEqual(await lines(), ["ChatGPT answers from here", "Claude answers from here"]);
   } finally {

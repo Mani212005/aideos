@@ -53,11 +53,6 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
   const WINDOW = `document.querySelector('[role="dialog"]')`;
   const windowText = () => page.eval<string>(`${WINDOW}?.innerText ?? ""`);
   const undoKeys = () => page.eval(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }))`);
-  const press = async (key: "Escape" | "Tab" | "Enter") => {
-    const windowsVirtualKeyCode = { Escape: 27, Tab: 9, Enter: 13 }[key];
-    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode, ...(key === "Enter" ? { text: "\r" } : {}) });
-    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
-  };
   const ARROW = `document.querySelector('header button[aria-label="Undo"]')`;
   const undone = () => page.eval<number>(`[...document.querySelectorAll('[data-testid="chat-change"]')].filter((card) => card.innerText.includes("Undone.")).length`);
   const saved = () => page.waitFor(`[...document.querySelectorAll("button")].some((button) => (button.title || "").startsWith("Save the project") && button.textContent.trim() === "Saved")`, "the save", 15_000);
@@ -112,12 +107,12 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     assert.match(await windowText(), /^Undo "use the tools [^]*The film goes back to how it was before\.\s+This can't be reverted\.[^]*Cancel\s+Undo$/);
     await undoKeys();
     assert.equal(await page.eval(`document.querySelectorAll('[role="dialog"]').length`), 1);
-    await press("Escape");
+    await page.key("Escape");
     await page.waitFor(`!${WINDOW}`, "Escape to close the window");
     await page.eval(`${ARROW}.focus(), ${ARROW}.click()`);
     await page.waitFor(WINDOW, "the window of the arrow");
     assert.equal(await page.eval(`document.activeElement.textContent`), "Cancel");
-    await press("Enter");
+    await page.key("Enter");
     await page.waitFor(`!${WINDOW}`, "Cancel to close the window");
     assert.equal(await page.eval(`document.activeElement === ${ARROW}`), true, "the focus did not go back to the arrow");
     assert.deepEqual(filesNow(), afterDrawing, "Cancel changed something");
@@ -131,8 +126,8 @@ journey("Undo asks first and is final: the arrow, the keys and the chat open one
     assert.equal(await undone(), 1);
     await undoKeys();
     await page.waitFor(WINDOW, "the window for the step before");
-    await press("Tab");
-    await press("Enter");
+    await page.key("Tab");
+    await page.key("Enter");
     await page.waitFor(`!${WINDOW}`, "the second Undo");
     assert.deepEqual(filesNow(), afterHand, "Undo of a new drawing");
     assert.equal(await undone(), 2);
