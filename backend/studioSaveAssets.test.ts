@@ -54,7 +54,18 @@ test("Live Studio save refuses a film that names a missing media file and saves 
 
     const accepted = await save(filmWithAudio("test_fixtures/test_audio.wav"));
     assert.equal(accepted.status, 200, `the same film with a real file saves (server log: ${server.log().slice(-500)})`);
-    assert.equal(fs.existsSync(path.join(videosDir, FILM_ID, "film.json")), true);
+    const manifest = path.join(videosDir, FILM_ID, "film.json");
+    assert.equal(fs.existsSync(manifest), true);
+    const saved = await accepted.json() as { file: string };
+    assert.equal(path.resolve(__dirname, "..", saved.file), manifest);
+    fs.rmSync(manifest);
+    const films = await fetch(new URL("/api/films", server.url));
+    assert.ok(!(await films.json() as string[]).includes(FILM_ID));
+    assert.equal((await fetch(new URL(`/api/films/${FILM_ID}`, server.url))).status, 404);
+    const select = await fetch(new URL("/api/active-film", server.url), {
+      method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ id: FILM_ID }),
+    });
+    assert.equal(select.status, 404);
   } finally {
     server.stop();
     restoreActiveFilmSource(activeFilmBefore);

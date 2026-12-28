@@ -275,9 +275,7 @@ test("readFilm refuses a corrupt film.json instead of serving the stale generate
     assert.throws(() => writeFilm(slug, film), CorruptFilmError, "a write must not carry placement from a film it cannot read");
 
     fs.rmSync(jsonPath);
-    const shadow = readStoredFilm(slug);
-    assert.equal(shadow?.source, "shadow", "with no film.json the generated shadow is still read");
-    assert.deepEqual(shadow?.film, JSON.parse(written));
+    assert.equal(readStoredFilm(slug), null, "deleting film.json removes the film even if an old copy remains");
   } finally {
     removeFilmPackage(slug);
   }
@@ -560,9 +558,6 @@ test("runProduction: resuming reuses the stages whose inputs have not changed", 
   }
 });
 
-// Regression test: a run that stops before rendering must not repoint the repository's active
-// film. setActiveFilm rewrites src/dl/activeFilm.ts, which Remotion's CLI bundles, so doing it
-// during assembly left the tree importing a film that a partial run never produced.
 test("runProduction: a run that stops before rendering leaves the active film alone", async () => {
   const slug = `probe-active-${Date.now().toString(36)}`;
   const before = readActiveFilmSource();
@@ -572,7 +567,7 @@ test("runProduction: a run that stops before rendering leaves the active film al
       { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "assemble", resume: false },
       () => undefined,
     );
-    assert.equal(readActiveFilmSource(), before, "src/dl/activeFilm.ts must be untouched by a partial run");
+    assert.equal(readActiveFilmSource(), before, "the active film must be untouched by a partial run");
   } finally {
     restoreActiveFilmSource(before);
     removeFilmPackage(slug);

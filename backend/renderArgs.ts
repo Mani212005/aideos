@@ -8,12 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { callerWorkingDirectory } from "./paths";
-import { readFilm, readPackageFilm } from "./pipeline/filmStore";
-import { ensureGenerated, FILM_ID } from "./pipeline/generatedFiles";
+import { FILM_ID, readActiveFilmId, readFilm } from "./pipeline/filmStore";
 
 /** Parsed command-line options for `aideos render` / `aideos reel` / `scripts/render_active.ts`. */
 export interface RenderCliOptions {
-  /** Named film slug to render without touching activeFilm.ts; undefined renders the active film. */
+  /** Named film slug to render without changing the selection; undefined renders the active film. */
   film?: string;
   channel?: string;
   propArgs: string[];
@@ -64,20 +63,16 @@ export function parseRenderOptions(argv: string[]): RenderCliOptions {
 }
 
 /**
- * Resolves the film to render: when `requestedSlug` is given, loads that package directly without touching
- * `src/dl/activeFilm.ts`; when omitted, falls back to the active film.
+ * Resolves the film to render: when `requestedSlug` is given, loads that package directly without changing the selection; when omitted, falls back to the active film.
  */
 export function resolveRenderTarget(
   requestedSlug?: string,
-  { activeSlug = () => ensureGenerated().activeFilm }: { activeSlug?: () => string } = {},
+  { activeSlug = () => readActiveFilmId() ?? "" }: { activeSlug?: () => string } = {},
 ): { slug: string; film: Film } {
-  if (requestedSlug !== undefined) {
-    if (!FILM_ID.test(requestedSlug)) throw new Error(`Invalid film id "${requestedSlug}": lowercase letters, digits and dashes only`);
-    const film = readPackageFilm(requestedSlug);
-    if (!film) throw new Error(`No film found for "${requestedSlug}"`);
-    return { slug: requestedSlug, film };
+  if (requestedSlug !== undefined && !FILM_ID.test(requestedSlug)) {
+    throw new Error(`Invalid film id "${requestedSlug}": lowercase letters, digits and dashes only`);
   }
-  const slug = activeSlug();
+  const slug = requestedSlug ?? activeSlug();
   if (!slug) throw new Error("No active film found. Ensure a video package exists in videos/ or examples/.");
   const film = readFilm(slug);
   if (!film) throw new Error(`No film found for "${slug}"`);

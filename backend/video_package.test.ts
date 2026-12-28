@@ -10,11 +10,12 @@ import test from "node:test";
 import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadVideoPackage, getVideosDir } from "./videoPackageLoader";
 import { parseFilm } from "../src/dl/schema";
 import { validateFilmAudioAndAssets } from "../src/dl/validateFilm";
-import { ensureGenerated, FILMS_DIR, setActiveFilm } from "./pipeline/generatedFiles";
+import { ensureGenerated, readActiveFilmId, readFilm, setActiveFilm } from "./pipeline/filmStore";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 
@@ -72,27 +73,37 @@ test("Video Package: converts to LayeredFilm and back losslessly", () => {
   assert.strictEqual(roundtripped.chapters.length, film.chapters.length);
 });
 
-test("a validate pre-hook without AIDEOS_VIDEOS_DIR leaves the Studio selection and its import intact", () => {
+test("an unscoped validation and film selection leave the Studio library's active film intact", () => {
   const library = getVideosDir();
   const root = fs.mkdtempSync(path.join(library, ".other-project-"));
   const project = process.env.AIDEOS_PROJECT_ROOT;
-  const active = path.resolve(__dirname, "../src/dl/activeFilm.ts");
   try {
-    ensureGenerated();
     setActiveFilm(SLUG);
-    const selected = fs.readFileSync(active, "utf8");
     fs.cpSync(path.resolve(__dirname, "../examples"), path.join(root, "examples"), { recursive: true });
     process.env.AIDEOS_PROJECT_ROOT = root;
     delete process.env.AIDEOS_VIDEOS_DIR;
-    const result = ensureGenerated();
-    assert.ok(result.activeFilm && result.activeFilm !== SLUG);
-    assert.equal(fs.readFileSync(active, "utf8"), selected);
-    assert.ok(fs.existsSync(path.join(FILMS_DIR, SLUG + ".ts")));
+    ensureGenerated();
+    const other = readActiveFilmId();
+    assert.ok(other && other !== SLUG);
+    const result = execFileSync(process.execPath, ["--import", "tsx", "scripts/validate_film.ts"], {
+      cwd: path.resolve(__dirname, ".."), encoding: "utf8",
+    });
+    assert.ok(result.includes(path.join(root, "examples", other, "film.json")), result);
+    setActiveFilm(other);
+    // Even an explicit Studio library pointing at the default videos folder has its own selection.
+    process.env.AIDEOS_VIDEOS_DIR = path.join(root, "videos");
+    fs.cpSync(path.join(library, SLUG), path.join(getVideosDir(), SLUG), { recursive: true });
+    setActiveFilm(SLUG);
+    delete process.env.AIDEOS_VIDEOS_DIR;
+    setActiveFilm(other);
+    process.env.AIDEOS_VIDEOS_DIR = path.join(root, "videos");
+    assert.equal(readActiveFilmId(), SLUG);
   } finally {
     process.env.AIDEOS_VIDEOS_DIR = library;
     if (project === undefined) delete process.env.AIDEOS_PROJECT_ROOT;
     else process.env.AIDEOS_PROJECT_ROOT = project;
     fs.rmSync(root, { recursive: true, force: true });
-    ensureGenerated();
   }
+  assert.equal(readActiveFilmId(), SLUG);
+  assert.deepEqual(readFilm(SLUG), packageFilm());
 });
