@@ -267,6 +267,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
       ...(!spec.soundtrack && activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore ? { soundtrack: activeFilm.soundtrack } : {}),
       ...(!spec.soundtrack && activeFilm.music ? { music: activeFilm.music } : {}),
+      captionSize: film.captionSize ?? baseFilm.captionSize,
       captionPlacement: film.captionPlacement,
       shots: baseFilm.shots.map((shot) => ({
         ...shot,

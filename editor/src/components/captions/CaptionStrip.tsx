@@ -4,10 +4,13 @@
  * Used by: CaptionObject.
  */
 import { AlignHorizontalJustifyCenter, Copy, LockKeyhole, RotateCcw, Subtitles, UnlockKeyhole, Undo2 } from "lucide-react";
-import { Button } from "../ui";
+import type { CaptionSize } from "../../../../src/dl/schema";
+import { Button, SegmentedTabs } from "../ui";
 import { formatTimecode } from "../../utils/time";
 
 export interface CaptionStripProps {
+  size: CaptionSize;
+  onSize: (size: CaptionSize) => void;
   formatName: string;
   otherFormatName: string;
   shotCount: number;
@@ -38,6 +41,8 @@ export function describeArtWarning(message: string, fps: number): { text: string
 
 // Renders the actions for the selected captions.
 export function CaptionStrip({
+  size,
+  onSize,
   formatName,
   otherFormatName,
   shotCount,
@@ -75,12 +80,14 @@ export function CaptionStrip({
       <p
         role={showingWarning ? "status" : undefined}
         title={showingWarning ? warningDetail : undefined}
-        className={`min-w-0 flex-1 font-sans text-xs leading-snug ${showingWarning ? "text-danger-text" : "text-ink"}`}
+        className={`min-w-36 flex-1 font-sans text-xs leading-snug ${showingWarning ? "text-danger-text" : "text-ink"}`}
       >
         <strong className="font-semibold">{formatName} captions: </strong>
         {message}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
+        <SegmentedTabs ariaLabel="Caption size for both formats" value={size} onChange={onSize}
+          items={[{ value: "small", label: "Small" }, { value: "usual", label: "Usual" }, { value: "large", label: "Large" }]} />
         {shotException ? (
           <Button size="xs" tone="warn" onClick={onFollowWholeVideo} title="Remove this shot's own position so it follows the whole-video position">
             <Undo2 className="h-3 w-3" />

@@ -6,6 +6,8 @@
  * Used by: Film, devices, KineticSubtitles, tokens, stage design checks and layout tests.
  */
 
+import type { CaptionSize } from "./schema";
+
 export type Format = "reel" | "long";
 export type CaptionRect = { x: number; y: number; w: number; h: number };
 import { projectStagePoint, SAFE_SQUARE, SCENE_SIZE, stageViewport, type SceneRect, type StageCameraPose } from "./scene/projection";
@@ -118,8 +120,11 @@ export function getStageCardRect(
  */
 export const SUBTITLE_BAND_TOP_RATIO = 0.78;
 
-/** Caption font size as a fraction of the frame's short side, shared by `Film` and the card-height maths. */
-export const SUBTITLE_FONT_RATIO = 0.042;
+// Keep the original ratio for films without a size. Both formats share the same short side.
+const FONT_RATIO = { small: 36 / 1080, usual: 0.042, large: 65 / 1080 };
+export function captionFontSize(width: number, height: number, size: CaptionSize = "usual"): number {
+  return Math.round(Math.min(width, height) * FONT_RATIO[size]);
+}
 /** Line height (a multiple of font size) and vertical padding (px, each side) of the burned-in subtitle card. */
 export const SUBTITLE_LINE_HEIGHT = 1.35;
 export const SUBTITLE_CARD_PADDING_Y = 12;
@@ -131,8 +136,9 @@ export const subtitleCardHeight = (
   width: number,
   height: number,
   lines = SUBTITLE_MAX_LINES,
+  size?: CaptionSize,
 ): number => {
-  const fontSize = Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO);
+  const fontSize = captionFontSize(width, height, size);
   return SUBTITLE_CARD_PADDING_Y * 2 + 2 + (fontSize * SUBTITLE_LINE_HEIGHT + 8) * lines;
 };
 

@@ -555,3 +555,19 @@ test("a new transition stays audible below continuous synthetic speech without r
     `transition ${current.toFixed(1)} dB, voice ${voice.toFixed(1)} dB`);
   assert.ok(Math.abs(current - old - 18) < 0.01);
 });
+
+test("film caption size fits two lines in either format and usual preserves the original picture", () => {
+  const film = nativeSceneFilm({ captions: "auto", subtitles: true });
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(emit({ ...film, captionSize: "usual" }, format), emit(film, format));
+    for (const [captionSize, size] of [["small", 36], ["large", 65]] as const) {
+      const node = byId(emit({ ...film, captionSize }, format), "captions");
+      assert.equal(node.kind, "captions");
+      if (node.kind !== "captions") return;
+      const placement = node.placement[format]!;
+      assert.equal(placement.fontSize, size);
+      const bottom = format === "reel" ? 1920 * 0.6 : 1080 - 96;
+      assert.ok(placement.spans[0].y * (format === "reel" ? 1920 : 1080) + 26 + 2 * (size * 1.35 + 8) <= bottom);
+    }
+  }
+});

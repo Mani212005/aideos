@@ -11,6 +11,7 @@
 import { z } from "zod";
 import {
   captionPlacementByFormatSchema,
+  captionSizeSchema,
   nodeSchema,
   edgeSchema,
   themeSchema,
@@ -121,6 +122,7 @@ export type Clip = z.infer<typeof clipSchema>;
 
 /** Layered Film Schema */
 export const layeredFilmSchema = z.object({
+  captionSize: captionSizeSchema.optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
   id: z.string().regex(/^[a-z0-9-]+$/),
   title: z.string().min(1),

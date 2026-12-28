@@ -4,7 +4,7 @@
  * Used by: KineticSubtitles, caption placement tests, and src/dl/delivery.ts, src/dl/endCardLayout.ts and backend/renderIr/emit.ts (the CaptionWord type of the end card line).
  */
 export interface CaptionWord { text: string; startFrame: number; endFrame: number }
-import type { CaptionPlacement } from "./schema";
+import type { CaptionPlacement, CaptionSize } from "./schema";
 import { resolveCaptionCardWidth, type CaptionFormat } from "./captionPlacement";
 export type CaptionPhrase = {
   startIndex: number;
@@ -70,6 +70,7 @@ export function buildCaptionPhrases({
   fps,
   width,
   format = "long",
+  size = "usual",
   placementAt,
   measure,
 }: {
@@ -77,22 +78,25 @@ export function buildCaptionPhrases({
   fps: number;
   width: number;
   format?: CaptionFormat;
+  size?: CaptionSize;
   placementAt: (frame: number) => CaptionPlacement & { source?: "shot" | "film" | "default" };
   measure: (text: string) => number;
 }): CaptionPhrase[] {
+  const resized = size !== "usual";
   const phrases: CaptionPhrase[] = [];
   let start = 0;
   while (start < words.length) {
     const placement = placementAt(words[start].startFrame);
     const card = resolveCaptionCardWidth(placement, width, format);
     const customWidth = card.fixed;
-    const enforceTwoLines = customWidth || format === "reel";
+    const enforceTwoLines = resized || customWidth || format === "reel";
     const inner = card.innerWidth;
     let end = start;
     while (end + 1 < words.length && end - start < 6) {
       const word = words[end];
       if (
-        customWidth &&
+        (resized || customWidth) &&
+        Number.isFinite(measure(word.text)) && Number.isFinite(measure(words[end + 1].text)) &&
         (fitCaptionWordToRow(word.text, inner, measure).maxWidth !== undefined ||
           fitCaptionWordToRow(words[end + 1].text, inner, measure).maxWidth !== undefined)
       )
@@ -119,7 +123,7 @@ export function buildCaptionPhrases({
       endFrame: chunk[chunk.length - 1].endFrame + Math.round(fps * 0.25),
       words: chunk,
       placement,
-      unfittableWords: customWidth
+      unfittableWords: customWidth && !resized
         ? chunk.filter(
             (word) => fitCaptionWordToRow(word.text, inner, measure).kind === "unfittable",
           )
@@ -129,7 +133,7 @@ export function buildCaptionPhrases({
   }
   for (let i = 0; i < phrases.length - 1; i++) {
     if (
-      phrases[i].placement.source !== "default" ||
+      resized || phrases[i].placement.source !== "default" ||
       phrases[i + 1].placement.source !== "default"
     ) {
       phrases[i].endFrame = Math.min(

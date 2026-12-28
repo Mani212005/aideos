@@ -22,7 +22,7 @@ import { compactNumber } from "../../src/dl/numberFormat";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import {
-  SUBTITLE_FONT_RATIO,
+  captionFontSize,
   adjustStageCameraForFormat,
   getFullScreenHeroLayout,
 } from "../../src/dl/fullScreenHeroLayout";
@@ -1152,7 +1152,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   const heroLayout = getFullScreenHeroLayout({
     ...layout,
     labelHeight: size * 1.6,
-    captionRect: captions ? captionCardRect(ctx.format, width, height, resolveCaptionPlacement(ctx.film, ctx.format, t.shot.id)) : undefined,
+    captionRect: captions ? captionCardRect(ctx.format, width, height, resolveCaptionPlacement(ctx.film, ctx.format, t.shot.id), 2, ctx.film.captionSize) : undefined,
   });
   const nodes: Node[] = [
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },
@@ -1547,7 +1547,7 @@ function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], c
     highlightColor: accent,
     backgroundColor: cssColor("rgba(10, 15, 29, 0.88)"),
     words,
-    placement: { [format]: { fontSize: Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO), spans } },
+    placement: { [format]: { fontSize: captionFontSize(width, height, film.captionSize), spans } },
   };
 }
 

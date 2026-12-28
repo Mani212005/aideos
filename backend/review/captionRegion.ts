@@ -12,7 +12,7 @@ import {
   resolveCaptionPlacement,
   resolveCaptionCardWidth,
 } from "../../src/dl/captionPlacement";
-import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
+import { captionFontSize, type CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { measureCaptionWords } from "./captionMeasurements";
 import { THRESHOLDS } from "./thresholds";
 
@@ -96,7 +96,7 @@ export function prepareCaptionReview(
   const format = width < height ? "reel" : "long";
   if (!hasCaptionPlacementForFormat(film, format)) return undefined;
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const fontSize = Math.round(Math.min(width, height) * 0.042);
+  const fontSize = captionFontSize(width, height, film.captionSize);
   const words = captionWordsForFilm(film);
   const variableWidth = timeline.some(
     (timed) =>
@@ -104,7 +104,7 @@ export function prepareCaptionReview(
   );
   let widths: Record<string, number>;
   try {
-    widths = variableWidth
+    widths = variableWidth || (film.captionSize && film.captionSize !== "usual")
       ? measureWords(
         words.map((word) => word.text),
         fontSize,
@@ -118,6 +118,7 @@ export function prepareCaptionReview(
   const phrases = buildCaptionPhrases({
     words,
     fps: film.fps,
+    size: film.captionSize,
     width,
     format,
     placementAt: (frame) =>
@@ -133,6 +134,6 @@ export function prepareCaptionReview(
       resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id);
     return placement.source === "default"
       ? undefined
-      : captionCardRect(format, width, height, placement);
+      : captionCardRect(format, width, height, placement, 2, film.captionSize);
   };
 }
