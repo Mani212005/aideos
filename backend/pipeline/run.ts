@@ -13,15 +13,12 @@
 
 import { environment } from "../env";
 
-import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
+import { planFilmLook } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
-import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
+import { setBeatCuts, wantsBeatCuts } from "../beatTiming/record";
 import { designDir } from "../designSpec/buildRecord";
-import { buildDesign, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
-import { designSpecSchema } from "../designSpec/spec";
-import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
+import { readCheckedLookPlan } from "../designSpec/build";
 import type { LookPlan } from "../lookPlan/schema";
-import { designAcceptance } from "../lookPlan/contract";
 import { writeLookMd } from "../lookPlan/render";
 import crypto from "crypto";
 import fs from "fs";
@@ -45,18 +42,15 @@ import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay, type FootageRequest } from "./design";
-import { writeVisualChoices } from "./visualChoices";
+import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
 import {
   ROOT,
   changeFilm,
   packageDir,
   readActiveFilmSource,
   readFilm,
-  remakeFilm,
   restoreActiveFilmSource,
   slugify,
-  BEFORE_REBUILD,
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
@@ -64,15 +58,16 @@ import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
+import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
 import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { remakeStageFilm } from "./stageFilm";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
 import { requireVision, voiceForVision } from "../vision/store";
 import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
-import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
 import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
@@ -104,50 +99,6 @@ function beatSwitchOf(slug: string, saved: ProductionControls | undefined): Prod
   const { cutOnBeat: _saved, ...others } = saved ?? {};
   const current: ProductionControls = wantsBeatCuts(film) ? { ...others, cutOnBeat: "on" } : others;
   return Object.keys(current).length ? current : undefined;
-}
-
-// Carries the existing film's authored soundtrack, music and legacy sfx onto a rebuilt film that lacks them.
-function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): void {
-  existing = existing && withoutBeatTiming(existing);
-  const controls = rebuilt.production;
-  if (existing?.soundtrack && !existing.soundtrack.defaultScore) {
-    rebuilt.soundtrack = {
-      ...existing.soundtrack,
-      ...(controls?.music === "off" ? { sections: [] } : {}),
-      ...(controls?.sfx === "off" ? { sfx: [] } : {}),
-      ...(controls?.voice === "off" ? { speech: [], speechSource: undefined, narrationPeakDb: undefined } : {}),
-    };
-  }
-  if (controls?.music !== "off" && existing?.music && !rebuilt.music) rebuilt.music = existing.music;
-  if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
-}
-
-/** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
-const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
-
-// Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
-function designFilesFingerprint(slug: string): string | null {
-  const specFile = path.join(designDir(slug), "design.json");
-  if (!fs.existsSync(specFile)) return null;
-  const raw = fs.readFileSync(specFile, "utf8");
-  try {
-    const parsed = designSpecSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return fingerprint(raw);
-    // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
-    const files = [...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : [])];
-    return fingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
-      const absolute = path.join(packageDir(slug), file);
-      return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
-    }));
-  } catch { return fingerprint(raw); }
-}
-
-// Hashes the look plan so any edit changes the design stage's look input.
-function lookPlanFingerprint(slug: string): string | null {
-  const file = path.join(designDir(slug), "look.json");
-  if (!fs.existsSync(file)) return null;
-  // The empty list is where a film once named its characters; it keeps the keys of films already made.
-  return fingerprint(fs.readFileSync(file, "utf8"), []);
 }
 
 /**
@@ -607,17 +558,11 @@ export async function runProduction(
     };
     // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
     const remake = (stage: "look" | "design", film: Film): Film => {
-      const existing = readPackageFilm(slug);
-      carryExistingSound(existing, film);
-      // The Booth already versioned this WAV when the owner attached it. Recompiling its script keeps that cache key.
-      if (narrationResult?.ttsBackend === OWN_RECORDING && existing?.voiceover?.version && film.voiceover?.src === existing.voiceover.src) {
-        film.voiceover.version = existing.voiceover.version;
-      }
-      const made = remakeFilm(slug, film);
-      if (made.kept.length > 0) emit(stage, "running", `kept what was edited in the film: ${made.kept.join(", ")}`);
-      if (made.guessed) {
-        warnings.push(`This film was made before AIDeos kept a record of edits, so it cannot tell an edit to the pictures from the old design, and the new design replaces both.${made.replaced.length ? ` These differ from design/design.json: ${made.replaced.join(", ")}.` : ""} The film as it was is in videos/${slug}/${BEFORE_REBUILD}.`);
-      }
+      const made = remakeStageFilm({
+        slug, film, ownRecording: narrationResult?.ttsBackend === OWN_RECORDING,
+        onProgress: (message) => emit(stage, "running", message),
+      });
+      if (made.warning) warnings.push(made.warning);
       return made.film;
     };
     const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
@@ -656,70 +601,25 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(script, shotDurations, musicFile ?? null,
-      wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
-      ...(stageControls ? [stageControls] : []));
+    const designFingerprint = () => fingerprint(...designFingerprintParts({
+      slug, script, shotDurations, musicFile, wantsBroll, mode, lookHash, stageControls,
+    }));
 
     const designRun = await runStage(
       "design",
       designFingerprint(),
-      () => {
-        if (!state.designJudge || designAcceptance(state.designJudge) === "needs_design") return null;
-        if (mode !== "templates") {
-          try {
-            // Rebuild under the source that made the film, so an unchanged design writes an identical film and later stages stay reused.
-            const source = readFilm(slug)?.design?.source;
-            const status = buildDesign(slug, source === "server-model" || source === "hand-built" ? source : "agent");
-            if (status.clashes) throw new ProductionError("design", status.errors.join("; "));
-            if (status.state !== "passed") {
-              if (filmEditState(packageDir(slug)) === "hand-edited") throw new Error(status.errors.join("; "));
-              return null;
-            }
-          } catch (err) {
-            if (err instanceof ProductionError || filmEditState(packageDir(slug)) === "hand-edited") throw err;
-            return null;
-          }
-        }
-        const film = readFilm(slug);
-        return film && (mode === "templates" || (film.scene && film.design?.source !== "templates"))
-          ? { film, footage: [] as FootageRequest[] } : null;
-      },
+      () => checkCachedDesign({ slug, mode, savedDesignJudge: state.designJudge }),
       async () => {
-        const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
-          ...compileOptions,
-          ...(look ? { lookPlan: look } : {}),
-          deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : mode !== "server" || environment.NODE_TEST_CONTEXT ? null : await serverDesignCaller(slug),
+        const result = await runDesignStage({
+          slug, script, shotDurations, narrationSegments, mode, look, compileOptions,
+          delivery, ownRecording: narrationResult?.ttsBackend === OWN_RECORDING,
+          deviceCaller: request.deviceCaller,
+          onProgress: (message) => emit("design", "running", message),
         });
-        remake("design", compiled.film);
-        // Every new compile becomes the build's base. A stale first-build snapshot must never
-        // resurrect narration, timing or treatments from an earlier run.
-        fs.mkdirSync(designDir(slug), { recursive: true });
-        fs.writeFileSync(path.join(designDir(slug), "base-film.json"), JSON.stringify(compiled.film, null, 2) + "\n");
-        writeVisualChoices(slug, compiled.film, compiled.shotVisuals, compiled.deviceReports);
-        emit(
-          "design",
-          "running",
-          `${compiled.film.shots.length} shots, ${compiled.film.canvas.nodes.length} nodes, ` +
-            `${compiled.footage.length} shot(s) flagged for footage`,
-        );
-        const outcome = await designFilm(slug, {
-          ...delivery, onProgress: (message) => emit("design", "running", message),
-        });
-        state.designJudge = outcome.judge;
-        emit("design", "running", `design: ${outcome.note}`);
-        if (outcome.source === "needs_design" || outcome.judge && designAcceptance(outcome.judge) === "needs_design") {
-          warnings.push(outcome.note);
-          if (outcome.status) warnings.push(formatBuildStatus(slug, outcome.status));
-          return inputNeeded("needs_design", [
-            `Read ${path.join(designDir(slug), "BRIEF.md")}`,
-            `Write ${path.join(designDir(slug), "design.json")} and its visuals/*.svg assets`,
-            `Run aideos design build ${slug}`,
-            "Re-run the same command to continue.",
-          ], outcome.note);
-        }
-        const designed = readFilm(slug);
-        if (!designed || (mode !== "templates" && !designed.scene)) throw new Error("design did not produce a scene film");
-        return { ...compiled, film: designed };
+        warnings.push(...result.warnings);
+        state.designJudge = result.designJudge;
+        if ("inputNeeded" in result) return result.inputNeeded;
+        return { film: result.film, footage: result.footage };
       },
       () => designFingerprint(),
     );
