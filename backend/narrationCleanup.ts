@@ -11,7 +11,6 @@
  * Used by: backend/audio.ts, backend/pipeline/run.ts, backend/narrationCleanup.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +19,7 @@ import { environment } from "./env";
 import { loadAideosConfig, configPath, type NarrationCleanupConfig } from "./aideosConfig";
 import { decodeWav } from "./pcm";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 /** Environment variable that toggles voice cleanup on ("on"/"1"/"true") or off ("off"/"0"/"false"). Default: on. */
 export const NARRATION_CLEANUP_ENV = "AIDEOS_NARRATION_CLEANUP";
@@ -147,7 +147,7 @@ export function assertValidCleanupCommand(command: string): void {
 
 // Computes a short deterministic hash of the cleanup command for narration cache fingerprinting.
 export function cleanupCommandHash(command: string): string {
-  return createHash("sha256").update(command.trim()).digest("hex").slice(0, 12);
+  return sha256Hex(command.trim()).slice(0, 12);
 }
 
 // Resolves cleanup settings: explicit options -> env vars -> aideos.config.json -> defaults (enabled: true, command: "").

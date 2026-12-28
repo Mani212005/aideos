@@ -4,7 +4,7 @@
  * Used by: backend/pipeline/pipeline.test.ts, backend/pipeline/design_visuals.test.ts.
  */
 
-import type { SegmentAudioInfo } from "../audio";
+import type { SegmentAudioInfo } from "../pcm";
 
 /** Builds a narration spine of the given per-segment durations, laid end to end with gaps. */
 export function spine(durations: number[], gapSec = 0.2): { segments: SegmentAudioInfo[]; shotDurations: number[] } {

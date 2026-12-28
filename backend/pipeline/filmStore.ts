@@ -286,6 +286,11 @@ export function filmFilePath(slug: string): string {
   return path.join(resolvePackageDir(slug), "film.json");
 }
 
+/** Human-readable relative label for a package's film.json in diagnostics. */
+export function filmDisplayPath(slug: string): string {
+  return `videos/${slug}/film.json`;
+}
+
 /** Copies a package's film.json byte for byte, as the film a design starts from. */
 export function copyFilmFile(slug: string, to: string): void {
   fs.copyFileSync(filmFilePath(slug), to);

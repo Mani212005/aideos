@@ -81,4 +81,6 @@ export interface DesignCheckContext {
   narrationCheck?: NarrationCheckStatus;
   /** True when the run is explicitly allowed to keep a narrator other than the voice of choice (the captain's word). */
   allowOtherVoice?: boolean;
+  /** Names the file that holds a given caption placement scope and format (e.g. videos/<id>/film.json or videos/<id>/design/base-film.json). */
+  captionPlacementSource?: (scope: string, format: "long" | "reel") => string | undefined;
 }

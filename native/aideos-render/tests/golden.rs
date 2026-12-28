@@ -218,16 +218,14 @@ fn stage3d_prop_package(
     let h = 180.0_f32;
     let mut parts = vec![
         common::cube("cube", h),
-        common::Part::Triangles {
-            id: "fin",
-            positions: vec![
+        common::Part::triangle(
+            "fin",
+            [
                 [-220.0, -40.0, 200.0],
                 [220.0, -40.0, 200.0],
                 [0.0, 220.0, 200.0],
             ],
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            indices: vec![0, 1, 2],
-        },
+        ),
     ];
 
     // Optional dots-v1 sample points over the cube front face and edge line segments along its rim.

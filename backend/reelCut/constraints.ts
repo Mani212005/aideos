@@ -3,7 +3,6 @@
  * Inputs and outputs: Film, optional shared design and look plan -> ordered shot constraints and hashes.
  * Used by: backend/reelCut/check.ts and brief.ts.
  */
-import { createHash } from "node:crypto";
 import type { Block, Film, OverlayClip, VideoClip } from "../../src/dl/schema";
 import type { DesignSpec } from "../designSpec/spec";
 import type { LookPlan } from "../lookPlan/schema";
@@ -14,6 +13,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { counterNumberText } from "../../src/dl/numberFormat";
 import { minimumShotSeconds } from "./motion";
+import { sha256Hex } from "../sha256";
 
 export interface ReelPhraseLock {
   phrase: string;
@@ -68,7 +68,7 @@ const DIGIT_WORDS: Record<string, string> = {
 
 // Hashes the exact long line so edits, including punctuation changes, invalidate its reel counterpart.
 export function narrationHash(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+  return sha256Hex(text);
 }
 
 // Counts the same whitespace-delimited spoken tokens the cue matcher consumes.
