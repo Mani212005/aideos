@@ -806,7 +806,6 @@ export function buildFilmFromAudioResult(
 /** Result of pitch-corrected WSOLA time-stretching for an audio track. */
 export interface RetimedAudioResult {
   filePath: string;
-  durationSec: number;
 }
 
 /** Resolve an audio source URL or file reference to an absolute path on disk. */
@@ -848,61 +847,21 @@ export function retimeAudioSync(
     fsSync.mkdirSync(cacheDir, { recursive: true });
   }
 
-  // If 1.0x speed, measure original duration and return original file
-  if (Math.abs(speed - 1.0) < 0.001) {
-    let dur = 0;
-    try {
-      const buf = fsSync.readFileSync(resolved);
-      const dec = decodeWav(buf);
-      dur = Number((dec.samples.length / dec.sampleRate).toFixed(3));
-    } catch {
-      dur = 0;
-    }
-    return { filePath: resolved, durationSec: dur };
-  }
+  // At 1.0x speed the original file plays as it is
+  if (Math.abs(speed - 1.0) < 0.001) return { filePath: resolved };
 
   const outFilename = getRetimedAudioFilename(src, speed);
   const outPath = options?.outPath || path.join(cacheDir, outFilename);
 
   // Return cached result if already rendered and valid
-  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) {
-    let dur = 0;
-    try {
-      const buf = fsSync.readFileSync(outPath);
-      const dec = decodeWav(buf);
-      dur = Number((dec.samples.length / dec.sampleRate).toFixed(3));
-    } catch {
-      dur = 0;
-    }
-    return { filePath: outPath, durationSec: dur };
-  }
+  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) return { filePath: outPath };
 
   const filter = buildAtempoFilter(speed);
   execFileSyncBounded("ffmpeg", ["-y", "-i", resolved, "-filter:a", filter, "-vn", "-c:a", "pcm_s16le", outPath], {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  let durationSec = 0;
-  try {
-    const buf = fsSync.readFileSync(outPath);
-    const decoded = decodeWav(buf);
-    durationSec = Number((decoded.samples.length / decoded.sampleRate).toFixed(3));
-  } catch {
-    const durOutput = execFileSyncBounded("ffprobe", [
-      "-v",
-      "error",
-      "-show_entries",
-      "format=duration",
-      "-of",
-      "default=noprint_wrappers=1:nokey=1",
-      outPath,
-    ])
-      .toString()
-      .trim();
-    durationSec = Number(parseFloat(durOutput).toFixed(3));
-  }
-
-  return { filePath: outPath, durationSec };
+  return { filePath: outPath };
 }
 
 /** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically; `cacheDir` writes them to that folder instead of the working directory's `.tmp_audio`. */
