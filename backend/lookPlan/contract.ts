@@ -78,7 +78,6 @@ export function cameraTargetsFor(
 }
 
 export type JudgeState = "passed" | "failed" | "skipped";
-export type DesignJudgment = { state: "built" } | { state: "judged"; judge: JudgeState; reason: string };
 
 /** Minimal outcome returned by an external visual judge runner. */
 interface DesignJudgeResult {
@@ -90,12 +89,10 @@ interface DesignJudgeResult {
 /** Injectable hook for an independent visual judge; absent runs record "skipped" (not judged). */
 export type DesignJudgeRunner = (filmId: string) => Promise<DesignJudgeResult>;
 
-// Records a judge ruling once per built design, rejecting contradictory or empty judgment evidence.
-export function judgeBuiltDesign(current: DesignJudgment, evidence: { passed: boolean | null; skipped?: string }): DesignJudgment & { state: "judged" } {
-  if (current.state !== "built") throw new Error("look contract: judgment requires a newly built design");
-  if (evidence.skipped && evidence.passed !== null) throw new Error("look contract: skipped judgment cannot pass or fail");
-  const judge = evidence.skipped || evidence.passed === null ? "skipped" : evidence.passed ? "passed" : "failed";
-  return { state: "judged", judge, reason: evidence.skipped ?? (judge === "skipped" ? "visual judgment unavailable" : `design judge ${judge}`) };
+// Turns the evidence of a visual judge into a ruling: skipped when it has no verdict, otherwise passed or failed.
+export function judgeBuiltDesign(evidence: { passed: boolean | null; skipped?: string }): { judge: JudgeState; reason: string } {
+  const judge: JudgeState = evidence.skipped || evidence.passed === null ? "skipped" : evidence.passed ? "passed" : "failed";
+  return { judge, reason: evidence.skipped ?? (judge === "skipped" ? "visual judgment unavailable" : `design judge ${judge}`) };
 }
 
 // Keeps unavailable visual evidence distinct from passing evidence and blocks failed designs.

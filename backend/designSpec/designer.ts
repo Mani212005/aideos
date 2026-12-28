@@ -283,7 +283,7 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
     return { ...outcome, judge: "skipped", note: `${outcome.note}; visual judgment unavailable: not judged` };
   }
   const judge = await opts.judgeRunner(filmId);
-  const judgment = judgeBuiltDesign({ state: "built" }, judge);
+  const judgment = judgeBuiltDesign(judge);
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
