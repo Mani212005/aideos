@@ -13,6 +13,7 @@ import type { ReelCut } from "../../../backend/reelCut/schema";
 import type { ReelCheckReport } from "../../../backend/reelCut/check";
 import type { DesignFinding } from "../../../backend/designCheck/designCheck";
 import { Button, Badge, SkeletonRows, Stat } from "./ui";
+import { reelOf } from "../state/panelRequests";
 import { formatTimecode } from "../utils/time";
 import { CONTROLS_PX, FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { usePreviewController } from "../preview/previewController";
@@ -33,16 +34,6 @@ interface ReelPanelData {
   sourceShots: Array<{ id: string; narration: string }>;
 }
 
-// Converts an API error response into a readable message.
-async function responseError(response: Response): Promise<string> {
-  try {
-    const body = await response.json() as { error?: unknown };
-    // The stage in brackets is for the command line.
-    if (typeof body.error === "string") return body.error.replace(/^\[\w+\] /, "");
-  } catch { /* The HTTP status remains useful when a proxy returns non-JSON. */ }
-  return `Reel request failed (${response.status}).`;
-}
-
 // Shows the authoritative reel state and lets the owner rebuild or preview it.
 export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string; onClose: () => void; onPreviewStart: () => void }) {
   const readOnly = useStudioReadOnly();
@@ -56,9 +47,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
   // Loads the package's current cut and check state without copying it into the long film.
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const response = await fetch(`/api/reel/${encodeURIComponent(filmId)}`);
-      if (!response.ok) throw new Error(await responseError(response));
-      setData(await response.json() as ReelPanelData);
+      setData(await reelOf<ReelPanelData>(filmId, false));
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -72,9 +61,7 @@ export function ReelPanel({ filmId, onClose, onPreviewStart }: { filmId: string;
     setError("");
     onPreviewStart();
     try {
-      const response = await fetch(`/api/reel/${encodeURIComponent(filmId)}`, { method: "POST" });
-      if (!response.ok) throw new Error(await responseError(response));
-      setData(await response.json() as ReelPanelData);
+      setData(await reelOf<ReelPanelData>(filmId, true));
     } catch (reason) {
       await refresh();
       setError(reason instanceof Error ? reason.message : String(reason));

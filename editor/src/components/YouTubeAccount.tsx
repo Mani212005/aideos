@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { YoutubeAccountView } from "../../../backend/youtube/routes";
 import { Button, Note, Spinner } from "./ui";
-import { answeredSentence } from "../state/ask";
+import { jsonInit } from "../state/ask";
+import { youtubeStep } from "../state/panelRequests";
 
 const GUIDE = "https://github.com/Mani212005/aideos/blob/main/docs/YOUTUBE_NUMBERS.md#connect-your-channel";
 /** How often to ask whether the owner has finished on Google's page. */
@@ -32,9 +33,7 @@ export function YouTubeAccount({ shown, checkAgain, onChange, onSignedIn }: {
   // Asks for the state, or takes one step and shows the state after it. Answers null when it did not work.
   const ask = useCallback(async (step?: string, body: unknown = {}): Promise<YoutubeAccountView | null> => {
     try {
-      const response = await fetch(`/api/youtube-account${step ? `/${step}` : ""}`, step ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-      const answer = (await response.json()) as YoutubeAccountView & { error?: string };
-      if (!response.ok) throw new Error(answeredSentence(response.status, answer));
+      const answer = await youtubeStep<YoutubeAccountView>(`/api/youtube-account${step ? `/${step}` : ""}`, step ? jsonInit("POST", body) : {});
       setAccount(answer);
       setError(null);
       return answer;
