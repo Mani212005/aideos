@@ -36,6 +36,7 @@ import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign,
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
 import { sleepSync } from "../proc";
+import { writeJsonAtomic } from "../fsAtomic";
 
 export { ROOT, FILMS_DIR, FILM_ID, ensureGenerated, setActiveFilm };
 
@@ -265,19 +266,11 @@ export function readUneditedFilm(slug: string): Film | null {
   }
 }
 
-// Replaces a film kept beside the design in one step.
-function writeBesideDesign(file: string, film: Film): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(temp, JSON.stringify(film, null, 2), "utf8");
-  fs.renameSync(temp, file);
-}
-
 // Brings the record of the film without edits up to date after a write: a remade film replaces it, a part AIDeos made goes into it, and an edit leaves it alone.
 function recordUnedited(slug: string, before: Film | null, written: Film, { generated, uneditedFilm }: WriteFilmOptions): void {
   const known = uneditedFilm || !generated ? null : readUneditedFilm(slug);
   const next = uneditedFilm ? asStored(uneditedFilm, written) : known && before ? uneditedAfterOwnWork(known, before, written) : null;
-  if (next) writeBesideDesign(uneditedFilmPath(slug), next);
+  if (next) writeJsonAtomic(uneditedFilmPath(slug), next);
 }
 
 /** Where a package's film.json is read, to report it or to hash its bytes. */
@@ -333,7 +326,7 @@ function writeChecked(slug: string, film: Film, options: WriteFilmOptions, curre
       noteFilmWrite(dir, contents);
       writeGeneratedFilm(slug, validated);
       recordUnedited(slug, current?.film ?? null, validated, options);
-      if (options.baseFilm) writeBesideDesign(path.join(dir, "design/base-film.json"), options.baseFilm);
+      if (options.baseFilm) writeJsonAtomic(path.join(dir, "design/base-film.json"), options.baseFilm);
     },
   });
   traceBus.notifyFilmUpdated(slug, validated);

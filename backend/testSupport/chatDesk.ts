@@ -12,30 +12,25 @@ import path from "node:path";
 import type test from "node:test";
 import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
-import { REPO_ROOT } from "../paths";
 import { FILMS_DIR, readStoredFilm } from "../pipeline/filmStore";
 import { sendMessage, viewChat } from "../studioChat/chat";
 import type { ChatMessage } from "../studioChat/types";
-import { getVideosDir } from "../videoPackageLoader";
 import { installFakeClaude, onlyFakeClaude } from "./fakeClaude";
+import { helloScene } from "./fixtureFilms";
 
 /** A film made for one test. */
 export interface ScratchFilm { film: string; pkg: string }
 
 let made = 0;
 
-// Puts a copy of hello-scene into the throwaway videos directory.
-function helloScene(): ScratchFilm {
+// Makes a copy of hello-scene under a name of its own.
+function chatFilm(): ScratchFilm {
   const film = `chat-film-${process.pid}-${made}`;
-  const pkg = path.join(getVideosDir(), film);
-  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), pkg, { recursive: true });
-  const filmFile = path.join(pkg, "film.json");
-  fs.writeFileSync(filmFile, fs.readFileSync(filmFile, "utf8").replace(/examples\/hello-scene\//g, `videos/${film}/`).replace('"id": "hello-scene"', `"id": "${film}"`));
-  return { film, pkg };
+  return { film, pkg: helloScene(film) };
 }
 
 /** A scratch film, the runner with the stand-in on its PATH, and the real endpoint its tools reach. */
-export async function chatDesk(t: test.TestContext, scratch: () => ScratchFilm = helloScene) {
+export async function chatDesk(t: test.TestContext, scratch: () => ScratchFilm = chatFilm) {
   made += 1;
   const { film, pkg } = scratch();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-chat-"));
