@@ -8,7 +8,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { callerWorkingDirectory } from "../../../../paths";
-import { spawnSyncBounded } from "../../../../proc";
 import { parseHexRgb } from "../../ffmpegPipe";
 import type { LensPlateProvider } from "../../types";
 
@@ -167,20 +166,3 @@ export async function resolvePlatePath(opts: {
   );
 }
 
-// Encodes an in-memory RGBA buffer to a PNG file on disk via FFmpeg (useful for procedural plate authoring and tests).
-export function writeRgbaToPng(image: PlateImage, outputPng: string): void {
-  fs.mkdirSync(path.dirname(path.resolve(outputPng)), { recursive: true });
-  const res = spawnSyncBounded("ffmpeg", [
-    "-y",
-    "-loglevel", "error",
-    "-f", "rawvideo",
-    "-pix_fmt", "rgba",
-    "-s", `${image.width}x${image.height}`,
-    "-i", "pipe:0",
-    "-frames:v", "1",
-    outputPng,
-  ], { input: Buffer.from(image.rgba), timeout: 15_000, encoding: "utf8" });
-  if (res.status !== 0) {
-    throw new Error(`Failed to write PNG ${outputPng}: ${String(res.stderr ?? "").trim()}`);
-  }
-}

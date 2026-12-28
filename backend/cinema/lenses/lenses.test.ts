@@ -24,7 +24,8 @@ import {
   type PaintersDeskSpec,
 } from "./index";
 import { probeMiniatureSetTools } from "./miniature-set/kit";
-import { writeRgbaToPng, type PlateImage } from "./painters-desk/kit";
+import { type PlateImage } from "./painters-desk/kit";
+import { encodePng } from "../../pictures/png";
 
 // Generates a colorful layered watercolor-style PNG plate with transparent margins for parallax tests.
 function makeTestPlate(width: number, height: number, kind: "sky" | "hills" | "sun"): PlateImage {
@@ -124,9 +125,9 @@ test("painters-desk renders multi-plane 2.5D parallax with shadows, brush reveal
     const skyPng = path.join(tmpDir, "sky.png");
     const hillsPng = path.join(tmpDir, "hills.png");
     const sunPng = path.join(tmpDir, "sun.png");
-    writeRgbaToPng(makeTestPlate(180, 320, "sky"), skyPng);
-    writeRgbaToPng(makeTestPlate(180, 320, "hills"), hillsPng);
-    writeRgbaToPng(makeTestPlate(180, 320, "sun"), sunPng);
+    fs.writeFileSync(skyPng, encodePng(makeTestPlate(180, 320, "sky")));
+    fs.writeFileSync(hillsPng, encodePng(makeTestPlate(180, 320, "hills")));
+    fs.writeFileSync(sunPng, encodePng(makeTestPlate(180, 320, "sun")));
 
     let providerCalled = false;
     const mockProvider: LensPlateProvider = {
