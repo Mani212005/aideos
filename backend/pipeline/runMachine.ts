@@ -5,10 +5,16 @@
  * `running`), so a killed process leaves `running` on disk instead of a stale `done`. "Needs input"
  * is a state with a value (`InputNeeded`), not an exception. Pure apart from the injected `persist`.
  * Inputs and outputs: RunState plus stage events -> new stage records, persisted through `persist`.
- * Used by: backend/pipeline/run.ts, backend/pipeline/runState.ts.
+ * Used by: backend/pipeline/run.ts, backend/pipeline/runState.ts, backend/pipeline/designStage.ts, backend/pipeline/reelStage.ts.
  */
 
+import crypto from "crypto";
 import { PRODUCTION_STAGES, type ProductionStage, type RunState, type StageRecord, type StageState } from "./types";
+
+/** Short stable hash of a stage's inputs, used to invalidate a cached stage on resume. */
+export function stageFingerprint(...parts: unknown[]): string {
+  return crypto.createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
 
 /** Every event a stage can receive. */
 export type StageEventType =

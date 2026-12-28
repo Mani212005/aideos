@@ -6,7 +6,6 @@
  * Used by: backend/pipeline/run.ts.
  */
 
-import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import type { ProductionControls } from "../../src/dl/productionControls";
@@ -24,18 +23,13 @@ import type { SegmentAudioInfo } from "../pcm";
 import { compileFilmFromScreenplayAsync, type DesignOptions, type FootageRequest } from "./design";
 import type { DeviceLlmCaller } from "./deviceData";
 import { packageDir, readFilm } from "./filmStore";
-import { inputNeeded, type InputNeeded } from "./runMachine";
+import { inputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
 import { remakeStageFilm } from "./stageFilm";
 import { ProductionError, type DesignMode, type ProductionFormat } from "./types";
 import { writeVisualChoices } from "./visualChoices";
 
 /** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
 const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
-
-/** Short stable hash matching runProduction's stage fingerprint encoding. */
-function hashParts(...parts: unknown[]): string {
-  return crypto.createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-}
 
 // Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
 function designFilesFingerprint(slug: string): string | null {
@@ -44,17 +38,17 @@ function designFilesFingerprint(slug: string): string | null {
   const raw = fs.readFileSync(specFile, "utf8");
   try {
     const parsed = designSpecSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return hashParts(raw);
+    if (!parsed.success) return stageFingerprint(raw);
     // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
     const files = [
       ...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []),
       ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : []),
     ];
-    return hashParts(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
+    return stageFingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
       const absolute = path.join(packageDir(slug), file);
       return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
     }));
-  } catch { return hashParts(raw); }
+  } catch { return stageFingerprint(raw); }
 }
 
 /** Hashes the look plan so any edit changes the design stage's look input. */
@@ -62,7 +56,7 @@ export function lookPlanFingerprint(slug: string): string | null {
   const file = path.join(designDir(slug), "look.json");
   if (!fs.existsSync(file)) return null;
   // The empty list is where a film once named its characters; it keeps the keys of films already made.
-  return hashParts(fs.readFileSync(file, "utf8"), []);
+  return stageFingerprint(fs.readFileSync(file, "utf8"), []);
 }
 
 /** Inputs that decide whether a previous design can be reused. */

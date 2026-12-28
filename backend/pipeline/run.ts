@@ -69,7 +69,7 @@ import { requireVision, voiceForVision } from "../vision/store";
 import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { boundTheme } from "../../src/projectTheme";
-import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
+import { createRunMachine, inputNeeded, isInputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
 import {
   PRODUCTION_STAGES,
@@ -86,11 +86,6 @@ import {
 
 /** Called for every progress event a run emits. */
 export type ProgressHandler = (event: ProductionProgress) => void;
-
-/** Short stable hash of a stage's inputs, used to invalidate a cached stage on resume. */
-function fingerprint(...parts: unknown[]): string {
-  return crypto.createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-}
 
 // Returns the saved controls with "cut on the beat" as the film itself has it, because the owner may have used the switch in the Studio since the last run.
 function beatSwitchOf(slug: string, saved: ProductionControls | undefined): ProductionControls | undefined {
@@ -379,7 +374,7 @@ export async function runProduction(
     const script = plainTextToTaggedScript(settings.script, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
     await runPlainStage(
       "intake",
-      fingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
+      stageFingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
       () => (fs.existsSync(path.join(pkgDir, "script.md")) ? true : null),
       async () => {
         if (!script.trim()) throw new Error("no script was provided; the pipeline has nothing to narrate");
@@ -414,7 +409,7 @@ export async function runProduction(
     // ---- narrate: synthesize the voiceover and derive the timing spine -----------------------
     const spokenAt = production?.narrationRate === undefined
       ? { narrationRate: HOUSE_PACE.narrationRate, speed: request.speed } : narrationAt(production.narrationRate);
-    const narrationFingerprint = fingerprint(
+    const narrationFingerprint = stageFingerprint(
       script,
       effectiveTtsBackend ?? "auto",
       effectiveVoice ?? "default",
@@ -442,7 +437,7 @@ export async function runProduction(
     }
 
     if (authoredTiming) {
-      await runPlainStage("narrate", fingerprint(script, "shot-timing", authoredTiming), () => true, async () => {
+      await runPlainStage("narrate", stageFingerprint(script, "shot-timing", authoredTiming), () => true, async () => {
         emit("narrate", "running", `using authored timing for ${authoredTiming.length} shots with voice disabled`);
         return true;
       });
@@ -508,13 +503,13 @@ export async function runProduction(
     );
     if (shouldStop("narrate")) return buildResult("narrate");
     if (cinema || (independent && formats.length === 1)) {
-      const brief = await runPlainStage("look", fingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
+      const brief = await runPlainStage("look", stageFingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
         async () => cinemaBrief(pkgDir, formats, cinemaPreset, production));
       if (shouldStop("look")) return buildResult("look");
       const plans: CinemaPlan[] = [];
       for (const format of formats) {
         const stage = format === "long" ? "design" : "reel";
-        const plan = await runStage<CinemaPlan>(stage, fingerprint(format, brief), () => null,
+        const plan = await runStage<CinemaPlan>(stage, stageFingerprint(format, brief), () => null,
           async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production));
         if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
         plans.push(plan);
@@ -523,7 +518,7 @@ export async function runProduction(
         if (plan.draftGate.checks.some((check) => check.status === "fail")) emit(stage, "running", formatGateReport(plan.draftGate));
         if (shouldStop(stage)) return buildResult(stage);
       }
-      const identity = fingerprint(plans.map((plan) => plan.inputHash), outDir);
+      const identity = stageFingerprint(plans.map((plan) => plan.inputHash), outDir);
       await runPlainStage("assemble", identity, () => null, async () => plans);
       if (!exportCinema || shouldStop("assemble")) {
         // Keep matching cache entries across a draft-only pass without exposing them as new exports.
@@ -565,7 +560,7 @@ export async function runProduction(
       if (made.warning) warnings.push(made.warning);
       return made.film;
     };
-    const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
+    const lookFingerprint = stageFingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
     const lookRun = await runStage<LookPlan | false>(
       "look", lookFingerprint,
       () => {
@@ -601,7 +596,7 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(...designFingerprintParts({
+    const designFingerprint = () => stageFingerprint(...designFingerprintParts({
       slug, script, shotDurations, musicFile, wantsBroll, mode, lookHash, stageControls,
     }));
 
@@ -647,7 +642,7 @@ export async function runProduction(
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     const reelTarget = { slug, includesReel: formats.includes("reel"), hasCinemaReelPlan: Boolean(reelPlan) };
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
-    const reelFingerprint = () => fingerprint(...reelFingerprintParts({ ...reelTarget, reelMode: request.reel ?? mode }));
+    const reelFingerprint = () => stageFingerprint(...reelFingerprintParts({ ...reelTarget, reelMode: request.reel ?? mode }));
     const reelRun = await runStage<Film | false>(
       "reel", reelFingerprint(),
       () => checkCachedReel({ ...reelTarget, pkgDir }),
@@ -670,7 +665,7 @@ export async function runProduction(
     const brollEngine = request.brollEngine ?? "ssh-wangp";
     const brollClips = await runPlainStage<BrollClip[]>(
       "broll",
-      fingerprint(footageRequests, wantsBroll, brollEngine),
+      stageFingerprint(footageRequests, wantsBroll, brollEngine),
       () => checkCachedBroll({ wantsBroll, footageRequests, savedClips: state.brollClips }),
       async () => {
         const clips = await renderBrollClips({
@@ -688,7 +683,7 @@ export async function runProduction(
     // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
     const expectedAssembled = wireFootageClips(design.film, brollClips);
     const expectedReel = reelFilm ? wireFootageClips(reelFilm, brollClips) : false;
-    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(...assemblyFingerprintParts(long, reel, brollClips));
+    const assemblyFingerprint = (long: Film, reel: Film | false) => stageFingerprint(...assemblyFingerprintParts(long, reel, brollClips));
     const assembled = await runPlainStage<Film>(
       "assemble",
       assemblyFingerprint(expectedAssembled, expectedReel),
@@ -709,7 +704,7 @@ export async function runProduction(
     if ((reelPlan && !exportCinema) || shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
-    const renderFingerprint = fingerprint(...renderFingerprintParts({
+    const renderFingerprint = stageFingerprint(...renderFingerprintParts({
       assembled, reelFilm, formats, brollClips, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
     }));
 
@@ -740,7 +735,7 @@ export async function runProduction(
     outputResults = outputs;
     if (shouldStop("render")) return buildResult("render");
 
-    return await finishOutputs(fingerprint(outputs.map((o) => [o.path, o.sizeBytes])), outputs.map((output) => {
+    return await finishOutputs(stageFingerprint(outputs.map((o) => [o.path, o.sizeBytes])), outputs.map((output) => {
       if (output.cinema) return { output, storySec: reelPlan?.durationSec ?? output.durationSec };
       const film = output.format === "reel" && reelFilm ? reelFilm : assembled;
       return { output, film, gated: gated.has(output.format), storySec: film.voiceover?.durationSec ?? narrationResult?.totalAudioDuration ?? film.shots.reduce((sum, shot) => sum + shot.dur, 0) };
