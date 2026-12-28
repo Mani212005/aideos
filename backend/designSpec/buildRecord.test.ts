@@ -12,40 +12,27 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { copyDesignedDemo, demoFolder, removeDemo } from "../testSupport/designedDemo";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import type { DispatchResult } from "../agentBridge/types";
-import { buildSvgSources } from "../scene/buildSvgSources";
 import { buildDesign, readDesignStatus } from "./build";
 import { designInputHash, fileDigest, openBuildRequest, readOpenBuildRequest, closeBuildRequest } from "./buildRecord";
 import { designFilm } from "./designer";
 
 const ROOT = path.resolve(__dirname, "../..");
-const SRC = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
 const ID = "zz-build-record-test";
-const PKG = path.join(TEST_VIDEOS_DIR, ID);
-const SHADOW = path.join(ROOT, "src/dl/films", `${ID}.ts`);
+const PKG = demoFolder(ID);
 
-// Copies the designed demo as a film that has a film.json but no design of its own yet.
+// Copies the designed demo as a film that has a film.json but no design of its own yet; returns its design text.
 function setup(): string {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.cpSync(SRC, PKG, { recursive: true, filter: (f) => !f.endsWith(".wav") && !f.endsWith("status.json") && !f.endsWith("look.json") });
-  const rewrite = (file: string) => {
-    const text = fs.readFileSync(file, "utf8").split("videos/speculative-decoding-designed/").join(`videos/${ID}/`);
-    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(text), id: ID }));
-  };
-  rewrite(path.join(PKG, "film.json"));
-  rewrite(path.join(PKG, "design/base-film.json"));
+  copyDesignedDemo(ID);
   const spec = fs.readFileSync(path.join(PKG, "design/design.json"), "utf8");
   fs.rmSync(path.join(PKG, "design/design.json"));
   return spec;
 }
 
 // Removes the throwaway package and its generated shadow module.
-function teardown(): void {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.rmSync(SHADOW, { force: true });
-  buildSvgSources();
-}
+const teardown = () => removeDemo(ID);
 
 // Runs the real design waiter and lets the fake agent advance its polling clock.
 async function designWithFakeAgent(

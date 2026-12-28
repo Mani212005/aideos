@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSyncBounded } from "../backend/proc";
-import { findChromeBinary } from "../backend/scene/renderStill";
+import { findChromeBinary } from "../backend/scene/chromeBinary";
 import { startEditor, StudioPage } from "../backend/testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../backend/testSupport/fakeVcd";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "../backend/journeys/playerFrames";
@@ -69,12 +69,12 @@ async function waitForClipCount(page: StudioPage, accept: (count: number) => boo
 }
 
 /**
- * Sends one Ctrl+Z (or Ctrl+Shift+Z) to the window as a single event. A real key press lets React re-render
+ * Sends one Ctrl+Z to the window as a single event. A real key press lets React re-render
  * between two window listeners, which can hide a second undo handler on the same key; one dispatched event
  * reaches every listener first, so a duplicate handler undoes twice here every time.
  */
-async function pressShortcut(page: StudioPage, key: string): Promise<void> {
-  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
+async function pressUndo(page: StudioPage): Promise<void> {
+  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`);
 }
 
 /**
@@ -189,7 +189,7 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   for (let i = 0; i < 15; i++) await page.key("ArrowRight");
   await page.key("s");
   const afterSecond = await waitForClipCount(page, (n) => n > after, "the second split to add clips");
-  await pressShortcut(page, "z");
+  await pressUndo(page);
   await page.confirmUndo();
   const undone = await waitForClipCount(page, (n) => n < afterSecond, "Ctrl+Z to take back the second split");
   if (undone !== after) problems.push(`one Ctrl+Z left ${undone} clips, expected ${after}: it must undo only the second split`);

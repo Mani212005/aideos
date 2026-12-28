@@ -44,10 +44,13 @@ test("two separate jumps are two swells in time order, and a rise inside the fir
   assert.ok(swells.every((swell) => swell.startSec >= 3));
 });
 
-test("profileFromLevels returns both measurements", () => {
+test("profileFromLevels returns both measurements, and takes the swells from the whole mix", () => {
   const profile = profileFromLevels(contour(200, -30, [{ at: 80, db: 12 }]), contour(200, -36, [{ at: 80, db: 12 }]));
   assert.equal(profile.swells.length, 1);
   assert.ok(profile.midrangeDb < -5.5 && profile.midrangeDb > -6.5, `midrange ${profile.midrangeDb}`);
+  // The speech band rises at another moment than the whole mix: the swell is where the mix rises.
+  const mix = contour(200, -30, [{ at: 80, db: 12 }]);
+  assert.deepEqual(profileFromLevels(mix, contour(200, -36, [{ at: 150, db: 12 }])).swells, findSwells(mix));
 });
 
 test("measured from real tones: a 1 kHz tone sits in the speech band, a 100 Hz tone does not, and a 20 dB step is a swell", () => {

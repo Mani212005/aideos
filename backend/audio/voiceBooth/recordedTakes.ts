@@ -21,16 +21,19 @@ function readJson<T>(file: string): T | undefined {
   }
 }
 
-/** The takes of the whole film that the owner recorded and nothing uses yet, newest first. */
+/** The takes of the whole film that the owner recorded and nothing uses yet, newest first. A take that was cleaned again stands there once, as it is now. */
 export function recordedTakes(pkgDir: string): RecordedTake[] {
   const root = path.join(pkgDir, "voice-booth", "takes");
   if (!fs.existsSync(root)) return [];
   const used = usedTakes(pkgDir);
-  return fs.readdirSync(root).filter((id) => id.startsWith("long-") && !used.has(id)).flatMap((id): RecordedTake[] => {
-    const take = readJson<{ source?: string; createdAt?: string; metrics?: { masterDurationSec?: number } }>(path.join(root, id, "take.json"));
+  const all = fs.readdirSync(root).filter((id) => id.startsWith("long-")).map((id) => ({
+    id, take: readJson<{ source?: string; createdAt?: string; cleanedFrom?: string; metrics?: { masterDurationSec?: number } }>(path.join(root, id, "take.json")),
+  }));
+  const replaced = new Set(all.map(({ take }) => take?.cleanedFrom));
+  return all.filter(({ id }) => !used.has(id) && !replaced.has(id)).flatMap(({ id, take }): RecordedTake[] => {
     if (take?.source !== "recording" || !take.createdAt || !fs.existsSync(path.join(root, id, "master.wav"))) return [];
     const words = readJson<{ words?: Array<{ word: string; punctuated_word?: string }> }>(path.join(root, id, "words.json"))?.words ?? [];
     const heard = words.slice(0, FIRST_WORDS).map((word) => word.punctuated_word ?? word.word).join(" ").replace(/"/g, "");
-    return [{ id, at: take.createdAt, sec: Math.round(take.metrics?.masterDurationSec ?? 0), ...(heard ? { heard: words.length > FIRST_WORDS ? `${heard}...` : heard } : {}) }];
+    return [{ id, at: take.createdAt, sec: Math.round(take.metrics?.masterDurationSec ?? 0), ...(take.cleanedFrom ? { cleanedFrom: take.cleanedFrom } : {}), ...(heard ? { heard: words.length > FIRST_WORDS ? `${heard}...` : heard } : {}) }];
   }).sort((one, other) => other.at.localeCompare(one.at));
 }

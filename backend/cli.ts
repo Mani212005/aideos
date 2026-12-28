@@ -473,11 +473,7 @@ target
       const spec = {
         prompt,
         seconds: Number(options.seconds),
-        width: 832,
-        height: 480,
-        fps: 16,
         ...(options.seed !== undefined ? { seed: Number(options.seed) } : {}),
-        modelProfile: "small" as const,
       };
       console.log(`[${engine.name}] submitting job: "${prompt}"`);
       const handle = await engine.submit(spec);

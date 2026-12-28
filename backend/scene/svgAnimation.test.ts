@@ -23,7 +23,6 @@ import {
 import {
   collectSvgElementIds,
   parseSvgDocument,
-  parseViewBox,
 } from "../../src/dl/scene/svgDocument";
 import { compileScene } from "../../src/dl/scene/compile";
 import { validateSceneWithNodeAssets } from "./validateSceneNode";
@@ -48,7 +47,6 @@ test("A-1: parseSvgDocument builds an addressable tree and rejects malformed mar
 
   assert.equal(doc.viewBox, "-300 -200 600 400");
   assert.equal(doc.preserveAspectRatio, "xMidYMid meet");
-  assert.deepEqual(parseViewBox(doc.viewBox), { minX: -300, minY: -200, width: 600, height: 400 });
 
   const ids = collectSvgElementIds(doc);
   for (const expected of ["node-input", "node-model", "node-output", "edge-in-model", "edge-model-out", "token", "caption"]) {

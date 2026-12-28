@@ -202,12 +202,12 @@ export async function runDirector(
   const { prompt, generateScreenplay, writer, maxAttempts, title: titleOverride, ...productionOptions } = request;
 
   // The approval names the film, so a gated run fixes its slug before drafting: the prompt cannot rename it later.
-  const gatedSlug = request.exemptFromOwnerApproval === true ? undefined : request.slug?.trim() || slugify(titleOverride || prompt);
+  const knownSlug = request.slug?.trim() || slugify(titleOverride || prompt);
+  const gatedSlug = request.exemptFromOwnerApproval === true ? undefined : knownSlug;
   const vision = gatedSlug ? requireVision(gatedSlug) : undefined;
   const approved = gatedSlug ? requireFilmApproval(gatedSlug, request) : undefined;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const ownerNote = [gatedSlug && filmContextText(gatedSlug), channelDefaults && buildChannelDirectorNote(channelDefaults.profile)].filter(Boolean).join("\n\n");
-  const knownSlug = gatedSlug ?? (request.slug?.trim() || slugify(titleOverride || prompt));
   // A resumed run goes on with the controls it was saved with, so the draft must follow them too.
   const startOver = request.resume === false;
   const { controls: production } = settleFilm(settlingAnswers(knownSlug, vision, startOver), request.production ?? (startOver ? undefined : savedProductionControls(knownSlug)));

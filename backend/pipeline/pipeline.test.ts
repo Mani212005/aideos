@@ -32,7 +32,7 @@ import {
   FILMS_DIR,
   undoFilm,
 } from "./filmStore";
-import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
+import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
 import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
@@ -265,8 +265,7 @@ test("writeFilm keeps the package manifest and its generated shadow in sync", as
     assert.equal(again.shots[0].blocks.filter((b) => b.c === "AnalogyInset").length, 1);
     assert.deepEqual(readFilm(slug), again);
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -291,8 +290,7 @@ test("readFilm refuses a corrupt film.json instead of serving the stale generate
     assert.equal(shadow?.source, "shadow", "with no film.json the generated shadow is still read");
     assert.deepEqual(shadow?.film, JSON.parse(written));
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -300,7 +298,7 @@ test("slugify produces ids the film schema accepts", () => {
   assert.equal(slugify("Speculative Decoding"), "speculative-decoding");
   assert.equal(slugify("  Memory, Not Math!  "), "memory-not-math");
   assert.equal(slugify("***"), "film");
-  assert.ok(/^[a-z0-9-]+$/.test(slugify("A Very Long Title That Runs Past The Slug Length Limit For Sure")));
+  assert.equal(slugify("A Very Long Title That Runs Past The Slug Length Limit For Sure"), "a-very-long-title-that-runs-past-the-slug-length");
 });
 
 test("packageDir refuses a slug that could escape the videos directory", async () => {
@@ -308,7 +306,6 @@ test("packageDir refuses a slug that could escape the videos directory", async (
   assert.throws(() => packageDir("../etc"), /invalid film id/);
   assert.throws(() => packageDir("Not A Slug"), /invalid film id/);
   assert.ok(packageDir("fine-slug").startsWith(VIDEOS_DIR));
-  assert.ok(os.tmpdir().length > 0);
 });
 
 // Resolve each package against the current environment even after filmStore was imported.
@@ -369,8 +366,7 @@ test("runProduction: never touches the b-roll engine unless b-roll was asked for
       `the b-roll stage must report that it had nothing to do, got: ${JSON.stringify(brollMessages)}`,
     );
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -410,8 +406,7 @@ test("runProduction: writes a package whose film matches the narration it synthe
       "no word may be timed past the end of the audio",
     );
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -452,8 +447,7 @@ test("runProduction: a package with narration for its script keeps its voiceover
     await runProduction({ ...request, script: SCRIPT.replace("the first thing", "another thing") }, (event) => third.push(event));
     assert.ok(third.some((e) => e.message.startsWith("synthesizing")), "narration for a different script must be replaced");
   } finally {
-    fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -484,8 +478,7 @@ test("runProduction: without keepRecordedNarration a stale narrate fingerprint o
     await runProduction({ ...request, keepRecordedNarration: true }, (event) => interrupted.push(event));
     assert.ok(interrupted.some((e) => e.message.startsWith("synthesizing")), "an interrupted narrate stage must run again even when recorded narration is kept");
   } finally {
-    fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -550,7 +543,7 @@ test("runProduction: a recorded narration builds a design cued on each shot's fi
       assert.ok(Math.abs(startSec - narratedSec) < 0.0005, `${shot.id} starts at ${startSec.toFixed(3)} s but its narration starts at ${narratedSec.toFixed(3)} s`);
       startSec += shot.dur;
     });
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 // A resumed run must reuse the stages whose inputs have not changed rather than redoing them.
@@ -574,8 +567,7 @@ test("runProduction: resuming reuses the stages whose inputs have not changed", 
       assert.ok(statuses.includes("skipped"), `${stage} should have been reused, saw ${JSON.stringify(statuses)}`);
     }
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -594,8 +586,7 @@ test("runProduction: a run that stops before rendering leaves the active film al
     assert.equal(readActiveFilmSource(), before, "src/dl/activeFilm.ts must be untouched by a partial run");
   } finally {
     restoreActiveFilmSource(before);
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -658,12 +649,6 @@ function writeProbeDesign(slug: string, look: LookPlan = probeLook(slug)): void 
   }));
 }
 
-// Removes only packages and generated shadows this test created.
-function cleanProbe(slug: string): void {
-  fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-  fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
-}
-
 // Supplies deterministic production inputs while forbidding server and live-agent work.
 function inlineRequest(slug: string): ProductionRequest {
   return { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", brollEngine: "null", broll: false,
@@ -689,7 +674,7 @@ test("runProduction rechecks title leaks at synthesis when intake was cached and
     assert.ok(events.some((event) => event.stage === "intake" && event.status === "skipped"));
     assert.ok(!events.some((event) => event.message.includes("synthesizing 1/")), "forced narration is rejected before TTS");
   } finally {
-    cleanProbe(slug);
+    removeFilmPackage(slug);
   }
 });
 
@@ -709,7 +694,7 @@ test("runProduction: every stage transition is on disk while it happens, and nee
     const final = onDisk().stages.map((s) => `${s.stage}:${s.status}:${s.owner ? "owned" : "unowned"}`);
     assert.deepEqual(final, ["intake:done:unowned", "narrate:done:unowned", "look:needs_input:unowned"]);
   } finally {
-    cleanProbe(slug);
+    removeFilmPackage(slug);
   }
 });
 
@@ -749,7 +734,7 @@ test("runProduction: a corrupt run-state.json is reported and set aside, and a s
     assert.equal(events.some((e) => e.stage === "narrate" && e.status === "skipped"), false, "an interrupted stage is not reused");
     assert.equal(resumed.stages.find((s) => s.stage === "narrate")?.status, "done");
   } finally {
-    cleanProbe(slug);
+    removeFilmPackage(slug);
   }
 });
 
@@ -782,7 +767,7 @@ test("runProduction: default needs_look has exact next steps and resumes an exte
     for (const stage of ["intake", "narrate", "look", "design", "broll", "assemble"]) {
       assert.ok(unchanged.some((e) => e.stage === stage && e.status === "skipped"), `${stage} should be cached`);
     }
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: a rerun keeps an edit the owner saved before it started and one saved while it works", async () => {
@@ -811,7 +796,7 @@ test("runProduction: a rerun keeps an edit the owner saved before it started and
     assert.equal(film.title, "Saved before the rerun");
     assert.equal(film.shots[lastShot].scriptText, "Saved during the rerun.");
     assert.ok(film.scene, "the design is in the film as well");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: a rerun of a film with chosen music that was cut in the Studio keeps the cut and does not take its own measurements for an edit", async () => {
@@ -836,7 +821,7 @@ test("runProduction: a rerun of a film with chosen music that was cut in the Stu
     assert.deepEqual(after.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })));
     assert.deepEqual(after.soundtrack!.sections, owners.soundtrack!.sections);
     assert.equal(after.soundtrack!.mix.duckDb, -26);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 // The repair of #530 and the one of #500 meet in one write: how the effects of a finished film play is not an edit, and it stays like one.
@@ -867,7 +852,7 @@ test("Design build: a finished film keeps its edited title and the way its effec
     assert.equal(after.title, "The owner's title");
     assert.ok(after.soundtrack!.sfx.every(({ gainDb }) => gainDb === -20));
     assert.deepEqual(rules(), ["request", "file"], "a rebuild must keep the sound the film was finished with");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: a film whose folder was deleted is made anew under the same name", async () => {
@@ -887,7 +872,7 @@ test("runProduction: a film whose folder was deleted is made anew under the same
     const film = JSON.parse(fs.readFileSync(path.join(VIDEOS_DIR, slug, "film.json"), "utf8")) as { title: string };
     assert.notEqual(film.title, "The title of the deleted film", "a deleted film is gone, with what was edited in it");
     assert.doesNotMatch(JSON.stringify(again.warnings), /before AIDeos kept a record/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: a new script that changes the line the owner edited stops the run and leaves the film alone", async () => {
@@ -904,7 +889,7 @@ test("runProduction: a new script that changes the line the owner edited stops t
     assert.notEqual(script, request.script);
     await assert.rejects(runProduction({ ...request, script }), /edited since.*\n.*The owner's line/);
     assert.equal(fs.readFileSync(file, "utf8"), before);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("verify: a render is the narration plus its end card, and a quiet card is not dead air", () => {
@@ -955,7 +940,7 @@ test("runProduction: narration records its voice and speed; the end card line is
     const again: ProductionProgress[] = [];
     await runProduction(request, (e) => again.push(e));
     assert.ok(again.some((e) => e.stage === "assemble" && e.status === "skipped"), "assemble should be cached");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: a film's legacy sound effects survive the look and design stages and base-film.json", async () => {
@@ -981,7 +966,7 @@ test("runProduction: a film's legacy sound effects survive the look and design s
     assert.deepEqual(base.sfx, sfx, "design/base-film.json is the start of every rebuild and must carry the sfx");
     assert.equal(buildDesign(slug).state, "passed");
     assert.deepEqual(readFilm(slug)?.sfx, sfx, "a rebuild from base-film.json keeps the sfx");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: valid look without a design stops at needs_design and never reports templates", async () => {
@@ -1003,7 +988,7 @@ test("runProduction: valid look without a design stops at needs_design and never
     fs.writeFileSync(path.join(VIDEOS_DIR, slug, "film.json"), JSON.stringify(approved, null, 2));
     await assert.rejects(runProduction({ ...request, force: ["design"] }), /refusing to overwrite hand-edited film\.json/);
     assert.equal(readFilm(slug)?.title, "Approved pipeline fix", "a resumed design stage must preserve an approved hand edit");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: look edits reopen design and assembly; invalid edits cannot reuse a completed stage", async () => {
@@ -1027,7 +1012,7 @@ test("runProduction: look edits reopen design and assembly; invalid edits cannot
     assert.equal(invalid.status, "needs_look");
     assert.equal(invalid.stages.find((s) => s.stage === "design")?.status, "pending");
     assert.equal(invalid.outputs.length, 0);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: changed narration refreshes base-film; forced upstream work invalidates cached downstream stages", async () => {
@@ -1053,7 +1038,7 @@ test("runProduction: changed narration refreshes base-film; forced upstream work
     fs.writeFileSync(path.join(VIDEOS_DIR, slug, "film.json"), JSON.stringify(handEdit, null, 2));
     await assert.rejects(runProduction({ ...request, force: ["look"] }), /refusing to overwrite hand-edited film\.json/);
     assert.equal(readFilm(slug)?.title, "Approved before look rebuild", "the look-stage skeleton write must preserve a hand edit");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: templates and the legacy alias explicitly keep the template path", async () => {
@@ -1065,7 +1050,7 @@ test("runProduction: templates and the legacy alias explicitly keep the template
       assert.equal(readFilm(slug)?.design?.source, "templates");
       assert.equal(readFilm(slug)?.scene, undefined);
       assert.equal(fs.existsSync(path.join(result.packageDir, "design/look.json")), false);
-    } finally { cleanProbe(slug); }
+    } finally { removeFilmPackage(slug); }
   }
 });
 
@@ -1082,7 +1067,7 @@ test("runProduction: server failures return needs input; agent mode fails instea
     assert.notEqual(readFilm(slug)?.design?.source, "templates");
     fs.rmSync(path.join(VIDEOS_DIR, slug, "design/look.json"));
     await assert.rejects(() => runProduction({ ...request, design: "agent" }), /agent mode requires a delivered coding agent/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("CLI: produce leaves a package that already has a film or a recording byte for byte as it was", () => {
@@ -1107,7 +1092,7 @@ test("CLI: produce leaves a package that already has a film or a recording byte 
     assert.equal(recordingOnly.status, 1, recordingOnly.stdout + recordingOnly.stderr);
     assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
     assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {
@@ -1119,23 +1104,22 @@ test("CLI: the direct executable and launcher preserve exit 3 and continuation i
       approveFixtureFilm(slug);
       const args = ["film", "--script", SCRIPT, "--title", "Probe Film", "--slug", slug, "--tts", "vcd", "--stop-after", "assemble"];
       const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
-      const child = executable === "tsx"
+      const runCli = () => executable === "tsx"
         ? spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", ...args], { cwd: root, env, encoding: "utf8" })
         : spawnSync("bash", ["bin/aideos", ...args], { cwd: root, env, encoding: "utf8" });
+      const child = runCli();
       assert.equal(child.status, 3, child.stdout + child.stderr);
       assert.match(child.stdout, /needs_look:/);
       assert.match(child.stdout, /LOOK_BRIEF.md/);
       assert.match(child.stdout, /Re-run the same command to continue/);
       writeProbeDesign(slug);
       fs.rmSync(path.join(VIDEOS_DIR, slug, "design/design.json"));
-      const resumed = executable === "tsx"
-        ? spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", ...args], { cwd: root, env, encoding: "utf8" })
-        : spawnSync("bash", ["bin/aideos", ...args], { cwd: root, env, encoding: "utf8" });
+      const resumed = runCli();
       assert.equal(resumed.status, 3, resumed.stdout + resumed.stderr);
       assert.match(resumed.stdout, /needs_design:/);
       assert.match(resumed.stdout, /design\/BRIEF.md/);
       assert.match(resumed.stdout, /Run aideos design build/);
-    } finally { cleanProbe(slug); }
+    } finally { removeFilmPackage(slug); }
   }
 });
 
@@ -1156,7 +1140,7 @@ test("CLI: aideos film stops at a draft by default and writes no final mp4", () 
     const renders = path.join(VIDEOS_DIR, slug, "renders");
     assert.deepEqual(fs.existsSync(renders) ? fs.readdirSync(renders).filter((f) => f.endsWith(".mp4")) : [], []);
   } finally {
-    cleanProbe(slug);
+    removeFilmPackage(slug);
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
@@ -1191,56 +1175,26 @@ test("CLI: omitted --speed passes undefined to runProduction and falls through t
   assert.ok(directSpeedOpt);
   assert.equal(directSpeedOpt.defaultValue, undefined);
 
-  const filmReqOmitted = buildFilmProductionRequest("## Title\n[NARRATION] Hello", {
+  const base = {
     formats: "long,reel",
     out: "out",
     brollEngine: "ssh-wangp",
     brollClips: "4",
     brollSeconds: "8",
     resume: true,
-    design: "inline",
+    design: "inline" as const,
     designTimeout: "20",
-  });
+  };
+  const filmReqOmitted = buildFilmProductionRequest("## Title\n[NARRATION] Hello", base);
   assert.equal(filmReqOmitted.speed, undefined);
 
-  const filmReqExplicit = buildFilmProductionRequest("## Title\n[NARRATION] Hello", {
-    formats: "long,reel",
-    out: "out",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
-    speed: "0.8",
-    resume: true,
-    design: "inline",
-    designTimeout: "20",
-  });
+  const filmReqExplicit = buildFilmProductionRequest("## Title\n[NARRATION] Hello", { ...base, speed: "0.8" });
   assert.equal(filmReqExplicit.speed, 0.8);
 
-  const directReqOmitted = buildDirectorRequest("prompt", {
-    formats: "long,reel",
-    out: "out",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
-    maxAttempts: "3",
-    resume: true,
-    design: "inline",
-    designTimeout: "20",
-  });
+  const directReqOmitted = buildDirectorRequest("prompt", { ...base, maxAttempts: "3" });
   assert.equal(directReqOmitted.speed, undefined);
 
-  const directReqExplicit = buildDirectorRequest("prompt", {
-    formats: "long,reel",
-    out: "out",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
-    speed: "0.8",
-    maxAttempts: "3",
-    resume: true,
-    design: "inline",
-    designTimeout: "20",
-  });
+  const directReqExplicit = buildDirectorRequest("prompt", { ...base, speed: "0.8", maxAttempts: "3" });
   assert.equal(directReqExplicit.speed, 0.8);
 });
 
@@ -1303,7 +1257,7 @@ test("Design build: the look's cast, motion, device override and camera are enfo
     fs.writeFileSync(lookFile, JSON.stringify(originalLook));
     const status = buildDesign(slug);
     assert.equal(status.state, "passed", JSON.stringify(status));
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: broken and missing design artifacts reopen design rather than using a cached scene", async () => {
@@ -1323,7 +1277,7 @@ test("runProduction: broken and missing design artifacts reopen design rather th
     assert.equal(missing.status, "needs_design");
     assert.match(missing.warnings.join("\n"), /artwork .* does not exist/);
     assert.equal(missing.stages.find((s) => s.stage === "assemble")?.status, "pending");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: server mode plans, validates, designs and completes the authoring stages with one fake caller", async () => {
@@ -1347,7 +1301,7 @@ test("runProduction: server mode plans, validates, designs and completes the aut
     assert.match(systems[0], /^# Look Brief: /);
     assert.match(systems[1], /Accepted look plan/);
     assert.match(systems[1], /One carrier changes position/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("Compile: a plan controls scene and card treatments without visual-choice lookups; dishonest devices become cards with a refusal", async () => {
@@ -1368,7 +1322,7 @@ test("Compile: a plan controls scene and card treatments without visual-choice l
     assert.equal(compiled.film.shots[3].stage, "none", "a refused device with no card copy leaves the scene visible");
     assert.equal(compiled.deviceReports.get("beat-04")?.state, "refused");
     assert.match(compiled.deviceReports.get("beat-04")?.reason ?? "", /using scene\+card/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: lost narration artifacts and legacy state without a look stage resume safely", async () => {
@@ -1395,7 +1349,7 @@ test("runProduction: lost narration artifacts and legacy state without a look st
     assert.equal(legacy.stages.find((s) => s.stage === "look")?.status, "done");
     assert.deepEqual(legacy.brollClips, [], "a scene resume cannot revive obsolete template footage");
     assert.equal(readFilm(slug)?.design?.source, "agent");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: valid SVG edits invalidate design and assembly; corrupt status cannot claim templates", async () => {
@@ -1416,7 +1370,7 @@ test("runProduction: valid SVG edits invalidate design and assembly; corrupt sta
     assert.ok(events.some((e) => e.stage === "design" && e.status === "running"));
     assert.ok(events.some((e) => e.stage === "assemble" && e.status === "running"));
     assert.equal(readFilm(slug)?.design?.source, "agent");
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("Look intake: every narrated shot needs a treatment and camera phrase cues use actual word timings", async () => {
@@ -1433,7 +1387,7 @@ test("Look intake: every narrated shot needs a treatment and camera phrase cues 
     complete.film.camera[0].at = 'beat-01:"first thing"';
     fs.writeFileSync(file, JSON.stringify(complete));
     assert.ok(readCheckedLookPlan(readFilm(slug)!).plan);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: an honesty-refused planned device stops for design with a dropped ledger row", async () => {
@@ -1456,7 +1410,7 @@ test("runProduction: an honesty-refused planned device stops for design with a d
     assert.equal(device.subject, "StatCounter");
     assert.match(device.reason, /matching "StatCounter".*stage "inset"/);
     assert.match(device.reason, /using scene\+card/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("Compile: a 120-second scene-only plan passes while a non-scene film retains the text-beat gate", async () => {
@@ -1473,7 +1427,7 @@ test("Compile: a 120-second scene-only plan passes while a non-scene film retain
     assert.ok(compiled.film.shots.every((shot) => shot.stage === "none" && shot.blocks.length === 0));
     assert.doesNotThrow(() => parseFilm(compiled.film));
     assert.throws(() => parseFilm({ ...compiled.film, scene: undefined }), /without a text beat/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 test("runProduction: the named device compiles and builds as an inset over the carried scene", async () => {
@@ -1509,7 +1463,7 @@ test("runProduction: the named device compiles and builds as an inset over the c
     const refused = await runProduction(request);
     assert.equal(refused.status, "needs_design");
     assert.match(refused.warnings.join("\n"), /matching "StatCounter" shots override with stage "inset"/);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 
@@ -1537,7 +1491,7 @@ test("Design build: every planned camera cue must be realized before the film is
     assert.ok(repaired.ledger?.length);
     assert.ok(repaired.ledger.every((item) => item.state === "realized"));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pkg, "design/plan-ledger.json"), "utf8")), repaired.ledger);
-  } finally { cleanProbe(slug); }
+  } finally { removeFilmPackage(slug); }
 });
 
 // Keeps visual judgment visible through the executable production interface and cached resumes.
@@ -1564,6 +1518,6 @@ test("runProduction: failed judgment stops design; skipped and passing judgment 
         assert.equal(resumed.designJudge, result.designJudge);
         assert.equal(calls, 1, "a valid cached design retains the explicit judgment");
       }
-    } finally { cleanProbe(slug); }
+    } finally { removeFilmPackage(slug); }
   }
 });

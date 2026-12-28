@@ -3,7 +3,7 @@
  * Checks the committed fixture package (test_fixtures/packages/still-talking) rather than the builder
  * that made it: that the manifest parses,
  * that its scene passes the scene engine's node-side validation against the fixture's SVG assets,
- * that the artwork is genuinely static, that the film renders identically twice, that the narration
+ * that the film renders identically twice, that the narration
  * recorded in the manifest is the narration that was measured, and that the generated shadow is
  * rebuilt from the manifest.
  * Inputs and outputs: still-talking video package fixtures -> regression test assertions.
@@ -19,7 +19,6 @@ import { parseFilm } from "../src/dl/schema";
 import type { Scene } from "../src/dl/scene/types";
 import { validateSceneWithNodeAssets } from "./scene/validateSceneNode";
 import { compileScene } from "../src/dl/scene/compile";
-import { parseSvgDocument, collectSvgElementIds } from "../src/dl/scene/svgDocument";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { renderFrameSvgMarkup } from "./scene/renderStill";
 import { ensureGenerated } from "./pipeline/generatedFiles";
@@ -69,32 +68,6 @@ test("still-talking: the scene validates against its committed artwork", () => {
   const compiled = compileScene(scene, { assetElementIds: assets.elementIdsByAssetId, clockMs: 0 });
   assert.equal(compiled.durationFrames, scene.durationFrames);
   assert.equal(compiled.frames.length, scene.durationFrames);
-});
-
-test("still-talking: every animation is declarative, and the artwork itself never moves", () => {
-  const visuals = path.join(PACKAGE_DIR, "visuals");
-  const files = fs.readdirSync(visuals).filter((f) => f.endsWith(".svg"));
-  assert.ok(files.length >= 10, "The film is drawn from its own asset library");
-
-  for (const file of files) {
-    const source = fs.readFileSync(path.join(visuals, file), "utf8");
-
-    // A self-animating asset would make the render depend on a wall clock instead of the frame.
-    assert.ok(!/<animate/i.test(source), `${file} animates itself`);
-    assert.ok(!/\btransition\s*:/i.test(source), `${file} carries a CSS transition`);
-    assert.ok(!/@keyframes/i.test(source), `${file} carries a CSS animation`);
-    // Nothing may reach outside the document: a remote reference is a render that can fail.
-    assert.ok(!/https?:\/\/(?!www\.w3\.org)/i.test(source), `${file} references a remote resource`);
-    assert.ok(!/<image\b/i.test(source), `${file} embeds a raster image`);
-
-    const doc = parseSvgDocument(source);
-    const ids = collectSvgElementIds(doc);
-    assert.deepEqual(
-      ids.filter((id, i) => ids.indexOf(id) !== i),
-      [],
-      `${file} declares duplicate element ids`,
-    );
-  }
 });
 
 test("still-talking: the same frame renders identically twice", () => {

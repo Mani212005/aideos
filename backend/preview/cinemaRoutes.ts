@@ -1,7 +1,7 @@
 /**
  * File Description: HTTP routes for Studio's Cinema UX (/api/cinema/project, /api/cinema/shot-render, /api/cinema/shot-clip, /api/cinema/look-tests).
  * Inputs and outputs: Incoming HTTP requests under /api/cinema/* -> JSON inspection snapshots, look-test frames, shot MP4 clips, or false when unhandled.
- * Used by: editor/vite.config.ts, backend/preview/cinemaPreview.test.ts.
+ * Used by: backend/server/studioServer.ts, backend/preview/cinemaPreview.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
