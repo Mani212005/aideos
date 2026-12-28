@@ -541,6 +541,21 @@ export function trimLayerClipEdge(
   };
 }
 
+/** Build one half of a split clip with a unique id, unlinked, re-keying an animation shot id so shots stay unique. */
+export function makeSplitPiece(
+  source: Clip,
+  half: "a" | "b",
+  suffix: string,
+  overrides: Pick<Clip, "position" | "start" | "end">,
+): Clip {
+  const clone = JSON.parse(JSON.stringify(source)) as Clip;
+  const id = splitPieceId(source.id, half, suffix);
+  if (clone.kind === "animation") {
+    clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
+  }
+  return { ...clone, ...overrides, id, linkedClipId: null };
+}
+
 /**
  * Split a clip at an exact playhead timestamp into two distinct clips.
  * A linked partner is split at the same instant and the resulting halves are re-linked pairwise,
@@ -595,23 +610,12 @@ export function splitLayerClipAtTime(
    */
   const cut = (source: Clip): [Clip, Clip] => {
     const sourceLeftDur = round3(playheadSec - source.position);
-
-    /** Build one half, re-keying the animation payload so shot ids stay unique. */
-    const half = (half: "a" | "b", overrides: Pick<Clip, "position" | "start" | "end">): Clip => {
-      const clone = JSON.parse(JSON.stringify(source)) as Clip;
-      const id = splitPieceId(source.id, half, suffix);
-      if (clone.kind === "animation") {
-        clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
-      }
-      return { ...clone, ...overrides, id, linkedClipId: null };
-    };
-
-    const left = half("a", {
+    const left = makeSplitPiece(source, "a", suffix, {
       position: source.position,
       start: source.start,
       end: round3(source.start + sourceLeftDur),
     });
-    const right = half("b", {
+    const right = makeSplitPiece(source, "b", suffix, {
       position: round3(playheadSec),
       start: round3(source.start + sourceLeftDur),
       end: source.end,

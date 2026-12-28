@@ -10,8 +10,7 @@
 
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
 import { MIN_SCENE_DURATION_SEC } from "../../src/dl/schema";
-import { splitPieceId } from "../../src/dl/validateLayeredFilm";
-import { TimelineEditError, clipDuration, minClipDuration, resolveLayerCollisions, round3 } from "./layer_engine";
+import { TimelineEditError, clipDuration, makeSplitPiece, minClipDuration, resolveLayerCollisions, round3 } from "./layer_engine";
 import { generateUUID } from "./updates";
 
 const EPS = 1e-4;
@@ -70,18 +69,11 @@ function cutScenesInSpan(film: LayeredFilm, cutStart: number, cutEnd: number): C
 
       if (left >= MIN_SCENE_DURATION_SEC && right >= MIN_SCENE_DURATION_SEC) {
         const suffix = generateUUID().slice(-4);
-        const makeHalf = (half: "a" | "b", overrides: Pick<Clip, "position" | "start" | "end">): Clip => {
-          const clone = JSON.parse(JSON.stringify(clip)) as Clip;
-          if (clone.kind === "animation") {
-            clone.payload.shotId = `${clone.payload.shotId ?? clip.id}-${half}${suffix}`;
-          }
-          return { ...clone, ...overrides, id: splitPieceId(clip.id, half, suffix), linkedClipId: null };
-        };
         const leftEnd = round3(clip.start + left);
         const rightStart = round3(clip.start + round3(cutEnd - cStart));
         pieces.push(
-          makeHalf("a", { position: cStart, start: clip.start, end: leftEnd }),
-          makeHalf("b", { position: round3(cutStart), start: rightStart, end: clip.end }),
+          makeSplitPiece(clip, "a", suffix, { position: cStart, start: clip.start, end: leftEnd }),
+          makeSplitPiece(clip, "b", suffix, { position: round3(cutStart), start: rightStart, end: clip.end }),
         );
         continue;
       }
