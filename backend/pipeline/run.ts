@@ -47,7 +47,7 @@ import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay, FOOTAGE_HEADROOM_SEC, type FootageRequest } from "./design";
+import { compileFilmFromScreenplayAsync, flattenScreenplay, footageRequestFor, type FootageRequest } from "./design";
 import { writeVisualChoices } from "./visualChoices";
 import {
   ROOT,
@@ -869,18 +869,13 @@ export async function runProduction(
     // On a resume the design stage is cached, so its footage requests have to be rebuilt from
     // the film. They are rebuilt the same way the design stage builds them - same budget, same
     // headroom - because a request that differs returns a clip the assemble stage then drops.
-    const footageBudget = request.brollSeconds ?? 8;
     const footageRequests = !wantsBroll
       ? []
       : design.footage.length > 0
         ? design.footage
         : readFilm(slug)?.shots
             .filter((s) => s.needsFootage)
-            .map((s) => ({
-              shotId: s.id,
-              prompt: s.visualDirection ?? s.scriptText ?? "",
-              seconds: Math.min(footageBudget, Math.max(3, s.dur + FOOTAGE_HEADROOM_SEC)),
-            })) ?? [];
+            .map((s) => footageRequestFor(s.id, s.visualDirection ?? s.scriptText ?? "", s.dur, compileOptions.maxFootageSec)) ?? [];
 
     const brollClips = await runPlainStage<BrollClip[]>(
       "broll",
