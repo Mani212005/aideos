@@ -257,6 +257,22 @@ test("the owner's own levels stay through a camera change, set in the Mix panel 
   assert.equal(after.soundtrack!.sfx.length, chosen.soundtrack!.sfx.length);
 });
 
+test("the owner can swap in any library music track regardless of its suggested roles", async (t) => {
+  const { film } = await rebuildDesk(t);
+  const before = await scored(film);
+  const tensionFilm: Film = {
+    ...before,
+    soundtrack: {
+      ...before.soundtrack!,
+      sections: before.soundtrack!.sections.map((section, index) => (index === 0 ? { ...section, role: "tension" } : section)),
+    },
+  };
+  // test-music-a has roles ["hook", "explain", "payoff", "outro", "reel"] (no "tension"); roles are advice, not a rule.
+  const swapped = await rebuildStudioSoundtrack(tensionFilm, { kind: "swap", section: 0, item: "test-music-a" }, "long");
+  assert.equal(swapped.soundtrack!.sections[0].item, "test-music-a");
+  assert.equal(swapped.soundtrack!.sections[0].role, "tension");
+});
+
 test("a soundtrack somebody wrote stays as it is through a rebuild", async (t) => {
   const { film, use, write, build, designWith, stored } = await rebuildDesk(t);
   const library = loadAudioLibrary(), item = (kind: "music" | "sfx") => library.items.find((one) => one.kind === kind)!.id;
