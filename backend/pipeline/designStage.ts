@@ -152,13 +152,15 @@ export async function runDesignStage(input: RunDesignStageInput): Promise<RunDes
     deviceCaller: deviceCaller !== undefined ? deviceCaller : mode !== "server" || environment.NODE_TEST_CONTEXT ? null : await serverDesignCaller(slug),
   });
   const filmFile = filmFilePath(slug);
-  const beforeFilm = fs.existsSync(filmFile)
+  // Protect a finished designed film on disk; when look already replaced it with a skeleton for a new script, keep the new film/unedited/base set together.
+  const hadDesign = Boolean(readFilm(slug)?.design);
+  const beforeFilm = hadDesign && fs.existsSync(filmFile)
     ? { text: fs.readFileSync(filmFile, "utf8"), handEdited: isHandEdited(slug) }
     : null;
   const uneditedPath = path.join(designDir(slug), "unedited-film.json");
-  const beforeUnedited = fs.existsSync(uneditedPath) ? fs.readFileSync(uneditedPath, "utf8") : null;
+  const beforeUnedited = beforeFilm && fs.existsSync(uneditedPath) ? fs.readFileSync(uneditedPath, "utf8") : null;
   const basePath = path.join(designDir(slug), "base-film.json");
-  const beforeBase = fs.existsSync(basePath) ? fs.readFileSync(basePath, "utf8") : null;
+  const beforeBase = beforeFilm && fs.existsSync(basePath) ? fs.readFileSync(basePath, "utf8") : null;
   const remade = remakeStageFilm({ slug, film: compiled.film, ownRecording, onProgress });
   if (remade.warning) warnings.push(remade.warning);
   const remadeRev = filmFileRevision(filmFile);

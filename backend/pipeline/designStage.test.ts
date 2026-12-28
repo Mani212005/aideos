@@ -16,6 +16,7 @@ import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import type { LookPlan } from "../lookPlan/schema";
+import { buildDesign } from "../designSpec/build";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { packageDir, readFilm } from "./filmStore";
 import { runStatePath } from "./runState";
@@ -309,6 +310,63 @@ test("runProduction: a design rebuild that clashes with an owner edit leaves fil
     assert.equal(resolved.status, "stopped", JSON.stringify(resolved.warnings));
     assert.equal(readFilm(slug)?.accent, "#12AB34");
     assert.equal(readFilm(slug)?.design?.source, "agent");
+  } finally {
+    removeFilmPackage(slug);
+  }
+});
+
+test("runProduction: when both script and design.json change and clash, film/unedited/base stay on the new script for design build", async () => {
+  const slug = `probe-design-script-clash-${Date.now().toString(36)}`;
+  try {
+    const request: ProductionRequest = {
+      ...probeRequest(slug),
+      designJudgeRunner: async () => ({ filmId: slug, passed: true }),
+    };
+    await runProduction(request);
+    writeProbeDesign(slug);
+    const done = await runProduction(request);
+    assert.equal(done.status, "stopped", JSON.stringify(done.warnings));
+
+    const pkg = packageDir(slug);
+    const filmFile = path.join(pkg, "film.json");
+    const uneditedFile = path.join(pkg, "design/unedited-film.json");
+    const baseFile = path.join(pkg, "design/base-film.json");
+    const specFile = path.join(pkg, "design/design.json");
+
+    // Owner moves the carrier prop in Studio (a design-field edit that survives look and clashes with design.json).
+    const current = readFilm(slug)!;
+    const movedScene = {
+      ...current.scene!,
+      props: current.scene!.props.map((prop) =>
+        prop.assetId === "carrier" ? { ...prop, position: { x: 1100, y: 760 } } : prop,
+      ),
+    };
+    writeFilm(slug, { ...current, scene: movedScene }, { owner: true });
+
+    // Both the script and design.json change so look replaces film.json with a new skeleton and design clashes on the prop.
+    const updatedScript = SCRIPT.replace("remembers the result.", "remembers every updated detail.");
+    assert.notEqual(updatedScript, SCRIPT);
+    const spec = JSON.parse(fs.readFileSync(specFile, "utf8"));
+    spec.assets[0].position = [800, 760];
+    fs.writeFileSync(specFile, JSON.stringify(spec));
+
+    const clashed = await runProduction({ ...request, script: updatedScript });
+    assert.equal(clashed.status, "needs_design");
+    assert.match(clashed.warnings.join("\n"), /edited since/i);
+
+    // All three files must belong to the new script, never mixing the new skeleton with the old base-film.json.
+    for (const [label, file] of [["film.json", filmFile], ["unedited-film.json", uneditedFile], ["base-film.json", baseFile]] as const) {
+      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { shots: Array<{ scriptText?: string }> };
+      assert.match(data.shots[1]?.scriptText ?? "", /every updated detail/, `${label} must carry the new script's words`);
+    }
+
+    // Solving the clash in design.json and running design build produces the designed film with the new script's words.
+    spec.assets[0].position = [1100, 760];
+    fs.writeFileSync(specFile, JSON.stringify(spec));
+    const built = buildDesign(slug, "agent");
+    assert.equal(built.state, "passed", built.errors.join("; "));
+    assert.match(readFilm(slug)?.shots[1]?.scriptText ?? "", /every updated detail/);
+    assert.deepEqual(readFilm(slug)?.scene?.props[0]?.position, { x: 1100, y: 760 });
   } finally {
     removeFilmPackage(slug);
   }
