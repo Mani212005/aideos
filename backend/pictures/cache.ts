@@ -287,8 +287,6 @@ export function storePicture(
     ...(made.seed?.trim() ? { seed: made.seed.trim() } : {}),
     ...(made.givenPrompt?.trim() ? { givenPrompt: made.givenPrompt.trim() } : {}),
   };
-  const dir = path.join(pkgDir, PICTURE_DIR);
-  fs.mkdirSync(dir, { recursive: true });
   writeFileAtomic(path.join(pkgDir, files.png), png);
   writeFileAtomic(path.join(pkgDir, files.record), `${JSON.stringify(record, null, 2)}\n`);
   return record;

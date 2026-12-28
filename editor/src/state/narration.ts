@@ -5,7 +5,7 @@
  */
 
 import type { Film } from "../../../src/dl/schema";
-import { withBuiltScenes } from "../../../backend/scriptIntake";
+import { withBuiltScenes } from "../../../backend/scriptToFilm";
 import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
 import { readResponseJson } from "./readResponseJson";
 

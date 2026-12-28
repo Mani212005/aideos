@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { changedParts, readFilm, readStoredFilm, restoreFilmFile } from "../pipeline/filmStore";
+import { changedParts, readFilm, readPackageRevision, restoreFilmFile } from "../pipeline/filmStore";
 import { ensureGenerated } from "../pipeline/generatedFiles";
 import type { Film } from "../../src/dl/schema";
 import { allCheckDir, AllCheckError, type CheckFormat, type FormatRoundRecord } from "./types";
@@ -80,7 +80,7 @@ export function backupPath(slug: string, round: number): string {
 export function rollbackFilm(slug: string, round: number): string {
   const backup = backupPath(slug, round);
   if (!fs.existsSync(backup)) throw new AllCheckError(`no backup for round ${round} (${backup})`);
-  restoreFilmFile(slug, fs.readFileSync(backup, "utf8"), readStoredFilm(slug)?.rev ?? null);
+  restoreFilmFile(slug, fs.readFileSync(backup, "utf8"), readPackageRevision(slug)?.rev ?? null);
   const reelBackup = path.join(path.dirname(backup), `reel.round-${round}`);
   const reelDir = path.join(resolvePackageDir(slug), "reel");
   fs.rmSync(reelDir, { recursive: true, force: true });

@@ -6,7 +6,8 @@
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
 import { filmSchema, filmUnderFloorMessage, parseFilm, type Film, type ThemeConfig } from "../src/dl/schema";
-import { buildFilmPartsFromScript, hasScreenplayTags, sceneFilmParts } from "./scriptIntake";
+import { hasScreenplayTags } from "./scriptIntake";
+import { buildFilmPartsFromScript, sceneFilmParts } from "./scriptToFilm";
 
 /** What the first film is made from. */
 export interface NewProjectFilmInput {

@@ -32,6 +32,7 @@ import {
   FILMS_DIR,
   undoFilm,
 } from "./filmStore";
+import { filmModule } from "./generatedFiles";
 import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
@@ -1071,6 +1072,34 @@ test("CLI: produce leaves a package that already has a film or a recording byte 
     assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
     assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
   } finally { removeFilmPackage(slug); }
+});
+
+test("CLI: produce creates a new film when a stale generated copy remains after its folder was removed", () => {
+  const root = path.resolve(__dirname, "../..");
+  const slug = `probe-produce-shadow-${Date.now().toString(36)}`;
+  const activeBefore = readActiveFilmSource();
+  try {
+    approveFixtureFilm(slug);
+    const staleShadow = parseFilm({ ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
+    fs.mkdirSync(FILMS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(staleShadow), "utf8");
+    const filmFile = path.join(VIDEOS_DIR, slug, "film.json");
+    assert.equal(fs.existsSync(filmFile), false);
+    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
+    const script = "Water falls in silence and every ripple carries the rhythm forward across the still surface of the pond.\n\n" +
+      "A second drop follows close behind and widens the rings until they meet the dark edge of the frame.";
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "backend/cli.ts", "produce", "--script", script, "--slug", slug, "--tts", "vcd", "--format", "none"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(fs.existsSync(filmFile), true, "produce writes the new film.json despite the stale generated shadow");
+    assert.equal(readFilm(slug)?.id, slug);
+  } finally {
+    removeFilmPackage(slug);
+    restoreActiveFilmSource(activeBefore);
+  }
 });
 
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {
