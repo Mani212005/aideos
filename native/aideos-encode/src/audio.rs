@@ -506,19 +506,16 @@ pub(crate) fn mix_plan_cancellable(
             ));
             continue;
         }
-        let joined;
-        let path: &Path = if clip.path.is_absolute() {
-            &clip.path
-        } else {
-            joined = base_dir.join(&clip.path);
-            &joined
-        };
+        let path = base_dir.join(&clip.path);
         let duration_sec = clip
             .duration_sec
             .map_or(total_sec - clip.start_sec, |duration| {
                 duration.min(total_sec - clip.start_sec)
             });
-        decoded.push((start, decode_clip(tools, clip, path, duration_sec, cancel)?));
+        decoded.push((
+            start,
+            decode_clip(tools, clip, &path, duration_sec, cancel)?,
+        ));
     }
     if is_cancelled(cancel) {
         return Err(AudioError::Cancelled);
