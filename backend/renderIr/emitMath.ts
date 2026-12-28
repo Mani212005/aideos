@@ -3,12 +3,10 @@
  * Inputs and outputs: a Math block, the frame layout and measured widths and font metrics -> the row's size, its wrapped lines and the text nodes placed at Chrome's positions, and the block's entering group (rise and fade) around them.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import { MS, frames } from "../../src/dl/motion";
-import { line } from "./emitCards";
+import { enteringGroup, line } from "./emitCards";
 import type { Node } from "./schema";
-import { progressAt, type LayoutCtx } from "./emitCard";
-import { motionTrack } from "./irValues";
+import { type LayoutCtx } from "./emitCard";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type Flow, type FlowCtx } from "./emitSerifFlow";
 
 /** `MathLine`'s CSS `line-height` for the equation. */
@@ -90,12 +88,5 @@ function mathChildren(ctx: FlowCtx, id: string, block: { text: string }, rect: {
 /** Lays out a Math block (primitives.tsx `MathLine`) from `top`, the row entering as one (rise and fade). */
 export function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; w: number }): Node {
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children: mathChildren(ctx, id, block, rect, top),
-  };
+  return enteringGroup(ctx, id, from, mathChildren(ctx, id, block, rect, top));
 }

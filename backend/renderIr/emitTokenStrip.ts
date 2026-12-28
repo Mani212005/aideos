@@ -3,14 +3,14 @@
  * Inputs and outputs: a card's layout context, the block's tokens, lit chips and caption and the box it is laid out in (or the layout, format and stage for the width check) -> the strip's rows, height and entering group of nodes; or the reason the strip is not drawn natively.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
-import { MONO_ADVANCE_EM, monoId, progressAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_ADVANCE_EM, monoId, wrapCaption, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
@@ -134,12 +134,5 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
     });
   });
   const from = start + frames(MS.stagger * index, ctx.fps);
-  const enterFrames = frames(MS.enter, ctx.fps);
-  const rise = ctx.layout.px(12);
-  const enter = (f: number) => progressAt(f, from, enterFrames);
-  return {
-    kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * rise, from, from + enterFrames)],
-    children,
-  };
+  return enteringGroup(ctx, id, from, children);
 }
