@@ -9,12 +9,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { probeVideo } from "../media/probe";
+import { streamFrames } from "../review/media";
 import { resolveMetric } from "./agreement";
 import { analyzeAudio } from "./audio";
 import { analyzeCamera, buildPyramid, cornerSpeed, estimateBlocks, estimateTiles, staticOverlayMask, type FramePyramid, type MotionModel, type OverlayMask, type SpeedSeries } from "./camera";
 import { measureCaptions, type CaptionDeps } from "./captions";
 import { analyzeCuts, changedBlockShare, sceneCutsFfmpeg } from "./cuts";
-import { analysisSize, streamRawFrames } from "./decode";
+import { analysisSize } from "./decode";
 import { measureTone } from "./tone";
 import { IP_BOUNDARY, round, STUDY, STUDY_SCHEMA, type Metric, type NotMeasured, type StudyBible } from "./types";
 
@@ -64,7 +65,7 @@ async function framePass(file: string, width: number, height: number, sourceFps:
   const speedB: SpeedSeries = [];
   let prevGray: Uint8Array | null = null;
   let prevPyr: FramePyramid | null = null;
-  const frames = await streamRawFrames(file, `fps=${fps},scale=${size.width}:${size.height}:flags=area`, "gray", size.width * size.height, (gray, index) => {
+  const frames = await streamFrames(file, `fps=${fps},scale=${size.width}:${size.height}:flags=area`, "gray", size.width * size.height, (gray, index) => {
     const pyr = buildPyramid(gray, size.width, size.height);
     if (prevGray && prevPyr) {
       const share = changedBlockShare(prevGray, gray, size.width, size.height);
@@ -83,7 +84,7 @@ async function framePass(file: string, width: number, height: number, sourceFps:
     }
     prevGray = gray;
     prevPyr = pyr;
-  });
+  }, "study");
   return { fps, frames, blockCuts, speedA, speedB };
 }
 

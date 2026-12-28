@@ -12,7 +12,9 @@ use super::super::light::Lit;
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
 use super::super::{Stage3dScene, SUBPIXEL};
-use super::{build_pipeline, pack_triangles, util_buffer, Crop, Material, PipelineSpec, TOON};
+use super::{
+    build_pipeline, flat_linear, pack_triangles, util_buffer, Crop, Material, PipelineSpec, TOON,
+};
 
 /// The shadow map's depth format.
 const SHADOW: TextureFormat = TextureFormat::Depth32Float;
@@ -218,9 +220,12 @@ impl LitFrame {
             let world = &inputs.world[drawable];
             for (i, v) in corners.iter().enumerate() {
                 let material = &mut materials[v.material as usize];
-                if material.kind == TOON {
-                    material.tint[..3].copy_from_slice(&lit.diffuse[drawable]);
-                }
+                let linear = if material.kind == TOON {
+                    lit.diffuse[drawable]
+                } else {
+                    flat_linear(material.data)
+                };
+                material.tint[..3].copy_from_slice(&linear);
                 let at = tri.v[i] as usize * 3;
                 let position = &world[at..at + 3];
                 lit_vertices.push(LitVertex {

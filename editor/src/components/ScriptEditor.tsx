@@ -646,7 +646,6 @@ export function ScriptEditor({
     await refreshNarration();
     setTryingVoice(false);
   };
-  /** Opens the list of voices. */
   const chooseVoice = () => {
     voiceList.current?.focus();
     voiceList.current?.showPicker();
