@@ -1,7 +1,7 @@
 /**
  * File Description: The root postinstall, dependency-free so Node or Bun can run it. It installs editor/ with the package
  * manager that is installing the root (bun by default, npm on the npm path of scripts/toolchain.ts), then writes the
- * generated film shadows on that same runtime, so `bun install` never calls npm and `npm ci` never calls bun.
+ * bundled SVG artwork on that same runtime, so `bun install` never calls npm and `npm ci` never calls bun.
  * Inputs and outputs: npm_config_user_agent (set by bun install and npm ci) -> editor/node_modules installed and the
  * generated files written; exit code 1 when either command fails.
  * Used by: the postinstall script of package.json (bun install, npm ci, the Dockerfile).

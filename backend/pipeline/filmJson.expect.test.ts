@@ -14,7 +14,6 @@ import { expectFile } from "../testSupport/expectFile";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import { readFilm } from "./filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { FILMS_DIR } from "./generatedFiles";
 
 const SLUG = "expect-film-json-probe";
 
@@ -28,6 +27,5 @@ test("writeFilm writes the reviewed film.json for a fixture film and readFilm re
     assert.equal(onDisk, JSON.stringify(written, null, 2), "film.json is the validated film, two-space JSON");
   } finally {
     fs.rmSync(path.join(getVideosDir(), SLUG), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${SLUG}.ts`), { force: true });
   }
 });

@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test, { after, before } from "node:test";
-import { FILMS_DIR } from "./pipeline/generatedFiles";
 import { MIN_SCENE_DURATION_SEC } from "../src/dl/schema";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
@@ -25,7 +24,6 @@ import { VcdUnavailableError } from "./vcdClient";
 import { VoiceSynthesisError } from "./voiceSynthesis";
 
 const videosDir = path.resolve(".tmp", `voiceover-route-${process.pid}`);
-const slugs = new Set<string>();
 let server: Awaited<ReturnType<typeof startEditor>>;
 let previousOptions: string | undefined;
 
@@ -40,7 +38,6 @@ after(() => {
   if (previousOptions === undefined) delete process.env.NODE_OPTIONS;
   else process.env.NODE_OPTIONS = previousOptions;
   server?.stop();
-  for (const slug of slugs) fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
   fs.rmSync(videosDir, { recursive: true, force: true });
 });
 
@@ -58,7 +55,6 @@ async function ask(baseUrl: string, body: Record<string, unknown>) {
 
 // Puts a film of four scenes into the package, as the Studio has it before a voice is made.
 function seedFilm(slug: string): void {
-  slugs.add(slug);
   const dir = path.join(videosDir, slug);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify({ ...loadFixtureFilm("fixture-canvas-a"), id: slug }, null, 2));

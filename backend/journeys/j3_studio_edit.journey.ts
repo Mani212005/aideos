@@ -27,14 +27,12 @@ import { LOAD_BALANCER_SCREENPLAY } from "../testSupport/loadBalancerScreenplay"
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
 
-const ROOT = path.resolve(__dirname, "../..");
 const AI_SLUG = "journey-ai-edit";
 const NEW_SLUG = "journey-new-project";
 const NEW_ACCENT = "#ff5500";
 
-/** Runs `body` against a live studio on a throwaway videos folder, then restores the env, the generated shadows and the processes. */
+/** Runs `body` against a live studio on a throwaway videos folder, then restores the environment and stops the processes. */
 async function withStudio(
-  slugs: string[],
   body: (studio: { page: StudioPage; url: string; videosDir: string; serverLog: () => string }) => Promise<void>,
   cwd?: string,
 ): Promise<void> {
@@ -59,7 +57,6 @@ async function withStudio(
   } finally {
     await page?.close();
     server?.stop();
-    for (const slug of slugs) fs.rmSync(path.join(ROOT, "src/dl/films", `${slug}.ts`), { force: true });
     if (envBefore === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
     else process.env.AIDEOS_VIDEOS_DIR = envBefore;
     fs.rmSync(videosDir, { recursive: true, force: true });
@@ -93,7 +90,7 @@ async function waitForSaved(page: StudioPage): Promise<void> {
 }
 
 journey("J3 studio: Look keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     await openProject(page, url, AI_SLUG, "look");
     await page.waitFor(`document.querySelector('select[aria-label="Shot"]')`, "the Look shot selector");
     const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
@@ -112,7 +109,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
   const calls = installFakeClaude(path.join(ctx.workDir, "bin"));
   const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "bin"));
   try {
-    await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
+    await withStudio(async ({ page, url, videosDir, serverLog }) => {
       const filmFile = path.join(videosDir, AI_SLUG, "film.json");
       const accentOnDisk = () => (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent.toLowerCase();
       const accentBefore = accentOnDisk();
@@ -174,7 +171,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
 });
 
 journey("J3 studio: the film is always whole, as large as the space allows, with its controls under it and nothing over it", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     type Box = { left: number; top: number; right: number; bottom: number };
     const boxOf = (selector: string) => page.eval<Box>(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('${selector}').getBoundingClientRect())`);
     const PICTURE = "[data-film-picture]";
@@ -263,7 +260,7 @@ journey("J3 studio: the film is always whole, as large as the space allows, with
 });
 
 journey("J3 studio: deleting a scene of a film with sound effects saves, and so does every edit after it", async () => {
-  await withStudio([AI_SLUG], async ({ page, url }) => {
+  await withStudio(async ({ page, url }) => {
     // The owner's film had an effect on its end card; the first scene's place stays empty after the delete, so the end card does not move.
     const stored = readFilm(AI_SLUG)!;
     // The first scene in two halves: the film stays long enough without one of them, and as long as its voice before that.
@@ -300,7 +297,7 @@ journey("J3 studio: deleting a scene of a film with sound effects saves, and so 
 });
 
 journey("J3 studio: a film is picked by its title and picture, opens as a film with its own address, and shows the scene that is chosen", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     await page.goto(`${url}#films`);
     const card = `document.querySelector('[data-testid="films-home"] [data-film="${AI_SLUG}"]')`;
     await page.waitFor(`${card}?.innerText.includes("Journey studio")`, "the film by its title");
@@ -341,7 +338,7 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
 journey("J3 studio: a new project's script saves to disk and is still there after a reload", async (ctx) => {
   // Without any maker the owner starts by hand. With one, Start gives the film to the team, and a real maker would work on it.
   const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "nobody"));
-  await withStudio([AI_SLUG, NEW_SLUG], async ({ page, url, videosDir, serverLog }) => {
+  await withStudio(async ({ page, url, videosDir, serverLog }) => {
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
 
@@ -380,7 +377,7 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
 });
 
 journey("J3 studio: the story takes no input until the stored script has loaded, then replaces it cleanly", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     // The stored script's answer is held in flight, which is what a slow or loaded server looks like to a user.
     const releaseScript = await page.hold("GET", `/api/scripts/${AI_SLUG}`);
     await openProject(page, url, AI_SLUG, "script");
@@ -400,7 +397,7 @@ journey("J3 studio: the story takes no input until the stored script has loaded,
 });
 
 journey("J3 studio: an edit made while the connection is down saves itself when the connection returns", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+  await withStudio(async ({ page, url, videosDir }) => {
     const filmFile = path.join(videosDir, AI_SLUG, "film.json");
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
@@ -432,7 +429,7 @@ journey("J3 studio: an edit made while the connection is down saves itself when 
 });
 
 journey("J3 studio: an edit made just before the page closes is saved", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+  await withStudio(async ({ page, url, videosDir }) => {
     const filmFile = path.join(videosDir, AI_SLUG, "film.json");
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");

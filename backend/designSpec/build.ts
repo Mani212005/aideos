@@ -2,7 +2,7 @@
  * File Description: `aideos design build` - turns videos/<id>/design/design.json into the film.
  * Reads the spec and the measured narration, resolves each declared picture to its pinned file in the picture
  * cache (never generating one), compiles the scene, runs the design check, and only
- * writes film.json (through filmStore, so its shadow module lands with it) when the check passes,
+ * writes film.json through filmStore when the check passes,
  * so a broken design never replaces a working film. The first build saves the undesigned film as
  * design/base-film.json and every build starts from it. Edits made to the film since the last build are put back into
  * the new one; a build that changes the same thing as such an edit is refused and says so. Every outcome is recorded in

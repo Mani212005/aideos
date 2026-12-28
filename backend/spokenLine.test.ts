@@ -17,7 +17,7 @@ import type { LineSynthesizer } from "./endCard/voice";
 import { RespeakError } from "./filmRespeak";
 import { afterFailedBuild } from "./mcp/filmFileTools";
 import { distributeWordTimings, encodeWav, type TimedWord } from "./pcm";
-import { FILMS_DIR, readStoredFilm, writeFilm } from "./pipeline/filmStore";
+import { readStoredFilm, writeFilm } from "./pipeline/filmStore";
 import { attachVoiceBoothTake } from "./audio/voiceBooth/attachTake";
 import { planSpokenLine, speakLine } from "./spokenLine";
 import { describeChange } from "./studioChat/changes";
@@ -33,7 +33,6 @@ const LINE = "One foggy night he counted a ship that nobody else saw. It had one
 // The stored film under its own id, with a voice that can be cut, built once so that the build has a record of it.
 function keeper(t: test.TestContext) {
   const { id, pkg } = filmFrom(t, STORED, "spoken-line");
-  t.after(() => fs.rmSync(path.join(FILMS_DIR, `${id}.ts`), { force: true }));
   // Its first scene is named after the film and keeps that name. Its music and its sound are ones a test has.
   const sounds: Record<string, string> = { "mk-184": "test-music-a", "hit-soft": "test-sfx-impact" };
   for (const file of ["film.json", "design/base-film.json", "design/unedited-film.json", "design/look.json", "design/design.json"].map((name) => path.join(pkg, name))) {

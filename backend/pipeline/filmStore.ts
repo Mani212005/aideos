@@ -4,8 +4,8 @@
  * on disk stays; changeFilm then makes the same change again on the newer film, unless both touched the same place.
  * Beside a designed film lies design/unedited-film.json: the film as AIDeos would have it if nobody had edited it. A
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
- * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
- * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json and src/dl/films shadow, or StaleFilmError; slug -> Film and its revision.
+ * A film.json that exists but does not parse is an error (CorruptFilmError).
+ * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json, or StaleFilmError; slug -> Film and its revision.
  * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
  *
  * Personal packages live in videos/ (or AIDEOS_VIDEOS_DIR), with examples/ as a read-only fallback.
@@ -29,12 +29,13 @@ import { withoutBeatTiming } from "../beatTiming/record";
 import { followVoiceVersion } from "../voiceVersions";
 import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, withUncutArtwork, type KeptEdits, type WrittenDesign } from "../filmEdits";
 import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
-import { ROOT, FILMS_DIR, FILM_ID, filmModule, ensureGenerated } from "./generatedFiles";
+import { SAFE_ID as FILM_ID } from "../studioRequest";
 import { sleepSync } from "../proc";
 import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
 import { slugify as slugifyText } from "../scriptIntake";
 
-export { ROOT, FILMS_DIR, FILM_ID, ensureGenerated };
+export { REPO_ROOT as ROOT } from "../paths";
+export { FILM_ID };
 
 /** Where new packages are written: AIDEOS_VIDEOS_DIR, else <root>/videos (gitignored), as it was when this module loaded; `packageDir` follows the live value. */
 export const VIDEOS_DIR = getVideosDir();
@@ -50,7 +51,7 @@ export function packageDir(slug: string): string {
   return path.join(getVideosDir(), slug);
 }
 
-/** A package's film.json exists but is not valid JSON. Readers refuse it rather than serve the older generated shadow. */
+/** A package's film.json exists but is not valid JSON. */
 export class CorruptFilmError extends Error {
   readonly slug: string;
   readonly file: string;
@@ -309,19 +310,12 @@ function writeChecked(slug: string, film: Film, options: WriteFilmOptions, curre
     beforeWrite: () => options.beforeWrite?.(validated),
     afterWrite: () => {
       noteFilmWrite(dir, contents);
-      writeGeneratedFilm(slug, validated);
       recordUnedited(slug, current?.film ?? null, validated, options);
       if (options.baseFilm) writeJsonAtomic(path.join(dir, "design/base-film.json"), options.baseFilm);
     },
   });
   traceBus.notifyFilmUpdated(slug, validated);
   return validated;
-}
-
-// Refreshes the generated copy used by the renderer.
-function writeGeneratedFilm(slug: string, film: Film): void {
-  fs.mkdirSync(FILMS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film), "utf8");
 }
 
 /**
@@ -338,7 +332,6 @@ export function undoFilm(slug: string, earlier: { text: string; handEdited: bool
     throw error;
   }
   if (!earlier.handEdited) noteFilmWrite(packageDir(slug), earlier.text);
-  writeGeneratedFilm(slug, film);
   traceBus.notifyFilmUpdated(slug, film);
 }
 

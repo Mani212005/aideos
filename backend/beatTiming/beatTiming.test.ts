@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { Command } from "commander";
 import { mixSections } from "../../src/dl/audio/sectionMixer";
 import { buildTimeline } from "../../src/dl/camera";
@@ -18,7 +18,7 @@ import { beatFilePath } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { prepareDefaultSoundtrack, scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { buildDesign } from "../designSpec/build";
-import { changeFilm, FILMS_DIR, readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
+import { changeFilm, readFilm, readStoredFilm, remakeFilm, writeFilm } from "../pipeline/filmStore";
 import { recordReelStatus } from "../reelCut/build";
 import { readReelFilm, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
@@ -166,8 +166,6 @@ test("on: the last track keeps its place, so the film still closes on its last n
   const forced: Film = { ...on, soundtrack: { ...on.soundtrack!, sections: on.soundtrack!.sections.map((section, i, all) => (i === all.length - 1 ? { ...section, beatShiftFrames: -12 } : section)) } };
   assert.equal(lastNote(forced), lastNote(off), "a shift saved on the last track by an earlier version is not played");
 });
-
-after(() => fs.rmSync(path.join(FILMS_DIR, `${SLUG}.ts`), { force: true }));
 
 // Puts the narrated film into an empty package, made by AIDeos and scored, with its cuts where the script puts them.
 async function storedFilm(): Promise<Film> {

@@ -31,7 +31,7 @@ function setup(): string {
   return spec;
 }
 
-// Removes the throwaway package and its generated shadow module.
+// Removes the throwaway package.
 const teardown = () => removeDemo(ID);
 
 // Runs the real design waiter and lets the fake agent advance its polling clock.

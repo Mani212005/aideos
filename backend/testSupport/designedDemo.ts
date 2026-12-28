@@ -1,6 +1,6 @@
 /**
- * File Description: A throwaway copy of the designed demo package, for tests that build a design again: copied under its own id with the film's paths pointed at the copy, and removed with its generated shadow module afterwards.
- * Inputs and outputs: a throwaway film id -> the copy's folder in the test videos folder; the same id -> the copy and its shadow removed and the artwork index regenerated.
+ * File Description: A throwaway copy of the designed demo package, for tests that build a design again: copied under its own id with the film's paths pointed at the copy, and removed afterwards.
+ * Inputs and outputs: a throwaway film id -> the copy's folder in the test videos folder; the same id -> the copy removed and the artwork index regenerated.
  * Used by: backend/designSpec/motionRequests.test.ts, backend/designSpec/buildRecord.test.ts.
  */
 
@@ -30,7 +30,7 @@ export function copyDesignedDemo(id: string): string {
   return pkg;
 }
 
-/** Removes the throwaway package and its generated shadow module, and regenerates the committed artwork index without it. */
+/** Removes the throwaway package, and regenerates the committed artwork index without it. */
 export function removeDemo(id: string): void {
   removeFilmPackage(id);
   buildSvgSources();

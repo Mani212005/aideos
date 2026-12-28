@@ -83,7 +83,6 @@ const LEGACY_FILM_PATHS = [
   "backend/lookPlan/render.ts",
   "backend/mcp/designTools.ts",
   "backend/pictures/commands.ts",
-  "backend/pipeline/generatedFiles.ts",
   "backend/reelCut/brief.ts",
   "backend/reelCut/build.ts",
   "backend/reelCut/keptLook.ts",

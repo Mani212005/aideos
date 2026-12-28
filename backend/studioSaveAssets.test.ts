@@ -10,7 +10,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { startEditor } from "./testSupport/studioDriver";
-import { FILMS_DIR, readActiveFilmSource, restoreActiveFilmSource } from "./pipeline/filmStore";
 import { ensureFixtureAudio } from "./testSupport/fixtureAudio";
 
 const FILM_ID = "asset-guard-live";
@@ -37,7 +36,6 @@ function filmWithAudio(src: string) {
 test("Live Studio save refuses a film that names a missing media file and saves one that names a real file", async () => {
   ensureFixtureAudio();
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-save-assets-"));
-  const activeFilmBefore = readActiveFilmSource();
   const server = await startEditor(videosDir);
   const origin = new URL(server.url).origin;
   const save = (film: unknown) =>
@@ -68,8 +66,6 @@ test("Live Studio save refuses a film that names a missing media file and saves 
     assert.equal(select.status, 404);
   } finally {
     server.stop();
-    restoreActiveFilmSource(activeFilmBefore);
-    fs.rmSync(path.join(FILMS_DIR, `${FILM_ID}.ts`), { force: true });
     fs.rmSync(videosDir, { recursive: true, force: true });
   }
 });

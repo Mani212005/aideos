@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { changedParts, readFilm, readPackageRevision, restoreFilmFile } from "../pipeline/filmStore";
-import { ensureGenerated } from "../pipeline/generatedFiles";
+import { buildSvgSources } from "../scene/buildSvgSources";
 import type { Film } from "../../src/dl/schema";
 import { allCheckDir, AllCheckError, type CheckFormat, type FormatRoundRecord } from "./types";
 import { spawnSyncBounded } from "../proc";
@@ -76,7 +76,7 @@ export function backupPath(slug: string, round: number): string {
   return path.join(allCheckDir(slug), "backups", `film.round-${round}.json`);
 }
 
-// Restores film.json and the reel package from the backup taken at the start of a round, then regenerates render shadows.
+// Restores film.json and the reel package from the backup taken at the start of a round, then refreshes the artwork index.
 export function rollbackFilm(slug: string, round: number): string {
   const backup = backupPath(slug, round);
   if (!fs.existsSync(backup)) throw new AllCheckError(`no backup for round ${round} (${backup})`);
@@ -85,7 +85,7 @@ export function rollbackFilm(slug: string, round: number): string {
   const reelDir = path.join(resolvePackageDir(slug), "reel");
   fs.rmSync(reelDir, { recursive: true, force: true });
   if (fs.existsSync(reelBackup)) fs.cpSync(reelBackup, reelDir, { recursive: true });
-  ensureGenerated();
+  buildSvgSources();
   return backup;
 }
 
