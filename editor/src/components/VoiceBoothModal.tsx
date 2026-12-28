@@ -18,6 +18,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { useBoothMicrophone } from "./useBoothMicrophone";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
 import { takeRecording } from "../state/narration";
@@ -195,12 +196,6 @@ export function VoiceBoothModal({
   const [voiceTrackActive, setVoiceTrackActive] = useState(false);
   const [activeWordIndex, setActiveWordIndex] = useState(0);
 
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
-  const [micLevel, setMicLevel] = useState(0);
-  const [roomNoiseMode, setRoomNoiseMode] = useState<"quiet" | "busy">("quiet");
-  const [micError, setMicError] = useState<string | null>(null);
-
   const [processing, setProcessing] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
@@ -211,14 +206,7 @@ export function VoiceBoothModal({
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const isRecordingRef = useRef(false);
-  const rafRef = useRef<number | null>(null);
-  const timerRef = useRef<number | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
   const lastScrolledLineRef = useRef<number>(-1);
@@ -243,6 +231,30 @@ export function VoiceBoothModal({
     return grouped;
   }, [activeDeck, tokens]);
   const activeLineIndex = tokens[activeWordIndex]?.lineIndex ?? 0;
+
+  // Stops whichever live voice tracking is running.
+  const stopVoiceTracking = useCallback(() => {
+    stopFollowRef.current?.();
+    stopFollowRef.current = null;
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onend = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      try {
+        rec.stop();
+      } catch {
+        // Ignore already-stopped recognition instances.
+      }
+    }
+    setVoiceTrackActive(false);
+  }, []);
+
+  const {
+    isRecording, isRecordingRef, mediaStreamRef, recordElapsedSec, micLevel,
+    roomNoiseMode, setRoomNoiseMode, micError, setMicError, startCapture, stopRecording,
+  } = useBoothMicrophone(open, stopVoiceTracking);
 
   // Sync script text when opening the modal for a film.
   useEffect(() => {
@@ -274,7 +286,7 @@ export function VoiceBoothModal({
       setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId]);
+  }, [open, filmId, setMicError]);
 
   // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
   useEffect(() => {
@@ -300,7 +312,7 @@ export function VoiceBoothModal({
     return () => {
       current = false;
     };
-  }, [open]);
+  }, [open, isRecordingRef]);
 
   // Loads the on-device recognizer as soon as the recording step opens; a failure is reported when the take starts.
   useEffect(() => {
@@ -309,25 +321,6 @@ export function VoiceBoothModal({
     void getReadyToFollow(abort.signal).catch(() => {});
     return () => abort.abort();
   }, [open, step, trackingMode]);
-
-  // Stops whichever live voice tracking is running.
-  const stopVoiceTracking = useCallback(() => {
-    stopFollowRef.current?.();
-    stopFollowRef.current = null;
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onend = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      try {
-        rec.stop();
-      } catch {
-        // Ignore already-stopped recognition instances.
-      }
-    }
-    setVoiceTrackActive(false);
-  }, []);
 
   // Starts following the voice the chosen way, matched forward-only against the teleprompter script tokens. A failure never switches to a service the reader did not choose.
   const startVoiceTracking = useCallback((mode: TrackingMode) => {
@@ -400,7 +393,7 @@ export function VoiceBoothModal({
       setTrackingMode("cadence");
       setVoiceTrackActive(false);
     }
-  }, [stopVoiceTracking, tokens]);
+  }, [stopVoiceTracking, tokens, mediaStreamRef, isRecordingRef]);
 
   // Runs smooth WPM cadence auto-scroll when in fallback cadence mode while recording.
   useEffect(() => {
@@ -412,35 +405,6 @@ export function VoiceBoothModal({
     }, msPerWord);
     return () => window.clearInterval(id);
   }, [step, isRecording, trackingMode, cadencePaused, cadenceWpm, tokens.length]);
-
-  // Tears down active microphone stream, analyser RAF loop, speech recognition, and recording timer.
-  const stopAudioHardware = useCallback(() => {
-    isRecordingRef.current = false;
-    stopVoiceTracking();
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-    if (mediaStreamRef.current) {
-      for (const track of mediaStreamRef.current.getTracks()) track.stop();
-      mediaStreamRef.current = null;
-    }
-    setMicLevel(0);
-  }, [stopVoiceTracking]);
-
-  // Clean up mic hardware whenever modal closes or unmounts.
-  useEffect(() => {
-    if (!open) stopAudioHardware();
-    return () => stopAudioHardware();
-  }, [open, stopAudioHardware]);
 
   // Shows a processed take of its kind in the preview step.
   const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
@@ -568,90 +532,12 @@ export function VoiceBoothModal({
     beginReading("record-long");
   }, [beginReading]);
 
-  // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
-  const startRecording = useCallback(async () => {
+  // A recording follows the selected deck and becomes a take of that kind.
+  const startRecording = useCallback(() => {
     if (isRecording || processing) return;
-    setMicError(null);
     setCadencePaused(false);
-    try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-        throw new Error("Microphone recording is unavailable in this browser. Use Upload Audio below.");
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: { ideal: 48000 },
-          channelCount: { ideal: 1 },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      mediaStreamRef.current = stream;
-
-      const audioCtx = new AudioContext();
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 1024;
-      source.connect(analyser);
-
-      const samples = new Float32Array(analyser.fftSize);
-      const noiseFloorReadings: number[] = [];
-      const pollLevel = () => {
-        analyser.getFloatTimeDomainData(samples);
-        let sumSq = 0;
-        for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
-        const rms = Math.sqrt(sumSq / samples.length);
-        setMicLevel(Math.min(1, rms * 6.5));
-        if (noiseFloorReadings.length < 18) {
-          noiseFloorReadings.push(rms);
-          if (noiseFloorReadings.length === 18) {
-            const avgFloor = noiseFloorReadings.reduce((a, b) => a + b, 0) / noiseFloorReadings.length;
-            setRoomNoiseMode(avgFloor > 0.025 ? "busy" : "quiet");
-          }
-        }
-        rafRef.current = requestAnimationFrame(pollLevel);
-      };
-      rafRef.current = requestAnimationFrame(pollLevel);
-
-      chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        stopAudioHardware();
-        setIsRecording(false);
-        void uploadAndProcessTake(blob, activeTakeKind);
-      };
-
-      recorder.start();
-      isRecordingRef.current = true;
-      setIsRecording(true);
-      setRecordElapsedSec(0);
-      startVoiceTracking(trackingMode);
-      timerRef.current = window.setInterval(() => {
-        setRecordElapsedSec((prev) => prev + 1);
-      }, 1000);
-    } catch (err) {
-      stopAudioHardware();
-      setIsRecording(false);
-      setMicError(err instanceof Error ? err.message : "Microphone permission denied. Use Upload Audio below.");
-    }
-  }, [isRecording, processing, stopAudioHardware, uploadAndProcessTake, activeTakeKind, trackingMode, startVoiceTracking]);
-
-  // Stops the active MediaRecorder session and triggers auto-clean + Studio Polish.
-  const stopRecording = useCallback(() => {
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      rec.stop();
-    } else {
-      stopAudioHardware();
-      setIsRecording(false);
-    }
-  }, [stopAudioHardware]);
+    return startCapture(() => startVoiceTracking(trackingMode), (blob) => void uploadAndProcessTake(blob, activeTakeKind));
+  }, [isRecording, processing, startCapture, startVoiceTracking, trackingMode, uploadAndProcessTake, activeTakeKind]);
 
   // Handles keyboard shortcuts (R = record/stop, Space = pause/resume cadence scroll, Escape = close).
   useEffect(() => {
