@@ -496,7 +496,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   let clips = 0;
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
-  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
+  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats, context.captionPlacementSource));
   const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
