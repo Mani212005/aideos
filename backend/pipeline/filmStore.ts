@@ -139,8 +139,13 @@ export function readFilm(slug: string): Film | null {
 
 /** Loads the film that is in its folder. The generated copy outlives a deleted folder, and what was edited in a deleted film is gone with it. */
 export function readPackageFilm(slug: string): Film | null {
+  return readPackageRevision(slug)?.film ?? null;
+}
+
+/** A generated copy may still be readable after a move, but it cannot authorize a save. */
+export function readPackageRevision(slug: string): StoredFilm | null {
   const stored = readStoredFilm(slug);
-  return stored?.source === "package" ? stored.film : null;
+  return stored?.source === "package" ? stored : null;
 }
 
 /** A write was based on a film that is no longer the one on disk. Nothing was written: the film on disk stays as it is. */
@@ -150,9 +155,11 @@ export class StaleFilmError extends Error {
   readonly both: string[];
 
   // Says in plain words what happened, that nothing was lost, and what to do.
-  constructor(name: string, both: string[] = []) {
-    super(
-      (both.length > 0
+  constructor(name: string, reason: string[] | "missing" = []) {
+    const both = reason === "missing" ? [] : reason;
+    super(reason === "missing"
+      ? `film.json for "${name}" is missing. Nothing was written. If the file or its folder moved, put it back or reopen the film in its new location.`
+      : (both.length > 0
         ? `"${name}" was changed by someone else while this edit was being made, and both changed the same thing: ${both.join(", ")}.`
         : `"${name}" was changed by someone else while this edit was being made.`) +
       " Nothing was written, so the other change is safe. Read the film again, and make this edit again if it is still wanted.",
@@ -160,6 +167,11 @@ export class StaleFilmError extends Error {
     this.name = "StaleFilmError";
     this.both = both;
   }
+}
+
+// A missing revision after a read means the file disappeared, not that somebody edited it.
+function checkRevision(name: string, base: string | null, current: string | null): void {
+  if (decideSave(base, current) === "stale") throw new StaleFilmError(name, current === null ? "missing" : []);
 }
 
 /** How a film write is attributed and guarded. */
@@ -228,7 +240,7 @@ export function replaceFilmFile(
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   withFilmLock(dir, () => {
-    if (decideSave(baseRev, currentRev()) === "stale") throw new StaleFilmError(name);
+    checkRevision(name, baseRev, currentRev());
     beforeWrite?.();
     const temp = path.join(dir, `.film.${process.pid}.${Date.now().toString(36)}.tmp`);
     try {
@@ -291,8 +303,8 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
  * never lands on disk half-applied. A film that has changed since `baseRev` stays: StaleFilmError.
  */
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
-  const current = readStoredFilm(slug);
-  if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
+  const current = readPackageRevision(slug);
+  checkRevision(slug, options.baseRev, current?.rev ?? null);
   // Undo in the Studio saves an earlier film: its own narration comes back with it, before the film is measured against it.
   const takeVoiceBack = options.owner && current ? followVoiceVersion(packageDir(slug), current.film, film) : null;
   try {
@@ -315,7 +327,7 @@ function writeChecked(slug: string, film: Film, options: WriteFilmOptions, curre
   const contents = JSON.stringify(validated, null, 2);
   replaceFilmFile(path.join(dir, "film.json"), contents, options.baseRev, {
     name: slug,
-    currentRev: () => readStoredFilm(slug)?.rev ?? null,
+    currentRev: () => filmFileRevision(filmFilePath(slug)),
     beforeWrite: () => options.beforeWrite?.(validated),
     afterWrite: () => {
       noteFilmWrite(dir, contents);
@@ -408,7 +420,7 @@ export async function changeFilm(slug: string, change: (film: Film) => Film | Pr
       if (others.size > 0) onOthersKept?.([...others]);
       return written;
     } catch (error) {
-      const now = error instanceof StaleFilmError && error.both.length === 0 ? readStoredFilm(slug) : null;
+      const now = error instanceof StaleFilmError && error.both.length === 0 ? readPackageRevision(slug) : null;
       if (!now) throw error;
       for (const part of changedParts(from.film, now.film, planned)) others.add(part);
       const both = mine.filter((part) => others.has(part));
@@ -476,8 +488,8 @@ export function withEdits(slug: string, current: Film, remade: Film, { undesigne
  */
 export function remakeFilm(slug: string, compiled: Film): RemadeFilm {
   for (let attempt = 1; ; attempt++) {
-    const stored = readStoredFilm(slug);
-    const edited = stored?.source === "package" ? stored.film : null;
+    const stored = readPackageRevision(slug);
+    const edited = stored?.film ?? null;
     const made = edited ? withEdits(slug, edited, compiled, { undesigned: true }) : { film: compiled, current: compiled, unedited: compiled, kept: [], clashes: [], guessed: false, replaced: [] };
     if (made.clashes.length > 0) {
       throw new EditClashError(slug, made.clashes, "Put the version you want into the script or the settings of this run, or undo the edit in the Studio, and run it again.");
@@ -487,7 +499,7 @@ export function remakeFilm(slug: string, compiled: Film): RemadeFilm {
     try {
       return { ...made, film: writeFilm(slug, made.film, { owner: false, protectHandEdits: true, baseRev: stored?.rev ?? null, uneditedFilm }) };
     } catch (error) {
-      if (!(error instanceof StaleFilmError) || attempt === CHANGE_ATTEMPTS) throw error;
+      if (!(error instanceof StaleFilmError) || attempt === CHANGE_ATTEMPTS || !hasFilm(slug)) throw error;
     }
   }
 }
