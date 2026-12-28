@@ -16,7 +16,7 @@
  * and a growing drift between the narration and the visuals describing it.
  */
 
-import { callerWorkingDirectory, REPO_ROOT as repositoryRoot } from "./paths";
+import { callerWorkingDirectory, REPO_ROOT } from "./paths";
 
 import * as fs from "fs/promises";
 import * as path from "path";
@@ -74,26 +74,6 @@ import {
   type SegmentAudioInfo,
   type TimedWord,
 } from "./pcm";
-
-export { trimSilence, CHAPTER_BREATH_GAP_MS } from "./pcm";
-export { detectChapterStartsFromScript } from "./scriptIntake";
-export { splitIntoSentences, splitSentencesForTTS, checkNarrationFlow, NarrationFlowError } from "./narrationFlow";
-export {
-  toSpokenForm,
-  checkNarrationPronunciation,
-  DEFAULT_PRONUNCIATION_LEXICON,
-  PronunciationCheckError,
-  PronunciationAsrUnavailableError,
-  narrationLineNotes,
-} from "./narrationPronunciation";
-export {
-  applyNarrationCleanup,
-  NarrationCleanupError,
-  narrationCleanupFingerprint,
-  resolveNarrationCleanupConfig,
-  NARRATION_CLEANUP_ENV,
-  NARRATION_CLEANUP_CMD_ENV,
-} from "./narrationCleanup";
 
 /** A narrated word with its offsets in seconds (the shared TimedWord). */
 export type WordInfo = TimedWord;
@@ -409,14 +389,14 @@ async function synthesizeSegments(
 function mergeShortSegments(
   segmentChunks: PcmChunk[][],
   durations: number[],
-): PcmChunk[][] | null {
+): { merged: PcmChunk[][]; target: number } | null {
   const shortIdx = durations.findIndex((d) => d < SCHEMA_MIN_DUR);
   if (shortIdx < 0 || segmentChunks.length < 2) return null;
   const target = shortIdx > 0 ? shortIdx - 1 : 0;
   const merged = segmentChunks.map((c) => c.slice());
   merged[target] = [...merged[target], ...merged[target + 1]];
   merged.splice(target + 1, 1);
-  return merged;
+  return { merged, target };
 }
 
 // Lists every sentence placement of an assembled narration as a flow-check span, in timeline order.
@@ -649,11 +629,9 @@ export async function produceAudioPipeline(
 
   let assembled = assembleSegments(segmentChunks, assembleOptions);
   for (;;) {
-    const shortIdx = assembled.segments.findIndex((s) => s.durationSec < SCHEMA_MIN_DUR);
-    if (shortIdx < 0 || segmentChunks.length < 2) break;
-    const target = shortIdx > 0 ? shortIdx - 1 : 0;
-    const merged = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
-    if (!merged) break;
+    const short = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
+    if (!short) break;
+    const { merged, target } = short;
     console.error(`[narration] a segment fell under ${SCHEMA_MIN_DUR}s; merging it into its neighbour`);
     segmentChunks = merged;
     if (chapterStarts && chapterStarts.length > target + 1) {
@@ -768,7 +746,6 @@ export function buildFilmFromAudioResult(
   const slug = slugify(title).slice(0, 48) || "produced-film";
 
   const numShots = audioResult.segments.length;
-  // Create 2-6 concept entities reflecting screenplay structure
   const conceptEntities: ConceptEntity[] = audioResult.segments.slice(0, Math.min(8, Math.max(3, numShots))).map((seg, i) => {
     const words = seg.text.replace(/[^\p{L}\p{N}\p{M}\s-]/gu, "").split(/\s+/).filter(Boolean);
     const label = words.slice(0, 3).join(" ") || `Concept ${i + 1}`;
@@ -832,17 +809,10 @@ export interface RetimedAudioResult {
   durationSec: number;
 }
 
-/**
- * Repo root, resolved from this module's own location rather than `process.cwd()`. The editor's
- * dev server is launched with `cd editor && npm run dev`, so its cwd is `editor/`, not the repo
- * root the pipeline CLI and tests run from; a cwd-only lookup silently failed to find any footage
- * asset (audio peaks, transcription) whenever the source was resolved from inside the editor.
- */
-const REPO_ROOT = repositoryRoot;
-
 /** Resolve an audio source URL or file reference to an absolute path on disk. */
 export function resolveAudioSourcePath(src: string): string {
   const cleanSrc = src.split("?")[0].split("#")[0];
+  // The repo root comes from this module's own location, not process.cwd(): the editor dev server runs from editor/, so a cwd-only lookup found no footage asset.
   const bases = [callerWorkingDirectory(), REPO_ROOT];
   const candidates = [path.resolve(cleanSrc)];
   for (const base of bases) {
@@ -937,32 +907,14 @@ export function retimeAudioSync(
 
 /** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically; `cacheDir` writes them to that folder instead of the working directory's `.tmp_audio`. */
 export function ensureRetimedAudio(film: Film, options: { cacheDir?: string } = {}): void {
-  if (film.voiceover?.src && film.voiceover.speed && Math.abs(film.voiceover.speed - 1.0) > 0.001) {
-    try {
-      retimeAudioSync(film.voiceover.src, film.voiceover.speed, options);
-    } catch {
-      // Best-effort pre-render
-    }
-  }
-  if (film.audioClips) {
-    for (const clip of film.audioClips) {
-      if (clip.src && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
-        try {
-          retimeAudioSync(clip.src, clip.speed, options);
-        } catch {
-          // Best-effort pre-render
-        }
-      }
-    }
-  }
   // The native mixer plays an imported clip's own sound track at its speed from this copy (backend/renderIr/emitClipLanes.ts).
-  for (const clip of film.videoClips ?? []) {
-    if (clip.src && !clip.muted && clip.speed && Math.abs(clip.speed - 1.0) > 0.001) {
-      try {
-        retimeAudioSync(clip.src, clip.speed, options);
-      } catch {
-        // Best-effort pre-render: a clip with no sound track has nothing to retime
-      }
+  const tracks = [film.voiceover, ...(film.audioClips ?? []), ...(film.videoClips ?? []).filter((clip) => !clip.muted)];
+  for (const track of tracks) {
+    if (!track?.src || !track.speed || Math.abs(track.speed - 1.0) <= 0.001) continue;
+    try {
+      retimeAudioSync(track.src, track.speed, options);
+    } catch {
+      // Best-effort pre-render: a clip with no sound track has nothing to retime
     }
   }
 }
