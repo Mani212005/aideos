@@ -148,9 +148,9 @@ test("caption offset math correctly shifts timestamps by segment start offset", 
 test("buildFilmFromAudioResult produces valid film JSON matching audio result", () => {
   const dummyResult = {
     segments: [
-      { text: "First shot text.", duration: 3.0, startOffset: 0, words: [], utterances: [] },
-      { text: "Second shot text.", duration: 4.0, startOffset: 3.2, words: [], utterances: [] },
-      { text: "Third shot text.", duration: 3.5, startOffset: 7.4, words: [], utterances: [] },
+      { text: "First shot text.", duration: 3.0, startOffset: 0, words: [] },
+      { text: "Second shot text.", duration: 4.0, startOffset: 3.2, words: [] },
+      { text: "Third shot text.", duration: 3.5, startOffset: 7.4, words: [] },
     ],
     shotDurations: [3.2, 4.2, 3.5],
     totalAudioDuration: 10.9,

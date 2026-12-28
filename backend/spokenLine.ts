@@ -248,7 +248,7 @@ function recordWith(pkgDir: string, now: OpenFilm, index: number, text: string, 
     const next = mine ? held.map((one, k) => (line - held.length + k === index ? oneLine(stripSpokenMarkup(text)) : one)).join(" ") : segment.text;
     const startOffset = segment.startOffset + (changed >= 0 && i > changed ? by : 0), duration = segment.duration + (mine ? by : 0);
     const words = track.words.slice(word, word += tokensOf(next).length).map((one) => ({ word: one.word, punctuated_word: wordText(one), start: Number((one.start - startOffset).toFixed(3)), end: Number((one.end - startOffset).toFixed(3)) }));
-    return { ...segment, text: next, duration, startOffset, words, ...(mine ? { utterances: [{ start: 0, end: duration, transcript: next }] } : {}) };
+    return { ...segment, text: next, duration, startOffset, words };
   });
   // The film's check stands only while the new line passed it too.
   const { pronunciationCheck } = spoken;

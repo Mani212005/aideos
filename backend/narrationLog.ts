@@ -11,7 +11,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { writeFileAtomic } from "./fsAtomic";
+import { writeFileAtomic, writeJsonAtomic } from "./fsAtomic";
 import { diffNarration, narrationLines, type NarrationChangeKind } from "./storyScript";
 
 /** Who made a narration change: the person in the studio, or the connected agent. */
@@ -69,8 +69,7 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   const lines = narrationLines(readScriptText(pkgDir));
   const log = readNarrationLog(pkgDir);
   if (!log) {
-    fs.mkdirSync(pkgDir, { recursive: true });
-    writeLog(pkgDir, { version: 1, current: lines, entries: [] });
+    writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [] });
     return [];
   }
 
@@ -79,7 +78,7 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
 
   let nextId = (log.entries[log.entries.length - 1]?.id ?? 0) + 1;
   const added: NarrationLogEntry[] = changes.map((change) => ({ id: nextId++, at: now.toISOString(), source, ...change }));
-  writeLog(pkgDir, { version: 1, current: lines, entries: [...log.entries, ...added] });
+  writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [...log.entries, ...added] });
   return added;
 }
 
@@ -91,10 +90,3 @@ export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSo
   syncNarrationLog(pkgDir, by);
 }
 
-/** Writes the log atomically so a reader never sees half a file. */
-function writeLog(pkgDir: string, log: NarrationLogFile): void {
-  const target = narrationLogPath(pkgDir);
-  const tmp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(log, null, 2), "utf8");
-  fs.renameSync(tmp, target);
-}
