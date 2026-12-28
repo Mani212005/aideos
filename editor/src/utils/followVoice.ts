@@ -4,6 +4,8 @@
  * Used by: editor/src/components/VoiceBoothModal.tsx.
  */
 
+import { answeredSentence } from "../state/ask";
+
 const ROUTE = "/api/voice-booth/follow";
 /** The recognizer reads 16 kHz audio. */
 const SAMPLE_RATE = 16_000;
@@ -41,7 +43,7 @@ export async function getReadyToFollow(signal?: AbortSignal): Promise<void> {
   });
   if (response.ok) return;
   const answer = (await response.json().catch(() => ({}))) as { error?: string };
-  throw new Error(answer.error ?? `the Studio answered ${response.status}`);
+  throw new Error(answeredSentence(response.status, answer));
 }
 
 // Packs samples as a 16-bit mono WAV in base64.
@@ -117,7 +119,7 @@ export function followVoiceOnDevice(stream: MediaStream, onReady: () => void, on
         });
         const answer = (await response.json()) as { text?: string; error?: string };
         if (stopped) return;
-        if (!response.ok) throw new Error(answer.error ?? `the Studio answered ${response.status}`);
+        if (!response.ok) throw new Error(answeredSentence(response.status, answer));
         if (answer.text) onWords(answer.text);
       } catch (error) {
         fail(error);
