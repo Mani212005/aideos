@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
-import { takeRecording, type LineToRecord, type TakenRecording } from "../state/narration";
+import { takeRecording } from "../state/narration";
+import type { LineToRecord } from "../../../backend/ownVoice";
+import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
@@ -207,7 +209,7 @@ export function VoiceBoothModal({
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
   const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
   const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
-  const [attachedByTake, setAttachedByTake] = useState<Record<string, TakenRecording>>({});
+  const [attachedByTake, setAttachedByTake] = useState<Record<string, VoiceBoothAttachResult>>({});
   const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);

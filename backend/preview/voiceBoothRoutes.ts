@@ -396,9 +396,6 @@ export async function processVoiceBoothTake(opts: {
   if (!isSafeId(opts.filmId)) {
     throw new Error("Invalid filmId");
   }
-  if (opts.takeKind !== "long" && opts.takeKind !== "short") {
-    throw new Error("takeKind must be 'long' or 'short'");
-  }
   if (opts.audioBuffer.length < 44) {
     throw new Error("Recorded audio payload is empty or too short");
   }
@@ -451,7 +448,6 @@ export async function cleanFilmNarration(opts: {
   child?: BoothChild;
 }): Promise<VoiceBoothProcessResult> {
   if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
-  if (opts.takeKind !== "long" && opts.takeKind !== "short") throw new Error("takeKind must be 'long' or 'short'");
   const pkgDir = resolvePackageDir(opts.filmId);
   const narrationPath = path.join(opts.takeKind === "long" ? pkgDir : path.join(pkgDir, "reel"), "voiceover.wav");
   const relNarration = opts.takeKind === "long" ? "voiceover.wav" : "reel/voiceover.wav";

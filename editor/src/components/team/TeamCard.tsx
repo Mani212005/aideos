@@ -11,10 +11,10 @@ import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { isOpen, type Wish } from "../../state/useFilmTeam";
 import { AnswerText } from "../chat/AnswerText";
-import { clock } from "../chat/filmWords";
 import { Goldfish, GoldfishMini } from "../Goldfish";
 import { Button, Note, cn } from "../ui";
 import { TakeRecording } from "./TakeRecording";
+import { formatTimecode } from "../../utils/time";
 
 export interface TeamCardProps {
   filmId: string;
@@ -95,7 +95,7 @@ export function TeamCard({ filmId, wish, whole, busy, onAnswer, onAgree, onStop,
           <div className="flex items-center gap-2 py-2.5 pl-4 pr-3">
             <div role="status" className="min-w-0 flex-1">
               <p className="line-clamp-2 font-semibold text-ink">{title}</p>
-              <p className="text-xs tabular-nums text-ink-soft">{jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{clock(took)}</p>
+              <p className="text-xs tabular-nums text-ink-soft">{jobs.length ? `${done} of ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} done, ` : ""}{formatTimecode(took)}</p>
             </div>
             {open && !asks[0]?.readyToExport ? <Button size="sm" onClick={() => onStop(lead)}><Square className="h-3 w-3" aria-hidden /> Stop all</Button> : null}
             {whole && (short || (!open && lead.state !== "done")) ? <Button size="sm" onClick={() => onAgain(short ? missing : "")} disabled={busy}><RotateCcw className="h-3 w-3" aria-hidden /> Go on</Button> : null}
