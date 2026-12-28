@@ -10,12 +10,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
 import { FILMS_DIR } from "../pipeline/generatedFiles";
-import { readStoredFilm, writeFilm, type WriteFilmOptions } from "../pipeline/filmStore";
+import { readPackageRevision, writeFilm, type WriteFilmOptions } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 
 // Writes a fixture film over the one on disk.
 export function writeFixtureFilm(slug: string, film: Film, options: Partial<WriteFilmOptions> = {}): Film {
-  return writeFilm(slug, film, { owner: false, baseRev: readStoredFilm(slug)?.rev ?? null, ...options });
+  return writeFilm(slug, film, { owner: false, baseRev: readPackageRevision(slug)?.rev ?? null, ...options });
 }
 
 // Removes a throwaway package and the film shadow writeFilm made for it.
