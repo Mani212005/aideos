@@ -189,7 +189,7 @@ target
         for (const key of formats) {
           console.log(`Rendering ${FORMATS[key].label}...`);
           try {
-            const extraArgs = ["--", "--channel", approved.record.channel];
+            const extraArgs = ["--", slug, "--channel", approved.record.channel];
             execFileSyncBounded(NPM, ["run", FORMATS[key].script, ...extraArgs], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
           } catch {
             throw new Error(`Render failed for the ${key} format.`);
