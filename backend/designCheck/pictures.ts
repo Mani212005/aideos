@@ -6,7 +6,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { converter } from "culori";
 import type { Film } from "../../src/dl/schema";
 import type { EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
 import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
@@ -29,6 +28,7 @@ import { placeChain, sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
+import { assetComposition, channels } from "./assetParts";
 import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
 
 /** The measured limits of the picture rules. */
@@ -98,13 +98,6 @@ export function checkProvenance(asset: EnvironmentAsset & { raster: RasterSource
     for (const problem of promptProblems(text, record.words)) findings.push({ rule: "provenance", severity: "error", where, message: `picture ${label} ${problem}.` });
   }
   return findings;
-}
-
-/** Reads a CSS colour as 0 to 255 channels, or null. */
-export function channels(css: string): [number, number, number] | null {
-  const c = converter("rgb")(css);
-  if (!c || c.r === undefined) return null;
-  return [c.r, c.g, c.b].map((v) => Math.round(Math.max(0, Math.min(1, v ?? 0)) * 255)) as [number, number, number];
 }
 
 /** The film's canvas colour (its background theme) as channels. */
@@ -227,52 +220,6 @@ export function checkPictureText(asset: EnvironmentAsset & { raster: RasterSourc
   return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture shows text nobody asked for (${strange.slice(0, 6).map((w) => `"${w.text}"`).join(", ")}); make it again, draw the label in SVG, or list the words it should show under words in the design.` }];
 }
 
-/** One SVG text label of an asset: its box in local units, its colour, its size and the chain that places it. */
-interface Label {
-  name: string;
-  box: Box;
-  color: [number, number, number];
-  fontSize: number;
-  chain: Array<{ id?: string; transform: Affine; opacity: number }>;
-}
-
-/** The text labels of an SVG asset document, cached per file version. */
-const LABEL_CACHE = new Map<string, Label[]>();
-
-/** Reads every visible `<text>` of an SVG asset with its fill (inherited), font size and ancestor chain. */
-function assetLabels(svgSource: string): Label[] {
-  const file = resolveRepoAssetPath(svgSource);
-  if (!fs.existsSync(file)) return [];
-  const stat = fs.statSync(file);
-  const key = `${file}:${stat.mtimeMs}:${stat.size}`;
-  const cached = LABEL_CACHE.get(key);
-  if (cached) return cached;
-  const labels: Label[] = [];
-  let doc;
-  try {
-    doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
-  } catch {
-    return [];
-  }
-  const visit = (node: SvgNode, chain: Label["chain"], fill: string, nearestId: string | undefined) => {
-    if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
-    const opacity = Number.parseFloat(node.attrs.opacity ?? "");
-    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: Number.isFinite(opacity) ? opacity : 1 }];
-    const ownFill = styleValue(node, "fill") ?? fill;
-    const name = node.attrs.id ?? nearestId;
-    if (node.tag === "text") {
-      const box = leafBounds(node);
-      const color = ownFill === "none" ? null : channels(ownFill);
-      if (box && color) labels.push({ name: name ?? "text", box, color, fontSize: Number.parseFloat(styleValue(node, "font-size") ?? "16") || 16, chain: here });
-      return;
-    }
-    for (const child of node.children) visit(child, here, ownFill, name);
-  };
-  for (const child of doc.children) visit(child, [], "#000000", undefined);
-  LABEL_CACHE.set(key, labels);
-  return labels;
-}
-
 /** The matrix that places a compiled entity on the stage (translate, scale, rotate), before its element states. */
 export function placement(entity: CompiledEntity): Affine {
   const t = entity.transform;
@@ -359,7 +306,8 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
         const pictures = drawnPictures(frame.entities, index, toPx);
         if (!pictures.length) return;
         const states = entity.elementStates ?? {};
-        for (const label of assetLabels(entity.svgSource)) {
+        for (const label of assetComposition(entity.svgSource).parts) {
+          if (label.kind !== "text" || !label.color || label.fontSize === undefined) continue;
           const key = `${format}:${entity.entityId}:${label.name}`;
           if (reported.has(key)) continue;
           const { m, opacity } = placeChain(states, label.chain, multiply(toPx, placement(entity)), entity.transform.opacity);
