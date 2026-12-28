@@ -35,7 +35,7 @@ function setup() {
 const teardown = () => removeDemo(ID);
 
 const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });
-const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue", "file_inbox"] });
+const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue"] });
 
 test("MotionRequests: an agent request is settled by the next design build", async () => {
   const film = setup();

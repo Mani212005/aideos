@@ -101,15 +101,14 @@ export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): P
       opts.onProgress?.(`reel task delivered (${dispatch.channels.join(", ")}); waiting for cut.json`);
       const deadline = Date.now() + (opts.agentTimeoutMs ?? 20 * 60 * 1000);
       let received = false;
-      // The Studio's own agent saves a first cut and goes on repairing it, so its cut counts when the task has ended. Nobody tells when a task in an inbox ends.
-      const ends = dispatch.channels.includes("agent_run");
+      // The Studio's own agent saves a first cut and goes on repairing it, so its cut counts when the task has ended.
       while (Date.now() < deadline) {
         const task = taskQueue.getTask(dispatch.taskId);
         if (task?.status === "failed") {
           throw new ProductionError("reel", task.error || "the agent could not deliver a reel cut");
         }
         const ended = task?.status === "completed";
-        if ((ended || !ends) && fs.existsSync(cutFile) && cutFileState(cutFile) !== before) {
+        if (ended && fs.existsSync(cutFile) && cutFileState(cutFile) !== before) {
           try { JSON.parse(fs.readFileSync(cutFile, "utf8")); received = true; break; }
           catch { /* A write still in progress is not an agent's finished answer. */ }
         }
