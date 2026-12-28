@@ -9,7 +9,8 @@ import path from "node:path";
 import { z } from "zod";
 import { exhibitIdSchema, rasterSourceSchema } from "../../src/dl/scene/schema";
 import type { RasterSource } from "../../src/dl/scene/types";
-import { decodePng, rasterFileProblems, readPngHeader, sha256Hex } from "./png";
+import { decodePng, rasterFileProblems, readPngHeader } from "./png";
+import { sha256Hex } from "../sha256";
 
 const sourceSchema = z.strictObject({
   url: z.url({ protocol: /^https?$/ }),

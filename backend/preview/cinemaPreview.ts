@@ -21,6 +21,7 @@ import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwar
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
   buildPackedFrames,
+  checkHud,
   heldFrameContext,
   loadCinemaManifest,
   loadTimedWords,
@@ -174,9 +175,6 @@ interface CinemaSession {
   atlasKey: string;
   previewWidth: number;
   previewHeight: number;
-  captionRects: Record<string, ScreenRect>;
-  focalRects: Record<string, ScreenRect>;
-  hudCheck: HudCheckSummary;
   /** Frames each drawn picture is held (the film's cadence), so the preview moves like the film. */
   holdFrames: number;
   info: Extract<PreviewSessionInfo, { supported: true }>;
@@ -408,16 +406,6 @@ export function createCinemaPreviewEngine() {
       return existing.info;
     }
 
-    // Pre-compute caption and focal rects across the timeline for HUD checking and overlay boxes.
-    const sampleIndices = Array.from({ length: timeline.frameCount }, (_, i) => i);
-    const { captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, sampleIndices);
-    const hudCheck = evaluateHudSafety(
-      manifest.width,
-      manifest.height,
-      Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-      Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-    );
-
     // Synthesize audio once per unique audio content key (music choice and effect plan included).
     const soundAssets = loadCinemaSoundAssets(timeline);
     const audioKey = keyOf({
@@ -458,9 +446,6 @@ export function createCinemaPreviewEngine() {
       atlasKey,
       previewWidth,
       previewHeight,
-      captionRects,
-      focalRects,
-      hudCheck,
       holdFrames,
       info,
     };
@@ -576,12 +561,7 @@ export function createCinemaPreviewEngine() {
       atlas,
       Array.from({ length: timeline.frameCount }, (_, i) => i),
     );
-    const hudCheck = evaluateHudSafety(
-      manifest.width,
-      manifest.height,
-      Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-      Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-    );
+    const hudCheck = checkHud(manifest, captionRects, focalRects);
 
     return {
       available: true,

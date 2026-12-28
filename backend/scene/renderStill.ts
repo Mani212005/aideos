@@ -18,9 +18,6 @@ import type { CompiledFrame } from "../../src/dl/scene/compile";
 import { SceneView } from "../../src/dl/scene/SceneView";
 import { findChromeBinary, headlessChromeArgs } from "./chromeBinary";
 
-// Every headless-Chrome caller imports the binary lookup from here.
-export { findChromeBinary };
-
 export interface RenderStillOptions {
   /** Output width in pixels. Defaults to 1920. */
   width?: number;

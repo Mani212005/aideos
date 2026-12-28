@@ -113,3 +113,47 @@ pub fn at(frame: &RenderedFrame, wx: f32, wy: f32) -> [u8; 4] {
         (90.0 - wy / 6.0).floor() as u32,
     )
 }
+
+/// Asserts that the package's picture is the same bytes on a repeat render, after other frames and on four threads sharing one stage; returns the six reference frames.
+pub fn assert_deterministic(ir: &std::path::Path, dir: &std::path::Path) -> Vec<Vec<u8>> {
+    use aideos_render::{Format, Renderer};
+    let serial = Renderer::open(ir, Some(dir)).expect("opens");
+    let reference: Vec<Vec<u8>> = (0..6)
+        .map(|f| serial.render_frame(Format::Long, f).unwrap().rgba)
+        .collect();
+    // Backwards, after other frames: the same.
+    for f in (0..6).rev() {
+        assert!(
+            serial.render_frame(Format::Long, f).unwrap().rgba == reference[f as usize],
+            "frame {f} changed on a re-render"
+        );
+    }
+    // Four threads, each with its own renderer sharing the stage, each drawing every frame in a different order.
+    let shared = serial.shared_assets();
+    assert!(shared.stage3d.is_some());
+    let expected = std::sync::Arc::new(reference.clone());
+    let handles: Vec<_> = (0..4u32)
+        .map(|t| {
+            let (ir, dir, shared, expected) = (
+                ir.to_path_buf(),
+                dir.to_path_buf(),
+                shared.clone(),
+                expected.clone(),
+            );
+            std::thread::spawn(move || {
+                let r = Renderer::open_shared(&ir, Some(&dir), shared).expect("opens");
+                for k in 0..6u32 {
+                    let f = (k * 5 + t) % 6;
+                    assert!(
+                        r.render_frame(Format::Long, f).unwrap().rgba == expected[f as usize],
+                        "thread {t} frame {f} differs"
+                    );
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().expect("a render thread panicked");
+    }
+    reference
+}

@@ -447,7 +447,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 ) : (
                   <>
                     {stage === "script" && (
-                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")}
+                      <ScriptStage film={film} commit={commit} onGoToCut={() => setStage("cut")}
                         designer={status?.chatAgent ? name : null}
                         onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
                     )}

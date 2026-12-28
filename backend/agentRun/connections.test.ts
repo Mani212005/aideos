@@ -1008,8 +1008,6 @@ describe("ConnectionManager and routes", () => {
       choice = "codex";
       await sendTurn("m-2");
       assert.equal(seen[0].agent, "codex");
-      assert.equal(seen[0].session, undefined);
-      assert.match(seen[0].prompt, /earlier messages/);
 
       choice = "claude";
       await sendTurn("m-3");

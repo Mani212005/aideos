@@ -10,11 +10,10 @@ import test from "node:test";
 import "./../testSupport/fixtureVideosDir";
 import type { Film } from "../../src/dl/schema";
 import { deliveryTimeline } from "../../src/dl/delivery";
-import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
+import { compileCameraTrack, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import type { ProduceAudioResult } from "../audio";
 import { compileDesign } from "../designSpec/compile";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
-import { MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
 import { checkDesignAgainstLook } from "../designSpec/build";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { createReelContext } from "./constraints";
@@ -68,11 +67,11 @@ test("reel splice: the spliced camera path never jumps and every cut is crossed 
   const { film } = compile(f, cutDropping(f.long, DROPS, {}), 6.5);
   const scene = film!.scene!;
   const curve = compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize, scene.fps);
-  const maxStep = scene.sceneSize.w * MAX_CAMERA_PAN_WIDTHS / scene.fps;
+  const maxStep = scene.sceneSize.w * CAMERA_PAN_CEILING / scene.fps;
   for (let i = 1; i < curve.length; i++) {
     // A snap is a step an order of magnitude past the speed limit; eased moves may briefly exceed the average cap.
     assert.ok(Math.hypot(curve[i].center.x - curve[i - 1].center.x, curve[i].center.y - curve[i - 1].center.y) <= 3 * maxStep, `pan jump at frame ${i}`);
-    assert.ok(Math.abs(curve[i].zoom - curve[i - 1].zoom) / curve[i - 1].zoom <= MAX_CAMERA_ZOOM_STEP + 1e-9, `zoom jump at frame ${i}`);
+    assert.ok(Math.abs(curve[i].zoom - curve[i - 1].zoom) / curve[i - 1].zoom <= CAMERA_ZOOM_STEP_CEILING + 1e-9, `zoom jump at frame ${i}`);
   }
 });
 

@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { encodeWav } from "../pcm";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 
 const FILM = "hello-scene";

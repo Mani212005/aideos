@@ -9,9 +9,10 @@ import { assertFilmRights } from "../assets/rightsGate";
 import type { EmitResult } from "../renderIr/emit";
 import type { RenderProfile } from "../renderJob";
 import type { ProductionFormat } from "../pipeline/types";
+import { canonicalJson } from "../canonicalJson";
 import type { ObjectStore } from "./contentStore";
 import type { SubmitResult, TaskQueue } from "./queue";
-import { canonicalJson, inputDigests, type Digest, type PriorityClass, type TaskPayload, type TaskSpec } from "./taskSpec";
+import { inputDigests, type Digest, type PriorityClass, type TaskPayload, type TaskSpec } from "./taskSpec";
 
 export interface FilmTaskRequest {
   film: Film;

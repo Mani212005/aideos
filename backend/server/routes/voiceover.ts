@@ -1,15 +1,17 @@
 /**
  * File Description: The Studio's voiceover route, /api/generate-voiceover, as it was in editor/vite.config.ts, with the Kokoro worker that every voiceover request shares.
  * Inputs and outputs: Incoming HTTP requests -> synthesized narration written to the package and the film retimed to it, as a JSON reply, or false when the request is not this route.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { environment } from "../../env";
+import { voiceErrorInWords } from "../../narrationCleanup";
 import fs from "node:fs";
 import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
-import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, narrationLineNotes, type ProduceAudioResult, splitSentencesForTTS, stripSpokenMarkup, toSpokenForm, trimSilence, verifyAndPublishNarration, writeNarrationTimings } from "../../audio";
+import { DEFAULT_PRONUNCIATION_LEXICON, isNarrationDeliveryError, narrationLineNotes, type ProduceAudioResult, splitSentencesForTTS, toSpokenForm, trimSilence, verifyAndPublishNarration, writeNarrationTimings } from "../../audio";
+import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
 import { keepOwnRecording } from "../../preview/voiceBoothRoutes";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
 import { holdVoice } from "../../voiceVersions";
@@ -319,7 +321,7 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         });
       } else if (narrationError) {
         if (narrationError instanceof VoiceNotUsedError) sendJson(res, 422, { error: narrationError.message, code: narrationError.code });
-        else sendJson(res, 503, { error: narrationError.message, code: narrationError.name });
+        else sendJson(res, 503, { error: voiceErrorInWords(narrationError), code: narrationError.name });
       } else if (vcdError) {
         sendJson(res, 503, {
           error: vcdError.message,

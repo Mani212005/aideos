@@ -9,11 +9,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentRunner, type AgentRunner, type RunConversation, type RunResult } from "../agentRun/runner";
+import { voiceErrorInWords } from "../narrationCleanup";
 import type { RunAgent } from "../agentRun/agents";
 import { AGENT_PAINTS, CONNECTION_LABEL } from "../agentRun/connectionTypes";
 import type { RunEvent } from "../agentRun/driver";
 import { WAITING_FOR_PLACE } from "../agentRun/programSlots";
 import { RespeakError } from "../filmRespeak";
+import { formatDurationSec } from "../formatDurationSec";
 import { teamRunner } from "../team/studioTeam";
 import { AgentWrites } from "../filmWatch/agentWrites";
 import { drawingsIn, filmFolder, putFilmBack } from "../filmWatch/filmCopy";
@@ -24,7 +26,7 @@ import { getVideosDir } from "../videoPackageLoader";
 import { dropLegacyFilmBlocks, parseFilm, type Film } from "../../src/dl/schema";
 import { describeChange } from "./changes";
 import { commentsToSend, markSent, settleComments, showComments } from "./comments";
-import { chatPrompt, chatRulesHash, clock } from "./prompt";
+import { chatPrompt, chatRulesHash } from "./prompt";
 import { speaking } from "./speaking";
 import { ChatRefusal } from "./refusal";
 import { forgetChat, noteAfter, readAfter, readConversation, readSnapshot, savePicture, sendCommentPicture, takeSnapshot, unbuiltOfChat, writeConversation } from "./store";
@@ -307,8 +309,7 @@ function spokenOf(filmId: string, messageId: string): SpokenProposal {
 
 // Keeps the film as it is before a new line goes in. A change the same message made just before is taken back together with it.
 function keepBefore(filmId: string, messageId: string): void {
-  const change = readConversation(filmId).messages.find((one) => one.id === messageId)?.change;
-  const together = change && !change.undone && change.afterRev === readStoredFilm(filmId)?.rev && readSnapshot(filmId, messageId);
+  const together = earlierChange(filmId, messageId) && readSnapshot(filmId, messageId);
   if (!together) takeSnapshot(filmId, messageId);
 }
 
@@ -368,7 +369,7 @@ export function sayLine(filmId: string, messageId: string): void {
     .then((at) => lineIsIn(filmId, messageId, next, at, earlier))
     .catch((error: unknown) => {
       console.error(`[Studio chat] The new line of ${messageId} could not be spoken`, error);
-      const why = error instanceof Error ? error.message : String(error);
+      const why = voiceErrorInWords(error);
       update(filmId, messageId, { spoken: { ...next, state: "offered", problem: error instanceof RespeakError ? why : `The voice could not say it, so nothing was changed. ${why}` } });
     })
     .finally(() => {
@@ -456,7 +457,7 @@ export function sendComments(filmId: string, messageId: string, ids: readonly st
 
 // A comment as one line of the message it goes out with.
 function asLine({ number, atSec, toSec, text }: SentComment): string {
-  return `Comment ${number} at ${clock(atSec)}${toSec === undefined ? "" : ` to ${clock(toSec)}`}: ${text}`;
+  return `Comment ${number} at ${formatDurationSec(atSec, "floor")}${toSec === undefined ? "" : ` to ${formatDurationSec(toSec, "floor")}`}: ${text}`;
 }
 
 /** Sends a message that failed or was stopped once more, with its pictures and its moment. */

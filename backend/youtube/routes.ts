@@ -1,10 +1,11 @@
 /**
  * File Description: The Studio's YouTube routes. /api/youtube/<film>: GET shows a film's stored numbers, POST links the film to its video, and POST .../refresh reads new numbers. /api/youtube-account: GET tells the local Studio page whether YouTube is connected, and POST .../client, /start, /cancel and /disconnect take Google's app file and run the owner's sign-in. A token never leaves the server.
  * Inputs and outputs: HTTP requests with a film id and a YouTube address, or Google's app file -> a YoutubeView or YoutubeAccountView, or an error with the plain reason.
- * Used by: editor/vite.config.ts, editor/src/components/YouTubePanel.tsx and YouTubeAccount.tsx (types).
+ * Used by: backend/server/studioServer.ts, editor/src/components/YouTubePanel.tsx and YouTubeAccount.tsx (types).
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { errorMessage } from "../fsErrors";
 import { isLocalStudioPage } from "../studioApiGuard";
 import { isSafeId, readJsonBody } from "../studioRequest";
 import { accountStatus, disconnect, saveClientFile, startSignIn, type AccountStatus, type SignInAttempt } from "./account";
@@ -32,8 +33,6 @@ type SendJson = (res: ServerResponse, status: number, body: unknown) => void;
 let attempt: SignInAttempt | null = null;
 let accountNote: string | null = null;
 
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 // Starts a sign-in and remembers how it ends, so the page can ask.
 async function startAttempt(): Promise<void> {
   const next = await startSignIn();
@@ -46,7 +45,7 @@ async function startAttempt(): Promise<void> {
     attempt = null;
     accountNote = note;
   };
-  next.done.then(() => settled(null), (error: unknown) => settled(reasonOf(error)));
+  next.done.then(() => settled(null), (error: unknown) => settled(errorMessage(error)));
 }
 
 // One step of the connection, named by the last part of the address.
@@ -76,7 +75,7 @@ function handleAccountRoute(req: IncomingMessage, res: ServerResponse, path: str
   else {
     void (match[1] ? accountStep(match[1], req) : Promise.resolve())
       .then(() => sendJson(res, 200, view()))
-      .catch((error: unknown) => sendJson(res, 400, { error: reasonOf(error) }));
+      .catch((error: unknown) => sendJson(res, 400, { error: errorMessage(error) }));
   }
   return true;
 }
@@ -94,7 +93,7 @@ export function handleYoutubeRoute(req: IncomingMessage, res: ServerResponse, ur
   if (!match) return false;
   const [, filmId, refresh] = match;
   // Answers with the reason in plain words.
-  const refuse = (error: unknown, status = 400) => sendJson(res, status, { error: reasonOf(error) });
+  const refuse = (error: unknown, status = 400) => sendJson(res, status, { error: errorMessage(error) });
   if (!isSafeId(filmId)) {
     refuse("Expected a valid film id.");
     return true;

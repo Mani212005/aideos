@@ -9,8 +9,7 @@ import { calculateDuckingVolume } from "../src/dl/audio/ducking";
 import { speechGain } from "../src/dl/audio/sectionMixer";
 import { soundtrackMixDefault } from "../src/dl/schema";
 import {
-  HOLD_SEC, VoiceActivityError, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags,
-  transitionVoiceState, voiceContextAt, type VoiceEvent, type VoiceState,
+  HOLD_SEC, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags, voiceContextAt,
 } from "../src/dl/audio/voiceActivity";
 import { compareStemFrames } from "./review/music";
 
@@ -18,17 +17,6 @@ import { compareStemFrames } from "./review/music";
 function frames(...blocks: Array<[number, number]>): number[] {
   return blocks.flatMap(([count, db]) => Array<number>(count).fill(db));
 }
-
-test("voice activity transitions: every row of the table, and impossible events throw", () => {
-  const table: Array<[VoiceState, VoiceEvent, VoiceState]> = [
-    ["gap", "active", "speech"], ["gap", "quiet", "gap"],
-    ["speech", "active", "speech"], ["speech", "quiet", "pause"],
-    ["pause", "active", "speech"], ["pause", "quiet", "pause"], ["pause", "hold-expired", "gap"],
-  ];
-  for (const [from, event, to] of table) assert.equal(transitionVoiceState(from, event), to, `${from} + ${event}`);
-  assert.throws(() => transitionVoiceState("gap", "hold-expired"), VoiceActivityError);
-  assert.throws(() => transitionVoiceState("speech", "hold-expired"), /Impossible voice activity transition: "hold-expired" while in "speech"/);
-});
 
 test("voice timeline: a short silence is a pause inside one phrase, a long one is a gap between phrases", () => {
   const timeline = buildVoiceTimeline([

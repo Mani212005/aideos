@@ -6,12 +6,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { sha256Hex } from "../pictures/png";
 import { resolveExhibit } from "../pictures/exhibits";
 import { el, g, PAL, stroke, text } from "../sceneKit/svg";
 import type { Cues } from "../sceneKit/timing";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { resolveCue } from "./cues";
+import { sha256Hex } from "../sha256";
 import type { DesignSpec, SpecClip, SpecExhibit } from "./spec";
 
 export const EXHIBIT_CREDIT_SECONDS = 2;

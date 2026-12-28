@@ -12,8 +12,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { archivedPictureFiles, pictureFingerprint, pictureFiles, requestFor, resolvePinnedPictures, storePicture, type DeclaredPictures } from "./cache";
-import { encodePng, sha256Hex } from "./png";
+import { encodePng } from "./png";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 /** A throwaway package directory. */
 function pkg(t: test.TestContext): string {

@@ -67,10 +67,8 @@ export function reader({ paint, add, box, into }) {
   add(cyl(0.05, 0.042, 0.085), cream, 0.01, 0.46, 0, st);
   add(ring(0.026, 0.008), cream, -0.052, 0.465, 0, st);
   add(cyl(0.043, 0.043, 0.004), paint('#7a3f1c'), 0.01, 0.502, 0, st);
-  const steam = [0].map((i) => {
-    const q = new T.CatmullRomCurve3([0, 1, 2, 3, 4].map((k) => V(Math.sin(k * 1.9 + i * 2) * 0.014, k * 0.035, 0)));
-    return add(new T.TubeGeometry(q, 16, 0.0045, 6), cream, -0.005 + i * 0.028, 0.53, 0, st);
-  });
+  const curl = new T.CatmullRomCurve3([0, 1, 2, 3, 4].map((k) => V(Math.sin(k * 1.9) * 0.014, k * 0.035, 0)));
+  const steam = add(new T.TubeGeometry(curl, 16, 0.0045, 6), cream, -0.005, 0.53, 0, st);
   // The body: boots, trousers, a rain coat that flares at the hem.
   const b = new T.Group();
   b.position.set(-0.17, 0, 0);
@@ -316,10 +314,8 @@ export function reader({ paint, add, box, into }) {
     0,
     page,
   );
-  for (const [x, y, z] of [[0.098, -0.128, 0.016]]) {
-    const th = add(cap(0.0135, 0.04), hand, x, y, z, page);
-    th.rotation.z = 0.95;
-  }
+  const th = add(cap(0.0135, 0.04), hand, 0.098, -0.128, 0.016, page);
+  th.rotation.z = 0.95;
   // The microphone: an old round one on a heavy foot, its cable runs over to the booth.
   const mic = new T.Group();
   mic.position.set(0.4, 0, 0.1);
@@ -338,7 +334,6 @@ export function reader({ paint, add, box, into }) {
   const mesh = paint('#e9e6ee', '#b9b6c8', { body: 'c*=.50+.56*smoothstep(.18,.42,abs(fract(O.y*34.)-.5))*(.72+.28*step(.22,fract(O.x*34.)));' });
   add(ball(0.086, 30, 22), mesh, 0, 0.004, 0, mb).scale.set(1, 1.1, 0.92);
   add(ring(0.0865, 0.0125), gold, 0, 0.004, 0, mb).rotation.x = Math.PI / 2;
-  top.updateMatrix();
   add(ring(0.08, 0.008), steel, 0, 0.006, 0, mb).scale.set(1.05, 1.16, 1);
   for (const a of [-1, 1]) {
     add(cyl(0.018, 0.018, 0.022, 12), gold, a * 0.104, 0, 0, mh).rotation.z = Math.PI / 2;
@@ -429,9 +424,7 @@ export function reader({ paint, add, box, into }) {
       o.rotation.z = -0.85;
       o.visible = calm || (talk > 0 && v > 0.04 && v < 0.92);
     });
-    steam.forEach((o, i) => {
-      o.scale.y = 1 + 0.16 * Math.sin(t * 1.6 + i * 2);
-      o.position.x = -0.005 + i * 0.028 + n * 0.006 * Math.sin(t * 1.3 + i * 2);
-    });
+    steam.scale.y = 1 + 0.16 * Math.sin(t * 1.6);
+    steam.position.x = -0.005 + n * 0.006 * Math.sin(t * 1.3);
   };
 }

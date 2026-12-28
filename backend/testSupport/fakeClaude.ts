@@ -203,16 +203,12 @@ export interface FakeClaudeCall {
 
 /** Puts the stand-in into a folder and returns a reader of the times it was started. The first line names the runtime of this process, so no other one is needed. */
 export function installFakeClaude(bin: string): () => FakeClaudeCall[] {
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}${BODY}`, { mode: 0o755 });
-  return readerOf(path.join(bin, "calls.jsonl"));
+  return install<FakeClaudeCall>(bin, "claude", BODY, "calls.jsonl");
 }
 
 /** Puts a stand-in for codex, the program of ChatGPT, beside it and returns a reader of its runs. */
 export function installFakeCodex(bin: string): () => FakeClaudeCall[] {
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "codex"), `#!${process.execPath}${CODEX}`, { mode: 0o755 });
-  return readerOf(path.join(bin, "codex-calls.jsonl"));
+  return install<FakeClaudeCall>(bin, "codex", CODEX, "codex-calls.jsonl");
 }
 
 /** One thing the opencode stand-in was asked or answered; the fields depend on the ACP method. */
@@ -238,15 +234,15 @@ interface FakeOpencodeCall {
 
 /** Puts a stand-in for opencode beside it and returns a reader of what it was asked. */
 export function installFakeOpencode(bin: string): () => FakeOpencodeCall[] {
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "opencode"), `#!${process.execPath}${OPENCODE}`, { mode: 0o755 });
-  const log = path.join(bin, "opencode-calls.jsonl");
-  return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeOpencodeCall) : []);
+  return install<FakeOpencodeCall>(bin, "opencode", OPENCODE, "opencode-calls.jsonl");
 }
 
-// Reads the runs a stand-in wrote down.
-function readerOf(log: string): () => FakeClaudeCall[] {
-  return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []);
+// Writes one stand-in program into `bin`, started by this process's runtime, and returns a reader of the runs it writes down in `log`.
+function install<T>(bin: string, name: string, body: string, log: string): () => T[] {
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, name), `#!${process.execPath}${body}`, { mode: 0o755 });
+  const file = path.join(bin, log);
+  return () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as T) : []);
 }
 
 /**

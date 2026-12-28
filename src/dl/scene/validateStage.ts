@@ -1,6 +1,6 @@
 /**
- * File Description: Validates Three-stage invariants (treatment, treatment spans, dots resource hash, opt-in lit look, shared square, explicit prop planes and bundled SVG plane resources) and refuses removed character cast/performances with a clear message.
- * Inputs and outputs: Scene (and optional SVG sources) -> stage diagnostics.
+ * File Description: Validates Three-stage invariants (treatment, treatment spans, dots resource hash, opt-in lit look, shared square and explicit prop planes) and refuses removed character cast/performances with a clear message.
+ * Inputs and outputs: Scene -> stage diagnostics.
  * Used by: src/dl/scene/validateScene.ts.
  */
 
@@ -8,14 +8,6 @@ import { DOT_RESOURCE_HASH } from "./rigs/registry";
 import { stageTreatmentSchema, treatmentSpanSchema } from "./materials/treatment";
 import { REMOVED_CHARACTERS_MESSAGE } from "./schema";
 import type { Scene } from "./types";
-
-// Rejects missing bundled SVG planes rather than rendering a blank placeholder.
-export function validateStageSvgResources(scene: Scene, sources: Record<string, string>): string[] {
-  // A picture plane is checked against its own file (validateSceneNode), not the SVG sources.
-  return scene.renderer === "three"
-    ? [scene.background, ...scene.props].flatMap((a) => (a.raster || (a.svgSource && sources[a.svgSource]?.trim()) ? [] : [`Three stage ${a.assetId}: missing SVG resource ${a.svgSource}.`]))
-    : [];
-}
 
 // Validates the 3D stage's treatment, spans, lit look, coordinate square, prop planes and removed-character fields.
 export function validateStage(scene: Scene): string[] {

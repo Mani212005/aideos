@@ -498,7 +498,6 @@
     "type:backend/assets/rightsGate.ts:RightsRefusalKind",
     "type:backend/audio.ts:UtteranceInfo",
     "type:backend/audio/voiceBooth/scriptSplit.ts:ReadingLine",
-    "type:backend/beatTiming/plan.ts:OffBeatReason",
     "type:backend/beatTiming/plan.ts:PlannedCut",
     "type:backend/blocking/pageTypes.ts:PageShot",
     "type:backend/blocking/render.ts:BlockingManifest",

@@ -8,9 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type test from "node:test";
-import { encodePng, sha256Hex, type RgbaImage } from "../pictures/png";
+import { encodePng, type RgbaImage } from "../pictures/png";
 import { storePicture, type PictureRecord, type PictureRequest } from "../pictures/cache";
 import { filmFrom } from "./fixtureFilms";
+import { sha256Hex } from "../sha256";
 
 /** Paints an image from a function of its pixel centre, returning [r, g, b, a] 0 to 255. */
 export function paint(width: number, height: number, at: (x: number, y: number) => [number, number, number, number]): RgbaImage {

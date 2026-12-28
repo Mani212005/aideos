@@ -190,11 +190,8 @@ if [ "$#" -gt 0 ]; then
     voice-clean|voice-polish)
       export AIDEOS_CALLER_CWD="$PWD"; run_backend "$CMD" "$@"
       ;;
-    voice-setup)
-      run_backend voice-setup "$@"
-      ;;
-    beat)
-      run_backend beat "$@"
+    voice-setup|beat)
+      run_backend "$CMD" "$@"
       ;;
     cinema)
       # aideos cinema render|shot|verify-determinism|hud-sheet <manifest> ...

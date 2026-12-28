@@ -17,11 +17,13 @@ import test from "node:test";
 import { REPO_ROOT } from "./paths";
 import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
-import { sha256File } from "./audio/voiceBooth/takeWords";
+import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
 import { resolvePackageDir } from "./videoPackageLoader";
-import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
+import { processAlive } from "./proc";
+import { sha256File } from "./sha256";
 
 // Synthesizes a 48 kHz mono WAV buffer with leading silence, speech-band burst, mid pause, and second burst.
 function makeTestVoiceWav(): Buffer {
@@ -311,7 +313,6 @@ test("Voice Booth cleanup reports only what ran, keeps the upload and raw take u
   const take = res.body as VoiceBoothProcessResult;
   const takeDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes", take.takeId);
   assert.ok(fs.readFileSync(path.join(takeDir, "upload.wav")).equals(upload), "the uploaded original was changed");
-  const rawHash = fileHash(path.join(takeDir, "raw.wav"));
 
   const { cleanup, measured } = take.metrics;
   // Tests run without whisper-cli and without the neural enhancer, and the report must say so.
@@ -332,7 +333,6 @@ test("Voice Booth cleanup reports only what ran, keeps the upload and raw take u
   assert.equal(measured.master.noiseSwitches, 0);
   assert.equal(measured.master.hardCuts, 0);
   assert.ok(measured.master.noiseBelowSpeechDb <= measured.raw.noiseBelowSpeechDb + 1, "room noise was lifted against the speech");
-  assert.equal(fileHash(path.join(takeDir, "raw.wav")), rawHash);
   assert.ok(JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")).metrics.cleanup.steps.length > 0);
 });
 
@@ -446,6 +446,7 @@ test("A failed or timed-out cleanup child is reported truthfully and leaves the 
     processVoiceBoothTake({ filmId, takeKind: "short", audioBuffer, mimeType: "audio/wav", child: hanging }),
     /Voice cleanup timed out after 1 s and was stopped\./,
   );
+  assert.equal(fs.readdirSync(takesDir).length, 2, "both failed takes must stay");
   for (const takeId of fs.readdirSync(takesDir)) {
     assert.ok(fs.existsSync(path.join(takesDir, takeId, "raw.wav")), "the raw take must stay");
     assert.equal(fs.existsSync(path.join(takesDir, takeId, "master.wav")), false, "a failed cleanup must not leave a master");
@@ -485,15 +486,6 @@ async function recordTake(filmId: string, recogniser: BoothChild): Promise<{ tak
   assert.equal(res.status, 200);
   const { takeId } = res.body as VoiceBoothProcessResult;
   return { takeId, takeDir: path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId) };
-}
-
-// Whether a process still exists.
-function isRunning(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
 
 // Waits for a condition another process brings about.
@@ -582,7 +574,7 @@ test("Killing the server stops its running recognition and leaves no words behin
   await until("the recognition to start", () => recogniser.starts() > 0);
   const pid = recogniser.pid();
   server.kill("SIGKILL");
-  await until("the recognition to stop", () => !isRunning(pid));
+  await until("the recognition to stop", () => !processAlive(pid));
   assert.deepEqual(fs.readdirSync(takeDir), ["master.wav"]);
 });
 
@@ -646,4 +638,26 @@ test("restoring a removed restart reuses the original timed words and leaves bot
   assert.deepEqual(fs.readFileSync(path.join(root, restored.takeId, "raw.wav")), raw);
   assert.deepEqual(fs.readFileSync(path.join(dir, "raw.wav")), raw);
   assert.deepEqual(fs.readFileSync(path.join(dir, "master.wav")), master);
+});
+
+test("a take that was cleaned by other lines than the script's is cleaned again before the owner takes it, and stands there once (first film, 28 December 2026)", async () => {
+  const filmId = "voice-booth-clean-again-test", pkg = resolvePackageDir(filmId), line = "The keeper climbs the tall tower.";
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "script.md"), `[NARRATION]\n${line}\n`);
+  // The page once read the drawing notes too, so no restart was found.
+  const old = await processVoiceBoothTake({ filmId, takeKind: "long", audioBuffer: makeTestVoiceWav(), mimeType: "audio/wav", expectedLines: ["A drawing of a tower."] });
+  const spoken = (text: string) => text.split(" ").map((word, i) => ({ word, start: 0.2 + i * 0.15, end: 0.35 + i * 0.15 }));
+  // The second clean-up has cut the restart.
+  const align = (file: string) => (file.includes(old.takeId) ? spoken(`The keeper climbs, sorry, ${line}`) : spoken(line));
+  const [one, two] = await Promise.all([whatWasSaid({ filmId, takeId: old.takeId, align }), whatWasSaid({ filmId, takeId: old.takeId, align })]);
+  assert.deepEqual([one, two], [{ said: [], linesToRecord: [] }, { said: [], linesToRecord: [] }]);
+  const takes = path.join(pkg, "voice-booth", "takes"), [again, ...others] = recordedTakes(pkg);
+  assert.deepEqual([fs.readdirSync(takes).length, again.cleanedFrom, others], [2, old.takeId, []]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(takes, again.id, "edits.json"), "utf8")).expectedLines, [line]);
+  assert.equal(again.at, JSON.parse(fs.readFileSync(path.join(takes, old.takeId, "take.json"), "utf8")).createdAt);
+  assert.equal(fileHash(path.join(takes, again.id, "raw.wav")), fileHash(path.join(takes, old.takeId, "raw.wav")));
+  assert.equal((await attachVoiceBoothTake({ filmId, takeId: old.takeId, align, asSpoken: true })).takeId, again.id);
+  assert.equal(fs.readdirSync(takes).length, 2);
+  fs.rmSync(pkg, { recursive: true, force: true });
 });

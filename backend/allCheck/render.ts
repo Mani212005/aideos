@@ -11,15 +11,8 @@ import { writeDescriptionCredits } from "../masterAudio";
 import { readFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { reelForRender } from "../reelCut/store";
-import { assertVideoDeliverable } from "../deliveryGround";
 import { createRenderJob } from "../renderJob";
 import { createNativeRenderer } from "../nativeRenderer";
-
-// Refuses a film that would be delivered without music, sound effects or the end card; an all-check render becomes the final video, so it is held to the same rule as any delivery.
-export function assertSlugDeliverable(slug: string, format: "long" | "reel"): void {
-  const film = format === "reel" ? reelForRender(slug) : readFilm(slug);
-  if (film) assertVideoDeliverable([{ film, format }]);
-}
 
 // Renders the video for a given slug with the review profile through the native renderer. A draft goes to a place of its own, so it never stands where a video of the owner does.
 export async function renderVideoForSlug(
