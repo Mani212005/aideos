@@ -6,7 +6,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_PRONUNCIATION_LEXICON, lexiconVoiceKey } from "../audio";
+import { lexiconVoiceKey } from "../audio";
+import { DEFAULT_PRONUNCIATION_LEXICON } from "../narrationPronunciation";
 import { readFilm } from "../pipeline/filmStore";
 import { VCD_DEFAULT_VOICE_KEY, VCD_HINDI_VOICE_KEY } from "../vcdClient";
 import { pacedVoiceKey, studioSpeakersKey, unpacedVoiceKey, voiceLinesDir } from "../voiceLines";
