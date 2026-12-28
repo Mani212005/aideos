@@ -14,6 +14,7 @@ import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes,
 import { buildContactSheet, buildPoster, buildProxy } from "./previews";
 import { ASSETS_DIR, assetFiles, assetIdFor, assetIdSchema, assetRecordSchema, IMAGE_EXTENSIONS, parseAssetRecord, VIDEO_EXTENSIONS, type AssetRecord } from "./schema";
 import { buildSound, measureLoudness } from "./sound";
+import { sleepSync } from "../proc";
 
 /** What the caller may set when adding an asset. Every field has a default for real use; tests and the studio pass their own. */
 export interface AddAssetOptions {
@@ -24,8 +25,6 @@ export interface AddAssetOptions {
   originalName?: string;
   /** Move the source into the store instead of copying it (the studio's own temporary upload file). */
   consume?: boolean;
-  /** The clock, for a deterministic record in tests. */
-  now?: () => Date;
   /** Free bytes of the disk holding a directory (injected by tests). */
   freeBytes?: (dir: string) => number;
   /** The host's ffmpeg filters (injected by tests). */
@@ -156,7 +155,6 @@ function moveFile(from: string, to: string): void {
 export async function addAsset(pkg: string, source: string, options: AddAssetOptions = {}): Promise<AddAssetResult> {
   const limits = options.limits ?? ASSET_LIMITS;
   const freeBytes = options.freeBytes ?? freeDiskBytes;
-  const now = options.now ?? (() => new Date());
   if (!fs.existsSync(pkg) || !fs.statSync(pkg).isDirectory()) throw new AssetRefusal("bad-package", `the film package ${pkg} does not exist`);
   let stats: fs.Stats;
   try {
@@ -234,7 +232,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       extension,
       bytes: stats.size,
       kind,
-      addedAt: now().toISOString(),
+      addedAt: new Date().toISOString(),
       addedBy: options.addedBy ?? "cli",
       retired: false,
       source: {
@@ -295,11 +293,6 @@ export function listAssets(pkg: string, options: { includeRetired?: boolean } = 
   return { assets, problems };
 }
 
-// Sleeps this thread for a few milliseconds (a short wait for a record lock another writer holds).
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /**
  * Changes one asset's record under its own lock: reads the record fresh, hands it to `change`, and writes the result by a
  * temporary file and one rename, so a reader never sees half a record and two writers (tagging, rights, retire) never drop each
@@ -316,7 +309,7 @@ export function updateAssetRecord(pkg: string, id: string, change: (record: Asse
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
       if (attempt >= 100) throw new AssetRefusal("busy", `another command is changing asset ${id} right now; try again in a moment`);
-      pause(20);
+      sleepSync(20);
     }
   }
   try {

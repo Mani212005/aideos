@@ -13,7 +13,7 @@ import path from "node:path";
 import { buildAgentCommand } from "./agent";
 import { allCheckDir, type AgentName } from "./types";
 import { attachCommand, createWorkspace, herdrSocket, paneInfo, realHerdr, renameAgent, runInPane, type HerdrLocation, type HerdrRun } from "./herdr";
-import { shellQuote } from "../proc";
+import { shellQuote, sleepSync } from "../proc";
 
 /** Variables the agent must see exactly as the caller does (accounts, videos folder, config). */
 const FORWARDED_ENV = [
@@ -65,7 +65,7 @@ export function launchAgentWorkspace(
 ): LaunchedWorkspace {
   const run = opts.herdr ?? realHerdr;
   const now = opts.now ?? Date.now;
-  const pause = opts.pause ?? ((ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+  const pause = opts.pause ?? sleepSync;
   let location = createWorkspace(slug, REPO_ROOT, herdrSocket(opts.env), run);
   opts.onCreated?.(location);
   runInPane(location, scriptPath, run);

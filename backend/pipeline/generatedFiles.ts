@@ -18,7 +18,7 @@ import path from "path";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
 import { buildSvgSources } from "../scene/buildSvgSources";
-import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
+import { fitsReel } from "../../src/dl/delivery";
 
 /** Repo root, resolved from this module so the pipeline works from any cwd. */
 export const ROOT = repositoryRoot;
@@ -49,7 +49,7 @@ export function filmFromModule(text: string): Film {
 function activeFilmModule(slug: string): string {
   const file = path.join(resolvePackageDir(slug), "film.json");
   const long = JSON.parse(fs.readFileSync(file, "utf8")) as Film;
-  const identity = deliveryTimeline(long, "reel").totalFrames / long.fps <= DELIVERY_CONFIG.reel.maxSec && !long.beatTiming;
+  const identity = fitsReel(long) && !long.beatTiming;
   const hasReel = !identity && fs.existsSync(path.join(resolvePackageDir(slug), "reel/film.json"));
   const scope = environment.AIDEOS_VIDEOS_DIR ? "// AIDEOS_VIDEOS_DIR\n" : "";
   return `${scope}import { ${exportName(slug)} } from "./films/${slug}";
