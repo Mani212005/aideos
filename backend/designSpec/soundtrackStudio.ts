@@ -12,6 +12,7 @@ import { filmSchema, type Film } from "../../src/dl/schema";
 import { readStoredFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { fetchAudioItem, loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
+import type { AudioItem } from "../audioLibrary/schema";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
@@ -149,6 +150,7 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
   const spec = readStudioDesign(film);
   const authored = studioSoundtrackSpec(film, spec.soundtrack);
   const library = loadAudioLibrary();
+  let swappedIn: AudioItem | undefined;
   if (edit.kind === "swap") {
     const section = authored.sections[edit.section];
     if (!section) throw new Error("This music section no longer exists. Select it again.");
@@ -157,6 +159,7 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
       throw new Error(`Choose a music track with the ${section.role} role.`);
     }
     section.item = item.id;
+    swappedIn = item;
     // A swap uses the new track's source, including its own ending on the last act.
     if (edit.section === authored.sections.length - 1) delete section.offsetSec;
   } else if (edit.channel === "music") {
@@ -168,13 +171,10 @@ export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, 
   const rebuilt: Film = { ...film, soundtrack: resolveSoundtrack(authored, cues, film, format) };
   assertSoundtrackValid(rebuilt, format, library);
   // Only fetch the chosen item; every other source is already part of the playing film.
-  if (edit.kind === "swap") {
-    const item = library.items.find((candidate) => candidate.id === edit.item);
-    if (item) {
-      await fetchAudioItem(item);
-      const result = verifyAudioItem(item);
-      if (result.status !== "valid") throw new Error(result.message ?? "This track is not available in the audio cache.");
-    }
+  if (swappedIn) {
+    await fetchAudioItem(swappedIn);
+    const result = verifyAudioItem(swappedIn);
+    if (result.status !== "valid") throw new Error(result.message ?? "This track is not available in the audio cache.");
   }
   return prepareSoundtrack(rebuilt);
 }

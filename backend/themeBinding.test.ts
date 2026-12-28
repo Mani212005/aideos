@@ -61,7 +61,7 @@ function withPackage<T>(slug: string, film: unknown, body: () => T): T {
 // A two-beat screenplay with its narration timing, fresh for each compile.
 function twoBeats(): { script: string; segments: SegmentAudioInfo[]; durations: number[] } {
   const durations = [6, 6];
-  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
+  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [] }));
   const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
   return { script, segments, durations };
 }

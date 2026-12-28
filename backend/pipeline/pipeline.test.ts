@@ -486,7 +486,7 @@ function writeRecordedNarration(pkgDir: string): ProduceAudioResult {
   const segments: SegmentAudioInfo[] = placed.map((seg) => {
     const relative = distributeWordTimings(seg.text, seg.durationSec);
     for (const w of relative) words.push({ word: w.word, punctuated_word: w.punctuated_word, start: Number((seg.startSec + w.start).toFixed(3)), end: Number((seg.startSec + w.end).toFixed(3)) });
-    return { text: seg.text, duration: seg.durationSec, startOffset: seg.startSec, words: relative, utterances: [{ start: 0, end: seg.durationSec, transcript: seg.text }] };
+    return { text: seg.text, duration: seg.durationSec, startOffset: seg.startSec, words: relative };
   });
   const result: ProduceAudioResult = {
     segments, shotDurations: deriveShotDurations(placed, totalSec), totalAudioDuration: totalSec,

@@ -73,7 +73,6 @@ import {
   type PcmChunk,
   type SegmentAudioInfo,
   type TimedWord,
-  type UtteranceInfo,
 } from "./pcm";
 
 export { trimSilence, CHAPTER_BREATH_GAP_MS } from "./pcm";
@@ -98,7 +97,7 @@ export {
 
 /** A narrated word with its offsets in seconds (the shared TimedWord). */
 export type WordInfo = TimedWord;
-export type { SegmentAudioInfo, UtteranceInfo };
+export type { SegmentAudioInfo };
 
 export interface ProduceAudioResult {
   segments: SegmentAudioInfo[];

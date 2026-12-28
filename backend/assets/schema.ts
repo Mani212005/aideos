@@ -23,7 +23,7 @@ export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "webm", "mkv"] as const;
 /** Extensions of still images intake accepts (HEIC and AVIF only when the host's ffmpeg decodes them). */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "avif"] as const;
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
+export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
 
 /** The id of an asset: `a-` and 12 lowercase hex digits. */
 export const assetIdSchema = z.string().regex(/^a-[0-9a-f]{12}$/, "an asset id is a- and 12 lowercase hex digits");

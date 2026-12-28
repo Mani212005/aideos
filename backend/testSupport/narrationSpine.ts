@@ -11,7 +11,7 @@ export function spine(durations: number[], gapSec = 0.2): { segments: SegmentAud
   const segments: SegmentAudioInfo[] = [];
   let cursor = 0;
   durations.forEach((duration, i) => {
-    segments.push({ text: `segment ${i}`, duration, startOffset: cursor, words: [], utterances: [] });
+    segments.push({ text: `segment ${i}`, duration, startOffset: cursor, words: [] });
     cursor += duration + (i < durations.length - 1 ? gapSec : 0);
   });
   const shotDurations = segments.map((seg, i) => {
