@@ -1,10 +1,10 @@
 /**
- * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, footage, media bin, agent cancel, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
+ * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, footage, media bin, agent cancel, Cinema, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
  * Inputs and outputs: ids, files and bodies -> the JSON the Studio answered (typed by the caller), or an Error whose message the owner can read.
- * Used by: editor/src/components/UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, LookFootage.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
+ * Used by: editor/src/components/cinema/CinemaShotInspector.tsx, CinemaLookScout.tsx, UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, LookFootage.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
  */
 
-import { answerOf, answered, jsonInit, reply, send } from "./ask";
+import { answerOf, jsonInit, reply, send } from "./ask";
 
 /** The clips of one film with the previews switch. */
 export function listAssets<T>(filmId: string): Promise<T> {
@@ -73,7 +73,22 @@ export async function cancelAgent(): Promise<void> {
   await send("/api/agent/cancel", { method: "POST" });
 }
 
+/** The resolved Cinema project of a film (what it is, its timeline, its manifest). */
+export function cinemaProject<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>("/api/cinema/project", { ...jsonInit("POST", body), signal });
+}
+
+/** Renders one Cinema shot. */
+export function cinemaShotRender<T>(body: unknown): Promise<T> {
+  return send<T>("/api/cinema/shot-render", jsonInit("POST", body));
+}
+
+/** Renders the look tests of a Cinema manifest. */
+export function cinemaLookTests<T>(body: unknown): Promise<T> {
+  return send<T>("/api/cinema/look-tests", jsonInit("POST", body));
+}
+
 /** Asks one YouTube route for its state (a body makes it one step). */
 export function youtubeStep<T>(path: string, init?: RequestInit): Promise<T> {
-  return send<T>(path, init, answered);
+  return send<T>(path, init, (status) => `the Studio answered ${status}`);
 }

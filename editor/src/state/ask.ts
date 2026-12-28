@@ -7,24 +7,17 @@
 /** What a person reads when there is no connection to the Studio. */
 const NOT_RUNNING = "The Studio is not running.";
 
+/** There is no connection to the Studio. A place that has more to say than the sentence (what it did not do, what is still there) catches this and says it. */
+export class NotRunningError extends Error {
+  constructor() {
+    super(NOT_RUNNING);
+    this.name = "NotRunningError";
+  }
+}
+
 /** The sentence for an answer that cannot be read, or a refusal that says nothing: that the Studio did not answer (with the status). */
 export function noAnswerSentence(status: number, answer: { error?: string } | null): string {
   return answer?.error || `The Studio did not answer (${status}).`;
-}
-
-/** The words "the Studio answered (status)" of the YouTube panels, to pass as the sentence of the place. */
-export function answered(status: number): string {
-  return `the Studio answered ${status}`;
-}
-
-/** The sentence the voice follower shows for an answer that is no good: what the server said went wrong, or the status it answered with. */
-export function answeredSentence(status: number, answer: { error?: string }): string {
-  return answer.error ?? answered(status);
-}
-
-/** The sentence the Cinema panels show for an answer that is no good: what the server said went wrong, or the HTTP status. */
-export function httpSentence(status: number, answer: { error?: string }): string {
-  return answer.error ?? `HTTP ${status}`;
 }
 
 /** What a place says when the server refuses and says nothing: fixed words, or words that name the status. */
@@ -49,7 +42,7 @@ export async function reply<T = unknown>(path: string, init?: RequestInit): Prom
     res = await fetch(path, init);
   } catch (error) {
     if (init?.signal?.aborted) throw error;
-    throw new Error(NOT_RUNNING);
+    throw new NotRunningError();
   }
   let data: Reply<T>["data"] = null;
   try {

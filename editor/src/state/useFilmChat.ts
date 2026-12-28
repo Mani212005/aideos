@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment } from "../../../backend/studioChat/types";
-import { noAnswerSentence } from "./ask";
+import { NotRunningError, send as sendRequest } from "./ask";
 
 /** How often the conversation is read while the agent works, and otherwise (ms). */
 const WORKING_POLL_MS = 700;
@@ -70,13 +70,11 @@ export function useFilmChat(filmId: string | null): FilmChat {
     if (!filmId) return "Open a film first.";
     const turn = ++asked.current;
     try {
-      const res = await fetch(`/api/chat/${filmId}${path}`, init);
-      const body = (await res.json().catch(() => null)) as (ChatView & { error?: string }) | null;
-      if (!res.ok || !body) return noAnswerSentence(res.status, body);
+      const body = await sendRequest<ChatView>(`/api/chat/${filmId}${path}`, init);
       if (turn === asked.current) setView(body);
       return null;
-    } catch {
-      return "The Studio is not running. Your text is still here; send it when the Studio is back.";
+    } catch (error) {
+      return error instanceof NotRunningError ? "The Studio is not running. Your text is still here; send it when the Studio is back." : error instanceof Error ? error.message : String(error);
     }
   }, [filmId]);
 
