@@ -15,7 +15,8 @@ import { sampleDotSurface } from "../../src/dl/scene/materials/dotSamples";
 import { stageTreatmentAt } from "../../src/dl/scene/materials/treatment";
 import { emitStage3dObjects, type StageObjectEntry } from "./emitStage3d";
 import { decodeMesh, encodeMesh, MeshFileError, type MeshPartData } from "./mesh";
-import { RENDER_IR_VERSION_2, type MeshAsset, type Stage3dNode } from "./schema";
+import { type MeshAsset, type Stage3dNode } from "./schema";
+import { stageIr } from "../testSupport/stageIr";
 import { parseRenderIr } from "./validate";
 
 /** Builds a 3D prop with a dark toon body, an ink outline and a light-fill badge (which stays white paper without dots). */
@@ -56,27 +57,6 @@ function buildDottedProp(id = "crate", propEdges = true): { entry: StageObjectEn
       badgeMat.dispose();
       ramp.dispose();
     },
-  };
-}
-
-/** Wraps a stage3d node and mesh asset into a complete Render IR document. */
-function wrapIr(node: Stage3dNode, mesh: MeshAsset, durationFrames = 120) {
-  return {
-    schema: RENDER_IR_VERSION_2,
-    film: { id: "dots-prop-test", fps: 30, durationFrames },
-    scene: { width: 1920, height: 1920 },
-    formats: { long: { width: 1920, height: 1080 } },
-    background: "#0B0D10",
-    assets: [mesh],
-    camera: {
-      centerX: [{ frame: 0, value: 960 }],
-      centerY: [{ frame: 0, value: 960 }],
-      zoom: [{ frame: 0, value: 1 }],
-      rotation: [{ frame: 0, value: 0 }],
-    },
-    stage: [node],
-    overlay: [],
-    audio: [],
   };
 }
 
@@ -154,7 +134,7 @@ test("a dotted prop emits paper, inverted ink, frozen Poisson sample field, edge
       treatment: "cel-v1",
       spans: [{ startFrame: 4, endFrame: 8, treatment: "cel-v1" }],
     });
-    const doc = wrapIr(emitted.node, emitted.mesh, 10);
+    const doc = stageIr(emitted.node, emitted.mesh, 10);
     const parsed = parseRenderIr(JSON.stringify(doc));
     assert.ok(parsed.ok, JSON.stringify(parsed.ok ? "" : parsed.error));
 
@@ -234,7 +214,7 @@ test("the validator refuses bad dots references, incomplete orders and invalid s
   const prop = buildDottedProp("crate", true);
   try {
     const emitted = emitStage3dObjects([prop.entry], 10, { treatment: "dots-v1" });
-    const good = wrapIr(emitted.node, emitted.mesh, 10);
+    const good = stageIr(emitted.node, emitted.mesh, 10);
     const issues = (edit: (stage: Stage3dNode) => void): Array<[string, string]> => {
       const doc = structuredClone(good);
       edit(doc.stage[0]);
