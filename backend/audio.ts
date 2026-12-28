@@ -75,10 +75,6 @@ import {
   type TimedWord,
 } from "./pcm";
 
-/** A narrated word with its offsets in seconds (the shared TimedWord). */
-export type WordInfo = TimedWord;
-export type { SegmentAudioInfo };
-
 export interface ProduceAudioResult {
   segments: SegmentAudioInfo[];
   shotDurations: number[];
@@ -87,7 +83,7 @@ export interface ProduceAudioResult {
   captionsPath: string;
   captionsVttContent: string;
   /** Absolute-timeline word list, mirrored to voiceover_words.json. */
-  words: WordInfo[];
+  words: TimedWord[];
   /** Sidecar path holding the absolute word timings. */
   wordsPath: string;
   /** Which synthesizer produced the narration, for provenance in logs and manifests. */
@@ -480,7 +476,7 @@ export async function verifyAndPublishNarration(
 }
 
 /** Writes the timing files that belong beside a voiceover.wav: the captions and the words. Every narration, whoever speaks it, is written through here. */
-export function writeNarrationTimings(dir: string, words: WordInfo[]): Pick<ProduceAudioResult, "captionsPath" | "captionsVttContent" | "wordsPath" | "words"> {
+export function writeNarrationTimings(dir: string, words: TimedWord[]): Pick<ProduceAudioResult, "captionsPath" | "captionsVttContent" | "wordsPath" | "words"> {
   const captionsVttContent = buildCaptionsVtt(words);
   const captionsPath = path.join(dir, "captions.vtt"), wordsPath = path.join(dir, "voiceover_words.json");
   fsSync.writeFileSync(captionsPath, captionsVttContent, "utf-8");
@@ -698,9 +694,9 @@ export async function produceAudioPipeline(
  * Cues break on sentence punctuation or after seven words, whichever comes first, so a cue is
  * a phrase a viewer can read rather than a whole ten-second paragraph pinned to the screen.
  */
-export function buildCaptionsVtt(words: WordInfo[]): string {
+export function buildCaptionsVtt(words: TimedWord[]): string {
   const lines = ["WEBVTT", ""];
-  let chunk: WordInfo[] = [];
+  let chunk: TimedWord[] = [];
 
   const flush = () => {
     if (chunk.length === 0) return;
@@ -803,11 +799,6 @@ export function buildFilmFromAudioResult(
   return parseFilm(filmRaw);
 }
 
-/** Result of pitch-corrected WSOLA time-stretching for an audio track. */
-export interface RetimedAudioResult {
-  filePath: string;
-}
-
 /** Resolve an audio source URL or file reference to an absolute path on disk. */
 export function resolveAudioSourcePath(src: string): string {
   const cleanSrc = src.split("?")[0].split("#")[0];
@@ -831,12 +822,12 @@ export function resolveAudioSourcePath(src: string): string {
   throw new Error(`Audio source file not found: ${src}`);
 }
 
-/** Synchronously retimes an audio file using FFmpeg WSOLA-based atempo filter and caches the result. */
+/** Synchronously retimes an audio file using FFmpeg WSOLA-based atempo filter and caches the result; returns the path of the file to play. */
 export function retimeAudioSync(
   src: string,
   speed: number,
   options?: { cacheDir?: string; outPath?: string }
-): RetimedAudioResult {
+): string {
   if (speed <= 0 || !Number.isFinite(speed)) {
     throw new Error(`Invalid speed: ${speed}`);
   }
@@ -848,20 +839,20 @@ export function retimeAudioSync(
   }
 
   // At 1.0x speed the original file plays as it is
-  if (Math.abs(speed - 1.0) < 0.001) return { filePath: resolved };
+  if (Math.abs(speed - 1.0) < 0.001) return resolved;
 
   const outFilename = getRetimedAudioFilename(src, speed);
   const outPath = options?.outPath || path.join(cacheDir, outFilename);
 
   // Return cached result if already rendered and valid
-  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) return { filePath: outPath };
+  if (fsSync.existsSync(outPath) && fsSync.statSync(outPath).size > 44) return outPath;
 
   const filter = buildAtempoFilter(speed);
   execFileSyncBounded("ffmpeg", ["-y", "-i", resolved, "-filter:a", filter, "-vn", "-c:a", "pcm_s16le", outPath], {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  return { filePath: outPath };
+  return outPath;
 }
 
 /** Pre-renders all retimed audio tracks in a film (the voiceover, timeline clips and the sound of sped up or slowed imported video clips) so either renderer can read them statically; `cacheDir` writes them to that folder instead of the working directory's `.tmp_audio`. */

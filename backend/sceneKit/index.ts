@@ -14,7 +14,7 @@
 
 export { FPS, SCENE_SIZE, FORMAT_WINDOWS, SAFE_SQUARE, CAPTION_SAFE_SQUARE, rectInside, type SceneRect } from "../../src/dl/scene/projection";
 export { Timeline, type ClipSpec } from "./timeline";
-export { shotFrames, createCues, narrationTimingForFilm, type NarrationTiming, type ShotFrames, type Cues } from "./timing";
+export { shotFrames, createCues, cuesOfFilm, narrationTimingForFilm, type NarrationTiming, type ShotFrames, type Cues } from "./timing";
 export { writeSvgAssets } from "./assets";
 export { PAL, DEFAULT_ACCENT, HAIR, HAIR2, W, H, OY, FONT, frameOf, rng, n, attrs, el, g, text, stroke, type AttrValue, type TextOpts } from "./svg";
 export { Canvas, type LyricOpts, type MotionOpts, type PlacedLine, type PlacedWord } from "./canvas";

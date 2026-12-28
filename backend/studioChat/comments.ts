@@ -4,13 +4,13 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/routes.ts.
  */
 
-import crypto from "node:crypto";
 import { buildTimeline } from "../../src/dl/camera";
 import type { Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { ChatRefusal, UnreadableComments } from "./refusal";
 import { readComments, saveCommentPicture, writeComments, type StoredComment } from "./store";
 import type { ChatMessage, ChatView, CommentSpot, FilmComment, SentComment } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** The most comments one film keeps. */
 const MAX_COMMENTS = 200;
@@ -41,7 +41,7 @@ function sceneAt(film: Film, atSec: number): FilmComment["scene"] {
 function timingUpTo(film: Film, atSec: number): string {
   const frame = Math.round(atSec * film.fps);
   const scenes = buildTimeline(film, film.voiceover?.durationSec).filter(({ from }) => from <= frame).map(({ shot, from, to }) => [shot.id, from, to]);
-  return crypto.createHash("sha256").update(JSON.stringify(scenes)).digest("hex").slice(0, 16);
+  return sha256Hex(JSON.stringify(scenes)).slice(0, 16);
 }
 
 // What became of a comment that was sent.

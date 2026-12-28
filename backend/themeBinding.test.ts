@@ -29,7 +29,7 @@ import { boundTheme, DEFAULT_PROJECT_ACCENT, filmAccent, newProjectFilmTheme, PR
 import { getVideosDir } from "./videoPackageLoader";
 import { TEST_VIDEOS_DIR } from "./testSupport/fixtureVideosDir";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
-import type { SegmentAudioInfo } from "./audio";
+import type { SegmentAudioInfo } from "./pcm";
 
 const ORANGE = "#FF6B00";
 

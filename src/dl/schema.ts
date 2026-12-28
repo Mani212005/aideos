@@ -454,8 +454,6 @@ export const soundtrackSectionSchema = z.object({
   crossfadeSec: z.number().min(0).default(0),
   /** Optional source file path for legacy or direct file media playback. */
   src: z.string().optional(),
-  /** Backend-probed source channels so mono-to-stereo playback preserves measured loudness. */
-  sourceChannels: z.number().int().min(1).max(32).optional(),
   /** Volume multiplier gain (default 1). */
   volume: z.number().min(0).max(2).default(1).optional(),
   /** Whether this section ducks under voiceover speech (default true). */

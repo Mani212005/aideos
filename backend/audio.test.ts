@@ -235,16 +235,16 @@ test("resolveAudioSourcePath finds a public/ source even when process.cwd() is n
 test("retimeAudioSync retimes audio across 0.8x, 1.2x, 1.5x, 2.0x speeds with WSOLA duration scaling", () => {
   const sourcePath = testAudioPath;
   const orig = retimeAudioSync(sourcePath, 1.0);
-  const origSec = probeDuration(orig.filePath);
+  const origSec = probeDuration(orig);
   assert.ok(origSec > 0);
 
   const speeds = [0.8, 1.2, 1.5, 2.0];
   for (const speed of speeds) {
     const retimed = retimeAudioSync(sourcePath, speed);
-    assert.ok(retimed.filePath.endsWith(".wav"));
+    assert.ok(retimed.endsWith(".wav"));
     // Expected duration is original duration divided by speed, within 2% tolerance
     const expectedDur = origSec / speed;
-    const gotSec = probeDuration(retimed.filePath);
+    const gotSec = probeDuration(retimed);
     assert.ok(
       Math.abs(gotSec - expectedDur) < expectedDur * 0.05,
       `Duration mismatch at speed ${speed}: got ${gotSec}, expected ${expectedDur}`
@@ -257,12 +257,12 @@ test("retimeAudioSync reuses its disk cache for generated speeds", () => {
   try {
     forAll("retime cache key reuses the same file", (rand) => randInt(rand, 1100, 2400) / 1000, (speed) => {
       const first = retimeAudioSync(testAudioPath, speed, { cacheDir });
-      const before = fsSync.statSync(first.filePath, { bigint: true });
+      const before = fsSync.statSync(first, { bigint: true });
       const second = retimeAudioSync(testAudioPath, speed, { cacheDir });
-      const after = fsSync.statSync(second.filePath, { bigint: true });
+      const after = fsSync.statSync(second, { bigint: true });
 
-      assert.equal(second.filePath, first.filePath);
-      assert.equal(probeDuration(second.filePath), probeDuration(first.filePath));
+      assert.equal(second, first);
+      assert.equal(probeDuration(second), probeDuration(first));
       assert.equal(after.mtimeNs, before.mtimeNs, "a cache hit must not rewrite the retimed file");
       assert.equal(after.size, before.size);
     }, { cases: 8 });

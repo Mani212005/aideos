@@ -16,7 +16,8 @@ import { narrationHash } from "../reelCut/constraints";
 import { resolvePackageLookPlan } from "../reelCut/keptLook";
 import { formatInputs } from "../reelCut/store";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
-import { computeFileSha256Async, loadCinemaEvidence } from "./cinemaEvidence";
+import { loadCinemaEvidence } from "./cinemaEvidence";
+import { sha256FileStreamed } from "../sha256";
 import { evaluateCaptionHudCollision } from "./captionRegion";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { analyzeSample, matchesScheduledCaption, type OcrWord } from "./ocr";
@@ -317,7 +318,7 @@ test("bug 2: declared edits separate authored transitions from pixel-diff noise 
       "-f", "lavfi", "-i", "testsrc=size=160x284:rate=10:duration=2",
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-y", mp4,
     ]);
-    const actualSha = await computeFileSha256Async(mp4);
+    const actualSha = await sha256FileStreamed(mp4);
     const sidecarPath = path.join(dir, "cinema-evidence.json");
     fs.writeFileSync(sidecarPath, JSON.stringify({
       schema: "aideos.cinema-evidence/1",

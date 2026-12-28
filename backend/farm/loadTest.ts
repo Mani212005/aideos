@@ -6,7 +6,6 @@
 
 import { REPO_ROOT } from "../paths";
 
-import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +20,7 @@ import type { TaskRecord } from "./queue";
 import type { PriorityClass } from "./taskSpec";
 import { stubBytes, stubEmit, stubFilm } from "../testSupport/farmStub";
 import { freeDiskBytes } from "./resources";
+import { sha256Hex } from "../sha256";
 
 export interface LoadTestOptions {
   /** Farm root; the test creates its queue, store, cache, work root and logs here. */
@@ -242,7 +242,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
   let identical = 0;
   for (const task of done) {
     const irText = store.readBytes(task.spec.irHash).toString("utf8");
-    const expected = createHash("sha256").update(stubBytes(`${irText}|${task.spec.format}|${task.spec.profile}`, outputBytes)).digest("hex");
+    const expected = sha256Hex(stubBytes(`${irText}|${task.spec.format}|${task.spec.profile}`, outputBytes));
     if (task.result?.outputDigest === expected && (await store.verify(expected))) identical++;
   }
 

@@ -4,19 +4,19 @@
  * Used by: backend/studioChat/chat.ts.
  */
 
-import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { formatDurationSec } from "../formatDurationSec";
 import type { ChatMessage, ChatMoment, SentComment, SpokenProposal } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** How many earlier messages an agent without a session of its own is told about. */
 const HISTORY_KEPT = 12;
 
 /** Short hash of the chat rules and paint capability so existing sessions resend updated rules automatically. */
 export function chatRulesHash(paints = false): string {
-  return crypto.createHash("sha256").update(rulesTemplate("<title>", "<id>", paints)).digest("hex").slice(0, 16);
+  return sha256Hex(rulesTemplate("<title>", "<id>", paints)).slice(0, 16);
 }
 
 // How the agent works in this chat; sent once per conversation, and resent when the rules or paint capability change.

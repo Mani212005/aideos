@@ -5,7 +5,6 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +18,7 @@ import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPacka
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
 import { getAudioLibraryCacheDir, getVideosDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { createPreviewWorker, PreviewWorkerRefusal, type PreviewWorker } from "./previewWorker";
+import { sha256Hex } from "../sha256";
 
 const execFileAsync = promisify(execFile);
 
@@ -144,7 +144,7 @@ function toFrame(h: Record<string, unknown>, bytes: Buffer, encoding: FrameEncod
 
 /** A content key: sha256 of a JSON value. */
 export function keyOf(value: unknown): string {
-  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+  return sha256Hex(JSON.stringify(value)).slice(0, 32);
 }
 
 /** True when `child` is `root` or inside it. */

@@ -26,7 +26,7 @@ import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "../designSpec/exhibits";
 import { lookPlanSchema, type LookPlan } from "../lookPlan/schema";
-import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
+import { cuesOfFilm } from "../sceneKit/timing";
 import { ProductionError } from "../pipeline/types";
 import { VcdUnavailableError } from "../vcdClient";
 import { voiceTrouble } from "../voiceTrouble";
@@ -209,7 +209,7 @@ export function compileReel(input: {
     if (pictures.errors.length) return { errors: pictures.errors, findings: [] };
     let prepared: ReturnType<typeof prepareExhibitDesign>;
     try {
-      prepared = prepareExhibitDesign(pkg, long.id, spec, createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed }), reel.fps);
+      prepared = prepareExhibitDesign(pkg, long.id, spec, cuesOfFilm(reel, words, { collapsed }), reel.fps);
     } catch (error) {
       return { errors: [error instanceof Error ? error.message : String(error)], findings: [] };
     }
@@ -226,12 +226,12 @@ export function compileReel(input: {
       if (errors.length) return { errors, findings: [] };
     }
   } else if (spec?.soundtrack) {
-    const cues = createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed });
+    const cues = cuesOfFilm(reel, words, { collapsed });
     reel = { ...reel, soundtrack: resolveSoundtrack(spec.soundtrack, cues, reel, "reel") };
   }
   // The rail counts chapters by move cut: renumber so a dropped chapter or opening shot cannot shift or empty it.
   reel = renumberReelChapters(long, reel);
-  const cues = createCues(narrationTimingForFilm(reel, words), reel.fps, { collapsed });
+  const cues = cuesOfFilm(reel, words, { collapsed });
   const authored = spec?.camera?.map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus })) ?? [];
   const cameraTargets = cameraTargetsFor(keptLook?.film.camera ?? [], authored, cues, reel.fps);
   const activeLook = look ? { ...look, shots: look.shots.filter((s) => keptIds.has(s.id)) } : undefined;
@@ -270,7 +270,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
           if (spec.soundtrack) {
             const wordsFile = path.join(pkg, "voiceover_words.json");
             const words = readTimedWords(wordsFile);
-            const cues = createCues(narrationTimingForFilm(long, words), long.fps);
+            const cues = cuesOfFilm(long, words);
             reelFilm = { ...long, soundtrack: resolveSoundtrack(spec.soundtrack, cues, long, "reel") };
           }
         } catch {

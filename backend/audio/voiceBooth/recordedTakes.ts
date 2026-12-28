@@ -6,20 +6,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { usedTakes } from "../../ownVoice";
+import { readJson, usedTakes } from "../../ownVoice";
 import type { RecordedTake } from "../../team/types";
 
 /** How many of the first words of a take tell the owner which one it is. */
 const FIRST_WORDS = 14;
-
-// Reads a JSON file of a take, or undefined when it is not there or half written.
-function readJson<T>(file: string): T | undefined {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
-  } catch {
-    return undefined;
-  }
-}
 
 /** The takes of the whole film that the owner recorded and nothing uses yet, newest first. A take that was cleaned again stands there once, as it is now. */
 export function recordedTakes(pkgDir: string): RecordedTake[] {

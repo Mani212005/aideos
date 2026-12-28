@@ -10,7 +10,7 @@ import type { Node } from "./schema";
 import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
 import { MONO_ADVANCE_EM, monoId, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
-import { enteringGroup } from "./emitCards";
+import { entering } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
@@ -128,6 +128,5 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
     }
   });
   children.push(...labelLineNodes(ctx, `${id}-caption`, L.caption, L.captionLines, L.font, L.labelSize, L.labelM.height, x0, top + L.rowsH + 2 * L.g));
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, children);
+  return entering(ctx, id, { start, index }, children);
 }

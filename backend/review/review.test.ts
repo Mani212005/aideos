@@ -18,7 +18,7 @@ import test from "node:test";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { hashFile } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { renderFilmHash } from "../renderFilmHash";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { parseEbur128, parseSilences } from "./media";
@@ -950,7 +950,7 @@ test("review: a film that wants no voice, music or captions is not blamed for la
   // The renderer records the film as it reads it from the file.
   const gates = async (made: Film, now = made) => {
     fs.writeFileSync(film, JSON.stringify(now));
-    fs.writeFileSync(`${mp4}.render.json`, JSON.stringify({ renderer: "native", output: { format: "long" }, filmHash: renderFilmHash(made), outputHash: await hashFile(mp4) }));
+    fs.writeFileSync(`${mp4}.render.json`, JSON.stringify({ renderer: "native", output: { format: "long" }, filmHash: renderFilmHash(made), outputHash: await sha256FileStreamed(mp4) }));
     const { gateFailures, criteria } = await reviewVideo({ target: mp4, film, noWrite: true, skipOcr: true });
     return { failed: gateFailures.filter((key) => key === "captions" || key === "audio-sync"), sync: byKey(criteria, "audio-sync").summary };
   };

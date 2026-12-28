@@ -127,7 +127,7 @@ function withoutMeasurements(film: Film): Film {
     soundtrack.mix = mix;
   }
   // Labels that say what a piece of music or a sound belongs to, and who placed it, are not heard; a build writes them anew.
-  const sections = soundtrack.sections.map(({ sourceChannels: _channels, role: _role, ...section }) => section);
+  const sections = soundtrack.sections.map(({ role: _role, ...section }) => section);
   const sfx = soundtrack.sfx.map(({ event: _event, generated: _generated, ...effect }) => effect);
   return { ...film, soundtrack: { ...soundtrack, sections, sfx, defaultScore: undefined } as Film["soundtrack"], design: undefined };
 }
