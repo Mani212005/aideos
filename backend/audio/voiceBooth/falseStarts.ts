@@ -161,5 +161,12 @@ export function falseStarts(words: ReadonlyArray<{ word: string }>, lines: reado
     else if (wholeEnd && end - last.place <= MAY_MISS && run.length > again.length) drop(run[0].at, last.at + 1);
     if (run.length > again.length) kept = [...kept, ...run.slice(again.length)];
   });
-  return out.filter(({ from, to }) => to > from).sort((a, b) => a.from - b.from);
+  // A cut that contains earlier cuts swallows them; adjacent tries stay separate so each can be restored on its own.
+  const merged: FalseStart[] = [];
+  for (const cut of out.filter(({ from, to }) => to > from).sort((a, b) => a.from - b.from || b.to - a.to)) {
+    const last = merged[merged.length - 1];
+    if (last && cut.from < last.to) last.to = Math.max(last.to, cut.to);
+    else merged.push({ ...cut });
+  }
+  return merged;
 }

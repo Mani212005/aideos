@@ -15,6 +15,7 @@ import { autoTrim, cleanBoothTake } from "./autoTrim";
 import { saidInstead } from "../../narrationLines";
 import { cachedModel, pieces as soundPieces, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
+import { falseStarts } from "./falseStarts";
 import { addFalseStarts, detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
 
 test("reading decks preserve narration and give a 45 to 60 second cut with hook and payoff", () => {
@@ -209,8 +210,15 @@ const LIGHT = ["The keeper climbs the tall tower before the sun goes down.", "He
 // What stays of a reading after its restarts are cut, and the restarts.
 function cutReading(text: string, lines = LIGHT) {
   const words = heardAs(text), report = planTrim(words.length * 0.4, words, [], lines);
+  const raw = falseStarts(words, lines);
+  for (let i = 1; i < raw.length; i++) {
+    assert.ok(raw[i - 1].to <= raw[i].from, `overlapping falseStarts cuts: ${JSON.stringify(raw)}`);
+  }
   const cuts = report.retakeCuts!, left = words.filter(({ start, end }) => !cuts.some((cut) => start < cut.end - 0.01 && end > cut.start + 0.01));
-  return { cuts: cuts.map((cut) => cut.text), left: left.map(({ word }) => word).join(" "), report, words };
+  for (let i = 1; i < cuts.length; i++) {
+    assert.ok(cuts[i - 1].end <= cuts[i].start + 1e-9, `overlapping retakeCuts: ${JSON.stringify(cuts)}`);
+  }
+  return { cuts: cuts.map((cut) => cut.text), left: left.map(({ word }) => word).join(" "), report, words, raw };
 }
 
 test("the last complete try of a line stays; broken-off tries, 'sorry' and doubled words go without any pause between them (first film, 28 December 2026)", () => {
@@ -249,6 +257,19 @@ test("consecutive opening false starts stay separate cuts when a shorter retry s
   );
   assert.deepEqual(withSlip.cuts, ["The keeper climbs the small tower before the,", "the keeper climbs the tall tower,"]);
   assert.equal(withSlip.left, `${LIGHT[0]} ${LIGHT[1]}`);
+
+  // A stutter inside a broken-off try is swallowed by the outer cut, so falseStarts never emits nested cuts and restoring the cut leaves no hole.
+  const nested = cutReading(
+    `The keeper climbs the tall, the tall tower before, ${LIGHT[0]} ${LIGHT[1]}`,
+  );
+  assert.deepEqual(nested.raw, [{ from: 0, to: 9 }]);
+  assert.deepEqual(nested.cuts, ["The keeper climbs the tall, the tall tower before,"]);
+  assert.equal(nested.report.removedRetakes, 1);
+  assert.equal(nested.left, `${LIGHT[0]} ${LIGHT[1]}`);
+  const restored = planTrim(nested.words.length * 0.4, nested.words, [], LIGHT, undefined, [nested.report.retakeCuts![0].start]);
+  assert.equal(restored.removedRetakes, 0);
+  assert.deepEqual(restored.retakeCuts, []);
+  assert.deepEqual(restored.keptSegments.map(({ start, end }) => [start, end]), [[0, nested.words.length * 0.4]]);
 
   // Run all four slip kinds through the same cleanBoothTake path the Studio uses.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "booth-fault8-"));
