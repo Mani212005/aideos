@@ -4,12 +4,11 @@
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 import type { DLLayout } from "../../src/dl/tokens";
-import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { prettyLines, type WordPosition } from "./bodyWrap";
 import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
 import { sansId, type LayoutCtx } from "./emitCard";
-import { enteringGroup } from "./emitCards";
+import { entering } from "./emitCards";
 
 /** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
 function collapseCssSpace(text: string): string {
@@ -81,6 +80,5 @@ export function bodyNodes(ctx: LayoutCtx, id: string, block: { text: string }, s
       });
     }
   });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, children);
+  return entering(ctx, id, { start, index }, children);
 }
