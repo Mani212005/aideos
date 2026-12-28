@@ -38,18 +38,22 @@ function stageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFrame: n
         }
       }
     }
+    // The placement of the artwork: the same fields, in the same order, for an svg node and for a picture.
+    const placement = {
+      x: asset.position.x,
+      y: asset.position.y,
+      scale: asset.scale ?? 1,
+      rotation: asset.rotation ?? 0,
+      ...(asset.opacity !== undefined && asset.opacity !== 1 ? { opacity: asset.opacity } : {}),
+      layer: asset.layer ?? Math.round(asset.position.y),
+    };
     if (asset.raster) {
       // A picture: the same placement and clips as an svg node, on its one element, drawn into its pixel box.
       return {
         kind: "image" as const,
         id: `asset-${asset.assetId}`,
         asset: imageAssetId(asset.assetId),
-        x: asset.position.x,
-        y: asset.position.y,
-        scale: asset.scale ?? 1,
-        rotation: asset.rotation ?? 0,
-        ...(asset.opacity !== undefined && asset.opacity !== 1 ? { opacity: asset.opacity } : {}),
-        layer: asset.layer ?? Math.round(asset.position.y),
+        ...placement,
         width: asset.raster.width,
         height: asset.raster.height,
         element: rasterElementIds(asset)[0],
@@ -61,12 +65,7 @@ function stageNodes(scene: Scene, svgIds: Record<string, string[]>, lastFrame: n
       kind: "svg" as const,
       id: `asset-${asset.assetId}`,
       asset: `svg-${asset.assetId}`,
-      x: asset.position.x,
-      y: asset.position.y,
-      scale: asset.scale ?? 1,
-      rotation: asset.rotation ?? 0,
-      ...(asset.opacity !== undefined && asset.opacity !== 1 ? { opacity: asset.opacity } : {}),
-      layer: asset.layer ?? Math.round(asset.position.y),
+      ...placement,
       tracks,
       elementTracks: elementTracks(asset, lastFrame),
     };
