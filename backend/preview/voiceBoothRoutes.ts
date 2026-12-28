@@ -1,5 +1,5 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
  * Used by: backend/server/studioServer.ts, backend/server/routes/voiceover.ts and backend/voiceBoothRoutes.test.ts.
  */
@@ -35,7 +35,6 @@ import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { holdVoice } from "../voiceVersions";
-import { splitScriptIntoDecks } from "../audio/voiceBooth/teleprompterDecks";
 import { sha256File } from "../sha256";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
@@ -886,7 +885,7 @@ function hearTake(take: VoiceBoothProcessResult, recogniser: BoothChild | undefi
   show();
 }
 
-// Handles /api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
+// Handles /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -894,30 +893,6 @@ export function handleVoiceBoothRoute(
   deps: VoiceBoothRouteDeps,
 ): boolean {
   const pathname = url.split("?")[0];
-
-  if (pathname === "/api/voice-booth/split" && req.method === "POST") {
-    void readJsonBody(req, 2 * 1024 * 1024)
-      .then((body: unknown) => {
-        const payload = body as { script?: unknown; filmId?: unknown };
-        let scriptText = typeof payload.script === "string" ? payload.script : "";
-        if (!scriptText.trim() && typeof payload.filmId === "string" && isSafeId(payload.filmId)) {
-          const scriptPath = path.join(resolvePackageDir(payload.filmId), "script.md");
-          if (fs.existsSync(scriptPath)) {
-            scriptText = fs.readFileSync(scriptPath, "utf8");
-          }
-        }
-        if (!scriptText.trim()) {
-          deps.sendJson(res, 400, { error: "Provide a non-empty script to split into teleprompter decks." });
-          return;
-        }
-        const decks = splitScriptIntoDecks(scriptText);
-        deps.sendJson(res, 200, decks);
-      })
-      .catch((err: unknown) => {
-        deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
-      });
-    return true;
-  }
 
   // The lines of a film's script that the owner's own voice does not have yet; none for a film another voice speaks. And whether the film has a narration at all, which a take could replace.
   if (pathname === "/api/voice-booth/lines" && req.method === "GET") {
