@@ -4,19 +4,16 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/chat.test.ts.
  */
 
-import { parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
+import { isVoiceoverClip, parseFilm, type Film, type Soundtrack } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { effectDuckGain, isLibrarySource, soundtrackItem } from "../../src/dl/audio/sectionMixer";
 import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { parseVtt } from "../../src/dl/captionsParser";
-import { clockOf, hasOwnTimes, sameValue, splitFrom, timeMap } from "../../src/dl/scene/followCut";
+import { clockOf, hasOwnTimes, sameValue, timeMap } from "../../src/dl/scene/followCut";
+import { splitOrigin } from "../../src/dl/validateLayeredFilm";
 import { DERIVED_MIX_FIELDS, DERIVED_SOUND_FIELDS } from "../filmEdits";
 import { changedPictures, redrawn, type Drawings, type Span } from "./pictureChange";
 import type { ChatChange } from "./types";
-
-type AudioClips = NonNullable<Film["audioClips"]>;
-/** Whether a sound clip plays the voice. */
-const isVoice = ({ channel }: AudioClips[number]) => (channel ?? "voiceover") === "voiceover";
 
 /** Fields that only say when something plays. */
 const TIMES = new Set(["timeSec", "startSec", "endSec", "position", "speech", "quiet", "from", "to"]);
@@ -28,7 +25,7 @@ const same = (a: unknown, b: unknown): boolean => sameValue(a, b, (field) => (SE
 
 // What the voice plays of its recording: a split where it goes straight on is no change. A film without voice clips plays all of it.
 function spoken({ audioClips, voiceover }: Film): object[] {
-  const clips = audioClips?.filter(isVoice).map(({ id: _id, channel: _channel, ...clip }) => clip) ?? [];
+  const clips = audioClips?.filter(isVoiceoverClip).map(({ id: _id, channel: _channel, ...clip }) => clip) ?? [];
   if (clips.length === 0) return voiceover ? [{ src: voiceover.src, position: 0, start: 0, end: voiceover.durationSec, volume: 1, speed: 1 }] : [];
   return clips.reduce<typeof clips>((joined, clip) => {
     const last = joined[joined.length - 1];
@@ -39,13 +36,13 @@ function spoken({ audioClips, voiceover }: Film): object[] {
 }
 
 const SOUNDS = "The music and sounds";
-const soundsOf = (film: Film): unknown[] => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoice(clip)) ?? []];
+const soundsOf = (film: Film): unknown[] => [film.soundtrack, film.music, film.sfx, film.audioClips?.filter((clip) => !isVoiceoverClip(clip)) ?? []];
 /** What of a film is not a scene: what the owner calls it, and what it is made of. */
 const PARTS: Array<[name: string, of: (film: Film) => unknown[]]> = [
   [SOUNDS, soundsOf],
   ["The voice", (film) => [film.voiceover, spoken(film)]],
   ["The colours", (film) => [film.accent, film.theme]],
-  ["The captions", (film) => [film.captions, film.captionPlacement]],
+  ["The captions", (film) => [film.captions, film.captionSize, film.captionPlacement]],
   ["The title", (film) => [film.title]],
   ["The end card", (film) => [film.endCard]],
 ];
@@ -126,7 +123,7 @@ function withoutMeasurements(film: Film): Film {
     soundtrack.mix = mix;
   }
   // Labels that say what a piece of music or a sound belongs to, and who placed it, are not heard; a build writes them anew.
-  const sections = soundtrack.sections.map(({ sourceChannels: _channels, role: _role, ...section }) => section);
+  const sections = soundtrack.sections.map(({ role: _role, ...section }) => section);
   const sfx = soundtrack.sfx.map(({ event: _event, generated: _generated, ...effect }) => effect);
   return { ...film, soundtrack: { ...soundtrack, sections, sfx, defaultScore: undefined } as Film["soundtrack"], design: undefined };
 }
@@ -182,11 +179,11 @@ export function describeChange(earlier: Film, later: Film, drawings: readonly [D
   const pictures = changedPictures(before, after, drawings);
   const touched: number[] = [], retimed: number[] = [];
   timeline.forEach(({ shot, from, to }, index) => {
-    const now = scenesNow[index], was = scenesBefore.find(({ id }) => id === shot.id) ?? scenesBefore.find(({ id }) => splitFrom(id) === splitFrom(shot.id));
+    const now = scenesNow[index], was = scenesBefore.find(({ id }) => id === shot.id) ?? scenesBefore.find(({ id }) => splitOrigin(id) === splitOrigin(shot.id));
     if (!was || !same(inScene(was), inScene(now)) || pictures.some((span) => span.from < to && span.to > from)) touched.push(index);
     else if (!same({ ...was, id: "" }, { ...now, id: "" })) retimed.push(index);
   });
-  const removed = before.shots.filter(({ id }) => !after.shots.some((one) => splitFrom(one.id) === splitFrom(id))).length;
+  const removed = before.shots.filter(({ id }) => !after.shots.some((one) => splitOrigin(one.id) === splitOrigin(id))).length;
   const moved = timeMap(clockOf(before), clockOf(after)) !== null;
   const parts = PARTS.filter(([, of]) => !same(partAs(of(before), moved), partAs(of(after), moved))).map(([name]) => name);
   const clips = !same(before.videoClips, after.videoClips) || !same(before.layers, after.layers) || !same(before.overlayClips, after.overlayClips);

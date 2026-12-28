@@ -10,10 +10,10 @@ import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsP
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { isLibrarySource, mixSections } from "../../src/dl/audio/sectionMixer";
 import { filmDirection } from "../../src/dl/productionControls";
-import type { BeatTiming, Film } from "../../src/dl/schema";
+import { isVoiceoverClip, type BeatTiming, type Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
-import { resolveAudioSourcePath } from "../audio";
+import { resolveAudioSourcePath } from "../audioRetime";
 import { checkFilmDesign, narratorContext } from "../designCheck/designCheck";
 import { speechWindows } from "../soundtrack";
 import type { TimedWord } from "../pcm";
@@ -31,7 +31,7 @@ function measuredWords(file: string): TimedWord[] {
 
 // Whether the film plays its narration file as it was recorded, so times measured in the file are times in the film.
 function playsWholeNarration(film: Film): boolean {
-  return !film.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover") && (film.voiceover?.speed ?? 1) === 1;
+  return !film.audioClips?.some(isVoiceoverClip) && (film.voiceover?.speed ?? 1) === 1;
 }
 
 /**

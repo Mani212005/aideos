@@ -1,5 +1,5 @@
 /**
- * File Description: Unit and HTTP route tests for the Guided Voice Booth deck splitter and Studio API endpoints (/api/voice-booth/split, /process, /clean-narration, /attach, /audio).
+ * File Description: Unit and HTTP route tests for the Guided Voice Booth deck splitter and Studio API endpoints (/process, /clean-narration, /attach, /audio).
  * Inputs and outputs: Sample tagged screenplays and synthetic WAV takes (some over seeded room noise with exact-zero gaps) -> verified Long/Short decks, trimmed/polished WAV tracks, truthful cleanup reports, untouched originals, kept timings and security rejections.
  * Used by: bun run test and CI unit test suite.
  */
@@ -19,7 +19,8 @@ import { encodeWav } from "./pcm";
 import { type BoothChild } from "./audio/voiceBooth/childRun";
 import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
 import { resolvePackageDir } from "./videoPackageLoader";
-import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid, type VoiceBoothAttachResult, type VoiceBoothProcessResult } from "./preview/voiceBoothRoutes";
+import { attachVoiceBoothTake, handleVoiceBoothRoute, processVoiceBoothTake, whatWasSaid } from "./preview/voiceBoothRoutes";
+import type { VoiceBoothAttachResult, VoiceBoothProcessResult } from "./audio/voiceBooth/boothTypes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
 import { splitScriptIntoDecks } from "./audio/voiceBooth/teleprompterDecks";
 import { processAlive } from "./proc";
@@ -139,18 +140,7 @@ test("while a take is cleaned, the Studio says which step it is at", async () =>
   assert.equal(await now(), null, "a clean-up that is over still shows a step");
 });
 
-test("Voice Booth API routes split scripts, process Long and Short takes with adaptive polish, and serve WAVs safely", async () => {
-  const splitRes = await callRoute("POST", "/api/voice-booth/split", {
-    script: "[NARRATION] First hook line.\n[NARRATION] Final punchline!",
-  });
-  assert.equal(splitRes.status, 200);
-  const splitData = splitRes.body as { longDeck: unknown[]; shortDeck: unknown[] };
-  assert.equal(splitData.longDeck.length, 2);
-  assert.equal(splitData.shortDeck.length, 2);
-
-  const emptySplit = await callRoute("POST", "/api/voice-booth/split", { script: "   " });
-  assert.equal(emptySplit.status, 400);
-
+test("Voice Booth API routes process Long and Short takes with adaptive polish, and serve WAVs safely", async () => {
   const filmId = "voice-booth-api-test";
   const wavBase64 = makeTestVoiceWav().toString("base64");
 

@@ -8,18 +8,21 @@ import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { measureCaptionWordsAsync, measuredCaptionPhrases } from "../review/captionMeasurements";
+import { measureCaptionWordsAsync, measuredCaptionPhrases, needsCaptionWidths } from "../review/captionMeasurements";
 import {
   CAPTION_FRAMES,
-  DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
+  DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
+  MIN_CAPTION_WIDTH,
+  captionBounds,
   captionCardRect,
   captionRectsOverlap,
-  resolveCaptionPlacement,
-  resolveCaptionCardWidth,
   clampCaptionPlacement,
+  isCaptionPlacementInBounds,
   migrateLegacyReelPlacement,
+  resolveCaptionPlacement,
 } from "../../src/dl/captionPlacement";
 import { getInsetRegion, subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
+import { filmDisplayPath } from "../pipeline/filmStore";
 import { prepareSvgProjection } from "./insetRegion";
 import type { DesignFinding } from "./types";
 // Applies draft placement fields to the active disk film without accepting request-owned scene data.
@@ -29,6 +32,7 @@ export function applyCaptionPlacementDraft(requestedFilm: Film, activeFilm: Film
   const requestedShots = new Map(requestedFilm.shots.map((shot) => [shot.id, shot]));
   return {
     ...activeFilm,
+    captionSize: requestedFilm.captionSize,
     captionPlacement: requestedFilm.captionPlacement,
     shots: activeFilm.shots.map((shot) => {
       const requested = requestedShots.get(shot.id);
@@ -38,6 +42,35 @@ export function applyCaptionPlacementDraft(requestedFilm: Film, activeFilm: Film
     }),
   };
 }
+// Formats the allowed placement range and nearest safe position for an out-of-bounds caption card.
+function formatCaptionBoundsHint(
+  entry: { x: number; y: number; w?: number },
+  safe: { x: number; y: number; w?: number },
+  format: "long" | "reel",
+  width: number,
+  height: number,
+): string {
+  const fmt = (n: number) => n.toFixed(2);
+  const effectiveW = entry.w ?? DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
+  const bounds = captionBounds(
+    format,
+    width,
+    height,
+    effectiveW,
+    safe.y,
+    entry.w === undefined ? 0 : MIN_CAPTION_WIDTH[format],
+  );
+  const left = bounds.minX - bounds.w / 2;
+  const right = bounds.maxX + bounds.w / 2;
+  const maxWAtX = 2 * Math.min(entry.x - left, right - entry.x);
+  const keepXNote =
+    Math.abs(safe.x - entry.x) > 1e-6 && maxWAtX + 1e-6 >= MIN_CAPTION_WIDTH[format]
+      ? `, or keep x=${fmt(entry.x)} with w <= ${fmt(Math.min(bounds.maxW, maxWAtX))}`
+      : "";
+  const safePlace = `x=${fmt(safe.x)}, y=${fmt(safe.y)}${safe.w !== undefined ? `, w=${fmt(safe.w)}` : ""}`;
+  return `allowed x ${fmt(bounds.minX)}..${fmt(bounds.maxX)}, y ${fmt(bounds.minY)}..${fmt(bounds.maxY)}, w ${fmt(MIN_CAPTION_WIDTH[format])}..${fmt(bounds.maxW)}; nearest safe place: ${safePlace}${keepXNote}`;
+}
+
 // Reports unsafe explicit entries and stage art that occupies an owner's placed card.
 export function checkCaptionPlacements(
   film: Film,
@@ -45,6 +78,7 @@ export function checkCaptionPlacements(
   sample?: { format: "long" | "reel"; shotId: string; frame: number },
   timingFilm: Film = film,
   formats: ReadonlyArray<"long" | "reel"> = ["long", "reel"],
+  placementSource?: (scope: string, format: "long" | "reel") => string | undefined,
 ): DesignFinding[] {
   const findings: DesignFinding[] = [];
   if (film.captions === "off" || film.subtitles === false) return findings;
@@ -71,27 +105,19 @@ export function checkCaptionPlacements(
       ),
     ] as const) {
       if (!savedEntry) continue;
-      const entry = migrateLegacyReelPlacement(savedEntry, format);
-      const safe = clampCaptionPlacement(entry, format);
-      const formatDefault = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
-      const isDefaultPosition =
-        entry.w === undefined &&
-        entry.x === formatDefault.x &&
-        entry.y === formatDefault.y;
-      if (
-        !isDefaultPosition &&
-        Math.abs(safe.x - entry.x) +
-          Math.abs(safe.y - entry.y) +
-          (entry.w === undefined ? 0 : Math.abs((safe.w ?? 0) - entry.w)) >
-          1e-6
-      )
+      if (!isCaptionPlacementInBounds(savedEntry, format)) {
+        const entry = migrateLegacyReelPlacement(savedEntry, format);
+        const safe = clampCaptionPlacement(entry, format);
+        const sourceFile = placementSource?.(where, format) ?? (film.id ? filmDisplayPath(film.id) : undefined);
+        const fromNote = sourceFile ? ` (from ${sourceFile})` : "";
         findings.push({
           rule: "caption-placement",
           severity: "error",
           where: `${where} / ${format}`,
           message:
-            "caption card is outside the format bounds or width limits; reset it or move and resize it inside the safe area.",
+            `caption card${fromNote} is outside the format bounds or width limits (${formatCaptionBoundsHint(entry, safe, format, width, height)}); reset it or move and resize it inside the safe area.`,
         });
+      }
     }
     const phrases = measuredCaptionPhrases({ film, timeline, words, fps: timingFilm.fps, format, width, height });
     for (const phrase of phrases) {
@@ -132,7 +158,7 @@ export function checkCaptionPlacements(
       const resolved = resolveCaptionPlacement(film, format, placementShotId);
       if (resolved.source === "default") continue;
       const placement = phrase?.placement ?? resolved;
-      const rect = captionCardRect(format, width, height, placement, 2);
+      const rect = captionCardRect(format, width, height, placement, 2, film.captionSize);
       const where = `shot ${placementShotId} / ${format}`;
       if (
         timed.shot.stage === "inset" &&
@@ -183,13 +209,10 @@ export async function checkCaptionPlacementsAsync(
     const words = captionWordsForFilm(timingFilm);
     const needsMeasurement = (["long", "reel"] as const).some((format) => {
       if (sample && sample.format !== format) return false;
-      const { width } = CAPTION_FRAMES[format];
-      return timeline.some((timed) =>
-        resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed,
-      );
+      return needsCaptionWidths(film, format, timeline);
     });
     if (needsMeasurement)
-      await measureCaptionWordsAsync(words.map((word) => word.text), subtitleFontSize(CAPTION_FRAMES.long.width, CAPTION_FRAMES.long.height));
+      await measureCaptionWordsAsync(words.map((word) => word.text), subtitleFontSize(CAPTION_FRAMES.long.width, CAPTION_FRAMES.long.height, film.captionSize));
   }
   return checkCaptionPlacements(film, scene, sample, timingFilm);
 }

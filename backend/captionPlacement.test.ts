@@ -1312,3 +1312,170 @@ test("custom saved reel placement stays as saved and is flagged in the Shorts ex
   assert.equal(errors.length, 1);
   assert.match(errors[0].message, /outside the format bounds/);
 });
+
+// Fault 12: when a centred card in a Short fails the bounds check, the message names the allowed place and width.
+test("Short caption bounds check names the allowed place and max centred width", () => {
+  const centred = { x: 0.5, y: 0.5, locked: false };
+  const film = { ...base, captionPlacement: { reel: centred } };
+  const errors = checkCaptionPlacements(film, undefined, undefined, film, ["reel"]).filter(
+    (f) => f.severity === "error",
+  );
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /outside the format bounds/);
+  assert.match(errors[0].message, /x=0\.45/);
+  assert.match(errors[0].message, /y=0\.50/);
+  assert.match(errors[0].message, /w <= 0\.68/);
+});
+
+// Fault 6: design build must not keep an old unlocked placement from film.json when base-film.json changed, and any failure must name the file holding it.
+test("design build uses updated base-film caption placement, drops stale invalid unlocked placements, and names the source file on error", async () => {
+  const { readFilm } = await import("./pipeline/filmStore");
+  const { writeFixtureFilm: writeFilm } = await import("./testSupport/writeFixtureFilm");
+  const { buildDesign } = await import("./designSpec/build");
+  const { resolvePackageDir } = await import("./videoPackageLoader");
+  const id = "speculative-decoding-designed";
+  const pkg = resolvePackageDir(id);
+  const original = readFilm(id)!;
+  const baseFile = `${pkg}/design/base-film.json`;
+  const uneditedFile = `${pkg}/design/unedited-film.json`;
+  const lookFile = `${pkg}/design/look.json`;
+  const originalBase = fs.existsSync(baseFile) ? fs.readFileSync(baseFile, "utf8") : null;
+  const originalUnedited = fs.existsSync(uneditedFile) ? fs.readFileSync(uneditedFile, "utf8") : null;
+  const originalLook = fs.existsSync(lookFile) ? fs.readFileSync(lookFile, "utf8") : null;
+  if (originalLook !== null) fs.rmSync(lookFile);
+  try {
+    const staleOutOfBounds = { x: 0.5, y: 0.5, locked: false };
+    const fixedInBase = { x: REEL_CAPTION_SAFE_ZONE.centerX, y: 0.5, w: 0.68, locked: false };
+    const baseData = JSON.parse(originalBase ?? JSON.stringify(original)) as typeof original;
+
+    // Case A: no prior passing build (unedited-film.json absent); film.json has an old unlocked out-of-bounds placement; base-film.json was fixed with a valid placement.
+    fs.rmSync(uneditedFile, { force: true });
+    writeFilm(id, { ...original, captionPlacement: { reel: staleOutOfBounds } }, { owner: true });
+    fs.writeFileSync(baseFile, JSON.stringify({ ...baseData, captionPlacement: { reel: fixedInBase } }, null, 2));
+    const fixedBuild = buildDesign(id);
+    assert.equal(fixedBuild.state, "passed", JSON.stringify([...fixedBuild.errors, ...fixedBuild.findings]));
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, fixedInBase);
+
+    // Case B: no prior passing build; film.json has an old unlocked out-of-bounds placement; base-film.json removed captionPlacement.
+    fs.rmSync(uneditedFile, { force: true });
+    writeFilm(id, { ...original, captionPlacement: { reel: staleOutOfBounds } }, { owner: true });
+    const clearedBase = { ...baseData };
+    delete clearedBase.captionPlacement;
+    fs.writeFileSync(baseFile, JSON.stringify(clearedBase, null, 2));
+    const clearedBuild = buildDesign(id);
+    assert.equal(clearedBuild.state, "passed", JSON.stringify([...clearedBuild.errors, ...clearedBuild.findings]));
+    assert.equal(readFilm(id)?.captionPlacement?.reel, undefined);
+
+    // Case C: film.json has a locked out-of-bounds placement -> lock stays, build fails and names videos/<id>/film.json.
+    writeFilm(id, { ...original, captionPlacement: { reel: { ...staleOutOfBounds, locked: true } } }, { owner: true });
+    const lockedFail = buildDesign(id);
+    assert.equal(lockedFail.state, "failed");
+    const lockedErr = lockedFail.findings.find((f) => f.rule === "caption-placement" && f.severity === "error");
+    assert.ok(lockedErr, JSON.stringify(lockedFail));
+    assert.match(lockedErr.message, new RegExp(`videos/${id}/film\\.json`));
+
+    // Case D: base-film.json itself holds an out-of-bounds placement -> build fails and names videos/<id>/design/base-film.json.
+    writeFilm(id, { ...original, captionPlacement: undefined }, { owner: true });
+    fs.writeFileSync(baseFile, JSON.stringify({ ...baseData, captionPlacement: { reel: staleOutOfBounds } }, null, 2));
+    const baseFail = buildDesign(id);
+    assert.equal(baseFail.state, "failed");
+    const baseErr = baseFail.findings.find((f) => f.rule === "caption-placement" && f.severity === "error");
+    assert.ok(baseErr, JSON.stringify(baseFail));
+    assert.match(baseErr.message, new RegExp(`videos/${id}/design/base-film\\.json`));
+  } finally {
+    if (originalBase !== null) fs.writeFileSync(baseFile, originalBase);
+    else fs.rmSync(baseFile, { force: true });
+    if (originalUnedited !== null) fs.writeFileSync(uneditedFile, originalUnedited);
+    else fs.rmSync(uneditedFile, { force: true });
+    if (originalLook !== null) fs.writeFileSync(lookFile, originalLook);
+    writeFilm(id, original, { owner: true });
+  }
+});
+
+// Valid unlocked owner, chat, and pre-existing unedited-film placements survive a rebuild even when base-film.json holds another place or none.
+test("design build keeps valid unlocked owner, chat and old-film caption placements", async () => {
+  const { readFilm } = await import("./pipeline/filmStore");
+  const { writeFixtureFilm: writeFilm } = await import("./testSupport/writeFixtureFilm");
+  const { buildDesign } = await import("./designSpec/build");
+  const { resolvePackageDir } = await import("./videoPackageLoader");
+  const { applyEditProgram } = await import("./editPlanner/interpreter");
+  const { editProgramSchema } = await import("./editPlanner/schema");
+  const id = "speculative-decoding-designed";
+  const pkg = resolvePackageDir(id);
+  const original = readFilm(id)!;
+  const baseFile = `${pkg}/design/base-film.json`;
+  const uneditedFile = `${pkg}/design/unedited-film.json`;
+  const lookFile = `${pkg}/design/look.json`;
+  const originalBase = fs.existsSync(baseFile) ? fs.readFileSync(baseFile, "utf8") : null;
+  const originalUnedited = fs.existsSync(uneditedFile) ? fs.readFileSync(uneditedFile, "utf8") : null;
+  const originalLook = fs.existsSync(lookFile) ? fs.readFileSync(lookFile, "utf8") : null;
+  if (originalLook !== null) fs.rmSync(lookFile);
+  try {
+    const placeA = { x: REEL_CAPTION_SAFE_ZONE.centerX, y: 0.25, w: 0.72, locked: false };
+    const placeB = { x: REEL_CAPTION_SAFE_ZONE.centerX, y: 0.4, w: 0.68, locked: false };
+    const baseData = JSON.parse(originalBase ?? JSON.stringify(original)) as typeof original;
+
+    // Seed base-film.json with place A and build once so unedited-film.json and film.json both record place A.
+    fs.rmSync(uneditedFile, { force: true });
+    writeFilm(id, { ...original, captionPlacement: { reel: placeA } }, { owner: true });
+    fs.writeFileSync(baseFile, JSON.stringify({ ...baseData, captionPlacement: { reel: placeA } }, null, 2));
+    assert.equal(buildDesign(id).state, "passed");
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeA);
+
+    // (a) Owner moves caption to B (unlocked) in Studio -> rebuild must keep B even though base-film.json has A.
+    writeFilm(id, { ...readFilm(id)!, captionPlacement: { reel: placeB } }, { owner: true });
+    const afterStudioMove = buildDesign(id);
+    assert.equal(afterStudioMove.state, "passed", JSON.stringify([...afterStudioMove.errors, ...afterStudioMove.findings]));
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+
+    // (b) Reset film to A, build, then move caption to B (unlocked) via chat/interpreter -> rebuild must keep B.
+    writeFilm(id, { ...readFilm(id)!, captionPlacement: { reel: placeA } }, { owner: true });
+    assert.equal(buildDesign(id).state, "passed");
+    const currentBeforeChat = readFilm(id)!;
+    const chatProgram = editProgramSchema.parse([{
+      op: "set_caption_placement",
+      format: "reel",
+      scope: { kind: "film" },
+      placement: { x: placeB.x, y: placeB.y, w: placeB.w },
+    }]);
+    const chatApplied = applyEditProgram(convertFilmToLayeredFilm(currentBeforeChat), chatProgram);
+    assert.equal(chatApplied.rejected.length, 0);
+    writeFilm(id, convertLayeredFilmToFilm(chatApplied.film, currentBeforeChat), { owner: false, agentEdit: true });
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+    const afterChatMove = buildDesign(id);
+    assert.equal(afterChatMove.state, "passed", JSON.stringify([...afterChatMove.errors, ...afterChatMove.findings]));
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+
+    // (c) Old-film case: unedited-film.json and film.json both recorded the owner's valid unlocked place B (as earlier builds did), while base-film.json holds A or nothing -> rebuild must keep B.
+    writeFilm(id, { ...readFilm(id)!, captionPlacement: { reel: placeB } }, { owner: true });
+    fs.writeFileSync(uneditedFile, JSON.stringify({ ...readFilm(id)!, captionPlacement: { reel: placeB } }, null, 2));
+    fs.writeFileSync(baseFile, JSON.stringify({ ...baseData, captionPlacement: { reel: placeA } }, null, 2));
+    const oldFilmWithBaseA = buildDesign(id);
+    assert.equal(oldFilmWithBaseA.state, "passed", JSON.stringify([...oldFilmWithBaseA.errors, ...oldFilmWithBaseA.findings]));
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+
+    fs.writeFileSync(uneditedFile, JSON.stringify({ ...readFilm(id)!, captionPlacement: { reel: placeB } }, null, 2));
+    const clearedBase = { ...baseData };
+    delete clearedBase.captionPlacement;
+    fs.writeFileSync(baseFile, JSON.stringify(clearedBase, null, 2));
+    const oldFilmWithNoBase = buildDesign(id);
+    assert.equal(oldFilmWithNoBase.state, "passed", JSON.stringify([...oldFilmWithNoBase.errors, ...oldFilmWithNoBase.findings]));
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+
+    // (d) Owner reset one format (long) while keeping/moving the other (reel), although base-film.json has both -> rebuild must not bring the reset format back.
+    const longA = { x: 0.5, y: 0.2, locked: false };
+    fs.writeFileSync(baseFile, JSON.stringify({ ...baseData, captionPlacement: { long: longA, reel: placeA } }, null, 2));
+    writeFilm(id, { ...readFilm(id)!, captionPlacement: { reel: placeB } }, { owner: true });
+    const afterResetLong = buildDesign(id);
+    assert.equal(afterResetLong.state, "passed", JSON.stringify([...afterResetLong.errors, ...afterResetLong.findings]));
+    assert.equal(readFilm(id)?.captionPlacement?.long, undefined);
+    assert.deepEqual(readFilm(id)?.captionPlacement?.reel, placeB);
+  } finally {
+    if (originalBase !== null) fs.writeFileSync(baseFile, originalBase);
+    else fs.rmSync(baseFile, { force: true });
+    if (originalUnedited !== null) fs.writeFileSync(uneditedFile, originalUnedited);
+    else fs.rmSync(uneditedFile, { force: true });
+    if (originalLook !== null) fs.writeFileSync(lookFile, originalLook);
+    writeFilm(id, original, { owner: true });
+  }
+});

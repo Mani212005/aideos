@@ -7,7 +7,7 @@ import { SERIF } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Keyframe, Node } from "./schema";
 import { rgbHex, snapBox } from "./irValues";
-import { monoId, progressAt, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { monoId, progressAt, sweepAt, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
 import { enteringGroup } from "./emitCards";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
@@ -73,12 +73,7 @@ export function attentionArcsNodes(ctx: LayoutCtx, id: string, block: AttentionA
   const colours = { rule: ctx.tokens.rule(), ruleStrong: ctx.tokens.rule(2.2), accent: ctx.accent, muted: rgbHex(ctx.tokens.muted) };
   const node = svgDeviceNode(ctx, id, from, fit, attentionArcsAsset(block, colours, sweep, span.from, span.to, fit.viewport));
   if (noteText && node.kind === "group") {
-    noteLines.forEach((line, k) => {
-      node.children.push({
-        kind: "text", id: k === 0 ? `${id}-note` : `${id}-note-${k}`, text: line.text, font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: labelLineH / labelSize, letterSpacing: 0.14, tracks: [],
-        placement: { [ctx.format]: { x: box.x, y: box.y + svgH + g + k * labelLineH, w: (noteLines.length === 1 ? ctx.width_({ text: noteText, font, size: labelSize, letterSpacing: 0.14 * labelSize }) : line.width) + labelSize, h: labelLineH, fontSize: labelSize } },
-      });
-    });
+    node.children.push(...labelLineNodes(ctx, `${id}-note`, noteText, noteLines, font, labelSize, labelLineH, box.x, box.y + svgH + g));
   }
   return node;
 }

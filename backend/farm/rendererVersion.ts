@@ -4,11 +4,11 @@
  * Used by: scripts/farm.ts (submit command) and the farm tests.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { nativeRendererBinary } from "../nativeRenderer";
+import { sha256Hex } from "../sha256";
 
 /** The renderer version of a native binary. */
 export function nativeRendererVersion(binary: string = nativeRendererBinary()): string {
-  return `native:${createHash("sha256").update(fs.readFileSync(binary)).digest("hex").slice(0, 16)}`;
+  return `native:${sha256Hex(fs.readFileSync(binary)).slice(0, 16)}`;
 }

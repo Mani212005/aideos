@@ -228,10 +228,6 @@ function withMeasurements(current: Film, incoming: Film): Film {
       speech: incoming.soundtrack.speech,
       speechSource: incoming.soundtrack.speechSource,
       narrationPeakDb: incoming.soundtrack.narrationPeakDb,
-      sections: current.soundtrack.sections.map((section, i) => ({
-        ...section,
-        sourceChannels: incoming.soundtrack?.sections[i]?.sourceChannels,
-      })),
     },
   };
 }

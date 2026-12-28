@@ -31,11 +31,11 @@ import {
   plainTextToTaggedScript,
 } from "./scriptIntake";
 import { runFixtureProduction as runProduction } from "./testSupport/fixtureProduction";
-import { FILMS_DIR, VIDEOS_DIR } from "./pipeline/filmStore";
 import { scriptToStory, storyToScript } from "./storyScript";
 import { checkVoiceoverIntake } from "./voiceoverIntake";
 import { startEditor } from "./testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "./testSupport/fakeVcd";
+import { removeFilmPackage } from "./testSupport/writeFixtureFilm";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -184,8 +184,7 @@ test("the shared synthesis boundary rejects a leaked title before any voice is s
     assert.ok(messages.includes("narrate:failed"));
     assert.ok(!messages.some((m) => m.includes("synthesizing 1/")), "nothing was synthesized");
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 

@@ -321,6 +321,10 @@ export const themeSchema = z.object({
   drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 
+/** Caption size for the whole film in both formats. An absent size means usual. */
+export const captionSizeSchema = z.enum(["small", "usual", "large"]);
+export type CaptionSize = z.infer<typeof captionSizeSchema>;
+
 /** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
 export const captionPlacementSchema = z.object({
   x: z.number().min(0).max(1).default(0.5),
@@ -450,8 +454,6 @@ export const soundtrackSectionSchema = z.object({
   crossfadeSec: z.number().min(0).default(0),
   /** Optional source file path for legacy or direct file media playback. */
   src: z.string().optional(),
-  /** Backend-probed source channels so mono-to-stereo playback preserves measured loudness. */
-  sourceChannels: z.number().int().min(1).max(32).optional(),
   /** Volume multiplier gain (default 1). */
   volume: z.number().min(0).max(2).default(1).optional(),
   /** Whether this section ducks under voiceover speech (default true). */
@@ -823,6 +825,11 @@ export type MusicTrack = z.infer<typeof musicTrackSchema>;
 export type AudioClip = z.infer<typeof audioClipSchema>;
 export type TimelineLayer = z.infer<typeof timelineLayerSchema>;
 
+/** True when an audio clip belongs to the narration channel (missing channel defaults to voiceover). */
+export function isVoiceoverClip(clip: { channel?: AudioClip["channel"] }): boolean {
+  return (clip.channel ?? "voiceover") === "voiceover";
+}
+
 /** One authored editorial transition declared in film data for deterministic cut verification. */
 export const declaredEditSchema = z.object({
   timeSec: z.number().min(0),
@@ -926,6 +933,7 @@ export const filmBaseSchema = z.object({
   /** Editor timeline lanes. Absent means the editor derives its default lane set. */
   layers: z.array(timelineLayerSchema).optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
+  captionSize: captionSizeSchema.optional(),
   /** Burned-in captions rendering. default is "bottom". A named mode, "" (no words), or inline WebVTT text (it has a "-->" cue timing line). */
   captions: z
     .union([

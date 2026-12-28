@@ -8,7 +8,8 @@ import type { Film } from "../../src/dl/schema";
 import { parseSvgDocument, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { SERIF, tokensFor, type DLLayout } from "../../src/dl/tokens";
-import type { Asset } from "./schema";
+import type { Asset, Node } from "./schema";
+import { rgbHex } from "./irValues";
 import { wrapLabel, type LabelLine } from "./labelWrap";
 import type { FootageProber } from "./emitFootage";
 import { chromeMonoAdvanceSize } from "./emitCards";
@@ -78,4 +79,16 @@ export function wrapCaption(ctx: LayoutCtx, text: string, available: number, fon
   const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
   if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
   return lines;
+}
+
+/**
+ * The text nodes of a muted uppercase mono label (0.14 em spacing), one per wrapped line from `wrapCaption`: the first keeps `idBase`,
+ * the others take `-k`; line `k` sits `k` line heights below `y`. A label that fits one line is as wide as its text run measures at
+ * the plain size (the wrapped width is measured at Chrome's advance size), so that one is re-measured.
+ */
+export function labelLineNodes(ctx: LayoutCtx, idBase: string, text: string, lines: LabelLine[], font: string, size: number, lineH: number, x: number, y: number): Node[] {
+  return lines.map((line, k) => ({
+    kind: "text" as const, id: k === 0 ? idBase : `${idBase}-${k}`, text: line.text, font, color: rgbHex(ctx.tokens.muted), align: "left" as const, lineHeight: lineH / size, letterSpacing: 0.14, tracks: [],
+    placement: { [ctx.format]: { x, y: y + k * lineH, w: (lines.length === 1 ? ctx.width_({ text, font, size, letterSpacing: 0.14 * size }) : line.width) + size, h: lineH, fontSize: size } },
+  }));
 }

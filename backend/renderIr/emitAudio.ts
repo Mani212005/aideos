@@ -4,7 +4,7 @@
  * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/review/music.ts, backend/sectionMixer.test.ts.
  */
 
-import { normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
+import { isVoiceoverClip, normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
@@ -94,7 +94,7 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
   const musicSrc = (film.music?.src ?? film.audio?.src ?? "").trim() || primarySection?.src || primarySection?.item || "";
   const musicVolume = compositionMusicVolume(film);
   const timelineClips = film.audioClips ?? [];
-  const voiceClips = timelineClips.filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  const voiceClips = timelineClips.filter(isVoiceoverClip);
   // A primary music clip that repeats the legacy bed plays once (as the bed).
   const duplicateBedId = timelineClips.find((clip) =>
     (clip.id === "clip-music-main" || clip.id === "clip-music-section-0") && clip.channel === "music" &&
@@ -127,9 +127,7 @@ export function resolveAudio(film: Film, delivery: ReturnType<typeof deliveryTim
 
   if (sectionMix) {
     mixSections(soundtrack, delivery).forEach((section, i) => {
-      // The native mixer upmixes a mono source at -3.01 dB itself, so the same factor folded into the section's gain for frame audio comes out.
-      const sectionLevel = section.gain * (section.sourceChannels === 1 ? Math.SQRT2 : 1);
-      const gain = (f: number) => sectionLevel * sectionEnvelope(section, f - section.from) *
+      const gain = (f: number) => section.gain * sectionEnvelope(section, f - section.from) *
         (section.duck ? speechGain(f / fps, measuredVoice, soundtrack.mix, story / fps) : dbGain(soundtrack.mix.musicOnlyGainDb));
       add(`music-${i}`, section.src, {
         startFrame: section.from, durationFrames: section.durationInFrames, sourceStartMs: (section.trimBefore / fps) * 1000,

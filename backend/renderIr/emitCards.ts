@@ -112,7 +112,7 @@ export function enteringGroup(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, 
 }
 
 /** A block's entering group (a rise of 12 px and a fade in, ease-out-expo, staggered by its index), as `useEntrance` makes it. */
-export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timing: SimpleTiming, children: Node[]): Node {
+export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timing: Pick<SimpleTiming, "start" | "index">, children: Node[]): Node {
   return enteringGroup(ctx, id, timing.start + frames(MS.stagger * timing.index, ctx.fps), children);
 }
 

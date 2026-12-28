@@ -30,7 +30,7 @@ import {
   type ConnectionModel,
 } from "./connectionTypes";
 import { acpLaunchFor } from "./launchTable";
-import type { RunStop } from "./driver";
+import type { RunStop } from "./connectionTypes";
 import { signalTree, trackAgentStop } from "./processGroup";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;

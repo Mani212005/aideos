@@ -18,7 +18,8 @@ import type { DesignFinding } from "../designCheck/designCheck";
 import { prepareSoundtrack } from "../soundtrack";
 import { applyBeatTiming } from "../beatTiming/apply";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
-import { createCues, narrationTimingForFilm } from "../sceneKit";
+import { cuesOfFilm } from "../sceneKit";
+import { readTimedWords } from "../timedWords";
 import { resolveCue } from "./cues";
 import { designSpecSchema, specSoundtrackSchema, type SpecSoundtrack } from "./spec";
 import { resolveSoundtrack } from "./soundtrack";
@@ -55,11 +56,7 @@ function readStudioDesign(film: Film) {
 
 // Uses the package's measured words when preserving phrase-bound authoring cues.
 function studioCues(film: Film) {
-  const file = path.join(resolvePackageDir(film.id), "voiceover_words.json");
-  const words = fs.existsSync(file) ? z.object({ words: z.array(z.object({
-    word: z.string(), start: z.number(), end: z.number(), punctuated_word: z.string().optional(),
-  })) }).parse(JSON.parse(fs.readFileSync(file, "utf8"))).words : [];
-  return createCues(narrationTimingForFilm(film, words), film.fps);
+  return cuesOfFilm(film, readTimedWords(path.join(resolvePackageDir(film.id), "voiceover_words.json")));
 }
 
 // Carries authored cues forward until a timeline gesture changes their resolved position.

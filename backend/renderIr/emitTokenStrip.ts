@@ -9,8 +9,8 @@ import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
-import { MONO_ADVANCE_EM, monoId, wrapCaption, type LayoutCtx } from "./emitCard";
-import { enteringGroup } from "./emitCards";
+import { MONO_ADVANCE_EM, monoId, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
+import { entering } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
@@ -74,7 +74,7 @@ export function tokenStripLayout(ctx: LayoutCtx, block: { tokens: string[]; capt
   const wrapped = caption ? wrapCaption(ctx, caption, width, font, labelSize) : [];
   const lines = wrapped.length === 1 ? [{ text: caption, width: captionW }] : wrapped;
   const height = rowsH + (caption ? 2 * g + labelM.height * lines.length : 0);
-  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, captionLines: lines, rowsH, width, height };
+  return { g, size, font, m, chipH, chips: placed, labelSize, labelM, caption, captionLines: lines, rowsH, width, height };
 }
 
 /**
@@ -127,12 +127,6 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
         children: chipNodes(`${key}-on`, chip, accent, onBorder, rgbHex(ctx.tokens.ink), [motionTrack("opacity", landing, on, Math.min(span.to, Math.ceil(sweepFrom + ((i + 1) / block.tokens.length) * sweepSpan) + 1))]) });
     }
   });
-  L.captionLines.forEach((line, k) => {
-    children.push({
-      kind: "text", id: k === 0 ? `${id}-caption` : `${id}-caption-${k}`, text: line.text, font: L.font, color: rgbHex(ctx.tokens.muted), align: "left", lineHeight: L.labelM.height / L.labelSize, letterSpacing: 0.14, tracks: [],
-      placement: { [ctx.format]: { x: x0, y: top + L.rowsH + 2 * L.g + k * L.labelM.height, w: line.width + L.labelSize, h: L.labelM.height, fontSize: L.labelSize } },
-    });
-  });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, children);
+  children.push(...labelLineNodes(ctx, `${id}-caption`, L.caption, L.captionLines, L.font, L.labelSize, L.labelM.height, x0, top + L.rowsH + 2 * L.g));
+  return entering(ctx, id, { start, index }, children);
 }

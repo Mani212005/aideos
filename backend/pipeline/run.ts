@@ -13,7 +13,6 @@
 
 import { environment } from "../env";
 
-import { stageSegments, storyRanges } from "../stageTimeline";
 import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
@@ -41,10 +40,10 @@ import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { ownVoiceState } from "../ownVoice";
+import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
-import { recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
+import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { createEngine } from "../engine";
 import { traceBus } from "../agentBridge";
@@ -63,13 +62,12 @@ import {
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
-import { assertFilmFinished, assertFilmsFinished, ExportGateError, formatGateReport } from "../exportGate";
+import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
-import { withFootage } from "../../src/dl/footageWiring";
-import { renderCinemaOutput, verifyCinemaOutput, analyseAudio, contactSheet, describeVideo } from "./render";
-import { CAPTION_FRAMES } from "../../src/dl/captionPlacement";
-import { writeDescriptionCredits } from "../masterAudio";
-import { assertVideoDeliverable } from "../deliveryGround";
+import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
+import { describeVideo } from "./render";
+import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
 import { requireVision, voiceForVision } from "../vision/store";
@@ -77,9 +75,6 @@ import { settleFilm, settlingAnswers } from "../filmSettings";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
-import { createRenderJob } from "../renderJob";
-import { deliveryRoot, hasDeliveredMaster } from "../deliveredMaster";
-import { createNativeRenderer } from "../nativeRenderer";
 import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
 import { loadRunState, saveRunState } from "./runState";
 import {
@@ -209,15 +204,6 @@ async function renderOneClip(
       console.warn(`Could not release B-roll job ${handle.jobId}`, error);
     });
   }
-}
-
-/** One exported video, with what its checks need: the canvas film it was drawn from (none for Cinema) and how long its story should run. */
-interface ExportedOutput {
-  output: RenderedOutput;
-  film?: Film;
-  storySec: number;
-  /** True when this run's render job already held the film to the export gate. */
-  gated?: boolean;
 }
 
 /**
@@ -471,35 +457,15 @@ export async function runProduction(
    */
   const finishOutputs = async (identity: string, outputs: ExportedOutput[]): Promise<ProductionResult> => {
     await runPlainStage("verify", identity, () => null, async () => {
-      for (const { output, film, gated } of outputs) {
-        if (!film) {
-          const unchecked = await verifyCinemaOutput(output, { channel: channelSlug, controls: production });
-          if (unchecked.length) warnings.push(`${output.format}: the reviewer did not check ${unchecked.join(", ")}`);
-        } else if (request.renderFrames) emit("verify", "running", `${output.format}: not checked by the export gate, because only frames ${request.renderFrames.join(" to ")} were rendered`);
-        else if (!gated) await assertFilmFinished(film, output.format, (message) => emit("verify", "running", message));
-      }
-      if (request.skipVerify && outputs.every(({ film }) => film)) {
-        emit("verify", "running", "the probe of the rendered video was skipped at the caller's request");
-        return true;
-      }
-      const reviewDir = path.join(pkgDir, "review");
-      await fsp.mkdir(reviewDir, { recursive: true });
-      for (const { output, film, storySec } of outputs) {
-        const spec = CAPTION_FRAMES[output.format];
-        if (output.width !== spec.width || output.height !== spec.height) {
-          warnings.push(`${output.format} rendered at ${output.width}x${output.height}, expected ${spec.width}x${spec.height}`);
-        }
-        const audio = analyseAudio(output.path);
-        const silence = { silences: audio.silences, allowSilencePauses: channelDefaults?.allowSilencePauses, silenceToleranceSec: channelDefaults?.silenceToleranceSec };
-        warnings.push(...(film
-          ? deliveredOutputWarnings({ film, format: output.format, durationSec: output.durationSec, narrationSec: storySec, renderFrames: request.renderFrames, ...silence })
-          : cinemaOutputWarnings({ format: output.format, durationSec: output.durationSec, storySec, ...silence })));
-        if (audio.channels === 0) warnings.push(`${output.format} has no audio stream`);
-        if (audio.peakDb > -0.5) warnings.push(`${output.format} peaks at ${audio.peakDb.toFixed(2)} dBFS; that is clipping territory`);
-
-        contactSheet(output.path, path.join(reviewDir, `${output.format}-sheet.jpg`), { count: 12, columns: 4 });
-        emit("verify", "running", `${output.format}: peak ${audio.peakDb.toFixed(1)} dBFS, contact sheet written`);
-      }
+      const verifyWarnings = await verifyOutputs({
+        outputs, pkgDir, channelSlug, production,
+        allowSilencePauses: channelDefaults?.allowSilencePauses,
+        silenceToleranceSec: channelDefaults?.silenceToleranceSec,
+        renderFrames: request.renderFrames,
+        skipVerify: request.skipVerify,
+        onProgress: (message) => emit("verify", "running", message),
+      });
+      warnings.push(...verifyWarnings);
       return true;
     });
     return buildResult();
@@ -592,7 +558,7 @@ export async function runProduction(
       async () => {
         // Old takes without metadata cannot be safely matched to script lines.
         const recording = ownVoiceState(pkgDir);
-        if (recording?.state === "untimed" && !fs.existsSync(path.join(pkgDir, "voice-booth", "takes", recording.takeId, "take.json"))) {
+        if (recording?.state === "untimed" && !fs.existsSync(voiceBoothTakesDir(pkgDir, recording.takeId, "take.json"))) {
           throw new Error(`The narration of "${slug}" is the owner's own recording (Voice Booth take ${recording.takeId}). Open the Voice Booth to time it before continuing. Your recording was kept.`);
         }
         const result = await produceAudioPipeline(script, pkgDir, {
@@ -672,13 +638,7 @@ export async function runProduction(
         return buildResult("assemble");
       }
       outputResults = await runPlainStage("render", identity, () => null, async () => {
-        const refused = plans.filter((plan) => plan.draftGate.checks.some((check) => check.status === "fail"));
-        if (refused.length) throw new ExportGateError(refused.map((plan) => plan.draftGate));
-        const outputs: RenderedOutput[] = [];
-        for (const plan of plans) {
-          const previous = previousOutputs.find((item) => item.format === plan.format);
-          outputs.push(await renderCinemaOutput(plan, outDir, previous, Boolean(request.outDir)));
-        }
+        const outputs = await renderCinemaPlans({ plans, outDir, previousOutputs, noReplace: Boolean(request.outDir) });
         state.outputs = outputs;
         return outputs;
       });
@@ -921,46 +881,21 @@ export async function runProduction(
 
     // ---- assemble: wire footage in, install as the active film, validate ---------------------
     // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
-    const footageForAssembly = (film: Film): Film => brollClips.reduce((current, clip) => {
-      const shot = current.shots.find((candidate) => candidate.id === clip.shotId);
-      if (!shot || clipFallsShort(clip.durationSec, shot.dur)) return current;
-      const inset = shot.blocks.find((block) => block.c === "AnalogyInset");
-      const caption = inset && "caption" in inset ? inset.caption : shot.ch ?? "";
-      return withFootage(current, clip.shotId, clip.staticPath, caption);
-    }, film);
-    const expectedAssembled = footageForAssembly(design.film);
-    const expectedReel = reelFilm ? footageForAssembly(reelFilm) : false;
-    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(
-      withoutEndCardVoice(long), reel && withoutEndCardVoice(reel), brollClips.map((clip) => clip.staticPath),
-    );
+    const expectedAssembled = wireFootageClips(design.film, brollClips);
+    const expectedReel = reelFilm ? wireFootageClips(reelFilm, brollClips) : false;
+    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(...assemblyFingerprintParts(long, reel, brollClips));
     const assembled = await runPlainStage<Film>(
       "assemble",
       assemblyFingerprint(expectedAssembled, expectedReel),
       () => readFilm(slug),
       async () => {
-        for (const clip of brollClips) {
-          const shot = design.film.shots.find((s) => s.id === clip.shotId);
-          if (!shot) {
-            warnings.push(`clip for "${clip.shotId}" has no matching shot and was not wired in`);
-            continue;
-          }
-          if (clipFallsShort(clip.durationSec, shot.dur)) {
-            warnings.push(
-              `clip for "${clip.shotId}" is ${clip.durationSec.toFixed(2)}s but its shot runs ` +
-                `${shot.dur.toFixed(2)}s; the tail would render black, so the clip was dropped`,
-            );
-          }
-        }
-
-        const film = await changeFilm(slug, footageForAssembly, { owner: false, generated: true });
-        if (expectedReel) {
-          reelFilm = writeReelFilm(slug, { ...expectedReel, endCardVoice: film.endCardVoice });
-          const status = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel/status.json"), "utf8")) as ReelBuildStatus;
-          recordReelStatus(slug, { ...status, fingerprint: reelSourceFingerprint(slug) });
-        }
-        const wired = film.shots.filter((s) => s.blocks.some((b) => b.c === "AnalogyInset" && Boolean(b.src))).length;
-        emit("assemble", "running", `${wired} shot(s) carry B-roll`);
-        return film;
+        const result = await assembleFilm({
+          slug, pkgDir, designFilm: design.film, expectedReel, brollClips,
+          onProgress: (message) => emit("assemble", "running", message),
+        });
+        warnings.push(...result.warnings);
+        if (result.reelFilm) reelFilm = result.reelFilm;
+        return result.film;
       },
       () => assemblyFingerprint(readFilm(slug)!, reelFilm || false),
       () => [{ stage: "reel", fingerprint: reelFingerprint() }],
@@ -969,21 +904,9 @@ export async function runProduction(
     if ((reelPlan && !exportCinema) || shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
-    const stageBackend = environment.AIDEOS_STAGE_BACKEND;
-    const renderFingerprint = fingerprint(
-      assembled,
-      reelFilm,
-      formats,
-      brollClips.map((c) => c.staticPath),
-      "master-audio-v1",
-      ...(reelPlan ? ["independent-cinema"] : []),
-      // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
-      ...(stageBackend === undefined || stageBackend === "cpu" ? [] : [{ stageBackend }]),
-      deliver ? deliveryRoot() : outDir,
-      deliver,
-      // Partial renders have a separate cache identity.
-      ...(request.renderFrames ? [request.renderFrames] : []),
-    );
+    const renderFingerprint = fingerprint(...renderFingerprintParts({
+      assembled, reelFilm, formats, brollClips, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
+    }));
 
     // The native fingerprint covers the long. Check the independent reel separately.
     let reusableLong: RenderedOutput | undefined;
@@ -993,50 +916,20 @@ export async function runProduction(
       "render",
       renderFingerprint,
       async () => {
-        const cached = state.outputs.filter((o) => formats.includes(o.format));
-        if (cached.length !== formats.length || cached.some((o) => !o.cinema && !fs.existsSync(o.path))) return null;
-        if (deliver && !(await Promise.all(cached.filter((output) => !output.cinema).map(hasDeliveredMaster))).every(Boolean)) return null;
-        if (reelPlan) {
-          reusableLong = cached.find((output) => output.format === "long");
-          return null;
-        }
-        return cached;
+        const checked = await checkCachedRender({ savedOutputs: state.outputs, formats, deliver, reelPlan });
+        reusableLong = checked.reusableLong;
+        return checked.cached;
       },
       async () => {
-        // Keep the existing all-format deliverable preflight before producing any output.
-        const nativeFormats = reelPlan ? formats.filter((format) => format !== "reel") : formats;
-        assertVideoDeliverable(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })));
-        if (!request.renderFrames) {
-          if (reelPlan?.draftGate.checks.some((check) => check.status === "fail")) throw new ExportGateError([reelPlan.draftGate]);
-          await assertFilmsFinished(nativeFormats.map((format) => ({ film: format === "reel" ? reelForRender(slug) : assembled, format })),
-            (message) => emit("render", "running", message));
-        }
-        const produced: RenderedOutput[] = [];
-        for (const format of formats) {
-          if (format === "long" && reusableLong) {
-            produced.push(reusableLong);
-            continue;
-          }
-          if (format === "reel" && reelPlan) {
-            produced.push(await renderCinemaOutput(reelPlan, outDir, previousOutputs.find((o) => o.format === "reel"), Boolean(request.outDir)));
-            continue;
-          }
-          const outputFilm = format === "reel" ? reelForRender(slug) : assembled;
-          const outPath = request.outDir ? path.join(outDir, `${slug}-${format}.mp4`) : path.join(outDir, `${format}.mp4`);
-          // The native renderer draws every format; a film it cannot draw fails this stage with the reason.
-          const renderer = createNativeRenderer({ onLog: (message, progress) => emit("render", "running", message, progress) });
-          const job = createRenderJob({
-            film: outputFilm, format, outPath, profile: "final", frames: request.renderFrames,
-            delivery: deliver ? { title: assembled.title } : undefined, noReplace: Boolean(request.outDir),
-          }, renderer, { onLog: (message) => emit("render", "running", message) });
-          const { output, master } = await job.run();
-          gated.add(format);
-          if (master.status === "skipped") warnings.push(`${format} master skipped: ${master.reason}`);
-          produced.push(output);
-        }
-        writeDescriptionCredits(path.join(pkgDir, "renders"), [assembled, ...(reelFilm ? [reelFilm] : [])]);
-        state.outputs = produced;
-        return produced;
+        const rendered = await renderFilmOutputs({
+          slug, pkgDir, assembled, reelFilm, reelPlan, formats, outDir,
+          customOutDir: Boolean(request.outDir), deliver, renderFrames: request.renderFrames,
+          reusableLong, previousOutputs, onProgress: (message, progress) => emit("render", "running", message, progress),
+        });
+        warnings.push(...rendered.warnings);
+        for (const format of rendered.gated) gated.add(format);
+        state.outputs = rendered.outputs;
+        return rendered.outputs;
       },
     );
     outputResults = outputs;
@@ -1055,73 +948,6 @@ export async function runProduction(
     // A stage this run still holds as running (an exit outside runStage) must not stay running on disk.
     machine.release(runId, "interrupted: the run ended before this stage finished");
   }
-}
-
-/**
- * The verify stage's length and silence findings for one rendered output. A full render runs the
- * narration plus the format's end card (src/dl/delivery.ts); a partial render (renderFrames) only
- * the window it was asked for. Only the story is held to having no long silence, because the end
- * card may be quiet by design.
- */
-export function deliveredOutputWarnings(input: SilenceCheck & {
-  film: Film;
-  durationSec: number;
-  narrationSec: number;
-  renderFrames?: [number, number];
-}): string[] {
-  const { film, format, durationSec, narrationSec, silences, renderFrames, allowSilencePauses, silenceToleranceSec } = input;
-  const warnings: string[] = [];
-  const delivery = stageSegments(film, format);
-  const cardSec = delivery.card ? delivery.card.durationInFrames / delivery.fps : 0;
-  const expected = renderFrames ? (renderFrames[1] - renderFrames[0] + 1) / film.fps : narrationSec + cardSec;
-  if (Math.abs(durationSec - expected) > 1.0) {
-    warnings.push(
-      `${format} runs ${durationSec.toFixed(2)}s but the ${film.production?.voice === "off" ? "authored timing" : "narration"}` +
-        `${cardSec > 0 && !renderFrames ? ` plus the ${cardSec.toFixed(1)}s end card` : ""} is ` +
-        `${expected.toFixed(2)}s${film.production?.voice === "off" ? "" : "; picture and voice are not the same length"}`,
-    );
-  }
-  const storyEndFrame = delivery.segments[0].to;
-  const storyEndSec = renderFrames
-    ? Math.max(0, Math.min(renderFrames[1] + 1, storyEndFrame) - renderFrames[0]) / delivery.fps
-    : storyEndFrame / delivery.fps;
-  return [...warnings, ...longSilenceWarnings({ format, storyEndSec, silences, allowSilencePauses, silenceToleranceSec })];
-}
-
-/** True when a b-roll clip is too short for its shot, so assembly leaves it out (and the warning says so). */
-function clipFallsShort(clipSec: number, shotSec: number): boolean {
-  return clipSec + 0.05 < shotSec;
-}
-
-interface SilenceCheck {
-  format: ProductionFormat;
-  silences: Array<{ startSec: number; durationSec: number }>;
-  allowSilencePauses?: boolean;
-  silenceToleranceSec?: number;
-}
-
-// Finds the first silence inside the story that is too long to be a pause.
-function longSilenceWarnings({ format, silences, storyEndSec, allowSilencePauses, silenceToleranceSec }: SilenceCheck & { storyEndSec: number }): string[] {
-  const maxSilenceSec = allowSilencePauses ? Math.max(2.5, silenceToleranceSec ?? 2.5) : 2.5;
-  const longSilence = storyRanges(silences.map((s) => ({ start: s.startSec, end: s.startSec + s.durationSec })), storyEndSec)
-    .map((s) => ({ startSec: s.start, durationSec: s.end - s.start }))
-    .find((s) => s.durationSec > maxSilenceSec);
-  return longSilence ? [`${format} has ${longSilence.durationSec.toFixed(1)}s of silence at ${longSilence.startSec.toFixed(1)}s`] : [];
-}
-
-// The verify stage's length and silence findings for a Cinema video, whose program has no end card of its own.
-function cinemaOutputWarnings({ durationSec, storySec, ...silence }: SilenceCheck & { durationSec: number; storySec: number }): string[] {
-  return [
-    ...(Math.abs(durationSec - storySec) > 1.0 ? [`${silence.format} runs ${durationSec.toFixed(2)}s but its Cinema timeline is ${storySec.toFixed(2)}s`] : []),
-    ...longSilenceWarnings({ ...silence, storyEndSec: storySec }),
-  ];
-}
-
-// The film minus its derived end card line, for fingerprints of what the design produced.
-function withoutEndCardVoice(film: Film): Film {
-  const rest = { ...film };
-  delete rest.endCardVoice;
-  return rest;
 }
 
 /** Every stage name, in order. Exported so callers can render a progress UI without guessing. */

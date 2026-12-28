@@ -26,6 +26,7 @@ import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob"
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 const execFileAsync = promisify(execFile);
 
@@ -173,7 +174,7 @@ export function probeImage(repoRelative: string): ImageProbe {
   } catch (error) {
     throw new NativeLoadRefusal(`the image ${repoRelative} cannot be read: ${(error as Error).message}`);
   }
-  return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), facts: imageFacts(bytes) };
+  return { sha256: sha256Hex(bytes), facts: imageFacts(bytes) };
 }
 
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */

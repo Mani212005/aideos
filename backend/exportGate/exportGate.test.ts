@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
-import { hashFile } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { createRenderJob } from "../renderJob";
@@ -186,7 +186,7 @@ test("gate checks a finished scene MP4 against its film and rejects mismatched b
   assert.ok(film);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   await assert.rejects(runExportGate({ target }), /--film/);
   fs.writeFileSync(`${target}.render.json`, JSON.stringify({ ...record, filmHash: "stale" }));
@@ -277,7 +277,7 @@ test("gate keeps the hash check unchanged: passes when valid", async (t) => {
   const film = writePassingScenePackage(t, `gate-with-hash-${process.pid}-${Date.now()}`);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   fs.writeFileSync(`${target}.render.json`, JSON.stringify(record));
   const [byPath] = await runExportGate({ target });
@@ -294,4 +294,63 @@ test("gate keeps the hash check unchanged: passes when valid", async (t) => {
   assert.equal(cliPass.status, 0, cliPass.stderr);
   assert.match(cliPass.stdout, /^FINISHED:/);
 
+});
+
+test("gate verifies a finished canvas MP4 rendered without film.production, both in place and when delivered", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-render-"));
+  const deliveryDir = path.join(dir, "delivery");
+  const prevDelivery = process.env.AIDEOS_DELIVERY_DIR;
+  process.env.AIDEOS_DELIVERY_DIR = deliveryDir;
+  t.after(() => {
+    if (prevDelivery === undefined) delete process.env.AIDEOS_DELIVERY_DIR;
+    else process.env.AIDEOS_DELIVERY_DIR = prevDelivery;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const sampleMp4 = path.join(resolvePackageDir("footage-hero"), "footage/broll-16fps.mp4");
+  const film = readPackageFilm("hello-scene");
+  assert.ok(film);
+  assert.equal(film.production, undefined, "hello-scene has no production block");
+
+  const fakeNative = {
+    name: "native",
+    checkDiskBudget: async () => {},
+    render: async ({ outPath }: { outPath: string }) => {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.copyFileSync(sampleMp4, outPath);
+    },
+  };
+  const services = {
+    checkDeliverable: () => {},
+    checkRights: () => null,
+    checkBroll: () => {},
+    retimeAudio: () => {},
+    checkFinished: () => null,
+    master: async () => ({ status: "skipped" as const, reason: "test" }),
+    probe: (format: "long" | "reel", file: string) => ({
+      format,
+      path: file,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      durationSec: 12,
+      sizeBytes: fs.statSync(file).size,
+    }),
+  };
+
+  // Direct render to package renders/long.mp4 must write outputHash so gate checks it as canvas with verified video bytes.
+  const directOut = path.join(dir, "long.mp4");
+  await createRenderJob({ film, format: "long", outPath: directOut, profile: "final" }, fakeNative, { services }).run();
+  const [directReport] = await runExportGate({ target: directOut });
+  assert.equal(directReport.direction, "canvas");
+  assert.equal(directReport.videoNotChecked, undefined, "direct render record must include outputHash");
+
+  // Delivered master in the title library must also get its .render.json sidecar with outputHash so gate checks it as canvas.
+  const deliveredJob = await createRenderJob(
+    { film, format: "long", outPath: path.join(dir, "deliver-long.mp4"), profile: "final", delivery: { title: film.title } },
+    fakeNative,
+    { services },
+  ).run();
+  const [deliveredReport] = await runExportGate({ target: deliveredJob.output.path });
+  assert.equal(deliveredReport.direction, "canvas");
+  assert.equal(deliveredReport.videoNotChecked, undefined, "delivered master must carry .render.json with outputHash");
 });

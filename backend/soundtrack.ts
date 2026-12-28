@@ -8,16 +8,16 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSyncBounded } from "./proc";
 import { probeMedia } from "./media/probe";
-import type { Film, SpeechInterval } from "../src/dl/schema";
+import { isVoiceoverClip, type Film, type SpeechInterval } from "../src/dl/schema";
 import { isActiveLevel, mergeVoicePhrases } from "../src/dl/audio/voiceActivity";
 import { isLibrarySource, soundtrackItem, soundtrackItemSrc, usesSectionMixer } from "../src/dl/audio/sectionMixer";
-import { resolveAudioSourcePath } from "./audio";
+import { resolveAudioSourcePath } from "./audioRetime";
 
 const formats = new Map<string, { size: number; mtimeMs: number; channels: number }>();
 /** What was measured in this process, by fingerprint: a design build prepares the same narration several times, and each measurement blocks the Studio. */
 const measured = new Map<string, { speech: SpeechInterval[]; narrationPeakDb?: number }>();
 
-// Probes each changed source once so frame audio can upmix mono without adding 3 dB to its LUFS.
+// Probes each changed source once: how many channels it has (a mono narration peaks 3 dB lower in stereo), and that it exists and has audio.
 function sourceChannels(src: string): number {
   const file = resolveAudioSourcePath(src);
   const { size, mtimeMs } = fs.statSync(file);
@@ -103,15 +103,11 @@ function measureNarration(sources: NarrationSource[]): { speech: SpeechInterval[
 export function prepareSoundtrack(film: Film): Film {
   if (!usesSectionMixer(film.soundtrack)) return film;
   const soundtrack = film.soundtrack;
-  const sections = soundtrack.sections.map((section) => {
-    if (!isLibrarySource(section)) return section;
-    const src = section.src || soundtrackItemSrc(soundtrackItem(section.item, section.sha256));
-    const channels = sourceChannels(src);
-    return section.sourceChannels === channels ? section : { ...section, sourceChannels: channels };
-  });
-  const prepared = sections.every((section, i) => section === soundtrack.sections[i])
-    ? film : { ...film, soundtrack: { ...soundtrack, sections } };
-  const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
+  // A library track that is missing or has no audio stream is refused here, at the save, and not when the film is rendered.
+  for (const section of soundtrack.sections) {
+    if (isLibrarySource(section)) sourceChannels(section.src || soundtrackItemSrc(soundtrackItem(section.item, section.sha256)));
+  }
+  const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => ({
     src: clip.src, position: clip.position, start: clip.start ?? 0, end: clip.end, speed: clip.speed ?? 1,
     volume: clip.volume ?? 1,
@@ -125,10 +121,10 @@ export function prepareSoundtrack(film: Film): Film {
     fingerprint.update(fs.readFileSync(source.file));
   }
   const speechSource = fingerprint.digest("hex");
-  if (soundtrack.speechSource === speechSource) return prepared;
+  if (soundtrack.speechSource === speechSource) return film;
   let known = measured.get(speechSource);
   if (!known) measured.set(speechSource, known = measureNarration(resolved));
-  return { ...prepared, soundtrack: {
-    ...soundtrack, sections, speech: known.speech.map((phrase) => ({ ...phrase })), speechSource, narrationPeakDb: known.narrationPeakDb,
+  return { ...film, soundtrack: {
+    ...soundtrack, speech: known.speech.map((phrase) => ({ ...phrase })), speechSource, narrationPeakDb: known.narrationPeakDb,
   } };
 }

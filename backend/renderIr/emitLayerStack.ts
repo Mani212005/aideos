@@ -5,11 +5,10 @@
  */
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
-import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, rgbHex, snapBox } from "./irValues";
-import { MONO_ADVANCE_EM, monoId, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
-import { chromeMonoAdvanceSize, enteringGroup } from "./emitCards";
+import { MONO_ADVANCE_EM, monoId, sweepAt, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
+import { chromeMonoAdvanceSize, entering } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { NativeUnsupportedError, type NativeFormat } from "./emitTypes";
@@ -132,10 +131,7 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
   const heights = items.map((it) => (it.key === "counter" || it.text ? labelLineH : 0));
   const free = stackH - heights.reduce((a, b) => a + b, 0);
   const itemTop = (k: number) => box.y + heights.slice(0, k).reduce((a, b) => a + b, 0) + (free / 2) * k;
-  const children: Node[] = promptLines.map((line, k) => ({
-    kind: "text" as const, id: k === 0 ? `${id}-prompt` : `${id}-prompt-${k}`, text: line.text, font: monoId(400), color: rgbHex(ctx.tokens.muted), align: "left" as const, lineHeight: promptLineH / promptSize, letterSpacing: 0.14, tracks: [],
-    placement: { [ctx.format]: { x: outer.x, y: outer.y + k * promptLineH, w: (promptLines.length === 1 ? ctx.width_({ text: promptText, font: monoId(400), size: promptSize, letterSpacing: 0.14 * promptSize }) : line.width) + promptSize, h: promptLineH, fontSize: promptSize } },
-  }));
+  const children: Node[] = labelLineNodes(ctx, `${id}-prompt`, promptText, promptLines, monoId(400), promptSize, promptLineH, outer.x, outer.y);
   variants.forEach((v, n) => {
     // One stack drawn at the left its label column width gives, over that width's frames (the id is unchanged with one width).
     const pid = variants.length === 1 ? id : `${id}-v${n}`;
@@ -192,6 +188,5 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
       ]));
     }
   });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, children);
+  return entering(ctx, id, { start, index }, children);
 }

@@ -28,7 +28,7 @@ export function splitPieceId(sourceId: string, half: "a" | "b", mark: string): s
 }
 
 // The id of the clip a piece came from, through any number of splits; a clip that is no piece is its own origin.
-function splitOrigin(id: string): string {
+export function splitOrigin(id: string): string {
   return id.replace(SPLIT_PIECE_SUFFIX, "");
 }
 

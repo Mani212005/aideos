@@ -21,7 +21,7 @@ import { createChatMcpServer } from "../mcp/chatTools";
 import { addPicture, pictureTakes, pinPictureTake } from "../pictures/cli";
 import { encodePng } from "../pictures/png";
 import { REPO_ROOT } from "../paths";
-import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptIntake";
+import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptToFilm";
 import { changeFilm, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { writeFilm as studioSave } from "../server/studioFilms";
 import { chatDesk } from "../testSupport/chatDesk";

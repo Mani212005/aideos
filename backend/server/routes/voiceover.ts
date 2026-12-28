@@ -58,7 +58,7 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
   // Handle /api/generate-voiceover (AI Voice Synthesis with My voice [vcd] / Kokoro / Deepgram / macOS TTS)
   if (url === '/api/generate-voiceover' && req.method === 'POST') {
     void readBody(req).then(async (body) => {
-      const { script, voice = DEFAULT_VOICE_KEY, projectId = 'kvcache', spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
+      const { script, voice = DEFAULT_VOICE_KEY, projectId, spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
       if (!projectId || !FILM_ID.test(projectId)) {
         sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
         return;

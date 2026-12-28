@@ -19,19 +19,17 @@ export const SCAN_SIDE = 64;
 const SCAN_BYTES = SCAN_SIDE * SCAN_SIDE;
 const HISTOGRAM_BINS = 32;
 
-/** The settings of the detector. Every field has a default tuned on generated cuts, camera pans and moving test patterns. */
-export interface CutOptions {
+/** The settings of the detector, tuned on generated cuts, camera pans and moving test patterns. */
+export const CUT_DEFAULTS = {
   /** The score a frame change must reach to be a cut (0 to 1). */
-  threshold: number;
+  threshold: 0.3,
   /** How many times the mean score of the frames just before it a cut must be (so steady fast motion is not a cut). */
-  ratio: number;
+  ratio: 3,
   /** How many frames before a candidate set its local level. */
-  window: number;
+  window: 6,
   /** The shortest shot in seconds; of two cuts closer than this, only the stronger stays. */
-  minShotSec: number;
-}
-
-export const CUT_DEFAULTS: CutOptions = { threshold: 0.3, ratio: 3, window: 6, minShotSec: 0.4 };
+  minShotSec: 0.4,
+} as const;
 
 const BIN_WIDTH = 256 / HISTOGRAM_BINS;
 
@@ -72,19 +70,18 @@ export function frameChange(previous: Uint8Array, current: Uint8Array): number {
  * `times[i]` is frame i's time in seconds; a cut is reported at the time of the first frame of the new shot. Pure and deterministic.
  */
 export function detectCuts(scores: readonly number[], times: readonly number[]): number[] {
-  const settings = CUT_DEFAULTS;
   if (scores.length !== times.length) throw new Error("detectCuts needs one time per score");
   const picked: Array<{ index: number; score: number }> = [];
   for (let i = 1; i < scores.length; i += 1) {
     const score = scores[i];
-    if (!(score >= settings.threshold)) continue;
-    const from = Math.max(1, i - settings.window);
+    if (!(score >= CUT_DEFAULTS.threshold)) continue;
+    const from = Math.max(1, i - CUT_DEFAULTS.window);
     let level = 0;
     for (let j = from; j < i; j += 1) level += scores[j];
     level = i > from ? level / (i - from) : 0;
-    if (score < settings.ratio * level) continue;
+    if (score < CUT_DEFAULTS.ratio * level) continue;
     const last = picked[picked.length - 1];
-    if (last && times[i] - times[last.index] < settings.minShotSec) {
+    if (last && times[i] - times[last.index] < CUT_DEFAULTS.minShotSec) {
       if (score > last.score) picked[picked.length - 1] = { index: i, score };
       continue;
     }

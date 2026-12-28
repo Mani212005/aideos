@@ -457,7 +457,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
     let span = &placement.spans[phrase.span_index];
     let (w, h) = (f64::from(ctx.width), f64::from(ctx.height));
     let card = captions::card_width(span, w, ctx.format);
-    let size = placement.font_size;
+    let mut size = placement.font_size;
     let primary = ir_color(&node.color);
     let highlight = ir_color(&node.highlight_color);
     let natural_word_widths: Vec<f64> = cf
@@ -473,6 +473,11 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         })
         .collect();
     let max_word_width = (card.inner_width - captions::WORD_MARGIN_X).max(0.0);
+    // The splitter isolates an oversized word. Fit that word as a whole instead of
+    // breaking it between letters or letting it push the card past two lines.
+    if node.fit_words && natural_word_widths.len() == 1 && natural_word_widths[0] > max_word_width {
+        size *= max_word_width / natural_word_widths[0];
+    }
     let word_widths: Vec<f64> = natural_word_widths
         .iter()
         .map(|width| width.min(max_word_width))
@@ -483,7 +488,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         .enumerate()
         .map(|(i, wf)| {
             let text = &node.words[wf.index].text;
-            if natural_word_widths[i] > max_word_width {
+            if !node.fit_words && natural_word_widths[i] > max_word_width {
                 text.chars()
                     .map(|character| format!("{character}\u{200b}"))
                     .collect::<Vec<_>>()
@@ -497,6 +502,9 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         .iter()
         .enumerate()
         .map(|(i, text)| {
+            if node.fit_words {
+                return size * CAPTION_LINE_HEIGHT;
+            }
             let spec = caption_spec(node, size, primary, text);
             f64::from(
                 ctx.l
@@ -726,7 +734,14 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                     shadows,
                     ..caption_spec(node, size, color, &wrapped_words[i])
                 };
-                let paragraph = ctx.l.fonts.paragraph(&spec, word_widths[i] as f32);
+                let paragraph = ctx.l.fonts.paragraph(
+                    &spec,
+                    if node.fit_words {
+                        f32::INFINITY
+                    } else {
+                        word_widths[i] as f32
+                    },
+                );
                 let ww = word_widths[i];
                 canvas.save();
                 // The word scales about its own centre, as a CSS transform on an inline block does.
@@ -735,7 +750,13 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                     (y + size * CAPTION_LINE_HEIGHT / 2.0) as f32,
                 );
                 canvas.translate((cx, cy));
-                canvas.scale((wf.scale as f32, wf.scale as f32));
+                // Keep the active word inside the card, even when it fills a wide row.
+                let scale = if node.fit_words {
+                    wf.scale.min(1.0 + 2.0 * CAPTION_PAD_X / ww)
+                } else {
+                    wf.scale
+                } as f32;
+                canvas.scale((scale, scale));
                 canvas.translate((-cx, -cy));
                 paragraph.paint(canvas, (wx as f32, y as f32));
                 canvas.restore();

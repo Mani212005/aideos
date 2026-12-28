@@ -83,7 +83,7 @@ target
       }
 
       // The owner says what the film should be, then approves its channel, style and music, before it is authored.
-      const { slugify, writeFilm, readStoredFilm, setActiveFilm, packageDir, hasFilm } = await import("./pipeline/filmStore");
+      const { slugify, writeFilm, setActiveFilm, packageDir, hasFilm } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
       const { requireVision, voiceForVision } = await import("./vision/store");
@@ -117,7 +117,6 @@ target
         process.exitCode = 1;
         return;
       }
-      const baseRev = readStoredFilm(slug)?.rev ?? null;
       const voice = voiceForVision(vision, {
         named: { backend: options.tts, voice: options.voice },
         fromChannel: { backend: channelDefaults.ttsBackend, voice: channelDefaults.voice },
@@ -127,7 +126,8 @@ target
       const { settleFilm, settlingAnswers } = await import("./filmSettings");
       const { controls: production, notes } = settleFilm(settlingAnswers(slug, vision), undefined);
       for (const note of notes) console.log(note);
-      const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
+      const { produceAudioPipeline } = await import("./audio");
+      const { buildFilmFromAudioResult } = await import("./filmFromAudio");
       const { narrationAt } = await import("../src/dl/pacingProfile");
       // The voice-over, words and captions sit beside film.json in the film's package, where the film names them.
       const outDir = packagePath;
@@ -168,7 +168,7 @@ target
       );
 
       // The film lives in its package like every other film; the validator and the renderer read it from there.
-      writeFilm(slug, film, { owner: false, baseRev, generated: true });
+      writeFilm(slug, film, { owner: false, baseRev: null, generated: true });
       const filmJsonPath = path.join(packagePath, "film.json");
       console.log(`Saved film JSON to ${filmJsonPath}`);
       setActiveFilm(slug);
@@ -189,7 +189,7 @@ target
         for (const key of formats) {
           console.log(`Rendering ${FORMATS[key].label}...`);
           try {
-            const extraArgs = ["--", "--channel", approved.record.channel];
+            const extraArgs = ["--", slug, "--channel", approved.record.channel];
             execFileSyncBounded(NPM, ["run", FORMATS[key].script, ...extraArgs], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
           } catch {
             throw new Error(`Render failed for the ${key} format.`);
@@ -553,10 +553,10 @@ target
     if (!["agent", "server-model", "hand-built"].includes(source)) throw new Error(`unknown --source "${options.source}"`);
     const status = buildDesign(film, source, options.request ? { requestId: options.request } : {});
     if (status.state === "passed") {
-      const { prepareDefaultSoundtrack } = await import("./defaultSoundtrack");
+      const { prepareDefaultSoundtrack, primaryFormatFor } = await import("./defaultSoundtrack");
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
-        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false, generated: true });
+        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, primaryFormatFor(current)), { owner: false, generated: true });
         // Say now, not at render time, what delivery would refuse the film for.
         const { undeliverable } = await import("./deliveryGround");
         const gaps = (scored.production?.formats ?? (["long", "reel"] as const)).flatMap((format) => undeliverable(scored, format));

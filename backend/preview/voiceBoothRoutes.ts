@@ -1,5 +1,5 @@
 /**
- * File Description: Studio HTTP route handlers for the Guided Voice Booth (/api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
+ * File Description: Studio HTTP route handlers for the Guided Voice Booth (/lines, /follow, /progress, /process, /clean-narration, /said, /attach, /audio/:filmId/:takeId/:file). /said tells before the attach which lines the owner said in other words. /follow hears a few seconds of speech on this machine for the teleprompter and keeps nothing. Recording a take only writes under voice-booth/takes/<takeId>/ and never touches a film's narration; /attach is the one explicit action that makes a take the film's narration. Every take is cleaned by the shared voice cleanup (autoTrim with Studio Polish): room tone over digital gaps, lowered breaths, crossfaded cuts and the best local denoise engine, and the report says only what really ran.
  * Inputs and outputs: HTTP requests with script text, base64 audio takes, a film narration to clean or a take to attach -> cue-tagged teleprompter decks, per-take raw/master WAV files with loudness, trim, cleanup and measured before/after metrics, and an attach result (kept earlier narration, saved, kept or out-of-date word timings). A cleaned take is recognised in the background (takeWords.ts), so /attach finds its words ready and never blocks the server.
  * Used by: backend/server/studioServer.ts, backend/server/routes/voiceover.ts and backend/voiceBoothRoutes.test.ts.
  */
@@ -15,10 +15,11 @@ import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo,
 import type { SegmentAudioInfo } from "../pcm";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
-import { buildFilmPartsFromScript, isDesigned, plainTextToTaggedScript, withBuiltScenes } from "../scriptIntake";
-import { scriptSaying } from "../storyScript";
+import { plainTextToTaggedScript } from "../scriptIntake";
+import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptToFilm";
+import { oneLine, scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
-import { sameBytes } from "../audio/voiceBooth/attachedTake";
+import { sameBytes, voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { falseStarts } from "../audio/voiceBooth/falseStarts";
 import { cliChild, probeAudioDurationSecAsync, runAsync, runAsyncOutput, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
@@ -26,6 +27,7 @@ import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { recogniseInBackground, setRecognitionAside, wordsOfTake } from "../audio/voiceBooth/takeWords";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
+import { TAKE_ID, VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothAligner, type VoiceBoothAttachResult, type VoiceBoothCaptionStatus, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
 import { RespeakError } from "../filmRespeak";
@@ -34,7 +36,6 @@ import { awaitedLine } from "../studioChat/chat";
 import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { holdVoice } from "../voiceVersions";
-import { splitScriptIntoDecks } from "../audio/voiceBooth/teleprompterDecks";
 import { sha256File } from "../sha256";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
@@ -45,100 +46,9 @@ export interface VoiceBoothRouteDeps {
   recogniser?: BoothChild;
 }
 
-/** What the shared voice cleanup really did to one take; every field is taken from what ran, never from what was asked for. */
-export interface VoiceBoothCleanup {
-  /** Denoise and tone engine that ran: the local neural enhancer, or the FFmpeg adaptive chain. */
-  denoise: "neural" | "ffmpeg";
-  /** Device the neural enhancer ran on, when it ran. */
-  neuralDevice?: "mps" | "cpu";
-  /** Cleanup strength the FFmpeg chain applied, chosen from the room measured on the uncut take and the Booth room switch. */
-  ffmpegStrength?: "quiet" | "moderate" | "noisy-room";
-  /** Why the neural enhancer did not run on this machine. */
-  neuralSkipped?: string;
-  /** A new alignment, saved word timings, or pauses only. */
-  alignment: "whisper-cli" | "supplied" | "none";
-  /** Why whisper-cli did not run on this machine. */
-  alignmentSkipped?: string;
-  /** Cuts made in the take; each one is crossfaded. */
-  cuts: number;
-  /** Longest crossfade used at a cut, in milliseconds (0 when there was no cut). */
-  crossfadeMs: number;
-  /** Fillers and restarts removed (whisper-cli only). */
-  removedFillers: number;
-  removedRetakes: number;
-  retakeCuts?: TrimReport["retakeCuts"];
-  breathsLowered: number;
-  maxBreathReductionDb: number;
-  /** Digital-silence gaps filled with the take's own room tone. */
-  digitalGapsFilled: number;
-  roomToneFilledSec: number;
-  /** True when no cut was made, so the master keeps the source timing exactly. */
-  keptTiming: boolean;
-  /** Plain sentences, one per step, saying what ran and what did not. */
-  steps: string[];
-}
-
-/** Processed audio metrics returned after Voice Booth cleanup. */
-export interface VoiceBoothProcessMetrics {
-  rawDurationSec: number;
-  masterDurationSec: number;
-  trimmedSec: number;
-  roomNoiseMode: "quiet" | "busy";
-  integratedLufs: number;
-  truePeakDbtp: number;
-  cleanup: VoiceBoothCleanup;
-  /** Measured noise floor, breath level and cut discontinuity of the raw take and of the master. */
-  measured: { raw: CleanlinessMetrics; master: CleanlinessMetrics };
-}
-
-/** Response payload returned by POST /api/voice-booth/process and /clean-narration: the take lives under its own name and the film is untouched. */
-export interface VoiceBoothProcessResult {
-  filmId: string;
-  takeId: string;
-  takeKind: "long" | "short";
-  /** Where the raw audio came from: a recording or upload, or a copy of the film's current narration. */
-  source: "recording" | "film-narration";
-  rawUrl: string;
-  masterUrl: string;
-  metrics: VoiceBoothProcessMetrics;
-}
-
-/** What attaching did to the timing: "retimed" timed the whole film to the recording; "saved" only wrote word timings and captions.vtt, because the recording does not say the film's script; "kept" changed nothing because the timing did not change; "out-of-date" could not hear the words; "waiting" keeps the film's voice until every line is recorded. */
-export interface VoiceBoothCaptionStatus {
-  status: "retimed" | "saved" | "kept" | "out-of-date" | "waiting";
-  wordCount?: number;
-  /** Plain-language account of what happened to the timings and what the film still needs. */
-  message: string;
-}
-
-/** Response payload returned by POST /api/voice-booth/attach. */
-export interface VoiceBoothAttachResult {
-  filmId: string;
-  takeId: string;
-  takeKind: "long" | "short";
-  /** Film-relative path the take was attached as (voiceover.wav or reel/voiceover.wav). */
-  attachedPath: string;
-  /** True when the film already carried exactly this audio, so nothing was replaced. */
-  alreadyAttached: boolean;
-  /** Film-relative folder holding the narration this attach replaced, or null when the film had none. */
-  keptPreviousPath: string | null;
-  captions: VoiceBoothCaptionStatus;
-  /** Lines of the script that still need the owner's recording; the film keeps its voice until they are there. */
-  linesToRecord?: LineToRecord[];
-  /** Lines the owner said in other words; the script says them that way now. */
-  said?: SaidLine[];
-  /** Set when the team had waited for this recording and works on. */
-  teamGoesOn?: true;
-}
-
-/** Aligns a WAV to word timings; undefined means no local recognizer is available. Injected by tests. */
-export type VoiceBoothAligner = (wavPath: string, durationSec: number) => TranscribedWord[] | undefined | Promise<TranscribedWord[] | undefined>;
-
 const MAX_AUDIO_JSON_BYTES = 48 * 1024 * 1024;
 /** Room for about 15 s of 16 kHz speech as base64; the teleprompter sends about 4 s. */
 const MAX_FOLLOW_JSON_BYTES = 640 * 1024;
-/** Take folder names: kind, UTC second, and a random suffix so two takes in one second never collide. */
-const TAKE_ID = /^(long|short)-\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const TAKE_FILES = new Set(["raw.wav", "master.wav"]);
 /** Flat file names written by earlier Booth versions; still served so old sessions keep playing. */
 const LEGACY_AUDIO_FILES = new Set([
@@ -148,8 +58,6 @@ const LEGACY_AUDIO_FILES = new Set([
   "short-master.wav",
 ]);
 
-/** Longest a child cleanup may run: whisper-cli (up to 10 min) plus the neural enhancer (up to 30 min) plus the FFmpeg passes. */
-export const VOICE_CLEANUP_TIMEOUT_MS = 45 * 60_000;
 
 // Measures integrated LUFS and true peak dBTP of a WAV file with the FFmpeg loudnorm analysis pass, without blocking the event loop. A run that fails or prints no finite reading is refused, never filled in.
 async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: number; truePeakDbtp: number }> {
@@ -323,7 +231,7 @@ async function cleanTake(opts: {
 
 // Rebuild from the original WAV and the same word timings, leaving both earlier versions available.
 async function restoreRestart(filmId: string, takeKind: "long" | "short", takeId: string, start: number): Promise<VoiceBoothProcessResult> {
-  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes");
+  const root = voiceBoothTakesDir(resolvePackageDir(filmId));
   const source = path.join(root, takeId);
   const take: VoiceBoothProcessResult = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
   if (take.takeKind !== takeKind || take.source !== "recording" || !take.metrics.cleanup.retakeCuts?.some((cut) => cut.start === start)) {
@@ -345,7 +253,7 @@ const cleaningAgain = new Map<string, Promise<string>>();
 
 // The take to go on with. One that was cleaned by other lines than the script has now, and still holds false starts, is cleaned once more from its raw recording with the right lines; the new take stands in its place and the earlier one stays on the disk. A take the owner restored something in stays as they made it.
 function takeWithoutFalseStarts(filmId: string, takeId: string, words: ReadonlyArray<{ word: string }> | undefined): Promise<string> {
-  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes"), source = path.join(root, takeId), lines = filmLines(resolvePackageDir(filmId));
+  const root = voiceBoothTakesDir(resolvePackageDir(filmId)), source = path.join(root, takeId), lines = filmLines(resolvePackageDir(filmId));
   const running = cleaningAgain.get(source);
   if (running) return running;
   const again = async (): Promise<string> => {
@@ -353,8 +261,7 @@ function takeWithoutFalseStarts(filmId: string, takeId: string, words: ReadonlyA
     if (!takeId.startsWith("long-") || !words?.length || !fs.existsSync(file) || !fs.existsSync(path.join(source, "raw.wav"))) return takeId;
     const { expectedLines, restoredStarts } = JSON.parse(await fs.promises.readFile(file, "utf8")) as { expectedLines: string[]; restoredStarts: number[] };
     const take: VoiceBoothProcessResult & { createdAt: string } = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
-    const flat = (all: string[]) => all.join(" ").replace(/\s+/g, " ").trim();
-    if (take.source !== "recording" || restoredStarts.length > 0 || flat(expectedLines) === flat(lines) || falseStarts(words, lines).length === 0) return takeId;
+    if (take.source !== "recording" || restoredStarts.length > 0 || oneLine(expectedLines.join(" ")) === oneLine(lines.join(" ")) || falseStarts(words, lines).length === 0) return takeId;
     const done = recordedTakes(resolvePackageDir(filmId)).find(({ cleanedFrom }) => cleanedFrom === takeId);
     if (done) return done.id;
     const next = createTakeDir(root, "long");
@@ -396,7 +303,7 @@ export async function processVoiceBoothTake(opts: {
   }
 
   const pkgDir = resolvePackageDir(opts.filmId);
-  const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
+  const { takeId, takeDir } = createTakeDir(voiceBoothTakesDir(pkgDir), opts.takeKind);
 
   const ext = opts.mimeType?.includes("webm")
     ? "webm"
@@ -450,7 +357,7 @@ export async function cleanFilmNarration(opts: {
     throw new VoiceBoothNarrationNotFoundError(`${opts.filmId} has no ${relNarration} to clean.`);
   }
   const sourceSha256 = sha256File(narrationPath);
-  const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
+  const { takeId, takeDir } = createTakeDir(voiceBoothTakesDir(pkgDir), opts.takeKind);
   await fs.promises.copyFile(narrationPath, path.join(takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
   return cleanTake({
     filmId: opts.filmId,
@@ -485,7 +392,7 @@ function createTakeDir(takesRoot: string, takeKind: "long" | "short"): { takeId:
 
 // The folder of a take a clean-up made.
 function takeFolder(take: VoiceBoothProcessResult): string {
-  return path.join(resolvePackageDir(take.filmId), "voice-booth", "takes", take.takeId);
+  return voiceBoothTakesDir(resolvePackageDir(take.filmId), take.takeId);
 }
 
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
@@ -687,7 +594,7 @@ function scenesOf(film: Film, script: string, changed: boolean): Film {
 
 // The words heard in the finished recording of a take.
 async function wordsHeard({ filmId, align, recogniser }: Pick<AttachRequest, "filmId" | "align" | "recogniser">, takeId: string): Promise<TranscribedWord[] | undefined> {
-  const takeDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId), master = path.join(takeDir, "master.wav");
+  const takeDir = voiceBoothTakesDir(resolvePackageDir(filmId), takeId), master = path.join(takeDir, "master.wav");
   if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${takeId} was not found for ${filmId}.`);
   return align ? align(master, await probeAudioDurationSecAsync(master)) : (await wordsOfTake(takeDir, recogniser))?.words;
 }
@@ -790,7 +697,7 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
 async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
   const takeKind: "long" | "short" = opts.takeId.startsWith("long-") ? "long" : "short";
   const pkgDir = resolvePackageDir(opts.filmId);
-  const takeDir = path.join(pkgDir, "voice-booth", "takes", opts.takeId);
+  const takeDir = voiceBoothTakesDir(pkgDir, opts.takeId);
   const master = path.join(takeDir, "master.wav");
   const requireTake = (): void => {
     if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
@@ -886,7 +793,7 @@ function hearTake(take: VoiceBoothProcessResult, recogniser: BoothChild | undefi
   show();
 }
 
-// Handles /api/voice-booth/split, /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
+// Handles /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -894,30 +801,6 @@ export function handleVoiceBoothRoute(
   deps: VoiceBoothRouteDeps,
 ): boolean {
   const pathname = url.split("?")[0];
-
-  if (pathname === "/api/voice-booth/split" && req.method === "POST") {
-    void readJsonBody(req, 2 * 1024 * 1024)
-      .then((body: unknown) => {
-        const payload = body as { script?: unknown; filmId?: unknown };
-        let scriptText = typeof payload.script === "string" ? payload.script : "";
-        if (!scriptText.trim() && typeof payload.filmId === "string" && isSafeId(payload.filmId)) {
-          const scriptPath = path.join(resolvePackageDir(payload.filmId), "script.md");
-          if (fs.existsSync(scriptPath)) {
-            scriptText = fs.readFileSync(scriptPath, "utf8");
-          }
-        }
-        if (!scriptText.trim()) {
-          deps.sendJson(res, 400, { error: "Provide a non-empty script to split into teleprompter decks." });
-          return;
-        }
-        const decks = splitScriptIntoDecks(scriptText);
-        deps.sendJson(res, 200, decks);
-      })
-      .catch((err: unknown) => {
-        deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
-      });
-    return true;
-  }
 
   // The lines of a film's script that the owner's own voice does not have yet; none for a film another voice speaks. And whether the film has a narration at all, which a take could replace.
   if (pathname === "/api/voice-booth/lines" && req.method === "GET") {
@@ -1111,7 +994,7 @@ export function handleVoiceBoothRoute(
       deps.sendJson(res, 400, { error: "Invalid voice booth audio identifier." });
       return true;
     }
-    const boothDir = path.join(resolvePackageDir(filmId), "voice-booth", ...(takeId ? ["takes", takeId] : []));
+    const boothDir = takeId ? voiceBoothTakesDir(resolvePackageDir(filmId), takeId) : path.join(resolvePackageDir(filmId), "voice-booth");
     const target = resolveInside(boothDir, fileName);
     if (!target || !fs.existsSync(target)) {
       deps.sendJson(res, 404, { error: "Voice booth audio file not found." });

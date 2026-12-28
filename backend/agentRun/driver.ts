@@ -8,6 +8,7 @@
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.
  */
 
+import type { RunStop } from "./connectionTypes";
 import type { RunAgent } from "./agents";
 import type { ClaudeAuthMode } from "./connectionTypes";
 
@@ -19,9 +20,6 @@ export type RunEvent =
   | { type: "note"; text: string }
   /** The id the agent gives this conversation, so a later message can continue it. */
   | { type: "session"; id: string };
-
-/** Why a run ended. */
-export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
 
 /** How a run ended. */
 export interface RunOutcome {

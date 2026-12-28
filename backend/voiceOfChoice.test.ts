@@ -23,8 +23,7 @@ import { resolveVcdVoiceId, synthesizeWithVcd, VcdUnavailableError } from "./vcd
 import { isVoiceOfChoiceNarrator, narratorKind, OTHER_VOICE_OVERRIDE_ENV, voiceOfChoiceFinding } from "./voiceOfChoice";
 import type { ProduceAudioResult } from "./audio";
 import { ensureEndCardVoice, readNarrationVoice, type LineSynthesizer } from "./endCard/voice";
-import { writeFixtureFilm as writeFilm } from "./testSupport/writeFixtureFilm";
-import { FILMS_DIR } from "./pipeline/generatedFiles";
+import { writeFixtureFilm as writeFilm, removeFilmPackage } from "./testSupport/writeFixtureFilm";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { getVideosDir } from "./videoPackageLoader";
 
@@ -283,7 +282,6 @@ test("Studio re-recording a pipeline-narrated package in a Kokoro voice keeps it
     if (previousKokoro === undefined) delete process.env.AIDEOS_KOKORO;
     else process.env.AIDEOS_KOKORO = previousKokoro;
     server?.stop();
-    fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });

@@ -402,6 +402,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
 
   return {
     id: film.id,
+    captionSize: film.captionSize,
     captionPlacement: film.captionPlacement,
     title: film.title,
     fps: film.fps,
@@ -643,7 +644,6 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             offsetSec: c.start,
             ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
-            ...(origSec?.sourceChannels === undefined ? {} : { sourceChannels: origSec.sourceChannels }),
             ...(keepSrc ? { src: p?.src } : {}),
             volume: c.volume ?? 1,
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
@@ -674,6 +674,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
   const film: Film = {
     ...(base ?? {}),
     id: layeredFilm.id,
+    captionSize: layeredFilm.captionSize,
     captionPlacement: layeredFilm.captionPlacement,
     title: layeredFilm.title,
     fps: layeredFilm.fps as 24 | 30 | 60,

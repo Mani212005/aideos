@@ -8,8 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { TEST_VIDEOS_DIR } from "./fixtureVideosDir";
+import { removeFilmPackage } from "./writeFixtureFilm";
 
-const ROOT = path.resolve(__dirname, "../..");
 const SOURCE_ID = "speculative-decoding-designed";
 
 /** The folder of a throwaway film. */
@@ -32,7 +32,6 @@ export function copyDesignedDemo(id: string): string {
 
 /** Removes the throwaway package and its generated shadow module, and regenerates the committed artwork index without it. */
 export function removeDemo(id: string): void {
-  fs.rmSync(demoFolder(id), { recursive: true, force: true });
-  fs.rmSync(path.join(ROOT, "src/dl/films", `${id}.ts`), { force: true });
+  removeFilmPackage(id);
   buildSvgSources();
 }

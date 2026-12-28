@@ -21,7 +21,7 @@ import { submitFilmTask } from "../backend/farm/submit";
 import { nativeRendererVersion } from "../backend/farm/rendererVersion";
 import { createWorker } from "../backend/farm/worker";
 import { assertVideoDeliverable } from "../backend/deliveryGround";
-import { ensureRetimedAudio } from "../backend/audio";
+import { ensureRetimedAudio } from "../backend/audioRetime";
 import { assertFilmFinished } from "../backend/exportGate";
 import { assertBrollReady, type RenderProfile } from "../backend/renderJob";
 import { emitFilmIr, nativeBinaryProblem } from "../backend/nativeRenderer";

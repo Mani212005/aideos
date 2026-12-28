@@ -22,7 +22,7 @@ import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
 import { takeRecording } from "../state/narration";
 import type { LineToRecord } from "../../../backend/ownVoice";
-import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
+import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
@@ -180,7 +180,6 @@ export function VoiceBoothModal({
   const [step, setStep] = useState<BoothStep>("setup");
   const [scriptText, setScriptText] = useState("");
   const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
-  const [splitting, setSplitting] = useState(false);
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
@@ -443,32 +442,6 @@ export function VoiceBoothModal({
     return () => stopAudioHardware();
   }, [open, stopAudioHardware]);
 
-  // Splits the script through POST /api/voice-booth/split with clean local fallback.
-  const handleSplitScript = useCallback(async () => {
-    if (!scriptText.trim()) {
-      onNotify("warn", "Paste or write a script first.");
-      return;
-    }
-    setSplitting(true);
-    try {
-      const res = await fetch("/api/voice-booth/split", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script: scriptText, filmId }),
-      });
-      if (res.ok) {
-        const parsed = (await res.json()) as VoiceBoothDecks;
-        setDecks(parsed);
-      } else {
-        setDecks(splitScriptIntoDecks(scriptText));
-      }
-    } catch {
-      setDecks(splitScriptIntoDecks(scriptText));
-    } finally {
-      setSplitting(false);
-    }
-  }, [scriptText, filmId, onNotify]);
-
   // Shows a processed take of its kind in the preview step.
   const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
     if (takeKind === "long") {
@@ -591,11 +564,9 @@ export function VoiceBoothModal({
     const script = lines.map(({ text }) => `[NARRATION] ${text}`).join("\n\n");
     setScriptText(script);
     setDecks(splitScriptIntoDecks(script));
-    setActiveWordIndex(0);
-    lastScrolledLineRef.current = -1;
     setLongTake(null);
-    setStep("record-long");
-  }, []);
+    beginReading("record-long");
+  }, [beginReading]);
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startRecording = useCallback(async () => {
@@ -852,15 +823,6 @@ export function VoiceBoothModal({
                   <label htmlFor="vb-script-input" className="text-sm font-semibold text-ink">
                     {primaryScript}
                   </label>
-                  <Button
-                    size="sm"
-                    tone="select"
-                    onClick={() => void handleSplitScript()}
-                    disabled={splitting || !scriptText.trim()}
-                  >
-                    {splitting ? <Spinner /> : <Sparkles className="h-4 w-4" />}
-                    <span>{withShort ? "Prepare both scripts" : "Prepare script"}</span>
-                  </Button>
                 </div>
                 <textarea
                   id="vb-script-input"

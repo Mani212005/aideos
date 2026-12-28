@@ -81,6 +81,11 @@ export interface Cues {
   durationFrames: number;
 }
 
+// The frame lookups of a film from its shots and the measured words of its narration.
+export function cuesOfFilm(film: Film, words: TimedWord[], options: { collapsed?: ReadonlyMap<string, number> } = {}): Cues {
+  return createCues(narrationTimingForFilm(film, words), film.fps, options);
+}
+
 // Builds the frame lookups for a film from its measured narration.
 export function createCues(timing: NarrationTiming, fps: number = FPS, options: { collapsed?: ReadonlyMap<string, number> } = {}): Cues {
   const { spans, durationFrames } = shotFrames(timing, fps);

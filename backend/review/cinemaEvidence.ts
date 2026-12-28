@@ -4,12 +4,12 @@
  * Used by: backend/review/review.ts, backend/review/renderFacts.ts, backend/review/criteria.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
+import { sha256FileStreamed } from "../sha256";
 
 /** One declared transition inside a cinema-evidence sidecar. */
 export const cinemaEvidenceEditSchema = z.object({
@@ -67,17 +67,6 @@ export type CinemaEvidenceLoadResult =
   | { status: "stale"; path: string; evidence: null; actualSha256: string; declaredSha256: string; reason: string }
   | { status: "invalid"; path: string; evidence: null; reason: string };
 
-// Streams a file through SHA-256 without loading large rendered MP4s into memory at once.
-export function computeFileSha256Async(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
-    const stream = fs.createReadStream(filePath);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
-}
-
 // Finds an explicit or colocated cinema-evidence sidecar path beside a rendered MP4.
 export function discoverCinemaEvidencePath(mp4Path: string, explicitPath?: string | null): string | null {
   if (explicitPath) return path.resolve(explicitPath);
@@ -121,7 +110,7 @@ export async function loadCinemaEvidence(
       reason: `cinema-evidence sidecar schema error (${issue?.path.join(".") || "root"}): ${issue?.message ?? "invalid"}`,
     };
   }
-  const actualSha256 = (await computeFileSha256Async(mp4Path)).toLowerCase();
+  const actualSha256 = (await sha256FileStreamed(mp4Path)).toLowerCase();
   const declaredSha256 = parsed.data.mp4Sha256.toLowerCase();
   if (actualSha256 !== declaredSha256) {
     return {

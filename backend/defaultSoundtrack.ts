@@ -9,11 +9,11 @@ import fs from "node:fs";
 import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
-import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
+import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { resolveAudioSourcePath } from "./audio";
+import { resolveAudioSourcePath } from "./audioRetime";
 import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
@@ -224,7 +224,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
 
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
 async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
-  const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
+  const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => clip.src) : film.voiceover?.src ? [film.voiceover.src] : [];
   const warn = onWarning ?? console.warn;
   try {
@@ -248,6 +248,12 @@ async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (m
   checkSoundtrack(scored, findings, { formats: [format], library });
   if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
   return scored;
+}
+
+/** The primary delivery format of a film: "reel" when the film is only a Short, else "long". */
+export function primaryFormatFor(film: Film): DeliveryFormat {
+  const formats = film.production?.formats;
+  return formats && formats.length > 0 && !formats.includes("long") ? "reel" : "long";
 }
 
 // Fills the music and sound effects a film lacks and, when the film asks for it, puts its cuts on the beat of that music. Scoring always starts from the film's own timing, so preparing a film twice gives the same film.

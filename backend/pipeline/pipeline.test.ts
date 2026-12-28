@@ -18,7 +18,8 @@ import path from "path";
 import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
-import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
+import { buildFootagePrompt } from "./run";
+import { deliveredOutputWarnings } from "./verifyStage";
 import { approveFixtureFilm, runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import {
   slugify,
@@ -32,10 +33,12 @@ import {
   FILMS_DIR,
   undoFilm,
 } from "./filmStore";
+import { filmModule } from "./generatedFiles";
 import { removeFilmPackage, writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { buildTimeline, totalFrames } from "../../src/dl/camera";
 import { parseFilm } from "../../src/dl/schema";
-import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult, type SegmentAudioInfo, type WordInfo } from "../audio";
+import { buildCaptionsVtt, splitScriptIntoSegments, type ProduceAudioResult } from "../audio";
+import type { SegmentAudioInfo, TimedWord } from "../pcm";
 import { spine } from "../testSupport/narrationSpine";
 import { deriveShotDurations, distributeWordTimings, encodeWav, type AssembledSegment } from "../pcm";
 import { PCM_SAMPLE_RATE } from "../tts";
@@ -482,7 +485,7 @@ function writeRecordedNarration(pkgDir: string): ProduceAudioResult {
   }));
   const last = placed[placed.length - 1];
   const totalSec = (last.startSample + last.lengthSamples) / PCM_SAMPLE_RATE;
-  const words: WordInfo[] = [];
+  const words: TimedWord[] = [];
   const segments: SegmentAudioInfo[] = placed.map((seg) => {
     const relative = distributeWordTimings(seg.text, seg.durationSec);
     for (const w of relative) words.push({ word: w.word, punctuated_word: w.punctuated_word, start: Number((seg.startSec + w.start).toFixed(3)), end: Number((seg.startSec + w.end).toFixed(3)) });
@@ -619,7 +622,6 @@ function lookWithCues(shotIds: string[], cues: string[]): LookPlan {
   };
 }
 
-// Writes a valid fixture look and a cue-timed scene design into an isolated test package.
 // Makes a finished probe film: the run up to its design, the probe design, and the run again. Returns the request that made it.
 async function finishedProbeFilm(slug: string): Promise<ProductionRequest> {
   const request = inlineRequest(slug);
@@ -629,6 +631,7 @@ async function finishedProbeFilm(slug: string): Promise<ProductionRequest> {
   return request;
 }
 
+// Writes a valid fixture look and a cue-timed scene design into an isolated test package.
 function writeProbeDesign(slug: string, look: LookPlan = probeLook(slug)): void {
   const pkg = path.join(VIDEOS_DIR, slug);
   fs.mkdirSync(path.join(pkg, "design"), { recursive: true });
@@ -1070,6 +1073,34 @@ test("CLI: produce leaves a package that already has a film or a recording byte 
     assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
     assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
   } finally { removeFilmPackage(slug); }
+});
+
+test("CLI: produce creates a new film when a stale generated copy remains after its folder was removed", () => {
+  const root = path.resolve(__dirname, "../..");
+  const slug = `probe-produce-shadow-${Date.now().toString(36)}`;
+  const activeBefore = readActiveFilmSource();
+  try {
+    approveFixtureFilm(slug);
+    const staleShadow = parseFilm({ ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
+    fs.mkdirSync(FILMS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(staleShadow), "utf8");
+    const filmFile = path.join(VIDEOS_DIR, slug, "film.json");
+    assert.equal(fs.existsSync(filmFile), false);
+    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
+    const script = "Water falls in silence and every ripple carries the rhythm forward across the still surface of the pond.\n\n" +
+      "A second drop follows close behind and widens the rings until they meet the dark edge of the frame.";
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "backend/cli.ts", "produce", "--script", script, "--slug", slug, "--tts", "vcd", "--format", "none"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(fs.existsSync(filmFile), true, "produce writes the new film.json despite the stale generated shadow");
+    assert.equal(readFilm(slug)?.id, slug);
+  } finally {
+    removeFilmPackage(slug);
+    restoreActiveFilmSource(activeBefore);
+  }
 });
 
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {

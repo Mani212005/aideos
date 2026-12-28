@@ -46,7 +46,7 @@ import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { cameraTargetsFor } from "../lookPlan/contract";
-import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
+import { FPS, CAPTION_SAFE_SQUARE, cuesOfFilm } from "../sceneKit";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
@@ -496,7 +496,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   let clips = 0;
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
-  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
+  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats, context.captionPlacementSource));
   const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
@@ -609,7 +609,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   } catch {
     designCamera = [];
   }
-  const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+  const cues = cuesOfFilm(film, words);
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = designCamera.map((pose) => ({

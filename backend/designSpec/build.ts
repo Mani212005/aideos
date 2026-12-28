@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
+import { asStored, BEFORE_REBUILD, copyFilmFile, filmDisplayPath, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
@@ -29,7 +29,7 @@ import { checkLookPlan } from "../lookPlan/check";
 import { startingFilm } from "./startingFilm";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues, narrationTimingForFilm } from "../sceneKit";
+import { cuesOfFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -106,7 +106,7 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
     const words = readTimedWords(wordsFile);
-    const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+    const cues = cuesOfFilm(film, words);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
       .map((f) => `look.json ${f.where}: ${f.message}`);
@@ -143,7 +143,7 @@ export function bindDesignLook(film: Film, spec: DesignSpec, words: TimedWord[],
   const idsByAsset = new Map<string, string[]>(spec.assets.map((a): [string, string[]] => [a.id,
     "file" in a ? collectSvgElementIds(parseSvgDocument(fs.readFileSync(path.join(pkg, a.file), "utf8"))) : [],
   ]));
-  const cues = createCues(narrationTimingForFilm(film, words), film.fps, options);
+  const cues = cuesOfFilm(film, words, options);
   return bindLookContract(film, spec, plan, { idsByAsset, cues, choices: readVisualChoices(film.id)?.shots ?? {}, collapsed: options.collapsed });
 }
 
@@ -229,10 +229,11 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   if (!fs.existsSync(baseFile) && !options.checkOnly) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
+  let baseFilm: Film;
   let keptScore: Film["soundtrack"];
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
-    const baseFilm = startingFilm(filmId, activeFilm);
+    baseFilm = startingFilm(filmId, activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
     if (!spec.soundtrack && activeFilm.soundtrack?.defaultScore) keptScore = activeFilm.soundtrack;
@@ -244,6 +245,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
       ...(!spec.soundtrack && activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore ? { soundtrack: activeFilm.soundtrack } : {}),
       ...(!spec.soundtrack && activeFilm.music ? { music: activeFilm.music } : {}),
+      captionSize: film.captionSize ?? baseFilm.captionSize,
       captionPlacement: film.captionPlacement,
       shots: baseFilm.shots.map((shot) => ({
         ...shot,
@@ -278,7 +280,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Pictures come from the cache by fingerprint and must be the pinned, approved files; nothing is generated here.
   const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${filmId}`) : { sources: {}, errors: [] };
   if (pictures.errors.length) return fail(pictures.errors);
-  const cues = createCues(narrationTimingForFilm(buildFilm, words), buildFilm.fps);
+  const cues = cuesOfFilm(buildFilm, words);
   let prepared: ReturnType<typeof prepareExhibitDesign>;
   try {
     prepared = prepareExhibitDesign(pkg, filmId, spec, cues, buildFilm.fps);
@@ -308,10 +310,22 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
+  const captionPlacementSourceFor = (target: Film) => (scope: string, format: "long" | "reel"): string => {
+    const baseEntry = scope === "film"
+      ? baseFilm.captionPlacement?.[format]
+      : baseFilm.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    const targetEntry = scope === "film"
+      ? target.captionPlacement?.[format]
+      : target.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    return baseEntry && targetEntry && JSON.stringify(baseEntry) === JSON.stringify(targetEntry)
+      ? `videos/${filmId}/design/base-film.json`
+      : filmDisplayPath(filmId);
+  };
   const checkContext: DesignCheckContext = {
     ...(builtFilm.production?.voice === "off" ? {} : narratorContext(pkg)),
     ...(cameraTargets.length ? { cameraTargets } : {}),
     ...(lookPlan ? { lookPlan } : {}),
+    captionPlacementSource: captionPlacementSourceFor(builtFilm),
   };
   const report = checkFilmDesign(builtFilm, checkContext);
   if (!report.ok) return fail([], report.findings);
@@ -364,7 +378,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   const notes = [...unsureNotes(filmId, remade), ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
-    const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
+    const faults = (film: Film) => checkFilmDesign(film, { ...checkContext, captionPlacementSource: captionPlacementSourceFor(film) }).findings.filter((finding) => finding.severity === "error");
     const known = new Set(faults(stored.film).map((finding) => `${finding.rule}|${finding.where}`));
     const together = faults(remade.film).filter((finding) => !known.has(`${finding.rule}|${finding.where}`));
     if (together.length > 0) {
@@ -399,7 +413,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
         const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
         const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
         const reelWords = readTimedWords(reelWordsFile);
-        const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
+        const reelCues = cuesOfFilm(reelFilm, reelWords);
         const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
         // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
         if (!reelFilm.beatTiming) {

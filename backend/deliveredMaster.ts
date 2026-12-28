@@ -16,6 +16,7 @@ import { environment } from "./env";
 import { describeVideo } from "./pipeline/render";
 import type { DeliveryReceipt, ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { RENDER_RESERVE_BYTES } from "./renderProcess";
+import { sha256Hex } from "./sha256";
 
 const run = promisify(execFile);
 const MAX_TITLE_BYTES = 100; // Leaves room for a title collision suffix, the vertical suffix and a full revision digest.
@@ -52,14 +53,10 @@ function portableKey(name: string): string {
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[. ]+$/g, "");
 }
 
-// Hashes a UTF-8 identifier for a portable reservation filename.
-function digest(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 // Names the evidence directory for this exact title and source film.
 function filmEvidence(root: string, filmId: string, title: string): string {
-  return path.join(root, ".aideos", "evidence", digest(JSON.stringify([filmId, title])));
+  return path.join(root, ".aideos", "evidence", sha256Hex(JSON.stringify([filmId, title])));
 }
 
 // Makes a directory without accepting a symlink or replacing an existing filesystem entry.
@@ -119,10 +116,10 @@ function readClaim(file: string): TitleClaim | null {
 // Reserves a title's directory by its portable name before any process creates the visible directory.
 function claimTitle(root: string, claims: string, stage: string, filmId: string, title: string): string {
   const stem = titleStem(title);
-  const identity = digest(JSON.stringify([filmId, title]));
+  const identity = sha256Hex(JSON.stringify([filmId, title]));
   const candidate = path.join(stage, "title.json");
   const choices = [stem, `${stem} (${identity.slice(0, 12)})`, `${stem} (${identity})`]
-    .map((directory) => ({ directory, reservation: path.join(claims, `${digest(portableKey(directory))}.json`) }));
+    .map((directory) => ({ directory, reservation: path.join(claims, `${sha256Hex(portableKey(directory))}.json`) }));
   const reserved = choices.find(({ directory, reservation }) => {
     const claim = readClaim(reservation);
     return claim?.filmId === filmId && claim.title === title && claim.directory === directory;

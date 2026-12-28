@@ -554,6 +554,11 @@ function applySingleOp(
       break;
     }
 
+    case "set_caption_size": {
+      working = { ...working, captionSize: op.size };
+      break;
+    }
+
     case "set_title": {
       working = { ...working, title: op.title };
       break;

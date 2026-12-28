@@ -24,10 +24,10 @@ import { renderLookBrief, writeLookBrief } from "../lookPlan/brief";
 import { writeLookMd } from "../lookPlan/render";
 import type { LookPlan } from "../lookPlan/schema";
 import type { DesignMode } from "../pipeline/types";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { prepareDefaultSoundtrack, primaryFormatFor } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
 import { designSpecSchema } from "./spec";
-import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
+import { cuesOfFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
@@ -266,14 +266,14 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
     if (spec.soundtrack) {
       const wordsFile = path.join(resolvePackageDir(filmId), "voiceover_words.json");
       const words = readTimedWords(wordsFile);
-      const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+      const cues = cuesOfFilm(film, words);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];
-      checkSoundtrack(scored, findings, { formats: ["long"] });
+      checkSoundtrack(scored, findings, { formats: [primaryFormatFor(film)] });
       if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
     }
   }
-  scored = await prepareDefaultSoundtrack(scored, "long");
+  scored = await prepareDefaultSoundtrack(scored, primaryFormatFor(scored));
   return { ...scored, design: { source: "templates", note } };
 }
 

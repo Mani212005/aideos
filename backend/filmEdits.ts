@@ -8,9 +8,10 @@ import { isDeepStrictEqual } from "node:util";
 import { buildTimeline } from "../src/dl/camera";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm, isSoundtrackClipId } from "../src/dl/convertFilm";
 import { isLibrarySource } from "../src/dl/audio/sectionMixer";
-import { splitCaptionDescendants } from "../src/dl/captionPlacement";
-import { soundtrackMixSchema, type ArtworkBeforeCut, type Film, type SoundtrackMix } from "../src/dl/schema";
+import { isCaptionPlacementInBounds, splitCaptionDescendants } from "../src/dl/captionPlacement";
+import { soundtrackMixSchema, type ArtworkBeforeCut, type CaptionPlacementByFormat, type Film, type SoundtrackMix } from "../src/dl/schema";
 import { clockOf, hasOwnTimes, placeQuiet, sameValue, timeMap, uncutArtwork, withPlacedArtwork, type Clock, type TimeMap } from "../src/dl/scene/followCut";
+import { splitOrigin } from "../src/dl/validateLayeredFilm";
 import { withoutBeatTiming } from "./beatTiming/record";
 
 /** One part that an edit and the newly made film changed in different ways. */
@@ -196,7 +197,7 @@ function lostInCut(unedited: Film, remade: Film, placed: Film, map: TimeMap): Ed
 
 // Whether the music and effects of a cut film are those of the film before, only cut with it.
 function onlyCutSound(unedited: Film, current: Film, map: TimeMap): boolean {
-  const sounds = (film: Film) => convertFilmToLayeredFilm(film).clips.flatMap((clip) => (clip.kind === "audio" && isSoundtrackClipId(clip.id) ? [{ ...clip, root: clip.id.replace(/(?:-[ab][a-z0-9]{4})+$/, "") }] : []));
+  const sounds = (film: Film) => convertFilmToLayeredFilm(film).clips.flatMap((clip) => (clip.kind === "audio" && isSoundtrackClipId(clip.id) ? [{ ...clip, root: splitOrigin(clip.id) }] : []));
   const [before, now] = [sounds(unedited), sounds(current)];
   const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
   return now.every((piece) => {
@@ -328,13 +329,32 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
     [unedited.soundtrack, remade.soundtrack] = [before, next];
   }
 
+  // Keeps a film's caption placement map whole, replacing a format from remade only when the film's own entry for it was unlocked and out of bounds.
+  const keepPlacement = (
+    now: CaptionPlacementByFormat | undefined,
+    next: CaptionPlacementByFormat | undefined,
+  ): CaptionPlacementByFormat | undefined => {
+    if (!now) return next;
+    const result: CaptionPlacementByFormat = {};
+    for (const format of ["long", "reel"] as const) {
+      const entry = now[format];
+      if (!entry) continue;
+      if (!entry.locked && !isCaptionPlacementInBounds(entry, format)) {
+        if (next?.[format]) result[format] = next[format];
+      } else {
+        result[format] = entry;
+      }
+    }
+    return result.long || result.reel ? result : undefined;
+  };
+
   const film: Bag = {};
   const fields = [unedited, current, remade] as unknown as Bag[];
   for (const key of new Set([...Object.keys(remade), ...Object.keys(current)])) {
     if (key === "shots" || key === "artworkBeforeCut") continue;
     // A caption card always belongs to whoever placed it (carryCaptionPlacement has the rules).
     const value = DERIVED_FIELDS.has(key) ? fields[2][key]
-      : key === "captionPlacement" ? fields[1][key] ?? fields[2][key]
+      : key === "captionPlacement" ? keepPlacement(fields[1][key] as CaptionPlacementByFormat | undefined, fields[2][key] as CaptionPlacementByFormat | undefined)
       : settle(fieldName(key), fields[0][key], fields[1][key], fields[2][key], DESIGN_FIELDS.has(key));
     if (value !== undefined) film[key] = value;
   }
@@ -356,7 +376,7 @@ export function keepEdits(uneditedFilm: Film, currentFilm: Film, remadeFilm: Fil
     const sides = [before, now, next] as unknown as Bag[];
     for (const key of new Set([...Object.keys(shot), ...Object.keys(next), ...Object.keys(now)])) {
       const value = key === "id" || TIMING_FIELDS.has(key) ? (shot as unknown as Bag)[key]
-        : key === "captionPlacement" ? sides[1][key] ?? sides[2][key]
+        : key === "captionPlacement" ? keepPlacement(sides[1][key] as CaptionPlacementByFormat | undefined, sides[2][key] as CaptionPlacementByFormat | undefined)
         : settle(shotName(shot.id, key), sides[0][key], sides[1][key], sides[2][key], DESIGN_SHOT_FIELDS.has(key));
       if (value !== undefined) merged[key] = value;
     }

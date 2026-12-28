@@ -5,14 +5,14 @@
  */
 
 import { renderFilmHash } from "./renderFilmHash";
-import { hashFile } from "./assets/store";
+import { sha256FileStreamed } from "./sha256";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
 import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { shotsAwaitingFootage } from "./footageReady";
-import { ensureRetimedAudio } from "./audio";
+import { ensureRetimedAudio } from "./audioRetime";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
@@ -147,7 +147,7 @@ export async function matchesProductionRender(forms: readonly Film[], file: stri
     const record = JSON.parse(await fs.promises.readFile(`${file}.render.json`, "utf8"));
     return record.renderer === "native" && record.output?.format === format && record.frames === undefined &&
       forms.some((film) => record.filmHash === renderFilmHash(film)) && typeof record.outputHash === "string" &&
-      record.outputHash === await hashFile(file);
+      record.outputHash === await sha256FileStreamed(file);
   } catch {
     return false;
   }
@@ -352,11 +352,9 @@ export function createRenderJob(
           {
             filmId: request.film.id,
             filmHash,
-            ...(request.film.production ? {
-              production: request.film.production,
-              outputHash: await hashFile(attemptRequest.outPath),
-              ...(request.frames ? { frames: request.frames } : {}),
-            } : {}),
+            outputHash: await sha256FileStreamed(attemptRequest.outPath),
+            ...(request.frames ? { frames: request.frames } : {}),
+            ...(request.film.production ? { production: request.film.production } : {}),
             ...(renderer.name ? { renderer: renderer.name } : {}),
             // A plain ground declared on purpose is delivered only with its written reason, recorded here.
             ...(declaredPlainGround(request.film) ? { plainGround: { reason: declaredPlainGround(request.film) } } : {}),
@@ -383,11 +381,9 @@ export function createRenderJob(
       if (request.delivery) {
         const delivered = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
         output = delivered;
-        if (request.film.production) {
-          const { delivery, ...facts } = delivered;
-          const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
-          fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
-        }
+        const { delivery, ...facts } = delivered;
+        const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
+        fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
         fs.rmSync(attemptDir, { recursive: true, force: true });
         move("done");
         return { output, master, filmHash };

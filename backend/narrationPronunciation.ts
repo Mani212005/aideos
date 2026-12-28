@@ -10,7 +10,6 @@
  * Used by: backend/audio.ts, backend/pipeline/run.ts, backend/narrationPronunciation.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +18,7 @@ import { environment, whisperEnvironment } from "./env";
 import { hearLines, whyLineIsNotJudged, type LineHearing } from "./narrationLines";
 import { decodeWav, encodeWav } from "./pcm";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 /** One entry in the narration pronunciation lexicon. */
 export interface PronunciationEntry {
@@ -532,7 +532,7 @@ export function lexiconFingerprint(
   const pairs = [...lexicon]
     .map((entry) => [entry.written.toLowerCase(), entry.spoken, (entry.aliases ?? []).join("|")])
     .sort((a, b) => a[0].localeCompare(b[0]));
-  return createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 8);
+  return sha256Hex(JSON.stringify(pairs)).slice(0, 8);
 }
 
 // Counts occurrences of each lexicon entry present in the script, matching longest-first in a single pass.

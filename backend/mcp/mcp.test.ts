@@ -12,9 +12,9 @@ import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { toolText, withMcpClient } from "../testSupport/mcpClient";
 import fs from "node:fs";
 import path from "node:path";
-import { FILMS_DIR } from "../pipeline/filmStore";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import type { ProductionRequest } from "../pipeline/types";
+import { removeFilmPackage } from "../testSupport/writeFixtureFilm";
 
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
   await withMcpClient({}, async (client) => {
@@ -117,8 +117,7 @@ test("MCP produce resumes inline after a checked fixture look and reports needs_
     assert.ok(second.result.nextSteps.includes(`Run aideos design build ${filmId}`));
     });
   } finally {
-    fs.rmSync(packageDir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${filmId}.ts`), { force: true });
+    removeFilmPackage(filmId);
   }
 });
 
@@ -161,4 +160,17 @@ test("MCP edit surfaces a warning when an existing transcript is corrupt, and st
   } finally {
     fs.rmSync(wordsPath, { force: true });
   }
+});
+
+test("MCP edits the film's caption size in one step", async () => {
+  const slug = "node-graph-paper";
+  await withMcpClient({}, async (client) => {
+    const context = async () => JSON.parse(toolText(await client.callTool({ name: "aideos_edit_context", arguments: { slug } })));
+    const { rev } = await context();
+    const result = await client.callTool({ name: "aideos_edit_film", arguments: {
+      slug, rev, request: "Bigger captions", plan: "Enlarge the captions.", ops: [{ op: "set_caption_size", size: "large" }],
+    } });
+    assert.equal(JSON.parse(toolText(result)).applied, true);
+    assert.equal((await context()).captionSize, "large");
+  });
 });

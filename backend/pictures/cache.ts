@@ -168,7 +168,10 @@ export function listPictureTakes(pkgDir: string, request: PictureRequest): Pictu
     if (!found.some((t) => t.record.sha256 === record.sha256)) found.push({ record, file, current: false });
   }
   found.sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt) || a.record.sha256.localeCompare(b.record.sha256));
-  return found.map((entry, index) => ({ ...entry, take: entry.record.take ?? index + 1 }));
+  // A picture stored before takes existed has no number: it is counted among those pictures only, so a numbered take that sorts beside it (the same time stamp) never takes its number.
+  let unnumbered = 0;
+  const takes = found.map((entry) => ({ ...entry, take: entry.record.take ?? ++unnumbered }));
+  return takes.sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt) || a.take - b.take);
 }
 
 /** The take number a new image gets when the caller names none: one more than the highest take stored. */
@@ -287,8 +290,6 @@ export function storePicture(
     ...(made.seed?.trim() ? { seed: made.seed.trim() } : {}),
     ...(made.givenPrompt?.trim() ? { givenPrompt: made.givenPrompt.trim() } : {}),
   };
-  const dir = path.join(pkgDir, PICTURE_DIR);
-  fs.mkdirSync(dir, { recursive: true });
   writeFileAtomic(path.join(pkgDir, files.png), png);
   writeFileAtomic(path.join(pkgDir, files.record), `${JSON.stringify(record, null, 2)}\n`);
   return record;

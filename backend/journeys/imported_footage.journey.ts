@@ -11,7 +11,7 @@ import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
 import { nativeAudioProblems } from "./audioParity";
 import { assertNativePrepares, goldenFramesChanged } from "./nativeGoldens";
-import { ensureRetimedAudio, retimeAudioSync } from "../audio";
+import { ensureRetimedAudio, retimeAudioSync } from "../audioRetime";
 import { packageDir, readFilm } from "../pipeline/filmStore";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import type { NativeFormat } from "../renderIr/emit";
