@@ -9,7 +9,6 @@ import { parseSvgDocument, svgTypefaces } from "../../src/dl/scene/svgDocument";
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { SERIF, tokensFor, type DLLayout } from "../../src/dl/tokens";
 import type { Asset } from "./schema";
-import { linearKeyframes } from "./irValues";
 import { wrapLabel, type LabelLine } from "./labelWrap";
 import type { FootageProber } from "./emitFootage";
 import { chromeMonoAdvanceSize } from "./emitCards";
@@ -57,11 +56,6 @@ export function progressAt(f: number, from: number, duration: number): number {
   return EXPO(Math.max(0, Math.min(1, (f - from) / duration)));
 }
 
-/** Dense linear keyframes of an entrance-shaped value over the frames where it moves. */
-export function motionTrack(property: "opacity" | "y" | "x" | "scaleX", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
-}
-
 /** The shot sweep of a device (devices.tsx `useSweep`): linear 0 to 1 from the entrance's end to a camera move before the shot's end. */
 export function sweepAt(ctx: Pick<LayoutCtx, "fps">, start: number, duration: number): (f: number) => number {
   const sweepFrom = start + frames(MS.enter, ctx.fps);
@@ -84,11 +78,4 @@ export function wrapCaption(ctx: LayoutCtx, text: string, available: number, fon
   const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
   if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
   return lines;
-}
-
-/** A box's edges as Blink paints its background and border: each edge rounded to a whole pixel. */
-export function snapBox(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number } {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
 }

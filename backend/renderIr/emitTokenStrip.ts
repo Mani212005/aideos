@@ -1,16 +1,16 @@
 /**
  * File Description: The TokenStrip block of the Render IR emitter (devices.tsx `TokenStrip`, P2.5b): the refusal for a caption too wide for its column, the layout of the mono chips in a wrapping row with an optional label-style caption below, and the chips' and caption's nodes with the lit chips' entrance.
  * Inputs and outputs: a card's layout context, the block's tokens, lit chips and caption and the box it is laid out in (or the layout, format and stage for the width check) -> the strip's rows, height and entering group of nodes; or the reason the strip is not drawn natively.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { cssColor, hexAlpha, rgbHex } from "./irValues";
+import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
 import { firstUnsupportedBreakChar } from "./lineBreaks";
-import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, wrapCaption, type LayoutCtx } from "./emitCard";
+import { MONO_ADVANCE_EM, monoId, progressAt, wrapCaption, type LayoutCtx } from "./emitCard";
 import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
@@ -98,13 +98,10 @@ export function tokenStripNodes(ctx: LayoutCtx, id: string, block: { tokens: str
     const cy = top + chip.y;
     // Blink paints a box's background and border pixel-snapped (each edge rounded to a whole pixel), so the 1 px border is one
     // crisp row; the text inside keeps its fractional position.
-    const bx = Math.round(cx);
-    const by = Math.round(cy);
-    const bw = Math.round(cx + chip.w) - bx;
-    const bh = Math.round(cy + L.chipH) - by;
+    const b = snapBox(cx, cy, chip.w, L.chipH);
     return [
-      { kind: "rect", id: `${key}-fill`, fill, radius, tracks: fillTracks, placement: { [ctx.format]: { x: bx, y: by, w: bw, h: bh } } },
-      { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: border, width: 1 }, placement: { [ctx.format]: { x: bx + 0.5, y: by + 0.5, w: bw - 1, h: bh - 1 } } },
+      { kind: "rect", id: `${key}-fill`, fill, radius, tracks: fillTracks, placement: { [ctx.format]: { x: b.x, y: b.y, w: b.w, h: b.h } } },
+      { kind: "rect", id: `${key}-border`, radius: radius - 0.5, tracks: [], stroke: { color: border, width: 1 }, placement: { [ctx.format]: { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1, h: b.h - 1 } } },
       {
         kind: "text", id: `${key}-text`, text: chip.text, font: L.font, color: ink, align: "left", lineHeight: L.m.height / L.size, letterSpacing: 0, tracks: [],
         placement: { [ctx.format]: { x: cx + 1 + 1.5 * L.g, y: cy + 1 + L.g, w: chip.textW + L.size, h: L.m.height, fontSize: L.size } },

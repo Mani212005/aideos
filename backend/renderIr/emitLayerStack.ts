@@ -1,15 +1,15 @@
 /**
  * File Description: The LayerStack block of the Render IR emitter (devices.tsx `LayerStack`, P2.5c): the refusals for a stack too wide or too tall for its panel, and the layout of its bars with their label column, the sweep that lights one bar at a time and its nodes.
  * Inputs and outputs: a card's layout context, the block's layers, labels and count and the box it is laid out in (or the layout, format and stage for the width and height checks) -> the stack's entering group of nodes; or the reason the stack is not drawn natively.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the text cards).
  */
 
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { cssColor, hexAlpha, rgbHex } from "./irValues";
-import { MONO_ADVANCE_EM, monoId, motionTrack, progressAt, sweepAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
+import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
+import { MONO_ADVANCE_EM, monoId, progressAt, sweepAt, wrapCaption, type LayoutCtx } from "./emitCard";
 import { chromeMonoAdvanceSize } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";

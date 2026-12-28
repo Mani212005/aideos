@@ -1,11 +1,11 @@
 /**
  * File Description: Lays out the Distribution device (src/dl/devices.tsx `Distribution`, native serif slice) for the Render IR overlay: an optional italic-serif prompt (the blank `___` in ink), one bar row per item sorted by probability (mono label right-aligned in a 90 px column, a sunken track with its fill growing with the entrance, mono value), the "sampled" chip that lands after the bars (the label chip and the winner in the italic serif) and an optional label-style note. Chrome pixel-snaps every box, so each growing fill is one snapped rect per distinct width, shown for the frames that width lasts. Pure geometry from the injected measurer: no I/O.
  * Inputs and outputs: a Distribution block, the frame context and the room the column gives it -> the block's height and its entering group of rects and text nodes.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
 
 import { EXPO, MS, frames } from "../../src/dl/motion";
-import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
+import { cssColor, hexAlpha, motionTrack, snapBox, type Box } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type FlowCtx } from "./emitSerifFlow";
 import { chromeMonoAdvanceSize, entering, line } from "./emitCards";
 import { wrapLabel } from "./labelWrap";
@@ -20,21 +20,6 @@ const LABEL_COLUMN = 90;
 const VALUE_COLUMN = 48;
 const TRACK_HEIGHT = 18;
 const MONO = "mono-400";
-
-/** A box in render pixels. */
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Rounds a box's edges to whole pixels as Blink paints a background. */
-function snap(x: number, y: number, w: number, h: number): Box {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
-}
 
 /**
  * Why a Distribution is not drawn natively, or undefined when it is: text outside printable ASCII (the mono and serif faces are
@@ -128,11 +113,6 @@ export interface DistributionTiming {
   span: { from: number; to: number };
 }
 
-/** A node-level motion track over `[from, to]` of a value per frame. */
-function track(property: "opacity" | "y", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
-}
-
 /**
  * The Distribution's entering group with its box (`width` wide, `x`) and its top at `top`. The bars grow from the block's start
  * (devices.tsx: `useProgress(start, 900, stagger * index + enter)`, each bar's own fraction `(grow - 0.08 i) / 0.6` of its
@@ -166,7 +146,7 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
     const valueText = item.p.toFixed(2);
     const valueW = ctx.width_({ text: valueText, font: MONO, size: L.valueSize, letterSpacing: 0 });
     children.push(line(ctx, `${id}-r${i}-value`, valueText, MONO, L.valueSize, winner ? accent : cssColor(ctx.tokens.faint), valueX, valueY, L.valueN, valueW));
-    const trackBox = snap(trackX, rowTop + (L.rowH - px(TRACK_HEIGHT)) / 2, trackW, px(TRACK_HEIGHT));
+    const trackBox = snapBox(trackX, rowTop + (L.rowH - px(TRACK_HEIGHT)) / 2, trackW, px(TRACK_HEIGHT));
     children.push({ kind: "rect", id: `${id}-r${i}-track`, fill: cssColor(ctx.tokens.inkAt(0.05)), radius: px(2), tracks: [], placement: place(trackBox) });
     // The fill's width is a percentage of the track: Blink snaps its right edge each frame, so one rect per distinct snapped width.
     const fraction = (f: number) => Math.max(0, Math.min(1, (grow(f) - i * 0.08) / 0.6)) * item.p;
@@ -184,7 +164,7 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
       }
     };
     for (let f = timing.span.from; f < timing.span.to; f++) {
-      const b = snap(trackX, rawTop, trackW * fraction(f), px(TRACK_HEIGHT));
+      const b = snapBox(trackX, rawTop, trackW * fraction(f), px(TRACK_HEIGHT));
       const key = `${b.x},${b.y},${b.w},${b.h}`;
       if (key !== runKey) {
         flush(f);
@@ -220,7 +200,7 @@ function chipNodes(ctx: FlowCtx, id: string, L: ReturnType<typeof distributionLa
   const riseEnd = Math.min(timing.span.to, Math.ceil(sweepFrom + (sweepEnd - sweepFrom) / 6) + 1);
   const x = box.x;
   const y = top + L.chipTop;
-  const b = snap(x, y, box.w, L.chipH);
+  const b = snapBox(x, y, box.w, L.chipH);
   const winner = L.sorted[0]?.label ?? "";
   const winnerW = ctx.width_({ text: winner, font: SERIF_FONT_ID, size: L.winnerSize, letterSpacing: 0 });
   const innerX = x + 1 + 2 * g;
@@ -237,7 +217,7 @@ function chipNodes(ctx: FlowCtx, id: string, L: ReturnType<typeof distributionLa
   ];
   return [{
     kind: "group", id: `${id}-chip`, visible: { fromFrame: on, toFrame: timing.span.to }, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [track("y", (f) => (1 - Math.min(1, sample(f) * 6)) * px(12), on, riseEnd)],
+    tracks: [motionTrack("y", (f) => (1 - Math.min(1, sample(f) * 6)) * px(12), on, riseEnd)],
     children,
   }];
 }

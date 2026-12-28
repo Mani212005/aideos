@@ -7,7 +7,8 @@
 import { MS, frames } from "../../src/dl/motion";
 import { counterNumberText } from "../../src/dl/numberFormat";
 import type { Node } from "./schema";
-import { monoId, motionTrack, progressAt, type LayoutCtx } from "./emitCard";
+import { monoId, progressAt, type LayoutCtx } from "./emitCard";
+import { motionTrack } from "./irValues";
 
 /** The height of a StatCounter (a number line, a one-grid gap and its label line), which depends on the format only. */
 export function statCounterHeight(ctx: LayoutCtx): number {

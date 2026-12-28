@@ -1,12 +1,12 @@
 /**
  * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a one pixel box with no content, which a centred column shrinks to nothing, so it draws nothing and only takes its height and margins; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (Remotion paints the code in the ink colour alone, so there are no token colours to draw); a Card is a bordered surface with a mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
  * Inputs and outputs: a block, the frame context and the room the column gives it -> the block's size (or the reason it does not fit) and its entering group.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards); its `line` text node also by emitDistribution.ts, emitMath.ts and emitMatrixGrid.ts, and its `entering` group by emitDistribution.ts and emitMatrixGrid.ts; `chromeMonoAdvanceSize` also by emitCard.ts (wrapCaption) and emitLayerStack.ts.
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards); its `line` text node also by emitDistribution.ts, emitMath.ts and emitMatrixGrid.ts, and its `entering` group by emitDistribution.ts and emitMatrixGrid.ts; `chromeMonoAdvanceSize` also by emitCard.ts (wrapCaption) and emitLayerStack.ts.
  */
 
 import { EXPO, MS, frames } from "../../src/dl/motion";
 import { accentAt } from "../../src/dl/tokens";
-import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
+import { cssColor, hexAlpha, motionTrack, snapBox, type Box } from "./irValues";
 import { blinkNormalLineHeight, type FlowCtx } from "./emitSerifFlow";
 import { outerShadowFilter } from "./emitNodeGraph";
 import type { Asset, Node } from "./schema";
@@ -95,26 +95,6 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   return undefined;
 }
 
-/** A box in render pixels. */
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Rounds a box's edges to whole pixels as Blink paints a background and a border. */
-function snap(x: number, y: number, w: number, h: number): Box {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
-}
-
-/** A node-level motion track over `[from, to]` of a value per frame. */
-function track(property: "opacity" | "y", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
-}
-
 /** A group that shows only over `[from, to)`. */
 function shown(id: string, from: number, to: number, children: Node[]): Node {
   return { kind: "group", id, visible: { fromFrame: from, toFrame: to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children };
@@ -127,7 +107,7 @@ export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timin
   const enter = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
   return {
     kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [track("opacity", enter, from, from + enterFrames), track("y", (f) => (1 - enter(f)) * ctx.layout.px(12), from, from + enterFrames)],
+    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * ctx.layout.px(12), from, from + enterFrames)],
     children,
   };
 }
@@ -275,7 +255,7 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
   const active = block.state === "active";
   const accent = ctx.accent;
   const radius = ctx.layout.radius.inner + 4;
-  const box = snap(x0, top, L.width, L.height);
+  const box = snapBox(x0, top, L.width, L.height);
   const shadows = active
     ? [{ dy: 16, blur: 36, color: "rgba(0, 0, 0, 0.25)" }, { dy: 0, blur: 24, color: accentAt(accent, 0.25) }]
     : [{ dy: 8, blur: 24, color: "rgba(0, 0, 0, 0.15)" }];
@@ -292,7 +272,7 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
   ];
   const innerX = x0 + 1 + L.padX;
   const chipY = top + 1 + L.padY;
-  const chip = snap(innerX, chipY, L.chipW, L.chipH);
+  const chip = snapBox(innerX, chipY, L.chipW, L.chipH);
   nodes.push(
     { kind: "rect", id: `${id}-chip-fill`, fill: active ? hexAlpha(accent, 0.16) : cssColor(ctx.tokens.sunken), radius: 6, tracks: [], placement: { [fmt]: chip } },
     { kind: "rect", id: `${id}-chip-border`, radius: 5.5, tracks: [], stroke: { color: active ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [fmt]: { x: chip.x + 0.5, y: chip.y + 0.5, w: chip.w - 1, h: chip.h - 1 } } },
@@ -309,7 +289,7 @@ function codeNodes(ctx: CardsCtx, id: string, block: CodeBlockBlock, x0: number,
   const L = codeLayout(ctx, block);
   const fmt = ctx.format;
   const radius = ctx.layout.radius.inner + 4;
-  const box = snap(x0, top, L.width, L.height);
+  const box = snapBox(x0, top, L.width, L.height);
   const nodes: Node[] = [
     { kind: "rect", id: `${id}-fill`, fill: cssColor(ctx.tokens.surface), radius, tracks: [], placement: { [fmt]: box } },
     { kind: "rect", id: `${id}-border`, radius: radius - 0.5, tracks: [], stroke: { color: cssColor("rgba(245, 245, 245, 0.10)"), width: 1 }, placement: { [fmt]: { x: box.x + 0.5, y: box.y + 0.5, w: box.w - 1, h: box.h - 1 } } },
@@ -343,12 +323,12 @@ function rowNodes(ctx: CardsCtx, id: string, block: KickerBlock | IconLabelBlock
   const textY = top + (L.height - L.lineH) / 2;
   if (block.c === "Kicker") {
     return [
-      { kind: "rect", id: `${id}-mark`, fill: accent, radius: px(2), tracks: [], placement: { [fmt]: snap(x0, markY, L.markW, L.markH) } },
+      { kind: "rect", id: `${id}-mark`, fill: accent, radius: px(2), tracks: [], placement: { [fmt]: snapBox(x0, markY, L.markW, L.markH) } },
       line(ctx, `${id}-text`, L.text, MONO, L.size, accent, textX, textY, L.lineH, L.textW, 0.14),
     ];
   }
-  const outer = snap(x0, markY, L.markW, L.markH);
-  const inner = snap(x0 + 1 + (L.markW - 2 - px(8)) / 2, markY + 1 + (L.markH - 2 - px(8)) / 2, px(8), px(8));
+  const outer = snapBox(x0, markY, L.markW, L.markH);
+  const inner = snapBox(x0 + 1 + (L.markW - 2 - px(8)) / 2, markY + 1 + (L.markH - 2 - px(8)) / 2, px(8), px(8));
   return [
     { kind: "rect", id: `${id}-icon-border`, radius: ctx.layout.radius.chip * 0.7 - 0.5, tracks: [], stroke: { color: cssColor(ctx.tokens.rule(2)), width: 1 }, placement: { [fmt]: { x: outer.x + 0.5, y: outer.y + 0.5, w: outer.w - 1, h: outer.h - 1 } } },
     { kind: "rect", id: `${id}-icon-dot`, fill: accent, radius: px(1), tracks: [], placement: { [fmt]: inner } },
@@ -378,7 +358,7 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
     const pct = pctAt(f);
     const width = L.widthAt(pct);
     const x0 = rect.x + (rect.w - width) / 2;
-    const track = snap(x0, trackTop, width, L.trackH);
+    const track = snapBox(x0, trackTop, width, L.trackH);
     const right = Math.min(track.x + track.w, Math.round(x0 + width * progress(f)));
     return { pct, width, x0, track, fillW: Math.max(0, right - track.x) };
   };
@@ -412,7 +392,7 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
         const n = block.chapters;
         const w = (s.width - L.g * (n - 1)) / n;
         for (let i = 0; i < n; i++) {
-          children.push({ kind: "rect", id: `${key}-tick${i}`, fill: i / n < block.value ? accent : cssColor(ctx.tokens.rule()), radius: 0, tracks: [], placement: { [fmt]: snap(s.x0 + i * (w + L.g), tickTop, w, L.tickH) } });
+          children.push({ kind: "rect", id: `${key}-tick${i}`, fill: i / n < block.value ? accent : cssColor(ctx.tokens.rule()), radius: 0, tracks: [], placement: { [fmt]: snapBox(s.x0 + i * (w + L.g), tickTop, w, L.tickH) } });
         }
       }
     }
