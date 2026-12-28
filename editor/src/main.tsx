@@ -10,3 +10,6 @@ import App from './App.tsx'
 createRoot(document.getElementById('root')!).render(
   <App />
 )
+
+// SCRATCH BREAK (037-10 proof, never merge): an error the journey must catch through page.errors.
+setTimeout(() => console.error("Html5Audio simultaneously mount (scratch break)"), 1500);
