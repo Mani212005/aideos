@@ -72,6 +72,7 @@ import {
   type SegmentAudioInfo,
   type TimedWord,
 } from "./pcm";
+import { MIN_SCENE_DURATION_SEC } from "../src/dl/schema";
 
 export interface ProduceAudioResult {
   segments: SegmentAudioInfo[];
@@ -187,9 +188,6 @@ export function normalizeNarrationLoudness(inputPath: string, outputPath: string
     "-ar", String(PCM_SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", outputPath,
   ], { stdio: "pipe" });
 }
-
-/** Shots shorter than the schema's floor get merged into their neighbour. */
-const SCHEMA_MIN_DUR = 0.5;
 
 /**
  * Split a narration script into distinct segments (one per shot/beat).
@@ -384,7 +382,7 @@ function mergeShortSegments(
   segmentChunks: PcmChunk[][],
   durations: number[],
 ): { merged: PcmChunk[][]; target: number } | null {
-  const shortIdx = durations.findIndex((d) => d < SCHEMA_MIN_DUR);
+  const shortIdx = durations.findIndex((d) => d < MIN_SCENE_DURATION_SEC);
   if (shortIdx < 0 || segmentChunks.length < 2) return null;
   const target = shortIdx > 0 ? shortIdx - 1 : 0;
   const merged = segmentChunks.map((c) => c.slice());
@@ -626,7 +624,7 @@ export async function produceAudioPipeline(
     const short = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
     if (!short) break;
     const { merged, target } = short;
-    console.error(`[narration] a segment fell under ${SCHEMA_MIN_DUR}s; merging it into its neighbour`);
+    console.error(`[narration] a segment fell under ${MIN_SCENE_DURATION_SEC}s; merging it into its neighbour`);
     segmentChunks = merged;
     if (chapterStarts && chapterStarts.length > target + 1) {
       chapterStarts.splice(target + 1, 1);

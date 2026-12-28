@@ -10,10 +10,19 @@ import fs from "node:fs";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { FILMS_DIR } from "./pipeline/generatedFiles";
+import { MIN_SCENE_DURATION_SEC } from "../src/dl/schema";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { startEditor } from "./testSupport/studioDriver";
 import { OWN_RECORDING } from "./voiceOfChoice";
+import { AideosConfigError } from "./aideosConfig";
+import { NarrationFlowError } from "./narrationFlow";
+import { NarrationCleanupError } from "./narrationCleanup";
+import { PronunciationCheckError } from "./narrationPronunciation";
+import { VoiceNotUsedError } from "./filmRetime";
+import { answerForFailure } from "./server/routes/voiceover";
+import { VcdUnavailableError } from "./vcdClient";
+import { VoiceSynthesisError } from "./voiceSynthesis";
 
 const videosDir = path.resolve(".tmp", `voiceover-route-${process.pid}`);
 const slugs = new Set<string>();
@@ -110,14 +119,34 @@ test("200: a voiceover is made, the film is timed to it and the files are writte
   for (const file of ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json"]) assert.ok(fs.existsSync(path.join(answer.dir, file)), `${file} is written`);
 });
 
-test("422: a voice the film cannot follow (its last line is shorter than the shortest scene) is refused and nothing is changed", async () => {
-  const slug = "vo-short";
+test("200: a last line shorter than the shortest scene is accepted: it gets just enough silence after it, and the film keeps one scene for every line", async () => {
+  const slug = "vo-short-last";
+  seedFilm(slug);
+  const lines = [LONG, `${LONG} Another.`, `${LONG} A third.`, "Hi."];
+  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: lines.join("\n\n") });
+  assert.equal(answer.status, 200, JSON.stringify(answer.json).slice(0, 200));
+  const durations = (answer.json.film.shots as Array<{ dur: number }>).map((shot) => shot.dur);
+  assert.equal(durations.length, 4, "one scene for every line");
+  assert.ok(durations[3] >= MIN_SCENE_DURATION_SEC, `the last scene lasts ${durations[3]} s, not less than ${MIN_SCENE_DURATION_SEC}`);
+  assert.ok(durations[3] < MIN_SCENE_DURATION_SEC + 0.01, "only just enough silence was added");
+  // Picture and voice start together on every line: the scene of a line starts where the line is spoken.
+  const narration = JSON.parse(fs.readFileSync(path.join(answer.dir, "narration.json"), "utf8")) as { segments: Array<{ text: string; startOffset: number }> };
+  let clock = 0;
+  narration.segments.forEach((segment, i) => {
+    assert.ok(Math.abs(clock - segment.startOffset) < 0.002, `scene ${i + 1} starts at ${clock} s, its line at ${segment.startOffset} s`);
+    clock += durations[i];
+  });
+  assert.equal(narration.segments[3].text, "Hi.");
+});
+
+test("422: a voice that makes the whole film shorter than the shortest film is still refused, and nothing is changed", async () => {
+  const slug = "vo-too-brief";
   seedFilm(slug);
   const filmBefore = fs.readFileSync(path.join(videosDir, slug, "film.json"), "utf8");
-  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: [LONG, LONG, LONG, "Hi."].join("\n\n") });
+  const answer = await ask(server.url, { projectId: slug, voice: "vcd-my-voice", spokenTextOverride: ["Hi.", "Yes.", "No.", "Ok."].join("\n\n") });
   assert.equal(answer.status, 422);
   assert.equal(answer.json.code, "voice_not_used");
-  assert.match(answer.json.error, /The film cannot follow this voice/);
+  assert.match(answer.json.error, /a film has to last at least/);
   assert.equal(fs.readFileSync(path.join(videosDir, slug, "film.json"), "utf8"), filmBefore, "the film is as it was");
   assert.equal(fs.existsSync(path.join(answer.dir, "voiceover.wav")), false, "the old voice stays: nothing was published");
 });
@@ -151,5 +180,43 @@ test("503: the owner's cloned voice being out of reach is said with its code and
     else process.env.AIDEOS_VCD_URL = previousUrl;
     process.env.NODE_OPTIONS = fakeOptions;
     unreachable?.stop();
+  }
+});
+
+test("each kind of failure has its own answer: a delivery check that fails says so in words (503), the film that cannot follow the voice says 422, the voice service says its code and no provider says every reason", () => {
+  const quiet = console.warn;
+  console.warn = () => {};
+  try {
+    const flow = answerForFailure(new NarrationFlowError({ passed: false, maxGapSec: 0.3, sentencesChecked: 1, gaps: [], summary: "a 0.9 s silence inside a sentence" }));
+    assert.deepEqual(flow, { status: 503, body: { error: "a 0.9 s silence inside a sentence", code: "NarrationFlowError" } });
+
+    const pronunciation = answerForFailure(new PronunciationCheckError({ failures: ["Anthropic heard as Anthropoc"] } as never));
+    assert.equal(pronunciation.status, 503);
+    assert.deepEqual(pronunciation.body, { error: "Narration check failed: Anthropic heard as Anthropoc", code: "PronunciationCheckError" });
+
+    const cleanup = answerForFailure(new NarrationCleanupError("command_failed", "cleanup exited 1 with a path in it"));
+    assert.deepEqual(cleanup, { status: 503, body: { error: "The step that cleans the voice stopped with an error.", code: "NarrationCleanupError" } });
+
+    const notUsed = answerForFailure(new VoiceNotUsedError("The film cannot follow this voice."));
+    assert.deepEqual(notUsed, { status: 422, body: { error: "The film cannot follow this voice.", code: "voice_not_used" } });
+
+    const vcd = answerForFailure(new VcdUnavailableError("unreachable", "run `vcd serve`"));
+    assert.equal(vcd.status, 503);
+    assert.equal((vcd.body as { code: string }).code, "unreachable");
+    assert.deepEqual((vcd.body as { attempts: unknown }).attempts, [{ provider: "vcd", reason: (vcd.body as { error: string }).error }]);
+
+    const config = answerForFailure(new AideosConfigError("aideos.config.json: voiceClone must be an object"));
+    assert.deepEqual(config, { status: 503, body: { error: "aideos.config.json: voiceClone must be an object", attempts: [{ provider: "vcd", reason: "aideos.config.json: voiceClone must be an object" }] } });
+
+    const onlyVcd = answerForFailure(new VoiceSynthesisError([{ provider: "vcd", reason: "the voice service said no" }]));
+    assert.equal((onlyVcd.body as { error: string }).error, "the voice service said no");
+    const many = answerForFailure(new VoiceSynthesisError([{ provider: "deepgram", reason: "skipped" }, { provider: "say", reason: "skipped" }]));
+    assert.equal((many.body as { error: string }).error, "Failed to synthesize voiceover audio.");
+    assert.equal((many.body as { attempts: unknown[] }).attempts.length, 2);
+
+    const unknown = answerForFailure(new Error("something nobody planned for"));
+    assert.deepEqual(unknown, { status: 503, body: { error: "Failed to synthesize voiceover audio.", detail: undefined, attempts: undefined } });
+  } finally {
+    console.warn = quiet;
   }
 });
