@@ -59,7 +59,13 @@ export function reelFingerprintParts(input: ReelFingerprintInput): unknown[] {
 export function checkCachedReel(input: CachedReelInput): Film | false | null {
   if (input.hasCinemaReelPlan || !input.includesReel) return false;
   if (!fs.existsSync(path.join(input.pkgDir, "reel/status.json"))) return null;
-  try { return readReelFilm(input.slug) ? reelForRender(input.slug) : null; } catch { return null; }
+  try {
+    const film = readReelFilm(input.slug);
+    if (!film) return null;
+    // Validate the cached reel against render rules, while returning reel/film.json itself so fresh and cached runs match.
+    reelForRender(input.slug);
+    return film;
+  } catch { return null; }
 }
 
 /** Runs the reel stage: delivers a passing reel film, returns false when skipped, or halts with needs_reel_cut. */
