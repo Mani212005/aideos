@@ -8,7 +8,7 @@
  * Used by: backend/editPlanner/validator.ts, backend/editPlanner/interpreter.ts, backend/mcp/editTools.ts.
  */
 
-import { captionPlacementSchema } from "../../src/dl/schema";
+import { captionPlacementSchema, captionSizeSchema } from "../../src/dl/schema";
 import { z } from "zod";
 
 const addTextOverlayOpSchema = z.object({
@@ -196,6 +196,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
   muteLaneOpSchema,
   hideLaneOpSchema,
   setCaptionPlacementOpSchema,
+  z.strictObject({ op: z.literal("set_caption_size"), size: captionSizeSchema, label: z.string().optional() }),
   setTitleOpSchema,
   setAccentOpSchema,
   setThemeOpSchema,

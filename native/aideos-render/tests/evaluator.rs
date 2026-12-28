@@ -226,18 +226,26 @@ fn phrase_tuples(w: Option<f64>) -> Vec<(usize, usize, u32, u32, Vec<usize>)> {
         w,
     }];
     let measure = |t: &str| t.chars().count() as f64 * 18.0;
-    build_phrases(&caption_words(), &spans, 30, 1920.0, Format::Long, &measure)
-        .into_iter()
-        .map(|p| {
-            (
-                p.start_index,
-                p.end_index,
-                p.start_frame,
-                p.end_frame,
-                p.line_breaks,
-            )
-        })
-        .collect()
+    build_phrases(
+        &caption_words(),
+        &spans,
+        30,
+        1920.0,
+        Format::Long,
+        false,
+        &measure,
+    )
+    .into_iter()
+    .map(|p| {
+        (
+            p.start_index,
+            p.end_index,
+            p.start_frame,
+            p.end_frame,
+            p.line_breaks,
+        )
+    })
+    .collect()
 }
 
 /// Checks that caption phrases split like build caption phrases.
@@ -272,9 +280,15 @@ fn a_caption_frame_highlights_the_spoken_word_and_fades_the_phrase() {
         y: 0.78,
         w: None,
     }];
-    let phrases = build_phrases(&words, &spans, 30, 1920.0, Format::Long, &|t: &str| {
-        t.len() as f64 * 18.0
-    });
+    let phrases = build_phrases(
+        &words,
+        &spans,
+        30,
+        1920.0,
+        Format::Long,
+        false,
+        &|t: &str| t.len() as f64 * 18.0,
+    );
     let at = |f: u32| caption_frame(&words, &phrases, 30, f).expect("a phrase shows");
     let f12 = at(12);
     assert_eq!(f12.phrase_index, 0);
@@ -497,4 +511,30 @@ fn colour_tracks_mix_like_interpolate_colors_and_dash_offset_follows_its_track()
         at(0)["packets"].fill.is_none() && at(0)["packets"].stroke.is_none(),
         "no colour track, no override"
     );
+}
+
+/// A resized auto card splits before a third line and keeps a word wider than the card on its own.
+#[test]
+fn resized_captions_keep_whole_words_in_two_rows() {
+    let words = caption_words();
+    let spans = [CaptionSpan {
+        from_frame: Whole(0),
+        x: 0.5,
+        y: 0.5,
+        w: None,
+    }];
+    for (format, width) in [(Format::Long, 1920.0), (Format::Reel, 1080.0)] {
+        let phrases = build_phrases(&words, &spans, 30, width, format, true, &|text| {
+            if text == words[1].text {
+                width
+            } else {
+                width * 0.45
+            }
+        });
+        assert_eq!((phrases[1].start_index, phrases[1].end_index), (1, 1));
+        assert!(phrases.iter().all(|p| p.end_index - p.start_index < 2));
+        assert!(phrases
+            .windows(2)
+            .all(|p| p[0].end_frame < p[1].start_frame));
+    }
 }

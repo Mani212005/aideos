@@ -17,7 +17,7 @@ import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../r
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { buildCaptionPhrases, type CaptionPhrase, type CaptionWord } from "../../src/dl/captionPhrases";
-import { resolveCaptionCardWidth, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
+import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import { subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
 const FONT_DIR = path.resolve(__dirname, "fonts");
 const widthsSchema = z.record(z.string(), z.number().finite().nonnegative());
@@ -231,8 +231,16 @@ export async function measureCaptionWordsAsync(
   }
 }
 
+/** A fixed width or a changed font can move a phrase boundary across a shot cut. */
+export function needsCaptionWidths(film: Film, format: "long" | "reel", timeline: ReturnType<typeof buildTimeline>): boolean {
+  return timeline.some(({ shot }) => {
+    const placement = resolveCaptionPlacement(film, format, shot.id);
+    return placement.w !== undefined || (placement.source !== "default" && (film.captionSize ?? "usual") !== "usual");
+  });
+}
+
 /**
- * The caption phrases a film's placed cards give: sizes the captions, measures the words only when a card has a fixed width,
+ * The caption phrases a film's placed cards give: sizes the captions, measures the words when needed,
  * and places each phrase by the shot that starts it. Throws what the measuring throws; `timeline` and `words` may come from another
  * film than the one that holds the placement.
  */
@@ -247,13 +255,13 @@ export function measuredCaptionPhrases(options: {
   measureWords?: typeof measureCaptionWords;
 }): CaptionPhrase[] {
   const { film, timeline, words, fps, format, width, height, measureWords = measureCaptionWords } = options;
-  const fixedWidth = timeline.some((timed) => resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed);
-  const widths = fixedWidth ? measureWords(words.map((word) => word.text), subtitleFontSize(width, height)) : {};
+  const widths = needsCaptionWidths(film, format, timeline) ? measureWords(words.map((word) => word.text), subtitleFontSize(width, height, film.captionSize)) : {};
   return buildCaptionPhrases({
     words,
     fps,
     width,
     format,
+    size: film.captionSize,
     placementAt: (frame) => resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
     measure: (text) => widths[text],
   });

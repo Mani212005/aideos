@@ -8,7 +8,7 @@ import { type TimedShot } from "../../src/dl/camera";
 import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
-import { SUBTITLE_FONT_RATIO } from "../../src/dl/fullScreenHeroLayout";
+import { subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
 import { type Node } from "./schema";
 import { cssColor } from "./irValues";
 import { sansId } from "./emitCard";
@@ -39,12 +39,13 @@ export function captionsNode(film: Film, format: NativeFormat, timeline: TimedSh
   return {
     kind: "captions",
     id: "captions",
+    ...((film.captionSize ?? "usual") === "usual" ? {} : { fitWords: true }),
     font: sansId(CAPTION_FONT_WEIGHT),
     color: "#FFFFFF",
     highlightColor: accent,
     backgroundColor: cssColor("rgba(10, 15, 29, 0.88)"),
     words,
-    placement: { [format]: { fontSize: Math.round(Math.min(width, height) * SUBTITLE_FONT_RATIO), spans } },
+    placement: { [format]: { fontSize: subtitleFontSize(width, height, film.captionSize), spans } },
   };
 }
 

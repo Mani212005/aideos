@@ -6,6 +6,7 @@
 import type {
   CaptionPlacement,
   CaptionPlacementByFormat,
+  CaptionSize,
   Film,
 } from "./schema";
 import {
@@ -69,11 +70,13 @@ export function captionBounds(
   w: number,
   y = 0.2,
   minimumWidth = MIN_CAPTION_WIDTH[format],
+  size: CaptionSize = "usual",
 ) {
+  const cardHeight = captionCardHeight(width, height, 2, size);
   const margins = getFrameMargins(format, width);
   const right =
     format === "reel" &&
-    y + captionCardHeight(width, height) / height > REEL_ACTION_ZONE.y
+    y + cardHeight / height > REEL_ACTION_ZONE.y
       ? Math.min(1 - margins.right / width, REEL_ACTION_ZONE.x)
       : 1 - margins.right / width;
   const left =
@@ -82,16 +85,10 @@ export function captionBounds(
       : margins.left / width;
   const maxWidth = right - left;
   const safeWidth = clamp(w, minimumWidth, maxWidth);
-  const maxY =
-    format === "reel"
-      ? Math.max(
-          REEL_CAPTION_SAFE_ZONE.defaultY,
-          (height * REEL_CAPTION_SAFE_ZONE.bottom - captionCardHeight(width, height)) / height,
-        )
-      : Math.max(
-          SUBTITLE_BAND_TOP_RATIO,
-          (height - margins.bottom - captionCardHeight(width, height)) / height,
-        );
+  const bottom = format === "reel" ? height * REEL_CAPTION_SAFE_ZONE.bottom : height - margins.bottom;
+  const lastTop = (bottom - cardHeight) / height;
+  // Usual keeps the historical default even where the two-row envelope extends into the margin.
+  const maxY = size === "usual" ? Math.max(DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format].y, lastTop) : lastTop;
   return {
     minX: left + safeWidth / 2,
     maxX: right - safeWidth / 2,
@@ -106,6 +103,7 @@ export function captionBounds(
 export function clampCaptionPlacement(
   placement: CaptionPlacement,
   format: CaptionFormat,
+  size?: CaptionSize,
 ): CaptionPlacement {
   const { width, height } = CAPTION_FRAMES[format];
   const hasExplicitWidth = placement.w !== undefined;
@@ -116,6 +114,7 @@ export function clampCaptionPlacement(
     placement.w ?? DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format],
     placement.y,
     hasExplicitWidth ? MIN_CAPTION_WIDTH[format] : 0,
+    size,
   );
   return {
     x: clamp(placement.x, bounds.minX, bounds.maxX),
@@ -135,7 +134,7 @@ export function migrateLegacyReelPlacement(
 }
 // Resolves shot, film and format-specific default independently in each format.
 export function resolveCaptionPlacement(
-  film: Pick<Film, "captionPlacement" | "shots">,
+  film: Pick<Film, "captionPlacement" | "captionSize" | "shots">,
   format: CaptionFormat,
   shotId?: string,
 ): ResolvedCaptionPlacement {
@@ -144,6 +143,11 @@ export function resolveCaptionPlacement(
   ];
   const saved = shot ?? film.captionPlacement?.[format];
   const entry = saved && migrateLegacyReelPlacement(saved, format);
+  // Fit the visible card without overwriting the saved position when the size changes.
+  if (film.captionSize && film.captionSize !== "usual") {
+    const safe = clampCaptionPlacement(entry ?? DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format], format, film.captionSize);
+    return { ...safe, source: shot ? "shot" : saved ? "film" : "default" };
+  }
   if (!entry) return { ...DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format], source: "default" };
   const { width, height } = CAPTION_FRAMES[format];
   const normalizedWidth = entry.w === undefined
@@ -162,13 +166,14 @@ export function captionCardRect(
   height: number,
   placement: CaptionPlacement,
   lines = 2,
+  size?: CaptionSize,
 ): CaptionRect {
   const card = resolveCaptionCardWidth(placement, width, format);
   return {
     x: placement.x * width - card.width / 2,
     y: placement.y * height,
     w: card.width,
-    h: captionCardHeight(width, height, lines),
+    h: captionCardHeight(width, height, lines, size),
   };
 }
 // Tests a pair of output-space rectangles for visible intersection.
@@ -392,6 +397,7 @@ export function carryCaptionPlacement(
     : mergedNext.endCard;
   return {
     ...mergedNext,
+    ...(!next.captionSize && previous.captionSize ? { captionSize: previous.captionSize } : {}),
     ...(filmPlacement ? { captionPlacement: filmPlacement } : {}),
     ...(endCard ? { endCard } : {}),
     shots: mergedNext.shots.map((shot) => {

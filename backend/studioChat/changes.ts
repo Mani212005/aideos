@@ -45,7 +45,7 @@ const PARTS: Array<[name: string, of: (film: Film) => unknown[]]> = [
   [SOUNDS, soundsOf],
   ["The voice", (film) => [film.voiceover, spoken(film)]],
   ["The colours", (film) => [film.accent, film.theme]],
-  ["The captions", (film) => [film.captions, film.captionPlacement]],
+  ["The captions", (film) => [film.captions, film.captionSize, film.captionPlacement]],
   ["The title", (film) => [film.title]],
   ["The end card", (film) => [film.endCard]],
 ];

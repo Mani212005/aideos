@@ -402,6 +402,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
 
   return {
     id: film.id,
+    captionSize: film.captionSize,
     captionPlacement: film.captionPlacement,
     title: film.title,
     fps: film.fps,
@@ -674,6 +675,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
   const film: Film = {
     ...(base ?? {}),
     id: layeredFilm.id,
+    captionSize: layeredFilm.captionSize,
     captionPlacement: layeredFilm.captionPlacement,
     title: layeredFilm.title,
     fps: layeredFilm.fps as 24 | 30 | 60,

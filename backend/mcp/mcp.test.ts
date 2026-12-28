@@ -162,3 +162,16 @@ test("MCP edit surfaces a warning when an existing transcript is corrupt, and st
     fs.rmSync(wordsPath, { force: true });
   }
 });
+
+test("MCP edits the film's caption size in one step", async () => {
+  const slug = "node-graph-paper";
+  await withMcpClient({}, async (client) => {
+    const context = async () => JSON.parse(toolText(await client.callTool({ name: "aideos_edit_context", arguments: { slug } })));
+    const { rev } = await context();
+    const result = await client.callTool({ name: "aideos_edit_film", arguments: {
+      slug, rev, request: "Bigger captions", plan: "Enlarge the captions.", ops: [{ op: "set_caption_size", size: "large" }],
+    } });
+    assert.equal(JSON.parse(toolText(result)).applied, true);
+    assert.equal((await context()).captionSize, "large");
+  });
+});

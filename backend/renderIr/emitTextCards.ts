@@ -264,7 +264,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   const heroLayout = getFullScreenHeroLayout({
     ...layout,
     labelHeight: size * 1.6,
-    captionRect: captions ? captionCardRect(ctx.format, width, height, resolveCaptionPlacement(ctx.film, ctx.format, t.shot.id)) : undefined,
+    captionRect: captions ? captionCardRect(ctx.format, width, height, resolveCaptionPlacement(ctx.film, ctx.format, t.shot.id), 2, ctx.film.captionSize) : undefined,
   });
   const nodes: Node[] = [
     { kind: "rect", id: `${id}-ground`, fill: canvas, radius: 0, tracks: [], placement: full },

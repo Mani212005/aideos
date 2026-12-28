@@ -172,6 +172,7 @@ export const railNodeSchema = z.strictObject({
 
 export const captionsNodeSchema = z.strictObject({
   kind: z.literal("captions"),
+  fitWords: z.boolean().optional(),
   ...nodeBase,
   font: id,
   color,

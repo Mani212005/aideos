@@ -805,6 +805,7 @@ fn caption_phrases(
                 ir.film.fps.0,
                 f64::from(size.width.0),
                 format,
+                c.fit_words,
                 &measure,
             );
             out.insert((c.id.clone(), format), phrases);

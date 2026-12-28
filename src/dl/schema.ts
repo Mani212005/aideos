@@ -321,6 +321,10 @@ export const themeSchema = z.object({
   drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 
+/** Caption size for the whole film in both formats. An absent size means usual. */
+export const captionSizeSchema = z.enum(["small", "usual", "large"]);
+export type CaptionSize = z.infer<typeof captionSizeSchema>;
+
 /** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
 export const captionPlacementSchema = z.object({
   x: z.number().min(0).max(1).default(0.5),
@@ -926,6 +930,7 @@ export const filmBaseSchema = z.object({
   /** Editor timeline lanes. Absent means the editor derives its default lane set. */
   layers: z.array(timelineLayerSchema).optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
+  captionSize: captionSizeSchema.optional(),
   /** Burned-in captions rendering. default is "bottom". A named mode, "" (no words), or inline WebVTT text (it has a "-->" cue timing line). */
   captions: z
     .union([

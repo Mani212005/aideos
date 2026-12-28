@@ -8,14 +8,13 @@ import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { measureCaptionWordsAsync, measuredCaptionPhrases } from "../review/captionMeasurements";
+import { measureCaptionWordsAsync, measuredCaptionPhrases, needsCaptionWidths } from "../review/captionMeasurements";
 import {
   CAPTION_FRAMES,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   captionCardRect,
   captionRectsOverlap,
   resolveCaptionPlacement,
-  resolveCaptionCardWidth,
   clampCaptionPlacement,
   migrateLegacyReelPlacement,
 } from "../../src/dl/captionPlacement";
@@ -29,6 +28,7 @@ export function applyCaptionPlacementDraft(requestedFilm: Film, activeFilm: Film
   const requestedShots = new Map(requestedFilm.shots.map((shot) => [shot.id, shot]));
   return {
     ...activeFilm,
+    captionSize: requestedFilm.captionSize,
     captionPlacement: requestedFilm.captionPlacement,
     shots: activeFilm.shots.map((shot) => {
       const requested = requestedShots.get(shot.id);
@@ -132,7 +132,7 @@ export function checkCaptionPlacements(
       const resolved = resolveCaptionPlacement(film, format, placementShotId);
       if (resolved.source === "default") continue;
       const placement = phrase?.placement ?? resolved;
-      const rect = captionCardRect(format, width, height, placement, 2);
+      const rect = captionCardRect(format, width, height, placement, 2, film.captionSize);
       const where = `shot ${placementShotId} / ${format}`;
       if (
         timed.shot.stage === "inset" &&
@@ -183,13 +183,10 @@ export async function checkCaptionPlacementsAsync(
     const words = captionWordsForFilm(timingFilm);
     const needsMeasurement = (["long", "reel"] as const).some((format) => {
       if (sample && sample.format !== format) return false;
-      const { width } = CAPTION_FRAMES[format];
-      return timeline.some((timed) =>
-        resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed,
-      );
+      return needsCaptionWidths(film, format, timeline);
     });
     if (needsMeasurement)
-      await measureCaptionWordsAsync(words.map((word) => word.text), subtitleFontSize(CAPTION_FRAMES.long.width, CAPTION_FRAMES.long.height));
+      await measureCaptionWordsAsync(words.map((word) => word.text), subtitleFontSize(CAPTION_FRAMES.long.width, CAPTION_FRAMES.long.height, film.captionSize));
   }
   return checkCaptionPlacements(film, scene, sample, timingFilm);
 }

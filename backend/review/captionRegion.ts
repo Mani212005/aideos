@@ -112,6 +112,6 @@ export function prepareCaptionReview(
       resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id);
     return placement.source === "default"
       ? undefined
-      : captionCardRect(format, width, height, placement);
+      : captionCardRect(format, width, height, placement, 2, film.captionSize);
   };
 }

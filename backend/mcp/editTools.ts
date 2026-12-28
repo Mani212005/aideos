@@ -74,6 +74,7 @@ export function registerEditTools(server: McpServer): void {
       const seconds = (value: number) => Number(value.toFixed(2));
       return jsonResult({
         rev: stored.rev,
+        captionSize: stored.film.captionSize ?? "usual",
         durationSec: seconds(context.meta.durationSec ?? 0),
         words: (context.transcript ?? []).map((word) => `${seconds(word.start)} ${word.punctuated_word || word.word}`).join(" | "),
         fillers: (context.fillers ?? []).map((filler) => ({ text: filler.text, from: seconds(filler.start), to: seconds(filler.end) })),
@@ -91,7 +92,7 @@ export function registerEditTools(server: McpServer): void {
       title: "Edit an Aideos film",
       description:
         "Applies edit steps to a film's timeline in one write, so they are one change and one undo; if one step does not fit, nothing is changed and the answer says why. " +
-        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), let a picture stand longer (hold_picture: everything after it starts later, and the voice goes on from its nearest pause), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place, the title of the film, accent colour, theme. " +
+        "Steps: cut fillers, pauses or a range (video, sound and overlays move together), let a picture stand longer (hold_picture: everything after it starts later, and the voice goes on from its nearest pause), titles and lower thirds over the picture, split, move, reorder, speed, volume, mute or hide a lane, caption place and film-wide size (set_caption_size: small, usual, large), the title of the film, accent colour, theme. " +
         "A cut that would fall into a word goes into the nearest pause of the voice, and the answer says so. Call aideos_edit_context first, for the times, the ids and the rev this tool needs. Text on screen never has long dashes.",
       inputSchema: {
         slug: slugSchema,

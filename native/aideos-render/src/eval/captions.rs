@@ -98,13 +98,14 @@ pub struct Phrase {
 }
 
 /// Splits caption words into phrases exactly as `buildCaptionPhrases` does.
-/// A phrase's end is trimmed to the next phrase's start when either card has an owner-chosen width.
+/// A phrase's end is trimmed to the next phrase's start when fitting words or when either card has an owner-chosen width.
 pub fn build_phrases(
     words: &[CaptionWord],
     spans: &[CaptionSpan],
     fps: u32,
     frame_width: f64,
     format: Format,
+    fit_words: bool,
     measure: &dyn Fn(&str) -> f64,
 ) -> Vec<Phrase> {
     let fps_f = f64::from(fps);
@@ -113,13 +114,13 @@ pub fn build_phrases(
     while start < words.len() {
         let span_index = span_at(spans, words[start].start_frame.0);
         let card = card_width(&spans[span_index], frame_width, format);
-        let enforce_two_lines = card.fixed || format == Format::Reel;
+        let enforce_two_lines = fit_words || card.fixed || format == Format::Reel;
         let inner = card.inner_width;
         let mut end = start;
         while end + 1 < words.len() && end - start < 6 {
             let word = &words[end];
             let next = &words[end + 1];
-            if card.fixed
+            if (fit_words || card.fixed)
                 && (fit_word(&word.text, inner, measure).1.is_some()
                     || fit_word(&next.text, inner, measure).1.is_some())
             {
@@ -154,7 +155,7 @@ pub fn build_phrases(
     for i in 0..phrases.len().saturating_sub(1) {
         let owner_chosen = spans[phrases[i].span_index].w.is_some()
             || spans[phrases[i + 1].span_index].w.is_some();
-        if owner_chosen {
+        if fit_words || owner_chosen {
             let next_start = phrases[i + 1].start_frame.saturating_sub(1);
             phrases[i].end_frame = phrases[i].end_frame.min(next_start);
         }
