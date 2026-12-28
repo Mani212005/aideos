@@ -644,7 +644,6 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             offsetSec: c.start,
             ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
-            ...(origSec?.sourceChannels === undefined ? {} : { sourceChannels: origSec.sourceChannels }),
             ...(keepSrc ? { src: p?.src } : {}),
             volume: c.volume ?? 1,
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
