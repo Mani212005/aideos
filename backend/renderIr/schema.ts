@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 
-/** The first version: SVG scene films (Phase 1). Every film without a Three stage is still written as `/1`. */
+/** The first version: SVG scene films (Phase 1). */
 export const RENDER_IR_VERSION = "aideos.render/1";
 /** The second version, a strict superset of `/1`: adds the `stage3d` stage node and the `mesh` asset (Phase 4). */
 export const RENDER_IR_VERSION_2 = "aideos.render/2";
@@ -32,10 +32,6 @@ export const RENDER_IR_VERSION_11 = "aideos.render/11";
 export const RENDER_IR_VERSION_12 = "aideos.render/12";
 /** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
 export const RENDER_IR_VERSION_13 = "aideos.render/13";
-/** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13] as const;
-export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
-
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
 export const MAX_FRAME = 26_000_000;
 /** Largest pixel dimension of a scene or a format. */
@@ -308,7 +304,7 @@ export const cameraSchema = z.strictObject({
 const size = z.strictObject({ width: dimension, height: dimension });
 
 /** The whole document. */
-export const renderIrSchema = z.strictObject({
+const renderIrSchema = z.strictObject({
   schema: z.literal(RENDER_IR_VERSION),
   film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
   /** The scene coordinate space the stage is composed in (square for scene films). */
@@ -509,7 +505,7 @@ export const nodeSchemaV2: z.ZodType<Node> = z.discriminatedUnion("kind", [
 export const assetSchemaV2 = z.discriminatedUnion("kind", [...assetSchema.options, meshAssetSchema]);
 
 /** The whole `/2` document: `/1` plus the stage3d node and the mesh asset. */
-export const renderIrSchemaV2 = renderIrSchema.extend({
+const renderIrSchemaV2 = renderIrSchema.extend({
   schema: z.literal(RENDER_IR_VERSION_2),
   assets: z.array(assetSchemaV2),
   stage: z.array(nodeSchemaV2),
@@ -583,7 +579,7 @@ export const nodeSchemaV4: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The /4 document, with a bounded number of evenly spaced shutter samples. */
-export const renderIrSchemaV4 = renderIrSchemaV3.extend({
+const renderIrSchemaV4 = renderIrSchemaV3.extend({
   schema: z.literal(RENDER_IR_VERSION_4),
   stage: z.array(nodeSchemaV4),
   overlay: z.array(nodeSchemaV4),
@@ -647,7 +643,7 @@ export const nodeSchemaV5: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/5` document: `/4` (glyph tracks, the optional shutter) plus colour tracks and the dash offset track on svg nodes. */
-export const renderIrSchemaV5 = renderIrSchemaV4.extend({
+const renderIrSchemaV5 = renderIrSchemaV4.extend({
   schema: z.literal(RENDER_IR_VERSION_5),
   stage: z.array(nodeSchemaV5),
   overlay: z.array(nodeSchemaV5),
@@ -675,7 +671,7 @@ export const renderIrSchemaEffects = renderIrSchemaV5.extend({
  * and before the stage, in order. It holds svg, image and group nodes; a theme texture that sits under the canvas (the
  * `blueprint-grid` and `subtle-dots` patterns of `Film.tsx`) is drawn there.
  */
-export const renderIrSchemaV7 = renderIrSchemaEffects.extend({
+const renderIrSchemaV7 = renderIrSchemaEffects.extend({
   schema: z.literal(RENDER_IR_VERSION_7),
   underlay: z.array(nodeSchemaV5),
 });
@@ -685,7 +681,7 @@ export const renderIrSchemaV7 = renderIrSchemaEffects.extend({
  * the validators apply, which now lets the overlay hold svg nodes, drawn in frame space above the stage (a device such as a
  * plot drawn in a card). Image and stage3d nodes stay out of the overlay.
  */
-export const renderIrSchemaV8 = renderIrSchemaV7.extend({
+const renderIrSchemaV8 = renderIrSchemaV7.extend({
   schema: z.literal(RENDER_IR_VERSION_8),
 });
 
@@ -759,7 +755,7 @@ export const nodeSchemaV9: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/9` document: `/8` plus the video asset and node and the text shadow. */
-export const renderIrSchemaV9 = renderIrSchemaV8.extend({
+const renderIrSchemaV9 = renderIrSchemaV8.extend({
   schema: z.literal(RENDER_IR_VERSION_9),
   assets: z.array(assetSchemaV9),
   underlay: z.array(nodeSchemaV9),
@@ -832,7 +828,7 @@ export const nodeSchemaV10: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/10` document: `/9` plus the projection of stage svg nodes. */
-export const renderIrSchemaV10 = renderIrSchemaV9.extend({
+const renderIrSchemaV10 = renderIrSchemaV9.extend({
   schema: z.literal(RENDER_IR_VERSION_10),
   underlay: z.array(nodeSchemaV10),
   stage: z.array(nodeSchemaV10),
@@ -846,7 +842,7 @@ export const renderIrSchemaV10 = renderIrSchemaV9.extend({
 // ---------------------------------------------------------------------------------------------
 
 /** The whole `/11` document: `/10`'s structure; the overlay may also hold image nodes (a cross-reference rule). */
-export const renderIrSchemaV11 = renderIrSchemaV10.extend({
+const renderIrSchemaV11 = renderIrSchemaV10.extend({
   schema: z.literal(RENDER_IR_VERSION_11),
 });
 
@@ -876,7 +872,7 @@ export const nodeSchemaV12: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/12` document: `/11` plus the group clip. */
-export const renderIrSchemaV12 = renderIrSchemaV11.extend({
+const renderIrSchemaV12 = renderIrSchemaV11.extend({
   schema: z.literal(RENDER_IR_VERSION_12),
   underlay: z.array(nodeSchemaV12),
   stage: z.array(nodeSchemaV12),
@@ -928,9 +924,29 @@ export const nodeSchemaV13: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/13` document: `/12` plus the stage's lit look. */
-export const renderIrSchemaV13 = renderIrSchemaV12.extend({
+const renderIrSchemaV13 = renderIrSchemaV12.extend({
   schema: z.literal(RENDER_IR_VERSION_13),
   underlay: z.array(nodeSchemaV13),
   stage: z.array(nodeSchemaV13),
   overlay: z.array(nodeSchemaV13),
 });
+
+/** In release order. Each document declares its own exact version in its schema field. */
+export const RENDER_IR_SCHEMAS = [
+  renderIrSchema,
+  renderIrSchemaV2,
+  renderIrSchemaV3,
+  renderIrSchemaV4,
+  renderIrSchemaV5,
+  renderIrSchemaEffects,
+  renderIrSchemaV7,
+  renderIrSchemaV8,
+  renderIrSchemaV9,
+  renderIrSchemaV10,
+  renderIrSchemaV11,
+  renderIrSchemaV12,
+  renderIrSchemaV13,
+] as const;
+
+export const RENDER_IR_VERSIONS = RENDER_IR_SCHEMAS.map((document) => document.shape.schema.value);
+export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
