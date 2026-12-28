@@ -1,7 +1,7 @@
 /**
  * File Description: Who does the agent work in this Studio: which coding agents are installed, which one is chosen, and what it is running now, read from the Studio server and kept fresh.
  * Inputs and outputs: how often to look -> the status (null while the server is out of reach), a refresh, and a request that changes it.
- * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/components/chat/FilmChat.tsx.
+ * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/state/useMakerAndWish.ts.
  */
 
 import { CONNECTION_LABEL, type RunnerStatus } from "../../../backend/agentRun/connectionTypes";

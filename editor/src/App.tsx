@@ -29,12 +29,12 @@ import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
-import { agentName, chatSeat, useAgentStatus } from "./state/useAgentStatus";
+import { useAgentStatus } from "./state/useAgentStatus";
 import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
 import { useFilmChat } from "./state/useFilmChat";
 import { useFilmTeam } from "./state/useFilmTeam";
-import { whyNot } from "./components/team/teamWords";
+import { useMakerAndWish } from "./state/useMakerAndWish";
 import { needsReading } from "./components/team/TeamCard";
 import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
@@ -224,10 +224,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   // The temporary film shown before one is loaded has no chat.
   const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
   const chat = useFilmChat(chatFilmId);
-  const { answers, refresh: refreshChat } = chat;
   const [choosingTeam, setChoosingTeam] = useState(false);
   const team = useFilmTeam(stage === "films" ? null : chatFilmId, !readOnly, (makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`).join());
-  const wish = team.open, wishWork = wish ? [wish.lead, ...wish.jobs] : [];
+  const maker = useMakerAndWish({ agent: agent.status, makers, chat, wish: team.open, readOnly });
+  const { name, seat, trouble, wish, wishWork, editing, teamEdits } = maker;
   const waitingScript = wish?.lead && needsReading(wish.lead) ? wish.lead.script : undefined;
   const undo = useUndo(project, chat, team, readOnly);
   const { ask: askUndo } = undo;
@@ -278,19 +278,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [project, stage, setStage, readOnly, boothFilm, film.id, askUndo]);
 
-  // A conversation may belong to another maker than the one that works elsewhere, so in a film its own answer counts.
-  const status = agent.status && answers !== undefined ? { ...agent.status, chatAgent: answers?.id } : agent.status;
-  // Until the server has looked at the makers nobody can say that none is connected.
-  const looking = !status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
-  const trouble = answers && !answers.checking ? whyNot(answers) : null;
-  const seat = readOnly ? null : chatSeat(status);
-  // A choice or a tick moves the chat to another maker, and a run may show that a maker is out of allowance.
-  const { refresh: refreshMakers } = makers;
-  useEffect(() => refreshChat(), [agent.status?.agent, agent.status?.chatAgent, refreshChat]);
-  const seated = answers && `${answers.id} ${answers.state}`;
-  useEffect(() => {
-    if (seated) refreshMakers();
-  }, [seated, refreshMakers]);
   // Words another page of the Studio puts into the chat's field; the owner still sends them.
   const [readyWords, setReadyWords] = useState<string | null>(null);
   /** Puts a moment of the film on screen, standing still. */
@@ -313,8 +300,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
 
   // Everything the agent writes for one message, or the team for one wish, is one step in Undo, and so is the new line it speaks when the owner says so.
   const { setChatEdit } = project;
-  const editing = chat.working ?? chat.messages.find((message) => message.spoken?.state === "speaking");
-  const teamEdits = wishWork.some(({ state }) => state === "working") ? wish?.lead : undefined;
   const workingId = editing?.id ?? teamEdits?.id;
   const workingName = editing ? messageName(editing) : teamEdits && messageName({ text: teamEdits.what });
   useEffect(() => {
@@ -334,7 +319,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
   const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
   const atSec = currentFrame / film.fps;
-  const name = agentName(readOnly ? null : status);
 
   const made = Boolean(film.voiceover?.src);
 
@@ -365,7 +349,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             onFormat={(next) => setChoice({ id: film.id, format: next })}
             talk={chatShown ? null : {
               name,
-              tone: readOnly || !status?.chatAgent ? "bg-ink-mute" : status.running ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success",
+              tone: maker.headerTone,
               title: readOnly ? "Agent" : inFilm ? `Talk to ${name}` : "Who makes your films",
               onOpen: () => {
                 if (readOnly) setAgentSheetOpen(true);
@@ -395,7 +379,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               <FilmChat
                 chat={chat}
                 comments={comments}
-                status={looking ? null : status}
+                maker={maker}
                 connections={makers.connections ?? []}
                 onSeat={agent.choose}
                 film={{
@@ -449,7 +433,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                   <>
                     {stage === "script" && (
                       <ScriptStage film={film} commit={commit} onGoToCut={() => setStage("cut")}
-                        designer={status?.chatAgent ? name : null}
+                        designer={maker.hasMaker ? name : null}
                         onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
                     )}
                     {stage === "look" && (
@@ -494,7 +478,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         filmIds={project.filmIds}
                         openId={film.id}
                         onOpen={(id) => void openFilm(id)}
-                        agent={readOnly || !status?.chatAgent ? null : name}
+                        agent={seat ? name : null}
                         one={seat && { seat, trouble, connections: makers.connections ?? [], onSeat: agent.choose, onConnect: () => setConnecting(true) }}
                         onTeam={() => setChoosingTeam(true)}
                         onStarted={async (newFilm, forTeam) => {
