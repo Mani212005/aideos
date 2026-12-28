@@ -7,39 +7,10 @@ mod common;
 use aideos_render::{Format, RenderError, Renderer, StageBackend};
 use serde_json::{json, Value};
 
-use common::{at, pixel};
+use common::{at, cube, mesh_bytes, pixel, Part};
 
 /// The film background, #0B0D10.
 const BACKGROUND: [u8; 4] = [0x0B, 0x0D, 0x10, 0xFF];
-
-/// One synthetic part: positions (x, y, z per vertex), normals and indices.
-struct Part {
-    id: &'static str,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    indices: Vec<u32>,
-}
-
-/// Encodes parts as the AIDMESH format 1 file.
-fn mesh_bytes(parts: &[Part]) -> Vec<u8> {
-    let mut out = b"AIDMESH\x01".to_vec();
-    out.extend((parts.len() as u32).to_le_bytes());
-    for p in parts {
-        out.extend((p.positions.len() as u32).to_le_bytes());
-        out.extend((p.indices.len() as u32).to_le_bytes());
-        out.extend(0u32.to_le_bytes());
-    }
-    for p in parts {
-        for v in &p.positions {
-            v.iter().for_each(|f| out.extend(f.to_le_bytes()));
-        }
-        for v in &p.normals {
-            v.iter().for_each(|f| out.extend(f.to_le_bytes()));
-        }
-        p.indices.iter().for_each(|i| out.extend(i.to_le_bytes()));
-    }
-    out
-}
 
 /// A scene description: parts, drawables, optional custom graph/channels/camera and stage extras.
 struct Scene {
@@ -96,11 +67,7 @@ impl Scene {
         } else {
             self.nodes.clone()
         };
-        let parts: Vec<Value> = self
-            .parts
-            .iter()
-            .map(|p| json!({"id": p.id, "vertices": p.positions.len(), "indices": p.indices.len(), "uv": false}))
-            .collect();
+        let parts: Vec<Value> = self.parts.iter().map(Part::declare).collect();
         let mut assets = vec![
             json!({"kind": "mesh", "id": "stage-mesh", "path": "meshes/stage.mesh", "parts": parts}),
         ];
@@ -164,50 +131,11 @@ fn toon(id: &str, part: &str, side: &str) -> Value {
 
 /// A triangle facing the camera (counter-clockwise seen from +z) with the given corners in world units at depth z.
 fn triangle(id: &'static str, corners: [[f32; 2]; 3], z: f32, normal: [f32; 3]) -> Part {
-    Part {
+    Part::Triangles {
         id,
         positions: corners.iter().map(|c| [c[0], c[1], z]).collect(),
         normals: vec![normal; 3],
         indices: vec![0, 1, 2],
-    }
-}
-
-/// A closed 3D cube centered at the origin with half-size `h` and smooth outward corner normals (for ink extrusion).
-fn cube(id: &'static str, h: f32) -> Part {
-    let s = 1.0_f32 / 3.0_f32.sqrt();
-    let corners = [
-        [-h, -h, h],
-        [h, -h, h],
-        [h, h, h],
-        [-h, h, h],
-        [-h, -h, -h],
-        [h, -h, -h],
-        [h, h, -h],
-        [-h, h, -h],
-    ];
-    let normals = [
-        [-s, -s, s],
-        [s, -s, s],
-        [s, s, s],
-        [-s, s, s],
-        [-s, -s, -s],
-        [s, -s, -s],
-        [s, s, -s],
-        [-s, s, -s],
-    ];
-    let indices = vec![
-        0, 1, 2, 0, 2, 3, // +z front
-        5, 4, 7, 5, 7, 6, // -z back
-        4, 0, 3, 4, 3, 7, // -x left
-        1, 5, 6, 1, 6, 2, // +x right
-        3, 2, 6, 3, 6, 7, // +y top
-        4, 5, 1, 4, 1, 0, // -y bottom
-    ];
-    Part {
-        id,
-        positions: corners.to_vec(),
-        normals: normals.to_vec(),
-        indices,
     }
 }
 
