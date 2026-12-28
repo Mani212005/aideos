@@ -219,70 +219,55 @@ test("extractAudioPeaksAsync reads a 12 s tone without blocking the event loop",
   }
 });
 
-test("a waveform that cannot be read is an error, never an invented wave", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-fail-"));
+// Runs a body with fake ffmpeg and ffprobe scripts first on PATH, in a temporary folder that is removed afterwards. The ffmpeg body may name the folder (for a log it writes).
+async function withFakeTools<T>(prefix: string, ffmpeg: string | ((tmpDir: string) => string), ffprobe: string, body: (tmpDir: string) => Promise<T>): Promise<T> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const prevPath = process.env.PATH;
   try {
     const binDir = path.join(tmpDir, "bin");
     fs.mkdirSync(binDir);
-    makeExecutableScript(binDir, "ffmpeg", "exit 1");
-    makeExecutableScript(binDir, "ffprobe", "exit 1");
+    makeExecutableScript(binDir, "ffmpeg", typeof ffmpeg === "string" ? ffmpeg : ffmpeg(tmpDir));
+    makeExecutableScript(binDir, "ffprobe", ffprobe);
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+    return await body(tmpDir);
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+test("a waveform that cannot be read is an error, never an invented wave", async () => {
+  await withFakeTools("aideos-peaks-fail-", "exit 1", "exit 1", async (tmpDir) => {
     const broken = path.join(tmpDir, "broken.wav");
     fs.writeFileSync(broken, "not audio");
-    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
-
     // ffmpeg and ffprobe fail on a file that exists: the route answers 500 so the editor decodes it in the browser.
     await assert.rejects(extractAudioPeaksAsync(broken, 20));
     // A file that is not there fails too, instead of answering a 10 s sine wave.
     await assert.rejects(extractAudioPeaksAsync(path.join(tmpDir, "missing.wav"), 20));
-  } finally {
-    process.env.PATH = prevPath;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test("when ffprobe prints no length the length is read from the decoded samples, never invented", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-na-"));
-  const prevPath = process.env.PATH;
-  try {
-    const binDir = path.join(tmpDir, "bin");
-    fs.mkdirSync(binDir);
-    // 16000 bytes of 8 kHz mono u8 PCM are exactly 2 seconds.
-    makeExecutableScript(binDir, "ffmpeg", "head -c 16000 /dev/zero | LC_ALL=C tr '\\000' '\\200'");
-    makeExecutableScript(binDir, "ffprobe", "echo N/A");
+  // 16000 bytes of 8 kHz mono u8 PCM are exactly 2 seconds.
+  await withFakeTools("aideos-peaks-na-", "head -c 16000 /dev/zero | LC_ALL=C tr '\\000' '\\200'", "echo N/A", async (tmpDir) => {
     const clip = path.join(tmpDir, "clip.wav");
     fs.writeFileSync(clip, "");
-    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
-
     assert.equal((await extractAudioPeaksAsync(clip, 10)).durationSec, 2);
-  } finally {
-    process.env.PATH = prevPath;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 // Runs extractAudioPeaksAsync on 6 clips at once with a fake ffmpeg that logs its start and end, holds for a
 // moment and prints 8000 bytes of silent u8 PCM, and the given fake ffprobe; returns the answers and the most
 // fake ffmpeg processes that ran together.
 async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-peaks-cap-"));
-  const prevPath = process.env.PATH;
-  try {
-    const binDir = path.join(tmpDir, "bin");
-    fs.mkdirSync(binDir);
+  const ffmpeg = (tmpDir: string) => `echo start >> "${path.join(tmpDir, "decodes.log")}"; sleep 0.2; head -c 8000 /dev/zero | LC_ALL=C tr '\\000' '\\200'; echo end >> "${path.join(tmpDir, "decodes.log")}"`;
+  return withFakeTools("aideos-peaks-cap-", ffmpeg, ffprobeBody, async (tmpDir) => {
     const log = path.join(tmpDir, "decodes.log");
-    makeExecutableScript(
-      binDir,
-      "ffmpeg",
-      `echo start >> "${log}"; sleep 0.2; head -c 8000 /dev/zero | LC_ALL=C tr '\\000' '\\200'; echo end >> "${log}"`,
-    );
-    makeExecutableScript(binDir, "ffprobe", ffprobeBody);
     const clips = Array.from({ length: 6 }, (_, i) => {
       const clip = path.join(tmpDir, `clip-${i}.wav`);
       fs.writeFileSync(clip, "");
       return clip;
     });
-    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
 
     const answers = await Promise.allSettled(clips.map((clip) => extractAudioPeaksAsync(clip, 10)));
 
@@ -298,10 +283,7 @@ async function decodeSixClipsWithFakeFfmpeg(ffprobeBody: string) {
       maxRunning = Math.max(maxRunning, running);
     }
     return { answers, maxRunning, events };
-  } finally {
-    process.env.PATH = prevPath;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 }
 
 test("extractAudioPeaksAsync runs at most 2 ffmpeg decodes at once and still answers every request", async () => {

@@ -13,12 +13,13 @@ import { buildTimeline } from "../src/dl/camera";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import { encodeWav } from "./pcm";
 import { retimeFilm } from "./filmRetime";
-import { ensureGenerated, FILMS_DIR, readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
+import { ensureGenerated, readFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
 import { attachVoiceBoothTake } from "./preview/voiceBoothRoutes";
+import { boothTake } from "./testSupport/boothTake";
 import { voiceOfChoiceChildEnv } from "./testSupport/fakeVcd";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { startEditor } from "./testSupport/studioDriver";
-import { writeFixtureFilm } from "./testSupport/writeFixtureFilm";
+import { writeFixtureFilm, removeFilmPackage } from "./testSupport/writeFixtureFilm";
 import { trimLayerClipEdge } from "./timeline/layer_engine";
 import { getVideosDir } from "./videoPackageLoader";
 
@@ -33,8 +34,7 @@ const line = (what: string) => `Now the ${what} moves slowly over the whole tabl
 function spokenFilm(t: test.TestContext, slug: string) {
   const base = loadFixtureFilm("fixture-canvas-a"), pkg = path.join(getVideosDir(), slug);
   t.after(() => {
-    fs.rmSync(pkg, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
     // A save in the Studio made this film the open one.
     ensureGenerated();
   });
@@ -117,18 +117,8 @@ test("the owner's own recording: the scenes get its words, and one too short for
   // Uses a made-up recording of these lines, a tone for every word.
   const use = (lines: string[], id: string) => {
     fs.writeFileSync(path.join(pkg, "script.md"), scriptOf(lines));
-    const heard: Array<{ word: string; start: number; end: number }> = [];
-    let clock = 0.3;
-    for (const said of lines) {
-      for (const word of said.split(" ")) heard.push({ word, start: clock, end: (clock += 0.5) - 0.05 });
-      clock += 0.6;
-    }
-    const samples = new Float32Array(Math.round(clock * RATE));
-    for (const { start, end } of heard) for (let i = Math.round(start * RATE); i < end * RATE; i += 1) samples[i] = 0.2 * Math.sin((2 * Math.PI * 220 * i) / RATE);
-    const takeId = `long-20261227T120000Z-${id}`, dir = path.join(pkg, "voice-booth/takes", takeId);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "master.wav"), encodeWav(samples, RATE));
-    fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording" }));
+    const takeId = `long-20261227T120000Z-${id}`;
+    const { words: heard } = boothTake(pkg, takeId, lines, 220);
     const before = files();
     return attachVoiceBoothTake({ filmId: slug, takeId, align: () => heard }).then((result) => ({ result, before }));
   };

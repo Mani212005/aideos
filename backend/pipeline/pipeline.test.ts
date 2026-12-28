@@ -620,7 +620,6 @@ function lookWithCues(shotIds: string[], cues: string[]): LookPlan {
   };
 }
 
-// Writes a valid fixture look and a cue-timed scene design into an isolated test package.
 // Makes a finished probe film: the run up to its design, the probe design, and the run again. Returns the request that made it.
 async function finishedProbeFilm(slug: string): Promise<ProductionRequest> {
   const request = inlineRequest(slug);
@@ -630,6 +629,7 @@ async function finishedProbeFilm(slug: string): Promise<ProductionRequest> {
   return request;
 }
 
+// Writes a valid fixture look and a cue-timed scene design into an isolated test package.
 function writeProbeDesign(slug: string, look: LookPlan = probeLook(slug)): void {
   const pkg = path.join(VIDEOS_DIR, slug);
   fs.mkdirSync(path.join(pkg, "design"), { recursive: true });

@@ -12,11 +12,12 @@ import path from "node:path";
 import type test from "node:test";
 import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
-import { FILMS_DIR, readStoredFilm } from "../pipeline/filmStore";
+import { readStoredFilm } from "../pipeline/filmStore";
 import { sendMessage, viewChat } from "../studioChat/chat";
 import type { ChatMessage } from "../studioChat/types";
 import { installFakeClaude, onlyFakeClaude } from "./fakeClaude";
 import { helloScene } from "./fixtureFilms";
+import { removeFilmPackage } from "./writeFixtureFilm";
 
 /** A film made for one test. */
 export interface ScratchFilm { film: string; pkg: string }
@@ -47,8 +48,8 @@ export async function chatDesk(t: test.TestContext, scratch: () => ScratchFilm =
     realMakersBack();
     server.close();
     for (const call of calls()) fs.rmSync(call.cwd, { recursive: true, force: true });
-    for (const dir of [root, pkg]) fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${film}.ts`), { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+    removeFilmPackage(film);
   });
   const last = (): ChatMessage => viewChat(film, runner).messages.slice(-1)[0];
   let sent = 0;

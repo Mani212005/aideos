@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
-import { buildSvgSources } from "../scene/buildSvgSources";
+import { removeDemo } from "../testSupport/designedDemo";
 import { readFilm } from "../pipeline/filmStore";
 import { designFilm } from "./designer";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
@@ -34,9 +34,7 @@ function freshPackage(): void {
 
 // Removes the temporary package and everything the build generated for it.
 function cleanup(): void {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.rmSync(path.join(ROOT, "src/dl/films", `${ID}.ts`), { force: true });
-  buildSvgSources();
+  removeDemo(ID);
 }
 
 // The demo's design and artwork as a server-model reply.
