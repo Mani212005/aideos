@@ -4,10 +4,10 @@
  * Used by: backend/farm/queue.ts, backend/farm/sqliteQueue.ts, backend/farm/submit.ts, backend/farm/worker.ts, backend/farm/contentStore.ts, backend/farm/loadTest.ts, scripts/farm.ts.
  */
 
-import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonicalJson";
 import type { RenderProfile } from "../renderJob";
 import type { ProductionFormat } from "../pipeline/types";
+import { sha256Hex } from "../sha256";
 
 /** A lowercase hex SHA-256 digest. */
 export type Digest = string;
@@ -92,7 +92,7 @@ export function canonicalSpec(spec: TaskSpec): string {
 
 /** The id of a task: SHA-256 of the canonical spec. */
 export function taskIdOf(spec: TaskSpec): Digest {
-  return createHash("sha256").update(canonicalSpec(spec)).digest("hex");
+  return sha256Hex(canonicalSpec(spec));
 }
 
 /** Validates a payload received from the queue store. */

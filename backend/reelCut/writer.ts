@@ -5,7 +5,6 @@
  */
 
 import { environment } from "../env";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { generationCallerOrNull } from "../aideosConfig";
@@ -23,6 +22,7 @@ import { ProductionError } from "../pipeline/types";
 import { parseModelJson } from "../modelReply";
 import { VcdUnavailableError } from "../vcdClient";
 import { voiceTrouble } from "../voiceTrouble";
+import { sha256Hex } from "../sha256";
 
 export interface ReelWriterOptions {
   /** Who writes a cut that is missing or does not pass. Without it the agent the Studio runs does. */
@@ -57,7 +57,7 @@ function cutFault(error: unknown, mode: ReelDeliveryMode): string {
 // What the cut file holds: null when there is none, else the hash of its bytes. The agent wrote a cut when this changed since the task was sent.
 // Its content, never its time: a file written right after Date.now() is often stamped up to a few milliseconds before it.
 function cutFileState(file: string): string | null {
-  return fs.existsSync(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : null;
+  return fs.existsSync(file) ? sha256Hex(fs.readFileSync(file)) : null;
 }
 
 // Builds an existing or identity reel, then asks the selected writer to repair exact check, cap or design failures.

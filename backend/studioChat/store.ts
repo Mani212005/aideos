@@ -4,7 +4,6 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/team/studioTeam.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Film } from "../../src/dl/schema";
@@ -14,6 +13,7 @@ import type { RunAgent } from "../agentRun/agents";
 import { z } from "zod";
 import { ChatRefusal, UnreadableComments } from "./refusal";
 import type { ChatMessage, FilmComment } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** How many messages keep the copy of the film that Undo needs. */
 const SNAPSHOTS_KEPT = 20;
@@ -129,7 +129,7 @@ function writePicture(folder: string, dataUrl: string, maxBytes = Infinity): str
   const bytes = Buffer.from(match?.[2] ?? "", "base64");
   if (!match || pictureKind(bytes) !== match[1]) throw new ChatRefusal(400, "That file is not a picture Claude can open. Use a PNG, JPEG or WebP picture.");
   if (bytes.length > maxBytes) throw new ChatRefusal(413, `The picture is larger than ${maxBytes / 1024 / 1024} MB.`);
-  const file = `${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 24)}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
+  const file = `${sha256Hex(bytes).slice(0, 24)}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
   const target = path.join(folder, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, bytes);

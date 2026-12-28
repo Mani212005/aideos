@@ -4,7 +4,6 @@
  * Used by: backend/team/teamRunner.ts, backend/server/routes/scripts.ts.
  */
 
-import crypto from "node:crypto";
 import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { readScriptText } from "../narrationLog";
 import { linesToRecord, ownVoiceState } from "../ownVoice";
@@ -13,6 +12,7 @@ import { isDesigned } from "../scriptToFilm";
 import { hasVoice, unspokenLines } from "../spokenLine";
 import { scriptLines } from "../storyScript";
 import type { ScriptStop } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** What the owner is asked, by what has to come before the yes. */
 const QUESTION: Record<ScriptStop["needs"], string> = {
@@ -25,7 +25,7 @@ const OFFERED = "New words wait in the chat, each with its own button. When you 
 
 /** The mark of the words of a script. The page that shows them carries it back with the owner's yes. */
 export function scriptMark(script: string): string {
-  return crypto.createHash("sha256").update(script).digest("hex").slice(0, 16);
+  return sha256Hex(script).slice(0, 16);
 }
 
 /** Looks how the script of a film stands now. */
