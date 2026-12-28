@@ -5,27 +5,16 @@
  */
 
 import assert from "node:assert/strict";
+import { LOAD_BALANCER_SCREENPLAY_THREE_BEATS } from "../testSupport/loadBalancerScreenplay";
 import { journey, decodeFrame, frameStats, probeVideo } from "./harness";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { createThemedProject, journeyRequest } from "./sceneFilm";
-
-const SCRIPT = [
-  "## 0:00 - Idea",
-  "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
-  "[VISUAL] A row of servers",
-  "## 0:10 - Check",
-  "[NARRATION] Every few seconds it asks each server whether it is healthy, and it stops sending work to any server that stays silent.",
-  "[VISUAL] A heartbeat line",
-  "## 0:20 - Recover",
-  "[NARRATION] When the silent server answers again, the balancer adds it back and traffic spreads out evenly once more across the pool.",
-  "[VISUAL] The pool recovering",
-].join("\n");
 
 journey("J9 an existing template film still renders through the real pipeline", async () => {
   // A delivered video needs its own textured ground (owner decision 2026-11-28): the project is created on the blueprint theme, as the studio dialog would.
   createThemedProject("j9-template", "Load balancing");
   const result = await runProduction({
-    ...journeyRequest("j9-template", { script: SCRIPT, title: "Load balancing", formats: ["long"], renderFrames: [30, 59], design: "templates" }),
+    ...journeyRequest("j9-template", { script: LOAD_BALANCER_SCREENPLAY_THREE_BEATS, title: "Load balancing", formats: ["long"], renderFrames: [30, 59], design: "templates" }),
   });
   assert.equal(result.status, "completed", JSON.stringify(result.warnings));
   assert.equal(result.designJudge, "skipped");

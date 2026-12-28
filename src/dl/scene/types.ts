@@ -14,6 +14,8 @@ import type {
   keyframeSchema,
   rasterSourceSchema,
   sceneSchema,
+  svgAnimationClipSchema,
+  svgAnimationTimelineSchema,
   trackSchema,
   vec2Schema,
 } from "./schema";
@@ -27,3 +29,7 @@ export type EnvironmentAsset = z.infer<typeof environmentAssetSchema>;
 export type CameraKeyframe = z.infer<typeof cameraKeyframeSchema>;
 export type CameraTrack = z.infer<typeof cameraTrackSchema>;
 export type Scene = z.infer<typeof sceneSchema>;
+/** One declarative animation: a property moving from one value to another over a frame span. */
+export type SvgAnimationClip = z.infer<typeof svgAnimationClipSchema>;
+/** A named set of clips animating the elements of one SVG asset. */
+export type SvgAnimationTimeline = z.infer<typeof svgAnimationTimelineSchema>;

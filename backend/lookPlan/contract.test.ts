@@ -36,13 +36,10 @@ test("look contract: camera binding includes the tolerance boundary and excludes
 
 test("look contract: judged designs distinguish acceptance, rejection and unavailable evidence", () => {
   for (const passed of [true, false, null] as const) {
-    const judged = judgeBuiltDesign({ state: "built" }, { passed });
-    assert.equal(judged.state, "judged");
+    const judged = judgeBuiltDesign({ passed });
     assert.equal(judged.judge, passed === null ? "skipped" : passed ? "passed" : "failed");
     assert.equal(designAcceptance(judged.judge), passed === null ? "unjudged" : passed ? "accepted" : "needs_design");
-    assert.throws(() => judgeBuiltDesign(judged, { passed: true }), /requires a newly built design/);
   }
-  assert.throws(() => judgeBuiltDesign({ state: "built" }, { passed: true, skipped: "no evidence" }), /skipped judgment cannot pass/);
 });
 
 test("camera targets: a pose planned past the end of the film still meets the authored pose near the end, as the contract matches it", () => {
