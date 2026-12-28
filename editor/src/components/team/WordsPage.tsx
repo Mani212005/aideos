@@ -10,7 +10,7 @@ import { scriptToStory, storyToScript, type StorySection } from "../../../../bac
 import type { ScriptStop } from "../../../../backend/team/types";
 import { useFilmSave } from "../../state/FilmSaveContext";
 import { buildScenes, speakScript, storeScript, voiceOf } from "../../state/narration";
-import { ask } from "../../state/useFilmTeam";
+import { ask } from "../../state/ask";
 import { TakeRecording } from "./TakeRecording";
 import { Button, SkeletonRows, Spinner, cn } from "../ui";
 
