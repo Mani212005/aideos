@@ -178,14 +178,8 @@ The studio reloads the film on its own once a build passes.${opts.customInstruct
   let eventHeadline = 'The human clicked "Auto-Build Scenes from Script"';
   if (opts.eventType === "voiceover_ready") {
     eventHeadline = `Voiceover audio synthesized (${durationText})`;
-  } else if (opts.eventType === "script_updated") {
-    eventHeadline = "Screenplay updated in Studio";
-  } else if (opts.eventType === "canvas_updated") {
-    eventHeadline = opts.customInstruction || "Studio canvas nodes or spatial map updated";
   } else if (opts.eventType === "ai_edit") {
     eventHeadline = opts.customInstruction ? `AI Edit requested: "${opts.customInstruction}"` : "AI video editing program requested";
-  } else if (opts.eventType === "produce_film") {
-    eventHeadline = "Film production pipeline triggered";
   } else if (opts.eventType === "custom_directive") {
     eventHeadline = opts.customInstruction || "Studio user sent directing instruction";
   }
