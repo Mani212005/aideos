@@ -11,34 +11,69 @@ import fs from "node:fs";
 import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
 import { isNarrationDeliveryError, type ProduceAudioResult, verifyAndPublishNarration, writeNarrationTimings } from "../../audio";
-import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes, toSpokenForm } from "../../narrationPronunciation";
-import { splitSentencesForTTS } from "../../narrationFlow";
-import { trimSilence } from "../../pcm";
-import { stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
+import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
 import { keepOwnRecording } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
 import { holdVoice } from "../../voiceVersions";
 import { ownVoiceState } from "../../ownVoice";
 import { teamRunner } from "../../team/studioTeam";
-import { kokoroWorkerSynthesizer, readContainerMemoryLimit, requestedVoiceKey, sayToWav, STUDIO_KOKORO_SPEED, synthesizeVoiceover, VoiceSynthesisError } from "../../voiceSynthesis";
+import { requestedVoiceKey, VoiceSynthesisError } from "../../voiceSynthesis";
 import { AideosConfigError, resolveVoiceCloneSettings } from "../../aideosConfig";
 import { isVcdStudioVoice, resolveVcdVoiceId, type VcdLanguagePreference, vcdStudioVoiceLanguage, VcdUnavailableError, vcdVoiceCacheKey } from "../../vcdClient";
 import { extractSpokenBlocks as extractSpokenVoiceoverBlocks, plainTextToTaggedScript } from "../../scriptIntake";
 import { checkVoiceoverIntake } from "../../voiceoverIntake";
 import { probeDuration } from "../../media/probe";
 import { writeScriptWithLog } from "../../narrationLog";
-import { lineSpeakerKeys, narratingVoiceKey, resampleLinear, type SpokenLine, synthesizeLines } from "../../voiceLines";
+import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
-import { assembleSegments, decodeWav, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, narrationWordTimings, normalizePeak, timeStretch } from "../../pcm";
+import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, encodeWav, narrationWordTimings, normalizePeak } from "../../pcm";
 import { traceBus } from "../../agentBridge/index";
 import type { Film } from "../../../src/dl/schema";
 import { getVideosDir } from "../../videoPackageLoader";
 import { SAFE_ID as FILM_ID } from "../../studioRequest";
 import { readBody, sendJson } from "../http";
-import { DEFAULT_VOICE_KEY, filmNarrationRate, studioLineCacheKey } from "../studioVoice";
+import { DEFAULT_VOICE_KEY, filmNarrationRate } from "../studioVoice";
+import { recordStudioLines } from "./voiceoverLines";
 
-// Studio Kokoro runs in its own worker process (backend/kokoroWorker.mjs), shared by every voiceover request.
-const studioKokoro = kokoroWorkerSynthesizer();
+/** The film as it is after it was timed to the new voice, or the answer to give when it could not be: then the old voice is put back. */
+function timeFilmToVoice(input: {
+  projectId: string;
+  narrated: Pick<ProduceAudioResult, 'segments' | 'shotDurations'>;
+  measuredDuration: number;
+  outFilename: string;
+  voice: string;
+  resolvedVcdLanguage: VcdLanguagePreference | undefined;
+  putVoiceBack: () => void;
+}): { film?: Film; shots?: Film['shots']; rev?: string } | { failure: { code: string; error: string } } {
+  const { projectId, narrated, measuredDuration, outFilename, voice, resolvedVcdLanguage, putVoiceBack } = input;
+  let updatedFilm: Film | undefined = undefined;
+  let updatedRev: string | undefined = undefined;
+  let updatedShots: Film['shots'] | undefined = undefined;
+  try {
+    // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
+    const written = giveVoice(
+      projectId,
+      { lines: narrated.segments.map((segment) => segment.text), startOffsets: narrated.segments.map((segment) => segment.startOffset), shotDurations: narrated.shotDurations, totalSec: measuredDuration },
+      { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
+    );
+    if (written) {
+      updatedFilm = written.film;
+      updatedShots = written.film.shots;
+      updatedRev = written.rev;
+    }
+  } catch (syncErr) {
+    // A film must never play to a voice it is not timed to.
+    putVoiceBack();
+    console.warn('[TTS] The film was not timed to the new voice:', syncErr);
+    return {
+      failure: {
+        code: 'voice_not_used',
+        error: `The film could not be timed to the new voice: ${syncErr instanceof Error ? syncErr.message : String(syncErr)} The film and its voice are as they were. Make the voice again; the lines spoken now are kept.`,
+      },
+    };
+  }
+  return { film: updatedFilm, shots: updatedShots, rev: updatedRev };
+}
 
 /** The body of POST /api/generate-voiceover as the studio sends it; the checks in the route are its only validation. */
 interface GenerateVoiceoverBody {
@@ -136,62 +171,13 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
           cacheVoiceKey = vcdVoiceCacheKey(resolved.voiceId, resolvedLang);
         }
 
-        const synthDeps = {
-          fetch,
-          kokoro: studioKokoro,
-          say: sayToWav,
-          memoryLimitBytes: readContainerMemoryLimit,
-          platform: process.platform,
-        };
-        // One recording per line, kept under videos/<id>/voiceover_lines/ by content fingerprint: a line whose
-        // words and voice are unchanged is reused as is, so only edited or new lines are recorded again.
-        // A line is stored under the voice that actually spoke it, so a fallback voice is never reused as the requested one.
-        const recordLine = async (text: string): Promise<SpokenLine> => {
-          const sentences = splitSentencesForTTS(text, 1800);
-          const chunks: Array<{ text: string; samples: Float32Array }> = [];
-          let sampleRate = 24000;
-          const speakers: string[] = [];
-          for (const sentence of sentences) {
-            const spoken = await synthesizeVoiceover(
-              {
-                text: toSpokenForm(sentence, DEFAULT_PRONUNCIATION_LEXICON),
-                voice,
-                kokoroSpeed: STUDIO_KOKORO_SPEED,
-                ...(resolvedVcdUrl ? { vcdUrl: resolvedVcdUrl } : {}),
-                ...(resolvedVcdVoiceId ? { vcdVoiceId: resolvedVcdVoiceId } : {}),
-                ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}),
-                deepgramKey,
-                chunk: splitSentencesForTTS,
-                trimSilence,
-              },
-              synthDeps,
-            );
-            const wav = decodeWav(spoken.wav);
-            sampleRate = wav.sampleRate;
-            speakers.push(spoken.provider === 'vcd' ? cacheVoiceKey : spoken.voiceKey);
-            // Studio voices have no speaking-rate setting here, so every sentence is re-paced to the film's rate.
-            chunks.push({
-              text: stripSpokenMarkup(sentence),
-              samples: timeStretch(wav.samples, narrationRate, wav.sampleRate),
-            });
-          }
-          return {
-            audio: { sampleRate, chunks },
-            voiceKey: studioLineCacheKey(speakers, isClonedVoice, narrationRate),
-          };
-        };
-        const requestedLineKey = studioLineCacheKey([cacheVoiceKey], isClonedVoice, narrationRate);
-        const lineResult = await synthesizeLines({ pkgDir, texts: narrationLinesToSpeak, voiceKey: requestedLineKey, synthesize: recordLine });
-        lineSummary = { total: lineResult.lines.length, recorded: lineResult.recorded, reused: lineResult.reused };
-        // Lines another voice spoke because the requested one failed, so the studio can say so.
-        for (const line of lineResult.lines) {
-          for (const voiceName of lineSpeakerKeys(line.voiceKey)) {
-            if (voiceName === cacheVoiceKey) continue;
-            const entry = otherVoices.find((v) => v.voice === voiceName);
-            if (entry) entry.lines += 1;
-            else otherVoices.push({ voice: voiceName, lines: 1 });
-          }
-        }
+        const recorded = await recordStudioLines({
+          pkgDir, texts: narrationLinesToSpeak, voice, cacheVoiceKey, isClonedVoice, narrationRate, deepgramKey,
+          resolvedVcdUrl, resolvedVcdVoiceId, resolvedVcdLanguage,
+        });
+        const lineResult = recorded.lineResult;
+        lineSummary = recorded.lineSummary;
+        otherVoices.push(...recorded.otherVoices);
 
         const rate = lineResult.lines[0].audio.sampleRate;
         const segmentChunks = lineResult.lines.map((line) =>
@@ -281,28 +267,14 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         let updatedRev: string | undefined = undefined;
         let updatedShots: Film['shots'] | undefined = undefined;
 
-        try {
-          // The studio adopts exactly the film written here at its revision, instead of saving it again on a stale one.
-          const written = giveVoice(
-            projectId,
-            { lines: narrated!.segments.map((segment) => segment.text), startOffsets: narrated!.segments.map((segment) => segment.startOffset), shotDurations: narrated!.shotDurations, totalSec: measuredDuration },
-            { src: `videos/${projectId}/${outFilename}`, volume: 1, speed: 1, voice, ...(resolvedVcdLanguage ? { language: resolvedVcdLanguage } : {}) },
-          );
-          if (written) {
-            updatedFilm = written.film;
-            updatedShots = written.film.shots;
-            updatedRev = written.rev;
-          }
-        } catch (syncErr) {
-          // A film must never play to a voice it is not timed to.
-          putVoiceBack();
-          console.warn('[TTS] The film was not timed to the new voice:', syncErr);
-          sendJson(res, 500, {
-            code: 'voice_not_used',
-            error: `The film could not be timed to the new voice: ${syncErr instanceof Error ? syncErr.message : String(syncErr)} The film and its voice are as they were. Make the voice again; the lines spoken now are kept.`,
-          });
+        const timed = timeFilmToVoice({ projectId, narrated: narrated!, measuredDuration, outFilename, voice, resolvedVcdLanguage, putVoiceBack });
+        if ('failure' in timed) {
+          sendJson(res, 500, timed.failure);
           return;
         }
+        updatedFilm = timed.film;
+        updatedShots = timed.shots;
+        updatedRev = timed.rev;
 
         teamRunner().reconsider(projectId);
         sendJson(res, 200, {

@@ -66,6 +66,7 @@ import {
   timeStretch,
   DEFAULT_ASSEMBLE_OPTIONS,
   narrationWordTimings,
+  type AssembledAudio,
   type AssembledSegment,
   type PcmChunk,
   type SegmentAudioInfo,
@@ -634,6 +635,41 @@ export async function produceAudioPipeline(
     assembled = assembleSegments(segmentChunks, assembleOptions);
   }
 
+  return publishAssembledNarration({
+    outDir,
+    assembled,
+    lexicon,
+    cleanup: options?.cleanup,
+    pronunciationTranscriber: options?.pronunciationTranscriber,
+    language: options?.language,
+    backend,
+    stretch,
+    lineCounts,
+  });
+}
+
+/** What the shared last part of a narration needs: the assembled audio and how it was spoken. */
+interface PublishAssembledNarrationInput {
+  /** The folder the narration is published in (voiceover.wav, the timing files). */
+  outDir: string;
+  assembled: AssembledAudio;
+  lexicon: readonly PronunciationEntry[];
+  cleanup?: NarrationCleanupOptions;
+  pronunciationTranscriber?: PronunciationTranscriber;
+  language?: VcdLanguagePreference;
+  /** The synthesizer that spoke: its name, voice and own speed go into the record. */
+  backend: Pick<TtsBackend, "name" | "voice" | "speed">;
+  /** The pitch-preserving stretch applied to every line (1 when none). */
+  stretch: number;
+  lineCounts: { recorded: number; reused: number };
+}
+
+/**
+ * The shared last part of a narration: normalizes the peak, stages the file, brings it to the review loudness, runs the last checks
+ * (`verifyAndPublishNarration`), publishes voiceover.wav, writes the timing files and returns the record.
+ */
+async function publishAssembledNarration(input: PublishAssembledNarrationInput): Promise<ProduceAudioResult> {
+  const { outDir, assembled, lexicon, backend, stretch, lineCounts } = input;
   const normalized = normalizePeak(assembled.samples);
 
   const voiceoverPath = path.join(outDir, "voiceover.wav");
@@ -657,10 +693,10 @@ export async function produceAudioPipeline(
     publishPath: voiceoverPath,
     segments: assembled.segments,
     lexicon,
-    cleanup: options?.cleanup,
-    pronunciationTranscriber: options?.pronunciationTranscriber,
+    cleanup: input.cleanup,
+    pronunciationTranscriber: input.pronunciationTranscriber,
     speechless: backend.name === "tone",
-    language: options?.language,
+    language: input.language,
   });
 
   // Shot durations run boundary to boundary so every shot starts exactly where its narration
