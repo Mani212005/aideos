@@ -257,3 +257,59 @@ test("runProduction: an own recording keeps its voiceover.version after a resume
     removeFilmPackage(slug);
   }
 });
+
+test("runProduction: a design rebuild that clashes with an owner edit leaves film.json byte-for-byte identical to before", async () => {
+  const slug = `probe-design-rerun-clash-${Date.now().toString(36)}`;
+  try {
+    const request: ProductionRequest = {
+      ...probeRequest(slug),
+      designJudgeRunner: async () => ({ filmId: slug, passed: true }),
+    };
+    await runProduction(request);
+    writeProbeDesign(slug);
+    const done = await runProduction(request);
+    assert.equal(done.status, "stopped", JSON.stringify(done.warnings));
+
+    const pkg = packageDir(slug);
+    const filmFile = path.join(pkg, "film.json");
+    const uneditedFile = path.join(pkg, "design/unedited-film.json");
+    const specFile = path.join(pkg, "design/design.json");
+
+    // Owner edits the film's accent in Studio (recorded owner write).
+    const current = readFilm(slug)!;
+    const ownerEdited = { ...current, accent: "#12AB34", theme: { ...current.theme, accent: "#12AB34" } };
+    writeFilm(slug, ownerEdited, { owner: true });
+
+    const beforeFilmBytes = fs.readFileSync(filmFile, "utf8");
+    const beforeUneditedBytes = fs.readFileSync(uneditedFile, "utf8");
+
+    // design.json changes the same field to a different value, triggering a clash on rerun.
+    const spec = JSON.parse(fs.readFileSync(specFile, "utf8"));
+    spec.accent = "#FF5500";
+    fs.writeFileSync(specFile, JSON.stringify(spec));
+
+    const clashed = await runProduction(request);
+    assert.equal(clashed.status, "needs_design");
+    assert.match(clashed.warnings.join("\n"), /edited since/i);
+    assert.equal(
+      fs.readFileSync(filmFile, "utf8"),
+      beforeFilmBytes,
+      "after a stop for a design clash, film.json on disk must be byte-for-byte identical to before",
+    );
+    assert.equal(
+      fs.readFileSync(uneditedFile, "utf8"),
+      beforeUneditedBytes,
+      "after a stop for a design clash, design/unedited-film.json must remain intact for the next build",
+    );
+
+    // Resolving the clash in design.json and re-running succeeds without spurious clashes.
+    spec.accent = "#12AB34";
+    fs.writeFileSync(specFile, JSON.stringify(spec));
+    const resolved = await runProduction(request);
+    assert.equal(resolved.status, "stopped", JSON.stringify(resolved.warnings));
+    assert.equal(readFilm(slug)?.accent, "#12AB34");
+    assert.equal(readFilm(slug)?.design?.source, "agent");
+  } finally {
+    removeFilmPackage(slug);
+  }
+});

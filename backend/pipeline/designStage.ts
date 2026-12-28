@@ -17,12 +17,13 @@ import { designFilm, serverDesignCaller, type DesignFilmOptions } from "../desig
 import { designSpecSchema } from "../designSpec/spec";
 import { environment } from "../env";
 import { filmEditState } from "../filmAcceptance/store";
+import { writeFileAtomic } from "../fsAtomic";
 import { designAcceptance, type JudgeState } from "../lookPlan/contract";
 import type { LookPlan } from "../lookPlan/schema";
 import type { SegmentAudioInfo } from "../pcm";
 import { compileFilmFromScreenplayAsync, type DesignOptions, type FootageRequest } from "./design";
 import type { DeviceLlmCaller } from "./deviceData";
-import { packageDir, readFilm } from "./filmStore";
+import { filmFilePath, filmFileRevision, isHandEdited, packageDir, readFilm, StaleFilmError, undoFilm } from "./filmStore";
 import { inputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
 import { remakeStageFilm } from "./stageFilm";
 import { ProductionError, type DesignMode, type ProductionFormat } from "./types";
@@ -150,12 +151,21 @@ export async function runDesignStage(input: RunDesignStageInput): Promise<RunDes
     ...(look ? { lookPlan: look } : {}),
     deviceCaller: deviceCaller !== undefined ? deviceCaller : mode !== "server" || environment.NODE_TEST_CONTEXT ? null : await serverDesignCaller(slug),
   });
+  const filmFile = filmFilePath(slug);
+  const beforeFilm = fs.existsSync(filmFile)
+    ? { text: fs.readFileSync(filmFile, "utf8"), handEdited: isHandEdited(slug) }
+    : null;
+  const uneditedPath = path.join(designDir(slug), "unedited-film.json");
+  const beforeUnedited = fs.existsSync(uneditedPath) ? fs.readFileSync(uneditedPath, "utf8") : null;
+  const basePath = path.join(designDir(slug), "base-film.json");
+  const beforeBase = fs.existsSync(basePath) ? fs.readFileSync(basePath, "utf8") : null;
   const remade = remakeStageFilm({ slug, film: compiled.film, ownRecording, onProgress });
   if (remade.warning) warnings.push(remade.warning);
+  const remadeRev = filmFileRevision(filmFile);
   // Every new compile becomes the build's base. A stale first-build snapshot must never
   // resurrect narration, timing or treatments from an earlier run.
   fs.mkdirSync(designDir(slug), { recursive: true });
-  fs.writeFileSync(path.join(designDir(slug), "base-film.json"), JSON.stringify(compiled.film, null, 2) + "\n");
+  fs.writeFileSync(basePath, JSON.stringify(compiled.film, null, 2) + "\n");
   writeVisualChoices(slug, compiled.film, compiled.shotVisuals, compiled.deviceReports);
   onProgress(
     `${compiled.film.shots.length} shots, ${compiled.film.canvas.nodes.length} nodes, ` +
@@ -164,6 +174,18 @@ export async function runDesignStage(input: RunDesignStageInput): Promise<RunDes
   const outcome = await designFilm(slug, { ...delivery, onProgress });
   onProgress(`design: ${outcome.note}`);
   if (outcome.source === "needs_design" || outcome.judge && designAcceptance(outcome.judge) === "needs_design") {
+    // A clash stops the rebuild; put the prior film and its edit baseline back so the undesigned compile never replaces the finished film.
+    if (beforeFilm && remadeRev && outcome.status?.clashes?.length) {
+      try {
+        undoFilm(slug, beforeFilm, remadeRev);
+        if (beforeUnedited !== null) writeFileAtomic(uneditedPath, beforeUnedited);
+        else fs.rmSync(uneditedPath, { force: true });
+        if (beforeBase !== null) writeFileAtomic(basePath, beforeBase);
+        else fs.rmSync(basePath, { force: true });
+      } catch (err) {
+        if (!(err instanceof StaleFilmError)) throw err;
+      }
+    }
     warnings.push(outcome.note);
     if (outcome.status) warnings.push(formatBuildStatus(slug, outcome.status));
     return {
