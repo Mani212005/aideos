@@ -41,9 +41,8 @@ import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { ownVoiceState } from "../ownVoice";
 import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
-import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint } from "../reelCut/store";
+import { cinemaInputs } from "../reelCut/store";
 import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
 import { compileFilmFromScreenplayAsync, flattenScreenplay, type FootageRequest } from "./design";
@@ -65,6 +64,7 @@ import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
 import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
+import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
 import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
 import { resolveChannelDefaults } from "../channels/store";
@@ -745,23 +745,20 @@ export async function runProduction(
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
     const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
+    const reelTarget = { slug, includesReel: formats.includes("reel"), hasCinemaReelPlan: Boolean(reelPlan) };
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
-    const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));
-    const reelRun = await runStage<Film | false>("reel", reelFingerprint(), () => {
-      if (reelPlan || !formats.includes("reel")) return false;
-      if (!fs.existsSync(path.join(pkgDir, "reel/status.json"))) return null;
-      try { return readReelFilm(slug) ? reelForRender(slug) : null; } catch { return null; }
-    }, async () => {
-      if (reelPlan || !formats.includes("reel")) return false;
-      const outcome = await deliverReel(slug, {
-        ...delivery, mode: request.reel ?? (mode === "templates" ? "inline" : mode),
+    const reelFingerprint = () => fingerprint(...reelFingerprintParts({ ...reelTarget, reelMode: request.reel ?? mode }));
+    const reelRun = await runStage<Film | false>(
+      "reel", reelFingerprint(),
+      () => checkCachedReel({ ...reelTarget, pkgDir }),
+      () => runReelStage({
+        ...reelTarget, designMode: mode, reelMode: request.reel,
+        skipAgent: delivery.skipAgent, agentTimeoutMs: delivery.agentTimeoutMs,
         llmCaller: request.reelLlmCaller !== undefined ? request.reelLlmCaller : request.designLlmCaller,
-        synthesize: request.reelSynthesizer,
-        onProgress: (message) => emit("reel", "running", message),
-      });
-      if (outcome.status === "needs_reel_cut") return inputNeeded(outcome.status, outcome.nextSteps, outcome.note);
-      return outcome.film;
-    }, () => reelFingerprint());
+        synthesize: request.reelSynthesizer, onProgress: (message) => emit("reel", "running", message),
+      }),
+      () => reelFingerprint(),
+    );
     if (isInputNeeded(reelRun)) return haltForInput(reelRun);
     let reelFilm = reelRun;
     if (shouldStop("reel")) return buildResult("reel");
