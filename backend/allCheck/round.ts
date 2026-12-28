@@ -16,7 +16,7 @@ import { backupPath } from "./best";
 import { gateProblems, runExportGate, type GateReport } from "../exportGate";
 import { extractStill } from "../review/media";
 import { probeVideo } from "../media/probe";
-import { findSlugVideo, reviewVideo as measuredReview } from "../review/review";
+import { findSlugVideo, reviewReportName, reviewVideo as measuredReview } from "../review/review";
 import { formatInputs, reelForRender } from "../reelCut/store";
 import { applyEvents, hashFileOrNull, readRecord } from "../filmAcceptance/store";
 import type { AcceptanceEvent } from "../filmAcceptance/machine";
@@ -198,7 +198,7 @@ export async function measureVideo(
     measured.gateFailures = report.gateFailures;
     measured.softFailures = report.softFailures;
     measured.recommendations = report.recommendations;
-    measured.reportPath = path.join(measuredDir, report.format === "reel" ? "review.reel.json" : "review.json");
+    measured.reportPath = path.join(measuredDir, reviewReportName(report.format));
   } catch (err) {
     measured.error = err instanceof Error ? err.message : String(err);
   }

@@ -11,7 +11,7 @@ import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } 
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
 import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
-import type { AudioItem, AudioLibrary } from "./audioLibrary/schema";
+import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { resolveAudioSourcePath } from "./audio";
 import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
@@ -109,7 +109,6 @@ function sourceWindow(item: AudioItem, act: Act, index: number, count: number, f
 }
 
 /** Longest library effect the default scorer places; keeps long beds such as typing out of the accents. */
-const DEFAULT_EFFECT_MAX_SEC = 4;
 
 /** Library roles the default scorer lays on each kind of visual moment, most preferred first; a film's seed picks among the items of the first role that fits, except the end card, which takes the first by id. */
 const EFFECT_ROLES: Record<VisualEventKind | "impact" | "counter", string[]> = {
@@ -165,10 +164,7 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
     }
     cues.push({ frame, kind });
   }
-  const usable = library.items
-    // Only recorded foley (paper, latch, click, soft whoosh) is chosen automatically, never synthesized or tech sounds (owner, 2026-12-24).
-    .filter((item) => item.kind === "sfx" && item.foley === true && item.licence.attribution === null && item.durationSec <= DEFAULT_EFFECT_MAX_SEC)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const usable = automaticFoley(library.items);
   // The end card's own family is spoken for from the start, because the last effect may not be the one that breaks the limit.
   const endCard = EFFECT_ROLES["end-card"].flatMap((role) => usable.filter((item) => item.roles.includes(role)))[0];
   const families = new Set(endCard && cues.some((cue) => cue.kind === "end-card") ? [effectFamily(endCard.id)] : []);

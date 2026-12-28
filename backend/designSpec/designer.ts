@@ -14,7 +14,7 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { changeFilm, readFilm } from "../pipeline/filmStore";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
-import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
+import { buildDesign, designDir, readTimedWords, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
@@ -26,7 +26,6 @@ import type { DesignMode } from "../pipeline/types";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
 import { designSpecSchema } from "./spec";
-import type { TimedWord } from "../pcm";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
 import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
@@ -263,8 +262,7 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
   if (fs.existsSync(specFile)) {
     const spec = designSpecSchema.parse(JSON.parse(fs.readFileSync(specFile, "utf8")));
     if (spec.soundtrack) {
-      const wordsFile = path.join(resolvePackageDir(filmId), "voiceover_words.json");
-      const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+      const words = readTimedWords(filmId);
       const cues = createCues(narrationTimingForFilm(film, words), film.fps);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];

@@ -90,6 +90,12 @@ export function designDir(filmId: string): string {
   return path.join(resolvePackageDir(filmId), "design");
 }
 
+/** The measured words of a film's voice-over, or none when the package has no words file. */
+export function readTimedWords(filmId: string): TimedWord[] {
+  const wordsFile = path.join(resolvePackageDir(filmId), "voiceover_words.json");
+  return fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+}
+
 // Reads a film's last build status, or null when it has never been built.
 export function readDesignStatus(filmId: string): DesignBuildStatus | null {
   const file = path.join(designDir(filmId), "status.json");
@@ -108,8 +114,7 @@ export function readDesignStatus(filmId: string): DesignBuildStatus | null {
 export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: string[]; warnings?: string[] } {
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
-    const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
-    const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+    const words = readTimedWords(film.id);
     const cues = createCues(narrationTimingForFilm(film, words), film.fps);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
