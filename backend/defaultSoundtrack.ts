@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
-import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
+import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
@@ -224,7 +224,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
 
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
 async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
-  const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
+  const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => clip.src) : film.voiceover?.src ? [film.voiceover.src] : [];
   const warn = onWarning ?? console.warn;
   try {

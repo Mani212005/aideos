@@ -827,6 +827,11 @@ export type MusicTrack = z.infer<typeof musicTrackSchema>;
 export type AudioClip = z.infer<typeof audioClipSchema>;
 export type TimelineLayer = z.infer<typeof timelineLayerSchema>;
 
+/** True when an audio clip belongs to the narration channel (missing channel defaults to voiceover). */
+export function isVoiceoverClip(clip: { channel?: AudioClip["channel"] }): boolean {
+  return (clip.channel ?? "voiceover") === "voiceover";
+}
+
 /** One authored editorial transition declared in film data for deterministic cut verification. */
 export const declaredEditSchema = z.object({
   timeSec: z.number().min(0),
