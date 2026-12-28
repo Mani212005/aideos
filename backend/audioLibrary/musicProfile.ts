@@ -127,8 +127,16 @@ export function onsetSec(samples: Float32Array, sampleRate: number): number {
   return Math.floor((first / sampleRate) * 100) / 100;
 }
 
+/** Decodes an audio file to mono samples at the given rate (ffmpeg, 32-bit float, little endian). */
+export async function decodeMono(file: string, sampleRate: number): Promise<Float32Array> {
+  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "-"],
+    { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+  const samples = new Float32Array(Math.floor(stdout.length / 4));
+  for (let i = 0; i < samples.length; i++) samples[i] = stdout.readFloatLE(i * 4);
+  return samples;
+}
+
 // Measures where one cached effect file becomes audible.
 export async function measureEffectOnset(file: string): Promise<number> {
-  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
-  return onsetSec(new Float32Array(new Uint8Array(stdout).buffer), 48000);
+  return onsetSec(await decodeMono(file, 48000), 48000);
 }

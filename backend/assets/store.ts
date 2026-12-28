@@ -14,6 +14,7 @@ import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes,
 import { buildContactSheet, buildPoster, buildProxy } from "./previews";
 import { ASSETS_DIR, assetFiles, assetIdFor, assetIdSchema, assetRecordSchema, IMAGE_EXTENSIONS, parseAssetRecord, VIDEO_EXTENSIONS, type AssetRecord } from "./schema";
 import { buildSound, measureLoudness } from "./sound";
+import { sleepSync } from "../proc";
 
 /** What the caller may set when adding an asset. Every field has a default for real use; tests and the studio pass their own. */
 export interface AddAssetOptions {
@@ -295,11 +296,6 @@ export function listAssets(pkg: string, options: { includeRetired?: boolean } = 
   return { assets, problems };
 }
 
-// Sleeps this thread for a few milliseconds (a short wait for a record lock another writer holds).
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /**
  * Changes one asset's record under its own lock: reads the record fresh, hands it to `change`, and writes the result by a
  * temporary file and one rename, so a reader never sees half a record and two writers (tagging, rights, retire) never drop each
@@ -316,7 +312,7 @@ export function updateAssetRecord(pkg: string, id: string, change: (record: Asse
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
       if (attempt >= 100) throw new AssetRefusal("busy", `another command is changing asset ${id} right now; try again in a moment`);
-      pause(20);
+      sleepSync(20);
     }
   }
   try {
