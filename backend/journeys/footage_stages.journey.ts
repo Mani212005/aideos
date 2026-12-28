@@ -5,13 +5,10 @@
  */
 
 import assert from "node:assert/strict";
-import path from "node:path";
-import { journey, type JourneyContext } from "./harness";
-import { nativeJourneyProblem, nativeJourneysRequired, renderNativeFrame, stageNativePackage } from "./nativeFrames";
-import { matchNativeGolden } from "./nativeGoldens";
-import { createNativeRenderer } from "../nativeRenderer";
+import { journey } from "./harness";
+import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
+import { assertNativePrepares, goldenFramesChanged } from "./nativeGoldens";
 import { readFilm } from "../pipeline/filmStore";
-import type { Film } from "../../src/dl/schema";
 import type { NativeFormat } from "../renderIr/emit";
 
 /**
@@ -28,30 +25,6 @@ const ANCHOR_FRAMES: Record<NativeFormat, number[]> = {
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-// Prepares both formats of a film with the native renderer: its emitter and loader must accept the film.
-async function assertNativePrepares(ctx: JourneyContext, film: Film, slug: string): Promise<void> {
-  const never = new AbortController().signal;
-  for (const format of ["long", "reel"] as const) {
-    const renderer = createNativeRenderer();
-    const out = path.join(ctx.workDir, slug, "renders", `${format}.mp4`);
-    await renderer.prepare!({ film, format, outPath: out, profile: "draft" }, { signal: never, forceSignal: never, onOutput: () => {} });
-    await renderer.cleanup?.();
-  }
-}
-
-// Holds every listed frame of both formats to its native golden and returns the ones that changed (each frame and its golden kept).
-function framesChanged(ctx: JourneyContext, film: Film, slug: string, frames: Record<NativeFormat, number[]>): string[] {
-  const changed: string[] = [];
-  for (const format of ["long", "reel"] as const) {
-    const staged = stageNativePackage(film, format, path.join(ctx.workDir, slug, `pkg-${format}`), { pictureOnly: true });
-    for (const frame of frames[format]) {
-      const problem = matchNativeGolden(ctx, `footage-stages/${slug}-${format}-${frame}`, (out) => renderNativeFrame(staged, format, frame, out));
-      if (problem) changed.push(problem);
-    }
-  }
-  return changed;
-}
-
 journey("footage stages: a footage hero on an anchored panel is drawn natively over a scene and over a node graph and matches its native goldens", async (ctx) => {
   if (skip) return;
   const changed: string[] = [];
@@ -60,7 +33,7 @@ journey("footage stages: a footage hero on an anchored panel is drawn natively o
     assert.ok(film, `the ${slug} fixture package is missing`);
     // The native renderer prepares the film (its emitter and loader accept it): before P2.7c a footage hero on an anchor stage sent the film to Remotion.
     await assertNativePrepares(ctx, film, slug);
-    changed.push(...framesChanged(ctx, film, slug, ANCHOR_FRAMES));
+    changed.push(...goldenFramesChanged(ctx, film, `footage-stages/${slug}-`, ANCHOR_FRAMES, slug));
   }
   assert.deepEqual(changed, [], `native frames that no longer match their native goldens:\n${changed.join("\n")}`);
 });
