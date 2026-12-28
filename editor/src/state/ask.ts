@@ -72,11 +72,6 @@ export function answerOf<T>(answer: Reply<T>, own?: OwnSentence): T & { error?: 
   return answer.data;
 }
 
-/** The sentence the Cinema panels show for an answer that is no good: what the server said went wrong, or the HTTP status. */
-export function httpSentence(status: number, answer: { error?: string }): string {
-  return answer.error ?? `HTTP ${status}`;
-}
-
 /** Sends one request; answers with what came back, or throws the sentence that says why not. */
 export async function send<T>(path: string, init?: RequestInit, own?: OwnSentence): Promise<T & { error?: string }> {
   return answerOf(await reply<T>(path, init), own);
