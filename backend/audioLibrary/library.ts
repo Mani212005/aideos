@@ -260,8 +260,8 @@ export async function fetchAudioItem(
   const filename = getAudioItemFilename(item);
   const targetPath = path.join(cacheDir, filename);
 
-  // Check if file is already present with matching hash
-  if (fs.existsSync(targetPath) && !options.force) {
+  // Check if file is already present with matching hash (a manual item cannot be fetched again, so --force does not reach it)
+  if (fs.existsSync(targetPath) && (!options.force || item.url === null)) {
     const existingSha256 = sha256File(targetPath);
     if (existingSha256 === item.sha256) {
       return {
@@ -277,19 +277,6 @@ export async function fetchAudioItem(
 
   // Handle manual items where url is null
   if (item.url === null) {
-    if (fs.existsSync(targetPath)) {
-      const existingSha256 = sha256File(targetPath);
-      if (existingSha256 === item.sha256) {
-        return {
-          id: item.id,
-          filename,
-          status: "skipped",
-          bytes: item.bytes,
-          sha256: item.sha256,
-          message: "manual item already present in cache",
-        };
-      }
-    }
     return {
       id: item.id,
       filename,
