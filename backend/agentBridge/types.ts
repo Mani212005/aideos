@@ -7,10 +7,6 @@
 import type { Film } from "../../src/dl/schema";
 
 export type AgentEventType =
-  | "auto_build_scenes"
-  | "voiceover_ready"
-  | "ai_edit"
-  | "custom_directive"
   | "design_film"
   | "reel_cut";
 

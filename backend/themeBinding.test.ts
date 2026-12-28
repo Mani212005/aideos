@@ -95,9 +95,9 @@ test("themeBinding: an old film that still carries the narrator archetype opens 
 test("themeBinding: the chosen accent is in the project context and every agent task prompt", () => {
   const film = themedFilm(ORANGE, "smooth-dark");
   withPackage("theme-bound", film, () => {
-    const ctx = buildTaskContext({ eventType: "auto_build_scenes", filmId: "theme-bound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-bound" });
     assert.deepEqual(ctx.theme, { background: "smooth-dark", accent: ORANGE });
-    for (const eventType of ["auto_build_scenes", "design_film", "custom_directive"] as const) {
+    for (const eventType of ["design_film"] as const) {
       const prompt = buildDirectingPrompt({ eventType, filmId: "theme-bound" });
       assert.ok(prompt.includes(ORANGE), `${eventType} prompt must name the chosen accent`);
       assert.ok(prompt.includes("Smooth Dark"), `${eventType} prompt must name the chosen theme`);
@@ -111,9 +111,9 @@ test("themeBinding: a project with no chosen accent gets no theme paragraph rath
   const film = themedFilm(ORANGE);
   delete film.theme.accent;
   withPackage("theme-unbound", film, () => {
-    const ctx = buildTaskContext({ eventType: "auto_build_scenes", filmId: "theme-unbound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-unbound" });
     assert.equal(ctx.theme, null);
-    assert.ok(!buildDirectingPrompt({ eventType: "auto_build_scenes", filmId: "theme-unbound" }).includes("Theme (binding)"));
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-unbound" }).includes("Theme (binding)"));
   });
   assert.equal(themeDirective(null), "");
 });
@@ -177,9 +177,9 @@ test("themeBinding: a legacy project carrying the old purple default without the
   assert.equal(ruleFindings(legacy, "accent", { lookPlan: otherPlan }).length, 0);
   withPackage("theme-legacy", legacy, () => {
     assert.ok(readFilm("theme-legacy"), "the legacy package still reads");
-    const ctx = buildTaskContext({ eventType: "auto_build_scenes", filmId: "theme-legacy" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-legacy" });
     assert.equal(ctx.theme, null);
-    for (const eventType of ["auto_build_scenes", "design_film"] as const) {
+    for (const eventType of ["design_film"] as const) {
       assert.ok(!buildDirectingPrompt({ eventType, filmId: "theme-legacy" }).includes("Theme (binding)"), `${eventType} prompt carries no binding paragraph`);
     }
   });

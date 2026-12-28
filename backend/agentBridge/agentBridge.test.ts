@@ -11,12 +11,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { filmGuide } from "../filmGuide";
 import {
   TaskQueue,
   taskQueue,
   buildTaskContext,
-  buildDirectingPrompt,
   writeFirstmateInboxMessage,
   dispatchTask,
   type AgentTask,
@@ -33,7 +31,7 @@ test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
   };
 
   const task = queue.createTask({
-    eventType: "auto_build_scenes",
+    eventType: "design_film",
     filmId: "test-slug",
     filmTitle: "Test Film",
     prompt: "Directing prompt for test",
@@ -54,7 +52,7 @@ test("TaskQueue creates, stores, and retrieves tasks with rich context", () => {
 test("TaskQueue lists pending tasks with optional slug filtering", () => {
   const queue = new TaskQueue();
   const t1 = queue.createTask({
-    eventType: "auto_build_scenes",
+    eventType: "design_film",
     filmId: "film-a",
     filmTitle: "Film A",
     prompt: "Prompt A",
@@ -62,7 +60,7 @@ test("TaskQueue lists pending tasks with optional slug filtering", () => {
     dispatchedChannels: ["mcp_queue"],
   });
   queue.createTask({
-    eventType: "voiceover_ready",
+    eventType: "reel_cut",
     filmId: "film-b",
     filmTitle: "Film B",
     prompt: "Prompt B",
@@ -81,7 +79,7 @@ test("TaskQueue lists pending tasks with optional slug filtering", () => {
 test("TaskQueue transitions status cleanly across the full lifecycle", () => {
   const queue = new TaskQueue();
   const task = queue.createTask({
-    eventType: "custom_directive",
+    eventType: "design_film",
     filmId: "film-lifecycle",
     filmTitle: "Lifecycle Test",
     prompt: "Test lifecycle",
@@ -116,7 +114,7 @@ test("TaskQueue emits lifecycle events to registered listeners", () => {
   });
 
   const task = queue.createTask({
-    eventType: "auto_build_scenes",
+    eventType: "design_film",
     filmId: "film-listener",
     filmTitle: "Listener Test",
     prompt: "Listener prompt",
@@ -137,7 +135,7 @@ test("TaskQueue emits lifecycle events to registered listeners", () => {
 
 test("buildTaskContext resolves existing video package files", () => {
   const context = buildTaskContext({
-    eventType: "auto_build_scenes",
+    eventType: "design_film",
     filmId: "sample-explainer",
     filmTitle: "Sample Explainer",
   });
@@ -157,34 +155,11 @@ test("buildTaskContext reports a voiceover word file it cannot parse instead of 
   fs.writeFileSync(path.join(pkg, "voiceover_words.json"), "{not json", "utf8");
   const warn = t.mock.method(console, "warn", () => {});
 
-  const context = buildTaskContext({ eventType: "auto_build_scenes", filmId: "words-film", filmTitle: "Words Film" }, root);
+  const context = buildTaskContext({ eventType: "design_film", filmId: "words-film", filmTitle: "Words Film" }, root);
 
   assert.equal(context.voiceoverWords, undefined);
   assert.equal(warn.mock.callCount(), 1);
   assert.match(String(warn.mock.calls[0].arguments[0]), /voiceover word timings for "words-film"/);
-});
-
-test("buildDirectingPrompt formats structured markdown with package refs and rules", () => {
-  const prompt = buildDirectingPrompt({
-    eventType: "auto_build_scenes",
-    filmId: "why-dit-replaced-unet",
-    filmTitle: "Why DiT Replaced U-Net",
-    durationSec: 64.5,
-    shotCount: 8,
-  });
-
-  assert.ok(prompt.includes("🎬 [Aideos Studio Auto-Prompter]"));
-  assert.ok(prompt.includes('for "Why DiT Replaced U-Net" (why-dit-replaced-unet)'));
-  assert.ok(prompt.includes("videos/why-dit-replaced-unet/script.md"));
-  assert.ok(prompt.includes("videos/why-dit-replaced-unet/film.json"));
-  assert.ok(prompt.includes("videos/why-dit-replaced-unet/voiceover.wav"));
-  assert.doesNotMatch(prompt, /DIRECTOR_GUIDE/, "the Studio agent cannot open the guide, so its look brief carries the text");
-  assert.ok(prompt.includes(filmGuide()), "directing prompt carries the film guide text");
-  assert.ok(prompt.includes("npm run validate:film videos/why-dit-replaced-unet/film.json"));
-  assert.ok(prompt.indexOf("Look task first") < prompt.indexOf("Design task second"));
-  assert.ok(prompt.includes("aideos look check why-dit-replaced-unet"));
-  assert.doesNotMatch(prompt, /canvas stations/);
-  assert.doesNotMatch(prompt, /rotate visual devices/);
 });
 
 test("writeFirstmateInboxMessage writes sequential message files to configured target directory", () => {
@@ -193,7 +168,7 @@ test("writeFirstmateInboxMessage writes sequential message files to configured t
   try {
     const fakeTask = {
       id: "task-test-1",
-      eventType: "auto_build_scenes" as const,
+      eventType: "design_film" as const,
       filmId: "test-slug",
       filmTitle: "Test Film",
       prompt: "Test Directing Prompt Content",
@@ -218,7 +193,7 @@ test("writeFirstmateInboxMessage writes sequential message files to configured t
     assert.equal(path.basename(res1.filePath), "001.msg");
 
     const content1 = fs.readFileSync(res1.filePath, "utf8");
-    assert.ok(content1.includes("# Aideos Studio Task Directive: auto_build_scenes"));
+    assert.ok(content1.includes("# Aideos Studio Task Directive: design_film"));
     assert.ok(content1.includes("**Task ID:** task-test-1"));
     assert.ok(content1.includes("Test Directing Prompt Content"));
     assert.ok(content1.includes("videos/test-slug/film.json"));
@@ -243,7 +218,7 @@ test("writeFirstmateInboxMessage degrades cleanly when no inbox directory is con
   try {
     const fakeTask: AgentTask = {
       id: "task-test-degrade",
-      eventType: "voiceover_ready",
+      eventType: "reel_cut",
       filmId: "test-slug",
       filmTitle: "Test Film",
       prompt: "Prompt",
@@ -268,7 +243,7 @@ test("dispatchTask writes authentic generated task ID to Firstmate inbox message
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-dispatch-inbox-"));
   try {
     const res = await dispatchTask({
-      eventType: "auto_build_scenes",
+      eventType: "design_film",
       filmId: "inbox-task-test",
       filmTitle: "Inbox Task Test",
       inboxDir: tempDir,
@@ -296,7 +271,7 @@ test("dispatchTask writes authentic generated task ID to Firstmate inbox message
 test("buildTaskContext handles non-conforming film identifiers without throwing exceptions", () => {
   assert.doesNotThrow(() => {
     const context = buildTaskContext({
-      eventType: "auto_build_scenes",
+      eventType: "design_film",
       filmId: "Invalid Slug With Spaces & UPPERCASE!",
       filmTitle: "Non Conforming Film",
     });
