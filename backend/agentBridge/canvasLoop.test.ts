@@ -8,9 +8,6 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { Film, Shot } from "../../src/dl/schema";
 import {
   dispatchTask,
@@ -70,49 +67,35 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
 
 test("Surface 1: Canvas node additions dispatch to Agent Bridge with full context", async () => {
   const film = createTestFilm("canvas-add-node-film");
-  const tempInbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-canvas-inbox-"));
+  const actionDesc = 'User added canvas node "node-3" at (700, 100)';
+  const updatedFilm: Film = {
+    ...film,
+    canvas: {
+      ...film.canvas,
+      nodes: [
+        ...film.canvas.nodes,
+        { id: "node-3", label: "New Node", x: 700, y: 100, w: 200, h: 80 },
+      ],
+    },
+  };
 
-  try {
-    const actionDesc = 'User added canvas node "node-3" at (700, 100)';
-    const updatedFilm: Film = {
-      ...film,
-      canvas: {
-        ...film.canvas,
-        nodes: [
-          ...film.canvas.nodes,
-          { id: "node-3", label: "New Node", x: 700, y: 100, w: 200, h: 80 },
-        ],
-      },
-    };
+  const dispatch = await dispatchTask({
+    eventType: "design_film",
+    filmId: updatedFilm.id,
+    filmTitle: updatedFilm.title,
+    customInstruction: actionDesc,
+    metadata: { action: "add_node", nodeId: "node-3", totalNodes: 3 },
+  });
 
-    const dispatch = await dispatchTask({
-      eventType: "design_film",
-      filmId: updatedFilm.id,
-      filmTitle: updatedFilm.title,
-      customInstruction: actionDesc,
-      inboxDir: tempInbox,
-      metadata: { action: "add_node", nodeId: "node-3", totalNodes: 3 },
-    });
+  assert.ok(dispatch.ok);
+  assert.equal(dispatch.task.eventType, "design_film");
+  assert.equal(dispatch.task.filmId, film.id);
+  assert.ok(dispatch.prompt.includes("User added canvas node"));
 
-    assert.ok(dispatch.ok);
-    assert.equal(dispatch.task.eventType, "design_film");
-    assert.equal(dispatch.task.filmId, film.id);
-    assert.ok(dispatch.prompt.includes("User added canvas node"));
-
-    // Verify task in TaskQueue
-    const queuedTask = taskQueue.getTask(dispatch.taskId);
-    assert.ok(queuedTask);
-    assert.equal(queuedTask.status, "pending");
-
-    // Verify Firstmate inbox message was written
-    const inboxFiles = fs.readdirSync(tempInbox);
-    assert.equal(inboxFiles.length, 1);
-    const content = fs.readFileSync(path.join(tempInbox, inboxFiles[0]), "utf8");
-    assert.ok(content.includes("design_film"));
-    assert.ok(content.includes(film.id));
-  } finally {
-    fs.rmSync(tempInbox, { recursive: true, force: true });
-  }
+  // Verify task in TaskQueue
+  const queuedTask = taskQueue.getTask(dispatch.taskId);
+  assert.ok(queuedTask);
+  assert.equal(queuedTask.status, "pending");
 });
 
 test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all subscribers in real time", () => {

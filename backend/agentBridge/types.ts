@@ -17,7 +17,6 @@ export type AgentTaskStatus =
   | "failed";
 
 export type DispatchChannel =
-  | "firstmate_inbox"
   | "mcp_queue"
   | "agent_run";
 
@@ -55,7 +54,6 @@ export interface AgentTask {
   result?: any;
   error?: string;
   dispatchedChannels: DispatchChannel[];
-  inboxMessagePath?: string;
 }
 
 export interface DispatchOptions {
@@ -68,7 +66,6 @@ export interface DispatchOptions {
   shotCount?: number;
   customInstruction?: string;
   metadata?: Record<string, any>;
-  inboxDir?: string;
 }
 
 export interface DispatchResult {
@@ -76,7 +73,6 @@ export interface DispatchResult {
   taskId: string;
   task: AgentTask;
   channels: DispatchChannel[];
-  inboxMessagePath?: string;
   prompt: string;
   message: string;
 }
