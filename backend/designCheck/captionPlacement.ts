@@ -12,6 +12,9 @@ import { measureCaptionWordsAsync, measuredCaptionPhrases, needsCaptionWidths } 
 import {
   CAPTION_FRAMES,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
+  DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
+  MIN_CAPTION_WIDTH,
+  captionBounds,
   captionCardRect,
   captionRectsOverlap,
   resolveCaptionPlacement,
@@ -38,6 +41,35 @@ export function applyCaptionPlacementDraft(requestedFilm: Film, activeFilm: Film
     }),
   };
 }
+// Formats the allowed placement range and nearest safe position for an out-of-bounds caption card.
+function formatCaptionBoundsHint(
+  entry: { x: number; y: number; w?: number },
+  safe: { x: number; y: number; w?: number },
+  format: "long" | "reel",
+  width: number,
+  height: number,
+): string {
+  const fmt = (n: number) => n.toFixed(2);
+  const effectiveW = entry.w ?? DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
+  const bounds = captionBounds(
+    format,
+    width,
+    height,
+    effectiveW,
+    safe.y,
+    entry.w === undefined ? 0 : MIN_CAPTION_WIDTH[format],
+  );
+  const left = bounds.minX - bounds.w / 2;
+  const right = bounds.maxX + bounds.w / 2;
+  const maxWAtX = 2 * Math.min(entry.x - left, right - entry.x);
+  const keepXNote =
+    Math.abs(safe.x - entry.x) > 1e-6 && maxWAtX + 1e-6 >= MIN_CAPTION_WIDTH[format]
+      ? `, or keep x=${fmt(entry.x)} with w <= ${fmt(Math.min(bounds.maxW, maxWAtX))}`
+      : "";
+  const safePlace = `x=${fmt(safe.x)}, y=${fmt(safe.y)}${safe.w !== undefined ? `, w=${fmt(safe.w)}` : ""}`;
+  return `allowed x ${fmt(bounds.minX)}..${fmt(bounds.maxX)}, y ${fmt(bounds.minY)}..${fmt(bounds.maxY)}, w ${fmt(MIN_CAPTION_WIDTH[format])}..${fmt(bounds.maxW)}; nearest safe place: ${safePlace}${keepXNote}`;
+}
+
 // Reports unsafe explicit entries and stage art that occupies an owner's placed card.
 export function checkCaptionPlacements(
   film: Film,
@@ -90,7 +122,7 @@ export function checkCaptionPlacements(
           severity: "error",
           where: `${where} / ${format}`,
           message:
-            "caption card is outside the format bounds or width limits; reset it or move and resize it inside the safe area.",
+            `caption card is outside the format bounds or width limits (${formatCaptionBoundsHint(entry, safe, format, width, height)}); reset it or move and resize it inside the safe area.`,
         });
     }
     const phrases = measuredCaptionPhrases({ film, timeline, words, fps: timingFilm.fps, format, width, height });
