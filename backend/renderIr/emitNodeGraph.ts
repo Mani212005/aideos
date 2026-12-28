@@ -9,7 +9,7 @@ import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { stageCenterY } from "../../src/dl/fullScreenHeroLayout";
 import type { Film, Shot } from "../../src/dl/schema";
 import { accentAt } from "../../src/dl/tokens";
-import { cssColor, linearKeyframes } from "./irValues";
+import { cssColor, linearKeyframes, snapBox } from "./irValues";
 import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
 import type { LineMetrics, MeasureRun } from "./emitTypes";
 
@@ -431,8 +431,7 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
 
     // The tag chip and the beacon, centred in the tag row.
     // Blink paints a box at whole pixels (its edges rounded), so the chip's fractional width (its text run) is snapped.
-    const snap = (b: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.x + b.w) - Math.round(b.x), h: Math.round(b.y + b.h) - Math.round(b.y) });
-    const chipBox = snap({ x: contentX, y: tops[0] + (rowH - chipH) / 2, w: chipW, h: chipH });
+    const chipBox = snapBox(contentX, tops[0] + (rowH - chipH) / 2, chipW, chipH);
     parts.push(`<rect id="${id(`${p}-chip`)}" ${rect(chipBox, 6)} fill="#FFFFFF" fill-opacity="1"/>`);
     colorTrack(`${p}-chip`, "fill", (f) => (live(node.id, f) ? accentAt(accent, 0.16) : "rgba(255, 255, 255, 0.06)"));
     const chipBorder = { x: chipBox.x + 0.5, y: chipBox.y + 0.5, w: chipBox.w - 1, h: chipBox.h - 1 };

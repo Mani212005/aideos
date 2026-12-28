@@ -9,7 +9,8 @@ import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { prettyLines, type WordPosition } from "./bodyWrap";
 import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
-import { motionTrack, progressAt, sansId, type LayoutCtx } from "./emitCard";
+import { progressAt, sansId, type LayoutCtx } from "./emitCard";
+import { motionTrack } from "./irValues";
 
 /** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
 function collapseCssSpace(text: string): string {

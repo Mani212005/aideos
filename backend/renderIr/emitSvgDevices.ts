@@ -7,8 +7,8 @@
 import { SERIF } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Keyframe, Node } from "./schema";
-import { rgbHex } from "./irValues";
-import { monoId, motionTrack, progressAt, snapBox, wrapCaption, type LayoutCtx } from "./emitCard";
+import { motionTrack, rgbHex, snapBox } from "./irValues";
+import { monoId, progressAt, wrapCaption, type LayoutCtx } from "./emitCard";
 import { plotAsset, PLOT_HEIGHT, PLOT_WIDTH, type PlotBlock } from "./emitPlot";
 import { scaleBarAsset, SCALE_BAR_HEIGHT, SCALE_BAR_WIDTH, type ScaleBarBlock } from "./emitScaleBar";
 import { attentionArcsAsset, ATTENTION_ARCS_HEIGHT, ATTENTION_ARCS_WIDTH, type AttentionArcsBlock } from "./emitAttentionArcs";
