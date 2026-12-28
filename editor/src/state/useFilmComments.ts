@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx, editor/src/screens/EditStage.tsx, editor/src/components/comments/*.tsx, editor/src/components/timeline/CalmTimeline.tsx, editor/src/components/chat/FilmChat.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CommentSpot, FilmComment } from "../../../backend/studioChat/types";
 import type { Film } from "../../../src/dl/schema";
 import { filmPicture } from "../components/chat/pictures";
@@ -146,7 +146,7 @@ export function useFilmComments({ film, chat, frame, playing, lastFrame, format,
     begin(from, { toSec, spot: { kind: "whole" } }, write);
   };
 
-  const cancel = useCallback(() => setDraft(null), []);
+  const cancel = () => setDraft(null);
   const startMarking = () => {
     const from = frame >= lastFrame - 1 ? 0 : frame;
     setDraft(null);
@@ -214,7 +214,7 @@ export function useFilmComments({ film, chat, frame, playing, lastFrame, format,
   return {
     filmId, scenes, words, all, waiting, unreadable: chat.commentsUnreadable, here, free: !chat.messages.some(({ state }) => state === "working" || state === "waiting"),
     draft, place, onMoment, onPart, grow, part, marking: markFrom !== null, startMarking, stopMarking,
-    write: useCallback((text: string) => setDraft((now) => (now ? { ...now, text } : now)), []), save, cancel, opened, close: () => setOpenId(null), show,
+    write: (text: string) => setDraft((now) => (now ? { ...now, text } : now)), save, cancel, opened, close: () => setOpenId(null), show,
     edit: chat.editComment, remove: chat.deleteComment, setDone: chat.setCommentDone, send,
   };
 }

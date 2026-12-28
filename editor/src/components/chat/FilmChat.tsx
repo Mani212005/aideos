@@ -10,7 +10,8 @@ import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import { agentName, chatSeat, type AgentStatus } from "../../state/useAgentStatus";
-import { SeatPicker, type Seat } from "../team/SeatPicker";
+import { SeatPicker } from "../team/SeatPicker";
+import type { Seat } from "../../../../backend/team/types";
 import { inSentence, whyNot } from "../team/teamWords";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Goldfish } from "../Goldfish";
