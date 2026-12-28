@@ -103,7 +103,7 @@ export function describeLines(lines: LineToRecord[]): string {
 }
 
 // Reads a JSON file, or undefined when it is missing or unreadable.
-function readJson<T>(file: string): T | undefined {
+export function readJson<T>(file: string): T | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as T;
   } catch {

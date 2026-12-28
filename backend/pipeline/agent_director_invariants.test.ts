@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileFilmFromScreenplayAsync } from "./design";
-import type { SegmentAudioInfo } from "../audio";
+import type { SegmentAudioInfo } from "../pcm";
 
 test("Agent Director: compiles 67-beat script across 16 sections without invariant violations", async () => {
   // Generate a realistic 67-beat script spanning 16 sections (13*4 + 3*5 = 67)
