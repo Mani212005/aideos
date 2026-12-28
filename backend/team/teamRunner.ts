@@ -21,7 +21,7 @@ import { recordingsNote, refuseYes, scriptQuestion, scriptStop } from "./scriptS
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
 import { JOB_LABEL, type FilmCheck, type ScriptStop, type Seat, type Work } from "./types";
-import { copiesOf, isUnfinished, loadWork, saveWork, unbuiltOf } from "./workStore";
+import { copiesOf, isUnfinished, loadWork, saveWork, STUDIO_CLOSED, unbuiltOf } from "./workStore";
 
 /** The most lines one job hands to the next; empty ones do not count. */
 const HAND_OVER_LINES = 10;
@@ -532,8 +532,23 @@ export class TeamRunner {
       tasks = loadWork(this.deps.teams.folder(film), new Date().toISOString()).map((work) => ({ film, work, seen: new Map() }));
       this.tasks.set(film, tasks);
       for (const task of tasks) this.afterKill(task);
+      this.askForRecording(tasks);
     }
     return tasks;
+  }
+
+  // Puts the question about the owner's recordings back where the closing of the Studio took it away, so they can use one at once. The Lead then goes on with its whole order, for its session is gone.
+  private askForRecording(tasks: Task[]): void {
+    const lead = tasks.filter(({ work }) => work.job === "orchestrator").pop();
+    if (lead?.work.state !== "stopped" || !lead.work.result?.startsWith(STUDIO_CLOSED)) return;
+    try {
+      if (!scriptStop(lead.film).takes) return;
+      delete lead.work.result;
+      delete lead.work.endedAt;
+      this.askAboutScript(lead);
+    } catch (error) {
+      console.error(`[team] could not look for recordings of ${lead.film}`, error);
+    }
   }
 
   // Puts right what a Studio that was killed left half done: a design no build has used goes back, as at every other end of a turn.

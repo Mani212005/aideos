@@ -17,7 +17,7 @@ import { buildDesign } from "../designSpec/build";
 import { decodeWav, encodeWav } from "../pcm";
 import { FILMS_DIR, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { attachVoiceBoothTake } from "../preview/voiceBoothRoutes";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { createFakeVcdFetch } from "../testSupport/fakeVcd";
 import { runFixtureProduction } from "../testSupport/fixtureProduction";

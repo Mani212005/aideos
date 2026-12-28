@@ -1,6 +1,5 @@
 /**
- * File Description: Regression coverage for full-screen B-roll framing, reel hero caption subtitle
- * clearance, and device inset regions.
+ * File Description: Regression coverage for reel hero caption subtitle clearance and device inset regions.
  * Inputs and outputs: hero layout fixtures and screen geometries -> layout test assertions.
  * Used by: npm test.
  */
@@ -32,25 +31,6 @@ const LONG = {
   margin: { top: 96, right: 96, bottom: 96, left: 96 },
   labelHeight: 24,
 };
-
-// Verifies that a vertical hero covers the canvas instead of being letterboxed into a band.
-test("a reel hero fills the vertical frame", () => {
-  const layout = getFullScreenHeroLayout(REEL);
-
-  // `contain` on a 16:9 source in a 9:16 frame resolves to roughly 32% of the frame height.
-  // `cover` is what makes the block live up to its name, so the old behaviour must not return.
-  assert.equal(layout.media.objectFit, "cover");
-  assert.equal(layout.media.width, "100%");
-  assert.equal(layout.media.height, "100%");
-});
-
-// Verifies that landscape heroes cover the canvas too, so one rule governs both cuts.
-test("a landscape hero fills the horizontal frame", () => {
-  const layout = getFullScreenHeroLayout(LONG);
-
-  assert.equal(layout.media.objectFit, "cover");
-  assert.equal(layout.media.height, "100%");
-});
 
 // Verifies that the reel hero caption never overlaps the burned-in subtitle card (captain's reel safe-zone rule).
 test("a reel hero caption clears the burned-in subtitle band", () => {

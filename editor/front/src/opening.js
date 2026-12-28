@@ -12,7 +12,7 @@ import { starFilm } from './starFilm.js';
 import { V, DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
 const pg = page();
 if (!document.documentElement.classList.contains('flat')) {
-  const s = stage({ dpr: 1.5 });
+  const s = stage();
   s.r.domElement.addEventListener('webglcontextlost', () => document.documentElement.classList.add('flat'));
   const r = s.r;
   const sc = new T.Scene();
@@ -26,7 +26,7 @@ if (!document.documentElement.classList.contains('flat')) {
   const LAST = AT.rooms + AT.step * 6;
   // What happens to the example idea in each room.
   const WAVE = '00976686399667557665442034666185565641346623';
-  const bars = (s, f = (x) => x) => [...s].map((h, i) => `<i style="height:${8 + f(+h, i) * 10}%"></i>`).join('');
+  const bars = (s) => [...s].map((h) => `<i style="height:${8 + +h * 10}%"></i>`).join('');
   const LINE = 'Air bounces blue the most.';
   const words = LINE.split(' ')
     .map((w, i) => `<b style="--i:${i}">${w}</b>`)
@@ -57,7 +57,7 @@ if (!document.documentElement.classList.contains('flat')) {
     new T.ShaderMaterial({
       glslVersion: T.GLSL3,
       depthWrite: false,
-      uniforms: { ...L, id: { value: 0 }, sm: { value: V(0, 0) } },
+      uniforms: { ...L, id: { value: 0 } },
       vertexShader: VS,
       fragmentShader: `${OUT}uniform float time;
 uniform vec3 fl;${NOISE}
@@ -131,7 +131,7 @@ float rg=${h.toFixed(2)}+(fb(vec2(x*2.,.5))-.45)*${(i === 2 ? 2.2 : 8.5).toFixed
 if(P.y>rg)discard;
 float d=rg-P.y,w=fb(P.xy*vec2(.8,1.1)+${sd}),sl=fb(vec2(P.x*.9+P.y*.7,P.y*1.5)+${sd});
 vec3 c=mix(vec3(${a}),vec3(.07,.17,.46),smoothstep(0.,6.,d)*.6);
-float sn=smoothstep(.47,.53,sl+.16-d*.10)*step(.0,1.);
+float sn=smoothstep(.47,.53,sl+.16-d*.10);
 c=mix(c,vec3(${b}),sn*.85);
 c*=.72+.5*w;
 c*=1.-.35*smoothstep(.16,.0,d);
@@ -182,7 +182,6 @@ c*=mix(.42,1.,ao);`,
   FR.add(GLOW);
   const H = new T.Group();
   H.position.set(3.1, 0, 0);
-  H.rotation.y = 0.0;
   sc.add(H);
   {
     const w = 2.3;
@@ -505,7 +504,6 @@ o0=vec4(vec3(.30,.42,.80),a*.62);
 o1=vec4(0.);
 }`,
     });
-    m.blending = T.NormalBlending;
     const o = add(new T.PlaneGeometry(1, 1), m, 0, 0, -1.4);
     o.renderOrder = 5;
     smoke.push(o);
@@ -649,8 +647,8 @@ o1=vec4(0.);
   const aim = V(0, 0);
   const bw0 = bulbs.map((b) => b.clone());
   // Handwritten notes stay with the thing they belong to.
-  const tag = (cls, html, el = 'span') => {
-    const e = document.createElement(el);
+  const tag = (cls, html) => {
+    const e = document.createElement('span');
     e.className = 'nt ' + cls;
     e.innerHTML = html;
     $('.stage').append(e);
@@ -913,8 +911,7 @@ o1=vec4(0.);
     const live = so > 0.002;
     pc.style.opacity = so;
     pc.style.visibility = live ? 'visible' : 'hidden';
-    const big = big0;
-    const now = live ? 1 + (big > 0) : 0;
+    const now = live ? 1 + (big0 > 0) : 0;
     if (now !== playing) {
       const [a, b] = pv;
       if (now === 2) {
@@ -925,8 +922,8 @@ o1=vec4(0.);
       [a, b].forEach((v, i) => (now === i + 1 ? play(v) : pause(v)));
       playing = now;
     }
-    pv[1].style.opacity = big;
-    $('.ask3').classList.toggle('done', big > 0.5);
+    pv[1].style.opacity = big0;
+    $('.ask3').classList.toggle('done', big0 > 0.5);
     // The stars become the film, and its light falls on the house.
     const roll = p > AT.studio + 0.7;
     if (roll !== rolling) {

@@ -105,7 +105,7 @@ export function isDocFile(file) {
 }
 
 // Computes a rule-based PR risk label (High, Medium, Low) and reasons in shadow mode.
-export function computeRisk({ event, files, error, threshold = MAX_FILES_THRESHOLD }) {
+export function computeRisk({ event, files, error }) {
   if (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     return {
@@ -130,8 +130,8 @@ export function computeRisk({ event, files, error, threshold = MAX_FILES_THRESHO
 
   const highReasons = [];
 
-  if (files.length > threshold) {
-    highReasons.push(`touches more than ${threshold} files (${files.length} changed)`);
+  if (files.length > MAX_FILES_THRESHOLD) {
+    highReasons.push(`touches more than ${MAX_FILES_THRESHOLD} files (${files.length} changed)`);
   }
 
   const renderFiles = files.filter(isRenderFile);

@@ -55,8 +55,6 @@ const LEGACY_ANY = [
   "backend/mcp/server.ts",
   "backend/timeline/{layer_manager,snap,updates}.ts",
   "editor/src/components/ScriptEditor.tsx",
-  // The Studio dev server predates the rule (26 `any` in 2400 lines); type them as its routes move to backend/server/routes.
-  "editor/vite.config.ts",
 ];
 
 /** The one module that may name a package's film.json. */

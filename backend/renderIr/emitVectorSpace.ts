@@ -1,7 +1,7 @@
 /**
  * File Description: Lowers the VectorSpace device (src/dl/devices.tsx `VectorSpace`, native serif slice) to one generated SVG asset in the device's own 520 x 320 units and the element tracks that animate it, for an svg node in the Render IR `/8` overlay. The asset carries the L-shaped axes, the points with their italic-serif labels, the one labelled arrow (a line drawn on by its dash offset, its head dot and its serif label shown once the draw passes 85%) and the mono axis labels. Chrome draws the arrow with `pathLength={1}`: the asset dashes it by its real length and offsets it by that length times `1 - EXPO(p)`, the same visible fraction. Pure: no I/O.
  * Inputs and outputs: a VectorSpace block, the theme colours, the device's sweep and the svg element's box in device units -> the SVG text (clipped to that box, as Chrome clips an svg element), its element ids and the element tracks.
- * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
+ * Used by: backend/renderIr/emit.ts (nativeSupport refusals), backend/renderIr/emitSvgDevices.ts (the device of a text card or an inset panel).
  */
 
 import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";

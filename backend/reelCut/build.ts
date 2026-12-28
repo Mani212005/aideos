@@ -11,7 +11,8 @@ import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { keptOwnNarration, produceAudioPipeline, type ProduceAudioResult } from "../audio";
 import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer } from "../endCard/voice";
-import { checkFilmDesign, narratorContext, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP, type DesignFinding } from "../designCheck/designCheck";
+import { checkFilmDesign, narratorContext, type DesignFinding } from "../designCheck/designCheck";
+import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import { checkDesignAgainstLook } from "../designSpec/build";
 import { compileDesign } from "../designSpec/compile";
 import type { TimedWord } from "../pcm";
@@ -40,7 +41,7 @@ import { withLongEdits } from "../filmEdits";
 import { readUneditedFilm } from "../pipeline/filmStore";
 
 /** The design check's own camera limits, handed to the splice so a stretched glide is planned against the rule that will judge it. */
-const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: MAX_CAMERA_PAN_WIDTHS, panAccelWidthsPerSec2: MAX_CAMERA_PAN_ACCEL_WIDTHS, zoomStepPerFrame: MAX_CAMERA_ZOOM_STEP };
+const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: CAMERA_PAN_CEILING, panAccelWidthsPerSec2: CAMERA_PAN_ACCEL_CEILING, zoomStepPerFrame: CAMERA_ZOOM_STEP_CEILING };
 
 export interface ReelBuildStatus {
   state: "passed" | "failed";

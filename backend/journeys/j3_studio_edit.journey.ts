@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { journey } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";

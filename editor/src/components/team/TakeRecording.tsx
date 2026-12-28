@@ -61,7 +61,7 @@ export function TakeRecording({ filmId, takes, onRecordAgain }: TakeRecordingPro
   const [chosen, setChosen] = useState(takes[0].id);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const take = takes.find(({ id }) => id === chosen) ?? takes[0];
+  const take = takes.find(({ id, cleanedFrom }) => id === chosen || cleanedFrom === chosen) ?? takes[0];
   /** Takes the recording. The team's own list tells the rest: it goes on, or it still needs lines. */
   const use = async () => {
     setBusy(true);

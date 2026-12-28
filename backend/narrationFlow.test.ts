@@ -90,7 +90,7 @@ test("narration flow: detects a real 0.65 s mid-sentence gap fixture and compact
   // Reproduce the 1:41 mid-sentence stall: 2.0 s speech, 0.65 s silence mid-clause, 1.8 s speech.
   const broken = speechWithGap(2.0, 0.65, 1.8);
   const rawReport = checkNarrationFlow(broken, SR, [
-    { text: sentence, startSec: 0, endSec: broken.length / SR, segmentIndex: 0, sentenceIndex: 0 },
+    { text: sentence, startSec: 0, endSec: broken.length / SR, sentenceIndex: 0 },
   ]);
   assert.equal(rawReport.passed, false);
   assert.equal(rawReport.gaps.length, 1);
@@ -101,7 +101,7 @@ test("narration flow: detects a real 0.65 s mid-sentence gap fixture and compact
   const fixed = compactInternalPauses(broken, SR, { sentenceText: sentence });
   assert.ok(fixed.length < broken.length - Math.round(0.45 * SR), "excess mid-sentence dead air was removed");
   const fixedReport = checkNarrationFlow(fixed, SR, [
-    { text: sentence, startSec: 0, endSec: fixed.length / SR, segmentIndex: 0, sentenceIndex: 0 },
+    { text: sentence, startSec: 0, endSec: fixed.length / SR, sentenceIndex: 0 },
   ]);
   assert.equal(fixedReport.passed, true, fixedReport.summary);
 
@@ -120,14 +120,14 @@ test("compactInternalPauses: keeps a brief breath near a comma while capping 0.7
   const gaps = detectInSentenceAudioGaps(
     compacted,
     SR,
-    [{ text: withComma, startSec: 0, endSec: compacted.length / SR, segmentIndex: 0, sentenceIndex: 0 }],
+    [{ text: withComma, startSec: 0, endSec: compacted.length / SR, sentenceIndex: 0 }],
     0.15,
   );
   // A crisp clause breath (~0.22 s) survives, well under the 0.35 s flow gate.
   assert.equal(gaps.length, 1);
   assert.ok(gaps[0].durationSec >= 0.18 && gaps[0].durationSec <= 0.25, `expected ~0.22 s clause pause, got ${gaps[0].durationSec} s`);
   const report = checkNarrationFlow(compacted, SR, [
-    { text: withComma, startSec: 0, endSec: compacted.length / SR, segmentIndex: 0, sentenceIndex: 0 },
+    { text: withComma, startSec: 0, endSec: compacted.length / SR, sentenceIndex: 0 },
   ]);
   assert.equal(report.passed, true, report.summary);
 });

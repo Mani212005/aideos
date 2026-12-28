@@ -112,7 +112,7 @@ export function narrationLines(script: string): string[] {
 }
 
 // One line with single spaces, to compare what is said and not how it is wrapped.
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+export const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The lines a script speaks with single spaces, a plain story read the way the voice reads it. */
 export function scriptLines(script: string): string[] {

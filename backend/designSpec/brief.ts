@@ -11,7 +11,8 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { CAPTION_SAFE_SQUARE, FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "../sceneKit";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
-import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
+import { LOCKED_PALETTE } from "../designCheck/designCheck";
+import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import { designDir } from "./build";
 import { filmGuide } from "../filmGuide";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -26,6 +27,7 @@ import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
 import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
+import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
 
 
@@ -98,7 +100,7 @@ ${beats}
 ${captionLine(film)}
 - Headline cards are drawn across the middle, about y 860 to 1060 in the wide film.
 - A shot staged \`"inset"\` shows one device beside the scene, in a fixed region (${insetRegionNote()}, with the camera at rest). Keep artwork out of it while that shot plays.
-- The camera may travel ${Math.round(SCENE_SIZE.w * MAX_CAMERA_PAN_WIDTHS)} units a second, change zoom by ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * MAX_CAMERA_PAN_ACCEL_WIDTHS)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.
+- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.
 
 ## Drawing
 
@@ -145,6 +147,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film)));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(filmToPlan(filmId, film))));
   return file;
 }

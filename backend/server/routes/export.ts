@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's export routes: export jobs with their stop signals (start, current, state, cancel, download), the Check lens acceptance view of a posted film, and rendered videos under /api/downloads/.
  * Inputs and outputs: Incoming HTTP requests -> JSON replies or streamed videos, or false when the request is not one of these.
- * Used by: editor/vite.config.ts.
+ * Used by: editor/vite.config.ts (stopExportsOnExit), backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";

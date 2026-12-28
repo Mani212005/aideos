@@ -105,7 +105,14 @@ export async function teamDesk(t: test.TestContext, film: string, deps: Partial<
     const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(work.id))!;
     return { work, turn, call: turn.call };
   };
-  return { folder, store, owner, post, give, until, turns, runner, make };
+  // Lets a Lead give a job, and waits until its maker has it; returns it with a way to call its tools.
+  const giveFor = async (lead: { work: Work }, job: Parameters<typeof runner.give>[1], text: string) => {
+    const { id } = await runner.give(lead.work.id, job, text);
+    await until((all) => all.some((one) => one.id === id && one.state === "working"));
+    const turn = turns.find(({ mcpUrl }) => mcpUrl.endsWith(id))!;
+    return { work: runner.given(lead.work.id, id)!, turn, call: turn.call };
+  };
+  return { folder, store, owner, post, give, giveFor, until, turns, runner, make };
 }
 
 /** One MCP request, answered with its result or its HTTP refusal. */

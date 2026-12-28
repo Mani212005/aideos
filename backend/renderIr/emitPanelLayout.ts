@@ -1,7 +1,7 @@
 /**
  * File Description: The panel and stage boxes of the Render IR emitter: the inset panel (its fill and hairline border), the frame a shot's panel is laid out in, the content box of a panel and the column box a shot's blocks are laid out in, where an inset panel's content is centred, the open and close motion of an inset panel, and a shot's text-card box.
  * Inputs and outputs: a card's layout context (or a layout, a format and a stage) and the timed shot -> the panel's nodes, boxes and opacity tracks in Render IR pixels.
- * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards).
+ * Used by: backend/renderIr/emit.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the text cards), backend/renderIr/emitTokenStrip.ts and backend/renderIr/emitLayerStack.ts (panelColumnBox, for their width and height checks).
  */
 
 import type { Shot } from "../../src/dl/schema";

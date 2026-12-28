@@ -67,6 +67,8 @@ export interface RecordedTake {
   sec: number;
   /** How it begins, once its words were heard. */
   heard?: string;
+  /** The take of the same recording it stands for, when that was cleaned again. */
+  cleanedFrom?: string;
 }
 
 /** What stands between a new script and the rest of the work. */

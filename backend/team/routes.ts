@@ -1,12 +1,13 @@
 /**
  * File Description: The addresses of the team: who does which job in a film, where the team waits for the owner, the owner's usual team, and the work itself: give it, watch it, answer it, stop it, take it back. They answer only the Studio on the owner's own machine.
  * Inputs and outputs: requests to /api/films/:film/team, /api/films/:film/work and /api/team/usual -> JSON with the team or the work, a stream of the work list, or a plain { error } sentence.
- * Used by: editor/vite.config.ts, backend/team/team.test.ts.
+ * Used by: backend/server/studioServer.ts, backend/team/team.test.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { handleApprovalRoute } from "../filmApproval/routes";
+import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
@@ -14,10 +15,7 @@ import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStor
 import { JOBS } from "./types";
 
 /** What the team routes borrow from the Studio server. */
-interface TeamRouteDeps {
-  readBody: (req: IncomingMessage) => Promise<unknown>;
-  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
-  isLocal: (req: IncomingMessage) => boolean;
+interface TeamRouteDeps extends StudioRouteDeps {
   store?: TeamStore;
   runner?: TeamRunner;
 }

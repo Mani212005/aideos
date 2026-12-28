@@ -21,7 +21,6 @@ export interface RiskInput {
   event?: string;
   files?: string[] | null;
   error?: Error | string | null;
-  threshold?: number;
 }
 
 export interface RiskOutput {

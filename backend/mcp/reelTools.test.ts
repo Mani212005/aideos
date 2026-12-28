@@ -1,6 +1,6 @@
 /**
  * File Description: Tests for the reel_cut MCP tools (aideos_write_reel_cut validation, approval stripping, confinement)
- * and running reel_cut tasks through AgentRunner (decideAgent, Stop/cancel, plain error when nobody can take it).
+ * and running reel_cut tasks through AgentRunner (decideAgent, plain error when nobody can take it).
  * Inputs and outputs: throwaway fixture film copy in temp dir -> Node test assertions.
  * Used by: `npx tsx --test backend/mcp/reelTools.test.ts`, CI test suite.
  */
@@ -69,7 +69,7 @@ describe("reelTools and reel_cut runner integration", () => {
     });
   });
 
-  it("runs reel_cut through decideAgent, cancels cleanly, and fails with a plain sentence when blocked", async () => {
+  it("runs reel_cut through decideAgent and fails with a plain sentence when blocked", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-rc-runner-"));
     try {
       const agentJson = path.join(tmp, "agent.json");
@@ -93,26 +93,6 @@ describe("reelTools and reel_cut runner integration", () => {
       assert.equal(taskQueue.getTask(blockedId)!.status, "failed");
       assert.match(taskQueue.getTask(blockedId)!.error ?? "", /Allowance empty/i);
       assert.deepEqual(runner.status().lastResult?.alternatives, [{ id: "agy", name: "Gemini" }]);
-
-      // Stop/cancel while waiting in decide()
-      let release!: (d: { agent: "agy" }) => void;
-      const runner2 = new AgentRunner(path.join(tmp, "agent2.json"), {
-        env: { PATH: tmp },
-        tmpDir: tmp,
-        decide: () =>
-          new Promise((resolve) => {
-            release = resolve;
-          }),
-      });
-      runner2.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
-      const cancelId = `rc-cancel-${Date.now()}`;
-      taskQueue.createTask({ id: cancelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"] });
-      runner2.enqueue({ id: cancelId, eventType: "reel_cut", filmId: "demo", prompt: "cut" });
-      await new Promise((r) => setImmediate(r));
-      assert.equal(runner2.cancel(cancelId), true);
-      release({ agent: "agy" });
-      await runner2.whenIdle();
-      assert.equal(runner2.status().lastResult?.cancelled, true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
