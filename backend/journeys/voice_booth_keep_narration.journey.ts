@@ -1,6 +1,6 @@
 /**
  * File Description: Reproduces the owner's Voice Booth bug in real Chrome: recording takes while a film was open replaced that film's narration. The journey records two takes (a retake included) with synthetic audio, checks the open film's narration is untouched, then attaches with "Use for <film>" and checks the earlier narration is kept and stale captions are called out.
- * Inputs and outputs: a scratch copy of hello-scene with its own narration and captions, plus synthetic WAV takes uploaded through the Booth -> byte-level checks of voiceover.wav, reel/voiceover.wav, every take file and the visible Booth text.
+ * Inputs and outputs: a scratch copy of hello-scene with its own narration and captions, plus a synthetic microphone and WAV takes uploaded through the Booth -> byte-level checks of voiceover.wav, reel/voiceover.wav, every take file and the visible Booth text.
  * Used by: the test:journeys suite and CI journey shards (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
  */
 
@@ -69,6 +69,82 @@ async function waitForPreviewTake(page: StudioPage, previousId: string | null): 
   return match[1];
 }
 
+// Opens the fixture film, prepares a script and enters the first recording step.
+async function openRecordingStep(page: StudioPage, url: string): Promise<string | null> {
+  await page.goto(url);
+  await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
+  await page.goto(`${url}#look`);
+  await page.reload();
+  await page.waitFor(`document.body.innerText.includes("Scene 1") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
+  await page.clickButton("Voice Booth");
+  await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
+
+  // Before recording starts the Booth must say which film is open.
+  const banner = await page.eval<string | null>(`document.querySelector('[data-testid="vb-open-film"]')?.innerText ?? null`);
+
+  await page.focus("#vb-script-input");
+  await page.eval('document.querySelector("#vb-script-input").select()');
+  await page.typeText(SCRIPT);
+  await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Take 1") && !b.disabled)`, "the Start Take 1 button");
+  await page.clickButton("Start Take 1");
+  await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the take 1 recording step");
+  return banner;
+}
+
+journey("Voice Booth microphone records the selected deck and releases the stream on stop", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Voice Booth microphone journey");
+  if (!chrome) return;
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  fs.writeFileSync(path.join(film, "voiceover.wav"), syntheticTake(220));
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await openRecordingStep(page, server.url);
+    await page.clickButton("Scroll at a set speed");
+    // Supply a synthetic microphone and constant room readings during the first 18 frames.
+    await page.eval(`(() => {
+      AnalyserNode.prototype.getFloatTimeDomainData = (samples) => samples.fill(0.1);
+      const context = new AudioContext();
+      const tone = context.createOscillator();
+      const output = context.createMediaStreamDestination();
+      tone.connect(output);
+      tone.start();
+      window.micTrack = output.stream.getAudioTracks()[0];
+      navigator.mediaDevices.getUserMedia = async ({audio}) => {
+        window.micSettings = audio;
+        await context.resume();
+        return output.stream;
+      };
+    })()`);
+    const sent: string[] = [];
+    await page.intercept("POST", "/api/voice-booth/process", ({ body }) => {
+      sent.push(body ?? "");
+      return { status: 422, json: { error: "Recording reached the Studio." } };
+    });
+    await page.key("r");
+    await page.waitFor(`/REC [1-9]/.test(document.body.innerText) && document.body.innerText.includes("Busy Room")`, "the timer and live room reading");
+    await page.clickButton("Stop & Polish Take");
+    await page.waitFor(`document.body.innerText.includes("Recording reached the Studio.")`, "the Studio's reply");
+    assert.deepEqual(await page.eval("window.micSettings"), {
+      sampleRate: { ideal: 48000 }, channelCount: { ideal: 1 },
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    });
+    assert.equal(await page.eval("window.micTrack.readyState"), "ended");
+    assert.equal(sent.length, 1);
+    const take = JSON.parse(sent[0]);
+    assert.equal(take.filmId, FILM);
+    assert.equal(take.takeKind, "long");
+    assert.ok(take.audioBase64.length > 0);
+    assert.deepEqual(take.expectedLines, ["A short line to read aloud.", "And one more line to finish."]);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
+
 journey("Voice Booth keeps every take and never changes the open film's narration until Use for <film>", async ({ workDir }) => {
   const chrome = chromeForJourney("the Voice Booth journey");
   if (!chrome) return;
@@ -87,22 +163,7 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
   let page: StudioPage | undefined;
   try {
     page = await StudioPage.open(chrome);
-    await page.goto(server.url);
-    await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
-    await page.goto(`${server.url}#look`);
-    await page.reload();
-    await page.waitFor(`document.body.innerText.includes("Scene 1") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
-    await page.clickButton("Voice Booth");
-    await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
-
-    // Before recording starts the Booth must say which film is open.
-    const banner = await page.eval<string | null>(`document.querySelector('[data-testid="vb-open-film"]')?.innerText ?? null`);
-
-    await page.focus("#vb-script-input");
-    await page.typeText(SCRIPT);
-    await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Take 1") && !b.disabled)`, "the Start Take 1 button");
-    await page.clickButton("Start Take 1");
-    await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the take 1 recording step");
+    const banner = await openRecordingStep(page, server.url);
 
     // Take 1: recorded (uploaded), cleaned, previewed. Recording alone must not touch the film.
     await uploadTake(page, syntheticTake(330), "take-one.wav");
