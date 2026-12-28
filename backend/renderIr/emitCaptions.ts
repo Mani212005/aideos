@@ -39,6 +39,7 @@ export function captionsNode(film: Film, format: NativeFormat, timeline: TimedSh
   return {
     kind: "captions",
     id: "captions",
+    ...((film.captionSize ?? "usual") === "usual" ? {} : { fitWords: true }),
     font: sansId(CAPTION_FONT_WEIGHT),
     color: "#FFFFFF",
     highlightColor: accent,

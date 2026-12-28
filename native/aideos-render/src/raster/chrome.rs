@@ -367,7 +367,6 @@ const CAPTION_LINE_HEIGHT: f64 = 1.35;
 pub(crate) struct CaptionLayout {
     cf: captions::CaptionFrame,
     size: f64,
-    resized: bool,
     primary: Rgba,
     highlight: Rgba,
     word_widths: Vec<f64>,
@@ -458,7 +457,6 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
     let span = &placement.spans[phrase.span_index];
     let (w, h) = (f64::from(ctx.width), f64::from(ctx.height));
     let card = captions::card_width(span, w, ctx.format);
-    let resized = captions::resized(placement.font_size);
     let mut size = placement.font_size;
     let primary = ir_color(&node.color);
     let highlight = ir_color(&node.highlight_color);
@@ -477,7 +475,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
     let max_word_width = (card.inner_width - captions::WORD_MARGIN_X).max(0.0);
     // The splitter isolates an oversized word. Fit that word as a whole instead of
     // breaking it between letters or letting it push the card past two lines.
-    if resized && natural_word_widths.len() == 1 && natural_word_widths[0] > max_word_width {
+    if node.fit_words && natural_word_widths.len() == 1 && natural_word_widths[0] > max_word_width {
         size *= max_word_width / natural_word_widths[0];
     }
     let word_widths: Vec<f64> = natural_word_widths
@@ -490,7 +488,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         .enumerate()
         .map(|(i, wf)| {
             let text = &node.words[wf.index].text;
-            if !resized && natural_word_widths[i] > max_word_width {
+            if !node.fit_words && natural_word_widths[i] > max_word_width {
                 text.chars()
                     .map(|character| format!("{character}\u{200b}"))
                     .collect::<Vec<_>>()
@@ -504,7 +502,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         .iter()
         .enumerate()
         .map(|(i, text)| {
-            if resized {
+            if node.fit_words {
                 return size * CAPTION_LINE_HEIGHT;
             }
             let spec = caption_spec(node, size, primary, text);
@@ -588,7 +586,6 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         phrase_text,
         cf,
         size,
-        resized,
         primary,
         highlight,
         word_widths,
@@ -638,7 +635,6 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
         cf,
         opacity,
         size,
-        resized,
         primary,
         highlight,
         word_widths,
@@ -740,7 +736,7 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                 };
                 let paragraph = ctx.l.fonts.paragraph(
                     &spec,
-                    if resized {
+                    if node.fit_words {
                         f32::INFINITY
                     } else {
                         word_widths[i] as f32
@@ -755,7 +751,7 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                 );
                 canvas.translate((cx, cy));
                 // Keep the active word inside the card, even when it fills a wide row.
-                let scale = if resized {
+                let scale = if node.fit_words {
                     wf.scale.min(1.0 + 2.0 * CAPTION_PAD_X / ww)
                 } else {
                     wf.scale

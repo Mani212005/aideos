@@ -232,7 +232,7 @@ fn phrase_tuples(w: Option<f64>) -> Vec<(usize, usize, u32, u32, Vec<usize>)> {
         30,
         1920.0,
         Format::Long,
-        45.0,
+        false,
         &measure,
     )
     .into_iter()
@@ -286,7 +286,7 @@ fn a_caption_frame_highlights_the_spoken_word_and_fades_the_phrase() {
         30,
         1920.0,
         Format::Long,
-        45.0,
+        false,
         &|t: &str| t.len() as f64 * 18.0,
     );
     let at = |f: u32| caption_frame(&words, &phrases, 30, f).expect("a phrase shows");
@@ -524,7 +524,7 @@ fn resized_captions_keep_whole_words_in_two_rows() {
         w: None,
     }];
     for (format, width) in [(Format::Long, 1920.0), (Format::Reel, 1080.0)] {
-        let phrases = build_phrases(&words, &spans, 30, width, format, 65.0, &|text| {
+        let phrases = build_phrases(&words, &spans, 30, width, format, true, &|text| {
             if text == words[1].text {
                 width
             } else {

@@ -515,3 +515,31 @@ fn a_version_2_document_without_a_stage_renders_like_version_1() {
         .unwrap();
     assert!(a.rgba == b.rgba, "the version string changed the picture");
 }
+
+/// A document opts into fitting independently of its font size.
+#[test]
+fn caption_fitting_comes_from_the_document() {
+    for (size, fit) in [(65, false), (50, true)] {
+        let mut document = serde_json::to_value(common::tiny_scene()).unwrap();
+        let node = document["overlay"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["kind"] == "captions")
+            .unwrap();
+        node["placement"]["long"]["fontSize"] = size.into();
+        node["words"][0]["text"] = "W".repeat(48).into();
+        if fit {
+            node["fitWords"] = true.into();
+        }
+        let ir = serde_json::from_value(document).unwrap();
+        let renderer = Renderer::new(ir, &common::package_dir()).unwrap();
+        let cards = renderer.caption_cards(Format::Long, 3).unwrap();
+        let card = &cards[0];
+        assert_eq!(card.text, "W".repeat(48));
+        assert_eq!(
+            card.bottom - card.top <= 26.0 + 8.0 + size as f32 * 1.35,
+            fit
+        );
+    }
+}
