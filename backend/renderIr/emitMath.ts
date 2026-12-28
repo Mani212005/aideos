@@ -3,8 +3,7 @@
  * Inputs and outputs: a Math block, the frame layout and measured widths and font metrics -> the row's size, its wrapped lines and the text nodes placed at Chrome's positions, and the block's entering group (rise and fade) around them.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards).
  */
-import { MS, frames } from "../../src/dl/motion";
-import { enteringGroup, line } from "./emitCards";
+import { entering, line } from "./emitCards";
 import type { Node } from "./schema";
 import { type LayoutCtx } from "./emitCard";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type Flow, type FlowCtx } from "./emitSerifFlow";
@@ -87,6 +86,5 @@ function mathChildren(ctx: FlowCtx, id: string, block: { text: string }, rect: {
 
 /** Lays out a Math block (primitives.tsx `MathLine`) from `top`, the row entering as one (rise and fade). */
 export function mathNodes(ctx: LayoutCtx, id: string, block: { text: string }, start: number, index: number, top: number, rect: { x: number; w: number }): Node {
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, mathChildren(ctx, id, block, rect, top));
+  return entering(ctx, id, { start, index }, mathChildren(ctx, id, block, rect, top));
 }

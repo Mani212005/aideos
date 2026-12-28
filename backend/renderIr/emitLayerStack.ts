@@ -5,11 +5,10 @@
  */
 import type { Shot } from "../../src/dl/schema";
 import type { DLLayout } from "../../src/dl/tokens";
-import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, rgbHex, snapBox } from "./irValues";
 import { MONO_ADVANCE_EM, monoId, sweepAt, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
-import { chromeMonoAdvanceSize, enteringGroup } from "./emitCards";
+import { chromeMonoAdvanceSize, entering } from "./emitCards";
 import { panelColumnBox } from "./emitPanelLayout";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { NativeUnsupportedError, type NativeFormat } from "./emitTypes";
@@ -189,6 +188,5 @@ export function layerStackNodes(ctx: LayoutCtx, id: string, block: { count?: num
       ]));
     }
   });
-  const from = start + frames(MS.stagger * index, ctx.fps);
-  return enteringGroup(ctx, id, from, children);
+  return entering(ctx, id, { start, index }, children);
 }
