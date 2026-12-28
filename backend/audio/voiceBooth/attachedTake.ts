@@ -1,11 +1,16 @@
 /**
- * File Description: Says whether a film's narration is what the owner recorded in the Voice Booth, so nothing replaces it by accident.
- * Inputs and outputs: a film package folder -> the id of the recorded take voiceover.wav came from, or undefined.
- * Used by: backend/preview/voiceBoothRoutes.ts (sameBytes), backend/pipeline/run.ts and backend/designCheck/designCheck.ts.
+ * File Description: Resolves a package's Voice Booth takes folder and says whether its narration is what the owner recorded there, so nothing replaces it by accident.
+ * Inputs and outputs: a film package folder (and optional path parts) -> the takes folder path, or the id of the recorded take voiceover.wav came from.
+ * Used by: backend/audio.ts, backend/ownVoice.ts, backend/audio/voiceBooth/recordedTakes.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/run.ts and backend/designCheck/designCheck.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+
+// Path of a package's Voice Booth takes folder, or a path inside it.
+export function voiceBoothTakesDir(pkgDir: string, ...parts: string[]): string {
+  return path.join(pkgDir, "voice-booth", "takes", ...parts);
+}
 
 // True when two files hold exactly the same bytes.
 export function sameBytes(a: string, b: string): boolean {
@@ -21,7 +26,7 @@ function isRecording(takeDir: string): boolean {
 // Finds the recording that is the film's narration right now.
 export function attachedRecording(pkgDir: string): string | undefined {
   const narration = path.join(pkgDir, "voiceover.wav");
-  const takes = path.join(pkgDir, "voice-booth", "takes");
+  const takes = voiceBoothTakesDir(pkgDir);
   if (!fs.existsSync(narration) || !fs.existsSync(takes)) return undefined;
   return fs.readdirSync(takes).find((take) => {
     const master = path.join(takes, take, "master.wav");

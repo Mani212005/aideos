@@ -19,7 +19,7 @@ import { plainTextToTaggedScript } from "../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptToFilm";
 import { oneLine, scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
-import { sameBytes } from "../audio/voiceBooth/attachedTake";
+import { sameBytes, voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { falseStarts } from "../audio/voiceBooth/falseStarts";
 import { cliChild, probeAudioDurationSecAsync, runAsync, runAsyncOutput, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
@@ -323,7 +323,7 @@ async function cleanTake(opts: {
 
 // Rebuild from the original WAV and the same word timings, leaving both earlier versions available.
 async function restoreRestart(filmId: string, takeKind: "long" | "short", takeId: string, start: number): Promise<VoiceBoothProcessResult> {
-  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes");
+  const root = voiceBoothTakesDir(resolvePackageDir(filmId));
   const source = path.join(root, takeId);
   const take: VoiceBoothProcessResult = JSON.parse(await fs.promises.readFile(path.join(source, "take.json"), "utf8"));
   if (take.takeKind !== takeKind || take.source !== "recording" || !take.metrics.cleanup.retakeCuts?.some((cut) => cut.start === start)) {
@@ -345,7 +345,7 @@ const cleaningAgain = new Map<string, Promise<string>>();
 
 // The take to go on with. One that was cleaned by other lines than the script has now, and still holds false starts, is cleaned once more from its raw recording with the right lines; the new take stands in its place and the earlier one stays on the disk. A take the owner restored something in stays as they made it.
 function takeWithoutFalseStarts(filmId: string, takeId: string, words: ReadonlyArray<{ word: string }> | undefined): Promise<string> {
-  const root = path.join(resolvePackageDir(filmId), "voice-booth", "takes"), source = path.join(root, takeId), lines = filmLines(resolvePackageDir(filmId));
+  const root = voiceBoothTakesDir(resolvePackageDir(filmId)), source = path.join(root, takeId), lines = filmLines(resolvePackageDir(filmId));
   const running = cleaningAgain.get(source);
   if (running) return running;
   const again = async (): Promise<string> => {
@@ -395,7 +395,7 @@ export async function processVoiceBoothTake(opts: {
   }
 
   const pkgDir = resolvePackageDir(opts.filmId);
-  const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
+  const { takeId, takeDir } = createTakeDir(voiceBoothTakesDir(pkgDir), opts.takeKind);
 
   const ext = opts.mimeType?.includes("webm")
     ? "webm"
@@ -449,7 +449,7 @@ export async function cleanFilmNarration(opts: {
     throw new VoiceBoothNarrationNotFoundError(`${opts.filmId} has no ${relNarration} to clean.`);
   }
   const sourceSha256 = sha256File(narrationPath);
-  const { takeId, takeDir } = createTakeDir(path.join(pkgDir, "voice-booth", "takes"), opts.takeKind);
+  const { takeId, takeDir } = createTakeDir(voiceBoothTakesDir(pkgDir), opts.takeKind);
   await fs.promises.copyFile(narrationPath, path.join(takeDir, "raw.wav"), fs.constants.COPYFILE_EXCL);
   return cleanTake({
     filmId: opts.filmId,
@@ -484,7 +484,7 @@ function createTakeDir(takesRoot: string, takeKind: "long" | "short"): { takeId:
 
 // The folder of a take a clean-up made.
 function takeFolder(take: VoiceBoothProcessResult): string {
-  return path.join(resolvePackageDir(take.filmId), "voice-booth", "takes", take.takeId);
+  return voiceBoothTakesDir(resolvePackageDir(take.filmId), take.takeId);
 }
 
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
@@ -686,7 +686,7 @@ function scenesOf(film: Film, script: string, changed: boolean): Film {
 
 // The words heard in the finished recording of a take.
 async function wordsHeard({ filmId, align, recogniser }: Pick<AttachRequest, "filmId" | "align" | "recogniser">, takeId: string): Promise<TranscribedWord[] | undefined> {
-  const takeDir = path.join(resolvePackageDir(filmId), "voice-booth", "takes", takeId), master = path.join(takeDir, "master.wav");
+  const takeDir = voiceBoothTakesDir(resolvePackageDir(filmId), takeId), master = path.join(takeDir, "master.wav");
   if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${takeId} was not found for ${filmId}.`);
   return align ? align(master, await probeAudioDurationSecAsync(master)) : (await wordsOfTake(takeDir, recogniser))?.words;
 }
@@ -789,7 +789,7 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
 async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
   const takeKind: "long" | "short" = opts.takeId.startsWith("long-") ? "long" : "short";
   const pkgDir = resolvePackageDir(opts.filmId);
-  const takeDir = path.join(pkgDir, "voice-booth", "takes", opts.takeId);
+  const takeDir = voiceBoothTakesDir(pkgDir, opts.takeId);
   const master = path.join(takeDir, "master.wav");
   const requireTake = (): void => {
     if (!fs.existsSync(master)) throw new VoiceBoothTakeNotFoundError(`Take ${opts.takeId} was not found for ${opts.filmId}.`);
@@ -1086,7 +1086,7 @@ export function handleVoiceBoothRoute(
       deps.sendJson(res, 400, { error: "Invalid voice booth audio identifier." });
       return true;
     }
-    const boothDir = path.join(resolvePackageDir(filmId), "voice-booth", ...(takeId ? ["takes", takeId] : []));
+    const boothDir = takeId ? voiceBoothTakesDir(resolvePackageDir(filmId), takeId) : path.join(resolvePackageDir(filmId), "voice-booth");
     const target = resolveInside(boothDir, fileName);
     if (!target || !fs.existsSync(target)) {
       deps.sendJson(res, 404, { error: "Voice booth audio file not found." });
