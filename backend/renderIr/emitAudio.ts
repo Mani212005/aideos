@@ -1,7 +1,7 @@
 /**
  * File Description: The sound mix of the Render IR emitter: resolves a film's soundtrack in one delivered format exactly as Soundtrack.tsx plays it (the narration spine with its ramps, the end card's line, library music sections or the legacy bed, timeline audio clips, effects and, given a prober, the sound of footage pictures), each clip with its gain as a per-frame envelope, and names what cannot be mixed natively.
  * Inputs and outputs: a Film, its delivery timeline and an optional footage prober -> the audio assets, clips and source files of the IR, or the reasons the film's audio is not supported.
- * Used by: backend/renderIr/emit.ts (nativeSupport and build), backend/review/music.ts, backend/sectionMixer.test.ts.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/review/music.ts, backend/sectionMixer.test.ts.
  */
 
 import { normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";

@@ -1,7 +1,7 @@
 /**
  * File Description: Says in plain words why a film cannot be shown: a part of it that this version cannot read, or chapters that no scene belongs to.
  * Inputs and outputs: a film, valid or not -> one or two sentences for its owner, or null when neither is the case.
- * Used by: editor/src/screens/EditStage.tsx, backend/preview/previewRoutes.ts, backend/renderIr/emit.ts.
+ * Used by: editor/src/screens/EditStage.tsx, backend/preview/previewRoutes.ts, backend/renderIr/emitSupport.ts.
  */
 
 import { buildTimeline } from "./camera";
