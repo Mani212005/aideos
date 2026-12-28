@@ -22,7 +22,7 @@ import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
 import { takeRecording } from "../state/narration";
 import type { LineToRecord } from "../../../backend/ownVoice";
-import type { VoiceBoothAttachResult } from "../../../backend/preview/voiceBoothRoutes";
+import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,

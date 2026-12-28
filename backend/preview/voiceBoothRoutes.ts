@@ -28,8 +28,6 @@ import { recogniseInBackground, setRecognitionAside, wordsOfTake } from "../audi
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { TAKE_ID, VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothAligner, type VoiceBoothAttachResult, type VoiceBoothCaptionStatus, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "../audio/voiceBooth/boothTypes";
-export type { VoiceBoothAligner, VoiceBoothAttachResult, VoiceBoothCaptionStatus, VoiceBoothCleanup, VoiceBoothProcessMetrics, VoiceBoothProcessResult };
-export { VOICE_CLEANUP_TIMEOUT_MS };
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
 import { RespeakError } from "../filmRespeak";
