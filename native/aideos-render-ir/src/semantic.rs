@@ -899,15 +899,8 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         ids: HashSet::new(),
         stage3d_count: 0,
         shutter: ir.shutter.is_some(),
-        overlay_svg: ir.schema == crate::VERSION_8
-            || ir.schema == crate::VERSION_9
-            || ir.schema == crate::VERSION_10
-            || ir.schema == crate::VERSION_11
-            || ir.schema == crate::VERSION_12
-            || ir.schema == crate::VERSION_13,
-        overlay_image: ir.schema == crate::VERSION_11
-            || ir.schema == crate::VERSION_12
-            || ir.schema == crate::VERSION_13,
+        overlay_svg: crate::load::version_at_least(&ir.schema, crate::VERSION_8),
+        overlay_image: crate::load::version_at_least(&ir.schema, crate::VERSION_11),
     };
     if !c.declared_long && !c.declared_reel {
         c.add(

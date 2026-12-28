@@ -69,6 +69,24 @@ test("MotionRequests: an agent request is settled by the next design build", asy
   }
 });
 
+test("MotionRequests: a damaged request log stops a new request and is never written over", async () => {
+  const film = setup();
+  try {
+    await requestMotion(film, "beat-02", "first", { dispatch: agentDispatch });
+    const log = path.join(PKG, "design/motion-requests.json");
+    fs.writeFileSync(log, "{ not json");
+    let sent = 0;
+    await assert.rejects(
+      requestMotion(film, "beat-03", "second", { dispatch: async () => { sent += 1; return { taskId: "t", channels: ["agent_run"] }; } }),
+      /motion request log .* is damaged/,
+    );
+    assert.equal(sent, 0, "nothing was sent to the agent");
+    assert.equal(fs.readFileSync(log, "utf8"), "{ not json", "the log is left as it was");
+  } finally {
+    teardown();
+  }
+});
+
 test("MotionRequests: with no agent it uses the server model, or says it was not sent", async () => {
   const film = setup();
   try {

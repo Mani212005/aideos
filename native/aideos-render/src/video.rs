@@ -147,35 +147,17 @@ pub fn audio_plan(
     let end = f64::from(last + 1) / fps - offset;
     let mut clips = Vec::new();
     for clip in &ir.audio {
-        let Some(Asset::Audio(asset)) = ir.assets.iter().find(|a| a.id() == clip.asset) else {
+        let found = ir.assets.iter().find(|a| a.id() == clip.asset);
+        let Some(found @ Asset::Audio(_)) = found else {
             return Err(format!(
                 "audio clip {:?} names no audio asset {:?}",
                 clip.id, clip.asset
             ));
         };
-        if !aideos_render_ir::is_safe_relative_path(&asset.path) {
-            return Err(format!(
-                "audio asset {:?}: {} is not a safe package-relative path",
-                asset.id, asset.path
-            ));
-        }
-        let path = package.join(&asset.path);
-        let real = path.canonicalize().map_err(|e| {
-            format!(
-                "audio asset {:?}: cannot open {}: {e}",
-                asset.id,
-                path.display()
-            )
+        let real = crate::renderer::resolve_asset(package, found).map_err(|e| match e {
+            RenderError::Asset { id, reason, .. } => format!("audio asset {id:?}: {reason}"),
+            other => other.to_string(),
         })?;
-        let root = package
-            .canonicalize()
-            .map_err(|e| format!("cannot open the package directory: {e}"))?;
-        if !real.starts_with(&root) {
-            return Err(format!(
-                "audio asset {:?} resolves outside the package directory",
-                asset.id
-            ));
-        }
         if let Some(k) = clip
             .gain_envelope
             .iter()
@@ -388,12 +370,7 @@ pub fn render_video_with_stage_backend(
     stage_backend: StageBackend,
 ) -> Result<VideoReport, String> {
     let started = Instant::now();
-    let package = match package_dir {
-        Some(p) => p.to_path_buf(),
-        None => ir_path
-            .parent()
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-    };
+    let package = crate::renderer::package_dir_of(ir_path, package_dir);
     // Load once on this thread first, so a bad document or asset fails before any worker or ffmpeg starts.
     let probe = Renderer::open(ir_path, Some(&package)).map_err(|e| e.to_string())?;
     probe

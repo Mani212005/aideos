@@ -8,44 +8,13 @@
  * Used by: src/dl/scene/compile.ts, src/dl/scene/schema.ts (the property and easing lists), backend/renderIr/emitTracks.ts (the clip span, value and slots), backend/scene/svgAnimation.test.ts.
  */
 
-import type { Vec2 } from "./types";
+import type { SvgAnimationClip, SvgAnimationTimeline, Vec2 } from "./types";
 
 export { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS } from "./animationProperties";
 import { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS, type SvgAnimatableProperty, type SvgEasing } from "./animationProperties";
 export type { SvgAnimatableProperty, SvgEasing } from "./animationProperties";
 
-/** One declarative animation: a property moving from one value to another over a frame span. */
-export interface SvgAnimationClip {
-  /** Unique within its timeline. Stable across patches so the editor can address a clip. */
-  clipId: string;
-  /**
-   * Ids of elements inside the asset's SVG document that this clip drives.
-   * Listing several targets in one clip is how a staged, staggered entry is authored.
-   */
-  targets: string[];
-  property: SvgAnimatableProperty;
-  from: number;
-  to: number;
-  /** First frame of the clip, relative to the scene. Integer >= 0. */
-  startFrame: number;
-  /** Length of the clip in frames. Integer > 0. */
-  durationFrames: number;
-  /** Omit for the project standard ease-out-expo. */
-  easing?: SvgEasing;
-  /** Frames of delay added per target index, so ordered targets land one after another. */
-  staggerFrames?: number;
-  /**
-   * Transform origin in the asset's own coordinate space. Omit to transform about the origin of
-   * that space. Only meaningful for scale and rotate.
-   */
-  origin?: Vec2;
-}
-
-/** A named set of clips animating the elements of one SVG asset. */
-export interface SvgAnimationTimeline {
-  timelineId: string;
-  clips: SvgAnimationClip[];
-}
+export type { SvgAnimationClip, SvgAnimationTimeline } from "./types";
 
 /** The fully resolved animated state of one SVG element at one frame. */
 export interface SvgElementState {

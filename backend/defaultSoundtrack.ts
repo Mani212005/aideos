@@ -10,7 +10,7 @@ import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
 import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
-import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
+import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import type { AudioItem, AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { resolveAudioSourcePath } from "./audio";
@@ -22,6 +22,7 @@ import { applyBeatTiming } from "./beatTiming/apply";
 import { wantsBeatCuts, withoutBeatTiming } from "./beatTiming/record";
 import { withoutGenerated } from "./filmEdits";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
+import { sha256File } from "./sha256";
 
 type Act = Pick<SoundtrackSection, "role" | "from" | "to">;
 
@@ -219,7 +220,7 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   const kept = base.soundtrack;
   const sfx = needsEffects ? defaultEffects(base, format, cachedLibrary) : kept?.sfx ?? [];
   return keepEffectRules({ ...base, soundtrack: {
-    library: computeFileSha256(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
+    library: sha256File(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
     speech: kept?.speech ?? [], speechSource: kept?.speechSource, narrationPeakDb: kept?.narrationPeakDb,
     mix: kept?.mix ?? earlier?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
   } }, film);

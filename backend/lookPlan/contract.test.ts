@@ -6,7 +6,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contractErrors, designAcceptance, judgeBuiltDesign, matchCameraPose, plannedItem, realizeLookContract, transitionPlanItem } from "./contract";
+import type { Cues } from "../sceneKit/timing";
+import { cameraTargetsFor, contractErrors, designAcceptance, judgeBuiltDesign, matchCameraPose, plannedItem, realizeLookContract, transitionPlanItem } from "./contract";
 
 test("look contract: planned items bind before realization and terminal items reject impossible transitions", () => {
   const planned = plannedItem("camera:0", "camera", "beat-01");
@@ -35,11 +36,18 @@ test("look contract: camera binding includes the tolerance boundary and excludes
 
 test("look contract: judged designs distinguish acceptance, rejection and unavailable evidence", () => {
   for (const passed of [true, false, null] as const) {
-    const judged = judgeBuiltDesign({ state: "built" }, { passed });
-    assert.equal(judged.state, "judged");
+    const judged = judgeBuiltDesign({ passed });
     assert.equal(judged.judge, passed === null ? "skipped" : passed ? "passed" : "failed");
     assert.equal(designAcceptance(judged.judge), passed === null ? "unjudged" : passed ? "accepted" : "needs_design");
-    assert.throws(() => judgeBuiltDesign(judged, { passed: true }), /requires a newly built design/);
   }
-  assert.throws(() => judgeBuiltDesign({ state: "built" }, { passed: true, skipped: "no evidence" }), /skipped judgment cannot pass/);
+});
+
+test("camera targets: a pose planned past the end of the film still meets the authored pose near the end, as the contract matches it", () => {
+  const cues = { durationFrames: 300 } as Cues;
+  // The plan says 100 frames past the end; the authored pose sits two frames before it: both are the last frames of the film.
+  const [target] = cameraTargetsFor([{ at: "end+100", focus: "a" }], [{ frame: 298, focus: "b" }], cues, 30);
+  assert.deepEqual(target, { frame: 400, focus: "a", authoredFocus: "b" });
+  // A pose that lands nowhere near an authored one has none.
+  const [far] = cameraTargetsFor([{ at: 50, focus: "a" }], [{ frame: 298, focus: "b" }], cues, 30);
+  assert.equal(far.authoredFocus, undefined);
 });

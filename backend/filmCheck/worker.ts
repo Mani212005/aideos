@@ -10,10 +10,10 @@ import { renderVideoForSlug } from "../allCheck/render";
 import { measureVideo, realRoundDeps } from "../allCheck/round";
 import type { CheckFormat } from "../allCheck/types";
 import { parseRenderProgress } from "../exportJobs";
-import { hashBytes } from "../filmAcceptance/store";
 import { contactSheet } from "../pipeline/render";
 import { formatInputs } from "../reelCut/store";
 import { MARK, MOMENTS, SHEET, type WorkerLine } from "./lines";
+import { sha256Hex } from "../sha256";
 
 /** The share of the whole that is drawing; the rest is measuring. */
 const DRAWN = 60;
@@ -33,7 +33,7 @@ async function main([slug, format, round, dir]: string[]): Promise<void> {
     process.exit(1);
   });
   // The film as it was when the drawing began: a later one was not judged.
-  const filmHash = hashBytes(fs.readFileSync(formatInputs(slug, cut).film));
+  const filmHash = sha256Hex(fs.readFileSync(formatInputs(slug, cut).film));
   await renderVideoForSlug(slug, cut, () => {}, {
     outPath: videoPath,
     onJob: (started) => { job = started; },

@@ -12,8 +12,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey, decodeFrame } from "./harness";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
@@ -204,12 +203,8 @@ function brightBounds(
 journey(
   "J13 captions: move resize scope lock undo reset reload and preview/export in Wide and Reel",
   async (ctx) => {
-    const chrome = findChromeBinary();
-    if (!chrome) {
-      if (process.env.AIDEOS_SMOKE_REQUIRED === "1")
-        throw new Error("Chrome required for caption placement");
-      return;
-    }
+    const chrome = chromeForJourney("caption placement");
+    if (!chrome) return;
     const produced = await runProduction({
       slug: SLUG,
       title: "Caption journey",

@@ -1,7 +1,7 @@
 /**
  * File Description: The keyframes of the Render IR emitter: turns the animation clips of one SVG asset into the IR element tracks (the latest started clip governs a slot, values hold before the first and after the last, evaluated up to the stage's last frame), and samples an IR track at a frame with the R2 evaluator's semantics.
  * Inputs and outputs: an environment asset (or the bindings of one element slot) and the stage's last frame -> element tracks of keyframes; a keyframe list and a frame -> the track's value there.
- * Used by: backend/renderIr/emit.ts (stageNodes), backend/renderIr/emit.test.ts and backend/renderIr/emitNodeGraph.test.ts (sampleTrack).
+ * Used by: backend/renderIr/emitStageArt.ts (stageNodes), backend/renderIr/emit.test.ts and backend/renderIr/emitNodeGraph.test.ts (sampleTrack).
  */
 
 import type { EnvironmentAsset } from "../../src/dl/scene/types";

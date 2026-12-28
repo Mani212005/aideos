@@ -15,6 +15,7 @@ import { adjustStageCameraForFormat } from "../src/dl/fullScreenHeroLayout";
 import { elementVisible, VISIBLE_OPACITY_MIN } from "../src/dl/scene/visibility";
 import { projectedSvgParts } from "./designCheck/insetRegion";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
+import { sceneAssets } from "../src/dl/scene/sceneAssets";
 
 type StageState = { motion: "moving" | "holding"; segment: "story" | "end-card" };
 export interface StageSpan extends StageState { from: number; to: number }
@@ -95,7 +96,7 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
       return parts.length ? [entity.entityId, ...parts.flatMap((part) => (part.ancestors ?? []).map((id) => `${entity.entityId}::${id}`))] : [];
     });
   };
-  const assets = new Map([...(scene?.background ? [scene.background] : []), ...(scene?.props ?? [])].map((asset) => [asset.assetId, asset]));
+  const assets = new Map((scene ? sceneAssets(scene) : []).map((asset) => [asset.assetId, asset]));
   const shots = buildTimeline(film, film.voiceover?.durationSec);
   const overlays = overlayMotion(film, shots);
   const spans: StageSpan[] = [];

@@ -1,7 +1,7 @@
 /**
  * File Description: The shared types of the Render IR emitter: the delivered formats and their pixel sizes, the vendored native font files, the text measurer's request and answer, the emitter's input and result, the package files a document references, and the error that refuses a film the native renderer does not draw yet.
  * Inputs and outputs: none (types and constants) -> the shapes every emitter file shares.
- * Used by: backend/renderIr/emit.ts, backend/renderIr/emitCard.ts, backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSerifFlow.ts, backend/renderIr/emitNodeGraph.ts.
+ * Used by: backend/renderIr/emit.ts, backend/renderIr/emitCard.ts, backend/renderIr/emitPanelLayout.ts, backend/renderIr/emitTextReveal.ts, backend/renderIr/emitTokenStrip.ts, backend/renderIr/emitLayerStack.ts, backend/renderIr/emitSerifFlow.ts, backend/renderIr/emitStageArt.ts, backend/renderIr/emitCaptions.ts, backend/renderIr/emitNodeGraph.ts.
  */
 
 import type { Film } from "../../src/dl/schema";

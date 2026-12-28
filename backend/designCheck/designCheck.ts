@@ -45,9 +45,8 @@ import type { ShotVisual } from "../shotVisualTypes";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
-import { matchCameraPose } from "../lookPlan/contract";
+import { cameraTargetsFor } from "../lookPlan/contract";
 import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
-import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
@@ -61,6 +60,8 @@ import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
+import { readTimedWords } from "../timedWords";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
 /** The locked design-system palette; a film may add its own accent. */
@@ -496,7 +497,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
   findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
-  const assets: EnvironmentAsset[] = scene ? [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])] : [];
+  const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
     for (const e of result.errors) {
@@ -600,8 +601,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookFile, "utf8")));
   if (!parsed.success) return checkFilmDesign(film, narrator);
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = film.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+  const words = film.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
   const designFile = path.join(pkg, "design", "design.json");
   let designCamera: Array<{ at: string | number; focus?: string }> = [];
   try {
@@ -616,11 +616,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
       frame: resolveCue(pose.at, cues),
       focus: typeof pose.focus === "string" ? pose.focus : undefined,
     }));
-    cameraTargets = parsed.data.film.camera.map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * film.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(parsed.data.film.camera, authoredPoses, cues, film.fps);
   } catch {
     cameraTargets = [];
   }

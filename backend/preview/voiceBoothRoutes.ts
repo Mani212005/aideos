@@ -24,7 +24,7 @@ import { falseStarts } from "../audio/voiceBooth/falseStarts";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
-import { recogniseInBackground, setRecognitionAside, sha256File, wordsOfTake } from "../audio/voiceBooth/takeWords";
+import { recogniseInBackground, setRecognitionAside, wordsOfTake } from "../audio/voiceBooth/takeWords";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "../audio/voiceBooth/trimPlan";
 import type { CleanlinessMetrics } from "../audio/voiceBooth/voiceContinuity";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
@@ -36,6 +36,7 @@ import { teamRunner } from "../team/studioTeam";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { holdVoice } from "../voiceVersions";
 import { splitScriptIntoDecks } from "../audio/voiceBooth/teleprompterDecks";
+import { sha256File } from "../sha256";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
 export interface VoiceBoothRouteDeps {

@@ -8,15 +8,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after } from "node:test";
-import { buildDesign } from "../designSpec/build";
 import { FILMS_DIR, readFilm } from "../pipeline/filmStore";
 import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
-import { runFixtureProduction } from "../testSupport/fixtureProduction";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey } from "./harness";
-import { journeyRequest, writeSceneDesign } from "./sceneFilm";
+import { designedSceneFilm } from "./sceneFilm";
 
 const SLUG = "film-comments";
 const packageDir = () => path.join(getVideosDir(), SLUG);
@@ -33,11 +31,7 @@ const stripAt = (y: number) => `(() => {
 journey("Comments on the film: two are pinned, survive a reload and go to Claude, the change lands where one asked for it, and Undo opens it again", async (ctx) => {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("Chrome is needed for this journey");
-  const request = journeyRequest(SLUG, { formats: ["long"], stopAfter: "assemble" });
-  await runFixtureProduction({ ...request, stopAfter: "look" });
-  writeSceneDesign(SLUG);
-  assert.equal(buildDesign(SLUG, "hand-built").state, "passed");
-  assert.equal((await runFixtureProduction(request)).status, "stopped");
+  await designedSceneFilm(SLUG);
   const { fps } = readFilm(SLUG)!;
 
   const bin = path.join(ctx.workDir, "bin"), calls = installFakeClaude(bin);

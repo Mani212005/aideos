@@ -10,8 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { encodeWav } from "../pcm";
-import { findChromeBinary } from "../scene/chromeBinary";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 const FILM = "hello-scene";
 const SCRIPT = "[NARRATION] A short line to read aloud.\n[NARRATION] And one more line to finish.";
@@ -71,11 +70,8 @@ async function waitForPreviewTake(page: StudioPage, previousId: string | null): 
 }
 
 journey("Voice Booth keeps every take and never changes the open film's narration until Use for <film>", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Voice Booth journey");
-    return;
-  }
+  const chrome = chromeForJourney("the Voice Booth journey");
+  if (!chrome) return;
   const film = path.join(workDir, FILM);
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
   const title = (JSON.parse(fs.readFileSync(path.join(film, "film.json"), "utf8")) as { title: string }).title;
@@ -154,11 +150,8 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
 });
 
 journey("A film link opens the Voice Booth on the named Short with its own script", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Voice Booth journey");
-    return;
-  }
+  const chrome = chromeForJourney("the Voice Booth journey");
+  if (!chrome) return;
   const film = path.join(workDir, FILM);
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
   const file = path.join(film, "film.json");

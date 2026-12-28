@@ -8,7 +8,7 @@
  * Used by: backend/cli.ts, backend/allCheck/round.ts.
  */
 
-import { REPO_ROOT as repositoryRoot } from "../paths";
+import { REPO_ROOT } from "../paths";
 
 import type { Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
@@ -27,13 +27,12 @@ import { loadFilmFacts, type FilmFacts } from "./source";
 import { loadNarration, type Narration } from "./speech";
 import { captionLookupFromEvidence, loadCinemaEvidence, type CinemaEvidenceLoadResult } from "./cinemaEvidence";
 import type { CriterionResult, ReviewReport } from "./types";
-import { cinemaInputs, formatInputs, type FormatPlanSelection } from "../reelCut/store";
+import { cinemaInputs, formatInputs } from "../reelCut/store";
+import type { FormatPlanSelection } from "../reelCut/keptLook";
 import { latestDeliveredMaster } from "../deliveredMaster";
 import { narrationCheckStatus } from "../narrationCheckStatus";
 import { readFilm } from "../pipeline/filmStore";
 import { resolveChannelDefaults } from "../channels/store";
-
-const REPO_ROOT = repositoryRoot;
 
 /** What to review and the optional extra inputs. */
 export interface ReviewRequest {

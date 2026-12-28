@@ -16,6 +16,7 @@ import { overrideSoundtrackLibrary } from "../../src/dl/audio/sectionMixer";
 import { audioItemIdSchema, parseAudioLibrary, type AudioItem, type AudioLibrary } from "./schema";
 import { fetchWithin, HttpDeadlineError, HTTP_DEADLINES, readWithin, startDeadline } from "../httpDeadline";
 import { execFileSyncBounded } from "../proc";
+import { sha256File } from "../sha256";
 
 export type AudioItemStatus = "valid" | "missing" | "mismatch" | "unavailable";
 
@@ -111,14 +112,6 @@ export function getAudioItemCachePath(item: Pick<AudioItem, "id" | "url" | "arch
   return path.join(getAudioLibraryCacheDir(), getAudioItemFilename(item));
 }
 
-// Computes the lowercase SHA256 hex digest of a file on disk.
-export function computeFileSha256(filePath: string): string {
-  const hash = crypto.createHash("sha256");
-  const buffer = fs.readFileSync(filePath);
-  hash.update(buffer);
-  return hash.digest("hex");
-}
-
 // Verifies a single audio item against the cache on disk.
 export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   const filename = getAudioItemFilename(item);
@@ -146,7 +139,7 @@ export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   }
 
   const stat = fs.statSync(filePath);
-  const actualSha256 = computeFileSha256(filePath);
+  const actualSha256 = sha256File(filePath);
 
   if (actualSha256 !== expectedSha256) {
     return {
@@ -267,9 +260,9 @@ export async function fetchAudioItem(
   const filename = getAudioItemFilename(item);
   const targetPath = path.join(cacheDir, filename);
 
-  // Check if file is already present with matching hash
-  if (fs.existsSync(targetPath) && !options.force) {
-    const existingSha256 = computeFileSha256(targetPath);
+  // Check if file is already present with matching hash (a manual item cannot be fetched again, so --force does not reach it)
+  if (fs.existsSync(targetPath) && (!options.force || item.url === null)) {
+    const existingSha256 = sha256File(targetPath);
     if (existingSha256 === item.sha256) {
       return {
         id: item.id,
@@ -284,19 +277,6 @@ export async function fetchAudioItem(
 
   // Handle manual items where url is null
   if (item.url === null) {
-    if (fs.existsSync(targetPath)) {
-      const existingSha256 = computeFileSha256(targetPath);
-      if (existingSha256 === item.sha256) {
-        return {
-          id: item.id,
-          filename,
-          status: "skipped",
-          bytes: item.bytes,
-          sha256: item.sha256,
-          message: "manual item already present in cache",
-        };
-      }
-    }
     return {
       id: item.id,
       filename,
@@ -336,7 +316,7 @@ export async function fetchAudioItem(
       throw new Error(`Failed to download audio item ${item.id} from ${item.url}`);
     }
 
-    const downloadedSha256 = computeFileSha256(tempPath);
+    const downloadedSha256 = sha256File(tempPath);
     if (downloadedSha256 !== item.sha256) {
       throw new Error(
         `SHA256 mismatch for "${item.id}": expected ${item.sha256}, got ${downloadedSha256}`
@@ -456,7 +436,7 @@ export function importManualAudioItem(
     throw new Error(`Source audio file not found: ${resolvedSource}`);
   }
 
-  const fileSha256 = computeFileSha256(resolvedSource);
+  const fileSha256 = sha256File(resolvedSource);
   if (item.sha256 && fileSha256 !== item.sha256) {
     throw new Error(
       `SHA256 mismatch for manual item "${id}": expected ${item.sha256}, got ${fileSha256}`
