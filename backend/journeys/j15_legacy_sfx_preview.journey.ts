@@ -60,8 +60,6 @@ journey("legacy sfx with durationSec: the studio preview plays past more effects
       "playhead past the last effect",
       30000,
     );
-    const audioErrors = page.errors.filter((e) => /Html5Audio|simultaneously mount/.test(e));
-    assert.deepEqual(audioErrors, [], "the preview mounted more Html5Audio tags than the Player allows");
     assert.deepEqual(page.errors, [], "the preview played without a browser error");
   } finally {
     await page?.close();
