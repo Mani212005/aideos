@@ -20,7 +20,12 @@ import {
   splitLayerClipAtTime,
   deleteLayerClip,
   rippleDeleteLayerClip,
+  minClipDuration,
+  TimelineEditError,
 } from "./layer_engine";
+import { closeAudioGapWithDependencies } from "./voiceover_engine";
+import { convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { MIN_SCENE_DURATION_SEC, shotSchema } from "../../src/dl/schema";
 import {
   collectSnapTargets,
   calculateStickySnap,
@@ -196,7 +201,7 @@ test("L2 Negative 2: Splitting outside clip interior throws error", () => {
   const film = createMockLayeredFilm();
   assert.throws(
     () => splitLayerClipAtTime(film, "clip-anim-1", 15.0),
-    /is outside clip interior/
+    /Move the playhead inside the scene to split it\./
   );
 });
 
@@ -428,4 +433,124 @@ test("Regression: deleting or trimming clip at 0.0s does not affect unlinked voi
   assert.ok(voClipTrim, "Unlinked voiceover clip at 0.0s must not be trimmed when ripple trimming video clip");
   assert.equal(voClipTrim.position, 0);
   assert.equal(voClipTrim.end, 20.0);
+});
+
+test("Regression: splitting a scene within 0.5 s of either edge is refused in plain words before anything changes", () => {
+  const film = createMockLayeredFilm();
+  const before = structuredClone(film);
+  assert.equal(minClipDuration({ kind: "animation" }), MIN_SCENE_DURATION_SEC);
+
+  for (const atSec of [0.167, 0.49, 3.51, 3.9]) {
+    assert.throws(
+      () => splitLayerClipAtTime(film, "clip-anim-1", atSec),
+      (err: unknown) => {
+        assert.ok(err instanceof TimelineEditError);
+        assert.equal(err.code, "min-duration");
+        assert.equal(err.message, "This is too close to the edge of the scene. Move at least half a second into it.");
+        return true;
+      },
+      `splitting scene at ${atSec}s must be refused`,
+    );
+  }
+  assert.deepEqual(film, before);
+
+  // Splitting at exactly 0.5 s from either edge succeeds and every resulting shot passes shotSchema.
+  for (const atSec of [MIN_SCENE_DURATION_SEC, 4.0 - MIN_SCENE_DURATION_SEC]) {
+    const { film: split } = splitLayerClipAtTime(film, "clip-anim-1", atSec);
+    const folded = convertLayeredFilmToFilm(split);
+    for (const shot of folded.shots) {
+      assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
+    }
+  }
+
+  // Non-scene clips still allow splits down to MIN_CLIP_DURATION (0.05 s).
+  assert.doesNotThrow(() => splitLayerClipAtTime(film, "clip-video-1", 0.2));
+});
+
+test("Regression: trimming or ripple-trimming a scene below 0.5 s is refused before anything changes", () => {
+  const film = createMockLayeredFilm();
+  const before = structuredClone(film);
+
+  // Right edge: 4.0s -> 0.4s (refused)
+  assert.throws(
+    () => trimLayerClipEdge(film, "clip-anim-1", "right", -3.6),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
+  // Left edge: 4.0s -> 0.4s (refused)
+  assert.throws(
+    () => trimLayerClipEdge(film, "clip-anim-1", "left", 3.6),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
+  // Ripple trim right edge: 4.0s -> 0.4s (refused, downstream clip-anim-2 untouched)
+  assert.throws(
+    () => rippleTrimLayerClipEdge(film, "clip-anim-1", "right", -3.6),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
+  // Ripple trim left edge: 4.0s -> 0.4s (refused)
+  assert.throws(
+    () => rippleTrimLayerClipEdge(film, "clip-anim-1", "left", 3.6),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
+  assert.deepEqual(film, before);
+
+  // Trimming down to exactly 0.5 s is allowed and passes shotSchema.
+  const { film: exact } = trimLayerClipEdge(film, "clip-anim-1", "right", -3.5);
+  const folded = convertLayeredFilmToFilm(exact);
+  for (const shot of folded.shots) {
+    assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
+  }
+});
+
+test("Regression: closing a voiceover gap keeps a scene that runs past the gap whole and synced with later scenes", () => {
+  const film = createMockLayeredFilm();
+  // clip-anim-1 is [0, 4.0], clip-anim-2 is [4.0, 10.0]. Gap [0.2, 1.0] (0.8 s) runs inside clip-anim-1 with only 0.2 s before it.
+  const { film: closed } = closeAudioGapWithDependencies(film, 0.2, 0.8);
+  const scenes = closed.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+  assert.equal(scenes.length, 2, "clip-anim-1 stays one scene instead of leaving a 0.2 s piece");
+  assert.equal(scenes[0].position, 0);
+  assert.equal(Number((scenes[0].end - scenes[0].start).toFixed(3)), 3.2);
+  assert.equal(scenes[1].position, 3.2, "clip-anim-2 shifts left by exactly 0.8 s with zero drift");
+  assert.equal(Number((scenes[1].end - scenes[1].start).toFixed(3)), 6.0);
+  const folded = convertLayeredFilmToFilm(closed);
+  for (const shot of folded.shots) {
+    assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
+  }
+  assert.doesNotThrow(() => validateLayeredFilm(closed));
+});
+
+test("Regression: closing a voiceover gap absorbs a sub-0.5 s scene rest into its neighbour, and refuses when no neighbour exists", () => {
+  const film = createMockLayeredFilm();
+  // Gap [0.2, 5.0] leaves only 0.2 s of clip-anim-1 (0..4 s) and takes 1.0 s from clip-anim-2 (4..10 s).
+  const { film: closed } = closeAudioGapWithDependencies(film, 0.2, 4.8);
+  const scenes = closed.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+  assert.equal(scenes.length, 1);
+  assert.equal(scenes[0].position, 0);
+  assert.equal(Number((scenes[0].end - scenes[0].start).toFixed(3)), 5.2);
+  const folded = convertLayeredFilmToFilm(closed);
+  for (const shot of folded.shots) {
+    assert.equal(shotSchema.safeParse(shot).success, true, `shot ${shot.id} (${shot.dur}s) must satisfy shotSchema`);
+  }
+  assert.doesNotThrow(() => validateLayeredFilm(closed));
+
+  // Single-scene film cut down to 0.2 s has no neighbour to take the rest -> refused in plain words.
+  const singleScene: LayeredFilm = {
+    ...film,
+    clips: film.clips.filter((c) => c.id !== "clip-anim-2"),
+  };
+  assert.throws(
+    () => closeAudioGapWithDependencies(singleScene, 0.2, 3.8),
+    (err: unknown) => err instanceof TimelineEditError && err.code === "min-duration" && /half a second/i.test(err.message),
+  );
+});
+
+test("Regression: splitting with the playhead outside a clip uses plain human language without raw ranges", () => {
+  const film = createMockLayeredFilm();
+  assert.throws(
+    () => splitLayerClipAtTime(film, "clip-anim-1", 4.0),
+    (err: unknown) => err instanceof TimelineEditError && err.message === "Move the playhead inside the scene to split it.",
+  );
+  assert.throws(
+    () => splitLayerClipAtTime(film, "clip-video-1", 6.0),
+    (err: unknown) => err instanceof TimelineEditError && err.message === "Move the playhead inside the clip to split it.",
+  );
 });

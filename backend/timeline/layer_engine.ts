@@ -13,6 +13,7 @@
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";
 import { CONVERTED_LAYER_IDS, defaultOnDemandLayer } from "../../src/dl/convertFilm";
+import { MIN_SCENE_DURATION_SEC } from "../../src/dl/schema";
 
 import type { LayeredFilm, Layer, Clip } from "../../src/dl/layeredSchema";
 import { splitPieceId } from "../../src/dl/validateLayeredFilm";
@@ -22,8 +23,27 @@ import {
 } from "./updates";
 import { freeLayerNumber } from "./layer_manager";
 
-/** Minimum clip duration in seconds. Below this a clip is not selectable or renderable. */
+/** Minimum clip duration in seconds for non-scene clips. Below this a clip is not selectable or renderable. */
 export const MIN_CLIP_DURATION = 0.05;
+
+/** Minimum duration allowed for a clip: scenes follow the film schema (0.5 s), other clips follow MIN_CLIP_DURATION. */
+export function minClipDuration(clip: Pick<Clip, "kind">): number {
+  return clip.kind === "animation" ? MIN_SCENE_DURATION_SEC : MIN_CLIP_DURATION;
+}
+
+/** Plain-language message when a trim would leave a clip shorter than its allowed minimum. */
+function tooShortMessage(clip: Pick<Clip, "kind">): string {
+  return clip.kind === "animation"
+    ? "A scene cannot be shorter than half a second."
+    : `A clip cannot be shorter than ${MIN_CLIP_DURATION} seconds.`;
+}
+
+/** Plain-language message when a split would leave either half shorter than its allowed minimum. */
+function splitTooCloseMessage(clip: Pick<Clip, "kind">): string {
+  return clip.kind === "animation"
+    ? "This is too close to the edge of the scene. Move at least half a second into it."
+    : "This is too close to the edge of the clip. Move a little further into it.";
+}
 
 /** Tolerance used for every float comparison on the timeline, a tenth of a millisecond. */
 const EPS = 1e-4;
@@ -443,17 +463,17 @@ export function moveMultipleLayerClips(
  * length is known; a range under the minimum duration, or an in-point before the media's start, is refused.
  */
 function trimmedRange(clip: Clip, edge: "left" | "right", frameDelta: number): { start: number; end: number } {
+  const minDur = minClipDuration(clip);
   if (edge === "right") {
     let proposedEnd = clip.end + frameDelta;
     if (clip.sourceDuration !== undefined && proposedEnd > clip.sourceDuration + EPS) {
       proposedEnd = clip.sourceDuration;
     }
-    if (proposedEnd - clip.start < MIN_CLIP_DURATION - EPS) {
-      throw new TimelineEditError(
-        `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-      );
+    const nextEnd = round3(proposedEnd);
+    if (round3(nextEnd - clip.start) < minDur) {
+      throw new TimelineEditError(tooShortMessage(clip), "min-duration");
     }
-    return { start: clip.start, end: round3(proposedEnd) };
+    return { start: clip.start, end: nextEnd };
   }
   const proposedStart = clip.start + frameDelta;
   if (proposedStart < -EPS) {
@@ -461,12 +481,11 @@ function trimmedRange(clip: Clip, edge: "left" | "right", frameDelta: number): {
       "Trim rejected: in-point cannot move before the start of the source media",
     );
   }
-  if (clip.end - proposedStart < MIN_CLIP_DURATION - EPS) {
-    throw new TimelineEditError(
-      `Trim rejected: clip duration cannot fall below minimum (${MIN_CLIP_DURATION}s)`,
-    );
+  const nextStart = round3(Math.max(0, proposedStart));
+  if (round3(clip.end - nextStart) < minDur) {
+    throw new TimelineEditError(tooShortMessage(clip), "min-duration");
   }
-  return { start: round3(proposedStart), end: clip.end };
+  return { start: nextStart, end: clip.end };
 }
 
 /**
@@ -522,6 +541,21 @@ export function trimLayerClipEdge(
   };
 }
 
+/** Build one half of a split clip with a unique id, unlinked, re-keying an animation shot id so shots stay unique. */
+export function makeSplitPiece(
+  source: Clip,
+  half: "a" | "b",
+  suffix: string,
+  overrides: Pick<Clip, "position" | "start" | "end">,
+): Clip {
+  const clone = JSON.parse(JSON.stringify(source)) as Clip;
+  const id = splitPieceId(source.id, half, suffix);
+  if (clone.kind === "animation") {
+    clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
+  }
+  return { ...clone, ...overrides, id, linkedClipId: null };
+}
+
 /**
  * Split a clip at an exact playhead timestamp into two distinct clips.
  * A linked partner is split at the same instant and the resulting halves are re-linked pairwise,
@@ -538,19 +572,16 @@ export function splitLayerClipAtTime(
 
   const dur = clipDuration(clip);
   const clipEnd = clip.position + dur;
+  const what = clip.kind === "animation" ? "scene" : "clip";
   if (playheadSec <= clip.position + EPS || playheadSec >= clipEnd - EPS) {
-    throw new TimelineEditError(
-      `Playhead at ${playheadSec.toFixed(2)}s is outside clip interior [${clip.position}s..${clipEnd.toFixed(2)}s]`,
-    );
+    throw new TimelineEditError(`Move the playhead inside the ${what} to split it.`);
   }
 
+  const minDur = minClipDuration(clip);
   const leftDur = round3(playheadSec - clip.position);
-  const rightDur = round3(dur - leftDur);
-  if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
-    throw new TimelineEditError(
-      `Split rejected: resulting segment duration is under minimum ${MIN_CLIP_DURATION * 1000}ms`,
-      "min-duration",
-    );
+  const splitPoint = round3(clip.start + leftDur);
+  if (round3(splitPoint - clip.start) < minDur || round3(clip.end - splitPoint) < minDur) {
+    throw new TimelineEditError(splitTooCloseMessage(clip), "min-duration");
   }
 
   const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
@@ -562,6 +593,12 @@ export function splitLayerClipAtTime(
     playheadSec < partner.position + clipDuration(partner) - EPS;
   if (partner && partnerSplittable) {
     assertLayerEditable(film, partner.layerId, "Split");
+    const partnerLeft = round3(playheadSec - partner.position);
+    const partnerSplit = round3(partner.start + partnerLeft);
+    const partnerMin = minClipDuration(partner);
+    if (round3(partnerSplit - partner.start) < partnerMin || round3(partner.end - partnerSplit) < partnerMin) {
+      throw new TimelineEditError(splitTooCloseMessage(partner), "min-duration");
+    }
   }
 
   const suffix = generateUUID().slice(-4);
@@ -573,23 +610,12 @@ export function splitLayerClipAtTime(
    */
   const cut = (source: Clip): [Clip, Clip] => {
     const sourceLeftDur = round3(playheadSec - source.position);
-
-    /** Build one half, re-keying the animation payload so shot ids stay unique. */
-    const half = (half: "a" | "b", overrides: Pick<Clip, "position" | "start" | "end">): Clip => {
-      const clone = JSON.parse(JSON.stringify(source)) as Clip;
-      const id = splitPieceId(source.id, half, suffix);
-      if (clone.kind === "animation") {
-        clone.payload.shotId = `${clone.payload.shotId ?? source.id}-${half}${suffix}`;
-      }
-      return { ...clone, ...overrides, id, linkedClipId: null };
-    };
-
-    const left = half("a", {
+    const left = makeSplitPiece(source, "a", suffix, {
       position: source.position,
       start: source.start,
       end: round3(source.start + sourceLeftDur),
     });
-    const right = half("b", {
+    const right = makeSplitPiece(source, "b", suffix, {
       position: round3(playheadSec),
       start: round3(source.start + sourceLeftDur),
       end: source.end,
