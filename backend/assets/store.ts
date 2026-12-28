@@ -25,8 +25,6 @@ export interface AddAssetOptions {
   originalName?: string;
   /** Move the source into the store instead of copying it (the studio's own temporary upload file). */
   consume?: boolean;
-  /** The clock, for a deterministic record in tests. */
-  now?: () => Date;
   /** Free bytes of the disk holding a directory (injected by tests). */
   freeBytes?: (dir: string) => number;
   /** The host's ffmpeg filters (injected by tests). */
@@ -157,7 +155,6 @@ function moveFile(from: string, to: string): void {
 export async function addAsset(pkg: string, source: string, options: AddAssetOptions = {}): Promise<AddAssetResult> {
   const limits = options.limits ?? ASSET_LIMITS;
   const freeBytes = options.freeBytes ?? freeDiskBytes;
-  const now = options.now ?? (() => new Date());
   if (!fs.existsSync(pkg) || !fs.statSync(pkg).isDirectory()) throw new AssetRefusal("bad-package", `the film package ${pkg} does not exist`);
   let stats: fs.Stats;
   try {
@@ -235,7 +232,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       extension,
       bytes: stats.size,
       kind,
-      addedAt: now().toISOString(),
+      addedAt: new Date().toISOString(),
       addedBy: options.addedBy ?? "cli",
       retired: false,
       source: {

@@ -40,7 +40,7 @@ import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
 import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
 import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { designDir, designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
@@ -85,10 +85,6 @@ export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" v
   <rect id="canvas" x="-300" y="-200" width="600" height="400" fill="#0A0A0B"/>
 </svg>
 `;
-
-export function designDir(filmId: string): string {
-  return path.join(resolvePackageDir(filmId), "design");
-}
 
 // Reads a film's last build status, or null when it has never been built.
 export function readDesignStatus(filmId: string): DesignBuildStatus | null {

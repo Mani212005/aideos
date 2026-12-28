@@ -252,7 +252,7 @@ export async function buildImageMaster(original: string, out: string, hasAlpha: 
   const orientation = jpegOrientation(readHead(original, 256 * 1024));
   const size = imageMasterSize(width, height, orientation, limits.maxImageEdge);
   const steps = [...orientationFilters(orientation)];
-  if (size.width !== (orientation >= 5 && orientation <= 8 ? height : width) || size.height !== (orientation >= 5 && orientation <= 8 ? width : height)) {
+  if (Math.max(width, height) > limits.maxImageEdge) {
     steps.push(`scale=${size.width}:${size.height}:flags=lanczos`);
   }
   steps.push(`format=${hasAlpha ? "rgba" : "rgb24"}`);
