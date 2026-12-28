@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use bytemuck::{Pod, Zeroable};
 use wgpu::{util::DeviceExt, *};
 
-use super::super::dots::{window_depth, DotsCamera};
+use super::super::dots::window_depth;
 use super::super::light::Lit;
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
@@ -234,14 +234,7 @@ impl LitFrame {
         let triangle_count =
             u32::try_from(lit_vertices.len()).map_err(|_| "too many stage vertices")?;
         // The backdrop: the whole layer at the catcher's depth, each corner showing the world point the camera sees there.
-        let depth = window_depth(
-            &DotsCamera {
-                camera_z: scene.camera_z,
-                near: scene.near,
-                far: scene.far,
-            },
-            lit.catcher_z,
-        );
+        let depth = window_depth(&scene.camera, lit.catcher_z);
         let (w, h) = (
             i64::from(crop.width) * SUBPIXEL,
             i64::from(crop.height) * SUBPIXEL,
