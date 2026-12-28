@@ -262,7 +262,7 @@ fn solid(paint: &mut SkPaint, c: Rgba) {
 }
 
 /// Converts a straight-alpha colour to Skia's float colour.
-fn color4f(c: Rgba) -> Color4f {
+pub(super) fn color4f(c: Rgba) -> Color4f {
     Color4f::new(c.r, c.g, c.b, c.a)
 }
 

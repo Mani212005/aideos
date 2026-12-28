@@ -6,7 +6,7 @@ use crate::audio::{mix_plan_cancellable, write_wav_f32, AudioError, AudioPlan, S
 use crate::frames::{
     Fps, FrameSource, FrameSpec, Pattern, PixelFormat, SourceError, SyntheticSource,
 };
-use crate::probe::probe_cancellable;
+use crate::probe::{is_cancelled, probe_cancellable};
 use crate::profile::{Backend, BackendChoice, Profile, AUDIO_BITRATE, VAAPI_QP, X264_CRF};
 use crate::tools::Tools;
 use serde::Serialize;
@@ -367,11 +367,7 @@ fn run_ffmpeg(
     let mut frame = vec![0u8; spec.frame_bytes()];
     let mut failure: Option<EncodeError> = None;
     for done in 0..spec.frame_count {
-        if opts
-            .cancel
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-        {
+        if is_cancelled(opts.cancel.as_deref()) {
             failure = Some(EncodeError::Cancelled);
             break;
         }
@@ -405,12 +401,7 @@ fn run_ffmpeg(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if failure.is_some()
-                    || opts
-                        .cancel
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
+                if failure.is_some() || is_cancelled(opts.cancel.as_deref()) {
                     if failure.is_none() {
                         failure = Some(EncodeError::Cancelled);
                     }
@@ -462,10 +453,7 @@ fn probe_backend_cancellable(
     backend: Backend,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(), String> {
-    if cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
+    if is_cancelled(cancel.as_deref()) {
         return Err("the encode was cancelled".to_string());
     }
     let spec = FrameSpec {
@@ -524,11 +512,7 @@ pub fn resolve_backend(
     choice: BackendChoice,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(Backend, Option<String>), EncodeError> {
-    let cancelled = || {
-        cancel
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    };
+    let cancelled = || is_cancelled(cancel.as_deref());
     if cancelled() {
         return Err(EncodeError::Cancelled);
     }

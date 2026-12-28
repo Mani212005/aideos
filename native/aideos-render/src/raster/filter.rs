@@ -61,7 +61,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 /// A flood colour expressed in the primitive's colour space (Blink's AdaptColorToOperatingInterpolationSpace).
 fn flood_color(c: Rgba, space: ColorSpace) -> Color4f {
     match space {
-        ColorSpace::Srgb => Color4f::new(c.r, c.g, c.b, c.a),
+        ColorSpace::Srgb => super::svg::color4f(c),
         ColorSpace::LinearRgb => Color4f::new(
             srgb_to_linear(c.r),
             srgb_to_linear(c.g),
