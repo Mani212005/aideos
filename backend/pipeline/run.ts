@@ -41,6 +41,7 @@ import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
 import { ownVoiceState } from "../ownVoice";
+import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { deliverReel } from "../reelCut/writer";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint, writeReelFilm } from "../reelCut/store";
@@ -588,7 +589,7 @@ export async function runProduction(
       async () => {
         // Old takes without metadata cannot be safely matched to script lines.
         const recording = ownVoiceState(pkgDir);
-        if (recording?.state === "untimed" && !fs.existsSync(path.join(pkgDir, "voice-booth", "takes", recording.takeId, "take.json"))) {
+        if (recording?.state === "untimed" && !fs.existsSync(voiceBoothTakesDir(pkgDir, recording.takeId, "take.json"))) {
           throw new Error(`The narration of "${slug}" is the owner's own recording (Voice Booth take ${recording.takeId}). Open the Voice Booth to time it before continuing. Your recording was kept.`);
         }
         const result = await produceAudioPipeline(script, pkgDir, {

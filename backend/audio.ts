@@ -27,6 +27,7 @@ import type { ScriptIssue } from "./screenplayLines";
 import { LEXICON_KEY_MARK, pacedVoiceKey, synthesizeLines } from "./voiceLines";
 import { hearWithBooth, learnTake, linesToRecord, OwnVoiceLinesError, ownNarration, ownVoiceState, type OwnVoicePart } from "./ownVoice";
 import { OWN_RECORDING } from "./voiceOfChoice";
+import { voiceBoothTakesDir } from "./audio/voiceBooth/attachedTake";
 import { wordsOfTake } from "./audio/voiceBooth/takeWords";
 import { takesVoiceKey, withTakes, type TakeChoice, type TakeSelector, type TakeSynthesizer } from "./narrationTakes";
 import { createTtsBackend, PCM_SAMPLE_RATE, type TtsBackend, type TtsBackendName } from "./tts";
@@ -494,7 +495,7 @@ export function publishOwnNarration(pkgDir: string, texts: readonly string[], be
   const dir = part === "short" ? path.join(pkgDir, "reel") : pkgDir;
   fsSync.mkdirSync(dir, { recursive: true });
   const voiceoverPath = path.join(dir, "voiceover.wav");
-  const wav = own.wholeTake ? fsSync.readFileSync(path.join(pkgDir, "voice-booth", "takes", own.wholeTake, "master.wav")) : own.wav();
+  const wav = own.wholeTake ? fsSync.readFileSync(voiceBoothTakesDir(pkgDir, own.wholeTake, "master.wav")) : own.wav();
   if (!fsSync.existsSync(voiceoverPath) || !fsSync.readFileSync(voiceoverPath).equals(wav)) {
     beforeReplacing();
     fsSync.writeFileSync(`${voiceoverPath}.own.tmp`, wav);
@@ -523,7 +524,7 @@ export async function keptOwnNarration(pkgDir: string, texts: readonly string[],
   const state = ownVoiceState(pkgDir, part) ?? (part === "short" ? ownVoiceState(pkgDir) : null);
   if (!state) return null;
   if (state.state === "untimed") {
-    const heard = await wordsOfTake(path.join(pkgDir, "voice-booth", "takes", state.takeId)).catch((err: unknown) => { throw new Error(untimedOwnVoice(err instanceof Error ? err.message : String(err))); });
+    const heard = await wordsOfTake(voiceBoothTakesDir(pkgDir, state.takeId)).catch((err: unknown) => { throw new Error(untimedOwnVoice(err instanceof Error ? err.message : String(err))); });
     if (!heard) throw new Error(untimedOwnVoice("no speech recognizer (whisper-cli with a model) was found on this computer"));
     const { refused } = await learnTake({ pkgDir, takeId: state.takeId, texts, words: heard.words, hearAgain: hearWithBooth() });
     const missing = linesToRecord(pkgDir, texts);

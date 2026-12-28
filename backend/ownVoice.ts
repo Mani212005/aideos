@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { voiceBoothTakesDir } from "./audio/voiceBooth/attachedTake";
 import { wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
 import { writeJsonAtomic } from "./fsAtomic";
@@ -95,7 +96,6 @@ const REPHRASED_WORDS = 3;
 const MIN_SCENE_SEC = 0.5;
 
 const boothDir = (pkgDir: string): string => path.join(pkgDir, "voice-booth");
-const takeDirOf = (pkgDir: string, takeId: string): string => path.join(boothDir(pkgDir), "takes", takeId);
 
 /** Names lines for a message. */
 export function describeLines(lines: LineToRecord[]): string {
@@ -114,7 +114,7 @@ export function readJson<T>(file: string): T | undefined {
 // The remembered lines whose take is still there.
 function readOwnLines(pkgDir: string): OwnLine[] {
   const stored = readJson<{ lines?: OwnLine[] }>(path.join(boothDir(pkgDir), "own-voice.json"))?.lines;
-  return Array.isArray(stored) ? stored.filter((line) => fs.existsSync(path.join(takeDirOf(pkgDir, line.takeId), "master.wav"))) : [];
+  return Array.isArray(stored) ? stored.filter((line) => fs.existsSync(voiceBoothTakesDir(pkgDir, line.takeId, "master.wav"))) : [];
 }
 
 // Remembers lines: they replace the remembered lines with the same text, and the file is replaced in one step.
@@ -136,7 +136,7 @@ function sentencesOf(pkgDir: string, line: OwnLine, text: string): OwnLine | und
   const at = written.findIndex((_, i) => ends(written[i - 1]) && wanted.every((word, k) => written[i + k] === word));
   const end = at + wanted.length;
   if (at < 0 || !ends(written[end - 1])) return undefined;
-  const { samples } = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, line.takeId), "master.wav")));
+  const { samples } = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, line.takeId, "master.wav")));
   const cut = (i: number): number => quietest(samples, line.sampleRate, line.from / line.sampleRate + line.words[i - 1].end - 0.05, line.from / line.sampleRate + line.words[i].start);
   const from = at === 0 ? line.from : cut(at), to = end === written.length ? line.to : cut(end);
   const moved = (from - line.from) / line.sampleRate;
@@ -180,7 +180,7 @@ const voiceDirOf = (pkgDir: string, part: OwnVoicePart): string => (part === "sh
 // The take a narration's voiceover.wav is a copy of, when it is one the owner recorded (or a cleaned copy of one).
 function attachedOwnTake(pkgDir: string, part: OwnVoicePart): string | undefined {
   const voice = path.join(voiceDirOf(pkgDir, part), "voiceover.wav");
-  const takes = path.join(boothDir(pkgDir), "takes");
+  const takes = voiceBoothTakesDir(pkgDir);
   if (!fs.existsSync(voice) || !fs.existsSync(takes)) return undefined;
   const { size } = fs.statSync(voice);
   const masters = fs.readdirSync(takes).map((takeId) => ({ takeId, file: path.join(takes, takeId, "master.wav") })).filter(({ file }) => fs.existsSync(file));
@@ -294,7 +294,7 @@ export async function learnTake(options: {
   const wanted = texts.map((text, i) => ({ text: oneLine(text), line: i + 1 }));
   const known = read ? wanted.filter(({ text }) => read.has(text)) : [];
   const lines = known.length > 0 ? known : wanted;
-  const wav = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")));
+  const wav = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")));
   const rate = wav.sampleRate, endSec = wav.samples.length / rate;
 
   // What was heard of each line.
@@ -385,7 +385,7 @@ export async function learnTake(options: {
 export function moveOwnLinesTo(pkgDir: string, takeId: string, texts: readonly string[]): void {
   const parts = partsFor(pkgDir, texts);
   if (parts.some((part) => !part)) return;
-  const wav = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")));
+  const wav = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")));
   let at = 0;
   const moved = (parts as OwnLine[]).map((part, i) => {
     const from = at;
@@ -401,7 +401,7 @@ export function ownNarration(pkgDir: string, texts: readonly string[], part: Own
   const missing = linesToRecord(pkgDir, texts);
   if (missing.length > 0) throw new OwnVoiceLinesError(missing, part);
   const parts = partsFor(pkgDir, texts) as OwnLine[];
-  const masters = new Map([...new Set(parts.map(({ takeId }) => takeId))].map((takeId) => [takeId, decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")))]));
+  const masters = new Map([...new Set(parts.map(({ takeId }) => takeId))].map((takeId) => [takeId, decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")))]));
   const rate = parts[0].sampleRate;
   if (parts.some((part) => part.sampleRate !== rate)) throw new Error("The recordings of this film have different sample rates, so they cannot be joined. Record the changed lines in the Voice Booth again.");
   const joined = (i: number): boolean => i > 0 && i < parts.length && parts[i - 1].takeId === parts[i].takeId && parts[i - 1].to === parts[i].from;
