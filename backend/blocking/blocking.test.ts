@@ -15,8 +15,7 @@ import { cameraPoseAt, planFrames } from "./camera";
 import { fixtureScene } from "./fixtureScene";
 import { sceneHash } from "./hash";
 import { BlockingSceneError, renderBlockingScene } from "./render";
-import { canonicalJson } from "../canonicalJson";
-import { BLOCKING_LIMITS, parseBlockingScene, type BlockingScene } from "./schema";
+import { BLOCKING_LIMITS, canonicalJson, parseBlockingScene, type BlockingScene } from "./schema";
 
 /** Parses the fixture after a change and returns the issue paths, or throws when it unexpectedly parses. */
 function issuePaths(change: (scene: Record<string, any>) => void): string[] {

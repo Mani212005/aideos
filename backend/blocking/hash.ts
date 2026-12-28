@@ -5,8 +5,7 @@
  */
 
 import { sha256Hex } from "../sha256";
-import { canonicalJson } from "../canonicalJson";
-import type { BlockingScene } from "./schema";
+import { canonicalJson, type BlockingScene } from "./schema";
 
 /** The content hash of a scene: sha256 of its canonical JSON, so key order and spelled-out defaults never change it. */
 export function sceneHash(scene: BlockingScene): string {
