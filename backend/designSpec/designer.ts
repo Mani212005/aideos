@@ -24,7 +24,7 @@ import { renderLookBrief, writeLookBrief } from "../lookPlan/brief";
 import { writeLookMd } from "../lookPlan/render";
 import type { LookPlan } from "../lookPlan/schema";
 import type { DesignMode } from "../pipeline/types";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { prepareDefaultSoundtrack, primaryFormatFor } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
 import { designSpecSchema } from "./spec";
 import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
@@ -269,11 +269,11 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
       const cues = createCues(narrationTimingForFilm(film, words), film.fps);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];
-      checkSoundtrack(scored, findings, { formats: ["long"] });
+      checkSoundtrack(scored, findings, { formats: film.production?.formats ?? ["long"] });
       if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
     }
   }
-  scored = await prepareDefaultSoundtrack(scored, "long");
+  scored = await prepareDefaultSoundtrack(scored, primaryFormatFor(scored));
   return { ...scored, design: { source: "templates", note } };
 }
 

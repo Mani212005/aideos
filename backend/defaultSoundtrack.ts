@@ -250,6 +250,12 @@ async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (m
   return scored;
 }
 
+/** The primary delivery format of a film: "reel" when the film is only a Short, else "long". */
+export function primaryFormatFor(film: Film): DeliveryFormat {
+  const formats = film.production?.formats;
+  return formats && formats.length > 0 && !formats.includes("long") ? "reel" : "long";
+}
+
 // Fills the music and sound effects a film lacks and, when the film asks for it, puts its cuts on the beat of that music. Scoring always starts from the film's own timing, so preparing a film twice gives the same film.
 export async function prepareDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
   const scored = await fillSoundtrack(withoutBeatTiming(film), format, onWarning);

@@ -553,10 +553,10 @@ target
     if (!["agent", "server-model", "hand-built"].includes(source)) throw new Error(`unknown --source "${options.source}"`);
     const status = buildDesign(film, source, options.request ? { requestId: options.request } : {});
     if (status.state === "passed") {
-      const { prepareDefaultSoundtrack } = await import("./defaultSoundtrack");
+      const { prepareDefaultSoundtrack, primaryFormatFor } = await import("./defaultSoundtrack");
       const { changeFilm, readFilm } = await import("./pipeline/filmStore");
       if (readFilm(film)) {
-        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, "long"), { owner: false, generated: true });
+        const scored = await changeFilm(film, (current) => prepareDefaultSoundtrack(current, primaryFormatFor(current)), { owner: false, generated: true });
         // Say now, not at render time, what delivery would refuse the film for.
         const { undeliverable } = await import("./deliveryGround");
         const gaps = (scored.production?.formats ?? (["long", "reel"] as const)).flatMap((format) => undeliverable(scored, format));

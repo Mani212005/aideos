@@ -78,7 +78,9 @@ function deliveryItems(film: Film, format: "long" | "reel"): FixItem[] {
     return [];
   }
   const items: FixItem[] = [];
-  const sound = gaps.filter((g) => g.requirement !== "end-card").map((g) => g.requirement);
+  const sound = gaps
+    .filter((g) => g.requirement === "music" || g.requirement === "sound-effects")
+    .map((g) => g.requirement);
   if (sound.length > 0) {
     const text = sound.length === 2 ? "No music or sound effects." : sound[0] === "music" ? "No music." : "No sound effects.";
     items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
