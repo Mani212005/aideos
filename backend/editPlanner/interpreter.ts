@@ -90,8 +90,9 @@ function ensureLayerExists(
 
 /**
  * Splits any clip crossing a timestamp into two parts at that timestamp.
+ * Pass `skipScenes: true` when `closeAudioGapWithDependencies` will cut scenes in one pass.
  */
-function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFilm {
+function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number, options?: { skipScenes?: boolean }): LayeredFilm {
   let current = film;
   const eps = 0.005;
   // Repeat check until no clips cross the cut boundary
@@ -99,6 +100,7 @@ function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFil
   while (foundCrosser) {
     foundCrosser = false;
     for (const clip of current.clips) {
+      if (options?.skipScenes && clip.kind === "animation") continue;
       const dur = clipDuration(clip);
       const end = clip.position + dur;
       if (atSec > clip.position + eps && atSec < end - eps) {
@@ -125,11 +127,11 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   const gap = round3(cutEnd - cutStart);
   if (gap <= 0.005) return film;
 
-  // 1. Split clips crossing start and end boundaries
-  let working = splitAllClipsCrossingTime(film, cutStart);
-  working = splitAllClipsCrossingTime(working, cutEnd);
+  // 1. Split non-scene clips crossing start and end boundaries (scenes are cut in one place by closeAudioGapWithDependencies).
+  let working = splitAllClipsCrossingTime(film, cutStart, { skipScenes: true });
+  working = splitAllClipsCrossingTime(working, cutEnd, { skipScenes: true });
 
-  // 2. Remove clips that are entirely within the cut window [cutStart, cutEnd]
+  // 2. Remove non-scene clips that are entirely within the cut window [cutStart, cutEnd]
   const eps = 0.005;
   const filteredClips: Clip[] = [];
   const removedIds = new Set<string>();
@@ -137,7 +139,7 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   for (const clip of working.clips) {
     const dur = clipDuration(clip);
     const end = clip.position + dur;
-    const isInsideCut = clip.position >= cutStart - eps && end <= cutEnd + eps;
+    const isInsideCut = clip.kind !== "animation" && clip.position >= cutStart - eps && end <= cutEnd + eps;
     if (isInsideCut) {
       removedIds.add(clip.id);
     } else {
@@ -154,7 +156,7 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
 
   working = { ...working, clips: filteredClips };
 
-  // 3. Close the gap and shift all subsequent clips left across all lanes
+  // 3. Close the gap across every lane (cutting scenes and shifting all downstream clips in one place)
   const closed = closeAudioGapWithDependencies(working, cutStart, gap);
   return closed.film;
 }

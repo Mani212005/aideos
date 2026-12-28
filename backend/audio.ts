@@ -66,11 +66,13 @@ import {
   timeStretch,
   DEFAULT_ASSEMBLE_OPTIONS,
   narrationWordTimings,
+  type AssembledAudio,
   type AssembledSegment,
   type PcmChunk,
   type SegmentAudioInfo,
   type TimedWord,
 } from "./pcm";
+import { MIN_SCENE_DURATION_SEC } from "../src/dl/schema";
 
 export interface ProduceAudioResult {
   segments: SegmentAudioInfo[];
@@ -186,9 +188,6 @@ export function normalizeNarrationLoudness(inputPath: string, outputPath: string
     "-ar", String(PCM_SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", outputPath,
   ], { stdio: "pipe" });
 }
-
-/** Shots shorter than the schema's floor get merged into their neighbour. */
-const SCHEMA_MIN_DUR = 0.5;
 
 /**
  * Split a narration script into distinct segments (one per shot/beat).
@@ -383,7 +382,7 @@ function mergeShortSegments(
   segmentChunks: PcmChunk[][],
   durations: number[],
 ): { merged: PcmChunk[][]; target: number } | null {
-  const shortIdx = durations.findIndex((d) => d < SCHEMA_MIN_DUR);
+  const shortIdx = durations.findIndex((d) => d < MIN_SCENE_DURATION_SEC);
   if (shortIdx < 0 || segmentChunks.length < 2) return null;
   const target = shortIdx > 0 ? shortIdx - 1 : 0;
   const merged = segmentChunks.map((c) => c.slice());
@@ -422,7 +421,7 @@ export function isNarrationDeliveryError(err: unknown): err is Error {
 }
 
 /** Inputs for the shared last step that cleans, verifies and publishes a staged narration WAV. */
-export interface VerifyAndPublishNarrationInput {
+interface VerifyAndPublishNarrationInput {
   /** Where the narration was written before it is allowed to become the voiceover (removed on any failure). */
   stagedPath: string;
   /** Where the cleaned and verified narration is published. */
@@ -443,7 +442,7 @@ export interface VerifyAndPublishNarrationInput {
  * in-sentence gap check and pronunciation check on the FINAL cleaned audio, then publish. A narration that fails any
  * step is never published and its staged file is removed.
  */
-export async function verifyAndPublishNarration(
+async function verifyAndPublishNarration(
   input: VerifyAndPublishNarrationInput,
 ): Promise<{ cleanup: NarrationCleanupReport; flowCheck: NarrationFlowReport; pronunciationCheck: PronunciationCheckReport }> {
   try {
@@ -625,7 +624,7 @@ export async function produceAudioPipeline(
     const short = mergeShortSegments(segmentChunks, assembled.segments.map((s) => s.durationSec));
     if (!short) break;
     const { merged, target } = short;
-    console.error(`[narration] a segment fell under ${SCHEMA_MIN_DUR}s; merging it into its neighbour`);
+    console.error(`[narration] a segment fell under ${MIN_SCENE_DURATION_SEC}s; merging it into its neighbour`);
     segmentChunks = merged;
     if (chapterStarts && chapterStarts.length > target + 1) {
       chapterStarts.splice(target + 1, 1);
@@ -634,6 +633,46 @@ export async function produceAudioPipeline(
     assembled = assembleSegments(segmentChunks, assembleOptions);
   }
 
+  return publishAssembledNarration({
+    outDir,
+    assembled,
+    lexicon,
+    cleanup: options?.cleanup,
+    pronunciationTranscriber: options?.pronunciationTranscriber,
+    // The checks get the language the voice really spoke (the backend's own), else the one that was asked for.
+    language: backend.language ?? options?.language,
+    backend,
+    stretch,
+    lineCounts,
+  });
+}
+
+/** What the shared last part of a narration needs: the assembled audio and how it was spoken. */
+export interface PublishAssembledNarrationInput {
+  /** The folder the narration is published in (voiceover.wav, the timing files). */
+  outDir: string;
+  assembled: AssembledAudio;
+  lexicon: readonly PronunciationEntry[];
+  cleanup?: NarrationCleanupOptions;
+  pronunciationTranscriber?: PronunciationTranscriber;
+  language?: VcdLanguagePreference;
+  /** The synthesizer that spoke: its name, voice and own speed go into the record. */
+  backend: Pick<TtsBackend, "name" | "voice" | "speed">;
+  /** The pitch-preserving stretch applied to every line (1 when none). */
+  stretch: number;
+  lineCounts: { recorded: number; reused: number };
+  /** Runs once the file is staged and before it can replace the voiceover (the Studio keeps the owner's own recording here). */
+  beforeReplacing?: () => void;
+}
+
+/**
+ * The shared last part of a narration: normalizes the peak, stages the file, brings it to the review loudness, runs the last checks
+ * (`verifyAndPublishNarration`), publishes voiceover.wav, writes the timing files and returns the record.
+ */
+export async function publishAssembledNarration(
+  input: PublishAssembledNarrationInput,
+): Promise<ProduceAudioResult & Required<Pick<ProduceAudioResult, "cleanup" | "flowCheck" | "pronunciationCheck">>> {
+  const { outDir, assembled, lexicon, backend, stretch, lineCounts } = input;
   const normalized = normalizePeak(assembled.samples);
 
   const voiceoverPath = path.join(outDir, "voiceover.wav");
@@ -650,6 +689,7 @@ export async function produceAudioPipeline(
     await fs.rm(normalizedStagedPath, { force: true });
   }
 
+  input.beforeReplacing?.();
   // Last audio processing step: local voice cleanup on the generated narration only (never reference recordings; no
   // plain-and-cleaned pair), then the standing flow and pronunciation checks on the FINAL cleaned audio, then publish.
   const { cleanup, flowCheck, pronunciationCheck } = await verifyAndPublishNarration({
@@ -657,10 +697,10 @@ export async function produceAudioPipeline(
     publishPath: voiceoverPath,
     segments: assembled.segments,
     lexicon,
-    cleanup: options?.cleanup,
-    pronunciationTranscriber: options?.pronunciationTranscriber,
+    cleanup: input.cleanup,
+    pronunciationTranscriber: input.pronunciationTranscriber,
     speechless: backend.name === "tone",
-    language: options?.language,
+    language: input.language,
   });
 
   // Shot durations run boundary to boundary so every shot starts exactly where its narration

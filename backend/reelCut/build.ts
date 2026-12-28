@@ -19,7 +19,7 @@ import type { TimedWord } from "../pcm";
 import { resolveCue } from "../designSpec/cues";
 import { cameraTargetsFor } from "../lookPlan/contract";
 import { resolveSoundtrack } from "../designSpec/soundtrack";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { prepareDefaultSoundtrack, resolveReelSpecSoundtrack } from "../defaultSoundtrack";
 import { applyBeatTiming } from "../beatTiming/apply";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { designSpecSchema, type DesignSpec } from "../designSpec/spec";
@@ -40,7 +40,6 @@ import { spliceOptionsFor, type CameraGlideLimits } from "./splice";
 import { assertReelCap, reelBudgetFor, reelSourceFingerprint, ShortClashError, withShortEdits, writeReelFilm } from "./store";
 import { withLongEdits } from "../filmEdits";
 import { readUneditedFilm } from "../pipeline/filmStore";
-import { readTimedWords } from "../timedWords";
 
 /** The design check's own camera limits, handed to the splice so a stretched glide is planned against the rule that will judge it. */
 const GLIDE_LIMITS: CameraGlideLimits = { panWidthsPerSec: CAMERA_PAN_CEILING, panAccelWidthsPerSec2: CAMERA_PAN_ACCEL_CEILING, zoomStepPerFrame: CAMERA_ZOOM_STEP_CEILING };
@@ -268,10 +267,7 @@ export async function buildReel(slug: string, options: { synthesize?: LineSynthe
         try {
           const spec = designSpecSchema.parse(JSON.parse(fs.readFileSync(specFile, "utf8")));
           if (spec.soundtrack) {
-            const wordsFile = path.join(pkg, "voiceover_words.json");
-            const words = readTimedWords(wordsFile);
-            const cues = cuesOfFilm(long, words);
-            reelFilm = { ...long, soundtrack: resolveSoundtrack(spec.soundtrack, cues, long, "reel") };
+            reelFilm = { ...long, soundtrack: resolveReelSpecSoundtrack(pkg, long, spec.soundtrack) };
           }
         } catch {
           // Keep long soundtrack fallback on read/parse error

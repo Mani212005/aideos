@@ -9,6 +9,7 @@ import { Film as FilmIcon } from "lucide-react";
 import type { Block, Film, Shot } from "../../../src/dl/schema";
 import { holdsAnyClip, withShotFootage } from "../../../src/dl/footageWiring";
 import { Badge, Button, Note, Spinner } from "./ui";
+import { startFootage } from "../state/panelRequests";
 
 interface BrollJob {
   shotId: string;
@@ -107,13 +108,7 @@ function LookFootageForFilm({ film, shotId, commit }: LookFootageProps) {
     setStarting(true);
     setError(null);
     try {
-      const res = await fetch("/api/broll/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filmId: film.id, shotId: shot.id, prompt: shot.visualDirection || shot.scriptText }),
-      });
-      const body = await res.json();
-      if (!res.ok || body?.ok === false) throw new Error(body?.error || `HTTP ${res.status}`);
+      await startFootage({ filmId: film.id, shotId: shot.id, prompt: shot.visualDirection || shot.scriptText });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

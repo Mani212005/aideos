@@ -172,7 +172,7 @@ export const specCameraSchema = z.object({
 });
 
 /** One story act section of background music, timed with cues. */
-export const specSoundtrackSectionSchema = z.object({
+const specSoundtrackSectionSchema = z.object({
   role: z.enum(["hook", "explain", "tension", "payoff", "outro"]).default("explain"),
   item: z.string().min(1),
   start: cue,

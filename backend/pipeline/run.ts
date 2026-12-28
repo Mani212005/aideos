@@ -11,75 +11,47 @@
  * Used by: backend/cli.ts, backend/mcp/server.ts, backend/pipeline/director.ts.
  */
 
-import { environment } from "../env";
-
-import { designFilm, planFilmLook, serverDesignCaller } from "../designSpec/designer";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
-import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
-import { designDir } from "../designSpec/buildRecord";
-import { buildDesign, formatBuildStatus, readCheckedLookPlan } from "../designSpec/build";
-import { designSpecSchema } from "../designSpec/spec";
-import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
-import type { LookPlan } from "../lookPlan/schema";
-import { designAcceptance } from "../lookPlan/contract";
-import { writeLookMd } from "../lookPlan/render";
-import crypto from "crypto";
+import { setBeatCuts } from "../beatTiming/record";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import type { Film } from "../../src/dl/schema";
-import { produceAudioPipeline, type ProduceAudioResult } from "../audio";
+import type { ProduceAudioResult } from "../audio";
 import { splitIntoSentences } from "../narrationFlow";
-import { DEFAULT_PRONUNCIATION_LEXICON, lexiconFingerprint, narrationLineNotes } from "../narrationPronunciation";
-import { narrationCleanupFingerprint } from "../narrationCleanup";
 import { DEFAULT_KOKORO_SPEED } from "../tts";
-import { HOUSE_PACE, narrationAt } from "../../src/dl/pacingProfile";
-import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import { hasOwnSettings, productionCaptionsOff, productionControlsSchema, productionFormatsSchema, type ProductionControls } from "../../src/dl/productionControls";
-import { ensureEndCardVoice, narrationVoiceOf, pacedVoice, synthesizeEndCardLine } from "../endCard/voice";
+import { productionCaptionsOff } from "../../src/dl/productionControls";
+import { ensureEndCardVoice } from "../endCard/voice";
 import { readRecordedNarration } from "./recordedNarration";
 import { OWN_RECORDING } from "../voiceOfChoice";
-import { ownVoiceState } from "../ownVoice";
-import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
-import { deliverReel } from "../reelCut/writer";
-import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
-import { cinemaInputs, readReelFilm, reelForRender, reelSourceFingerprint } from "../reelCut/store";
-import { parseClaudeScript, plainTextToTaggedScript, readScriptSettings } from "../scriptIntake";
-import { createEngine } from "../engine";
+import { planCinema, type CinemaPlan } from "./cinema";
+import { parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
 import { traceBus } from "../agentBridge";
-import { compileFilmFromScreenplayAsync, flattenScreenplay, footageRequestFor, type FootageRequest } from "./design";
-import { writeVisualChoices } from "./visualChoices";
+import { flattenScreenplay } from "./design";
 import {
-  ROOT,
   changeFilm,
-  packageDir,
   readActiveFilmSource,
   readFilm,
-  remakeFilm,
   restoreActiveFilmSource,
-  slugify,
-  BEFORE_REBUILD,
   readPackageFilm,
   filmFilePath,
 } from "./filmStore";
-import { formatGateReport } from "../exportGate";
 import { findClosingAsk } from "../exportGate/cta";
 import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
-import { describeVideo } from "./render";
-import { checkCachedRender, renderCinemaPlans, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
+import { runCinemaBranch } from "./cinemaStage";
+import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
+import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
+import { findAdoptableNarration, narrateFingerprint, runNarrateStage } from "./narrateStage";
+import { checkCachedReel, reelFingerprintParts, runReelStage } from "./reelStage";
+import { checkCachedRender, renderFilmOutputs, renderFingerprintParts } from "./renderStage";
+import { settleProductionRequest } from "./settleRequest";
 import { verifyOutputs, type ExportedOutput } from "./verifyStage";
-import { resolveChannelDefaults } from "../channels/store";
-import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
-import { requireVision, voiceForVision } from "../vision/store";
-import { settleFilm, settlingAnswers } from "../filmSettings";
-import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
-import { filmEditState } from "../filmAcceptance/store";
 import { boundTheme } from "../../src/projectTheme";
-import { createRunMachine, inputNeeded, isInputNeeded, type InputNeeded } from "./runMachine";
-import { loadRunState, saveRunState } from "./runState";
+import { createRunMachine, isInputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
+import { saveRunState } from "./runState";
 import {
   PRODUCTION_STAGES,
-  DESIGN_MODES,
   ProductionError,
   type BrollClip,
   type ProductionFormat,
@@ -93,119 +65,6 @@ import {
 /** Called for every progress event a run emits. */
 export type ProgressHandler = (event: ProductionProgress) => void;
 
-/** Short stable hash of a stage's inputs, used to invalidate a cached stage on resume. */
-function fingerprint(...parts: unknown[]): string {
-  return crypto.createHash("sha1").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-}
-
-// Returns the saved controls with "cut on the beat" as the film itself has it, because the owner may have used the switch in the Studio since the last run.
-function beatSwitchOf(slug: string, saved: ProductionControls | undefined): ProductionControls | undefined {
-  const film = readFilm(slug);
-  if (!film) return saved;
-  const { cutOnBeat: _saved, ...others } = saved ?? {};
-  const current: ProductionControls = wantsBeatCuts(film) ? { ...others, cutOnBeat: "on" } : others;
-  return Object.keys(current).length ? current : undefined;
-}
-
-// Carries the existing film's authored soundtrack, music and legacy sfx onto a rebuilt film that lacks them.
-function carryExistingSound(existing: Film | null | undefined, rebuilt: Film): void {
-  existing = existing && withoutBeatTiming(existing);
-  const controls = rebuilt.production;
-  if (existing?.soundtrack && !existing.soundtrack.defaultScore) {
-    rebuilt.soundtrack = {
-      ...existing.soundtrack,
-      ...(controls?.music === "off" ? { sections: [] } : {}),
-      ...(controls?.sfx === "off" ? { sfx: [] } : {}),
-      ...(controls?.voice === "off" ? { speech: [], speechSource: undefined, narrationPeakDb: undefined } : {}),
-    };
-  }
-  if (controls?.music !== "off" && existing?.music && !rebuilt.music) rebuilt.music = existing.music;
-  if (controls?.sfx !== "off" && existing?.sfx?.length && !rebuilt.sfx?.length) rebuilt.sfx = existing.sfx;
-}
-
-/** The last stage identity that took part in the design key. It stays, or every film already made would be designed and rendered again. */
-const MADE_WITH_STAGE = "b66a7bd7b49ad846c020514cea0ebc749ec85de8a0dddb0b063f690451c13b43";
-
-// Hashes authored design inputs so a valid SVG or spec edit also reopens downstream production.
-function designFilesFingerprint(slug: string): string | null {
-  const specFile = path.join(designDir(slug), "design.json");
-  if (!fs.existsSync(specFile)) return null;
-  const raw = fs.readFileSync(specFile, "utf8");
-  try {
-    const parsed = designSpecSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return fingerprint(raw);
-    // Pictures are pinned by sha256 inside design.json itself, so the raw text already covers them.
-    const files = [...parsed.data.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(parsed.data.background && "file" in parsed.data.background ? [parsed.data.background.file] : [])];
-    return fingerprint(raw, null, null, null, MADE_WITH_STAGE, CEL_TREATMENT, files.map((file) => {
-      const absolute = path.join(packageDir(slug), file);
-      return [file, fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null];
-    }));
-  } catch { return fingerprint(raw); }
-}
-
-// Hashes the look plan so any edit changes the design stage's look input.
-function lookPlanFingerprint(slug: string): string | null {
-  const file = path.join(designDir(slug), "look.json");
-  if (!fs.existsSync(file)) return null;
-  // The empty list is where a film once named its characters; it keeps the keys of films already made.
-  return fingerprint(fs.readFileSync(file, "utf8"), []);
-}
-
-/**
- * Expands a screenplay's visual direction into a self-contained text-to-video prompt.
- *
- * The generator sees only this string, so it has to carry the whole look: the design language's
- * dark canvas and single indigo accent, real camera motion, and an explicit ban on the text and
- * logos diffusion models like to hallucinate into a frame that already has typography over it.
- */
-export function buildFootagePrompt(direction: string): string {
-  const subject = direction.replace(/\b(b-?roll|footage|live action|generated video|cinematic plate)\b[:,]?\s*/gi, "").trim();
-  return (
-    `${subject}. Cinematic macro photography, slow deliberate camera movement, ` +
-    "near-black background, deep indigo and violet key light, thin volumetric haze, " +
-    "shallow depth of field, high contrast, photoreal, no text, no logos, no captions, no watermark"
-  );
-}
-
-/** Negative prompt paired with every footage job. */
-const FOOTAGE_NEGATIVE =
-  "text, letters, words, captions, subtitles, watermark, logo, ui, interface, distorted faces, " +
-  "extra limbs, low quality, blurry, oversaturated, flicker";
-
-/** Drives one B-roll job to completion on the configured engine and fetches the clip. */
-async function renderOneClip(
-  engineName: string,
-  request: FootageRequest,
-  destPath: string,
-  emit: (message: string, progress?: number) => void,
-): Promise<void> {
-  const engine = createEngine(engineName);
-  const spec = {
-    prompt: buildFootagePrompt(request.prompt),
-    negativePrompt: FOOTAGE_NEGATIVE,
-    seconds: request.seconds,
-  };
-
-  const handle = await engine.submit(spec);
-  emit(`${request.shotId}: job ${handle.jobId} submitted`, 0);
-
-  try {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 15000));
-      const status = await engine.status(handle.jobId);
-      if (status.state === "failed") throw new Error(status.error || `b-roll job for ${request.shotId} failed`);
-      emit(`${request.shotId}: ${status.state}`, status.progress);
-      if (status.state === "done") break;
-    }
-    await engine.fetchOutput(handle.jobId, destPath);
-  } finally {
-    // Be a good citizen on a shared box: never leave a tmux session behind.
-    await engine.cancel(handle.jobId).catch((error) => {
-      console.warn(`Could not release B-roll job ${handle.jobId}`, error);
-    });
-  }
-}
-
 /**
  * Produces a complete film from a script.
  *
@@ -217,105 +76,14 @@ export async function runProduction(
   onProgress?: ProgressHandler,
 ): Promise<ProductionResult> {
   const startedAt = Date.now();
-  const warnings: string[] = [];
-
-  const title = request.title?.trim() || "Untitled Aideos Film";
-  const slug = request.slug?.trim() || slugify(title);
-  const pkgDir = packageDir(slug);
-  const outDir = request.outDir ? path.resolve(ROOT, request.outDir) : path.join(pkgDir, "renders");
-  const deliver = request.deliver === true && !request.renderFrames && !request.outDir;
-  const resume = request.resume ?? true;
-  const forced = new Set(request.force ?? []);
-  const mode = request.bespoke === false ? "templates" : request.design ?? "inline";
-  if (!(DESIGN_MODES as readonly string[]).includes(mode)) throw new ProductionError("look", `invalid design mode "${mode}"; use ${DESIGN_MODES.join(", ")}`);
-  const delivery = {
-    mode, skipAgent: request.skipAgent ?? Boolean(environment.NODE_TEST_CONTEXT),
-    agentTimeoutMs: request.designAgentTimeoutMs, llmCaller: request.designLlmCaller,
-    judgeRunner: request.designJudgeRunner,
-  };
-
-  // B-roll is opt-in, and deliberately so: a clip costs roughly ten minutes of shared GPU
-  // time. Treating an unset flag as consent meant any caller that simply did not mention
-  // b-roll - a test, an MCP client, a script - silently submitted jobs to the remote box
-  // and then blocked polling them.
-  const wantsBroll = request.broll === true;
-
-  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
-  // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
-  const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
-  const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
-
-  const runId = crypto.randomUUID();
-  const owner = { pid: process.pid, runId };
-  const loaded = loadRunState(slug, title, runId);
-  const state = loaded.state;
-  const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
-  const channelSlug = approved?.record.channel ?? request.channel;
-  const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
-  warnings.push(...(channelDefaults?.notices ?? []));
-  const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
-  // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
-  const musicFile = approved ? approved.musicFile : request.music;
-  const settings = readScriptSettings(request.script ?? "");
-  const chosenControls = request.production !== undefined
-    ? productionControlsSchema.parse(request.production)
-    : resume ? beatSwitchOf(slug, state.production) : undefined;
-  const cutOnBeat = request.cutOnBeat ?? request.production?.cutOnBeat ?? settings.cutOnBeat;
-  const savedControls = cutOnBeat ? { ...chosenControls, cutOnBeat } : chosenControls;
-  if (request.direction && request.production?.direction && request.direction !== request.production.direction) {
-    throw new ProductionError("intake", "direction differs from the production controls");
-  }
-  if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.direction) {
-    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approvalStyleName(approved.record)}" uses "${approved.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
-  }
-  const resolvedDirection = approved ? approved.direction :
-    request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
-  const askedControls = resolvedDirection === undefined ? savedControls :
-    productionControlsSchema.parse({
-      ...savedControls, direction: resolvedDirection,
-      ...(approved ? { music: approved.music } : {}),
-      formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
-    });
-  const answers = settlingAnswers(slug, vision, !resume);
-  // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
-  const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
-    ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
-  warnings.push(...ruleNotes);
-  if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
-    throw new ProductionError("intake", `the narrator is the owner's answer, not a setting. Save it with: aideos vision ${slug} --voice <answer>.`);
-  }
-  const cinema = controls?.direction === "cinema";
-  const requestedFormats = request.formats?.length ? productionFormatsSchema.parse(request.formats) : undefined;
-  if (controls?.formats && requestedFormats &&
-      (controls.formats.length !== requestedFormats.length || requestedFormats.some((format) => !controls.formats!.includes(format)))) {
-    throw new ProductionError("intake", "formats differs from the production controls");
-  }
-  const formats: ProductionFormat[] = requestedFormats ?? controls?.formats ?? channelDefaults?.formats ?? (cinema ? ["long"] : ["long", "reel"]);
-  const exportCinema = request.finalExport ?? request.deliver ?? false;
-  const independent = formats.includes("reel") && cinemaInputs(slug, "reel").independent;
-  if ((cinema || independent) && request.renderFrames) throw new ProductionError("intake", "Cinema requires a complete timeline");
-  if (cinema && controls?.voice === "off") throw new ProductionError("intake", "Cinema requires narrated word timings");
-  if ((cinema || independent) && hasOwnSettings(controls) && (controls?.music === "off" || controls?.sfx === "off")) {
-    throw new ProductionError("intake", "Cinema always plays music and sound effects, and this film asks to leave them out. Make it a canvas film, or keep them on.");
-  }
-  const production = controls && { ...controls, formats };
-  // Cuts meet the beat after every stage below has its film, so the switch alone never makes one run again.
-  const { cutOnBeat: _applied, ...designControls } = controls ?? {};
-  const stageControls = Object.keys(designControls).length ? { ...designControls, formats } : undefined;
-  const authoredTiming = production?.timeSource?.kind === "shots" ? production.timeSource.seconds : undefined;
-  const { backend: effectiveTtsBackend, voice: effectiveVoice, notice: voiceNotice } = voiceForVision(vision, {
-    named: { backend: request.ttsBackend, voice: request.voice },
-    fromChannel: { backend: channelDefaults?.ttsBackend, voice: channelDefaults?.voice },
-    silent: authoredTiming !== undefined,
-  });
-  if (voiceNotice) warnings.push(voiceNotice);
-  if (production?.music === "off" && musicFile) {
-    throw new ProductionError("intake", "a music source conflicts with music: off");
-  }
-  state.production = production;
-  state.title = title;
+  const {
+    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, cinemaPreset,
+    recipeTheme, musicFile, intakeScript, cinema, formats, exportCinema, independent,
+    production, stageControls, authoredTiming, effectiveTtsBackend, effectiveVoice,
+    warnings,
+  } = settleProductionRequest(request);
   const machine = createRunMachine(state, saveRunState);
-  warnings.push(...loaded.notices);
 
   let current: ProductionStage = "intake";
   let narrationResult: ProduceAudioResult | null = null;
@@ -481,10 +249,10 @@ export async function runProduction(
     // ---- intake: validate the script and park it in the package ------------------------------
     // A plain-text story is converted to the internal tagged script right here, deterministically and with no
     // agent, so the user's narration is never reformatted later; a tagged script passes through unchanged.
-    const script = plainTextToTaggedScript(settings.script, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
+    const script = plainTextToTaggedScript(intakeScript, { speed: request.speed ?? DEFAULT_KOKORO_SPEED });
     await runPlainStage(
       "intake",
-      fingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
+      stageFingerprint(script, title, slug, ...(stageControls ? [stageControls] : [])),
       () => (fs.existsSync(path.join(pkgDir, "script.md")) ? true : null),
       async () => {
         if (!script.trim()) throw new Error("no script was provided; the pipeline has nothing to narrate");
@@ -517,37 +285,23 @@ export async function runProduction(
     if (shouldStop("intake")) return buildResult("intake");
 
     // ---- narrate: synthesize the voiceover and derive the timing spine -----------------------
-    const spokenAt = production?.narrationRate === undefined
-      ? { narrationRate: HOUSE_PACE.narrationRate, speed: request.speed } : narrationAt(production.narrationRate);
-    const narrationFingerprint = fingerprint(
-      script,
-      effectiveTtsBackend ?? "auto",
-      effectiveVoice ?? "default",
-      spokenAt.speed ?? DEFAULT_KOKORO_SPEED,
-      // The narration rate, pronunciation lexicon and voice cleanup setting all shape the final narration.
-      `rate:${spokenAt.narrationRate}`,
-      `lex:${lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON)}`,
-      narrationCleanupFingerprint(),
-      ...(request.language && request.language !== "auto" ? [request.language] : []),
-      ...(production?.cta ? [production.cta] : []),
-    );
-    const narrationCachePath = path.join(pkgDir, "narration.json");
-
-    // A package that already carries narration spoken from this script (a recorded voice, or one made
-    // before run-state.json existed or was copied along) is resumed as is: re-synthesizing it would
-    // replace the voice and move every cue the design was timed to. With keepRecordedNarration a finished
-    // narrate stage stamped by another synthesizer is kept too; an interrupted stage always runs again.
-    // A deliberate re-narration is force.
-    const narrateRecord = machine.record("narrate");
-    const keepsRecorded = !narrateRecord.fingerprint || (request.keepRecordedNarration === true && narrateRecord.status === "done");
-    const recorded = !authoredTiming && resume && !forced.has("narrate") && keepsRecorded ? readRecordedNarration(pkgDir, script) : null;
+    const narrationFingerprint = narrateFingerprint({
+      script, ttsBackend: effectiveTtsBackend, voice: effectiveVoice,
+      narrationRate: production?.narrationRate, speed: request.speed,
+      language: request.language, cta: production?.cta,
+    });
+    const recorded = findAdoptableNarration({
+      pkgDir, script, record: machine.record("narrate"),
+      hasAuthoredTiming: Boolean(authoredTiming), resume, forced: forced.has("narrate"),
+      keepRecordedNarration: request.keepRecordedNarration,
+    });
     if (recorded) {
       machine.adopt("narrate", narrationFingerprint);
       emit("narrate", "running", `using the recorded narration in the package (voiceover.wav, ${recorded.totalAudioDuration.toFixed(2)}s, ${recorded.ttsBackend}); not synthesizing it again`);
     }
 
     if (authoredTiming) {
-      await runPlainStage("narrate", fingerprint(script, "shot-timing", authoredTiming), () => true, async () => {
+      await runPlainStage("narrate", stageFingerprint(script, "shot-timing", authoredTiming), () => true, async () => {
         emit("narrate", "running", `using authored timing for ${authoredTiming.length} shots with voice disabled`);
         return true;
       });
@@ -556,102 +310,36 @@ export async function runProduction(
       narrationFingerprint,
       () => readRecordedNarration(pkgDir, script),
       async () => {
-        // Old takes without metadata cannot be safely matched to script lines.
-        const recording = ownVoiceState(pkgDir);
-        if (recording?.state === "untimed" && !fs.existsSync(voiceBoothTakesDir(pkgDir, recording.takeId, "take.json"))) {
-          throw new Error(`The narration of "${slug}" is the owner's own recording (Voice Booth take ${recording.takeId}). Open the Voice Booth to time it before continuing. Your recording was kept.`);
-        }
-        const result = await produceAudioPipeline(script, pkgDir, {
-          intakeSource: settings.script,
-          backend: effectiveTtsBackend,
-          voice: effectiveVoice,
-          language: request.language,
-          ...spokenAt,
-          onProgress: (done, total, label) =>
-            emit("narrate", "running", `synthesizing ${done}/${total}: "${label}"`, done / total),
-          onIntakeNotice: (issue) => emit("narrate", "running", issue.message),
+        const narrated = await runNarrateStage({
+          slug, pkgDir, script, intakeSource: intakeScript,
+          ttsBackend: effectiveTtsBackend, voice: effectiveVoice,
+          language: request.language, speed: request.speed,
+          production, cinema,
+          onProgress: (message, progress) => emit("narrate", "running", message, progress),
         });
-        await fsp.writeFile(narrationCachePath, JSON.stringify(result, null, 2), "utf8");
-        emit(
-          "narrate",
-          "running",
-          `${result.segments.length} segment(s), ${result.totalAudioDuration.toFixed(2)}s via ${result.ttsBackend}`,
-        );
-        if (result.cleanup) {
-          emit("narrate", "running", `voice cleanup: ${result.cleanup.summary}`);
-        }
-        if (result.flowCheck) {
-          emit("narrate", "running", `flow check: ${result.flowCheck.summary}`);
-        }
-        if (result.pronunciationCheck) {
-          const check = result.pronunciationCheck;
-          emit(
-            "narrate",
-            "running",
-            check.reason
-              ? `pronunciation check (${check.status}): ${check.reason}`
-              : `pronunciation check (${check.status}, ${check.method}): ${check.terms.length} lexicon term(s) checked`,
-          );
-          for (const note of narrationLineNotes(check)) {
-            emit("narrate", "running", note);
-            if (/^(NOT CHECKED|CHECK THIS WORD)/.test(note)) warnings.push(note);
-          }
-        }
-        // The end card's spoken line, once, in the voice the story was just narrated in.
-        const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
-        const voice = narrationVoiceOf(result);
-        if (!cinema && production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && voice) {
-          try {
-            const record = await synthesizeEndCardLine(pkgDir, line, pacedVoice(voice, production));
-            emit("narrate", "running", `end card line, ${record.durationSec.toFixed(2)}s`);
-          } catch (err) {
-            warnings.push(`end card line was not synthesized (${err instanceof Error ? err.message : String(err)}); the card stays silent`);
-          }
-        }
-        return result;
+        warnings.push(...narrated.warnings);
+        return narrated.result;
       },
     );
     if (shouldStop("narrate")) return buildResult("narrate");
     if (cinema || (independent && formats.length === 1)) {
-      const brief = await runPlainStage("look", fingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
-        async () => cinemaBrief(pkgDir, formats, cinemaPreset, production));
-      if (shouldStop("look")) return buildResult("look");
-      const plans: CinemaPlan[] = [];
-      for (const format of formats) {
-        const stage = format === "long" ? "design" : "reel";
-        const plan = await runStage<CinemaPlan>(stage, fingerprint(format, brief), () => null,
-          async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production));
-        if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
-        plans.push(plan);
-        primaryPlan ??= plan;
-        // What the draft already breaks is said now, while it is cheap to fix; only a passing film is exported.
-        if (plan.draftGate.checks.some((check) => check.status === "fail")) emit(stage, "running", formatGateReport(plan.draftGate));
-        if (shouldStop(stage)) return buildResult(stage);
-      }
-      const identity = fingerprint(plans.map((plan) => plan.inputHash), outDir);
-      await runPlainStage("assemble", identity, () => null, async () => plans);
-      if (!exportCinema || shouldStop("assemble")) {
-        // Keep matching cache entries across a draft-only pass without exposing them as new exports.
-        state.outputs = previousOutputs.filter((output) => plans.some((plan) =>
-          output.format === plan.format && output.cinema?.inputHash === plan.inputHash));
-        machine.save();
-        return buildResult("assemble");
-      }
-      outputResults = await runPlainStage("render", identity, () => null, async () => {
-        const outputs = await renderCinemaPlans({ plans, outDir, previousOutputs, noReplace: Boolean(request.outDir) });
-        state.outputs = outputs;
-        return outputs;
+      return await runCinemaBranch({
+        slug, pkgDir, outDir, customOutDir: Boolean(request.outDir), script, formats,
+        cinemaPreset, production, exportCinema, previousOutputs,
+        shouldStop, runStage, runPlainStage,
+        onProgress: (stage, message) => emit(stage, "running", message),
+        onPrimaryPlan: (plan) => { primaryPlan = plan; },
+        saveCachedOutputs: (outputs) => { state.outputs = outputs; machine.save(); },
+        setRenderedOutputs: (outputs) => { state.outputs = outputs; outputResults = outputs; },
+        buildResult, finishOutputs,
       });
-      if (shouldStop("render")) return buildResult("render");
-      return await finishOutputs(identity, outputResults.map((output, index) => ({ output, storySec: plans[index].durationSec })));
     }
     const shotDurations = authoredTiming ?? narrationResult!.shotDurations;
     const narrationSegments = narrationResult?.segments ?? [];
 
     // ---- look: measured beats are available before the first picture is authored -------------
     // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
-    const recipeTheme = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
-    const chosenTheme = recipeTheme ? { background: recipeTheme.id, accent: recipeTheme.accent } : boundTheme(readPackageFilm(slug));
+    const chosenTheme = recipeTheme ?? boundTheme(readPackageFilm(slug));
     const compileOptions = {
       title, slug,
       production,
@@ -661,48 +349,20 @@ export async function runProduction(
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
     };
-    // Writes a film made anew from the script. Whatever was edited in the film on disk stays, also when it was saved while this run was working; a clash stops the run and says so.
-    const remake = (stage: "look" | "design", film: Film): Film => {
-      const existing = readPackageFilm(slug);
-      carryExistingSound(existing, film);
-      // The Booth already versioned this WAV when the owner attached it. Recompiling its script keeps that cache key.
-      if (narrationResult?.ttsBackend === OWN_RECORDING && existing?.voiceover?.version && film.voiceover?.src === existing.voiceover.src) {
-        film.voiceover.version = existing.voiceover.version;
-      }
-      const made = remakeFilm(slug, film);
-      if (made.kept.length > 0) emit(stage, "running", `kept what was edited in the film: ${made.kept.join(", ")}`);
-      if (made.guessed) {
-        warnings.push(`This film was made before AIDeos kept a record of edits, so it cannot tell an edit to the pictures from the old design, and the new design replaces both.${made.replaced.length ? ` These differ from design/design.json: ${made.replaced.join(", ")}.` : ""} The film as it was is in videos/${slug}/${BEFORE_REBUILD}.`);
-      }
-      return made.film;
-    };
-    const lookFingerprint = fingerprint(script, shotDurations, title, mode, ...(stageControls ? [stageControls] : []));
-    const lookRun = await runStage<LookPlan | false>(
-      "look", lookFingerprint,
-      () => {
-        if (mode === "templates") return false;
-        const film = readFilm(slug);
-        const plan = film ? readCheckedLookPlan(film).plan : undefined;
-        if (plan) writeLookMd(slug);
-        return plan ?? null;
-      },
+    const ownRecording = narrationResult?.ttsBackend === OWN_RECORDING;
+    const lookRun = await runStage(
+      "look",
+      lookFingerprint({ script, shotDurations, title, mode, stageControls }),
+      () => checkCachedLook({ slug, mode }),
       async () => {
-        if (mode === "templates") return false;
-        const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
-          ...compileOptions, textOnly: true, maxFootageShots: 0,
+        const result = await runLookStage({
+          slug, script, shotDurations, narrationSegments, mode, compileOptions,
+          delivery, ownRecording, onProgress: (message) => emit("look", "running", message),
         });
-        filmResult = remake("look", skeleton.film);
-        const outcome = await planFilmLook(slug, { ...delivery, onProgress: (message) => emit("look", "running", message) });
-        if (!outcome.plan) {
-          warnings.push(outcome.note, ...outcome.errors);
-          return inputNeeded("needs_look", [
-            `Read ${path.join(designDir(slug), "LOOK_BRIEF.md")}`,
-            `Write ${path.join(designDir(slug), "look.json")}`,
-            `Run aideos look check ${slug}`,
-            "Re-run the same command to continue.",
-          ], outcome.note);
-        }
-        return outcome.plan;
+        warnings.push(...result.warnings);
+        if (result.film) filmResult = result.film;
+        if ("inputNeeded" in result) return result.inputNeeded;
+        return result.plan;
       },
     );
     if (isInputNeeded(lookRun)) return haltForInput(lookRun);
@@ -712,70 +372,24 @@ export async function runProduction(
 
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
-    const designFingerprint = () => fingerprint(script, shotDurations, musicFile ?? null,
-      wantsBroll, mode, lookHash, "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
-      ...(stageControls ? [stageControls] : []));
+    const designFingerprint = () => stageFingerprint(...designFingerprintParts({
+      slug, script, shotDurations, musicFile, wantsBroll, mode, lookHash, stageControls,
+    }));
 
     const designRun = await runStage(
       "design",
       designFingerprint(),
-      () => {
-        if (!state.designJudge || designAcceptance(state.designJudge) === "needs_design") return null;
-        if (mode !== "templates") {
-          try {
-            // Rebuild under the source that made the film, so an unchanged design writes an identical film and later stages stay reused.
-            const source = readFilm(slug)?.design?.source;
-            const status = buildDesign(slug, source === "server-model" || source === "hand-built" ? source : "agent");
-            if (status.clashes) throw new ProductionError("design", status.errors.join("; "));
-            if (status.state !== "passed") {
-              if (filmEditState(packageDir(slug)) === "hand-edited") throw new Error(status.errors.join("; "));
-              return null;
-            }
-          } catch (err) {
-            if (err instanceof ProductionError || filmEditState(packageDir(slug)) === "hand-edited") throw err;
-            return null;
-          }
-        }
-        const film = readFilm(slug);
-        return film && (mode === "templates" || (film.scene && film.design?.source !== "templates"))
-          ? { film, footage: [] as FootageRequest[] } : null;
-      },
+      () => checkCachedDesign({ slug, mode, savedDesignJudge: state.designJudge }),
       async () => {
-        const compiled = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
-          ...compileOptions,
-          ...(look ? { lookPlan: look } : {}),
-          deviceCaller: request.deviceCaller !== undefined ? request.deviceCaller : mode !== "server" || environment.NODE_TEST_CONTEXT ? null : await serverDesignCaller(slug),
+        const result = await runDesignStage({
+          slug, script, shotDurations, narrationSegments, mode, look, compileOptions,
+          delivery, ownRecording, deviceCaller: request.deviceCaller,
+          onProgress: (message) => emit("design", "running", message),
         });
-        remake("design", compiled.film);
-        // Every new compile becomes the build's base. A stale first-build snapshot must never
-        // resurrect narration, timing or treatments from an earlier run.
-        fs.mkdirSync(designDir(slug), { recursive: true });
-        fs.writeFileSync(path.join(designDir(slug), "base-film.json"), JSON.stringify(compiled.film, null, 2) + "\n");
-        writeVisualChoices(slug, compiled.film, compiled.shotVisuals, compiled.deviceReports);
-        emit(
-          "design",
-          "running",
-          `${compiled.film.shots.length} shots, ${compiled.film.canvas.nodes.length} nodes, ` +
-            `${compiled.footage.length} shot(s) flagged for footage`,
-        );
-        const outcome = await designFilm(slug, {
-          ...delivery, onProgress: (message) => emit("design", "running", message),
-        });
-        state.designJudge = outcome.judge;
-        emit("design", "running", `design: ${outcome.note}`);
-        if (outcome.source === "needs_design" || outcome.judge && designAcceptance(outcome.judge) === "needs_design") {
-          warnings.push(outcome.note);
-          if (outcome.status) warnings.push(formatBuildStatus(slug, outcome.status));
-          return inputNeeded("needs_design", [
-            `Read ${path.join(designDir(slug), "BRIEF.md")}`,
-            `Write ${path.join(designDir(slug), "design.json")} and its visuals/*.svg assets`,
-            `Run aideos design build ${slug}`,
-            "Re-run the same command to continue.",
-          ], outcome.note);
-        }
-        const designed = readFilm(slug);
-        if (!designed || (mode !== "templates" && !designed.scene)) throw new Error("design did not produce a scene film");
-        return { ...compiled, film: designed };
+        warnings.push(...result.warnings);
+        state.designJudge = result.designJudge;
+        if ("inputNeeded" in result) return result.inputNeeded;
+        return { film: result.film, footage: result.footage };
       },
       () => designFingerprint(),
     );
@@ -801,77 +415,38 @@ export async function runProduction(
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
     const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
+    const reelTarget = { slug, includesReel: formats.includes("reel"), hasCinemaReelPlan: Boolean(reelPlan) };
     // Cinema edits affect the render, never the Canvas long assembly or its audio.
-    const reelFingerprint = () => fingerprint(reelSourceFingerprint(slug), request.reel ?? mode, formats.includes("reel"), ...(reelPlan ? ["cinema"] : []));
-    const reelRun = await runStage<Film | false>("reel", reelFingerprint(), () => {
-      if (reelPlan || !formats.includes("reel")) return false;
-      if (!fs.existsSync(path.join(pkgDir, "reel/status.json"))) return null;
-      try { return readReelFilm(slug) ? reelForRender(slug) : null; } catch { return null; }
-    }, async () => {
-      if (reelPlan || !formats.includes("reel")) return false;
-      const outcome = await deliverReel(slug, {
-        ...delivery, mode: request.reel ?? (mode === "templates" ? "inline" : mode),
+    const reelFingerprint = () => stageFingerprint(...reelFingerprintParts({ ...reelTarget, reelMode: request.reel ?? mode }));
+    const reelRun = await runStage<Film | false>(
+      "reel", reelFingerprint(),
+      () => checkCachedReel({ ...reelTarget, pkgDir }),
+      () => runReelStage({
+        ...reelTarget, designMode: mode, reelMode: request.reel,
+        skipAgent: delivery.skipAgent, agentTimeoutMs: delivery.agentTimeoutMs,
         llmCaller: request.reelLlmCaller !== undefined ? request.reelLlmCaller : request.designLlmCaller,
-        synthesize: request.reelSynthesizer,
-        onProgress: (message) => emit("reel", "running", message),
-      });
-      if (outcome.status === "needs_reel_cut") return inputNeeded(outcome.status, outcome.nextSteps, outcome.note);
-      return outcome.film;
-    }, () => reelFingerprint());
+        synthesize: request.reelSynthesizer, onProgress: (message) => emit("reel", "running", message),
+      }),
+      () => reelFingerprint(),
+    );
     if (isInputNeeded(reelRun)) return haltForInput(reelRun);
     let reelFilm = reelRun;
     if (shouldStop("reel")) return buildResult("reel");
 
     // ---- broll: render footage on the GPU and wire it into the film --------------------------
-    // On a resume the design stage is cached, so its footage requests have to be rebuilt from
-    // the film. They are rebuilt the same way the design stage builds them - same budget, same
-    // headroom - because a request that differs returns a clip the assemble stage then drops.
-    const footageRequests = !wantsBroll
-      ? []
-      : design.footage.length > 0
-        ? design.footage
-        : readFilm(slug)?.shots
-            .filter((s) => s.needsFootage)
-            .map((s) => footageRequestFor(s.id, s.visualDirection ?? s.scriptText ?? "", s.dur, compileOptions.maxFootageSec)) ?? [];
-
+    const footageRequests = resolveFootageRequests({
+      slug, wantsBroll, designFootage: design.footage, maxFootageSec: compileOptions.maxFootageSec,
+    });
+    const brollEngine = request.brollEngine ?? "ssh-wangp";
     const brollClips = await runPlainStage<BrollClip[]>(
       "broll",
-      fingerprint(footageRequests, wantsBroll, request.brollEngine ?? "ssh-wangp"),
-      () => !wantsBroll || footageRequests.length === 0 ? [] :
-        state.brollClips.length > 0 && state.brollClips.every((c) => fs.existsSync(c.path)) ? state.brollClips : null,
+      stageFingerprint(footageRequests, wantsBroll, brollEngine),
+      () => checkCachedBroll({ wantsBroll, footageRequests, savedClips: state.brollClips }),
       async () => {
-        if (!wantsBroll || footageRequests.length === 0) {
-          emit("broll", "running", "no footage requested");
-          state.brollClips = [];
-          return [];
-        }
-        const engineName = request.brollEngine ?? "ssh-wangp";
-        const footageDir = path.join(pkgDir, "footage");
-        await fsp.mkdir(footageDir, { recursive: true });
-
-        const clips: BrollClip[] = [];
-        for (const [index, job] of footageRequests.entries()) {
-          const dest = path.join(footageDir, `${job.shotId}.mp4`);
-          if (fs.existsSync(dest)) {
-            emit("broll", "running", `${job.shotId}: reusing the clip already on disk`);
-          } else {
-            emit("broll", "running", `rendering clip ${index + 1}/${footageRequests.length} for ${job.shotId}`,
-              index / footageRequests.length);
-            await renderOneClip(engineName, job, dest, (message, progress) =>
-              emit("broll", "running", message, (index + (progress ?? 0)) / footageRequests.length));
-          }
-          const probe = describeVideo("long", dest);
-          clips.push({
-            shotId: job.shotId,
-            prompt: job.prompt,
-            path: dest,
-            // public/videos is a symlink to videos/, so this is what staticFile() resolves.
-            staticPath: `videos/${slug}/footage/${job.shotId}.mp4`,
-            durationSec: probe.durationSec,
-            width: probe.width,
-            height: probe.height,
-          });
-        }
+        const clips = await renderBrollClips({
+          slug, pkgDir, wantsBroll, footageRequests, engineName: brollEngine,
+          onProgress: (message, progress) => emit("broll", "running", message, progress),
+        });
         state.brollClips = clips;
         return clips;
       },
@@ -883,7 +458,7 @@ export async function runProduction(
     // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
     const expectedAssembled = wireFootageClips(design.film, brollClips);
     const expectedReel = reelFilm ? wireFootageClips(reelFilm, brollClips) : false;
-    const assemblyFingerprint = (long: Film, reel: Film | false) => fingerprint(...assemblyFingerprintParts(long, reel, brollClips));
+    const assemblyFingerprint = (long: Film, reel: Film | false) => stageFingerprint(...assemblyFingerprintParts(long, reel, brollClips));
     const assembled = await runPlainStage<Film>(
       "assemble",
       assemblyFingerprint(expectedAssembled, expectedReel),
@@ -904,7 +479,7 @@ export async function runProduction(
     if ((reelPlan && !exportCinema) || shouldStop("assemble")) return buildResult("assemble");
 
     // ---- render: produce the deliverables ----------------------------------------------------
-    const renderFingerprint = fingerprint(...renderFingerprintParts({
+    const renderFingerprint = stageFingerprint(...renderFingerprintParts({
       assembled, reelFilm, formats, brollClips, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
     }));
 
@@ -935,7 +510,7 @@ export async function runProduction(
     outputResults = outputs;
     if (shouldStop("render")) return buildResult("render");
 
-    return await finishOutputs(fingerprint(outputs.map((o) => [o.path, o.sizeBytes])), outputs.map((output) => {
+    return await finishOutputs(stageFingerprint(outputs.map((o) => [o.path, o.sizeBytes])), outputs.map((output) => {
       if (output.cinema) return { output, storySec: reelPlan?.durationSec ?? output.durationSec };
       const film = output.format === "reel" && reelFilm ? reelFilm : assembled;
       return { output, film, gated: gated.has(output.format), storySec: film.voiceover?.durationSec ?? narrationResult?.totalAudioDuration ?? film.shots.reduce((sum, shot) => sum + shot.dur, 0) };

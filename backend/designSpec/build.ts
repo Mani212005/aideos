@@ -33,7 +33,7 @@ import { cuesOfFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { resolveSoundtrack } from "./soundtrack";
+import { fillDefaultSoundtrack, resolveReelSpecSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
@@ -405,23 +405,18 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   fs.mkdirSync(rendersDir, { recursive: true });
   fs.writeFileSync(path.join(rendersDir, "description-credits.txt"), creditsText ? `${creditsText}\n` : "");
 
-  // If a derived reel film exists, resolve the soundtrack separately for reel format
+  // If a derived reel film exists, resolve and complete its soundtrack through the same path as buildReel.
   if (spec.soundtrack) {
     try {
       const reelFilm = readReelFilm(filmId);
-      if (reelFilm) {
-        const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
-        const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
-        const reelWords = readTimedWords(reelWordsFile);
-        const reelCues = cuesOfFilm(reelFilm, reelWords);
-        const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
-        // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
-        if (!reelFilm.beatTiming) {
-          const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
-          // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
-          const { film, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
-          writeReelFilm(filmId, film, known ? { baseRev: rev, unedited: made } : {});
-        }
+      // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
+      if (reelFilm && !reelFilm.beatTiming) {
+        const reelSoundtrack = resolveReelSpecSoundtrack(pkg, reelFilm, spec.soundtrack);
+        const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
+        // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
+        const { film: edited, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
+        const scored = fillDefaultSoundtrack(withoutBeatTiming(edited), "reel");
+        writeReelFilm(filmId, scored, known ? { baseRev: rev, unedited: made } : {});
       }
     } catch {
       // Don't fail the long design build if reel is mid-edit

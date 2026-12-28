@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Note, Spinner, cn } from "../ui";
+import { cancelAgent } from "../../state/panelRequests";
 import type { AgentStatusApi } from "../../state/useAgentStatus";
 import type { TraceStep } from "../../../../backend/agentBridge/traceBus";
 
@@ -81,6 +82,7 @@ export interface AgentSheetProps {
 export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
   const { status, refresh } = agent;
   const [busy, setBusy] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const sheetRef = useRef<HTMLElement>(null);
   const trace = useTrace(open);
 
@@ -98,9 +100,12 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
   // Stops the task the agent is running.
   const cancel = async () => {
     setBusy(true);
+    setCancelError(null);
     try {
-      await fetch("/api/agent/cancel", { method: "POST" });
+      await cancelAgent();
       await refresh();
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
@@ -151,6 +156,7 @@ export function AgentSheet({ agent, open, onClose }: AgentSheetProps) {
                       <Square className="h-3.5 w-3.5" /> Cancel
                     </Button>
                   </div>
+                  {cancelError ? <p role="alert" className="font-sans text-xs text-danger-text">{cancelError}</p> : null}
                 </section>
               ) : null}
 

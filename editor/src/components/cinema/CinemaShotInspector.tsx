@@ -12,6 +12,7 @@ import type { Format } from "../../formats";
 import type { CinemaManifest, CueRef } from "../../../../backend/cinema/schema";
 import type { CinemaProjectSnapshot } from "../../../../backend/preview/cinemaPreview";
 import { Badge, Button, PanelBody, PanelHeader, cn } from "../ui";
+import { cinemaProject, cinemaShotRender } from "../../state/panelRequests";
 
 interface ShotClipResult {
   url: string;
@@ -86,15 +87,8 @@ export function CinemaShotInspector({
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
-    fetch("/api/cinema/project", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug: film.id, format, film }),
-      signal: abort.signal,
-    })
-      .then(async (res) => {
-        const data = (await res.json()) as CinemaProjectSnapshot & { error?: string };
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    cinemaProject<CinemaProjectSnapshot>({ slug: film.id, format, film }, abort.signal)
+      .then((data) => {
         setSnapshot(data);
         setError(null);
         setLoading(false);
@@ -216,19 +210,7 @@ export function CinemaShotInspector({
     setRenderingShot(true);
     setError(null);
     try {
-      const res = await fetch("/api/cinema/shot-render", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug: film.id,
-          format,
-          shotId: selectedResolvedShot.id,
-          manifest,
-        }),
-      });
-      const data = (await res.json()) as ShotClipResult & { error?: string };
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setShotClip(data);
+      setShotClip(await cinemaShotRender<ShotClipResult>({ slug: film.id, format, shotId: selectedResolvedShot.id, manifest }));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

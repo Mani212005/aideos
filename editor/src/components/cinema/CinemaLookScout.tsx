@@ -17,6 +17,7 @@ import {
 import type { Film } from "../../../../src/dl/schema";
 import type { Format } from "../../formats";
 import { Badge, Button, cn } from "../ui";
+import { cinemaLookTests, cinemaProject } from "../../state/panelRequests";
 import type { CinemaManifest } from "../../../../backend/cinema/schema";
 import type { CinemaLookTestCard } from "../../../../backend/preview/cinemaPreview";
 
@@ -47,26 +48,13 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
     setLoading(true);
     setError(null);
     try {
-      const projRes = await fetch("/api/cinema/project", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: film.id, format, film }),
-      });
-      const proj = (await projRes.json()) as { available: boolean; manifest: CinemaManifest | null; error?: string };
-      if (!projRes.ok) throw new Error(proj.error ?? `HTTP ${projRes.status}`);
+      const proj = await cinemaProject<{ available: boolean; manifest: CinemaManifest | null }>({ slug: film.id, format, film });
       if (!proj.available || !proj.manifest) {
         throw new Error(`No Cinema manifest found for "${film.id}" (${format}).`);
       }
       setBaseManifest(proj.manifest);
 
-      const testRes = await fetch("/api/cinema/look-tests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: film.id, format, manifest: proj.manifest }),
-      });
-      const data = (await testRes.json()) as LookTestsApiResponse & { error?: string };
-      if (!testRes.ok) throw new Error(data.error ?? `HTTP ${testRes.status}`);
-      setResult(data);
+      setResult(await cinemaLookTests<LookTestsApiResponse>({ slug: film.id, format, manifest: proj.manifest }));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

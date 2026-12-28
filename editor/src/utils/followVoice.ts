@@ -4,6 +4,8 @@
  * Used by: editor/src/components/VoiceBoothModal.tsx.
  */
 
+import { answerOf, jsonInit, reply, send } from "../state/ask";
+
 const ROUTE = "/api/voice-booth/follow";
 /** The recognizer reads 16 kHz audio. */
 const SAMPLE_RATE = 16_000;
@@ -33,15 +35,8 @@ export async function readFollowStatus(): Promise<FollowStatus> {
 
 /** Loads the recognizer on the Studio's machine and resolves when it can listen; rejects with the reason when it cannot. */
 export async function getReadyToFollow(signal?: AbortSignal): Promise<void> {
-  const response = await fetch(ROUTE, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ getReady: true }),
-    signal,
-  });
-  if (response.ok) return;
-  const answer = (await response.json().catch(() => ({}))) as { error?: string };
-  throw new Error(answer.error ?? `the Studio answered ${response.status}`);
+  const answer = await reply(ROUTE, { ...jsonInit("POST", { getReady: true }), signal });
+  if (!answer.ok) answerOf(answer);
 }
 
 // Packs samples as a 16-bit mono WAV in base64.
@@ -109,15 +104,8 @@ export function followVoiceOnDevice(stream: MediaStream, onReady: () => void, on
     const rms = Math.sqrt(recent.reduce((sum, sample) => sum + sample * sample, 0) / recent.length);
     if (rms >= SPEECH_RMS) {
       try {
-        const response = await fetch(ROUTE, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ audioBase64: wavBase64(samples) }),
-          signal: abort.signal,
-        });
-        const answer = (await response.json()) as { text?: string; error?: string };
+        const answer = await send<{ text?: string }>(ROUTE, { ...jsonInit("POST", { audioBase64: wavBase64(samples) }), signal: abort.signal });
         if (stopped) return;
-        if (!response.ok) throw new Error(answer.error ?? `the Studio answered ${response.status}`);
         if (answer.text) onWords(answer.text);
       } catch (error) {
         fail(error);

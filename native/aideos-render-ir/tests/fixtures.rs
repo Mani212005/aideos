@@ -177,3 +177,18 @@ fn a_non_string_or_missing_schema_field_is_an_invalid_document() {
         );
     }
 }
+
+#[test]
+fn each_release_reads_its_own_document_in_order() {
+    let mut document: Value = serde_json::from_str(&read("valid/tiny-scene.json")).unwrap();
+    for (index, name) in aideos_render_ir::SUPPORTED.split(", ").enumerate() {
+        let release = index + 1;
+        assert_eq!(name, format!("aideos.render/{release}"));
+        document["schema"] = Value::from(name);
+        if release == 7 {
+            document["underlay"] = Value::Array(Vec::new());
+        }
+        let loaded = load_from_str(&document.to_string()).unwrap();
+        assert_eq!(loaded.schema, name);
+    }
+}

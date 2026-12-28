@@ -1,13 +1,13 @@
 /**
  * File Description: Who does the agent work in this Studio: which coding agents are installed, which one is chosen, and what it is running now, read from the Studio server and kept fresh.
  * Inputs and outputs: how often to look -> the status (null while the server is out of reach), a refresh, and a request that changes it.
- * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/components/chat/FilmChat.tsx.
+ * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/state/useMakerAndWish.ts.
  */
 
 import { CONNECTION_LABEL, type RunnerStatus } from "../../../backend/agentRun/connectionTypes";
 import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
-import { noAnswerSentence } from "./ask";
+import { NotRunningError, jsonInit, send } from "./ask";
 
 /** What /api/agent reports: the runner's status and whether this Studio runs on the owner's own computer. */
 export type AgentStatus = RunnerStatus & { local: boolean };
@@ -52,13 +52,10 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
 
   const choose = useCallback(async (seat: Seat): Promise<string | null> => {
     try {
-      const res = await fetch("/api/agent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(seat) });
-      const answer = await res.json().catch(() => null);
-      if (!res.ok || !answer) return noAnswerSentence(res.status, answer);
-      setStatus(answer as AgentStatus);
+      setStatus(await send<AgentStatus>("/api/agent", jsonInit("PUT", seat)));
       return null;
-    } catch {
-      return "The Studio is not running, so nothing was changed.";
+    } catch (error) {
+      return error instanceof NotRunningError ? "The Studio is not running, so nothing was changed." : error instanceof Error ? error.message : String(error);
     }
   }, []);
   return { status, refresh, choose };

@@ -10,6 +10,7 @@ import type { PreviewSetting } from "../../../backend/assets/previewSetting";
 import type { AssetRecord } from "../../../backend/assets/schema";
 import type { TagJobState } from "../../../backend/assets/tagJobs";
 import { currentFacesConsent, currentVision } from "../../../backend/assets/vision";
+import { listAssets, saveAssetConsent, setAssetPreviews, tagAsset, uploadAsset } from "../state/panelRequests";
 import { Badge, Button, Card, EmptyState, Note, PanelHeader, Spinner, Switch, Textarea } from "./ui";
 
 // What the Studio is told about preview sheets: the stored setting and the notice beside it.
@@ -40,12 +41,6 @@ function shortError(text: string): string {
   return /[.!?]$/.test(shown) ? shown : `${shown.replace(/[;,:\s]+$/, "")}.`;
 }
 
-/** Reads an error message from a failed API reply. */
-async function replyError(res: Response, fallback: string): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return body.error || fallback;
-}
-
 /** The owner's clips in this film, with the previews switch, tagging state and the faces consent note. */
 export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
   const [data, setData] = useState<ListReply | null>(null);
@@ -57,15 +52,10 @@ export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch(`/api/assets/list?film=${encodeURIComponent(filmId)}`);
-      if (!res.ok) {
-        setLoadError(await replyError(res, "Your clips could not be listed."));
-        return;
-      }
-      setData((await res.json()) as ListReply);
+      setData(await listAssets<ListReply>(filmId));
       setLoadError(null);
-    } catch {
-      setLoadError("The Studio server did not answer.");
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
     }
   }, [filmId]);
 
@@ -84,9 +74,7 @@ export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
     setSavingSwitch(true);
     setActionError(null);
     try {
-      const res = await fetch("/api/assets/previews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowed }) });
-      if (!res.ok) throw new Error(await replyError(res, "The switch could not be saved."));
-      const body = (await res.json()) as { previews: PreviewsState };
+      const body = await setAssetPreviews<{ previews: PreviewsState }>(allowed);
       setData((prev) => (prev ? { ...prev, previews: body.previews } : prev));
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -102,8 +90,7 @@ export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
     setUploading(file.name);
     setActionError(null);
     try {
-      const res = await fetch(`/api/assets/upload?film=${encodeURIComponent(filmId)}&filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-      if (!res.ok) throw new Error(await replyError(res, `${file.name} could not be added.`));
+      await uploadAsset(filmId, file);
       await refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -114,16 +101,20 @@ export function UserAssetsPanel({ filmId }: UserAssetsPanelProps) {
 
   const tag = useCallback(async (id: string, retry: boolean) => {
     setActionError(null);
-    const res = await fetch(`/api/assets/tag?film=${encodeURIComponent(filmId)}&id=${encodeURIComponent(id)}${retry ? "&retry=1" : ""}`, { method: "POST" });
-    if (!res.ok) setActionError(await replyError(res, "Tagging could not start."));
+    try {
+      await tagAsset(filmId, id, retry);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
     await refresh();
   }, [filmId, refresh]);
 
   const saveConsent = useCallback(async (id: string, note: string) => {
     setActionError(null);
-    const res = await fetch(`/api/assets/consent?film=${encodeURIComponent(filmId)}&id=${encodeURIComponent(id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note }) });
-    if (!res.ok) {
-      setActionError(await replyError(res, "The note could not be saved."));
+    try {
+      await saveAssetConsent(filmId, id, note);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
       return false;
     }
     await refresh();

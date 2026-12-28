@@ -6,15 +6,19 @@
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
-import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
+import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
 import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { resolveAudioSourcePath } from "./audioRetime";
-import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
+import { detectVisualEvent, effectFamily, getVisualEventFrames, resolveSoundtrack } from "./designSpec/soundtrack";
+import type { SpecSoundtrack } from "./designSpec/spec";
+import { cuesOfFilm } from "./sceneKit/timing";
+import { readTimedWords } from "./timedWords";
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
 import { GATE_RULES } from "./exportGate/rules";
@@ -222,8 +226,16 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   } }, film);
 }
 
+// Resolves an authored design.json soundtrack for the reel format using the reel's own narration words.
+export function resolveReelSpecSoundtrack(pkg: string, film: Film, specSoundtrack: SpecSoundtrack): Soundtrack {
+  const isCut = film.voiceover?.src === `videos/${film.id}/reel/voiceover.wav`;
+  const wordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
+  const cues = cuesOfFilm(film, readTimedWords(wordsFile));
+  return resolveSoundtrack(specSoundtrack, cues, film, "reel");
+}
+
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
-async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
+export function fillDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Film {
   const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => clip.src) : film.voiceover?.src ? [film.voiceover.src] : [];
   const warn = onWarning ?? console.warn;
@@ -258,6 +270,6 @@ export function primaryFormatFor(film: Film): DeliveryFormat {
 
 // Fills the music and sound effects a film lacks and, when the film asks for it, puts its cuts on the beat of that music. Scoring always starts from the film's own timing, so preparing a film twice gives the same film.
 export async function prepareDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
-  const scored = await fillSoundtrack(withoutBeatTiming(film), format, onWarning);
+  const scored = fillDefaultSoundtrack(withoutBeatTiming(film), format, onWarning);
   return wantsBeatCuts(scored) ? applyBeatTiming(scored, format, onWarning ?? console.warn) : scored;
 }

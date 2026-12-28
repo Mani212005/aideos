@@ -19,6 +19,7 @@ import {
   wavDataChunk,
 } from "./voiceSynthesis";
 import { KOKORO_MAX_CHARS, type KokoroWorker } from "./tts";
+import { splitSentencesForTTS } from "./narrationFlow";
 import type { SynthesisDeps, SynthesisRequest } from "./voiceSynthesis";
 
 const MB = 1024 ** 2;
@@ -207,4 +208,24 @@ test("the studio Kokoro worker is shared, started again after it dies, and refus
   assert.equal(starts, 2, "a dead worker is replaced");
   dead = false;
   await assert.rejects(() => kokoro("Four.", "af_nobody", 1), /Kokoro has no voice "af_nobody"/);
+});
+
+test("a Studio sentence far above Kokoro's 300 characters is neither refused nor cut: Kokoro is given pieces within its limit and every word reaches it", async () => {
+  const clauses = Array.from({ length: 12 }, (_, i) => `clause number ${i + 1} of one very long sentence that the owner wrote`);
+  const withCommas = `${clauses.join(", ")}.`;
+  const noPunctuation = `${clauses.join(" ")}.`;
+  for (const text of [withCommas, noPunctuation]) {
+    assert.ok(text.length > 600, "the sentence is far above the limit");
+    const seen: string[] = [];
+    // The Studio's own first split is at 1800 characters, so the whole sentence arrives at the Kokoro provider in one piece.
+    const out = await synthesizeVoiceover(
+      request({ text, chunk: splitSentencesForTTS }),
+      deps({ memoryLimitBytes: () => 4096 * MB, kokoro: async (piece) => { seen.push(piece); return { samples: new Float32Array(2400).fill(0.1), sampleRate: 24000 }; } }),
+      {},
+    );
+    assert.equal(out.provider, "kokoro");
+    assert.ok(seen.length >= 3, `the sentence went to Kokoro in ${seen.length} pieces`);
+    assert.ok(seen.every((piece) => piece.length <= KOKORO_MAX_CHARS), `no piece above ${KOKORO_MAX_CHARS} characters: ${seen.map((piece) => piece.length).join(", ")}`);
+    assert.equal(seen.join(" ").replace(/\s+/g, " "), text.replace(/\s+/g, " "), "every word is spoken: nothing is cut");
+  }
 });

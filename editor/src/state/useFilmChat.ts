@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment } from "../../../backend/studioChat/types";
-import { noAnswerSentence } from "./ask";
+import { NotRunningError, send as sendRequest } from "./ask";
 
 /** How often the conversation is read while the agent works, and otherwise (ms). */
 const WORKING_POLL_MS = 700;
@@ -26,6 +26,8 @@ export interface FilmChat {
   messages: ChatMessage[];
   /** The message the agent works on now. */
   working: ChatMessage | undefined;
+  /** Includes queued messages and spoken edits while the chat polls for progress. */
+  busy: boolean;
   /** Why the conversation cannot be read, when it cannot. */
   unreadable: string | null;
   send: (draft: DraftMessage) => Promise<string | null>;
@@ -68,13 +70,11 @@ export function useFilmChat(filmId: string | null): FilmChat {
     if (!filmId) return "Open a film first.";
     const turn = ++asked.current;
     try {
-      const res = await fetch(`/api/chat/${filmId}${path}`, init);
-      const body = (await res.json().catch(() => null)) as (ChatView & { error?: string }) | null;
-      if (!res.ok || !body) return noAnswerSentence(res.status, body);
+      const body = await sendRequest<ChatView>(`/api/chat/${filmId}${path}`, init);
       if (turn === asked.current) setView(body);
       return null;
-    } catch {
-      return "The Studio is not running. Your text is still here; send it when the Studio is back.";
+    } catch (error) {
+      return error instanceof NotRunningError ? "The Studio is not running. Your text is still here; send it when the Studio is back." : error instanceof Error ? error.message : String(error);
     }
   }, [filmId]);
 
@@ -83,7 +83,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const comments = useMemo(() => (view && view.filmId === filmId ? view.comments : []), [view, filmId]);
   const commentsUnreadable = (view?.filmId === filmId && view?.commentsUnreadable) || null;
   const working = messages.find((message) => message.state === "working");
-  const open = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
+  const busy = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
 
   useEffect(() => {
     if (!filmId) return;
@@ -93,12 +93,12 @@ export function useFilmChat(filmId: string | null): FilmChat {
       if (live) setUnreadable(problem);
     };
     void read();
-    const timer = window.setInterval(() => void read(), open ? WORKING_POLL_MS : IDLE_POLL_MS);
+    const timer = window.setInterval(() => void read(), busy ? WORKING_POLL_MS : IDLE_POLL_MS);
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, [filmId, open, request]);
+  }, [filmId, busy, request]);
 
   const send = (draft: DraftMessage) => request("", json("POST", { ...draft, id: newId("m") }));
   const stop = (messageId: string) => request(`/${messageId}/stop`, { method: "POST" });
@@ -115,5 +115,5 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const setCommentDone = (id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" });
   const sendComments = (ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside }));
 
-  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
+  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }

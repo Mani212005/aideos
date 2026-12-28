@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId, Connection } from "../../../backend/agentRun/connectionTypes";
-import { noAnswerSentence } from "./ask";
+import { jsonInit, send } from "./ask";
 
 /** How often a maker that is looked at or signed in to is read (ms): soon enough to feel like it happens by itself. */
 const BUSY_POLL_MS = 1_500;
@@ -52,9 +52,7 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
   // Sends one request and shows what the server knows after it.
   const ask = useCallback(async (path: string, method = "GET", body?: unknown): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/connections${path}`, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
-      const answer = (await res.json().catch(() => null)) as Answer | null;
-      if (!res.ok || !answer) throw new Error(noAnswerSentence(res.status, answer));
+      const answer = await send<Answer>(`/api/connections${path}`, body ? jsonInit(method, body) : { method });
       const { connections: all, connection: one } = answer;
       if (all) {
         setConnections(all);
@@ -66,7 +64,7 @@ export function useConnections(local: boolean, open: boolean, onChange: () => vo
       setProblem((now) => (now && !now.reading && method === "GET" ? now : null));
       return true;
     } catch (error) {
-      setProblem({ text: error instanceof TypeError ? "The Studio is not running." : error instanceof Error ? error.message : String(error), reading: method === "GET" });
+      setProblem({ text: error instanceof Error ? error.message : String(error), reading: method === "GET" });
       return false;
     }
   }, []);

@@ -9,6 +9,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
+import { convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { MIN_SCENE_DURATION_SEC, shotSchema } from "../../src/dl/schema";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
 import { createLinkedFixture } from "../testSupport/linkedFilmFixture";
 import { buildEditContext } from "../editContext/buildEditContext";
@@ -319,4 +321,116 @@ test("a cut across a locked lane is refused and the film stays as it was; a cut 
   assert.equal(skipped.rejected.length, 0);
   assert.equal(skipped.applied.length, 1);
   assert.deepEqual(skipped.film.clips.map((c) => c.id), film.clips.map((c) => c.id));
+});
+
+test("trim_range across every 0.1 s start and length keeps scenes valid, contiguous, and synced with the voice", () => {
+  const durations = [0.6, 0.7, 2.0, 0.6, 1.1]; // total = 5.0 s, mixing short and medium scenes
+  const totalSec = 5.0;
+  let cursor = 0;
+  const origScenes = durations.map((dur, i) => {
+    const start = Number(cursor.toFixed(3));
+    cursor += dur;
+    return { id: `scene-${i + 1}`, shotId: `shot-${i + 1}`, start, dur, end: Number(cursor.toFixed(3)) };
+  });
+
+  const makeFilm = (): LayeredFilm => ({
+    ...createLinkedFixture(),
+    layers: [
+      { id: "layer-audio-spine", number: 0, label: "Voiceover", locked: false, hidden: false, muted: false, height: 48 },
+      { id: "layer-animation-main", number: 10, label: "Scenes", locked: false, hidden: false, muted: false, height: 72 },
+    ],
+    clips: [
+      {
+        id: "clip-voiceover-spine",
+        layerId: "layer-audio-spine",
+        position: 0,
+        start: 0,
+        end: totalSec,
+        kind: "audio",
+        payload: { src: "voiceover.wav", channel: "voiceover" },
+        volume: 1,
+        opacity: 1,
+      },
+      ...origScenes.map((s) => ({
+        id: s.id,
+        layerId: "layer-animation-main",
+        position: s.start,
+        start: 0,
+        end: s.dur,
+        kind: "animation" as const,
+        payload: { shotId: s.shotId, stage: "none" as const, look: "n1", move: "cut" as const, drift: false, zoom: 1, blocks: [] },
+        volume: 1,
+        opacity: 1,
+      })),
+    ],
+  });
+
+  const base = makeFilm();
+  let checkedAccepted = 0;
+  let checkedRefused = 0;
+
+  for (let startTenths = 0; startTenths < 50; startTenths++) {
+    const cutStart = Number((startTenths / 10).toFixed(1));
+    for (let lenTenths = 1; startTenths + lenTenths <= 50; lenTenths++) {
+      const cutLen = Number((lenTenths / 10).toFixed(1));
+      const cutEnd = Number((cutStart + cutLen).toFixed(1));
+      const expectedTotal = Number((totalSec - cutLen).toFixed(3));
+      const where = `cut [${cutStart}, ${cutEnd}] (len ${cutLen})`;
+
+      const res = applyEditProgram(base, [{ op: "trim_range", fromSec: cutStart, toSec: cutEnd }]);
+      if (expectedTotal < MIN_SCENE_DURATION_SEC - 1e-4) {
+        assert.equal(res.rejected.length, 1, `${where} leaves < ${MIN_SCENE_DURATION_SEC}s and must be refused`);
+        assert.deepEqual(res.film, base, `${where} refusal must leave the film unchanged`);
+        checkedRefused++;
+        continue;
+      }
+
+      assert.equal(res.rejected.length, 0, `${where} unexpectedly rejected: ${res.rejected.map((r) => r.reason).join("; ")}`);
+      checkedAccepted++;
+
+      const folded = convertLayeredFilmToFilm(res.film);
+      for (const shot of folded.shots) {
+        assert.equal(shotSchema.safeParse(shot).success, true, `${where}: shot ${shot.id} (${shot.dur}s) must pass shotSchema`);
+      }
+
+      const scenes = res.film.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+      assert.ok(scenes.length >= 1, `${where}: must have at least one scene`);
+      assert.ok(Math.abs(scenes[0].position) <= 0.002, `${where}: first scene must start at 0, got ${scenes[0].position}`);
+      let sum = 0;
+      for (let i = 0; i < scenes.length; i++) {
+        const dur = Number((scenes[i].end - scenes[i].start).toFixed(3));
+        assert.ok(Math.abs(scenes[i].position - sum) <= 0.002, `${where}: scene ${i} at ${scenes[i].position} must meet previous end ${sum}`);
+        sum = Number((sum + dur).toFixed(3));
+      }
+      assert.ok(Math.abs(sum - expectedTotal) <= 0.002, `${where}: scene sum ${sum} must equal ${expectedTotal}`);
+
+      const voiceTotal = Number(
+        res.film.clips
+          .filter((c) => c.kind === "audio")
+          .reduce((acc, c) => acc + (c.end - c.start), 0)
+          .toFixed(3),
+      );
+      assert.ok(Math.abs(voiceTotal - expectedTotal) <= 0.002, `${where}: voice sum ${voiceTotal} must equal ${expectedTotal}`);
+
+      // Every scene that lay fully after the cut ends exactly cutLen earlier, and starts exactly cutLen earlier
+      // (unless it became the first scene at 0 to absorb a < 0.5 s sliver left at the very start of the film).
+      for (const orig of origScenes) {
+        if (orig.start < cutEnd - 1e-4) continue;
+        const after = scenes.find((c) => c.id === orig.id);
+        assert.ok(after, `${where}: scene ${orig.id} (lay fully after cut) must still exist`);
+        const afterEnd = Number((after.position + (after.end - after.start)).toFixed(3));
+        const expectedStart = Number((orig.start - cutLen).toFixed(3));
+        const expectedEnd = Number((orig.end - cutLen).toFixed(3));
+        assert.ok(Math.abs(afterEnd - expectedEnd) <= 0.002, `${where}: ${orig.id} end ${afterEnd} must equal ${expectedEnd}`);
+        if (after.position > 0.002) {
+          assert.ok(Math.abs(after.position - expectedStart) <= 0.002, `${where}: ${orig.id} start ${after.position} must equal ${expectedStart}`);
+        } else {
+          assert.ok(expectedStart < MIN_SCENE_DURATION_SEC, `${where}: ${orig.id} pulled to 0 only when < 0.5 s preceded it (expectedStart=${expectedStart})`);
+        }
+      }
+    }
+  }
+
+  assert.equal(checkedAccepted + checkedRefused, (50 * 51) / 2);
+  assert.ok(checkedRefused > 0 && checkedAccepted > 1000);
 });

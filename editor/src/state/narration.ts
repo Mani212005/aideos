@@ -7,7 +7,7 @@
 import type { Film } from "../../../src/dl/schema";
 import { withBuiltScenes } from "../../../backend/scriptToFilm";
 import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
-import { readResponseJson } from "./readResponseJson";
+import { answerOf, jsonInit, reply, send } from "./ask";
 
 /** The voice of a film: the one that speaks it, else the kind its owner asked for at the start, and without an answer their cloned voice. */
 export function voiceOf(film: Film): string {
@@ -36,34 +36,28 @@ interface Spoken {
   otherVoices: Array<{ voice: string; lines: number }>;
 }
 
-// Sends a JSON body and reads the JSON answer.
-async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & Refusal }> {
-  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { ok: res.ok, status: res.status, data: ((await readResponseJson(res)) ?? {}) as T & Refusal };
-}
-
 /** Writes the words into the film's script and returns their mark. */
 export async function storeScript(filmId: string, script: string): Promise<string> {
-  const { ok, data } = await post<{ mark: string }>(`/api/scripts/${filmId}`, { script });
-  if (!ok) throw new Error(data.error || "The script was not saved");
+  const data = await send<{ mark: string }>(`/api/scripts/${filmId}`, jsonInit("POST", { script }), "The script was not saved");
   return data.mark;
 }
 
 /** The film with the scenes its script asks for, and how many those are. They take the place of a design. */
 export async function buildScenes(film: Film, script: string): Promise<{ film: Film; scenes: number }> {
-  const { ok, data } = await post<Parameters<typeof withBuiltScenes>[1] & { ok: boolean }>("/api/parse-script-scenes", { script, filmTitle: film.title, targetDurationSec: film.voiceover?.durationSec, projectId: film.id });
-  if (!ok || !data.ok) throw new Error(data.error || "Failed to parse scenes");
+  const data = await send<Parameters<typeof withBuiltScenes>[1] & { ok: boolean }>("/api/parse-script-scenes", jsonInit("POST", { script, filmTitle: film.title, targetDurationSec: film.voiceover?.durationSec, projectId: film.id }), "Failed to parse scenes");
+  if (!data.ok) throw new Error(data.error || "Failed to parse scenes");
   return { film: withBuiltScenes(film, data), scenes: data.shots.length };
 }
 
 /** Makes a recording the voice of the film; where the owner said a line in other words, the script follows them. `readScript` is what they read, when it was not the whole script; a cleaned copy of a narration is not `asSpoken`. */
 export async function takeRecording(filmId: string, takeId: string, { readScript, asSpoken = true }: { readScript?: string; asSpoken?: boolean } = {}): Promise<VoiceBoothAttachResult> {
-  const { ok, data } = await post<VoiceBoothAttachResult>("/api/voice-booth/attach", { filmId, takeId, asSpoken, ...(readScript ? { script: readScript } : {}) });
-  if (!ok) throw new Error(data.error || "The recording could not be used.");
-  return data;
+  return send<VoiceBoothAttachResult>("/api/voice-booth/attach", jsonInit("POST", { filmId, takeId, asSpoken, ...(readScript ? { script: readScript } : {}) }), "The recording could not be used.");
 }
 
 /** Has a voice speak the script. The answer holds the film the server timed to it, or the reason why nothing was spoken. */
-export function speakScript(filmId: string, script: string, voice: string, replaceOwnRecording = false) {
-  return post<Spoken>("/api/generate-voiceover", { script, voice, projectId: filmId, ...(replaceOwnRecording ? { replaceOwnRecording } : {}) });
+export async function speakScript(filmId: string, script: string, voice: string, replaceOwnRecording = false): Promise<{ ok: boolean; status: number; data: Spoken & Refusal }> {
+  const answer = await reply<Spoken & Refusal>("/api/generate-voiceover", jsonInit("POST", { script, voice, projectId: filmId, ...(replaceOwnRecording ? { replaceOwnRecording } : {}) }));
+  // A good answer that cannot be read says so; a refusal that cannot be read has no reason to show.
+  if (answer.ok) answerOf(answer);
+  return { ok: answer.ok, status: answer.status, data: (answer.data ?? {}) as Spoken & Refusal };
 }
