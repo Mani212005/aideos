@@ -28,7 +28,7 @@ export interface BeatGroup {
 }
 
 /** The block type discriminator for generated shots. */
-export type GeneratedBlockType = AnimatedPrimitive | "Body";
+type GeneratedBlockType = AnimatedPrimitive | "Body";
 
 /** A Remotion-ready text/body/primitive block generated from on-screen or visual beats. */
 export interface GeneratedBlock {
