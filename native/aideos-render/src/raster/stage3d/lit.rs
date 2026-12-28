@@ -12,7 +12,7 @@ use super::super::light::Lit;
 use super::super::light::PCF_HALF_TAPS;
 use super::super::setup::Prepared;
 use super::super::{Stage3dScene, SUBPIXEL};
-use super::{pack_triangles, util_buffer, Crop, Material, COLOR, DEPTH, TOON};
+use super::{build_pipeline, pack_triangles, util_buffer, Crop, Material, PipelineSpec, TOON};
 
 /// The shadow map's depth format.
 const SHADOW: TextureFormat = TextureFormat::Depth32Float;
@@ -465,59 +465,28 @@ fn create_lit_pipeline(
     let triangle_attributes =
         vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Float32x3];
     let catcher_attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-    let (label, vertex, fragment, attributes, stride) = if catcher {
-        (
-            "stage lit backdrop",
-            "catcher_vertex",
-            "catcher_fragment",
-            catcher_attributes.as_slice(),
-            size_of::<CatcherVertex>(),
-        )
+    let spec = if catcher {
+        PipelineSpec {
+            label: "stage lit backdrop",
+            vertex: "catcher_vertex",
+            fragment: "catcher_fragment",
+            attributes: catcher_attributes.as_slice(),
+            stride: size_of::<CatcherVertex>(),
+            step: VertexStepMode::Vertex,
+            topology: PrimitiveTopology::TriangleList,
+            transparent: true,
+        }
     } else {
-        (
-            "stage lit triangles",
-            "lit_vertex",
-            "lit_fragment",
-            triangle_attributes.as_slice(),
-            size_of::<LitVertex>(),
-        )
+        PipelineSpec {
+            label: "stage lit triangles",
+            vertex: "lit_vertex",
+            fragment: "lit_fragment",
+            attributes: triangle_attributes.as_slice(),
+            stride: size_of::<LitVertex>(),
+            step: VertexStepMode::Vertex,
+            topology: PrimitiveTopology::TriangleList,
+            transparent: false,
+        }
     };
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(layout),
-        vertex: VertexState {
-            module: shader,
-            entry_point: Some(vertex),
-            buffers: &[Some(VertexBufferLayout {
-                array_stride: stride as u64,
-                step_mode: VertexStepMode::Vertex,
-                attributes,
-            })],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(FragmentState {
-            module: shader,
-            entry_point: Some(fragment),
-            targets: &[Some(ColorTargetState {
-                format: COLOR,
-                blend: catcher.then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        depth_stencil: Some(DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(!catcher),
-            depth_compare: Some(CompareFunction::LessEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        primitive: PrimitiveState::default(),
-        multisample: MultisampleState {
-            count: samples,
-            ..Default::default()
-        },
-        multiview_mask: None,
-        cache: None,
-    })
+    build_pipeline(device, shader, Some(layout), samples, &spec)
 }
