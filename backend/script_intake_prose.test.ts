@@ -11,8 +11,8 @@ import assert from "node:assert/strict";
 import {
   parseClaudeScript,
   hasScreenplayTags,
-  buildFilmPartsFromScript,
 } from "./scriptIntake";
+import { buildFilmPartsFromScript } from "./scriptToFilm";
 import { shotSchema, nodeSchema } from "../src/dl/schema";
 
 const TAGGED_SCREENPLAY = `# Speculative Decoding

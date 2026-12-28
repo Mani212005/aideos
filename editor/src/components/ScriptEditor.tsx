@@ -38,7 +38,7 @@ import { useFilmSave } from "../state/FilmSaveContext";
 import { readStory } from "../state/readStory";
 import { readResponseJson } from "../state/readResponseJson";
 import { buildScenes, speakScript, storeScript, voiceOf } from "../state/narration";
-import { isDesigned, REBUILD_QUESTION } from "../../../backend/scriptIntake";
+import { isDesigned, REBUILD_QUESTION } from "../../../backend/scriptToFilm";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
