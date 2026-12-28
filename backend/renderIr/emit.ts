@@ -16,8 +16,8 @@ import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { SERIF_FONT_ID } from "./emitSerifFlow";
 import { emitStage3d, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
-import { isFootageHeroShot, type FootageProber } from "./emitFootage";
-import { overlayClipLayer, type ImageProber } from "./emitOverlayClips";
+import { isFootageHeroShot } from "./emitFootage";
+import { overlayClipLayer } from "./emitOverlayClips";
 import { resolveAudio } from "./emitAudio";
 import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
 import { overlayTextNodes } from "./emitTextReveal";
@@ -201,7 +201,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     overlay,
     audio: audio.clips,
   };
-  return { ir, files: [...stagePart.files, ...(texture ? [texture.file] : []), ...ctx.extras.files] };
+  return { ir, files: [...stagePart.files, ...(texture ? [texture.file] : []), ...ctx.extras.files], audioSources: audio.sources };
 }
 
 /** Whether any group in a node tree clips its children (a `/12` group clip). */
@@ -209,10 +209,11 @@ function hasGroupClip(nodes: Node[]): boolean {
   return nodes.some((n) => n.kind === "group" && (n.clip !== undefined || hasGroupClip(n.children)));
 }
 
-/** One build of a document, with the generated package files its stage needs (a node-graph film's canvas artwork). */
+/** One build of a document, with the generated package files its stage needs (a node-graph film's canvas artwork) and the sound files its mix plays. */
 interface Built {
   ir: RenderIr;
   files: PackageFile[];
+  audioSources: ReturnType<typeof resolveAudio>["sources"];
 }
 
 /** The last frame the scene shows in a format: the story holds its last frame through the end card, and the scene its own. */
@@ -221,21 +222,19 @@ function sceneLastFrame(film: Film, format: NativeFormat, scene: Scene): number 
   return Math.min(storyLast, scene.durationFrames - 1);
 }
 
+/** A prober that reads each source once: the answer of the first call is kept (a probe hashes files, and the layout runs twice). */
+function memoBySrc<T>(probe: (src: string) => T): (src: string) => T {
+  const probes = new Map<string, T>();
+  return (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!);
+}
+
 /** Emits a validated Render IR for one format of a film and lists the package files it references. */
 export function emitRenderIr(input: EmitInput): EmitResult {
   const reasons = nativeSupport(input.film, input.format);
   if (reasons.length) throw new NativeUnsupportedError(reasons);
   // Both layout passes below read each clip and image; each is probed (and hashed) once.
-  if (input.probeFootage) {
-    const probe = input.probeFootage;
-    const probes = new Map<string, ReturnType<FootageProber>>();
-    input = { ...input, probeFootage: (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!) };
-  }
-  if (input.probeImage) {
-    const probe = input.probeImage;
-    const probes = new Map<string, ReturnType<ImageProber>>();
-    input = { ...input, probeImage: (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!) };
-  }
+  if (input.probeFootage) input = { ...input, probeFootage: memoBySrc(input.probeFootage) };
+  if (input.probeImage) input = { ...input, probeImage: memoBySrc(input.probeImage) };
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
   const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1) : undefined;
@@ -287,7 +286,6 @@ export function emitRenderIr(input: EmitInput): EmitResult {
     files.push({ path: `visuals/${a.assetId}.svg`, text: input.svgSources[a.svgSource!] });
   }
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });
-  const delivery = deliveryTimeline(input.film, input.format);
-  for (const a of resolveAudio(input.film, delivery, input.probeFootage).sources) files.push({ path: a.path, from: input.resolvePath(a.source) });
+  for (const a of built.audioSources) files.push({ path: a.path, from: input.resolvePath(a.source) });
   return { ir: checked.ir, files };
 }
