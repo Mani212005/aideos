@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import { filmRevision } from "../filmRevision";
-import { writeJsonAtomic } from "../fsAtomic";
+import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
 import { putPicturesBack } from "../pictures/cache";
 import { showPinnedTakes } from "../pictures/cli";
 import { isHandEdited, packageDir, readStoredFilm, undoFilm } from "../pipeline/filmStore";
@@ -90,24 +90,16 @@ export function restoreAgentDesignWrites(
     if (!prev) {
       fs.rmSync(full, { force: true });
     } else {
-      writeWhole(full, prev);
+      writeFileAtomic(full, prev);
     }
   }
-}
-
-// Writes one file in one step, so nobody reads half of it.
-function writeWhole(file: string, contents: Buffer): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, contents);
-  fs.renameSync(temp, file);
 }
 
 // Makes the design files and drawings of a folder exactly these; files that are the same already are left alone.
 function writeDesignState(folder: string, design: Map<string, Buffer>): void {
   const now = designStateIn(folder);
   for (const rel of now.keys()) if (!design.has(rel)) fs.rmSync(path.join(folder, rel), { force: true });
-  for (const [rel, contents] of design) if (!now.get(rel)?.equals(contents)) writeWhole(path.join(folder, rel), contents);
+  for (const [rel, contents] of design) if (!now.get(rel)?.equals(contents)) writeFileAtomic(path.join(folder, rel), contents);
 }
 
 /** The film and the drawings as they were before the agent worked. */

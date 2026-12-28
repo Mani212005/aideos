@@ -11,6 +11,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "../fsAtomic";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
@@ -78,20 +79,12 @@ export function writeDesignFile(filmId: string, rel: string, contents: string): 
   const used = Boolean(film && isDrawingInFilm(film, filmId, name));
   const known = used ? new Set(sceneProblems(film)) : null;
   const before = used && fs.existsSync(file) ? fs.readFileSync(file) : null;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  replaceFile(file, contents);
+  writeFileAtomic(file, contents);
   if (!before || !known) return;
   const problems = sceneProblems(film).filter((problem) => !known.has(problem));
   if (problems.length === 0) return;
-  replaceFile(file, before);
+  writeFileAtomic(file, before);
   throw new Error(`Nothing was changed. The film does not work with this drawing: ${problems.join("; ")}`);
-}
-
-// Swaps a file in one step, so the preview never reads half of it.
-function replaceFile(file: string, contents: string | Buffer): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, contents);
-  fs.renameSync(temp, file);
 }
 
 /** Registers the design tools on a server. */
