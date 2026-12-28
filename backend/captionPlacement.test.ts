@@ -1312,3 +1312,17 @@ test("custom saved reel placement stays as saved and is flagged in the Shorts ex
   assert.equal(errors.length, 1);
   assert.match(errors[0].message, /outside the format bounds/);
 });
+
+// Fault 12: when a centred card in a Short fails the bounds check, the message names the allowed place and width.
+test("Short caption bounds check names the allowed place and max centred width", () => {
+  const centred = { x: 0.5, y: 0.5, locked: false };
+  const film = { ...base, captionPlacement: { reel: centred } };
+  const errors = checkCaptionPlacements(film, undefined, undefined, film, ["reel"]).filter(
+    (f) => f.severity === "error",
+  );
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /outside the format bounds/);
+  assert.match(errors[0].message, /x=0\.45/);
+  assert.match(errors[0].message, /y=0\.50/);
+  assert.match(errors[0].message, /w <= 0\.68/);
+});

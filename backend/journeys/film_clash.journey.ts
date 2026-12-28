@@ -20,7 +20,7 @@ import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
 import { createMcpServer } from "../mcp/server";
 import { filmEditState } from "../filmAcceptance/store";
-import { FILMS_DIR, readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { FILMS_DIR, readStoredFilm, restoreFilmFile, writeFilm } from "../pipeline/filmStore";
 import { filmFromModule } from "../pipeline/generatedFiles";
 import { startEditor } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
@@ -140,6 +140,32 @@ journey("Two writers: an agent edit to the thing the owner just changed is refus
     assert.equal(cut.applied, false);
     assert.equal(cut.code, "stale_revision");
     assert.deepEqual(onDisk(desk.filmFile).shots.map((shot) => shot.dur), [4, 3.5, 3.5]);
+  });
+});
+
+journey("Studio reports a moved film.json without recreating it from the generated copy", async () => {
+  await withTwoWriters("clash-moved", async (desk) => {
+    await desk.ownerSaves((film) => ({ ...film, title: "Before the move" }));
+    const { film, rev } = await desk.read();
+    fs.renameSync(desk.filmFile, desk.filmFile + ".moved");
+    assert.throws(() => restoreFilmFile(film.id, JSON.stringify(film), rev), /film\.json.*missing/i);
+    const refused = await desk.post({ ...film, title: "After the move" }, rev);
+    assert.equal(refused.status, 409);
+    const body = await refused.json() as { error: string; film: Film | null };
+    assert.match(body.error, /film\.json.*missing/i);
+    assert.equal(body.film, null);
+    assert.throws(() => writeFilm(film.id, film, { owner: true, baseRev: rev }), /film\.json.*missing/i);
+    assert.equal(fs.existsSync(desk.filmFile), false);
+
+    // Moving the whole package folder reports the same error without recreating the old directory.
+    const pkg = path.dirname(desk.filmFile), movedPkg = pkg + ".moved";
+    fs.renameSync(pkg, movedPkg);
+    try {
+      assert.throws(() => restoreFilmFile(film.id, JSON.stringify(film), rev), /film\.json.*missing/i);
+      assert.equal(fs.existsSync(pkg), false);
+    } finally {
+      fs.rmSync(movedPkg, { recursive: true, force: true });
+    }
   });
 });
 

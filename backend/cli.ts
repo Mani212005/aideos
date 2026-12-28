@@ -83,7 +83,7 @@ target
       }
 
       // The owner says what the film should be, then approves its channel, style and music, before it is authored.
-      const { slugify, writeFilm, readStoredFilm, setActiveFilm, packageDir, hasFilm } = await import("./pipeline/filmStore");
+      const { slugify, writeFilm, setActiveFilm, packageDir, hasFilm } = await import("./pipeline/filmStore");
       const slug = options.slug?.trim() || slugify(options.script.slice(0, 30).trim());
       const { requireFilmApproval, applyApprovedCanvasChoices } = await import("./filmApproval/record");
       const { requireVision, voiceForVision } = await import("./vision/store");
@@ -117,7 +117,6 @@ target
         process.exitCode = 1;
         return;
       }
-      const baseRev = readStoredFilm(slug)?.rev ?? null;
       const voice = voiceForVision(vision, {
         named: { backend: options.tts, voice: options.voice },
         fromChannel: { backend: channelDefaults.ttsBackend, voice: channelDefaults.voice },
@@ -168,7 +167,7 @@ target
       );
 
       // The film lives in its package like every other film; the validator and the renderer read it from there.
-      writeFilm(slug, film, { owner: false, baseRev, generated: true });
+      writeFilm(slug, film, { owner: false, baseRev: null, generated: true });
       const filmJsonPath = path.join(packagePath, "film.json");
       console.log(`Saved film JSON to ${filmJsonPath}`);
       setActiveFilm(slug);
@@ -189,7 +188,7 @@ target
         for (const key of formats) {
           console.log(`Rendering ${FORMATS[key].label}...`);
           try {
-            const extraArgs = ["--", "--channel", approved.record.channel];
+            const extraArgs = ["--", slug, "--channel", approved.record.channel];
             execFileSyncBounded(NPM, ["run", FORMATS[key].script, ...extraArgs], { stdio: "inherit", cwd: ROOT, timeout: RENDER_TIMEOUT_MS, shell: process.platform === "win32" });
           } catch {
             throw new Error(`Render failed for the ${key} format.`);

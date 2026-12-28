@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import { traceBus } from "../agentBridge/index";
-import { CorruptFilmError, readStoredFilm } from "../pipeline/filmStore";
+import { CorruptFilmError, readPackageRevision, StaleFilmError } from "../pipeline/filmStore";
 import { applyStudioCorsHeaders, resolveResourcePolicy } from "../studioApiGuard";
 import { bodyLimitFor, readJsonBody } from "../studioRequest";
 
@@ -22,7 +22,8 @@ export interface StudioRouteDeps {
 
 // Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
 export function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
-  const stored = readStoredFilm(id);
+  const stored = readPackageRevision(id);
+  if (!stored) message = new StaleFilmError(id, "missing").message;
   sendJson(res, 409, { error: message, code: 'stale_revision', rev: stored?.rev ?? null, order: traceBus.getFilmUpdateOrder(id), film: stored?.film ?? null });
 }
 

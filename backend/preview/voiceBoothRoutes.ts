@@ -15,7 +15,8 @@ import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo,
 import type { SegmentAudioInfo } from "../pcm";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readScriptText, writeScriptWithLog } from "../narrationLog";
-import { buildFilmPartsFromScript, isDesigned, plainTextToTaggedScript, withBuiltScenes } from "../scriptIntake";
+import { plainTextToTaggedScript } from "../scriptIntake";
+import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../scriptToFilm";
 import { scriptSaying } from "../storyScript";
 import type { Film } from "../../src/dl/schema";
 import { sameBytes } from "../audio/voiceBooth/attachedTake";

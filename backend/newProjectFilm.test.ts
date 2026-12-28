@@ -10,7 +10,7 @@ import { nativeSupport } from "./renderIr/emit";
 import { parseFilm } from "../src/dl/schema";
 import { newProjectFilmTheme } from "../src/projectTheme";
 import { buildNewProjectFilm } from "./newProjectFilm";
-import { buildFilmPartsFromScript, sceneFilmParts } from "./scriptIntake";
+import { buildFilmPartsFromScript, sceneFilmParts } from "./scriptToFilm";
 
 const SENTENCE = "A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by the traffic that arrives every second.";
 

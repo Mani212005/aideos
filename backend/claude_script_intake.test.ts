@@ -14,9 +14,9 @@ import {
   serializeSegmentsToScript,
   screenplayFromFilmShots,
   extractSpokenBlocks,
-  buildFilmPartsFromScript,
   hasScreenplayTags,
 } from "./scriptIntake";
+import { buildFilmPartsFromScript } from "./scriptToFilm";
 import { splitScriptIntoSegments } from "./audio";
 import { shotSchema, nodeSchema } from "../src/dl/schema";
 
