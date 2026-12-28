@@ -60,7 +60,7 @@ export interface NarrationBeat {
  * the shot's duration reliably returns something a fraction of a second shorter, and the tail of
  * the shot renders black. Asking for a second more absorbs the quantisation with room to spare.
  */
-export const FOOTAGE_HEADROOM_SEC = 1;
+const FOOTAGE_HEADROOM_SEC = 1;
 
 /** The b-roll request of one shot: its prompt and a length of the shot plus headroom, within the budget. The design stage and the resume path build it the same way, or the clip comes back different and assembly drops it. */
 export function footageRequestFor(shotId: string, prompt: string, dur: number, budgetSec: number): FootageRequest {
