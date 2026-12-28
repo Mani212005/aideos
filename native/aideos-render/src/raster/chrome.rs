@@ -458,7 +458,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
     let span = &placement.spans[phrase.span_index];
     let (w, h) = (f64::from(ctx.width), f64::from(ctx.height));
     let card = captions::card_width(span, w, ctx.format);
-    let resized = placement.font_size != captions::USUAL_FONT_SIZE;
+    let resized = captions::resized(placement.font_size);
     let mut size = placement.font_size;
     let primary = ir_color(&node.color);
     let highlight = ir_color(&node.highlight_color);

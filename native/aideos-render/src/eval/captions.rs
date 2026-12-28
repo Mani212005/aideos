@@ -97,8 +97,11 @@ pub struct Phrase {
     pub line_breaks: Vec<usize>,
 }
 
-/// The original 1080 px short side used 45 px type. Preserve its wrapping and timing.
-pub const USUAL_FONT_SIZE: f64 = 45.0;
+/// Only the Small and Large presets of subtitleFontSize opt into fitting.
+/// Keep the wrapping and timing of Usual and other historical IR sizes.
+pub fn resized(font_size: f64) -> bool {
+    matches!(font_size, 36.0 | 65.0)
+}
 
 /// Splits caption words into phrases exactly as `buildCaptionPhrases` does.
 /// A phrase's end is trimmed to the next phrase's start when either card has an owner-chosen width.
@@ -111,7 +114,7 @@ pub fn build_phrases(
     font_size: f64,
     measure: &dyn Fn(&str) -> f64,
 ) -> Vec<Phrase> {
-    let resized = font_size != USUAL_FONT_SIZE;
+    let resized = resized(font_size);
     let fps_f = f64::from(fps);
     let mut phrases: Vec<Phrase> = Vec::new();
     let mut start = 0;

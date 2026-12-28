@@ -8,7 +8,7 @@ import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildTimeline, MIN_SHOT_FRAMES, totalFrames } from "../src/dl/camera";
-import { CAPTION_FRAMES, DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT, captionBounds, clampCaptionPlacement, type CaptionFormat } from "../src/dl/captionPlacement";
+import { CAPTION_FRAMES, DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT, captionBounds, captionCardRect, clampCaptionPlacement, type CaptionFormat } from "../src/dl/captionPlacement";
 import { deliveryTimeline } from "../src/dl/delivery";
 import type { Film, Shot } from "../src/dl/schema";
 import { shotDurationsOnMillisecondGrid } from "./pcm";
@@ -177,6 +177,13 @@ test("clamping a caption placement is idempotent, lands inside the format's boun
       assert.ok(once.x >= Math.min(bounds.minX, bounds.maxX) - EPS && once.x <= Math.max(bounds.minX, bounds.maxX) + EPS, `x ${once.x} is inside [${bounds.minX}, ${bounds.maxX}]`);
       if (once.w !== undefined) assert.ok(once.w >= bounds.minW - EPS && once.w <= bounds.maxW + EPS, `width ${once.w} is inside [${bounds.minW}, ${bounds.maxW}]`);
       assert.deepEqual(clampCaptionPlacement(once, format), once, "clamping twice equals clamping once");
+      for (const size of ["small", "large"] as const) {
+        const fitted = clampCaptionPlacement(placement, format, size);
+        const card = captionCardRect(format, width, height, fitted, 2, size);
+        assert.ok(card.y + card.h <= (format === "reel" ? 1152 : 984) + EPS);
+        if (format === "reel" && card.y + card.h > 768) assert.ok(card.x + card.w <= width * 0.84 + EPS);
+        assert.deepEqual(clampCaptionPlacement(fitted, format, size), fitted);
+      }
     },
   );
 });

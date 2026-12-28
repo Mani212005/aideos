@@ -94,9 +94,10 @@ export function buildCaptionPhrases({
     let end = start;
     while (end + 1 < words.length && end - start < 6) {
       const word = words[end];
+      const measured = Number.isFinite(measure(word.text)) && Number.isFinite(measure(words[end + 1].text));
       if (
         (resized || customWidth) &&
-        Number.isFinite(measure(word.text)) && Number.isFinite(measure(words[end + 1].text)) &&
+        measured &&
         (fitCaptionWordToRow(word.text, inner, measure).maxWidth !== undefined ||
           fitCaptionWordToRow(words[end + 1].text, inner, measure).maxWidth !== undefined)
       )
@@ -108,8 +109,7 @@ export function buildCaptionPhrases({
         break;
       if (
         enforceTwoLines &&
-        Number.isFinite(measure(word.text)) &&
-        Number.isFinite(measure(words[end + 1].text)) &&
+        measured &&
         captionWordRows(words.slice(start, end + 2), inner, measure).length > 1
       )
         break;

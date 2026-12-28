@@ -1,5 +1,5 @@
 /**
- * File Description: Strip over the timeline's bar that explains what the selected captions apply to and offers Center, Default position, Copy to the other format, Lock and Follow whole video.
+ * File Description: Strip over the timeline's bar that explains what the selected captions apply to and offers caption size, Center, Default position, Copy to the other format, Lock and Follow whole video.
  * Inputs and outputs: selection state, format, shot count, warnings and action callbacks -> a strip of plain-language status and caption actions.
  * Used by: CaptionObject.
  */
@@ -70,7 +70,7 @@ export function CaptionStrip({
       ? limitHint
       : warning
         ? warning
-        : `Position applies to ${shotCount} ${shotCount === 1 ? "shot" : "shots"}. ${otherFormatName} keeps its own.`;
+        : `Size applies to both formats. Position applies to ${shotCount} ${shotCount === 1 ? "shot" : "shots"}. ${otherFormatName} keeps its own.`;
   return (
     <div
       data-caption-bar
