@@ -899,10 +899,7 @@ fn draw_gradient(
     let colors: Vec<Color4f> = g
         .stops
         .iter()
-        .map(|s| {
-            let c = ir_color(&s.color);
-            Color4f::new(c.r, c.g, c.b, c.a)
-        })
+        .map(|s| svg::color4f(ir_color(&s.color)))
         .collect();
     let pos: Vec<f32> = g.stops.iter().map(|s| s.offset as f32).collect();
     let gradient = Gradient::new(
