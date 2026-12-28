@@ -11,7 +11,7 @@ import { probeMedia } from "./media/probe";
 import { isVoiceoverClip, type Film, type SpeechInterval } from "../src/dl/schema";
 import { isActiveLevel, mergeVoicePhrases } from "../src/dl/audio/voiceActivity";
 import { isLibrarySource, soundtrackItem, soundtrackItemSrc, usesSectionMixer } from "../src/dl/audio/sectionMixer";
-import { resolveAudioSourcePath } from "./audio";
+import { resolveAudioSourcePath } from "./audioRetime";
 
 const formats = new Map<string, { size: number; mtimeMs: number; channels: number }>();
 /** What was measured in this process, by fingerprint: a design build prepares the same narration several times, and each measurement blocks the Studio. */

@@ -18,7 +18,8 @@ import path from "path";
 import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
-import { buildFootagePrompt, deliveredOutputWarnings } from "./run";
+import { buildFootagePrompt } from "./run";
+import { deliveredOutputWarnings } from "./verifyStage";
 import { approveFixtureFilm, runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import {
   slugify,

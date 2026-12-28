@@ -4,7 +4,7 @@
  * Used by: backend/designSpec/{build,brief}.ts, backend/lookPlan/{check,brief,render}.ts.
  */
 
-import type { Film } from "../../src/dl/schema";
+import { isVoiceoverClip, type Film } from "../../src/dl/schema";
 import { buildTimeline } from "../../src/dl/camera";
 import { splitOrigin } from "../../src/dl/validateLayeredFilm";
 import { readBaseFilm } from "../pipeline/filmStore";
@@ -13,7 +13,7 @@ import { readBaseFilm } from "../pipeline/filmStore";
 function onCurrentNarration(base: Film, current: Film): Film {
   const recordedAgain = current.voiceover !== undefined && (current.voiceover.src !== base.voiceover?.src || current.voiceover.version !== base.voiceover?.version);
   const sameScenes = base.shots.length === current.shots.length && base.shots.every((shot, i) => shot.id === current.shots[i].id);
-  const whole = !current.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  const whole = !current.audioClips?.some(isVoiceoverClip);
   if (!recordedAgain || !sameScenes || !whole) return base;
   const playing = buildTimeline(current, current.voiceover?.durationSec);
   return {

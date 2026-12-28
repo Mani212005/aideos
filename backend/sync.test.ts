@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildBriefFromSegmentFallback } from "./ideation/segmentSync";
-import { buildFilmFromAudioResult } from "./audio";
+import { buildFilmFromAudioResult } from "./filmFromAudio";
 import { calculateDuckingVolume } from "../src/dl/audio/ducking";
 
 test("segment->shot brief mapping derives shot visuals strictly from segment text", async () => {

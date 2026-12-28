@@ -126,7 +126,8 @@ target
       const { settleFilm, settlingAnswers } = await import("./filmSettings");
       const { controls: production, notes } = settleFilm(settlingAnswers(slug, vision), undefined);
       for (const note of notes) console.log(note);
-      const { produceAudioPipeline, buildFilmFromAudioResult } = await import("./audio");
+      const { produceAudioPipeline } = await import("./audio");
+      const { buildFilmFromAudioResult } = await import("./filmFromAudio");
       const { narrationAt } = await import("../src/dl/pacingProfile");
       // The voice-over, words and captions sit beside film.json in the film's package, where the film names them.
       const outDir = packagePath;

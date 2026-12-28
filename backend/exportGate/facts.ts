@@ -9,7 +9,7 @@ import path from "node:path";
 import { isVoiceoverClip, normalizeFilmSoundtrack, type Film } from "../../src/dl/schema";
 import { filmDirection, hasOwnSettings, type ProductionControls } from "../../src/dl/productionControls";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
-import { resolveAudioSourcePath } from "../audio";
+import { resolveAudioSourcePath } from "../audioRetime";
 import type { ResolvedCinemaTimeline } from "../cinema/cues";
 import { undeliverable } from "../deliveryGround";
 import { probeVideo } from "../media/probe";

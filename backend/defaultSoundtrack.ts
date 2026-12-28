@@ -13,7 +13,7 @@ import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type
 import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
 import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { resolveAudioSourcePath } from "./audio";
+import { resolveAudioSourcePath } from "./audioRetime";
 import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
