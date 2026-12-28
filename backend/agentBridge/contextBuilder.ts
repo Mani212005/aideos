@@ -4,16 +4,12 @@
  * Used by: backend/agentBridge/dispatcher.ts, backend/agentBridge/index.ts.
  */
 
-import { DEFAULT_STUDIO_PORT } from "../../src/dl/defaults";
-
 import fs from "node:fs";
 import path from "node:path";
 import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
 import type { AgentTaskContext, DispatchOptions } from "./types";
 import { getVideosDir } from "../videoPackageLoader";
 import { parseLookPlan } from "../lookPlan/schema";
-import { filmGuide } from "../filmGuide";
-import { STORY_SCRIPT_RULES } from "../scriptIntake";
 import { boundTheme, boundThemeName } from "../../src/projectTheme";
 import { errorMessage, isFileNotFound } from "../fsErrors";
 import { filmContextText } from "../filmContext";
@@ -140,17 +136,16 @@ export function buildDirectingPrompt(opts: DispatchOptions, context?: AgentTaskC
   if (opts.eventType === "reel_cut") {
     return `Write the separate condensed reel narration for ${ctx.filmId}.\n${opts.customInstruction ?? "Read reel/REEL_BRIEF.md and write reel/cut.json, then run aideos reel check."}\nThe long film and shared picture are authoritative. Approval belongs to the owner after rendering.`;
   }
-  if (opts.eventType === "design_film") {
-    // The brief is the whole contract; the prompt only points at it and at the one gate.
-    const shotId = typeof opts.metadata?.shotId === "string" ? opts.metadata.shotId : null;
-    const requestId = typeof opts.metadata?.requestId === "string" ? opts.metadata.requestId : null;
-    const buildCommand = `aideos design build ${ctx.filmId}${requestId ? ` --source agent --request ${requestId}` : ""}`;
-    if (shotId) {
-      const look = shotLookContext(ctx.filmId, shotId);
-      const lookText = look
-        ? `Look plan for this shot: treatment is \`${look.treatment}\`; carried cast: ${look.cast.length ? look.cast.map((item) => `\`${item.id}\` (${item.what})`).join(", ") : "none listed"}.\n`
-        : "No valid look-plan entry is available for this shot yet. Resolve the look plan before changing the design.\n";
-      return `🎬 [Aideos Studio] Redesign shot ${shotId} of "${title}" (${ctx.filmId})
+  // The only other event is design_film. The brief is the whole contract; the prompt only points at it and at the one gate.
+  const shotId = typeof opts.metadata?.shotId === "string" ? opts.metadata.shotId : null;
+  const requestId = typeof opts.metadata?.requestId === "string" ? opts.metadata.requestId : null;
+  const buildCommand = `aideos design build ${ctx.filmId}${requestId ? ` --source agent --request ${requestId}` : ""}`;
+  if (shotId) {
+    const look = shotLookContext(ctx.filmId, shotId);
+    const lookText = look
+      ? `Look plan for this shot: treatment is \`${look.treatment}\`; carried cast: ${look.cast.length ? look.cast.map((item) => `\`${item.id}\` (${item.what})`).join(", ") : "none listed"}.\n`
+      : "No valid look-plan entry is available for this shot yet. Resolve the look plan before changing the design.\n";
+    return `🎬 [Aideos Studio] Redesign shot ${shotId} of "${title}" (${ctx.filmId})
 
 The human asked for a new design for this one shot${opts.customInstruction ? `: "${opts.customInstruction}"` : "."}
 ${opts.metadata?.says ? `It says: ${opts.metadata.says}\n` : ""}
@@ -160,8 +155,8 @@ ${bindingContext}${lookText}1. ${look ? `Read videos/${ctx.filmId}/design/LOOK.m
    If there is no design.json yet, design the whole film as the brief describes, giving ${shotId} particular care.
 4. Run \`${buildCommand}\` until it prints PASS, then \`aideos design check ${ctx.filmId} --stills\` and look at ${shotId}'s still.
 The studio reloads the film on its own once a build passes.`;
-    }
-    return `🎬 [Aideos Studio] Design the picture for "${title}" (${ctx.filmId})
+  }
+  return `🎬 [Aideos Studio] Design the picture for "${title}" (${ctx.filmId})
 
 This film gets its own design. The design brief holds everything you need.
 ${bindingContext}
@@ -170,44 +165,4 @@ ${bindingContext}
 3. Run \`${buildCommand}\` and fix what it reports until it prints PASS.
 4. Run \`aideos design check ${ctx.filmId} --stills\`, look at the stills in .frames/${ctx.filmId}/, and improve anything that reads badly, then build again.
 The studio reloads the film on its own once a build passes.${opts.customInstruction ? `\n\nFix these first, exactly as reported:\n${opts.customInstruction}` : ""}`;
-  }
-  const audioRef = ctx.voiceoverPath || `videos/${ctx.filmId}/voiceover.wav`;
-  const durationText = ctx.durationSec !== undefined ? `${ctx.durationSec.toFixed(1)}s` : "measured";
-  const shotsText = ctx.shotCount !== undefined ? `${ctx.shotCount} shots` : "compiled shots";
-
-  let eventHeadline = 'The human clicked "Auto-Build Scenes from Script"';
-  if (opts.eventType === "voiceover_ready") {
-    eventHeadline = `Voiceover audio synthesized (${durationText})`;
-  } else if (opts.eventType === "script_updated") {
-    eventHeadline = "Screenplay updated in Studio";
-  } else if (opts.eventType === "canvas_updated") {
-    eventHeadline = opts.customInstruction || "Studio canvas nodes or spatial map updated";
-  } else if (opts.eventType === "ai_edit") {
-    eventHeadline = opts.customInstruction ? `AI Edit requested: "${opts.customInstruction}"` : "AI video editing program requested";
-  } else if (opts.eventType === "produce_film") {
-    eventHeadline = "Film production pipeline triggered";
-  } else if (opts.eventType === "custom_directive") {
-    eventHeadline = opts.customInstruction || "Studio user sent directing instruction";
-  }
-
-  const wordTimingInfo = ctx.voiceoverWords && ctx.voiceoverWords.length > 0
-    ? `- Word Timings: ${ctx.voiceoverWords.length} words mapped in ${ctx.voiceoverWordsPath || `videos/${ctx.filmId}/voiceover_words.json`}`
-    : `- Word Timings: Pending or in ${ctx.voiceoverWordsPath || `videos/${ctx.filmId}/voiceover_words.json`}`;
-
-  return `🎬 [Aideos Studio Auto-Prompter] ${eventHeadline} for "${title}" (${ctx.filmId})
-  
-📋 Context & Video Package Artifacts:
-- Screenplay: ${ctx.scriptPath}
-- Film Spec: ${ctx.filmPath}
-- Audio Spine: ${audioRef} (${durationText}, ${shotsText})
-${wordTimingInfo}
-
-${bindingContext}${filmGuide()}
-
-🎯 Directing Mission for Agent:
-1. **Look task first:** run \`aideos look brief ${ctx.filmId}\` and read the file it writes, then write \`videos/${ctx.filmId}/design/look.json\`. Run \`aideos look check ${ctx.filmId}\` until PASS.
-2. **Design task second:** run \`aideos design brief ${ctx.filmId}\` and read the file it writes, then write \`design/design.json\` and its SVG assets to build the checked look.
-3. Run \`aideos design build ${ctx.filmId}\`, then \`npm run validate:film ${ctx.filmPath}\`, and repair findings until both pass.
-4. **The script:** ${STORY_SCRIPT_RULES}
-5. If using MCP, call \`aideos_claim_task\` to acknowledge and \`aideos_complete_task\` when done. The live studio at http://localhost:${DEFAULT_STUDIO_PORT} hot-reloads automatically as you edit.`;
 }

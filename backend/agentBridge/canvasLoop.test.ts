@@ -86,7 +86,7 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     };
 
     const dispatch = await dispatchTask({
-      eventType: "canvas_updated",
+      eventType: "design_film",
       filmId: updatedFilm.id,
       filmTitle: updatedFilm.title,
       customInstruction: actionDesc,
@@ -95,7 +95,7 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     });
 
     assert.ok(dispatch.ok);
-    assert.equal(dispatch.task.eventType, "canvas_updated");
+    assert.equal(dispatch.task.eventType, "design_film");
     assert.equal(dispatch.task.filmId, film.id);
     assert.ok(dispatch.prompt.includes("User added canvas node"));
 
@@ -108,7 +108,7 @@ test("Surface 1: Canvas node additions dispatch to Agent Bridge with full contex
     const inboxFiles = fs.readdirSync(tempInbox);
     assert.equal(inboxFiles.length, 1);
     const content = fs.readFileSync(path.join(tempInbox, inboxFiles[0]), "utf8");
-    assert.ok(content.includes("canvas_updated"));
+    assert.ok(content.includes("design_film"));
     assert.ok(content.includes(film.id));
   } finally {
     fs.rmSync(tempInbox, { recursive: true, force: true });
@@ -169,7 +169,7 @@ test("Design Invariant: Generated task prompts and directing context contain zer
   const film = createTestFilm("no-dash-film");
 
   const prompt = buildDirectingPrompt({
-    eventType: "canvas_updated",
+    eventType: "design_film",
     filmId: film.id,
     filmTitle: film.title,
     customInstruction: "Connected node-1 to node-2 with standard hyphen",
