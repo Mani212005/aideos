@@ -26,7 +26,7 @@ import { encodeWav } from "../pcm";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
 import { createMcpServer } from "../mcp/server";
-import { buildFilmFromAudioResult } from "../audio";
+import { buildFilmFromAudioResult } from "../filmFromAudio";
 import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
 import { cinemaPresetIssues } from "../pipeline/cinema";

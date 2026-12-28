@@ -13,7 +13,7 @@ import { filmDirection } from "../../src/dl/productionControls";
 import { isVoiceoverClip, type BeatTiming, type Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
-import { resolveAudioSourcePath } from "../audio";
+import { resolveAudioSourcePath } from "../audioRetime";
 import { checkFilmDesign, narratorContext } from "../designCheck/designCheck";
 import { speechWindows } from "../soundtrack";
 import type { TimedWord } from "../pcm";

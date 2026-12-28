@@ -12,7 +12,7 @@ import lockfile from "proper-lockfile";
 import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { shotsAwaitingFootage } from "./footageReady";
-import { ensureRetimedAudio } from "./audio";
+import { ensureRetimedAudio } from "./audioRetime";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";

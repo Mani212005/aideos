@@ -15,13 +15,11 @@ import {
   splitScriptIntoSegments,
   produceAudioPipeline,
   formatTime,
-  buildFilmFromAudioResult,
-  retimeAudioSync,
-  ensureRetimedAudio,
-  resolveAudioSourcePath,
   normalizeNarrationLoudness,
   NARRATION_LOUDNESS_TARGET,
 } from "./audio";
+import { buildFilmFromAudioResult } from "./filmFromAudio";
+import { retimeAudioSync, ensureRetimedAudio, resolveAudioSourcePath } from "./audioRetime";
 import { probeDuration } from "./media/probe";
 import { measureLoudness } from "./review/media";
 import { buildAtempoFilter, getRetimedAudioFilename, getRetimedAudioRelPath } from "../src/dl/audio/retime";

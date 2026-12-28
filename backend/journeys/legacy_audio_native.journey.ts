@@ -12,7 +12,7 @@ import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
 import { nativeAudioProblems, sineTone } from "./audioParity";
 import { ensureGenerated, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { retimeAudioSync } from "../audio";
+import { retimeAudioSync } from "../audioRetime";
 import { nativeSupport, type NativeFormat } from "../renderIr/emit";
 import { parseFilm, type Film } from "../../src/dl/schema";
 
