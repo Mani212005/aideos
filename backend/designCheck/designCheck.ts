@@ -27,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { boundTheme, DEFAULT_SYSTEM_ACCENT, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
@@ -505,7 +506,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     const compiled = result.errors.length === 0 ? compileScene(scene, { clockMs: 0 }) : undefined;
     const stageTimes = compiled ? formats.map((format) => ({ format, timeline: stageTimeline(film, format, { compiled }) })) : [];
-    const hasCaptions = film.captions !== "off" && film.subtitles !== false;
+    const hasCaptions = !filmCaptionsOff(film);
     const defaultCaptionFormats = formats.filter((format) =>
       hasCaptions && film.shots.some((shot) => resolveCaptionPlacement(film, format, shot.id).source === "default"));
     const projections = context.collapsedClips?.length && result.errors.length === 0 ? formats.map((format) => {

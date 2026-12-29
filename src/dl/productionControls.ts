@@ -116,6 +116,13 @@ export function productionCaptionsOff(controls: ProductionControls | undefined):
   return controls?.captions === "off" || controls?.voice === "off";
 }
 
+// Returns whether burned-in narration captions are disabled by any caption switch on the film.
+export function filmCaptionsOff(
+  film: { subtitles?: boolean; captions?: string; production?: ProductionControls } | null | undefined,
+): boolean {
+  return film?.subtitles === false || film?.captions === "off" || productionCaptionsOff(film?.production);
+}
+
 // Resolves a film's creative direction mode, defaulting to "canvas" for backward compatibility.
 export function filmDirection(
   film: { direction?: FilmDirection; production?: ProductionControls } | null | undefined,
