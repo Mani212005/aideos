@@ -4,23 +4,20 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
   Mic,
-  Pause,
-  Play,
   RotateCcw,
   Sparkles,
-  Square,
-  Upload,
   Volume2,
   X,
 } from "lucide-react";
-import { useBoothVoiceFollowing, type TrackingMode } from "./useBoothVoiceFollowing";
+import { useBoothVoiceFollowing } from "./useBoothVoiceFollowing";
 import { BoothSetup } from "./BoothSetup";
-import { cueBadgeTone, formatSec } from "./boothDisplay";
+import { BoothRecording, BoothRecordingControls } from "./BoothRecording";
+import { formatSec } from "./boothDisplay";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
 import { useBoothTakes, type MeasuredAudio, type ProcessedTake } from "./useBoothTakes";
@@ -33,12 +30,6 @@ import {
 } from "../../../backend/audio/voiceBooth/teleprompterDecks";
 
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
-/** The choices as the page names them, each with a plain statement of where the voice goes. */
-const TRACKING_CHOICES: Array<{ mode: TrackingMode; label: string; privacy: string }> = [
-  { mode: "device", label: "Follow on this computer", privacy: "Follows your voice on this computer. For this, your voice is not sent to the internet." },
-  { mode: "browser", label: "Follow with browser service", privacy: "Your browser sends your microphone audio to its speech service while you record. In Chrome that is Google." },
-  { mode: "cadence", label: "Scroll at a set speed", privacy: "Scrolls at the speed you set. It does not listen to your voice." },
-];
 
 /** Props for the Studio Voice Booth pop-up modal. */
 export interface VoiceBoothModalProps {
@@ -71,8 +62,6 @@ export function VoiceBoothModal({
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
   // A film that gets its first voice has one script and one recording: only its lines and Start are shown.
@@ -84,15 +73,9 @@ export function VoiceBoothModal({
     () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
     [activeTakeKind, decks],
   );
-  const {
-    microphone, speechSupported, trackingMode, followStatus, followError, voiceTrackActive,
-    chooseTracking, startVoiceTracking, cadenceWpm, setCadenceWpm, cadencePaused, setCadencePaused,
-    activeWordIndex, setActiveWordIndex, activeLineIndex, tokensByLine, lineRefs, resetPosition,
-  } = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
-  const {
-    isRecording, recordElapsedSec, micLevel, roomNoiseMode, setRoomNoiseMode,
-    micError, setMicError, startCapture, stopRecording,
-  } = microphone;
+  const following = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
+  const { microphone, trackingMode, startVoiceTracking, setCadencePaused, resetPosition } = following;
+  const { isRecording, roomNoiseMode, setMicError, startCapture, stopRecording } = microphone;
 
   const {
     processing, restoring, longTake, setLongTake, shortTake, compareMode, setCompareMode,
@@ -332,179 +315,13 @@ export function VoiceBoothModal({
           {processing && restoring === null && <CleaningSteps filmId={filmId} />}
 
           {(step === "record-long" || step === "record-short") && !processing && (
-            <div className="flex flex-col gap-4">
-              {/* Top status strip: Take indicator + Room Noise + Tracking Mode + Live VU Meter */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={activeTakeKind === "long" ? "select" : "warn"}>
-                    {activeTakeKind === "long" ? primaryScript : shortScript}
-                  </Badge>
-                  <button
-                    type="button"
-                    onClick={() => setRoomNoiseMode((m) => (m === "quiet" ? "busy" : "quiet"))}
-                    className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
-                    title="Click to toggle room noise cleanup mode"
-                  >
-                    {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-medium text-ink-soft">Mic</span>
-                  <div className="h-2.5 w-28 overflow-hidden rounded-full bg-sunken-2">
-                    <div
-                      className="h-full rounded-full bg-success transition-all duration-75"
-                      style={{ width: `${Math.round(micLevel * 100)}%` }}
-                    />
-                  </div>
-                  {isRecording && (
-                    <span className="font-mono text-xs font-semibold text-danger tabular-nums">
-                      REC {formatSec(recordElapsedSec)}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* How the script moves, and where the voice goes for it */}
-              <div data-testid="vb-follow" className="flex flex-col gap-2 rounded-lg border border-line bg-paper-2 px-4 py-3">
-                <div role="group" aria-label="How the script follows you" className="flex flex-wrap items-center gap-2">
-                  {TRACKING_CHOICES.map((choice) => {
-                    const unavailable = (choice.mode === "device" && !followStatus?.available) || (choice.mode === "browser" && !speechSupported);
-                    return (
-                      <Button
-                        key={choice.mode}
-                        size="sm"
-                        tone={trackingMode === choice.mode ? "select" : "ghost"}
-                        aria-pressed={trackingMode === choice.mode}
-                        disabled={unavailable}
-                        onClick={() => chooseTracking(choice.mode)}
-                      >
-                        <span>{choice.label}</span>
-                      </Button>
-                    );
-                  })}
-                  {isRecording && trackingMode !== "cadence" && (
-                    <Badge tone={voiceTrackActive ? "success" : "quiet"}>{voiceTrackActive ? "Listening" : "Getting ready"}</Badge>
-                  )}
-                </div>
-                <p data-testid="vb-follow-privacy" className="text-xs text-ink">
-                  {TRACKING_CHOICES.find((choice) => choice.mode === trackingMode)?.privacy}
-                </p>
-                {followStatus && !followStatus.available && (
-                  <p className="text-xs text-ink-soft">
-                    Following on this computer is not available{followStatus.reason ? `: ${followStatus.reason}` : ""}.
-                  </p>
-                )}
-                {followError && <p role="alert" className="text-xs font-semibold text-warn">{followError}</p>}
-              </div>
-
-              {/* Scroll speed, when the script scrolls at a set speed */}
-              {trackingMode === "cadence" && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-sunken px-4 py-2 text-xs text-ink">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium text-ink-soft">Scroll Speed</span>
-                    <input
-                      type="range"
-                      min={110}
-                      max={220}
-                      step={5}
-                      value={cadenceWpm}
-                      onChange={(ev) => setCadenceWpm(Number(ev.target.value))}
-                      aria-label="Teleprompter WPM speed"
-                      className="w-32 accent-primary"
-                    />
-                    <span className="font-mono tabular-nums">{cadenceWpm} WPM</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    onClick={() => setCadencePaused((p) => !p)}
-                    disabled={!isRecording}
-                  >
-                    {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                    <span>{cadencePaused ? "Resume (Space)" : "Pause (Space)"}</span>
-                  </Button>
-                </div>
-              )}
-
-              {micError && (
-                <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">
-                  {micError}
-                </div>
-              )}
-
-              {/* Continuous full-script hands-free karaoke teleprompter */}
-              <div
-                aria-label="Continuous teleprompter script"
-                className="h-[340px] overflow-y-auto scroll-smooth rounded-xl bg-matte px-8 py-12 text-matte-text sm:h-[380px]"
-              >
-                {activeDeck.length > 0 ? (
-                  <div className="mx-auto flex max-w-2xl flex-col gap-8">
-                    {activeDeck.map((line, lIdx) => {
-                      const lineTokens = tokensByLine[lIdx] ?? [];
-                      const isCurrentLine = lIdx === activeLineIndex;
-                      const isPastLine = lIdx < activeLineIndex;
-                      return (
-                        <div
-                          key={line.id}
-                          ref={(el) => {
-                            lineRefs.current[lIdx] = el;
-                          }}
-                          className={`flex flex-col gap-2 rounded-lg px-4 py-3 transition-opacity duration-200 ${
-                            isCurrentLine ? "bg-matte-text/5" : isPastLine ? "opacity-55" : "opacity-95"
-                          }`}
-                        >
-                          <div>
-                            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-                          </div>
-                          <p className="font-title text-2xl font-medium leading-loose tracking-normal sm:text-3xl sm:leading-loose">
-                            {lineTokens.map((tok) => {
-                              const isCurrentWord = tok.globalIndex === activeWordIndex;
-                              const isSpoken = tok.globalIndex < activeWordIndex;
-                              return (
-                                <span
-                                  key={tok.globalIndex}
-                                  onClick={() => {
-                                    if (!isRecording) setActiveWordIndex(tok.globalIndex);
-                                  }}
-                                  className={`mr-2 inline-block rounded px-1 transition-colors duration-150 ${
-                                    isCurrentWord
-                                      ? "bg-primary text-primary-ink shadow-sm"
-                                      : isSpoken
-                                        ? "text-matte-text/35"
-                                        : "text-matte-text"
-                                  } ${isRecording ? "" : "cursor-pointer hover:bg-matte-text/10"}`}
-                                >
-                                  {tok.display}
-                                </span>
-                              );
-                            })}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-center text-sm text-matte-text/70">No lines in deck.</p>
-                )}
-              </div>
-
-              {/* Reassuring hands-free hint + reset-to-top button */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
-                <p>
-                  Hands-free mode: just speak naturally - no clicking needed. Stumbled? Pause half a second and repeat the line.
-                </p>
-                <Button
-                  size="sm"
-                  tone="ghost"
-                  disabled={activeWordIndex === 0}
-                  onClick={resetPosition}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset to Top</span>
-                </Button>
-              </div>
-            </div>
+            <BoothRecording
+              activeTakeKind={activeTakeKind}
+              activeDeck={activeDeck}
+              primaryScript={primaryScript}
+              shortScript={shortScript}
+              following={following}
+            />
           )}
 
           {(step === "preview-long" || step === "preview-short") && previewTake && (
@@ -794,41 +611,12 @@ export function VoiceBoothModal({
 
           {/* Always in view, however small the window: Record or Stop, and a file instead of the microphone */}
           {(step === "record-long" || step === "record-short") && !processing && (
-            <div className="flex flex-row-reverse flex-wrap items-center gap-3">
-              <Button
-                size="lg"
-                tone={isRecording ? "danger" : "primary"}
-                onClick={() => {
-                  if (isRecording) stopRecording();
-                  else void startRecording();
-                }}
-              >
-                {isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                <span>{isRecording ? "Stop & Polish Take" : "Start Recording (R)"}</span>
-              </Button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="audio/*"
-                className="hidden"
-                onChange={(ev) => {
-                  const file = ev.target.files?.[0];
-                  if (file) void uploadAndProcessTake(file, activeTakeKind);
-                  ev.target.value = "";
-                }}
-              />
-              <Button
-                size="md"
-                tone="ghost"
-                disabled={isRecording}
-                onClick={() => fileInputRef.current?.click()}
-                title="Upload a pre-recorded audio file instead of using the microphone"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Upload Audio File</span>
-              </Button>
-            </div>
+            <BoothRecordingControls
+              isRecording={isRecording}
+              startRecording={startRecording}
+              stopRecording={stopRecording}
+              onUpload={(file) => void uploadAndProcessTake(file, activeTakeKind)}
+            />
           )}
 
           {step === "preview-short" && !processing && (
