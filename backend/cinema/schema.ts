@@ -111,30 +111,29 @@ export const cinemaContactCueSchema = z.object({
   description: z.string().default(""),
 });
 
+/** Legacy synthesized audio cue kinds removed from Cinema; older manifests carrying them drop those cues in memory with a notice. */
+const LEGACY_SYNTH_CUE_KINDS: ReadonlySet<string> = new Set([
+  "clack",
+  "swish",
+  "sub",
+  "bell",
+  "arpeggio",
+  "paperFeed",
+  "latchChime",
+]);
+
 /**
- * Cue-bound tactile sound effect or musical accent. `foley` plays a recorded library effect marked foley that has
- * `role` (for example latch, click, impact or paper); the other kinds are synthesized accents.
+ * Cue-bound recorded foley sound effect. Plays a recorded library item marked `foley` that carries `role`
+ * (for example latch, click, impact or paper).
  */
-export const cinemaAudioCueSchema = z
-  .object({
-    id: z.string().min(1),
-    cue: cueRefSchema,
-    kind: z.enum(["foley", "clack", "swish", "sub", "bell", "arpeggio", "paperFeed", "latchChime"]),
-    role: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "role must be an audio library role").optional(),
-    gain: z.number().min(0).max(4).default(1),
-    pan: z.number().min(-1).max(1).default(0),
-    durationSec: z.number().positive().optional(),
-    midi: z.number().int().min(12).max(120).optional(),
-    direction: z.union([z.literal(1), z.literal(-1)]).optional(),
-  })
-  .superRefine((cue, ctx) => {
-    if (cue.kind === "foley" && !cue.role) {
-      ctx.addIssue({ code: "custom", message: "a foley cue needs a library role (for example latch, click, impact or paper)", path: ["role"] });
-    }
-    if (cue.kind !== "foley" && cue.role !== undefined) {
-      ctx.addIssue({ code: "custom", message: "role applies to a foley cue only", path: ["role"] });
-    }
-  });
+const cinemaAudioCueSchema = z.object({
+  id: z.string().min(1),
+  cue: cueRefSchema,
+  kind: z.literal("foley"),
+  role: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "role must be an audio library role"),
+  gain: z.number().min(0).max(4).default(1),
+  pan: z.number().min(-1).max(1).default(0),
+});
 
 /** Timed caption phrase bound to narration cues. */
 export const cinemaCaptionSchema = z.object({
@@ -154,21 +153,9 @@ export const cinemaClaimSchema = z.object({
   shotId: z.string().optional(),
 });
 
-/** Musical score and loudness mastering configuration. */
+/** Beat-grid timing and loudness mastering configuration (legacy synth fields on older manifests are ignored cleanly). */
 export const cinemaScoreSchema = z.object({
   bpm: z.number().min(40).max(240).default(128),
-  seed: z.number().int().default(576),
-  chords: z
-    .array(z.array(z.number().int().min(12).max(120)).min(4))
-    .min(1)
-    .default([
-      [38, 57, 60, 64, 65, 69],
-      [34, 53, 57, 60, 62, 65],
-      [41, 57, 60, 64, 67, 72],
-      [36, 55, 58, 62, 64, 67],
-    ]),
-  dropBars: z.array(z.number().int().min(0)).optional(),
-  thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
   quantizePauses: z.boolean().default(false),
@@ -178,7 +165,7 @@ export const cinemaScoreSchema = z.object({
 /**
  * The film's music choice: one hash-locked track from src/dl/audio/library.json (never looped) and who chose it. When a
  * manifest omits it, the default scorer picks a cached library track and the production pipeline writes that choice
- * back into the manifest; the procedural score from `score` plays only when no cached library track fits.
+ * back into the manifest; when no cached library track fits, the music stem stays silent.
  */
 export const cinemaMusicSchema = z.object({
   source: z.literal("library"),
@@ -228,9 +215,39 @@ export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;
 export type CinemaClaim = z.infer<typeof cinemaClaimSchema>;
 export type CinemaManifest = z.infer<typeof cinemaManifestSchema>;
 
-// Parses and validates a raw Cinema manifest object, enforcing unique shot IDs and valid references.
-export function parseCinemaManifest(raw: unknown): CinemaManifest {
-  const parsed = cinemaManifestSchema.parse(raw);
+// Drops legacy synthesized audio cues in memory with plain notices so older Cinema manifests still open, play, and export without modifying the file on disk.
+function stripLegacySynthCues(raw: unknown): { cleaned: unknown; notices: string[] } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { cleaned: raw, notices: [] };
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.audioCues)) return { cleaned: raw, notices: [] };
+  const filmId = typeof obj.id === "string" && obj.id ? obj.id : "cinema manifest";
+  const kept: unknown[] = [];
+  const notices: string[] = [];
+  for (const entry of obj.audioCues) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const kind = (entry as Record<string, unknown>).kind;
+      if (typeof kind === "string" && LEGACY_SYNTH_CUE_KINDS.has(kind)) {
+        const cueId = typeof (entry as Record<string, unknown>).id === "string" ? (entry as Record<string, unknown>).id : "unnamed";
+        notices.push(
+          `Dropped legacy synthesized audio cue "${cueId}" (kind "${kind}") in "${filmId}": synthesized cues were removed; use a recorded "foley" cue instead.`,
+        );
+        continue;
+      }
+    }
+    kept.push(entry);
+  }
+  if (notices.length === 0) return { cleaned: raw, notices };
+  return { cleaned: { ...obj, audioCues: kept }, notices };
+}
+
+// Parses and validates a raw Cinema manifest object, dropping legacy synth cues with a plain notice and enforcing unique shot IDs and valid references.
+export function parseCinemaManifest(raw: unknown, options?: { onNotice?: (notice: string) => void }): CinemaManifest {
+  const { cleaned, notices } = stripLegacySynthCues(raw);
+  for (const notice of notices) {
+    if (options?.onNotice) options.onNotice(notice);
+    else console.warn(notice);
+  }
+  const parsed = cinemaManifestSchema.parse(cleaned);
   const shotIds = new Set<string>();
   for (const shot of parsed.shots) {
     if (shotIds.has(shot.id)) {
