@@ -21,9 +21,8 @@ import {
 import { useBoothVoiceFollowing, type TrackingMode } from "./useBoothVoiceFollowing";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
-import { takeRecording } from "../state/narration";
+import { useBoothTakes, type MeasuredAudio, type ProcessedTake } from "./useBoothTakes";
 import type { LineToRecord } from "../../../backend/ownVoice";
-import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
@@ -31,45 +30,6 @@ import {
   type TeleprompterLine,
   type VoiceBoothDecks,
 } from "../../../backend/audio/voiceBooth/teleprompterDecks";
-
-/** Measured cleanliness of one file (noise floor, breath level, cut discontinuity) as the server reports it. */
-interface MeasuredAudio {
-  noiseBelowSpeechDb: number;
-  breathBelowSpeechDb: number | null;
-  breathsMeasured: number;
-  digitalSilenceSec: number;
-  noiseSwitches: number;
-  hardCuts: number;
-}
-
-/** Processed audio result returned from POST /api/voice-booth/process or /clean-narration. The film's narration is not touched. */
-interface ProcessedTake {
-  filmId: string;
-  takeId: string;
-  takeKind: "long" | "short";
-  source: "recording" | "film-narration";
-  rawUrl: string;
-  masterUrl: string;
-  metrics: {
-    rawDurationSec: number;
-    masterDurationSec: number;
-    trimmedSec: number;
-    roomNoiseMode: "quiet" | "busy";
-    integratedLufs: number;
-    truePeakDbtp: number;
-    cleanup: {
-      denoise: "neural" | "ffmpeg";
-      neuralDevice?: "mps" | "cpu";
-      ffmpegStrength?: string;
-      neuralSkipped?: string;
-      alignment: "whisper-cli" | "supplied" | "none";
-      retakeCuts?: Array<{ start: number; end: number; text: string }>;
-      keptTiming: boolean;
-      steps: string[];
-    };
-    measured: { raw: MeasuredAudio; master: MeasuredAudio };
-  };
-}
 
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
 /** The choices as the page names them, each with a plain statement of where the voice goes. */
@@ -91,20 +51,6 @@ export interface VoiceBoothModalProps {
   teamWaits: boolean;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
-}
-
-// Converts a browser Blob or File into a raw base64 string for POST /api/voice-booth/process.
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const comma = result.indexOf(",");
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error("Could not read recorded audio blob."));
-    reader.readAsDataURL(blob);
-  });
 }
 
 // Picks a semantic Studio Badge tone for a plain-English delivery cue.
@@ -156,16 +102,6 @@ export function VoiceBoothModal({
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
-  const [processing, setProcessing] = useState(false);
-  const [restoring, setRestoring] = useState<number | null>(null);
-  const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
-  const [shortTake, setShortTake] = useState<ProcessedTake | null>(null);
-  const [compareMode, setCompareMode] = useState<"master" | "raw">("master");
-  const [attachedByTake, setAttachedByTake] = useState<Record<string, VoiceBoothAttachResult>>({});
-  const [inUse, setInUse] = useState<{ long: ProcessedTake | null; short: ProcessedTake | null }>({ long: null, short: null });
-  const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
-  const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const filmName = filmTitle || filmId;
@@ -188,6 +124,14 @@ export function VoiceBoothModal({
     isRecording, recordElapsedSec, micLevel, roomNoiseMode, setRoomNoiseMode,
     micError, setMicError, startCapture, stopRecording,
   } = microphone;
+
+  const {
+    processing, restoring, longTake, setLongTake, shortTake, compareMode, setCompareMode,
+    attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
+    uploadAndProcessTake, cleanCurrentNarration, attachTake,
+  } = useBoothTakes({
+    filmId, filmName, primaryScript, shortScript, scriptText, activeDeck, roomNoiseMode, setStep, onNotify, onClose,
+  });
 
   // Sync script text when opening the modal for a film.
   useEffect(() => {
@@ -218,123 +162,13 @@ export function VoiceBoothModal({
       setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId, resetPosition, setMicError, setCadencePaused]);
-
-  // Shows a processed take of its kind in the preview step.
-  const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
-    if (takeKind === "long") {
-      setLongTake(take);
-      setStep("preview-long");
-    } else {
-      setShortTake(take);
-      setStep("preview-short");
-    }
-  }, []);
+  }, [open, filmId, resetPosition, setMicError, setCadencePaused, setCompareMode, setLinesToRecord]);
 
   // Starts reading a deck from its first word on the teleprompter.
   const beginReading = useCallback((target: "record-long" | "record-short") => {
     resetPosition();
     setStep(target);
   }, [resetPosition]);
-
-  // Sends a recorded or uploaded audio blob to POST /api/voice-booth/process for auto-clean + Studio Polish.
-  const uploadAndProcessTake = useCallback(
-    async (blob: Blob | { takeId: string; start: number }, takeKind: "long" | "short") => {
-      setProcessing(true);
-      setCompareMode("master");
-      try {
-        if (!(blob instanceof Blob)) setRestoring(blob.start);
-        const source = blob instanceof Blob
-          ? { audioBase64: await blobToBase64(blob), mimeType: blob.type || "audio/webm", expectedLines: activeDeck.map((line) => line.text) }
-          : { restore: blob };
-        const res = await fetch("/api/voice-booth/process", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filmId,
-            takeKind,
-            ...source,
-            roomNoiseMode,
-            useWhisper: true,
-          }),
-        });
-        const data = (await res.json()) as ProcessedTake & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || "Voice Booth processing failed.");
-        }
-        showTake(data, takeKind);
-        onNotify("success", `${takeKind === "long" ? primaryScript : shortScript} take polished and saved as its own take (${data.metrics.integratedLufs} LUFS). ${filmName} is unchanged.`);
-      } catch (err) {
-        onNotify("danger", err instanceof Error ? err.message : "Could not process recording.");
-      } finally {
-        setRestoring(null);
-        setProcessing(false);
-      }
-    },
-    [filmId, filmName, roomNoiseMode, onNotify, activeDeck, primaryScript, shortScript, showTake],
-  );
-
-  // Cleans the narration the open film already uses into a new take through POST /api/voice-booth/clean-narration (the film's file is only read).
-  const cleanCurrentNarration = useCallback(
-    async (takeKind: "long" | "short") => {
-      setProcessing(true);
-      setCompareMode("master");
-      try {
-        const res = await fetch("/api/voice-booth/clean-narration", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filmId, takeKind, roomNoiseMode }),
-        });
-        const data = (await res.json()) as ProcessedTake & { error?: string };
-        if (!res.ok) throw new Error(data.error || "Could not clean the narration.");
-        showTake(data, takeKind);
-        onNotify("success", `Cleaned copy of ${filmName}'s ${takeKind === "long" ? "narration" : "reel narration"} saved as its own take. The original is unchanged.`);
-      } catch (err) {
-        onNotify("danger", err instanceof Error ? err.message : "Could not clean the narration.");
-      } finally {
-        setProcessing(false);
-      }
-    },
-    [filmId, filmName, roomNoiseMode, onNotify, showTake],
-  );
-
-  // Attaches one processed take as the open film's narration through POST /api/voice-booth/attach (the only action that changes it).
-  const attachTake = useCallback(
-    async (take: ProcessedTake) => {
-      setAttachingTakeId(take.takeId);
-      try {
-        const data = await takeRecording(filmId, take.takeId, take.takeKind === "long" && take.source === "recording" ? { readScript: scriptText } : { asSpoken: false });
-        setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
-        if (take.takeKind === "long") setLinesToRecord(data.linesToRecord ?? []);
-        if (data.linesToRecord?.length) {
-          onNotify("warn", `${filmName} keeps its voice for now: ${data.linesToRecord.length === 1 ? "one line still needs" : `${data.linesToRecord.length} lines still need`} your recording.`);
-          return;
-        }
-        if (data.teamGoesOn) {
-          onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
-          onClose();
-          return;
-        }
-        setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
-        const timed = data.captions.status === "retimed" || data.captions.status === "kept";
-        onNotify(
-          timed ? "success" : "warn",
-          data.captions.status === "retimed"
-            ? `${filmName} now speaks in your recording and is timed to it.`
-            : data.captions.status === "kept"
-            ? `${filmName} now uses the cleaned narration. Its timing is unchanged, so captions still match.`
-            : data.captions.status === "saved"
-              ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
-              : `${filmName} now uses this take. Captions are out of date.`,
-        );
-      } catch (err) {
-        onNotify("danger", err instanceof Error ? err.message : "Could not attach the take.");
-      } finally {
-        setAttachingTakeId(null);
-      }
-    },
-    [filmId, filmName, onNotify, onClose, scriptText],
-  );
 
   // Puts only the lines that still need the owner's voice on the teleprompter.
   const recordOnly = useCallback((lines: LineToRecord[]) => {
@@ -343,7 +177,7 @@ export function VoiceBoothModal({
     setDecks(splitScriptIntoDecks(script));
     setLongTake(null);
     beginReading("record-long");
-  }, [beginReading]);
+  }, [beginReading, setLongTake]);
 
   // A recording follows the selected deck and becomes a take of that kind.
   const startRecording = useCallback(() => {
