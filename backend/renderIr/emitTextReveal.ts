@@ -125,7 +125,7 @@ export function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film[
     const font = monoId(400);
     const text = clip.payload.text.toUpperCase();
     const w = ctx.width_({ text, font, size, letterSpacing: 0.14 * size });
-    if (w > box.w) throw refuse(`a caption overlay about ${Math.round(w)} px wide would wrap in its ${Math.round(box.w)} px box, which is not measured against Remotion yet`);
+    if (w > box.w) throw refuse(`a caption overlay about ${Math.round(w)} px wide does not fit on one line in its ${Math.round(box.w)} px box`);
     const lineH = blinkNormalLineHeight(ctx.metrics(font, size));
     const y = box.centred ? box.anchorY - lineH / 2 : box.anchorY - lineH;
     return [{
@@ -135,10 +135,10 @@ export function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film[
   }
   const block = { text: clip.payload.text, size: "headline" as const, accentWord: clip.payload.accentWord };
   const laid = textRevealLayout(ctx, block, { x: box.x, y: 0, w: box.w, h: 0 });
-  if (laid.words.some((w) => w.width > box.w)) throw refuse("a headline word wider than its overlay box is not measured against Remotion yet");
-  // Under the end card the story's last frame holds, entrance and all: an overlay still entering then is not drawn natively.
+  if (laid.words.some((w) => w.width > box.w)) throw refuse("a headline word is wider than its overlay box");
+  // Under the end card the story's last frame holds, entrance and all: an overlay still entering then is not supported.
   const settled = span.from + frames(MS.stagger * (laid.words.length - 1) + MS.enter * 0.6, ctx.fps) + frames(MS.enter, ctx.fps);
-  if (span.to > storyFrames && settled > storyFrames - 1) throw refuse("a headline overlay still entering when the end card freezes the story is not measured against Remotion yet");
+  if (span.to > storyFrames && settled > storyFrames - 1) throw refuse("a headline overlay that is still entering when the end card freezes the story is not supported");
   const top = box.centred ? box.anchorY - laid.blockH / 2 : box.anchorY - laid.blockH;
   return textRevealNodes(ctx, id, block, span.from, 0, top, { x: box.x, y: top, w: box.w, h: laid.blockH });
 }

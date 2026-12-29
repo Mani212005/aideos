@@ -25,7 +25,7 @@ export function tokenStripTooWide(block: { caption?: string }, layout: DLLayout,
   const available = panelColumnBox(layout, format, stage, captions).w;
   const size = layout.label();
   const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
-  return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column, which is not measured against Remotion yet` : undefined;
+  return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column and contains non-ASCII characters` : undefined;
 }
 
 /**
