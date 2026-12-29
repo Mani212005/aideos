@@ -19,7 +19,8 @@ import { BoothRecording, BoothRecordingControls } from "./BoothRecording";
 import { formatSec } from "./boothDisplay";
 import { CleaningSteps } from "./CleaningSteps";
 import { BoothPreview } from "./BoothPreview";
-import { useBoothTakes, type ProcessedTake } from "./useBoothTakes";
+import { BoothSavedTakes } from "./BoothSavedTakes";
+import { useBoothTakes } from "./useBoothTakes";
 import type { LineToRecord } from "../../../backend/ownVoice";
 import { Badge, Button, Spinner } from "./ui";
 import {
@@ -81,7 +82,7 @@ export function VoiceBoothModal({
   });
   const {
     processing, restoring, longTake, setLongTake, shortTake, setCompareMode,
-    attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
+    attachedByTake, linesToRecord, setLinesToRecord, attachingTakeId,
     uploadAndProcessTake, cleanCurrentNarration, attachTake,
   } = takes;
 
@@ -337,44 +338,12 @@ export function VoiceBoothModal({
           )}
 
           {step === "done" && (
-            <div className="flex flex-col items-center gap-4 py-8 text-center">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/15 text-success">
-                <CheckCircle2 className="h-7 w-7" />
-              </span>
-              <h3 className="font-title text-xl font-semibold text-ink">Takes saved</h3>
-              <p className="max-w-md text-sm text-ink-soft">
-                Every take is kept under its own name in {filmName}. Only takes marked "In use" below are the film's narration now.
-              </p>
-              <div className="mt-2 flex flex-col items-center gap-2">
-                {[inUse.long, longTake, inUse.short, shortTake]
-                  .filter((take, i, all): take is ProcessedTake => take !== null && all.findIndex((t) => t?.takeId === take.takeId) === i)
-                  .map((take) => {
-                    const takeInUse = inUse[take.takeKind]?.takeId === take.takeId;
-                    return (
-                      <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
-                        <Badge tone={takeInUse ? "success" : "quiet"}>
-                          {take.takeKind === "long" ? primaryScript : shortScript}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
-                        </Badge>
-                        {takeInUse ? (
-                          <Badge tone="success">In use by {filmName}</Badge>
-                        ) : (
-                          <>
-                            <Badge tone="quiet">Not in use</Badge>
-                            <Button
-                              size="sm"
-                              tone="ghost"
-                              disabled={processing || attachingTakeId !== null}
-                              onClick={() => void attachTake(take)}
-                            >
-                              Use for {filmName}
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+            <BoothSavedTakes
+              filmName={filmName}
+              primaryScript={primaryScript}
+              shortScript={shortScript}
+              takes={takes}
+            />
           )}
         </div>
 
