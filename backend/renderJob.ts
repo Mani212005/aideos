@@ -127,7 +127,7 @@ export function assertBrollReady(film: Film): void {
   const pending = shotsAwaitingFootage(film);
   if (pending.length)
     throw new Error(
-      `Cannot render video: GPU B-Roll footage is still pending for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Please complete B-roll generation first.`,
+      `Cannot render video: clip footage is still missing for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Add and pin a clip with aideos clips add / aideos clips pin, or clear needsFootage on those shots.`,
     );
 }
 

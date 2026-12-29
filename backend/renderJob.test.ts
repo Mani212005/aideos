@@ -561,7 +561,7 @@ test("missing output, pending footage and low disk are refused through the execu
     f.renderer,
     { services },
   );
-  await assert.rejects(job.run(), /GPU B-Roll footage is still pending/);
+  await assert.rejects(job.run(), /clip footage is still missing.*aideos clips add/);
   assert.equal(f.calls.includes("encode"), false);
   f.renderer.checkDiskBudget = async () => {
     throw new Error("RENDER_DISK_LOW: synthetic full disk");
