@@ -59,4 +59,4 @@ The end card's words are in the `endCard` part of `aideos.config.json`. Its hand
 
 ## License
 
-[MIT](LICENSE). Fonts, music and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and `audio/library.json`.
+[MIT](LICENSE). Fonts, music and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and [the audio library](src/dl/audio/library.json).

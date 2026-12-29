@@ -24,7 +24,7 @@ test("isCodeFile recognizes code file extensions and special files", () => {
   assert.equal(isCodeFile("render.yaml"), true);
   assert.equal(isCodeFile(".no-mistakes.yaml"), true);
   assert.equal(isCodeFile("editor/index.html"), true);
-  assert.equal(isCodeFile("Dockerfile"), true);
+  assert.equal(isCodeFile("deploy/Dockerfile"), true);
   assert.equal(isCodeFile("bin/aideos"), true);
 });
 

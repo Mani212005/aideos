@@ -87,5 +87,5 @@ examples/*/footage/
 # Python bytecode
 __pycache__/
 
-# Local state of the Cloudflare CLI (wrangler.jsonc).
+# Local state of the Cloudflare CLI (deploy/wrangler.jsonc).
 .wrangler/

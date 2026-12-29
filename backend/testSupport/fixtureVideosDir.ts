@@ -6,7 +6,7 @@
  * videos/ folder. Loaded with `node --import` by `npm test` and, idempotently, by any test file that
  * needs a fixture package when run on its own: it sets AIDEOS_VIDEOS_DIR before anything resolves it.
  * It also makes the owner's voice the test narrator: the default vcd address is answered by a deterministic fake voice service (backend/testSupport/fakeVcd.ts), so no test reaches a real service.
- * Inputs and outputs: backend/testSupport/fixtures/packages/ and audio/library.json -> isolated video packages, an isolated settings folder, title library root, synthetic audio cache and fake owner voice service.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/ and src/dl/audio/library.json -> isolated video packages, an isolated settings folder, title library root, synthetic audio cache and fake owner voice service.
  * Used by: npm test (Node test preload module).
  */
 
@@ -18,7 +18,7 @@ import { encodeWav } from "../pcm";
 import { installVoiceOfChoiceForTests } from "./fakeVcd";
 
 const FIXTURES = path.resolve(__dirname, "./fixtures/packages");
-const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
+const REAL_LIBRARY = path.resolve(__dirname, "../../src/dl/audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
 const SYNTHETIC_LIBRARY_VERSION = "5";

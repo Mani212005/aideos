@@ -34,7 +34,7 @@
         "backend/journeys/**/*.journey.ts",
         "backend/live/**/*.live.ts",
         "scripts/**/*.{ts,mjs,cjs}",
-        "cloudflare/worker.ts",
+        "deploy/cloudflare/worker.ts",
         "config/eslint.config.mjs",
         "backend/testSupport/fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
       ],
@@ -42,7 +42,7 @@
         "src/**/*.{ts,tsx,js,mjs,cjs}",
         "backend/**/*.{ts,tsx,js,mjs,cjs}",
         "scripts/**/*.{ts,tsx,js,mjs,cjs}",
-        "cloudflare/**/*.{ts,tsx,js,mjs,cjs}"
+        "deploy/cloudflare/**/*.{ts,tsx,js,mjs,cjs}"
       ]
     },
     "editor": {

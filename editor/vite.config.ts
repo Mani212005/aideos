@@ -40,14 +40,16 @@ function filmApiPlugin(): Plugin {
   };
 }
 
-// Tests cache a synthetic audio library (AIDEOS_AUDIO_LIBRARY): serve that manifest in place of the committed audio/library.json the mixer imports. A no-op when unset.
+// Tests cache a synthetic audio library (AIDEOS_AUDIO_LIBRARY): serve that manifest in place of the committed src/dl/audio/library.json the mixer imports. A no-op when unset.
 const audioLibraryOverride = environment.AIDEOS_AUDIO_LIBRARY?.trim()
+const committedLibrary = path.resolve(__dirname, '../src/dl/audio/library.json')
 function audioLibraryOverridePlugin(): Plugin {
   return {
     name: 'aideos-audio-library-override',
     enforce: 'pre',
-    resolveId(source) {
-      return audioLibraryOverride && /audio\/library\.json$/.test(source) ? path.resolve(audioLibraryOverride) : null
+    resolveId(source, importer) {
+      if (!audioLibraryOverride || !importer || !source.endsWith('/library.json')) return null
+      return path.resolve(path.dirname(importer), source) === committedLibrary ? path.resolve(audioLibraryOverride) : null
     },
   }
 }
@@ -55,7 +57,7 @@ function audioLibraryOverridePlugin(): Plugin {
 // The public entries a build leaves out: `videos` is the tracked symlink to the video packages (personal films, gitignored),
 // which Vite's own public copy follows, so every build used to copy every package into dist. Nothing reads them there: the
 // dev and preview servers serve /videos/* from disk through setupApiMiddlewares, and the hosted frontend rewrites /videos/*
-// to the backend (cloudflare/worker.ts).
+// to the backend (deploy/cloudflare/worker.ts).
 const PUBLIC_BUILD_EXCLUDES = new Set(['videos'])
 
 // Copies public/ into the build output as Vite's own copy does (following symlinks), minus PUBLIC_BUILD_EXCLUDES.
@@ -90,13 +92,13 @@ export default defineConfig({
   server: {
     port: resolveStudioPort(releaseChannel(path.resolve(__dirname, '..')).port),
     // Bind loopback (127.0.0.1) by default so LAN peers cannot reach the local Studio API.
-    // Opt in to binding other interfaces explicitly with HOST=0.0.0.0 (or `vite --host 0.0.0.0`, as Dockerfile does).
+    // Opt in to binding other interfaces explicitly with HOST=0.0.0.0 (or `vite --host 0.0.0.0`, as deploy/Dockerfile does).
     host: resolveStudioHost(),
     strictPort: true,
     // CORS is enforced exclusively by setupApiMiddlewares (studioApiGuard) with an allowlist, never '*'.
     cors: false,
     // The hosted backend is this dev server (the API lives in its middleware), reached as
-    // aideos-backend.onrender.com directly and through the hosted Studio (cloudflare/worker.ts). Vite rejects any
+    // aideos-backend.onrender.com directly and through the hosted Studio (deploy/cloudflare/worker.ts). Vite rejects any
     // Host it does not know with a 403, so name the hosting domains; AIDEOS_ALLOWED_HOSTS adds more.
     allowedHosts: resolveAllowedHosts(),
     fs: {

@@ -531,7 +531,7 @@ export const soundtrackMixDefault = {
  * Captures music sections, speech ducking intervals, mix levels, sound effects, and description credits.
  */
 export const soundtrackSchema = z.object({
-  /** SHA-256 hash of the audio/library.json manifest used for this film. */
+  /** SHA-256 hash of the src/dl/audio/library.json manifest used for this film. */
   library: z.string().optional(),
   /** Provenance permits a generated long score to be recomputed for a derived reel. */
   defaultScore: z.object({ format: z.enum(["long", "reel"]) }).optional(),
@@ -621,7 +621,7 @@ type EffectRules = Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart"
 
 const EFFECT_RULES: EffectRules = { effectCutsFrom: "played", effectStart: "onset" };
 
-// Every audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
+// Every src/dl/audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
 const LIBRARIES_OF_OLD_RULES = new Set([
   "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
   "70d06a6f2eb5f8f0da5762f23bed1270272e64c46b0ce9ee99bba6f83c082325",

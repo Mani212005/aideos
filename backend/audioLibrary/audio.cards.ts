@@ -1,6 +1,6 @@
 /**
  * File Description: Tool cards of music, sound effects and quiet. Every library item gets its card from the roles, moods and
- * energy it already declares in audio/library.json, so a new sound is listed as soon as it is in the library.
+ * energy it already declares in src/dl/audio/library.json, so a new sound is listed as soon as it is in the library.
  * Inputs and outputs: the audio library -> tool cards.
  * Used by: backend/toolbox/catalog.ts.
  */

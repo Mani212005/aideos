@@ -227,7 +227,7 @@ export function resolveAllowedCorsOrigin(
   return null;
 }
 
-// Checks whether a hosted Studio browser request (direct Render or the same-origin pass-through of cloudflare/worker.ts) is permitted for hosted-safe routes.
+// Checks whether a hosted Studio browser request (direct Render or the same-origin pass-through of deploy/cloudflare/worker.ts) is permitted for hosted-safe routes.
 function isAllowedHostedStudioBrowserRequest(
   req: StudioGuardRequest,
   env: NodeJS.ProcessEnv = environment,

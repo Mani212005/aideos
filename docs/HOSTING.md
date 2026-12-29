@@ -13,17 +13,17 @@ It has two parts. A Cloudflare Worker serves the [front page](../editor/front/RE
 
 ## 1. The backend on Render
 
-Choose **New**, **Blueprint**, and connect your fork. Render reads `render.yaml`, asks for the optional secret values and builds the `Dockerfile`. Set `AIDEOS_PUBLIC_API_URL` to the address you get. `https://<your-service>.onrender.com/api/health` then answers `"status":"ok"`.
+Choose **New**, **Blueprint**, and connect your fork. Render reads `render.yaml`, asks for the optional secret values and builds the `deploy/Dockerfile`. Set `AIDEOS_PUBLIC_API_URL` to the address you get. `https://<your-service>.onrender.com/api/health` then answers `"status":"ok"`.
 
 The free plan sleeps after 15 minutes without a visitor and needs about 50 seconds to wake. It has 512 MB of memory, so local Kokoro speech is skipped there.
 
 ## 2. The front page and the Studio on Cloudflare
 
-`wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
-front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `cloudflare/worker.ts`, which
+`deploy/wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
+front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `deploy/cloudflare/worker.ts`, which
 passes backend paths to Render and answers page addresses with the Studio page (under `/studio`) or the front page.
 The Worker decides nothing about access: the backend does (see [Studio API access](#studio-api-access)). Set your Render
-address in `BACKEND_ORIGIN` in `cloudflare/worker.ts`.
+address in `BACKEND_ORIGIN` in `deploy/cloudflare/worker.ts`.
 
 ### By hand
 
@@ -33,7 +33,7 @@ Needs dependencies installed and Node 22. `whoami` shows the account that will b
 npx wrangler@4.172.1 whoami
 npm --prefix editor run build
 npm --prefix editor run build:front
-npx wrangler@4.172.1 deploy
+npx wrangler@4.172.1 deploy --config deploy/wrangler.jsonc
 ```
 
 ### From GitHub
@@ -50,7 +50,7 @@ It is not part of `all-green`, so it never blocks a merge.
 
 ### Roll back a release
 
-`npx wrangler@4.172.1 rollback` puts the previous version back within seconds.
+`npx wrangler@4.172.1 rollback --config deploy/wrangler.jsonc` puts the previous version back within seconds.
 
 ## Environment variables
 
