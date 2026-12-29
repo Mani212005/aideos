@@ -1,5 +1,5 @@
 /**
- * File Description: The `aideos approval` commands: list the three tested style recipes, propose a film's channel,
+ * File Description: The `aideos approval` commands: list the tested style recipes, propose a film's channel,
  * style and music (the legacy channel default when the channel allows no tested recipe; a custom track names its file
  * in public/), show the record, and confirm it in the owner's own terminal. Approval needs an interactive terminal and
  * the typed phrase "approve <film>"; no flag, script or MCP tool can supply that consent. The Studio has a button for the same.
