@@ -35,6 +35,7 @@ import {
   formatShotName,
   isCaptionInDangerZone,
   nudgeCaptionY,
+  pickDefaultCaptionIndex,
   scrubberWindow,
   type CaptionDragSession,
 } from "./cinemaPanelLogic";
@@ -63,6 +64,7 @@ interface CachedStillEntry {
   url: string;
   sig: string;
   loading: boolean;
+  frameIndex?: number;
 }
 
 type InspectorTab = "look" | "cue" | "text";
@@ -217,7 +219,12 @@ export function CinemaShotInspector({
       const next = { ...prev };
       for (const item of needed) {
         const current = prev[item.shotId];
-        next[item.shotId] = { url: current?.url ?? "", sig: current?.sig ?? "", loading: true };
+        next[item.shotId] = {
+          url: current?.url ?? "",
+          sig: current?.sig ?? "",
+          loading: true,
+          frameIndex: current?.frameIndex,
+        };
       }
       return next;
     });
@@ -236,13 +243,21 @@ export function CinemaShotInspector({
           if (controller.signal.aborted) return;
           setStills((prev) => ({
             ...prev,
-            [item.shotId]: { url: res.url, sig: item.sig, loading: false },
+            [item.shotId]: { url: res.url, sig: item.sig, loading: false, frameIndex: res.frameIndex },
           }));
         } catch {
           if (controller.signal.aborted) return;
           setStills((prev) => {
             const current = prev[item.shotId];
-            return { ...prev, [item.shotId]: { url: current?.url ?? "", sig: current?.sig ?? "", loading: false } };
+            return {
+              ...prev,
+              [item.shotId]: {
+                url: current?.url ?? "",
+                sig: current?.sig ?? "",
+                loading: false,
+                frameIndex: current?.frameIndex,
+              },
+            };
           });
         }
       }
@@ -275,11 +290,21 @@ export function CinemaShotInspector({
     );
   }, [timeline, selectedResolvedShot]);
 
+  const selectedStill = selectedResolvedShot ? stills[selectedResolvedShot.id] : undefined;
+
   const activeCapIdx = useMemo(() => {
     if (!selectedResolvedShot || shotCaptions.length === 0) return 0;
-    const saved = activeCapIndexByShot[selectedResolvedShot.id] ?? 0;
-    return Math.max(0, Math.min(shotCaptions.length - 1, saved));
-  }, [selectedResolvedShot, shotCaptions.length, activeCapIndexByShot]);
+    const picked = activeCapIndexByShot[selectedResolvedShot.id];
+    if (picked !== undefined) {
+      return Math.max(0, Math.min(shotCaptions.length - 1, picked));
+    }
+    const chosen = pickDefaultCaptionIndex(
+      shotCaptions,
+      selectedResolvedShot.startFrame,
+      selectedStill?.frameIndex,
+    );
+    return Math.max(0, chosen);
+  }, [selectedResolvedShot, shotCaptions, activeCapIndexByShot, selectedStill?.frameIndex]);
 
   const activeCaption = shotCaptions[activeCapIdx] ?? null;
 
@@ -492,19 +517,18 @@ export function CinemaShotInspector({
     }
   };
 
-  // Cycles to the next caption line inside the current shot.
+  // Cycles to the next caption line inside the current shot and preserves the user's pick.
   const cycleShotCaption = () => {
     if (!selectedResolvedShot || shotCaptions.length <= 1) return;
     setDraftCaption(null);
     setActiveCapIndexByShot((prev) => ({
       ...prev,
-      [selectedResolvedShot.id]: ((prev[selectedResolvedShot.id] ?? 0) + 1) % shotCaptions.length,
+      [selectedResolvedShot.id]: (activeCapIdx + 1) % shotCaptions.length,
     }));
   };
 
   const isDraggingCaption = dragCaptionY !== null;
   const showOverlayGuide = showSafeGuide || isDraggingCaption || activeCaptionDanger;
-  const selectedStill = selectedResolvedShot ? stills[selectedResolvedShot.id] : undefined;
 
   const isWordCued = selectedManifestShot?.startCue.kind === "word";
   const wordCueOffset =

@@ -193,3 +193,32 @@ export function clampCueOffset(offsetSec: number): number {
   if (!Number.isFinite(offsetSec)) return 0;
   return Number(Math.max(-1.0, Math.min(1.0, offsetSec)).toFixed(2));
 }
+
+/** Frame range of one caption line used to choose which caption the still bar opens on. */
+export interface CaptionFrameSpan {
+  startFrame: number;
+  endFrame: number;
+}
+
+/**
+ * Picks the initial caption index for a shot's on-still caption bar:
+ * 1) the caption on screen at `stillFrameIndex`,
+ * 2) else the first caption starting inside the shot (`startFrame >= shotStartFrame`),
+ * 3) else the first overlapping caption (`0`), or `-1` when the shot has no captions.
+ */
+export function pickDefaultCaptionIndex(
+  shotCaptions: ReadonlyArray<CaptionFrameSpan>,
+  shotStartFrame: number,
+  stillFrameIndex?: number | null,
+): number {
+  if (shotCaptions.length === 0) return -1;
+  if (typeof stillFrameIndex === "number" && Number.isFinite(stillFrameIndex)) {
+    const atStill = shotCaptions.findIndex(
+      (c) => c.startFrame <= stillFrameIndex && stillFrameIndex < c.endFrame,
+    );
+    if (atStill >= 0) return atStill;
+  }
+  const startsInside = shotCaptions.findIndex((c) => c.startFrame >= shotStartFrame);
+  if (startsInside >= 0) return startsInside;
+  return 0;
+}

@@ -17,6 +17,7 @@ import {
   formatShotName,
   isCaptionInDangerZone,
   nudgeCaptionY,
+  pickDefaultCaptionIndex,
   scrubberWindow,
 } from "../../editor/src/components/cinema/cinemaPanelLogic";
 
@@ -126,4 +127,24 @@ test("shot names, grounds, cues, and cue offsets format cleanly without raw IDs"
   assert.equal(clampCueOffset(-2.5), -1);
   assert.equal(clampCueOffset(1.4), 1);
   assert.equal(clampCueOffset(0.1000000001), 0.1);
+});
+
+test("pickDefaultCaptionIndex matches the still frame, skips prior-shot overlap, and handles gaps or empty shots", () => {
+  // Overlap from the previous shot (frames 35..72) while Billing dock starts at 66 and its still is at 101.
+  const billingDockCaptions = [
+    { startFrame: 35, endFrame: 72 },
+    { startFrame: 76, endFrame: 138 },
+  ];
+  assert.equal(pickDefaultCaptionIndex(billingDockCaptions, 66, 101), 1);
+
+  // When no caption covers the still's frame, take the first caption that starts inside the shot.
+  assert.equal(pickDefaultCaptionIndex(billingDockCaptions, 66, 74), 1);
+  assert.equal(pickDefaultCaptionIndex(billingDockCaptions, 66, undefined), 1);
+
+  // When no caption starts inside the shot (only a trailing overlap from the previous shot), fall back to index 0.
+  const trailingOnly = [{ startFrame: 20, endFrame: 75 }];
+  assert.equal(pickDefaultCaptionIndex(trailingOnly, 66, 95), 0);
+
+  // When the shot has no captions at all, return -1.
+  assert.equal(pickDefaultCaptionIndex([], 66, 101), -1);
 });
