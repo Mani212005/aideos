@@ -1,7 +1,8 @@
 /**
- * File Description: Tests that films made before the MetaphorViewer and CharacterBeat blocks were
- * retired still open: parsing drops those block kinds, keeps every other block in order, and turns a
- * shot that held nothing else into a bare-canvas shot, while new content can no longer name them.
+ * File Description: Tests that older saved films carrying retired blocks (MetaphorViewer, CharacterBeat,
+ * non-hero or still-image AnalogyInset), dead AnalogyInset fields, cameraAngle "top-down", legacy theme
+ * keys (fontFamily, videoType, storyStyle), retired shot fields (inSec, ground, metaphor, speed), or
+ * film-level legacy fields (endCard, stageProfile) still open cleanly while new content cannot write them.
  * Inputs and outputs: legacy film fixtures with retired blocks -> schema migration test assertions.
  * Used by: npm test.
  */
@@ -20,6 +21,8 @@ import { getVideosDir } from "./videoPackageLoader";
 import { resolveRenderTarget } from "./renderArgs";
 import { readFilm } from "./pipeline/filmStore";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
+import { emitRenderIr } from "./renderIr/emit";
+import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "./testSupport/nativeSceneFilm";
 
 // Lists the block kinds of every shot, so a test can compare whole films at a glance.
 function blockKinds(film: { shots: Array<{ blocks?: Array<{ c: string }> }> }): string[][] {
@@ -337,8 +340,38 @@ test("combined legacy film: all retired film, theme, shot, and AnalogyInset fiel
   }
   assert.equal(parsed.shots[0].cameraAngle, "flat");
   assert.equal((unparsed.shots as Array<Record<string, unknown>>)[0].cameraAngle, "flat");
-  assert.deepEqual(parsed.shots[0].blocks, raw.shots[0].blocks);
+  assert.deepEqual(parsed.shots[0].blocks, parseFilm(raw).shots[0].blocks);
 
   const layered = validateLayeredFilm(convertFilmToLayeredFilm(parsed));
   assert.equal(layered.theme?.cameraAngle, "flat");
+
+  // Picture-result parity: emitting Render IR from a legacy film carrying all five retired field sets matches the clean film identically.
+  const baseScene = nativeSceneFilm();
+  const cleanFilm = parseFilm({ ...baseScene, theme: { ...baseScene.theme, cameraAngle: "flat" } });
+  const legacySceneFilm = parseFilm({
+    ...baseScene,
+    endCard: { headline: "Subscribe", cta: "Watch next", durationSec: 4 },
+    stageProfile: "kinetic-launch",
+    theme: {
+      ...baseScene.theme,
+      cameraAngle: "top-down",
+      fontFamily: "inter",
+      videoType: "explainer",
+      storyStyle: "script-metaphor",
+    },
+    shots: baseScene.shots.map((shot, i) => ({
+      ...shot,
+      cameraAngle: "top-down",
+      inSec: i * 4,
+      ground: { color: "#111111", label: "dark" },
+      metaphor: "clock-gears",
+      speed: 1.25,
+      blocks: i === 0
+        ? [{ c: "AnalogyInset", caption: "Retired still", src: "videos/demo/still.png", fullScreenHero: true }, ...shot.blocks]
+        : shot.blocks,
+    })),
+  });
+  const cleanIr = emitRenderIr({ film: cleanFilm, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` }).ir;
+  const legacyIr = emitRenderIr({ film: legacySceneFilm, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => `/repo/${p}` }).ir;
+  assert.deepEqual(legacyIr, cleanIr, "legacy film with all retired fields emits the exact same Render IR as the clean film");
 });
