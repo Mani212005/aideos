@@ -5,6 +5,7 @@
  */
 
 import type { Block, Film, Shot } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import type { TimedShot } from "../../src/dl/camera";
 import type { Format } from "../../src/dl/fullScreenHeroLayout";
@@ -119,7 +120,7 @@ export function heroPanelAt(film: Film, timeline: TimedShot[], t: TimedShot, fra
  * word, which may lie in the shot before; undefined when the two shots disagree (the side could change mid-shot).
  */
 export function heroCaptionSide(film: Film, format: "long" | "reel", shotId: string): "top" | "bottom" | undefined {
-  if (film.subtitles === false || film.captions === "off") return "top";
+  if (filmCaptionsOff(film)) return "top";
   const side = (id: string) => (resolveCaptionPlacement(film, format, id).y < 0.5 ? "bottom" : "top");
   const here = side(shotId);
   const index = film.shots.findIndex((s) => s.id === shotId);

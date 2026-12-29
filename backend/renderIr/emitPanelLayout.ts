@@ -5,6 +5,7 @@
  */
 
 import type { Shot } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import type { TimedShot } from "../../src/dl/camera";
 import { BACKGROUND_THEMES, type DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
@@ -85,6 +86,6 @@ export function insetMotion(ctx: LayoutCtx, timeline: TimedShot[], t: TimedShot)
 
 /** A shot's text-card box: the frame inside its margins (Film.tsx `Stage` for a `frame` stage). */
 export function stageRect(ctx: LayoutCtx) {
-  const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
+  const captions = !filmCaptionsOff(ctx.film);
   return getStageCardRect(ctx.format, ctx.width, ctx.height, ctx.layout.margin, captions);
 }
