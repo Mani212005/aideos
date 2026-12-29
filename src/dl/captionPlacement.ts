@@ -415,14 +415,10 @@ export function carryCaptionPlacement(
       `caption-placement: rebuild removes shots with owner placement: ${orphans.map((s) => s.id).join(", ")}. Reset those exceptions before rebuilding.`,
     );
   const filmPlacement = mergeCarriedCaptionPlacement(previous.captionPlacement, mergedNext.captionPlacement, agentEdit);
-  const endCard = previous.endCard
-    ? { ...mergedNext.endCard, enabled: previous.endCard.enabled }
-    : mergedNext.endCard;
   return {
     ...mergedNext,
     ...(!next.captionSize && previous.captionSize ? { captionSize: previous.captionSize } : {}),
     ...(filmPlacement ? { captionPlacement: filmPlacement } : {}),
-    ...(endCard ? { endCard } : {}),
     shots: mergedNext.shots.map((shot) => {
       const previousShot = previous.shots.find((s) => s.id === shot.id);
       const placement = mergeCarriedCaptionPlacement(

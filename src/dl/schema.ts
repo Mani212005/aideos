@@ -222,13 +222,18 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+// Applies dropLegacyBlocks to every shot and strips removed film-level legacy fields, for the paths that serve film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as Record<string, unknown>;
+  const hasLegacyEndCard = "endCard" in film;
+  const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
+  const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
+  if (!hasLegacyEndCard && !shotsChanged) return raw;
+  const next: Record<string, unknown> = { ...film };
+  if (hasLegacyEndCard) delete next.endCard;
+  if (shotsChanged) next.shots = shots;
+  return next as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -961,8 +966,6 @@ export const filmBaseSchema = z.object({
    * mix loudness targets, and description credits (Decision D6 and Report Section 4.9).
    */
   soundtrack: soundtrackSchema.optional(),
-  /** Legacy per-film switch, kept so old films still parse. Ignored: the end card is compulsory (src/dl/delivery.ts). */
-  endCard: z.object({ enabled: z.boolean() }).strict().optional(),
   /**
    * The end card's spoken line, synthesized once in this film's own narration voice. Derived data:
    * the narrate stage and `ensureEndCardVoice` (backend/endCard/voice.ts) write it, nobody authors

@@ -44,7 +44,7 @@ const PARTS: Array<[name: string, of: (film: Film) => unknown[]]> = [
   ["The colours", (film) => [film.accent, film.theme]],
   ["The captions", (film) => [film.captions, film.captionSize, film.captionPlacement]],
   ["The title", (film) => [film.title]],
-  ["The end card", (film) => [film.endCard]],
+  ["The end card", (film) => [film.production?.cta]],
 ];
 
 // The members of one list that the other does not hold, by value.
