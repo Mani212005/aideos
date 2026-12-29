@@ -809,8 +809,8 @@ export const overlayClipSchema = z.discriminatedUnion("kind", [
 export type OverlayClip = z.infer<typeof overlayClipSchema>;
 
 /**
- * A timeline lane the editor draws clips on. Purely an editing construct: it carries z-order and
- * the per-lane visibility, lock and mute flags, and never changes how a shot itself renders.
+ * A timeline lane the editor draws clips on. Carries z-order and the per-lane visibility, lock and
+ * mute flags honoured by both Studio preview and export.
  * Optional on a film so every existing manifest keeps working with the default lane set.
  */
 export const timelineLayerSchema = z.object({
