@@ -22,6 +22,7 @@ import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatP
 import { holderOf, withoutBeatTiming } from "./record";
 import { sha256Hex } from "../sha256";
 import { readTimedWords } from "../timedWords";
+import { applyBeatTimingToCinemaFilm, cinemaFilmBeatDistances } from "./cinema";
 
 // Reads the measured words that lie beside a narration file.
 function measuredWords(file: string): TimedWord[] {
@@ -241,6 +242,7 @@ function designErrors(film: Film, format: DeliveryFormat): Set<string> {
 
 /** How far each cut of a film is from the nearest beat of its music as the mixer will play it, in milliseconds (null where the music plays no steady beat). */
 export async function beatDistances(film: Film, format: DeliveryFormat): Promise<Array<{ shot: string; frame: number; offMs: number | null }>> {
+  if (filmDirection(film) === "cinema") return cinemaFilmBeatDistances(film, format);
   const beats = await sectionBeats(film);
   const music = beats.length ? musicSpans(film, format, beats) : [];
   return buildTimeline(film, film.voiceover?.durationSec).slice(1).map(({ shot, from }) => {
@@ -268,8 +270,7 @@ async function sectionBeats(film: Film): Promise<Beat[]> {
 export async function applyBeatTiming(film: Film, format: DeliveryFormat, onNote: (message: string) => void = () => {}): Promise<Film> {
   const plain = withoutBeatTiming(film);
   if (filmDirection(plain) === "cinema") {
-    onNote("Cut on the beat does not work for Cinema films yet; the cuts stay where they are.");
-    return plain;
+    return applyBeatTimingToCinemaFilm(plain, format, onNote);
   }
   if (!plain.soundtrack?.sections.length) {
     onNote("Cut on the beat needs music from the audio library; the cuts stay where they are.");

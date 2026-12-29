@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
 import type { CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
+import { applyCinemaBeatTiming, saveCinemaManifestAtomic, withoutCinemaBeatTiming } from "../beatTiming/cinema";
 import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
 import { resolveCinemaMusic } from "../cinema/soundDesign";
 import { cinemaSoundPlanIdentity } from "../cinema/craft/libraryAudio";
@@ -197,6 +198,23 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   let timeline = resolveCinemaTimeline(manifest, words);
   if (recordCinemaMusicChoice(manifestPath, timeline)) {
     timeline = resolveCinemaTimeline(loadCinemaManifest(manifestPath), words);
+  }
+  if (controls?.cutOnBeat === "on") {
+    const timed = await applyCinemaBeatTiming({
+      manifest: timeline.manifest,
+      words,
+      narrationWavPath,
+      format,
+      controls,
+    });
+    if (JSON.stringify(timed) !== JSON.stringify(timeline.manifest)) {
+      saveCinemaManifestAtomic(manifestPath, timed);
+      timeline = resolveCinemaTimeline(timed, words);
+    }
+  } else if (controls?.cutOnBeat === "off" && timeline.manifest.beatTiming) {
+    const restored = withoutCinemaBeatTiming(timeline.manifest);
+    saveCinemaManifestAtomic(manifestPath, restored);
+    timeline = resolveCinemaTimeline(restored, words);
   }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
   const draftGate = gateCinemaDraft(timeline, words, format, controls);

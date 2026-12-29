@@ -193,6 +193,20 @@ export const cinemaMusicSchema = z.object({
   chosenBy: z.enum(["author", "default-scorer"]).default("author"),
 });
 
+/** Reversible record of "cut on the beat" moves on a Cinema manifest (shots[].startCue and music.offsetSec). */
+const cinemaBeatTimingSchema = z.strictObject({
+  cuts: z.array(z.strictObject({
+    shot: z.string().min(1),
+    offMs: z.number().nullable(),
+    why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
+  })),
+  changed: z.array(z.strictObject({
+    at: z.string().min(1),
+    was: z.number().nullable(),
+    now: z.number(),
+  })),
+});
+
 /** Complete versioned Cinema manifest (aideos.cinema/1). */
 export const cinemaManifestSchema = z.object({
   schema: z.literal(CINEMA_SCHEMA_VERSION),
@@ -220,6 +234,7 @@ export const cinemaManifestSchema = z.object({
   claims: z.array(cinemaClaimSchema).default([]),
   music: cinemaMusicSchema.optional(),
   score: cinemaScoreSchema.prefault({}),
+  beatTiming: cinemaBeatTimingSchema.optional().describe("Written by cut on the beat so moved shot cuts and music offset can be undone."),
 });
 
 export type ColorSpec = z.infer<typeof colorSpecSchema>;
@@ -231,6 +246,7 @@ export type CinemaContactCue = z.infer<typeof cinemaContactCueSchema>;
 export type CinemaAudioCue = z.infer<typeof cinemaAudioCueSchema>;
 export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;
 export type CinemaClaim = z.infer<typeof cinemaClaimSchema>;
+export type CinemaBeatTiming = z.infer<typeof cinemaBeatTimingSchema>;
 export type CinemaManifest = z.infer<typeof cinemaManifestSchema>;
 
 // Parses and validates a raw Cinema manifest object, enforcing unique shot IDs and valid references.

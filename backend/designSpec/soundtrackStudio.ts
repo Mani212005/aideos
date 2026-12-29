@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { filmDirection } from "../../src/dl/productionControls";
 import { filmSchema, type Film } from "../../src/dl/schema";
 import { readStoredFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -30,7 +31,11 @@ const soundtrackEditSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("level"), channel: z.enum(["music", "sfx"]), volume: z.number().min(0).max(1) }).strict(),
 ]);
 export type SoundtrackEdit = z.infer<typeof soundtrackEditSchema>;
-export const studioSoundtrackRequestSchema = z.object({ film: filmSchema, edit: soundtrackEditSchema }).strict();
+export const studioSoundtrackRequestSchema = z.object({
+  film: filmSchema,
+  edit: soundtrackEditSchema,
+  format: z.enum(["long", "reel"]).optional(),
+}).strict();
 
 // Rejects a soundtrack that violates the rules for its delivery format.
 function assertSoundtrackValid(film: Film, format: "long" | "reel", library = loadAudioLibrary()): void {
@@ -128,10 +133,11 @@ export function persistStudioSoundtrack(film: Film): void {
 
 // Rebuilds only the sound design so a track swap never resets the owner's visual or timeline edits.
 export async function rebuildStudioSoundtrack(film: Film, edit: SoundtrackEdit, format: "long" | "reel"): Promise<Film> {
-  if (format !== "long") {
+  const isCinema = filmDirection(film) === "cinema";
+  if (format !== "long" && !(isCinema && edit.kind === "beat")) {
     throw new Error("The reel soundtrack follows the Long film's design and is rebuilt from it.");
   }
-  assertLongStudioFilm(film);
+  if (!(isCinema && edit.kind === "beat")) assertLongStudioFilm(film);
   // Every edit starts from the film's own timing, and the cuts meet the beat of whatever music it leaves.
   if (edit.kind === "beat") {
     let reason = "";
