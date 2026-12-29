@@ -19,7 +19,8 @@ import type { Scene } from "../src/dl/scene/types";
 import { validateSceneWithNodeAssets } from "./scene/validateSceneNode";
 import { compileScene } from "../src/dl/scene/compile";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
-import { renderFrameSvgMarkup } from "./scene/renderStill";
+import { emitRenderIr } from "./renderIr/emit";
+import { fakeMeasurer } from "./testSupport/nativeSceneFilm";
 import { resolveRenderTarget } from "./renderArgs";
 import { BEATS } from "./testSupport/fixtures/stillTalking/beats";
 import { getVideosDir } from "./videoPackageLoader";
@@ -68,26 +69,28 @@ test("still-talking: the scene validates against its committed artwork", () => {
   assert.equal(compiled.frames.length, scene.durationFrames);
 });
 
-test("still-talking: the same frame renders identically twice", () => {
-  const scene = readFilm().scene as unknown as Scene;
+test("still-talking: the same frame compiles and emits identically twice", () => {
+  const film = readFilm();
+  const scene = film.scene as unknown as Scene;
   const assets = loadSceneAssets(scene);
   const options = { assetElementIds: assets.elementIdsByAssetId, clockMs: 0 };
 
   const first = compileScene(scene, options);
   const second = compileScene(scene, options);
-  assert.deepEqual(first.frames[1200], second.frames[1200]);
-
-  // Byte for byte at the renderer, not just at the compiler: this is the determinism contract.
-  const markupOf = (compiled: typeof first, frame: number) =>
-    renderFrameSvgMarkup(compiled.frames[frame], {
-      width: 1920,
-      height: 1920,
-      sceneSize: scene.sceneSize,
-      svgSources: assets.svgSources,
-    });
-  for (const frame of [0, 900, 2500, 4200]) {
-    assert.equal(markupOf(first, frame), markupOf(second, frame), `Frame ${frame} is not reproducible`);
+  for (const frame of [0, 900, 1200, 2500, 4200]) {
+    assert.deepEqual(first.frames[frame], second.frames[frame], `Frame ${frame} is not reproducible`);
   }
+
+  // Byte for byte at the native emitter, not just at the compiler: this is the determinism contract.
+  const emitOnce = () =>
+    emitRenderIr({
+      film,
+      format: "long",
+      svgSources: assets.svgSources,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => p,
+    });
+  assert.equal(JSON.stringify(emitOnce()), JSON.stringify(emitOnce()), "Emitted Render IR is not reproducible");
 });
 
 test("still-talking: the renderer receives the film in the manifest", () => {
