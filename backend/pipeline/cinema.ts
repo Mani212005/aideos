@@ -24,6 +24,7 @@ import { cinemaInputs } from "../reelCut/store";
 import { gateCinemaDraft } from "../exportGate";
 import { cinemaSwitchedOff } from "../exportGate/facts";
 import { cinemaManifestSchema } from "../cinema/schema";
+import { resolveDarkroomFinish, type DarkroomPresetId } from "../cinema/darkroom/presets";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
 import { filmGuide } from "../filmGuide";
@@ -109,8 +110,14 @@ function gateSection(controls: ProductionControls | undefined): string {
   return rules.length ? `The export gate refuses a film that breaks any of these:\n${rules.join("\n")}\n` : "";
 }
 
+// Tells the author the channel's default Darkroom finish, or nothing without one.
+function darkroomSection(channelDarkroom: DarkroomPresetId | undefined): string {
+  if (!channelDarkroom) return "";
+  return `\nThis channel's default Darkroom finish is \`${channelDarkroom}\`. Set \`"darkroom"\` in \`cinema/manifest.json\` to choose another finish, or \`"none"\` to turn it off.\n`;
+}
+
 // Writes cinema/BRIEF.md. It shows no sample manifest, because agents copy the look of a sample, and names no file a confined agent cannot read.
-export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset, controls?: ProductionControls) {
+export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset, controls?: ProductionControls, channelDarkroom?: DarkroomPresetId) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema brief
@@ -124,7 +131,7 @@ This film is cut from shots on a 3D stage. Read \`script.md\` and \`voiceover_wo
 - Formats: ${formats.join(", ")}. Long is 1920x1080, reel is 1080x1920.
 - A tall film with its own shots has its own manifest, \`reel/cinema/manifest.json\`. For its own narration, put \`words.json\` and \`voiceover.wav\` beside it, both together.
 - Every number on screen is said in the narration.
-${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}${pausesSection(controls)}
+${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}${pausesSection(controls)}${darkroomSection(channelDarkroom)}
 ## Every tool there is
 
 ${shortToolList()}
@@ -158,7 +165,14 @@ ${gateSection(controls)}`));
 }
 
 // Validates the scene program and resolves the exact post-quantization timeline before export.
-export async function planCinema(slug: string, format: ProductionFormat, requireIndependent = false, preset?: CinemaLookPreset, controls?: ProductionControls) {
+export async function planCinema(
+  slug: string,
+  format: ProductionFormat,
+  requireIndependent = false,
+  preset?: CinemaLookPreset,
+  controls?: ProductionControls,
+  channelDarkroom?: DarkroomPresetId,
+) {
   const inputs = cinemaInputs(slug, format);
   const { manifestPath, wordsPath, narrationWavPath } = inputs;
   if (!fs.existsSync(manifestPath) || (requireIndependent && !inputs.independent)) {
@@ -217,17 +231,24 @@ export async function planCinema(slug: string, format: ProductionFormat, require
     timeline = resolveCinemaTimeline(restored, words);
   }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
+  const darkroom = resolveDarkroomFinish(timeline.manifest.darkroom, channelDarkroom).preset ?? undefined;
   const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
-  // A cadence or pauses join the list only when the film has them, so a film without them keeps the identity it always had.
+  // A cadence, pauses or darkroom join the list only when the film has them, so a film without them keeps the identity it always had.
   const hash = createHash("sha256").update(JSON.stringify([
-    CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash, ...(cadence ? [cadence] : []), ...(pauses ? [{ pauses }] : []),
+    CINEMA_MIX_VERSION, format, inputs.independent, timeline.manifest, words, scene.hash,
+    ...(cadence ? [cadence] : []),
+    ...(pauses ? [{ pauses }] : []),
+    ...(darkroom ? [{ darkroom }] : []),
   ]));
   hash.update(cinemaSoundPlanIdentity(timeline));
   hash.update(fs.readFileSync(narrationWavPath));
   return {
     ...inputs, sceneProgram: scene.program, inputHash: hash.digest("hex"), title: manifest.title, draftGate,
-    shotCount: timeline.shots.length, durationSec: timeline.durationSec, ...(cadence ? { cadence } : {}), ...(pauses ? { pauses } : {}),
+    shotCount: timeline.shots.length, durationSec: timeline.durationSec,
+    ...(cadence ? { cadence } : {}),
+    ...(pauses ? { pauses } : {}),
+    ...(darkroom ? { darkroom } : {}),
   };
 }
 

@@ -363,6 +363,18 @@ test("Cinema shot still cache hits on unchanged shots, refreshes real pixels on 
     assert.equal(shot2After.cached, true, "unchanged shot must remain a cache hit");
     assert.equal(shot2After.key, shot2Before.key);
 
+    // 3b. Changing the film's Darkroom finish updates the still cache key and renders graded pixels.
+    const noirManifest = { ...manifest, width: 1920, height: 1080, darkroom: "noir-grain" as const };
+    const noirStill = await engine.renderShotStill(slug, "long", "ticket-in", noirManifest, { width: 320 });
+    assert.equal(noirStill.cached, false);
+    assert.notEqual(noirStill.key, first.key, "darkroom finish must change shot still cache key");
+    const noirPng = engine.shotStill(noirStill.key);
+    assert.ok(noirPng);
+    assert.notEqual(Buffer.compare(firstPng, noirPng), 0, "darkroom finish must visibly grade shot still pixels");
+    const noirStillHit = await engine.renderShotStill(slug, "long", "ticket-in", noirManifest, { width: 320 });
+    assert.equal(noirStillHit.cached, true);
+    assert.equal(noirStillHit.key, noirStill.key);
+
     // 4. Bounded LRU cap evicts the oldest entry when exceeded.
     const capped = await engine.renderShotStill(slug, "long", "billing-output", orangeManifest, {
       width: 320,

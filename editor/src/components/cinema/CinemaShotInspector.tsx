@@ -19,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { CinemaManifest, ColorSpec, CueRef } from "../../../../backend/cinema/schema";
+import { DARKROOM_PRESETS, resolveDarkroomFinish, type DarkroomManifestChoice } from "../../../../backend/cinema/darkroom/presets";
 import type { CinemaProjectSnapshot, CinemaShotStillResult } from "../../../../backend/preview/cinemaPreview";
 import { rgbTupleToCss, withCinemaManifest } from "../../../../src/dl/cinemaPresets";
 import type { Film } from "../../../../src/dl/schema";
@@ -37,6 +38,7 @@ import {
   nudgeCaptionY,
   pickDefaultCaptionIndex,
   scrubberWindow,
+  shotStillSignature,
   type CaptionDragSession,
 } from "./cinemaPanelLogic";
 
@@ -68,6 +70,56 @@ interface CachedStillEntry {
 }
 
 type InspectorTab = "look" | "cue" | "text";
+
+interface DarkroomSwatchItem {
+  id: DarkroomManifestChoice;
+  shortName: string;
+  fullName: string;
+  background: string;
+}
+
+const DARKROOM_SWATCHES: ReadonlyArray<DarkroomSwatchItem> = [
+  {
+    id: "none",
+    shortName: "None",
+    fullName: "None",
+    background: "linear-gradient(135deg, #f3f5f8 0%, #c7cfd9 100%)",
+  },
+  {
+    id: "clean",
+    shortName: "Clean",
+    fullName: DARKROOM_PRESETS.clean.name,
+    background: "linear-gradient(135deg, #ffffff 0%, #dbe8f8 52%, #4a7ec7 100%)",
+  },
+  {
+    id: "35mm-warm",
+    shortName: "35mm Warm",
+    fullName: DARKROOM_PRESETS["35mm-warm"].name,
+    background:
+      "radial-gradient(ellipse at 50% 45%, transparent 44%, rgba(28, 16, 6, 0.56) 100%), linear-gradient(135deg, #f9da9e 0%, #d58a4b 54%, #6a3a1d 100%)",
+  },
+  {
+    id: "watercolor-paper",
+    shortName: "Watercolor",
+    fullName: DARKROOM_PRESETS["watercolor-paper"].name,
+    background:
+      "radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(92, 74, 52, 0.30) 100%), linear-gradient(135deg, #fbf4e4 0%, #e1ccb1 52%, #a69984 100%)",
+  },
+  {
+    id: "noir-grain",
+    shortName: "Noir Grain",
+    fullName: DARKROOM_PRESETS["noir-grain"].name,
+    background:
+      "radial-gradient(ellipse at 50% 45%, transparent 32%, rgba(0, 0, 0, 0.80) 100%), linear-gradient(135deg, #dfdfdf 0%, #666666 50%, #141418 100%)",
+  },
+  {
+    id: "chalk-board",
+    shortName: "Chalk Board",
+    fullName: DARKROOM_PRESETS["chalk-board"].name,
+    background:
+      "radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(8, 14, 12, 0.60) 100%), linear-gradient(135deg, #3f584f 0%, #243631 54%, #111b18 100%)",
+  },
+];
 
 // Converts a manifest palette ColorSpec (hex string or normalized RGB triplet) into a CSS colour.
 function colorSpecToCss(spec: ColorSpec | undefined): string {
@@ -149,6 +201,8 @@ export function CinemaShotInspector({
 
   const manifest = snapshot?.manifest ?? null;
   const timeline = snapshot?.timeline ?? null;
+  const effectiveDarkroom = snapshot?.darkroom ?? (manifest ? resolveDarkroomFinish(manifest.darkroom) : null);
+  const effectiveDarkroomPreset = effectiveDarkroom?.preset ?? null;
   const resolvedShots = useMemo(() => timeline?.shots ?? [], [timeline]);
 
   const selectedIdx = useMemo(() => {
@@ -187,9 +241,23 @@ export function CinemaShotInspector({
       const rShot = timeline.shots.find((s) => s.id === shotId);
       const mShot = manifest.shots.find((s) => s.id === shotId);
       if (!rShot || !mShot) return "";
-      return `${film.id}:${format}:${manifest.width}x${manifest.height}:${shotId}:${rShot.startFrame}-${rShot.endFrame}:${mShot.ground}:${String(mShot.flashOnCut)}:${JSON.stringify(mShot.camera ?? [])}:${JSON.stringify(mShot.params ?? {})}:${paletteKey}`;
+      return shotStillSignature({
+        filmId: film.id,
+        format,
+        width: manifest.width,
+        height: manifest.height,
+        shotId,
+        startFrame: rShot.startFrame,
+        endFrame: rShot.endFrame,
+        ground: mShot.ground,
+        flashOnCut: mShot.flashOnCut,
+        camera: mShot.camera,
+        params: mShot.params,
+        paletteKey,
+        darkroomPreset: effectiveDarkroomPreset,
+      });
     },
-    [film.id, format, manifest, timeline, paletteKey],
+    [film.id, format, manifest, timeline, paletteKey, effectiveDarkroomPreset],
   );
 
   // Fetches real rendered stills for the visible scrubber shots (and selected shot) without blocking the UI.
@@ -371,6 +439,24 @@ export function CinemaShotInspector({
       setFlashPulsing(false);
       requestAnimationFrame(() => setFlashPulsing(true));
     }
+  };
+
+  // Sets the film-wide Darkroom finish (explicit "none" overrides any channel finish) as one Studio undo step.
+  const updateDarkroomFinish = (choice: DarkroomManifestChoice) => {
+    if (!manifest || !effectiveDarkroom) return;
+    const nextPreset = choice === "none" ? null : choice;
+    if (
+      effectiveDarkroom.preset === nextPreset &&
+      (manifest.darkroom === choice || (choice === "none" && !effectiveDarkroom.channelDefault))
+    ) {
+      return;
+    }
+    setShotClip(null);
+    const label = choice === "none" ? "Turn off Darkroom finish" : `Set Darkroom finish to ${DARKROOM_PRESETS[choice].name}`;
+    mutateManifest(label, (draft) => {
+      draft.darkroom = choice;
+      return draft;
+    });
   };
 
   // Commits a word-cue offset change in seconds for the selected shot (only on word-cued shots).
@@ -1107,7 +1193,75 @@ export function CinemaShotInspector({
                     {selectedManifestShot.flashOnCut ? "On" : "Off"}
                   </button>
                 </div>
-                {/* Natural slot for film-wide Finish picture swatches once PR 1060 lands. */}
+                {/* Film-wide Darkroom finish swatches */}
+                <div className="mt-1 flex flex-col gap-2 border-t border-line pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-ink-soft">Finish</span>
+                    <span
+                      data-testid="darkroom-active-label"
+                      className="truncate font-mono text-[11px] text-ink"
+                    >
+                      {effectiveDarkroom?.preset
+                        ? `${DARKROOM_PRESETS[effectiveDarkroom.preset].name}${effectiveDarkroom.source === "channel" ? " (from channel)" : ""}`
+                        : "None"}
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Darkroom finish"
+                    className="grid grid-cols-3 gap-1.5"
+                  >
+                    {DARKROOM_SWATCHES.map((swatch) => {
+                      const active =
+                        swatch.id === "none"
+                          ? !effectiveDarkroom?.preset
+                          : effectiveDarkroom?.preset === swatch.id;
+                      const isChannelDefault =
+                        swatch.id !== "none" &&
+                        effectiveDarkroom?.source === "channel" &&
+                        effectiveDarkroom.preset === swatch.id;
+                      const titleText = isChannelDefault ? `${swatch.fullName} (from channel)` : swatch.fullName;
+                      return (
+                        <button
+                          key={swatch.id}
+                          type="button"
+                          disabled={readOnly}
+                          data-darkroom-pick={swatch.id}
+                          aria-pressed={active}
+                          aria-label={titleText}
+                          title={titleText}
+                          onClick={() => updateDarkroomFinish(swatch.id)}
+                          className={cn(
+                            "flex flex-col overflow-hidden rounded-[6px] border p-0 text-left transition-colors motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50",
+                            active
+                              ? "border-select bg-select-tint text-select-text"
+                              : "border-line bg-paper-2 text-ink-soft hover:border-sunken-3 hover:text-ink",
+                            focusRing,
+                          )}
+                        >
+                          <span
+                            aria-hidden
+                            className="relative block h-6 w-full shrink-0 overflow-hidden border-b border-line/60"
+                            style={{ background: swatch.background }}
+                          >
+                            {swatch.id === "none" ? (
+                              <span
+                                className="absolute inset-0"
+                                style={{
+                                  backgroundImage:
+                                    "linear-gradient(158deg, transparent calc(50% - 0.75px), rgba(110,115,125,0.55) 50%, transparent calc(50% + 0.75px))",
+                                }}
+                              />
+                            ) : null}
+                          </span>
+                          <span className="block w-full truncate px-1.5 py-1 text-center text-[10.5px] font-medium leading-none">
+                            {swatch.shortName}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </>
             ) : null}
 

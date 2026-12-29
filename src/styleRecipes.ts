@@ -72,7 +72,7 @@ const CINEMA_LIGHTING: StyleDialSetting = {
 const CINEMA_TEXTURE: StyleDialSetting = {
   value: "stage-grain",
   label: "Fine stage grain and cut flash",
-  reads: "the stage's deterministic grain and each shot's flashOnCut; Darkroom presets do not reach production renders yet",
+  reads: "the stage's deterministic grain, each shot's flashOnCut, and optional darkroom finish in cinema/manifest.json (or channel darkroomPreset)",
   fixed: true,
 };
 const CINEMA_CAMERA: StyleDialSetting = {

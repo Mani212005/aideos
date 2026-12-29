@@ -37,6 +37,8 @@ export interface ResolvedChannelDefaults {
   silenceToleranceSec: number;
   /** The lens the channel really uses: its saved default, or live-stage when the saved default is a stub. */
   lens: ChannelLens;
+  /** The channel's default Darkroom finishing preset for Cinema renders when a manifest does not set its own. */
+  darkroomPreset: ChannelProfile["visual"]["darkroomPreset"];
   /** The tested recipe a film on this channel is proposed with by default, or null when the channel allows none (the legacy channel default). */
   defaultRecipe: StyleRecipe | null;
   /** Plain-language notices about the profile (for example a saved stub default lens that was replaced). */
@@ -202,6 +204,7 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     allowSilencePauses: profile.audio.allowSilencePauses,
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
     lens,
+    darkroomPreset: profile.visual.darkroomPreset,
     defaultRecipe: channelDefaultRecipe(profile),
     notices: notice ? [notice] : [],
   };

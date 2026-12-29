@@ -232,11 +232,8 @@ function chunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data, crc]);
 }
 
-/**
- * Encodes packed 8-bit pixels, RGBA (`channels` 4, straight alpha) or RGB (3), as a plain, non-interlaced PNG with no metadata,
- * filter 0 on every row, deflated at `level`: 9 (the smallest file) unless the caller needs speed, as the preview does.
- */
-export function encodeRawPng(width: number, height: number, pixels: Uint8Array, channels: 3 | 4 = 4, level = 9): Buffer {
+// Prepares the IHDR chunk and filter-0 raw scanline buffer shared by sync and async PNG encoders.
+function prepareRawPng(width: number, height: number, pixels: Uint8Array, channels: 3 | 4): { ihdr: Buffer; raw: Buffer } {
   const stride = width * channels;
   if (pixels.length !== stride * height) throw new Error(`expected ${stride * height} ${channels === 4 ? "RGBA" : "RGB"} bytes, got ${pixels.length}`);
   const ihdr = Buffer.alloc(13);
@@ -246,7 +243,25 @@ export function encodeRawPng(width: number, height: number, pixels: Uint8Array, 
   ihdr[9] = channels === 4 ? 6 : 2;
   const raw = Buffer.alloc((stride + 1) * height);
   for (let y = 0; y < height; y++) Buffer.from(pixels.buffer, pixels.byteOffset + y * stride, stride).copy(raw, y * (stride + 1) + 1);
+  return { ihdr, raw };
+}
+
+/**
+ * Encodes packed 8-bit pixels, RGBA (`channels` 4, straight alpha) or RGB (3), as a plain, non-interlaced PNG with no metadata,
+ * filter 0 on every row, deflated at `level`: 9 (the smallest file) unless the caller needs speed, as the preview does.
+ */
+export function encodeRawPng(width: number, height: number, pixels: Uint8Array, channels: 3 | 4 = 4, level = 9): Buffer {
+  const { ihdr, raw } = prepareRawPng(width, height, pixels, channels);
   return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level })), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Asynchronous variant of encodeRawPng running zlib deflate on the worker thread pool so Studio preview never blocks the server event loop. */
+export async function encodeRawPngAsync(width: number, height: number, pixels: Uint8Array, channels: 3 | 4 = 4, level = 9): Promise<Buffer> {
+  const { ihdr, raw } = prepareRawPng(width, height, pixels, channels);
+  const idat = await new Promise<Buffer>((resolve, reject) => {
+    zlib.deflate(raw, { level }, (err, out) => (err ? reject(err) : resolve(out)));
+  });
+  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]);
 }
 
 /** Encodes straight-alpha RGBA8 pixels as a plain, non-interlaced RGBA PNG with no metadata. */

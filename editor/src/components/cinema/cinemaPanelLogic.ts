@@ -222,3 +222,26 @@ export function pickDefaultCaptionIndex(
   if (startsInside >= 0) return startsInside;
   return 0;
 }
+
+/** Inputs that determine whether a cached shot still needs to be re-rendered. */
+export interface ShotStillSignatureInput {
+  filmId: string;
+  format: string;
+  width: number;
+  height: number;
+  shotId: string;
+  startFrame: number;
+  endFrame: number;
+  ground: string;
+  flashOnCut: boolean;
+  camera?: unknown;
+  params?: unknown;
+  paletteKey: string;
+  darkroomPreset?: string | null;
+}
+
+/** Computes a stable cache signature for one Cinema shot's rendered still, including its effective Darkroom finish. */
+export function shotStillSignature(input: ShotStillSignatureInput): string {
+  const finish = input.darkroomPreset ?? "none";
+  return `${input.filmId}:${input.format}:${input.width}x${input.height}:${input.shotId}:${input.startFrame}-${input.endFrame}:${input.ground}:${String(input.flashOnCut)}:${JSON.stringify(input.camera ?? [])}:${JSON.stringify(input.params ?? {})}:${input.paletteKey}:${finish}`;
+}

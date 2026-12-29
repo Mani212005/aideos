@@ -18,6 +18,8 @@ import { evaluateHudSafety, type HudCheckSummary } from "../cinema/craft/hudOver
 import { type AtlasMeta, type PackedFrame, type ScreenRect } from "../cinema/craft/math3d";
 import { ensureMetalBinary, resolveStageBackend, spawnMetalStage, type MetalBinaryInfo } from "../cinema/craft/metalStage";
 import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwareStage";
+import { applyDarkroomToRgba, applyDarkroomToRgbaBatch } from "../cinema/darkroom";
+import { resolveDarkroomFinish, type DarkroomPresetId, type ResolvedDarkroomFinish } from "../cinema/darkroom/presets";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
   buildPackedFrames,
@@ -32,8 +34,9 @@ import { loadCinemaScene, type CinemaSceneProgram } from "../cinema/sceneProgram
 import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
+import { readFilmApproval } from "../filmApproval/record";
 import { savedProductionControls } from "../pipeline/runState";
-import { encodeRawPng } from "../pictures/png";
+import { encodeRawPng, encodeRawPngAsync } from "../pictures/png";
 import type { NativeFormat } from "../renderIr/emit";
 import { keyOf, type FrameEncoding, type PreviewFrame, type PreviewSessionInfo } from "./previewEngine";
 
@@ -178,6 +181,8 @@ interface CinemaSession {
   previewHeight: number;
   /** Frames each drawn picture is held (the film's cadence), so the preview moves like the film. */
   holdFrames: number;
+  /** Effective Darkroom finish applied to preview frames (manifest.darkroom or approved channel default). */
+  darkroom?: DarkroomPresetId;
   info: Extract<PreviewSessionInfo, { supported: true }>;
 }
 
@@ -185,6 +190,15 @@ interface CinemaSession {
 function filmHoldFrames(slug: string): number {
   const cadence = savedProductionControls(slug)?.cadence;
   return cadence ? CADENCE_SPECS[cadence].holdFrames : 1;
+}
+
+// Resolves a film's channel Darkroom default captured when the film was proposed; older films lack approval.darkroom and stay unchanged.
+function channelDarkroomDefault(slug: string): DarkroomPresetId | undefined {
+  try {
+    return readFilmApproval(slug)?.darkroom;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Result returned for one preset in the 3-Way Look Test Style Scout. */
@@ -207,6 +221,7 @@ export interface CinemaProjectSnapshot {
   slug: string;
   format: NativeFormat;
   manifest: CinemaManifest | null;
+  darkroom: ResolvedDarkroomFinish | null;
   lookPreset: string | null;
   timeline: {
     fps: number;
@@ -460,6 +475,7 @@ async function openCinemaSession(
   const { width: previewWidth, height: previewHeight } = previewDimensions(manifest);
 
   const holdFrames = filmHoldFrames(film.id);
+  const darkroom = resolveDarkroomFinish(manifest.darkroom, channelDarkroomDefault(film.id)).preset ?? undefined;
   const sessionId = keyOf({
     v: "cinema-preview-1",
     slug: film.id,
@@ -469,6 +485,7 @@ async function openCinemaSession(
     words,
     refresh: opts?.refresh ?? null,
     ...(holdFrames > 1 ? { holdFrames } : {}),
+    ...(darkroom ? { darkroom } : {}),
   });
 
   const existing = state.sessions.get(sessionId);
@@ -500,6 +517,7 @@ async function openCinemaSession(
     previewWidth,
     previewHeight,
     holdFrames,
+    darkroom,
     info,
   };
   state.sessions.set(sessionId, session);
@@ -511,30 +529,8 @@ async function openCinemaSession(
   return info;
 }
 
-// Renders one frame of an open Cinema preview session as PNG (even when playback asks for scaled width).
-async function renderSessionFrame(
-  state: CinemaPreviewState,
-  sessionId: string,
-  frameIndex: number,
-  encoding: FrameEncoding,
-): Promise<PreviewFrame> {
-  const session = state.sessions.get(sessionId);
-  if (!session) {
-    throw new Error(`Cinema preview session "${sessionId}" expired.`);
-  }
-  const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
-  const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
-  const packed = buildPackedFrames(session.timeline, session.scene, session.atlas, [clamped], session.holdFrames).frames[0];
-
-  const { rgba } = await renderOneRgba(
-    state,
-    packed,
-    session.atlas,
-    session.atlasKey,
-    session.previewWidth,
-    session.previewHeight,
-  );
-
+// Resolves target output dimensions for one preview frame request.
+function targetPreviewSize(session: CinemaSession, encoding: FrameEncoding): { outW: number; outH: number } {
   const outW =
     encoding.width && encoding.width < session.previewWidth
       ? Math.max(64, Math.round(encoding.width))
@@ -543,8 +539,19 @@ async function renderSessionFrame(
     outW === session.previewWidth
       ? session.previewHeight
       : Math.max(64, Math.round((outW * session.previewHeight) / session.previewWidth));
-  const scaled = scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH);
-  const pngBytes = encodeRawPng(outW, outH, scaled, 4, 1);
+  return { outW, outH };
+}
+
+// Packs a single rendered & graded RGBA frame into Studio's PreviewFrame response payload asynchronously.
+async function encodeSessionPreviewFrame(
+  clamped: number,
+  ctx: ReturnType<typeof heldFrameContext>,
+  packed: PackedFrame,
+  rgba: Buffer,
+  outW: number,
+  outH: number,
+): Promise<PreviewFrame> {
+  const pngBytes = await encodeRawPngAsync(outW, outH, rgba, 4, 1);
 
   const captions =
     ctx.activeCaption && packed.captionRect
@@ -573,18 +580,71 @@ async function renderSessionFrame(
   };
 }
 
-// Renders a contiguous playback batch of Cinema frames using the warm worker.
+// Renders one frame of an open Cinema preview session as PNG asynchronously so Darkroom grading never blocks the server.
+async function renderSessionFrame(
+  state: CinemaPreviewState,
+  sessionId: string,
+  frameIndex: number,
+  encoding: FrameEncoding,
+): Promise<PreviewFrame> {
+  const session = state.sessions.get(sessionId);
+  if (!session) {
+    throw new Error(`Cinema preview session "${sessionId}" expired.`);
+  }
+  const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
+  const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
+  const packed = buildPackedFrames(session.timeline, session.scene, session.atlas, [clamped], session.holdFrames).frames[0];
+  const { outW, outH } = targetPreviewSize(session, encoding);
+
+  const { rgba: rawRgba } = await renderOneRgba(
+    state,
+    packed,
+    session.atlas,
+    session.atlasKey,
+    session.previewWidth,
+    session.previewHeight,
+  );
+  const scaledRaw = scaleRgba(rawRgba, session.previewWidth, session.previewHeight, outW, outH);
+  const rgba = session.darkroom
+    ? await applyDarkroomToRgba(scaledRaw, outW, outH, session.darkroom)
+    : scaledRaw;
+
+  return encodeSessionPreviewFrame(clamped, ctx, packed, rgba, outW, outH);
+}
+
+// Renders a contiguous playback batch of Cinema frames using the warm Metal worker, one batched async Darkroom FFmpeg pass, and off-thread PNG encoding.
 async function renderSessionFrames(
   state: CinemaPreviewState,
   sessionId: string,
   indices: number[],
   encoding: FrameEncoding,
 ): Promise<PreviewFrame[]> {
-  const out: PreviewFrame[] = [];
-  for (const idx of indices) {
-    out.push(await renderSessionFrame(state, sessionId, idx, encoding));
+  const session = state.sessions.get(sessionId);
+  if (!session) {
+    throw new Error(`Cinema preview session "${sessionId}" expired.`);
   }
-  return out;
+  if (indices.length === 0) return [];
+  const clamped = indices.map((idx) => Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(idx))));
+  const contexts = clamped.map((idx) => heldFrameContext(session.timeline, idx, session.holdFrames));
+  const packedFrames = buildPackedFrames(session.timeline, session.scene, session.atlas, clamped, session.holdFrames).frames;
+  const { outW, outH } = targetPreviewSize(session, encoding);
+
+  // Render sequentially through the warm Metal worker so stdout drains one frame at a time without multi-frame buffer churn.
+  const scaledFrames: Buffer[] = [];
+  for (const packed of packedFrames) {
+    const { rgba } = await renderOneRgba(state, packed, session.atlas, session.atlasKey, session.previewWidth, session.previewHeight);
+    scaledFrames.push(scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH));
+  }
+
+  const gradedFrames = session.darkroom
+    ? await applyDarkroomToRgbaBatch(scaledFrames, outW, outH, session.darkroom)
+    : scaledFrames;
+
+  return Promise.all(
+    clamped.map((frameIdx, i) =>
+      encodeSessionPreviewFrame(frameIdx, contexts[i], packedFrames[i], gradedFrames[i], outW, outH),
+    ),
+  );
 }
 
 // Formats a resolved Cinema timeline into the inspection snapshot consumed by Studio's Shot Inspector.
@@ -644,6 +704,7 @@ async function inspectCinemaProject(
       slug,
       format,
       manifest: null,
+      darkroom: null,
       lookPreset: film?.cinema?.lookPreset ?? null,
       timeline: null,
       hudCheck: null,
@@ -659,12 +720,14 @@ async function inspectCinemaProject(
     Array.from({ length: timeline.frameCount }, (_, i) => i),
   );
   const hudCheck = checkHud(manifest, captionRects, focalRects);
+  const darkroom = resolveDarkroomFinish(manifest.darkroom, channelDarkroomDefault(slug));
 
   return {
     available: true,
     slug,
     format,
     manifest,
+    darkroom,
     lookPreset: film?.cinema?.lookPreset ?? null,
     timeline: buildTimelineSnapshot(manifest, timeline),
     hudCheck,
@@ -711,7 +774,13 @@ async function renderCinemaShotPreview(
   );
   const holdFrames = filmHoldFrames(slug);
   const pauses = savedProductionControls(slug)?.pauses;
-  const key = keyOf({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
+  const darkroom = resolveDarkroomFinish(resolved.manifest.darkroom, channelDarkroomDefault(slug)).preset ?? undefined;
+  const key = keyOf({
+    slug, format, shotId, sceneHash, manifest: resolved.manifest,
+    ...(holdFrames > 1 ? { holdFrames } : {}),
+    ...(pauses ? { pauses } : {}),
+    ...(darkroom ? { darkroom } : {}),
+  });
   const outDir = path.join(state.rootDir, "shots", key);
   fs.mkdirSync(outDir, { recursive: true });
   const tmpManifestPath = path.join(outDir, "manifest.json");
@@ -733,6 +802,7 @@ async function renderCinemaShotPreview(
     height,
     holdFrames,
     ...(pauses ? { pauses } : {}),
+    ...(darkroom ? { darkroom } : {}),
   });
   state.shotClips.set(key, res.mp4Path);
   while (state.shotClips.size > MAX_SHOT_CLIPS) {
@@ -901,6 +971,8 @@ async function renderCinemaShotStill(
     Math.max(targetShot.startFrame, targetShot.startFrame + Math.floor(targetShot.frameCount * 0.45)),
   );
 
+  const darkroom = resolveDarkroomFinish(manifest.darkroom, channelDarkroomDefault(slug)).preset ?? undefined;
+
   const stillKey = keyOf({
     kind: "cinema-shot-still",
     slug,
@@ -915,6 +987,7 @@ async function renderCinemaShotStill(
     palette: manifest.palette,
     shot: targetShot.manifest,
     shotRange: [targetShot.startFrame, targetShot.endFrame],
+    ...(darkroom ? { darkroom } : {}),
     ...(hideCaptions
       ? {}
       : {
@@ -943,7 +1016,10 @@ async function renderCinemaShotStill(
     inflight = (async () => {
       const packed = buildPackedFrames(stillTimeline, scene, atlas, [frameIndex]).frames[0];
       const rendered = await renderOneRgba(state, packed, atlas, atlasKey, stillW, stillH);
-      const png = encodeRawPng(stillW, stillH, rendered.rgba, 4, 1);
+      const rgba = darkroom
+        ? await applyDarkroomToRgba(rendered.rgba, stillW, stillH, darkroom)
+        : rendered.rgba;
+      const png = await encodeRawPngAsync(stillW, stillH, rgba, 4, 1);
       return { bytes: png, backend: rendered.backend };
     })();
     state.pendingStills.set(stillKey, inflight);

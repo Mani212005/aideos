@@ -19,6 +19,7 @@ import {
   nudgeCaptionY,
   pickDefaultCaptionIndex,
   scrubberWindow,
+  shotStillSignature,
 } from "../../editor/src/components/cinema/cinemaPanelLogic";
 
 test("caption Y clamping and pointer mapping respect wide and portrait limits", () => {
@@ -147,4 +148,27 @@ test("pickDefaultCaptionIndex matches the still frame, skips prior-shot overlap,
 
   // When the shot has no captions at all, return -1.
   assert.equal(pickDefaultCaptionIndex([], 66, 101), -1);
+});
+
+test("shotStillSignature changes when the effective Darkroom finish changes", () => {
+  const base = {
+    filmId: "demo",
+    format: "long",
+    width: 1920,
+    height: 1080,
+    shotId: "ticket-in",
+    startFrame: 0,
+    endFrame: 66,
+    ground: "cobalt",
+    flashOnCut: false,
+    camera: [],
+    params: {},
+    paletteKey: "{}",
+  };
+  const noneSig = shotStillSignature({ ...base, darkroomPreset: null });
+  const warmSig = shotStillSignature({ ...base, darkroomPreset: "35mm-warm" });
+  const noirSig = shotStillSignature({ ...base, darkroomPreset: "noir-grain" });
+  assert.notEqual(noneSig, warmSig);
+  assert.notEqual(warmSig, noirSig);
+  assert.equal(shotStillSignature({ ...base, darkroomPreset: undefined }), noneSig);
 });
