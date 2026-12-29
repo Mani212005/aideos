@@ -13,7 +13,7 @@ It has two parts. A Cloudflare Worker serves the [front page](../editor/front/RE
 
 ## 1. The backend on Render
 
-Choose **New**, **Blueprint**, and connect your fork. Render reads `render.yaml`, asks for the optional secret values and builds the `deploy/Dockerfile`. Set `AIDEOS_PUBLIC_API_URL` to the address you get. `https://<your-service>.onrender.com/api/health` then answers `"status":"ok"`.
+Choose **New**, **Blueprint**, and connect your fork. Render reads `render.yaml`, asks for the optional secret values and builds the `Dockerfile`. Set `AIDEOS_PUBLIC_API_URL` to the address you get. `https://<your-service>.onrender.com/api/health` then answers `"status":"ok"`.
 
 The free plan sleeps after 15 minutes without a visitor and needs about 50 seconds to wake. It has 512 MB of memory, so local Kokoro speech is skipped there.
 

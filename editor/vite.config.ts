@@ -92,7 +92,7 @@ export default defineConfig({
   server: {
     port: resolveStudioPort(releaseChannel(path.resolve(__dirname, '..')).port),
     // Bind loopback (127.0.0.1) by default so LAN peers cannot reach the local Studio API.
-    // Opt in to binding other interfaces explicitly with HOST=0.0.0.0 (or `vite --host 0.0.0.0`, as deploy/Dockerfile does).
+    // Opt in to binding other interfaces explicitly with HOST=0.0.0.0 (or `vite --host 0.0.0.0`, as Dockerfile does).
     host: resolveStudioHost(),
     strictPort: true,
     // CORS is enforced exclusively by setupApiMiddlewares (studioApiGuard) with an allowlist, never '*'.
