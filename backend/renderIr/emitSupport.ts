@@ -4,6 +4,7 @@
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts, backend/renderIr/emit.ts (re-exported for its other callers) and the emitter tests.
  */
 import { type Film } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import { filmCaptionsOff } from "../../src/dl/productionControls";
 import type { EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
@@ -82,7 +83,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = layoutFor(frameSize.width, frameSize.height);
-  const captions = !filmCaptionsOff(film);
+  const captions = !filmCaptionsOff(film) && !filmLaneState(film).isHidden(CONVERTED_LAYER_IDS.subtitles);
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
     const shot = t.shot;

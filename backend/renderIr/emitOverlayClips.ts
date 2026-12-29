@@ -14,6 +14,7 @@
  */
 
 import type { Film, OverlayClip } from "../../src/dl/schema";
+import { filmLaneState, layerIdForOverlayKind } from "../../src/dl/convertFilm";
 import { linearKeyframes } from "./irValues";
 import type { ImageFacts } from "./imageFacts";
 import type { Asset, Node } from "./schema";
@@ -103,10 +104,12 @@ export function overlayClipLayer(input: {
   refuse: OverlayRefusal;
 }): { node: Node; assets: Asset[]; files: Array<{ path: string; from: string }> } | null {
   const { film, width, height } = input;
+  const lanes = filmLaneState(film);
   const assets: Asset[] = [];
   const files: Array<{ path: string; from: string }> = [];
   const children: Node[] = [];
   (film.overlayClips ?? []).forEach((clip, i) => {
+    if (lanes.isHidden(clip.layerId ?? layerIdForOverlayKind(clip.kind))) return;
     const span = overlaySpan(clip, input.fps, input.storyFrames, input.totalFrames);
     if (!span) return;
     const opacity = clip.opacity ?? 1;

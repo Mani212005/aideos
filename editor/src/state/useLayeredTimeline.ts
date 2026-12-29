@@ -100,30 +100,18 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     () => new Set(layered.layers.filter((l) => l.hidden).map((l) => l.id)),
     [layered.layers],
   );
-  const mutedLayerIds = useMemo(
-    () => new Set(layered.layers.filter((l) => l.muted).map((l) => l.id)),
-    [layered.layers],
-  );
 
   const hasVisibleVisuals = useMemo(
     () =>
       layered.clips.some(
-        (c) => (c.kind === "animation" || c.kind === "video" || c.kind === "image") && !hiddenLayerIds.has(c.layerId),
+        (c) => (c.kind === "animation" || c.kind === "video" || c.kind === "image" || c.kind === "text" || c.kind === "subtitle") && !hiddenLayerIds.has(c.layerId),
       ),
     [hiddenLayerIds, layered.clips],
   );
 
-  const renderFilm = useMemo(() => {
-    if (hiddenLayerIds.size === 0 && mutedLayerIds.size === 0) return film;
-    const visible = layered.clips
-      .filter((c) => !hiddenLayerIds.has(c.layerId))
-      .map((c) => (mutedLayerIds.has(c.layerId) ? { ...c, volume: 0 } : c));
-    // A film with no shots at all cannot be built into a timeline, so the original shot list is
-    // kept and the caller shows an explicit "everything is hidden" state instead.
-    if (!visible.some((c) => c.kind === "animation")) return film;
-    // Hiding a lane is no cut, so the artwork stays where it is.
-    return { ...convertLayeredFilmToFilm({ ...layered, clips: visible }, film), scene: film.scene };
-  }, [film, hiddenLayerIds, layered, mutedLayerIds]);
+  // The Render IR emitter honours film.layers[].hidden and .muted directly for both preview and
+  // export, so the saved film is already the exact film to preview and export.
+  const renderFilm = film;
 
   /**
    * Run one layer-engine operation, fold the result back into the Film and commit it.

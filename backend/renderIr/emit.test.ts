@@ -16,6 +16,7 @@ import { buildVoiceTimeline } from "../../src/dl/audio/voiceActivity";
 import { dbGain, effectDuckGain, effectGain, soundtrackItem, mixSections, sectionEnvelope, speechGain } from "../../src/dl/audio/sectionMixer";
 import { effectHeardAt } from "../exportGate/sound";
 import { keepEffectRules, normalizeFilmSoundtrack } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, convertFilmToLayeredFilm, convertLayeredFilmToFilm, defaultTimelineLayers } from "../../src/dl/convertFilm";
 import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnimation";
 import { emitRenderIr, nativeSupport, NativeUnsupportedError, type NativeFormat } from "./emit";
 import { sampleTrack } from "./emitTracks";
@@ -747,6 +748,7 @@ test("Card without tag omits the tag chip and CodeBlock normalizes tabs, CRLF an
   assert.deepEqual(codeLines, ["fn main() {", "  println!(\"hi\");", "}"]);
 });
 
+<<<<<<< HEAD
 test("Divider emits a visible horizontal rule that draws from left to right in both formats", () => {
   const base = nativeSceneFilm();
   const film: Film = {
@@ -795,4 +797,117 @@ test("paper-white, parchment and charcoal emit deterministic PNG paper grain on 
   }
   const darkScene = emit(nativeSceneFilm({ theme: { background: "smooth-dark", accent: "#635BFF" } }));
   assert.equal(nodes(darkScene.overlay).some((n) => n.id === "theme-texture"), false, "smooth-dark emits no paper grain");
+});
+
+test("hidden and muted lanes control stage, cards, overlays, captions and audio in emitted IR", () => {
+  const base = nativeSceneFilm({
+    captions: "auto",
+    subtitles: true,
+    voiceover: { src: "voice.wav", volume: 1 },
+    endCardVoice: { src: "cta.wav", durationSec: 2, text: "Subscribe", fingerprint: "fp-1", words: [{ word: "Subscribe", start: 0, end: 1 }] },
+    soundtrack: {
+      sections: [{ item: "mk-556", from: 0, to: 12.5 }],
+      narrationPeakDb: -4,
+      speech: [{ startSec: 0, endSec: 12 }],
+      sfx: [{ item: "sweep-tech", timeSec: 3, gainDb: 0, event: "chapter-cut" }],
+    },
+    audioClips: [
+      { id: "clip-ext-0", src: "ext.wav", position: 1, start: 0, end: 2, volume: 1, channel: "external" },
+    ],
+    overlayClips: [
+      { id: "ov-text-1", kind: "text", position: 1, start: 0, end: 3, opacity: 1, payload: { text: "Hello", size: "headline" } },
+    ],
+  });
+  const emitWithOverlay = (film: Film) =>
+    emitRenderIr({
+      film,
+      format: "long",
+      svgSources: NATIVE_SVG_SOURCES,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => p,
+      probeImage: () => ({ sha256: "0".repeat(64), facts: { ok: false, reason: "unused" } }),
+    }).ir;
+
+  // Baseline has stage, cards, overlay clip, captions, and all audio buses.
+  const full = emitWithOverlay(base);
+  assert.ok(full.stage.length > 0);
+  assert.ok(nodes(full.overlay).some((n) => n.id === "story-overlay"));
+  assert.ok(nodes(full.overlay).some((n) => n.id === "overlay-clips"));
+  assert.ok(nodes(full.overlay).some((n) => n.kind === "captions"));
+  assert.ok(full.audio.some((a) => a.id === "voiceover"));
+  assert.ok(full.audio.some((a) => a.id === "end-card-voice"));
+  assert.ok(full.audio.some((a) => a.id.startsWith("music-")));
+  assert.ok(full.audio.some((a) => a.id.startsWith("sfx-")));
+  assert.ok(full.audio.some((a) => a.id.startsWith("external-clip-")));
+
+  // Hiding the Scenes lane removes stage art and shot cards, while keeping overlays and captions.
+  const hiddenScenes = emitWithOverlay({
+    ...base,
+    layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.animation ? { ...l, hidden: true } : l)),
+  });
+  assert.equal(hiddenScenes.stage.length, 0);
+  assert.equal(nodes(hiddenScenes.overlay).some((n) => n.id === "story-overlay"), false);
+  assert.ok(nodes(hiddenScenes.overlay).some((n) => n.id === "overlay-clips"));
+  assert.ok(nodes(hiddenScenes.overlay).some((n) => n.kind === "captions"));
+
+  // Hiding the Subtitles lane omits burned-in captions.
+  const hiddenSubs = emitWithOverlay({
+    ...base,
+    layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.subtitles ? { ...l, hidden: true } : l)),
+  });
+  assert.equal(nodes(hiddenSubs.overlay).some((n) => n.kind === "captions"), false);
+
+  // Hiding an on-demand lane (Text Overlays) survives LayeredFilm round-trip and omits overlay clips.
+  const layered = convertFilmToLayeredFilm(base);
+  const hiddenOverlayFilm = convertLayeredFilmToFilm(
+    {
+      ...layered,
+      layers: layered.layers.map((l) => (l.id === CONVERTED_LAYER_IDS.text ? { ...l, hidden: true } : l)),
+    },
+    base,
+  );
+  assert.equal(hiddenOverlayFilm.layers?.find((l) => l.id === CONVERTED_LAYER_IDS.text)?.hidden, true);
+  const hiddenOverlayIr = emitWithOverlay(hiddenOverlayFilm);
+  assert.equal(nodes(hiddenOverlayIr.overlay).some((n) => n.id === "overlay-clips"), false);
+
+  // Muting audio lanes omits their respective IR audio clips.
+  const mutedAllAudio = convertLayeredFilmToFilm(
+    {
+      ...layered,
+      layers: layered.layers.map((l) =>
+        l.id === CONVERTED_LAYER_IDS.voiceover ||
+        l.id === CONVERTED_LAYER_IDS.music ||
+        l.id === CONVERTED_LAYER_IDS.sfx ||
+        l.id === CONVERTED_LAYER_IDS.footage
+          ? { ...l, muted: true }
+          : l,
+      ),
+    },
+    base,
+  );
+  const silentIr = emitWithOverlay(mutedAllAudio);
+  assert.deepEqual(silentIr.audio, []);
+
+  // Partial shot hiding hides only the shots on the hidden custom lane and tracks stage opacity to 0 during them.
+  const customHidden = "layer-hidden-shot";
+  const partialShots = base.shots.map((s, i) => (i === 0 ? { ...s, layerId: customHidden } : s));
+  const partialIr = emitWithOverlay({
+    ...base,
+    shots: partialShots,
+    layers: [
+      ...defaultTimelineLayers(),
+      { id: customHidden, number: 12, label: "Hidden Shot", locked: false, hidden: true, muted: false, height: 56 },
+    ],
+  });
+  const tl = buildTimeline({ ...base, shots: partialShots });
+  assert.equal(nodes(partialIr.overlay).some((n) => n.id === "card-0"), false);
+  assert.ok(nodes(partialIr.overlay).some((n) => n.id === "card-2"));
+  const visGroup = partialIr.stage[0];
+  assert.equal(visGroup.kind, "group");
+  if (visGroup.kind === "group") {
+    const opTrack = visGroup.tracks.find((t) => t.property === "opacity")!;
+    assert.equal(sampleTrack(opTrack.keyframes, tl[0].from), 0);
+    assert.equal(sampleTrack(opTrack.keyframes, tl[1].from), 1);
+    assert.equal(sampleTrack(opTrack.keyframes, tl[2].from), 1);
+  }
 });

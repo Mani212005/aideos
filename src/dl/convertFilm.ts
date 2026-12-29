@@ -67,7 +67,7 @@ export function defaultOnDemandLayer(id: OnDemandLayerId): Layer {
 }
 
 /** Resolve which audio lane a channel belongs on. */
-function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
+export function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
   if (channel === "music") return CONVERTED_LAYER_IDS.music;
   if (channel === "sfx") return CONVERTED_LAYER_IDS.sfx;
   if (channel === "external") return CONVERTED_LAYER_IDS.footage;
@@ -75,10 +75,34 @@ function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
 }
 
 /** Resolve which lane an overlay clip belongs on by default. */
-function layerIdForOverlayKind(kind: OverlayClip["kind"]): string {
+export function layerIdForOverlayKind(kind: OverlayClip["kind"]): string {
   if (kind === "image") return CONVERTED_LAYER_IDS.image;
   if (kind === "subtitle") return CONVERTED_LAYER_IDS.subtitles;
   return CONVERTED_LAYER_IDS.text;
+}
+
+/** Lane visibility and mute flags read from `film.layers` by preview and export alike. */
+export interface FilmLaneState {
+  hiddenIds: ReadonlySet<string>;
+  mutedIds: ReadonlySet<string>;
+  isHidden: (layerId: string) => boolean;
+  isMuted: (layerId: string) => boolean;
+}
+
+/** Returns the hidden and muted lane ids declared on a film (empty sets when no layers are saved). */
+export function filmLaneState(film: Pick<Film, "layers">): FilmLaneState {
+  const hiddenIds = new Set<string>();
+  const mutedIds = new Set<string>();
+  for (const layer of film.layers ?? []) {
+    if (layer.hidden) hiddenIds.add(layer.id);
+    if (layer.muted) mutedIds.add(layer.id);
+  }
+  return {
+    hiddenIds,
+    mutedIds,
+    isHidden: (layerId) => hiddenIds.has(layerId),
+    isMuted: (layerId) => mutedIds.has(layerId),
+  };
 }
 
 /** A subtitle clip whose id matches the pattern forward-conversion synthesizes from voiceover words. */
@@ -458,26 +482,37 @@ function isSoundtrackSfxClip(clip: Clip): boolean {
   return /^clip-soundtrack-sfx-\d+$/.test(clip.id);
 }
 
+/** True when two layer definitions share every stored property. */
+function matchesLayer(a: Layer, b: Layer): boolean {
+  return (
+    a.number === b.number &&
+    a.label === b.label &&
+    a.locked === b.locked &&
+    a.hidden === b.hidden &&
+    a.muted === b.muted &&
+    a.height === b.height
+  );
+}
+
 /** True when a lane list is still exactly the derived default set, ignoring lane order. */
 function isDefaultLayerSet(layers: Layer[]): boolean {
   const defaults = defaultTimelineLayers();
   const byId = new Map(defaults.map((l) => [l.id, l]));
-  // Lanes created on demand (footage audio, video, text/image overlays) do not count as a user
-  // change: their presence only reflects that an import or an AI edit used them.
-  const meaningful = layers.filter((l) => !ON_DEMAND_LAYER_IDS.some((id) => id === l.id));
-  if (meaningful.length !== defaults.length) return false;
-  return meaningful.every((l) => {
+  const onDemandById = new Map<string, Layer>(ON_DEMAND_LAYER_IDS.map((id) => [id, defaultOnDemandLayer(id)]));
+  // Lanes created on demand (footage audio, video, text/image overlays) count as unchanged only
+  // while they keep their default properties; hiding, muting, locking or renaming one persists it.
+  let defaultCount = 0;
+  for (const l of layers) {
+    const onDemand = onDemandById.get(l.id);
+    if (onDemand) {
+      if (!matchesLayer(l, onDemand)) return false;
+      continue;
+    }
     const d = byId.get(l.id);
-    return (
-      d !== undefined &&
-      d.number === l.number &&
-      d.label === l.label &&
-      d.locked === l.locked &&
-      d.hidden === l.hidden &&
-      d.muted === l.muted &&
-      d.height === l.height
-    );
-  });
+    if (!d || !matchesLayer(l, d)) return false;
+    defaultCount += 1;
+  }
+  return defaultCount === defaults.length;
 }
 
 /**

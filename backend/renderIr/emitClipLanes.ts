@@ -12,6 +12,7 @@
  */
 
 import type { Film, VideoClip } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import type { TimedShot } from "../../src/dl/camera";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { footageAsset, footagePackagePath, heroBlockOf, isFootageHeroShot, sourceFrameAtSeconds, type FootageProber } from "./emitFootage";
@@ -123,8 +124,10 @@ export function videoClipLayer(input: {
   const children: Node[] = [];
   const storyLast = Math.max(0, storyFrames - 1);
   const timing: ClipLaneTiming = { fps, storyFrames, totalFrames };
+  const lanes = filmLaneState(film);
 
   clips.forEach((clip, i) => {
+    if (lanes.isHidden(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
     const opacity = clip.opacity ?? 1;
     if (opacity <= 0) return;
     const span = videoClipSpan(clip, timing);
@@ -223,7 +226,9 @@ export interface FootageSound {
  */
 export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLaneTiming, probe: FootageProber): FootageSound[] {
   const out: FootageSound[] = [];
+  const lanes = filmLaneState(film);
   (film.videoClips ?? []).forEach((clip, i) => {
+    if (lanes.isMuted(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
     const volume = clip.muted ? 0 : clip.volume ?? 1;
     const span = videoClipSoundSpan(clip, timing);
     if (!span || volume <= 0 || !probe(clip.src).sound) return;
@@ -241,6 +246,7 @@ export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLan
   });
   for (const t of timeline) {
     if (!isFootageHeroShot(t.shot)) continue;
+    if (lanes.isMuted(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation)) continue;
     const src = heroBlockOf(t.shot)!.src!;
     const to = Math.min(t.to, timing.storyFrames, timing.totalFrames);
     if (to <= t.from || !probe(src).sound) continue;
