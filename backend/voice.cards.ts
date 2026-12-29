@@ -38,7 +38,7 @@ export const SPEECH_CARDS: readonly ToolCard[] = [
     does: "The owner reads the script in the Studio's Voice Booth, which cleans the sound.",
     goodFor: "stories, humour, trust, anything that needs real feeling", notFor: "runs with nobody at the desk",
     use: "ask the owner to record in the Studio's Voice Booth and press Use for this film",
-    reach: "by-hand", limits: "Needs the owner and a microphone. The film is not re-timed to the recording yet, and aideos film stops rather than replace it, so finish the film in the Studio.",
+    reach: "by-hand", limits: "Needs the owner and a microphone. Attaching a full recording re-times the long film automatically (captions, cuts, artwork and effects); a derived Short still needs rebuilding to match. aideos film keeps the owner's recording rather than replacing it.",
   },
   {
     id: "voice/none", name: "No voice",
