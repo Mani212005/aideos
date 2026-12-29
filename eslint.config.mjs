@@ -54,7 +54,6 @@ const LEGACY_ANY = [
   "backend/ideation/{segmentSync,visualSelector}.ts",
   "backend/mcp/server.ts",
   "backend/timeline/{layer_manager,snap,updates}.ts",
-  "editor/src/components/ScriptEditor.tsx",
 ];
 
 /** The one module that may name a package's film.json. */
