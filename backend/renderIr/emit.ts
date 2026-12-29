@@ -76,6 +76,14 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       measure: width_, metrics, fontId: (family, weight) => (family === "sans" ? sansId(weight) : monoId(weight)) });
 
   const overlay: Node[] = [];
+  // Real archival paper grain on scene films for paper-white, parchment and charcoal themes: placed at the base of the overlay
+  // so it textures both the scene stage and any exposed canvas edge while keeping cards, captions and chrome crisp above it.
+  const scenePaper = scene && theme.gridType === "paper-fibers" ? themeTexture(theme, width, height, holdScale, last) : null;
+  if (scenePaper) {
+    overlay.push(scenePaper.node);
+    ctx.extras.assets.push(scenePaper.asset);
+    ctx.extras.files.push(scenePaper.file);
+  }
   const cards = textCards(ctx, timeline, storyFrames, total);
   if (cards.length) {
     const s = frameScale;
@@ -179,9 +187,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
   });
 
-  // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay. A 2D scene and a Three stage cover it with their ground plane's opaque theme canvas, so
-  // neither draws it.
+  // The theme texture under a node-graph canvas (pushed with it by the end card but not drifted), in the `/7` underlay.
+  // Scene films on paper-fibers themes carry their paper grain at the base of the overlay (`scenePaper` above) so it is not hidden
+  // behind the scene's opaque ground; blueprint and dot-grid stay node-graph-only.
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
   // P2.7b: imported video clips (Film.tsx `ImportedVideoLayer`) lie under the stage, and a 2D scene's SceneView paints its
@@ -194,8 +202,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
   const footage = ctx.extras.assets.some((a) => a.kind === "video");
   const overlaySvg = ctx.extras.assets.length > 0;
-  // An image overlay puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
-  const overlayImage = overlayClips !== null;
+  // An image overlay (overlay clip or scene paper grain) puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
+  const overlayImage = overlayClips !== null || scenePaper !== null;
   // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
   const clipped = hasGroupClip(overlay);
   // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
