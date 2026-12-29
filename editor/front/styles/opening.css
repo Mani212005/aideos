@@ -75,7 +75,8 @@ h2 i {
 }
 .ready .t:not(.dawn),
 .flat .t,
-.ready .gh,
+.ready .stage:not(.morn) header :is(.logo, .gh),
+.flat .logo,
 .skip,
 #night .say {
   text-shadow: 0 1px 4px var(--brand-ink), 0 0 18px var(--brand-ink);
@@ -508,17 +509,17 @@ html:not(.flat) body:not(.ready) .t[data-at^='-1'] {
   opacity: 1;
   transform: none;
 }
-html:not(.flat):not(.night) body:not(.ready) :is(.t, .gh) {
+html:not(.flat):not(.night) body:not(.ready) :is(.t, .logo, .gh) {
   color: var(--brand-ink);
 }
-html:not(.flat):not(.night) body:not(.ready) .t i {
+html:not(.flat):not(.night) body:not(.ready) :is(.t i, .logo span) {
   color: var(--terracotta);
 }
 /* Added for the first seconds when the visitor starts at the top (src/kit.js). */
-html:not(.night) .fresh :is(.t, .gh) {
+html:not(.night) .fresh :is(.t, .logo, .gh) {
   animation: ink 2.3s;
 }
-html:not(.night) .fresh .t i {
+html:not(.night) .fresh :is(.t i, .logo span) {
   animation: ink-accent 2.3s;
 }
 @keyframes ink {
@@ -544,7 +545,7 @@ html:not(.night) .fresh .t i {
 }
 /* On a tall window the paint reaches the headline sooner. */
 @media (max-aspect-ratio: 1/1) {
-  .fresh :is(.t, .t i, .gh) {
+  .fresh :is(.t, .t i, .logo, .logo span, .gh) {
     animation-duration: 1.8s !important;
   }
 }

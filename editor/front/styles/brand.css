@@ -14,28 +14,23 @@
 }
 
 .wordmark {
-  background: var(--terracotta);
   color: var(--porcelain);
-  border-radius: 0.3em;
-  padding: 0.22em 0.35em 0.08em;
   line-height: 1;
 }
 
 .wordmark span {
-  color: var(--brand-ink);
-  /* A fine porcelain rim keeps the ink dot legible against the red. */
-  -webkit-text-stroke: 0.08em var(--porcelain);
-  paint-order: stroke fill;
+  color: var(--terracotta-light);
+  font-size: 1.3em;
+  line-height: 0;
+  margin-left: 0.055em;
 }
 
 :root[data-theme="light"] .wordmark,
 html:not(.night) .morn .wordmark {
-  background: var(--porcelain);
   color: var(--brand-ink);
 }
 
 :root[data-theme="light"] .wordmark span,
 html:not(.night) .morn .wordmark span {
   color: var(--terracotta);
-  -webkit-text-stroke: 0;
 }
