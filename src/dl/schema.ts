@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { cutProblem, cutsSchema } from "./cameraCuts";
 import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
@@ -346,6 +347,8 @@ export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-sc
 /** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
 export const MIN_SCENE_DURATION_SEC = 0.5;
 
+const legacyTransition = z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]);
+
 export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   captionPlacement: captionPlacementByFormatSchema.optional(),
@@ -382,8 +385,8 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   scriptText: z.string().optional(),
   /** Human or LLM visual direction notes for this shot. */
   visualDirection: z.string().optional(),
-  /** Per-shot transition to use when entering this shot. */
-  transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
+  /** Read-only compatibility for old editor payloads. These hints never affected the picture. */
+  transition: legacyTransition.transform((): z.infer<typeof legacyTransition> | undefined => undefined).optional(),
   /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
   ground: z.object({
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
@@ -879,6 +882,7 @@ export const filmBaseSchema = z.object({
    */
   direction: filmDirectionSchema.optional(),
   effects: filmEffectsSchema.optional(),
+  cuts: cutsSchema.optional(),
   /** Optional authored edit transition list used by review to distinguish intentional cuts from pixel-diff noise. */
   declaredEdits: z.array(declaredEditSchema).optional(),
   /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */
@@ -982,8 +986,12 @@ export const filmBaseSchema = z.object({
 
 // The film-level rules, with the shortest film allowed (seconds) as the one pace-dependent input.
 const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>, ctx: z.core.$RefinementCtx): void => {
-    const problem = canvasEffectProblem(film, film.effects, !!film.scene?.camera?.keyframes.some(p => p.rotation));
+    const problem = canvasEffectProblem(film, film.effects ?? film.cuts, !!film.scene?.camera?.keyframes.some(p => p.rotation));
     if (problem) ctx.addIssue({ code: "custom", path: [film.effects ? "effects" : "scene"], message: problem });
+    if (film.cuts) {
+      const error = cutProblem(film.cuts, Math.round(film.shots.reduce((sum, shot) => sum + shot.dur, 0) * film.fps));
+      if (error) ctx.addIssue({ code: "custom", path: ["cuts"], message: error });
+    }
     const ids = new Set(film.canvas.nodes.map((n) => n.id));
 
     const dupes = film.canvas.nodes

@@ -43,7 +43,7 @@ test("invalid fixtures are refused with the verdict the Rust loader also gives",
     assert.equal(result.error.kind, want.kind, rel);
     if (want.kind === "unsupported_version" && result.error.kind === "unsupported_version") {
       assert.equal(result.error.found, want.found, rel);
-      assert.equal(result.error.supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13");
+      assert.equal(result.error.supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13, aideos.render/14");
     }
     if (want.kind === "invalid_document" && result.error.kind === "invalid_document") {
       const structural = want.issues.every((i) => i.path === undefined);
@@ -58,7 +58,7 @@ test("invalid fixtures are refused with the verdict the Rust loader also gives",
 });
 
 test("only the exact supported version string is read, and the rest of the document is not consulted for another", () => {
-  for (const found of ["aideos.render/0", "aideos.render/1.1", "aideos.render/14", "AIDEOS.RENDER/1", ""]) {
+  for (const found of ["aideos.render/0", "aideos.render/1.1", "aideos.render/15", "AIDEOS.RENDER/1", ""]) {
     const result = validateRenderIr({ schema: found });
     assert.ok(!result.ok && result.error.kind === "unsupported_version" && result.error.found === found, found);
   }
@@ -114,4 +114,12 @@ test("a Render IR carrying removed character fields fails with a clear message",
     assert.equal(issue.code, "characters_removed");
     assert.match(issue.message, /characters were removed/i);
   }
+});
+
+test("a /13 document cannot carry /14 camera cuts", () => {
+  const doc = { ...JSON.parse(read("valid/minimal-reel.json")), schema: "aideos.render/13", underlay: [] };
+  const cuts = [{ at: 15, radiusFrames: 6, move: { kind: "whip-pan", direction: "left" } }];
+  assert.equal(validateRenderIr(doc).ok, true);
+  assert.equal(validateRenderIr({ ...doc, cuts }).ok, false);
+  assert.equal(validateRenderIr({ ...doc, cuts, schema: "aideos.render/14" }).ok, true);
 });

@@ -12,7 +12,7 @@ import type { RenderIr, renderIrSchemaEffects, renderIrSchemaV3, textNodeSchema,
 type TransitionKind = NonNullable<z.infer<typeof renderIrSchemaEffects>["transition"]>["kind"];
 
 /** The document fields and text tracks that draw an effect. A new field needs a card here, or its name beside "underlay", which only places a ground. */
-type NativeEffect = Exclude<keyof RenderIr, keyof z.infer<typeof renderIrSchemaV3> | "underlay" | "transition">
+type NativeEffect = Exclude<keyof RenderIr, keyof z.infer<typeof renderIrSchemaV3> | "underlay" | "transition" | "cuts">
   | Exclude<keyof z.infer<typeof textNodeSchemaV4>, keyof z.infer<typeof textNodeSchema>>;
 
 /** One card per effect the renderer draws. */

@@ -60,14 +60,72 @@ pub struct RenderIr {
     pub transition: Option<Transition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particles: Option<Vec<ParticleEmitter>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Vec<CameraCut>>,
 }
 
-/// A solid-colour transition over the stage, leaving overlays sharp.
+/// The first incoming frame and the exposure window on either side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CameraCut {
+    pub at: Whole,
+    pub radius_frames: Whole,
+    #[serde(rename = "move")]
+    pub movement: CutMove,
+}
+
+/// Paths have only the parameters that affect their picture.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum CutMove {
+    Roll { degrees: Whole, direction: Spin },
+    Flip { axis: Axis, direction: Spin },
+    WhipPan { direction: Direction },
+    FlyThrough { target: [f32; 2] },
+    ObjectWipe { direction: Horizontal },
+    MatchCut { from: [f32; 2], to: [f32; 2] },
+    LightLeak { direction: Direction },
+    LensOpen { target: [f32; 2] },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Spin {
+    Cw,
+    Ccw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Horizontal {
+    Left,
+    Right,
+}
+
+/// A solid-colour transition over the stage, optionally covering titles.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Transition {
     pub kind: TransitionKind,
     pub direction: TransitionDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_titles: Option<bool>,
     pub start_frame: Whole,
     pub duration_frames: Whole,
     pub color: String,

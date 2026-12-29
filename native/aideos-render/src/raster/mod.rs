@@ -3,6 +3,7 @@
 //! Used by: crate::renderer (CPU raster and the optional GPU surface).
 
 pub mod chrome;
+mod cuts;
 pub mod effects;
 pub mod filter;
 mod hold;
@@ -138,7 +139,16 @@ pub fn draw_frame(
     width: u32,
     height: u32,
 ) -> Result<(), RenderError> {
-    let Some(shutter) = &l.ir.shutter else {
+    let cut =
+        l.ir.cuts
+            .iter()
+            .flatten()
+            .find(|c| frame >= c.at.0 - c.radius_frames.0 && frame < c.at.0 + c.radius_frames.0);
+    let Some(shutter) =
+        l.ir.shutter
+            .as_ref()
+            .or(cut.map(|_| &cuts::DEFAULT_SHUTTER))
+    else {
         return draw_frame_at(
             canvas,
             l,
@@ -167,21 +177,29 @@ pub fn draw_frame(
     )
     .ok_or_else(|| RenderError::Skia("cannot create shutter surface".into()))?;
     let mut sum = vec![0u16; width as usize * height as usize * 4];
+    // Draw a stationary side once. With an explicit shutter, sample the moving artwork too.
+    let mut sides = cut
+        .map(|c| cuts::Sides::new(c, &surface_info, l, format, frame))
+        .transpose()?;
     let count = shutter.samples.0;
     for i in 0..count {
         let offset = ((f64::from(i) + 0.5) / f64::from(count) - 0.5) * shutter.angle / 360.0;
         let time =
             (f64::from(frame) + offset).clamp(0.0, f64::from(l.ir.film.duration_frames.0) - 1e-9);
-        draw_frame_at(
-            surface.canvas(),
-            l,
-            format,
-            frame,
-            time,
-            width,
-            height,
-            false,
-        )?;
+        if let Some(sides) = &mut sides {
+            sides.draw(surface.canvas(), time)?;
+        } else {
+            draw_frame_at(
+                surface.canvas(),
+                l,
+                format,
+                frame,
+                time,
+                width,
+                height,
+                false,
+            )?;
+        }
         let pixmap = surface
             .peek_pixels()
             .ok_or_else(|| RenderError::Skia("cannot access shutter sample".into()))?;
@@ -269,8 +287,12 @@ fn draw_frame_at(
         effects::draw_particles(canvas, emitters, time);
     }
     canvas.restore();
-    if let Some(transition) = &l.ir.transition {
-        effects::draw_transition(canvas, transition, time, width, height)?;
+    let (over, under) = match &l.ir.transition {
+        Some(t) if t.cover_titles == Some(true) => (Some(t), None),
+        other => (None, other.as_ref()),
+    };
+    if let Some(t) = under {
+        effects::draw_transition(canvas, t, time, width, height)?;
     }
     let ctx = OverlayCtx {
         l,
@@ -280,6 +302,18 @@ fn draw_frame_at(
         width,
         height,
     };
+    if let Some(t) = over {
+        for node in l.ir.overlay.iter().filter(|n| !is_chrome(n)) {
+            draw_overlay_node(canvas, &ctx, node)?;
+        }
+        effects::draw_transition(canvas, t, time, width, height)?;
+        if include_chrome {
+            for node in l.ir.overlay.iter().filter(|n| is_chrome(n)) {
+                draw_overlay_node(canvas, &ctx, node)?;
+            }
+        }
+        return Ok(());
+    }
     for node in &l.ir.overlay {
         if include_chrome || !is_chrome(node) {
             draw_overlay_node(canvas, &ctx, node)?;

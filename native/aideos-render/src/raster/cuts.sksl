@@ -1,0 +1,89 @@
+// File Description: Inverse camera paths for the two pictures meeting at a film cue.
+// Inputs and outputs: two full-frame shaders, normalised time and move parameters -> a shutter sample.
+// Used by: raster/cuts.rs.
+uniform shader outgoing;
+uniform shader incoming;
+uniform float2 size;
+uniform float2 param;
+uniform float mode;
+uniform float t;
+
+half4 side(float2 uv) {
+    if (t < 0.0) return outgoing.eval(uv * size);
+    return incoming.eval(uv * size);
+}
+
+half4 main(float2 xy) {
+    float2 p = xy / size - 0.5;
+    float k = 1.0 - abs(t);
+    float q = k * k;
+    float signSide = t < 0.0 ? 1.0 : -1.0;
+    if (mode == 1.0) {
+        float theta = -signSide * param.x * q * 0.5;
+        float c = cos(theta), s = sin(theta);
+        float2 v = p * size;
+        float cover = abs(c) + abs(s) * max(size.x / size.y, size.y / size.x);
+        return side(0.5 + float2(v.x*c - v.y*s, v.x*s + v.y*c) / (size * cover));
+    }
+    if (mode == 2.0) {
+        float theta = signSide * param.x * q * 1.57079633;
+        float2 v = param.y > 0.5 ? p.yx : p;
+        float c = cos(theta);
+        float2 face = v * float2(1.0, c) / max(0.00001, c - 0.68*v.x*sin(theta));
+        float edge = max(abs(face.x), abs(face.y));
+        float2 uv = param.y > 0.5 ? face.yx : face;
+        half4 back = side(0.5 + p*0.45);
+        back.rgb *= 0.28;
+        half4 front = side(0.5 + uv);
+        front.rgb *= 0.65 + 0.35*c;
+        return mix(front, back, smoothstep(0.498, 0.501, edge));
+    }
+    if (mode == 3.0) {
+        float progress = t < 0.0 ? q*0.5 : 1.0-q*0.5;
+        float2 uv = p + 0.5 + param*progress;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            return incoming.eval((uv - param) * size);
+        }
+        return outgoing.eval(uv * size);
+    }
+    if (mode == 4.0) {
+        float2 focus = t < 0.0 ? param : float2(0.5);
+        return side(mix(p + 0.5, focus, 1.0 - 1.0/(1.0 + 8.0*q*q)));
+    }
+    if (mode == 5.0) {
+        // A moving strip of the film itself hides the seam.
+        float u = param.x*p.x + 0.12*p.y - 0.85*t;
+        if (u < -0.16) return incoming.eval(xy);
+        if (u > 0.16) return outgoing.eval(xy);
+        float v = (p.y + 0.5 + 0.16*t)*3.5;
+        if (abs(u) > 0.133 && abs(u) < 0.15 && fract(v*6.0) < 0.55) return half4(1,0.97,0.9,1);
+        if (abs(u) > 0.124 || fract(v) < 0.04) return half4(0.08,0.07,0.06,1);
+        float2 tile = float2(0.5 + param.x*u/0.248, (fract(v)-0.04)/0.96);
+        if (mod(floor(v),2.0) == 0.0) return outgoing.eval(tile*size);
+        return incoming.eval(tile*size);
+    }
+    if (mode == 6.0) {
+        // Align the two specified subject points at screen centre, cropping to stay inside each picture.
+        float2 offset = param - 0.5;
+        float crop = 2.0*max(abs(offset.x), abs(offset.y));
+        float ease = smoothstep(0.0,1.0,k);
+        return side(0.5 + p*(1.0 - crop*ease) + offset*ease);
+    }
+    if (mode == 8.0) {
+        // Ease down to a covered lens, then let the new image bloom from its focus point.
+        if (t < 0.0) return mix(outgoing.eval(xy), half4(0,0,0,1), smoothstep(0.0, 0.9, k));
+        float2 v = p + 0.5 - param;
+        float reach = length(max(param, 1.0 - param)*size);
+        float radius = length(v*size)/reach;
+        float open = 1.0 - q;
+        float mask = smoothstep(radius - 0.18, radius + 0.18, 1.4*open - 0.2);
+        half4 reveal = incoming.eval((param + v/(1.0 + 2.5*q))*size);
+        reveal.rgb *= 1.0 + 0.6*q;
+        return mix(half4(0,0,0,1), reveal, mask);
+    }
+    float2 delta = p - param*t*0.95;
+    float flare = q*exp(-2.3*dot(delta,delta));
+    half4 scene = side(0.5 + p/(1.0 + 0.09*q));
+    half4 red = mix(scene, half4(0.98,0.23,0.09,1), smoothstep(0.0,0.42,flare));
+    return mix(red, half4(1,0.98,0.90,1), smoothstep(0.15,0.74,flare));
+}
