@@ -53,7 +53,6 @@ export interface SettledProductionRequest {
   forced: Set<ProductionStage>;
   mode: DesignMode;
   delivery: DesignFilmOptions & { mode: DesignMode; skipAgent: boolean };
-  wantsBroll: boolean;
   runId: string;
   owner: RunOwner;
   state: RunState;
@@ -105,12 +104,6 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     agentTimeoutMs: request.designAgentTimeoutMs, llmCaller: request.designLlmCaller,
     judgeRunner: request.designJudgeRunner,
   };
-
-  // B-roll is opt-in, and deliberately so: a clip costs roughly ten minutes of shared GPU
-  // time. Treating an unset flag as consent meant any caller that simply did not mention
-  // b-roll - a test, an MCP client, a script - silently submitted jobs to the remote box
-  // and then blocked polling them.
-  const wantsBroll = request.broll === true;
 
   // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
@@ -192,7 +185,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   warnings.push(...loaded.notices);
 
   return {
-    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
+    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
     runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
     recipeTheme, musicFile, intakeScript: settings.script, cinema, formats, exportCinema,
     independent, production, stageControls, authoredTiming, effectiveTtsBackend,

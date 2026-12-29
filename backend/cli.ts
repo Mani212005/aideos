@@ -226,10 +226,6 @@ export interface FilmCliOptions {
   production?: string;
   cutOnBeat?: boolean;
   out?: string;
-  broll?: boolean;
-  brollEngine: string;
-  brollClips: string;
-  brollSeconds: string;
   tts?: TtsBackendName;
   voice?: string;
   language?: VcdLanguagePreference;
@@ -255,10 +251,6 @@ function sharedProductionFields(options: Omit<FilmCliOptions, "script" | "script
     direction: options.direction,
     cutOnBeat: options.cutOnBeat ? "on" : undefined,
     deliver: options.finalExport,
-    broll: Boolean(options.broll),
-    brollEngine: options.brollEngine,
-    brollMaxClips: Number(options.brollClips),
-    brollSeconds: Number(options.brollSeconds),
     ttsBackend: options.tts,
     voice: options.voice,
     language: options.language,
@@ -318,9 +310,6 @@ function printProductionResult(
   console.log(`  ${attempts}${result.shotCount} shots · ${result.durationSec.toFixed(2)}s · ${result.voiceoverPath === null ? "voice disabled" : `narrated by ${result.ttsBackend}`}`);
   if (drafted) console.log(`  screenplay: ${path.relative(ROOT, drafted.screenplayPath)}`);
   console.log(`  film manifest: ${path.relative(ROOT, result.filmPath)}`);
-  for (const clip of result.brollClips) {
-    console.log(`  b-roll ${clip.shotId}: ${path.relative(ROOT, clip.path)} (${clip.durationSec.toFixed(2)}s)`);
-  }
   for (const output of result.outputs) printProductionOutput(output);
   if (result.warnings.length > 0) {
     console.log(`\n  ${result.warnings.length} warning(s):`);
@@ -343,10 +332,6 @@ function withProductionOptions(command: Command): Command {
     .option("--production <path>", "per-film production controls as a JSON file")
     .option("--cut-on-beat", "move scene cuts onto the beat of the music where the voice leaves room (off by default)")
     .option("--out <dir>", "where the finished mp4s land instead of the title library (never replaces an existing file)")
-    .option("--broll", "generate b-roll footage on the GPU and wire it into the film")
-    .option("--broll-engine <name>", "which VideoEngine renders b-roll", "ssh-wangp")
-    .option("--broll-clips <n>", "maximum number of b-roll clips", "4")
-    .option("--broll-seconds <n>", "length of each b-roll clip in seconds", "8")
     .option("--tts <backend>", "pin the speech synthesizer (vcd for My voice, the voice of choice [default]; kokoro, say, tone only when the owner says so)")
     .option("--voice <voice>", "voice id for the chosen synthesizer")
     .option("--language <lang>", "narration language for My voice (auto, en, or hi)")
@@ -367,7 +352,7 @@ function registerFilmAndEndCardCommands(target: Command): void {
 withProductionOptions(target
   .command("film")
   .description(
-    "One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s",
+    "One call from a script to a draft film (narration and design); --final-export also renders and verifies the mp4s",
   )
   .option("--script <text>", "narration script or Claude screenplay as a literal string")
   .option("--script-file <path>", "path to a screenplay markdown file")

@@ -2,7 +2,7 @@
  * File Description: The design stage of runProduction: hashes look and design files for resume
  * checks, rebuilds and validates cached designs while protecting hand edits, compiles the screenplay
  * with look treatments, runs design delivery, and returns either the designed film or needs_design.
- * Inputs and outputs: plain design stage inputs (slug, script, narration spine, look plan, compile/delivery options, progress callback) -> designed Film + footage requests or InputNeeded, plus designJudge and warnings.
+ * Inputs and outputs: plain design stage inputs (slug, script, narration spine, look plan, compile/delivery options, progress callback) -> designed Film or InputNeeded, plus designJudge and warnings.
  * Used by: backend/pipeline/run.ts.
  */
 
@@ -21,7 +21,7 @@ import { writeFileAtomic } from "../fsAtomic";
 import { designAcceptance, type JudgeState } from "../lookPlan/contract";
 import type { LookPlan } from "../lookPlan/schema";
 import type { SegmentAudioInfo } from "../pcm";
-import { compileFilmFromScreenplayAsync, type DesignOptions, type FootageRequest } from "./design";
+import { compileFilmFromScreenplayAsync, type DesignOptions } from "./design";
 import type { DeviceLlmCaller } from "./deviceData";
 import { filmFilePath, filmFileRevision, isHandEdited, packageDir, readFilm, StaleFilmError, undoFilm } from "./filmStore";
 import { inputNeeded, stageFingerprint, type InputNeeded } from "./runMachine";
@@ -66,7 +66,6 @@ export interface DesignFingerprintInput {
   script: string;
   shotDurations: number[];
   musicFile?: string;
-  wantsBroll: boolean;
   mode: DesignMode;
   lookHash: string | null;
   stageControls?: ProductionControls & { formats: ProductionFormat[] };
@@ -82,7 +81,6 @@ export interface CachedDesignInput {
 /** Result of reusing a cached design stage. */
 export interface CachedDesignResult {
   film: Film;
-  footage: FootageRequest[];
 }
 
 /** Inputs for running the canvas/hybrid design stage. */
@@ -100,16 +98,16 @@ export interface RunDesignStageInput {
   onProgress: (message: string) => void;
 }
 
-/** Result of running the design stage: either the designed film and footage requests or a needs_design stop. */
+/** Result of running the design stage: either the designed film or a needs_design stop. */
 export type RunDesignStageResult =
-  | { film: Film; footage: FootageRequest[]; designJudge?: JudgeState; warnings: string[] }
+  | { film: Film; designJudge?: JudgeState; warnings: string[] }
   | { inputNeeded: InputNeeded; designJudge?: JudgeState; warnings: string[] };
 
 /** Builds the ordered fingerprint inputs for the design stage. */
 export function designFingerprintParts(input: DesignFingerprintInput): unknown[] {
-  const { slug, script, shotDurations, musicFile, wantsBroll, mode, lookHash, stageControls } = input;
+  const { slug, script, shotDurations, musicFile, mode, lookHash, stageControls } = input;
   return [
-    script, shotDurations, musicFile ?? null, wantsBroll, mode, lookHash,
+    script, shotDurations, musicFile ?? null, false, mode, lookHash,
     "look-contract-v1", "default-soundtrack-v1", mode === "templates" ? null : designFilesFingerprint(slug),
     ...(stageControls ? [stageControls] : []),
   ];
@@ -136,7 +134,7 @@ export function checkCachedDesign(input: CachedDesignInput): CachedDesignResult 
   }
   const film = readFilm(slug);
   return film && (mode === "templates" || (film.scene && film.design?.source !== "templates"))
-    ? { film, footage: [] as FootageRequest[] } : null;
+    ? { film } : null;
 }
 
 /** Runs the design stage: compiles the screenplay, saves base-film and visual choices, delivers the design, and returns the film or needs_design. */
@@ -170,8 +168,7 @@ export async function runDesignStage(input: RunDesignStageInput): Promise<RunDes
   fs.writeFileSync(basePath, JSON.stringify(compiled.film, null, 2) + "\n");
   writeVisualChoices(slug, compiled.film, compiled.shotVisuals, compiled.deviceReports);
   onProgress(
-    `${compiled.film.shots.length} shots, ${compiled.film.canvas.nodes.length} nodes, ` +
-      `${compiled.footage.length} shot(s) flagged for footage`,
+    `${compiled.film.shots.length} shots, ${compiled.film.canvas.nodes.length} nodes`,
   );
   const outcome = await designFilm(slug, { ...delivery, onProgress });
   onProgress(`design: ${outcome.note}`);
@@ -203,5 +200,5 @@ export async function runDesignStage(input: RunDesignStageInput): Promise<RunDes
   }
   const designed = readFilm(slug);
   if (!designed || (mode !== "templates" && !designed.scene)) throw new Error("design did not produce a scene film");
-  return { film: designed, footage: compiled.footage, designJudge: outcome.judge, warnings };
+  return { film: designed, designJudge: outcome.judge, warnings };
 }

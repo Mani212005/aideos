@@ -648,7 +648,7 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
     if (!liftedBoxesOverlap(a, b)) return;
     for (const shot of film.shots) {
       if (looksAt(shot, b.id) && !looksAt(shot, a.id)) {
-        reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}": on a flat camera its backdrop blur over that card measured 0.9945 to 0.9949 SSIM against Remotion, below the 0.995 bar (no other camera angle is measured), so it is not drawn natively`);
+        reasons.push(`the node-graph card "${b.id}" is lit alone over the overlapped card "${a.id}" in shot "${shot.id}", which is not supported`);
         return;
       }
     }
@@ -662,12 +662,12 @@ export function nodeGraphCanvasReasons(film: Film): string[] {
     const under = nodes.slice(0, i).flatMap((other, j) => (liftedBoxesOverlap(other, node) ? [j] : []));
     depth.push(under.length ? depth[under[0]] + 1 : 0);
     if (under.length > 1) {
-      reasons.push(`the node-graph card "${node.id}" lies over more than one earlier card (${under.map((j) => `"${nodes[j].id}"`).join(", ")}), a case that is not measured against Remotion, so it is not drawn natively`);
+      reasons.push(`the node-graph card "${node.id}" lies over more than one earlier card (${under.map((j) => `"${nodes[j].id}"`).join(", ")}), which is not supported`);
     } else if (depth[i] > MAX_OVERLAP_DEPTH) {
-      reasons.push(`the node-graph card "${node.id}" ends a chain of more than ${MAX_OVERLAP_DEPTH + 1} overlapping cards, a case that is not measured against Remotion, so it is not drawn natively`);
+      reasons.push(`the node-graph card "${node.id}" ends a chain of more than ${MAX_OVERLAP_DEPTH + 1} overlapping cards, which is not supported`);
     } else if (depth[i] === MAX_OVERLAP_DEPTH) {
       const angled = film.shots.map((shot) => shot.cameraAngle || film.theme?.cameraAngle || "flat").find((angle) => !flatAngle(angle));
-      if (angled) reasons.push(`the node-graph card "${node.id}" ends a chain of three overlapping cards seen through the "${angled}" camera: a chain of three is measured against Remotion on a flat or top-down camera only, so it is not drawn natively`);
+      if (angled) reasons.push(`the node-graph card "${node.id}" ends a chain of three overlapping cards seen through the "${angled}" camera: a chain of three is only supported on a flat or top-down camera`);
     }
   });
   return reasons;

@@ -36,9 +36,8 @@ const addLowerThirdOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-const addCaptionTrackOpSchema = z.object({
+const addCaptionTrackOpSchema = z.strictObject({
   op: z.literal("add_caption_track"),
-  style: z.enum(["kinetic", "standard"]).optional().describe("Caption rendering style"),
   fromSec: z.number().min(0).optional().describe("Start second for captions"),
   toSec: z.number().min(0).optional().describe("End second for captions"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),

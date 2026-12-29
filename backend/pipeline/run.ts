@@ -1,7 +1,7 @@
 /**
  * File Description: The single programmatic entry point for producing an Aideos film. runProduction
  * takes a script and returns authoring next steps or verified mp4s, moving through intake, narration, look, design,
- * B-roll, assembly, render and verification. Each stage records a fingerprint of its inputs in the
+ * reel, assembly, render and verification. Each stage records a fingerprint of its inputs in the
  * package's run state. Render inputs include the selected native stage backend. A failure resumes from
  * the last good stage and is reported with the stage that produced it.
  * Intake refuses to start until the owner approved the film's channel, style recipe and music
@@ -37,8 +37,7 @@ import {
   filmFilePath,
 } from "./filmStore";
 import { findClosingAsk } from "../exportGate/cta";
-import { assembleFilm, assemblyFingerprintParts, wireFootageClips } from "./assembleStage";
-import { checkCachedBroll, renderBrollClips, resolveFootageRequests } from "./brollStage";
+import { assembleFilm, assemblyFingerprintParts } from "./assembleStage";
 import { runCinemaBranch } from "./cinemaStage";
 import { checkCachedDesign, designFingerprintParts, lookPlanFingerprint, runDesignStage } from "./designStage";
 import { checkCachedLook, lookFingerprint, runLookStage } from "./lookStage";
@@ -53,7 +52,6 @@ import { saveRunState } from "./runState";
 import {
   PRODUCTION_STAGES,
   ProductionError,
-  type BrollClip,
   type ProductionFormat,
   type ProductionProgress,
   type ProductionRequest,
@@ -77,7 +75,7 @@ export async function runProduction(
 ): Promise<ProductionResult> {
   const startedAt = Date.now();
   const {
-    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
+    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
     runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
     recipeTheme, musicFile, intakeScript, cinema, formats, exportCinema, independent,
     production, stageControls, authoredTiming, effectiveTtsBackend, effectiveVoice,
@@ -89,7 +87,6 @@ export async function runProduction(
   let narrationResult: ProduceAudioResult | null = null;
   let primaryPlan: CinemaPlan | undefined;
   let filmResult: Film | null = null;
-  let clipResults: BrollClip[] = [];
   let outputResults: RenderedOutput[] = [];
 
   /** Assembles the result object from whatever the run has produced so far. */
@@ -106,7 +103,6 @@ export async function runProduction(
     ttsBackend: narrationResult?.ttsBackend ?? "none",
     durationSec: primaryPlan?.durationSec ?? narrationResult?.totalAudioDuration ?? authoredTiming?.reduce((sum, sec) => sum + sec, 0) ?? 0,
     shotCount: primaryPlan?.shotCount ?? filmResult?.shots.length ?? 0,
-    brollClips: clipResults,
     outputs: outputResults,
     stages: state.stages,
     warnings,
@@ -123,8 +119,6 @@ export async function runProduction(
       case "narrate":
       case "render":
         return "synthesis";
-      case "broll":
-        return "broll";
       case "verify":
         return "validation";
       default:
@@ -343,8 +337,6 @@ export async function runProduction(
     const compileOptions = {
       title, slug,
       production,
-      maxFootageShots: wantsBroll ? (request.brollMaxClips ?? 4) : 0,
-      maxFootageSec: request.brollSeconds ?? 8,
       ...(musicFile ? { music: { src: musicFile, volume: 0.5, duckUnderVoiceover: true } } : {}),
       // A project created in the studio carries the theme the user chose; every recompile keeps it.
       ...(chosenTheme ? { theme: chosenTheme } : {}),
@@ -373,7 +365,7 @@ export async function runProduction(
     // ---- design: the accepted plan controls treatments and invalidates changed designs -------
     const lookHash = look ? lookPlanFingerprint(slug) : null;
     const designFingerprint = () => stageFingerprint(...designFingerprintParts({
-      slug, script, shotDurations, musicFile, wantsBroll, mode, lookHash, stageControls,
+      slug, script, shotDurations, musicFile, mode, lookHash, stageControls,
     }));
 
     const designRun = await runStage(
@@ -389,7 +381,7 @@ export async function runProduction(
         warnings.push(...result.warnings);
         state.designJudge = result.designJudge;
         if ("inputNeeded" in result) return result.inputNeeded;
-        return { film: result.film, footage: result.footage };
+        return { film: result.film };
       },
       () => designFingerprint(),
     );
@@ -433,39 +425,17 @@ export async function runProduction(
     let reelFilm = reelRun;
     if (shouldStop("reel")) return buildResult("reel");
 
-    // ---- broll: render footage on the GPU and wire it into the film --------------------------
-    const footageRequests = resolveFootageRequests({
-      slug, wantsBroll, designFootage: design.footage, maxFootageSec: compileOptions.maxFootageSec,
-    });
-    const brollEngine = request.brollEngine ?? "ssh-wangp";
-    const brollClips = await runPlainStage<BrollClip[]>(
-      "broll",
-      stageFingerprint(footageRequests, wantsBroll, brollEngine),
-      () => checkCachedBroll({ wantsBroll, footageRequests, savedClips: state.brollClips }),
-      async () => {
-        const clips = await renderBrollClips({
-          slug, pkgDir, wantsBroll, footageRequests, engineName: brollEngine,
-          onProgress: (message, progress) => emit("broll", "running", message, progress),
-        });
-        state.brollClips = clips;
-        return clips;
-      },
-    );
-    clipResults = brollClips;
-    if (shouldStop("broll")) return buildResult("broll");
-
-    // ---- assemble: wire footage in, install as the active film, validate ---------------------
-    // Predict the deterministic wired output so a completed assembly is compared by its final films on resume.
-    const expectedAssembled = wireFootageClips(design.film, brollClips);
-    const expectedReel = reelFilm ? wireFootageClips(reelFilm, brollClips) : false;
-    const assemblyFingerprint = (long: Film, reel: Film | false) => stageFingerprint(...assemblyFingerprintParts(long, reel, brollClips));
+    // ---- assemble: finalize long and reel films, validate -----------------------------------
+    const expectedAssembled = design.film;
+    const expectedReel = reelFilm || false;
+    const assemblyFingerprint = (long: Film, reel: Film | false) => stageFingerprint(...assemblyFingerprintParts(long, reel));
     const assembled = await runPlainStage<Film>(
       "assemble",
       assemblyFingerprint(expectedAssembled, expectedReel),
       () => readFilm(slug),
       async () => {
         const result = await assembleFilm({
-          slug, pkgDir, designFilm: design.film, expectedReel, brollClips,
+          slug, pkgDir, designFilm: design.film, expectedReel,
           onProgress: (message) => emit("assemble", "running", message),
         });
         warnings.push(...result.warnings);
@@ -480,7 +450,7 @@ export async function runProduction(
 
     // ---- render: produce the deliverables ----------------------------------------------------
     const renderFingerprint = stageFingerprint(...renderFingerprintParts({
-      assembled, reelFilm, formats, brollClips, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
+      assembled, reelFilm, formats, reelPlan, outDir, deliver, renderFrames: request.renderFrames,
     }));
 
     // The native fingerprint covers the long. Check the independent reel separately.

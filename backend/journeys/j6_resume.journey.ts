@@ -39,7 +39,7 @@ journey("J6 resume reuses everything when nothing changed, and an artwork edit r
   const same = await rerun(request);
   // Verify always probes the outputs again (cheap, and its warnings belong to every run); everything else is reused.
   assert.deepEqual(same.ran, ["verify"], "an unchanged request must not redo any production stage");
-  assert.deepEqual(same.reused, ["intake", "narrate", "look", "design", "reel", "broll", "assemble", "render"]);
+  assert.deepEqual(same.reused, ["intake", "narrate", "look", "design", "reel", "assemble", "render"]);
   assert.equal(sha(same.outputs[0].path), firstHash, "the reel is the one already rendered");
 
   // Edit the SVG artwork in place (switch the packet fill from accent to white while keeping valid palette colours).
@@ -48,7 +48,7 @@ journey("J6 resume reuses everything when nothing changed, and an artwork edit r
 
   const edited = await rerun(request);
   assert.deepEqual(edited.reused, ["intake", "narrate", "look"], "narration and the look plan still hold");
-  assert.deepEqual(edited.ran, ["design", "reel", "broll", "assemble", "render", "verify"], "design and every later stage reopen");
+  assert.deepEqual(edited.ran, ["design", "reel", "assemble", "render", "verify"], "design and every later stage reopen");
   const reel = edited.outputs[0].path;
   ctx.keep(reel);
   assert.notEqual(sha(reel), firstHash, "a stale render must not survive the artwork edit");
