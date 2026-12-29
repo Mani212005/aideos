@@ -95,6 +95,11 @@ export function cinemaShotRender<T>(body: unknown): Promise<T> {
   return send<T>("/api/cinema/shot-render", jsonInit("POST", body));
 }
 
+/** Renders or retrieves a cached real PNG still for one Cinema shot. */
+export function cinemaShotStill<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>("/api/cinema/shot-still", { ...jsonInit("POST", body), signal });
+}
+
 /** Renders the look tests of a Cinema manifest. */
 export function cinemaLookTests<T>(body: unknown): Promise<T> {
   return send<T>("/api/cinema/look-tests", jsonInit("POST", body));
