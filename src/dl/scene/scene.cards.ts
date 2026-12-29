@@ -72,9 +72,9 @@ export const SCENE_CARDS: readonly ToolCard[] = [
   {
     id: "motion/still", name: "Stillness",
     does: "Holds the picture while only the voice moves.",
-    goodFor: "a hard fact, grief, fear, a joke that needs a beat", notFor: "more than a few seconds at a time",
-    use: "leave a gap between clips; the export gate names holds that run too long", reach: "film",
-    limits: "The checks refuse a picture that holds unchanged for more than about 2.5 seconds.",
+    goodFor: "a hard fact, grief, fear, a joke that needs a beat", notFor: "quick-tempo explainers",
+    use: "leave a gap between clips (any length on tempo \"free\"; up to 2.5 seconds on tempo \"quick\")", reach: "film",
+    limits: "A channel or film set to tempo \"quick\" refuses a picture that holds unchanged for more than 2.5 seconds.",
   },
   {
     id: "camera/scene-camera", name: "Travelling camera",
@@ -94,8 +94,8 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     id: "camera/fixed", name: "Fixed camera",
     does: "The frame never moves; everything happens inside it.",
     goodFor: "theatre, comedy, one object changing, unease", notFor: "large worlds",
-    use: "two camera poses in design.json with the same center and almost the same zoom (1 to 1.01)", reach: "film", direction: "canvas",
-    limits: "The checks refuse a camera that is missing on a drawn scene, or that never moves at all.",
+    use: "omit camera in design.json for a centred fixed frame, or give two identical camera poses for a custom fixed framing", reach: "film", direction: "canvas",
+    limits: "Allowed on films with tempo \"free\"; a channel or film set to tempo \"quick\" still requires camera motion.",
   },
   {
     id: "transitions/carry-over", name: "Carry an object over",

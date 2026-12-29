@@ -73,6 +73,15 @@ export function hasOwnSettings(controls: { tempo?: string } | undefined): boolea
   return controls?.tempo !== undefined;
 }
 
+/**
+ * True when a film is held to explainer pace rules (moving camera, 2.5 s max story hold, runsheet caps,
+ * and minimum film length): explicit `tempo: "quick"` or a legacy film without settings of its own.
+ * A film with `tempo: "free"` sets its own pace.
+ */
+export function requiresExplainerPace(controls: { tempo?: "quick" | "free" } | undefined): boolean {
+  return controls?.tempo !== "free";
+}
+
 // True for a film that may stand on a flat ground: it has settings of its own, and they do not ask for texture.
 export function flatGroundAllowed(controls: { tempo?: string; background?: unknown } | undefined): boolean {
   return hasOwnSettings(controls) && controls?.background !== "textured";

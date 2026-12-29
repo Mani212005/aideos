@@ -25,7 +25,7 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
-import { flatGroundAllowed, productionCaptionsOff, singleAccentPalette } from "../../src/dl/productionControls";
+import { flatGroundAllowed, productionCaptionsOff, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
 import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
@@ -105,7 +105,7 @@ ${beats}
 ${captionLine(film)}
 - Headline cards are drawn across the middle, about y 860 to 1060 in the wide film.
 - A shot staged \`"inset"\` shows one device beside the scene, in a fixed region (${insetRegionNote()}, with the camera at rest). Keep artwork out of it while that shot plays.
-- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.
+- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.${requiresExplainerPace(film.production) ? "" : " A fixed camera is allowed (omit `camera` or repeat one pose)."}
 
 ## Drawing
 
