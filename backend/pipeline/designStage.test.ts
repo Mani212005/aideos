@@ -125,7 +125,6 @@ function probeRequest(slug: string): ProductionRequest {
     ttsBackend: "vcd",
     design: "inline",
     formats: ["long"],
-    broll: false,
     skipAgent: true,
     deviceCaller: null,
     stopAfter: "assemble",

@@ -44,7 +44,7 @@ export interface VectorSpaceElementTrack {
 export function vectorSpaceProblem(block: VectorSpaceBlock): string | undefined {
   const texts = [block.xLabel, block.yLabel, block.arrow?.label, ...block.points.map((p) => p.label)].filter((t): t is string => t !== undefined);
   const bad = texts.find((t) => !/^[\x20-\x7e]*$/.test(t));
-  return bad === undefined ? undefined : `VectorSpace label ${JSON.stringify(bad)} holds a character outside printable ASCII, which is not measured against Chrome`;
+  return bad === undefined ? undefined : `VectorSpace label ${JSON.stringify(bad)} holds a character outside printable ASCII, which is not supported`;
 }
 
 /** A number as it prints in an SVG attribute without float noise. */

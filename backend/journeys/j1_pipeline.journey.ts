@@ -36,7 +36,7 @@ journey("J1 script to wide and reel mp4s through the real pipeline, with no mode
   assert.equal(result.status, "completed", JSON.stringify(result.warnings));
   assert.deepEqual(
     result.stages.map((s) => `${s.stage}:${s.status}`),
-    ["intake", "narrate", "look", "design", "reel", "broll", "assemble", "render", "verify"].map((s) => `${s}:done`),
+    ["intake", "narrate", "look", "design", "reel", "assemble", "render", "verify"].map((s) => `${s}:done`),
   );
   assert.equal(result.ttsBackend, FAKE_OWNER_BACKEND_NAME, "the journey film is narrated by the owner voice");
   assert.deepEqual(result.warnings, [], "the default music and effects are assigned from the synthetic test library, so no warning is expected");

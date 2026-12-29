@@ -149,7 +149,6 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
     ["POST", "/api/scripts/demo"],
     ["POST", "/api/parse-script-scenes"],
     ["POST", "/api/media/upload"],
-    ["POST", "/api/broll/generate"],
     ["PUT", "/api/agent"],
     ["DELETE", "/api/agent"],
     ["POST", "/api/agent/cancel"],

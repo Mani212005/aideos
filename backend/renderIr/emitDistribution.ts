@@ -29,9 +29,9 @@ const MONO = "mono-400";
 export function distributionProblem(block: DistributionBlock, captionSize: number): string | undefined {
   const texts = [block.prompt, block.note, ...block.items.map((item) => item.label)].filter((t): t is string => t !== undefined);
   const ascii = texts.find((t) => !/^[\x20-\x7e]*$/.test(t));
-  if (ascii !== undefined) return `Distribution text ${JSON.stringify(ascii)} holds a character outside printable ASCII, which is not measured against Chrome`;
+  if (ascii !== undefined) return `Distribution text ${JSON.stringify(ascii)} holds a character outside printable ASCII, which is not supported`;
   const wide = block.items.find((item) => item.label.length * 0.6 * captionSize > LABEL_COLUMN);
-  if (wide) return `Distribution label ${JSON.stringify(wide.label)} is wider than its ${LABEL_COLUMN} px column (Chrome wraps or overflows it), which is not measured against Chrome`;
+  if (wide) return `Distribution label ${JSON.stringify(wide.label)} is wider than its ${LABEL_COLUMN} px column`;
   return block.prompt === undefined ? undefined : serifTextProblem("Distribution prompt", block.prompt);
 }
 

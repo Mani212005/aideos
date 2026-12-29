@@ -27,14 +27,14 @@ export function layerStackTooWide(block: { count?: number; bottomLabel?: string;
   const labelEm = MONO_ADVANCE_EM + 0.14;
   const labelColW = Math.max((block.topLabel ?? "").length, (block.bottomLabel ?? "").length, `${rows} / ${rows}`.length) * labelEm * labelSize;
   const needed = stackW + layout.grid * 2.5 + labelColW;
-  if (needed > available) return `a LayerStack ${Math.round(needed)} px wide (stack, gap and label column) does not fit its ${Math.round(available)} px column, so Remotion shrinks it, which is not measured against Remotion yet`;
+  if (needed > available) return `a LayerStack ${Math.round(needed)} px wide (stack, gap and label column) does not fit its ${Math.round(available)} px column`;
   const barSize = layout.type("body").fontSize * 0.85;
   const barContentW = stackW - 2 - 3 * layout.grid;
   for (const layer of named) {
     const label = typeof layer === "string" ? layer : layer.label;
     const dim = typeof layer === "string" ? undefined : layer.dim;
     const textW = (label.length + (dim ? dim.length : 0)) * MONO_ADVANCE_EM * barSize + (dim ? layout.grid : 0);
-    if (textW > barContentW) return `a LayerStack bar ${JSON.stringify(label)} has text ${Math.round(textW)} px wide in a ${Math.round(barContentW)} px bar, which overflows or wraps and is not measured against Remotion yet`;
+    if (textW > barContentW) return `a LayerStack bar ${JSON.stringify(label)} has text ${Math.round(textW)} px wide in a ${Math.round(barContentW)} px bar, which overflows`;
   }
   return undefined;
 }
@@ -50,7 +50,7 @@ export function layerStackTooTall(block: { layers?: Array<string | { label: stri
   if (rows === 0) return undefined;
   const available = panelColumnBox(layout, format, stage, captions).h;
   const needed = rows * layout.px(28) + (rows - 1) * layout.px(6);
-  return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so Remotion clips the overflow, which is not measured against Remotion yet` : undefined;
+  return needed > available ? `a LayerStack of ${rows} named bars needs ${Math.round(needed)} px of height but its panel leaves ${Math.round(available)} px, so the panel clips the overflow` : undefined;
 }
 
 /**

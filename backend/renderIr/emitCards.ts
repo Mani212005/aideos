@@ -85,13 +85,13 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   if (block.c === "CodeBlock") texts.push(["CodeBlock code", normalizedCode], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
   if (block.c === "Card") texts.push(["Card title", block.title], ["Card body", block.body], ["Card tag", block.tag]);
   for (const [what, text] of texts) {
-    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored fonts are the latin subsets and font fallback is off)`;
+    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not supported (the vendored fonts are latin subsets without font fallback)`;
   }
   for (const [what, text] of texts) {
-    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which Chrome lays out as an empty box that is not measured against it`;
+    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which is not supported`;
   }
-  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not measured against Chrome";
-  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not measured against Chrome";
+  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not supported";
+  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not supported";
   return undefined;
 }
 
@@ -240,7 +240,7 @@ export function simpleBlockLayout(ctx: CardsCtx, block: SimpleBlock, availableW:
     height = L.height;
   } else if (block.c === "CodeBlock") ({ width, height } = codeLayout(ctx, block));
   else ({ width, height } = cardLayout(ctx, block));
-  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column, so Chrome wraps or clips its text, which is not measured against Chrome` } : { width, height };
+  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column` } : { width, height };
 }
 
 /** The SVG of a Card's CSS box shadows (the list's last first, as CSS paints it) around its border box, in its own units with the box at (`m`, `m`). */
