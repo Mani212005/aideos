@@ -4,9 +4,8 @@
  * Used by: editor/src/main.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
-import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
 import { StudioReadOnly } from "./state/studioAccess";
@@ -16,12 +15,11 @@ import { useLayeredTimeline } from "./state/useLayeredTimeline";
 import { Button, Panel, SkeletonRows, ToastStack } from "./components/ui";
 import { StudioHeader } from "./components/shell/StudioHeader";
 import { UndoWindow } from "./components/shell/UndoWindow";
-import { StudioPath, type Stage } from "./components/shell/StudioPath";
+import { StudioPath } from "./components/shell/StudioPath";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
-import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { formatTimecode } from "./utils/time";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { ScriptStage } from "./screens/ScriptStage";
@@ -31,12 +29,13 @@ import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { useFilmComments } from "./state/useFilmComments";
 import { useStudioMakers } from "./state/useStudioMakers";
+import { openFrontPage, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
+import { useStudioPlayback } from "./state/useStudioPlayback";
+import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
-import type { Format } from "./formats";
 import { previewAccent, withAccent } from "../../src/projectTheme";
-import { usePreviewController } from "./preview/previewController";
 
 /**
  * The project list comes from the dev server at runtime. The editor deliberately does not import
@@ -48,52 +47,9 @@ const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 /** What the script page puts into the chat once the scenes are built. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
 
-/** What the surface shows: one page of the film, or the start page with the films. */
-type View = Stage | "films";
-
-/** The pages of a film in the order of the keys 1 to 4. */
-const STAGES: Stage[] = ["cut", "script", "look", "review"];
-
-/** Old links that now open the page that took over their work. */
-const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
-
-// Read current and legacy deep links. The bare address has no view: editor/index.html sends it to the front page.
-function readView(): View | null {
-  const hash = window.location.hash.slice(1);
-  if (!hash) return new URLSearchParams(window.location.search).has("film") ? "films" : null;
-  if (hash === "films") return hash;
-  return STAGES.find((stage) => stage === (LEGACY_STAGE_HASH[hash] ?? hash)) ?? "script";
-}
-
-function linkedBoothFilm(): string | null {
-  return window.location.hash === "#voice-booth" ? new URLSearchParams(window.location.search).get("film") : null;
-}
-
-// Opens the front page: the bare address leads there.
-function openFrontPage(): void {
-  window.location.assign(window.location.pathname);
-}
-
 // Follow the view in the address and keep Studio mounted from view to view.
 export default function App() {
-  const [stage, setView] = useState(readView);
-
-  // A reload after an agent build must reopen the same page.
-  const setStage = useCallback((next: View) => {
-    setView(next);
-    window.history.replaceState(null, "", `#${next}`);
-  }, []);
-
-  useEffect(() => {
-    // Follow same-document links without rewriting the incoming hash.
-    const followLink = () => {
-      const next = readView();
-      if (next) setView(next);
-      else openFrontPage();
-    };
-    window.addEventListener("hashchange", followLink);
-    return () => window.removeEventListener("hashchange", followLink);
-  }, []);
+  const { stage, setStage } = useStudioView();
 
   return stage && <Studio stage={stage} setStage={setStage} />;
 }
@@ -109,24 +65,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
-  const shortOnly = film.production?.formats?.length === 1
-    ? film.production.formats[0] === "reel"
-    : film.soundtrack?.defaultScore?.format === "reel";
-  const [choice, setChoice] = useState<{ id: string; format: Format }>();
-  const format = choice?.id === film.id ? choice.format : shortOnly ? "reel" : "long";
-  const [boothFilm, setBoothFilm] = useState(linkedBoothFilm);
-  useEffect(() => {
-    const followBooth = () => setBoothFilm(linkedBoothFilm());
-    window.addEventListener("hashchange", followBooth);
-    return () => window.removeEventListener("hashchange", followBooth);
-  }, []);
-  const openBooth = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("film", film.id);
-    url.hash = "voice-booth";
-    window.history.replaceState(null, "", url);
-    setBoothFilm(film.id);
-  };
+  const { boothFilm, setBoothFilm, openBooth } = useBoothLink(film.id);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
@@ -137,16 +76,22 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       [notify],
     ),
   );
-  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
-  const [currentFrame, setCurrentFrame] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  // The one playhead of the open film: the native preview draws it, the timeline and the shortcuts drive it.
-  const preview = usePreviewController();
 
   /** Surface a rejected timeline edit as a readable, non-blocking message. */
   const handleReject = useCallback((message: string) => notify("warn", message), [notify]);
 
   const timelineApi = useLayeredTimeline({ film, commit, onReject: handleReject });
+  const {
+    shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
+    currentFrame, isPlaying, preview, deliveredFrames,
+    seekFrame, showScene, lookAt, watchFrom, scene, selection, atSec,
+  } = useStudioPlayback({
+    film,
+    durationFrames: project.durationFrames,
+    clips: timelineApi.layered.clips,
+    stage,
+    setStage,
+  });
 
   const accent = previewAccent(film);
 
@@ -157,47 +102,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     },
     [commit, film],
   );
-
-  // The delivered length of the format on screen: the story plus its compulsory end card (src/dl/delivery.ts).
-  const deliveredFrames = useMemo(() => {
-    try {
-      return deliveryTimeline(film, format).totalFrames;
-    } catch {
-      return project.durationFrames;
-    }
-  }, [film, format, project.durationFrames]);
-
-  /** Seek the preview and keep the timeline playhead in step. */
-  const seekFrame = useCallback(
-    (frame: number) => {
-      const clamped = Math.max(0, Math.min(deliveredFrames - 1, Math.round(frame)));
-      setCurrentFrame(clamped);
-      preview.seekToFrame(clamped);
-    },
-    [deliveredFrames, preview],
-  );
-
-  /** Moves the playhead to the start of a scene. */
-  const showScene = useCallback(
-    (shotId: string) => {
-      const start = sceneStart(film, shotId);
-      if (start !== null) seekFrame(start);
-      // What was chosen on the timeline is not what is spoken about any more.
-      setSelectedClipIds([]);
-    },
-    [film, seekFrame],
-  );
-
-  // Keep the shell's frame and playing state in step with the preview's playhead.
-  useEffect(() => {
-    const offs = [
-      preview.onFrameUpdate((frame) => setCurrentFrame(frame)),
-      preview.onPlay(() => setIsPlaying(true)),
-      preview.onPause(() => setIsPlaying(false)),
-      preview.onEnded(() => setIsPlaying(false)),
-    ];
-    return () => offs.forEach((off) => off());
-  }, [preview]);
 
   const studioMakers = useStudioMakers({
     film,
@@ -216,75 +120,23 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
-  const { ask: askUndo } = undo;
+  useStudioShortcuts({
+    filmId: film.id,
+    boothFilm,
+    isLoading: project.isLoading,
+    readOnly,
+    stage,
+    setStage,
+    save: project.save,
+    askUndo: undo.ask,
+  });
 
-  // Global shortcuts that are not timeline-specific.
-  useEffect(() => {
-    if (boothFilm === film.id) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (project.isLoading) return;
-      const typing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (!readOnly) void project.save();
-        return;
-      }
-      const undoes = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z";
-      // A field takes back its own words. A slider has none, so there the film is meant.
-      if (typing && !(undoes && target instanceof HTMLInputElement && target.type === "range")) return;
-
-      // The one owner of undo; no lens registers its own handler for these keys.
-      if (undoes) {
-        e.preventDefault();
-        // A held key asks once, and with Shift it asks nothing: there is no way forward again.
-        if (!e.shiftKey && !e.repeat) askUndo();
-        return;
-      }
-      // An open window has the other keys for itself.
-      if (target?.closest?.('[role="dialog"]')) return;
-      if (e.key === "]" || e.key === "[") {
-        e.preventDefault();
-        const idx = STAGES.findIndex((s) => s === stage);
-        const next = e.key === "]" ? Math.min(STAGES.length - 1, idx + 1) : Math.max(0, idx - 1);
-        setStage(STAGES[Math.max(0, next)]);
-        return;
-      }
-      if (/^[1-4]$/.test(e.key)) {
-        e.preventDefault();
-        setStage(STAGES[Number(e.key) - 1]);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage, readOnly, boothFilm, film.id, askUndo]);
-
-  /** Puts a moment of the film on screen, standing still. */
-  const lookAt = useCallback((second?: number) => {
-    preview.pause();
-    if (stage !== "cut") setStage("cut");
-    if (second !== undefined) seekFrame(second * film.fps);
-  }, [preview, stage, setStage, seekFrame, film.fps]);
-  /** Plays the film from just before a moment, to see what changed there. */
-  const watchFrom = useCallback((second: number) => {
-    lookAt(Math.max(0, second - 0.5));
-    preview.play();
-  }, [lookAt, preview]);
   const comments = useFilmComments({
     film, chat, frame: currentFrame, playing: isPlaying, lastFrame: deliveredFrames - 1, format, preview,
     look: useCallback(() => lookAt(), [lookAt]),
-    goTo: (second, shown) => { setChoice({ id: film.id, format: shown }); lookAt(second); },
+    goTo: (second, shown) => { selectFormat(shown); lookAt(second); },
     onSend: () => showChat(true),
   });
-
-  const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
-  const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
-  const atSec = currentFrame / film.fps;
 
   const made = Boolean(film.voiceover?.src);
 
@@ -312,7 +164,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             readOnly={readOnly}
             format={format}
             hasShape={made && (stage === "cut" || stage === "review")}
-            onFormat={(next) => setChoice({ id: film.id, format: next })}
+            onFormat={selectFormat}
             talk={chatShown ? null : {
               name,
               tone: maker.headerTone,
