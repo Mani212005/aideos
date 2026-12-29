@@ -4,6 +4,7 @@
  * Used by: checkFilmDesign and studio design reports.
  */
 import type { Film } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
@@ -81,7 +82,7 @@ export function checkCaptionPlacements(
   placementSource?: (scope: string, format: "long" | "reel") => string | undefined,
 ): DesignFinding[] {
   const findings: DesignFinding[] = [];
-  if (film.captions === "off" || film.subtitles === false) return findings;
+  if (filmCaptionsOff(film)) return findings;
   const timeline = buildTimeline(timingFilm, timingFilm.voiceover?.durationSec);
   const words = captionWordsForFilm(timingFilm);
   for (const format of formats) {
@@ -204,7 +205,7 @@ export async function checkCaptionPlacementsAsync(
   sample?: { format: "long" | "reel"; shotId: string; frame: number },
   timingFilm: Film = film,
 ): Promise<DesignFinding[]> {
-  if (film.captions !== "off" && film.subtitles !== false) {
+  if (!filmCaptionsOff(film)) {
     const timeline = buildTimeline(timingFilm, timingFilm.voiceover?.durationSec);
     const words = captionWordsForFilm(timingFilm);
     const needsMeasurement = (["long", "reel"] as const).some((format) => {

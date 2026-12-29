@@ -177,6 +177,6 @@ export const SCHEMA_CARDS: readonly ToolCard[] = [
     id: "captions/off", name: "No captions",
     does: "Leaves the speech unwritten.",
     goodFor: "visual, musical or title-led films", notFor: "short videos watched without sound",
-    use: `captions "off" in the production controls and film.captions.position "off" in look.json, both; in Cinema leave captions out of cinema/manifest.json`, reach: "film",
+    use: `production.captions "off" in film.json (or captions "off" / subtitles false); in Cinema leave captions out of cinema/manifest.json`, reach: "film",
   },
 ];
