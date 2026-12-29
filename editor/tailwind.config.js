@@ -50,7 +50,7 @@ export default {
         /* The one border colour */
         line: "var(--nb-line)",
         /* The one accent, and the role colours */
-        primary: role("primary"),
+        primary: role("select"),
         "primary-ink": "var(--nb-primary-ink)",
         select: role("select"),
         "select-ink": "var(--nb-select-ink)",
@@ -77,6 +77,8 @@ export default {
         "clip-subtitle": "var(--nb-clip-subtitle)",
         "clip-image": "var(--nb-clip-image)",
       },
+      // Solid primary controls keep terracotta even when their thin edges need the lighter accent.
+      backgroundColor: { primary: role("primary") },
       fontFamily: {
         sans: "var(--nb-font-sans)",
         title: "var(--nb-font-title)",

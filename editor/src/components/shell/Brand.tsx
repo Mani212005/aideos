@@ -7,6 +7,6 @@
 // The name that leads to the front page.
 export function Brand() {
   return (
-    <strong className="font-brand text-[23px] font-bold tracking-[-0.045em]">aideos</strong>
+    <strong className="wordmark font-brand text-[23px] font-bold tracking-[-0.045em]">aideos<span>.</span></strong>
   );
 }

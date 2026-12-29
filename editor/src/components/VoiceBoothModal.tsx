@@ -4,40 +4,32 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
   Mic,
-  Pause,
-  Play,
   RotateCcw,
   Sparkles,
-  Square,
-  Upload,
-  Volume2,
   X,
 } from "lucide-react";
-import { useBoothVoiceFollowing, type TrackingMode } from "./useBoothVoiceFollowing";
+import { useBoothVoiceFollowing } from "./useBoothVoiceFollowing";
+import { BoothSetup } from "./BoothSetup";
+import { BoothRecording, BoothRecordingControls } from "./BoothRecording";
+import { formatSec } from "./boothDisplay";
 import { CleaningSteps } from "./CleaningSteps";
-import { SaidLines } from "./team/TakeRecording";
-import { useBoothTakes, type MeasuredAudio, type ProcessedTake } from "./useBoothTakes";
+import { BoothPreview } from "./BoothPreview";
+import { BoothSavedTakes } from "./BoothSavedTakes";
+import { useBoothTakes } from "./useBoothTakes";
 import type { LineToRecord } from "../../../backend/ownVoice";
 import { Badge, Button, Spinner } from "./ui";
 import {
   splitScriptIntoDecks,
-  type DeliveryCue,
   type TeleprompterLine,
   type VoiceBoothDecks,
 } from "../../../backend/audio/voiceBooth/teleprompterDecks";
 
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
-/** The choices as the page names them, each with a plain statement of where the voice goes. */
-const TRACKING_CHOICES: Array<{ mode: TrackingMode; label: string; privacy: string }> = [
-  { mode: "device", label: "Follow on this computer", privacy: "Follows your voice on this computer. For this, your voice is not sent to the internet." },
-  { mode: "browser", label: "Follow with browser service", privacy: "Your browser sends your microphone audio to its speech service while you record. In Chrome that is Google." },
-  { mode: "cadence", label: "Scroll at a set speed", privacy: "Scrolls at the speed you set. It does not listen to your voice." },
-];
 
 /** Props for the Studio Voice Booth pop-up modal. */
 export interface VoiceBoothModalProps {
@@ -51,38 +43,6 @@ export interface VoiceBoothModalProps {
   teamWaits: boolean;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
-}
-
-// Picks a semantic Studio Badge tone for a plain-English delivery cue.
-function cueBadgeTone(cue: DeliveryCue): "select" | "warn" | "success" | "quiet" {
-  if (cue === "CURIOUS - LEAN IN") return "select";
-  if (cue === "PUNCHLINE" || cue === "EMPHASIZE") return "warn";
-  if (cue === "SHORT PAUSE") return "success";
-  return "quiet";
-}
-
-// The ordered breath lines of one deck, each with its cue badge.
-function DeckLines({ deck }: { deck: TeleprompterLine[] }) {
-  return (
-    <ol className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
-      {deck.map((line) => (
-        <li key={line.id} className="rounded-md border border-line bg-sunken p-2.5 text-xs">
-          <div className="mb-1">
-            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-          </div>
-          <p className="text-ink">{line.text}</p>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-// Formats seconds into a short human-readable duration like "1m 12s" or "38s".
-function formatSec(sec: number): string {
-  const rounded = Math.max(0, Math.round(sec));
-  const mins = Math.floor(rounded / 60);
-  const rem = rounded % 60;
-  return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`;
 }
 
 // The Voice Booth modal with continuous hands-free karaoke teleprompter and A/B polish preview.
@@ -102,8 +62,6 @@ export function VoiceBoothModal({
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
   // A film that gets its first voice has one script and one recording: only its lines and Start are shown.
@@ -115,23 +73,18 @@ export function VoiceBoothModal({
     () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
     [activeTakeKind, decks],
   );
-  const {
-    microphone, speechSupported, trackingMode, followStatus, followError, voiceTrackActive,
-    chooseTracking, startVoiceTracking, cadenceWpm, setCadenceWpm, cadencePaused, setCadencePaused,
-    activeWordIndex, setActiveWordIndex, activeLineIndex, tokensByLine, lineRefs, resetPosition,
-  } = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
-  const {
-    isRecording, recordElapsedSec, micLevel, roomNoiseMode, setRoomNoiseMode,
-    micError, setMicError, startCapture, stopRecording,
-  } = microphone;
+  const following = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
+  const { microphone, trackingMode, startVoiceTracking, setCadencePaused, resetPosition } = following;
+  const { isRecording, roomNoiseMode, setMicError, startCapture, stopRecording } = microphone;
 
-  const {
-    processing, restoring, longTake, setLongTake, shortTake, compareMode, setCompareMode,
-    attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
-    uploadAndProcessTake, cleanCurrentNarration, attachTake,
-  } = useBoothTakes({
+  const takes = useBoothTakes({
     filmId, filmName, primaryScript, shortScript, scriptText, activeDeck, roomNoiseMode, setStep, onNotify, onClose,
   });
+  const {
+    processing, restoring, longTake, setLongTake, shortTake, setCompareMode,
+    attachedByTake, linesToRecord, setLinesToRecord, attachingTakeId,
+    uploadAndProcessTake, cleanCurrentNarration, attachTake,
+  } = takes;
 
   // Sync script text when opening the modal for a film.
   useEffect(() => {
@@ -344,469 +297,53 @@ export function VoiceBoothModal({
               </Button>
             </div>
           )}
-          {step === "setup" && !processing && firstVoice && (
-            <ol data-testid="vb-lines" aria-label="Your lines" className="mx-auto flex max-w-2xl flex-col gap-3 font-sans text-lg leading-relaxed text-ink">
-              {decks?.longDeck.map((line) => <li key={line.id}>{line.text}</li>)}
-            </ol>
-          )}
-          {step === "setup" && !processing && !firstVoice && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="vb-script-input" className="text-sm font-semibold text-ink">
-                    {primaryScript}
-                  </label>
-                </div>
-                <textarea
-                  id="vb-script-input"
-                  value={scriptText}
-                  onChange={(ev) => {
-                    setScriptText(ev.target.value);
-                    setDecks(splitScriptIntoDecks(ev.target.value));
-                  }}
-                  rows={5}
-                  placeholder="Paste your narration script here (screenplay tags like [NARRATION] are stripped automatically)..."
-                  className="w-full rounded-lg border border-line bg-paper-2 p-3 font-sans text-sm text-ink placeholder:text-ink-soft focus:border-select focus:outline-none"
-                />
-              </div>
-
-              {decks && decks.longDeck.length > 0 ? (
-                <div className={withShort ? "grid grid-cols-1 gap-4 md:grid-cols-2" : "grid gap-4"}>
-                  <div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-semibold text-ink">{primaryScript}</h3>
-                        <p className="text-xs text-ink-soft">
-                          {decks.stats.longLineCount} breath lines - ~{formatSec(decks.stats.estimatedLongSec)}
-                        </p>
-                      </div>
-                      <Badge tone="select">{primaryFormat}</Badge>
-                    </div>
-                    <DeckLines deck={decks.longDeck} />
-                  </div>
-
-                  {withShort && (<div className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 p-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-semibold text-ink">{shortScript}</h3>
-                        <p className="text-xs text-ink-soft">
-                          {decks.stats.shortLineCount} breath lines - ~{formatSec(decks.stats.estimatedShortSec)}
-                        </p>
-                      </div>
-                      <Badge tone="warn">Short</Badge>
-                    </div>
-                    <DeckLines deck={decks.shortDeck} />
-                  </div>)}
-                </div>
-              ) : (
-                <div className="rounded-lg border border-dashed border-line bg-sunken p-6 text-center text-sm text-ink-soft">
-                  Paste the script for {primaryScript} to prepare the teleprompter.
-                </div>
-              )}
-            </div>
+          {step === "setup" && !processing && (
+            <BoothSetup
+              firstVoice={firstVoice}
+              scriptText={scriptText}
+              decks={decks}
+              primaryScript={primaryScript}
+              primaryFormat={primaryFormat}
+              shortScript={shortScript}
+              withShort={withShort}
+              onScriptChange={(text) => {
+                setScriptText(text);
+                setDecks(splitScriptIntoDecks(text));
+              }}
+            />
           )}
 
           {processing && restoring === null && <CleaningSteps filmId={filmId} />}
 
           {(step === "record-long" || step === "record-short") && !processing && (
-            <div className="flex flex-col gap-4">
-              {/* Top status strip: Take indicator + Room Noise + Tracking Mode + Live VU Meter */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={activeTakeKind === "long" ? "select" : "warn"}>
-                    {activeTakeKind === "long" ? primaryScript : shortScript}
-                  </Badge>
-                  <button
-                    type="button"
-                    onClick={() => setRoomNoiseMode((m) => (m === "quiet" ? "busy" : "quiet"))}
-                    className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
-                    title="Click to toggle room noise cleanup mode"
-                  >
-                    {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-medium text-ink-soft">Mic</span>
-                  <div className="h-2.5 w-28 overflow-hidden rounded-full bg-sunken-2">
-                    <div
-                      className="h-full rounded-full bg-success transition-all duration-75"
-                      style={{ width: `${Math.round(micLevel * 100)}%` }}
-                    />
-                  </div>
-                  {isRecording && (
-                    <span className="font-mono text-xs font-semibold text-danger tabular-nums">
-                      REC {formatSec(recordElapsedSec)}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* How the script moves, and where the voice goes for it */}
-              <div data-testid="vb-follow" className="flex flex-col gap-2 rounded-lg border border-line bg-paper-2 px-4 py-3">
-                <div role="group" aria-label="How the script follows you" className="flex flex-wrap items-center gap-2">
-                  {TRACKING_CHOICES.map((choice) => {
-                    const unavailable = (choice.mode === "device" && !followStatus?.available) || (choice.mode === "browser" && !speechSupported);
-                    return (
-                      <Button
-                        key={choice.mode}
-                        size="sm"
-                        tone={trackingMode === choice.mode ? "select" : "ghost"}
-                        aria-pressed={trackingMode === choice.mode}
-                        disabled={unavailable}
-                        onClick={() => chooseTracking(choice.mode)}
-                      >
-                        <span>{choice.label}</span>
-                      </Button>
-                    );
-                  })}
-                  {isRecording && trackingMode !== "cadence" && (
-                    <Badge tone={voiceTrackActive ? "success" : "quiet"}>{voiceTrackActive ? "Listening" : "Getting ready"}</Badge>
-                  )}
-                </div>
-                <p data-testid="vb-follow-privacy" className="text-xs text-ink">
-                  {TRACKING_CHOICES.find((choice) => choice.mode === trackingMode)?.privacy}
-                </p>
-                {followStatus && !followStatus.available && (
-                  <p className="text-xs text-ink-soft">
-                    Following on this computer is not available{followStatus.reason ? `: ${followStatus.reason}` : ""}.
-                  </p>
-                )}
-                {followError && <p role="alert" className="text-xs font-semibold text-warn">{followError}</p>}
-              </div>
-
-              {/* Scroll speed, when the script scrolls at a set speed */}
-              {trackingMode === "cadence" && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-sunken px-4 py-2 text-xs text-ink">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium text-ink-soft">Scroll Speed</span>
-                    <input
-                      type="range"
-                      min={110}
-                      max={220}
-                      step={5}
-                      value={cadenceWpm}
-                      onChange={(ev) => setCadenceWpm(Number(ev.target.value))}
-                      aria-label="Teleprompter WPM speed"
-                      className="w-32 accent-primary"
-                    />
-                    <span className="font-mono tabular-nums">{cadenceWpm} WPM</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    onClick={() => setCadencePaused((p) => !p)}
-                    disabled={!isRecording}
-                  >
-                    {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                    <span>{cadencePaused ? "Resume (Space)" : "Pause (Space)"}</span>
-                  </Button>
-                </div>
-              )}
-
-              {micError && (
-                <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">
-                  {micError}
-                </div>
-              )}
-
-              {/* Continuous full-script hands-free karaoke teleprompter */}
-              <div
-                aria-label="Continuous teleprompter script"
-                className="h-[340px] overflow-y-auto scroll-smooth rounded-xl bg-matte px-8 py-12 text-matte-text sm:h-[380px]"
-              >
-                {activeDeck.length > 0 ? (
-                  <div className="mx-auto flex max-w-2xl flex-col gap-8">
-                    {activeDeck.map((line, lIdx) => {
-                      const lineTokens = tokensByLine[lIdx] ?? [];
-                      const isCurrentLine = lIdx === activeLineIndex;
-                      const isPastLine = lIdx < activeLineIndex;
-                      return (
-                        <div
-                          key={line.id}
-                          ref={(el) => {
-                            lineRefs.current[lIdx] = el;
-                          }}
-                          className={`flex flex-col gap-2 rounded-lg px-4 py-3 transition-opacity duration-200 ${
-                            isCurrentLine ? "bg-matte-text/5" : isPastLine ? "opacity-55" : "opacity-95"
-                          }`}
-                        >
-                          <div>
-                            <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-                          </div>
-                          <p className="font-title text-2xl font-medium leading-loose tracking-normal sm:text-3xl sm:leading-loose">
-                            {lineTokens.map((tok) => {
-                              const isCurrentWord = tok.globalIndex === activeWordIndex;
-                              const isSpoken = tok.globalIndex < activeWordIndex;
-                              return (
-                                <span
-                                  key={tok.globalIndex}
-                                  onClick={() => {
-                                    if (!isRecording) setActiveWordIndex(tok.globalIndex);
-                                  }}
-                                  className={`mr-2 inline-block rounded px-1 transition-colors duration-150 ${
-                                    isCurrentWord
-                                      ? "bg-primary text-primary-ink shadow-sm"
-                                      : isSpoken
-                                        ? "text-matte-text/35"
-                                        : "text-matte-text"
-                                  } ${isRecording ? "" : "cursor-pointer hover:bg-matte-text/10"}`}
-                                >
-                                  {tok.display}
-                                </span>
-                              );
-                            })}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-center text-sm text-matte-text/70">No lines in deck.</p>
-                )}
-              </div>
-
-              {/* Reassuring hands-free hint + reset-to-top button */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
-                <p>
-                  Hands-free mode: just speak naturally - no clicking needed. Stumbled? Pause half a second and repeat the line.
-                </p>
-                <Button
-                  size="sm"
-                  tone="ghost"
-                  disabled={activeWordIndex === 0}
-                  onClick={resetPosition}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset to Top</span>
-                </Button>
-              </div>
-            </div>
+            <BoothRecording
+              activeTakeKind={activeTakeKind}
+              activeDeck={activeDeck}
+              primaryScript={primaryScript}
+              shortScript={shortScript}
+              following={following}
+            />
           )}
 
           {(step === "preview-long" || step === "preview-short") && previewTake && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-title text-lg font-semibold text-ink">
-                    {previewTake.source === "film-narration"
-                      ? `Cleaned ${step === "preview-long" ? "Narration" : "Reel Narration"}`
-                      : `${step === "preview-long" ? primaryScript : shortScript} - polished`}
-                  </h3>
-                  <p className="text-xs text-ink-soft">
-                    Compare Raw vs Studio Master before moving on.
-                  </p>
-                </div>
-                <Badge tone="success">Saved as its own take</Badge>
-              </div>
-
-              {!!previewTake.metrics.cleanup.retakeCuts?.length && (
-                <section className="rounded-xl border border-line p-4">
-                  <h4 className="text-sm font-semibold">Removed restarts ({previewTake.metrics.cleanup.retakeCuts.length})</h4>
-                  <p className="mt-1 text-xs text-ink-soft">Times refer to the original recording. Restoring a restart saves a new take.</p>
-                  <ul className="mt-2 max-h-48 overflow-y-auto">
-                    {previewTake.metrics.cleanup.retakeCuts.map(({ start, end, text }) => (
-                      <li key={start} className="flex items-center gap-3 border-t border-line py-2 text-xs">
-                        <span className="shrink-0 font-mono">{start.toFixed(1)}s - {end.toFixed(1)}s</span>
-                        <span className="min-w-0 flex-1 break-words">{text}</span>
-                        <Button size="sm" tone="ghost" disabled={processing || attachingTakeId !== null}
-                          onClick={() => void uploadAndProcessTake({ takeId: previewTake.takeId, start }, previewTake.takeKind)}>
-                          {restoring === start ? <Spinner /> : "Restore"}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              <div
-                data-testid="vb-attach"
-                className="flex flex-col gap-3 rounded-xl border border-line bg-paper-2 p-4"
-              >
-                {(() => {
-                  const attached = attachedByTake[previewTake.takeId];
-                  const reelWord = previewTake.takeKind === "short" ? "reel narration (reel/voiceover.wav)" : "narration (voiceover.wav)";
-                  if (!attached) {
-                    return (
-                      <div className="flex flex-col gap-2">
-                        {previewTake.takeKind === "long" && previewTake.source === "recording" ? <SaidLines filmId={filmId} takeId={previewTake.takeId} /> : null}
-                        <p className="text-xs text-ink-soft">
-                          Take <span className="font-mono">{previewTake.takeId}</span> is saved in {filmName} under voice-booth/takes.
-                          {" "}{filmName}'s {reelWord} has not changed. Using this take replaces it; any earlier narration is kept.
-                        </p>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div data-testid="vb-attached" className="flex flex-col gap-1.5 text-xs text-ink">
-                      <p className={attached.linesToRecord?.length ? "font-semibold text-ink" : "font-semibold text-success"}>
-                        {attached.linesToRecord?.length
-                          ? `Your lines are kept. ${filmName} still has its earlier voice.`
-                          : attached.alreadyAttached
-                          ? `${filmName} already uses this take (${attached.attachedPath}).`
-                          : `${filmName} now uses this take as ${attached.attachedPath}.`}
-                      </p>
-                      {attached.keptPreviousPath && (
-                        <p>
-                          Earlier narration kept in <span className="font-mono">{attached.keptPreviousPath}</span>.
-                        </p>
-                      )}
-                      {!attached.linesToRecord?.length && (
-                        <p role="alert" className={attached.captions.status === "retimed" ? "text-ink" : "font-semibold text-warn"}>
-                          {attached.captions.message}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">Raw to Clean</p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-ink">
-                    {previewTake.metrics.rawDurationSec}s to {previewTake.metrics.masterDurationSec}s
-                  </p>
-                </div>
-                <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">{previewTake.metrics.cleanup.keptTiming ? "Timing" : "Silence Trimmed"}</p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-success">
-                    {previewTake.metrics.cleanup.keptTiming
-                      ? "Unchanged"
-                      : previewTake.metrics.trimmedSec > 0 ? `-${previewTake.metrics.trimmedSec}s` : "None"}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">Denoise Engine</p>
-                  <p className="mt-1 text-sm font-semibold text-ink" title={previewTake.metrics.cleanup.neuralSkipped}>
-                    {previewTake.metrics.cleanup.denoise === "neural"
-                      ? `Neural (${previewTake.metrics.cleanup.neuralDevice ?? "local"})`
-                      : `FFmpeg (${previewTake.metrics.cleanup.ffmpegStrength ?? "adaptive"})`}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-line bg-paper-2 p-3">
-                  <p className="text-xs text-ink-soft">Broadcast Level</p>
-                  <p className="mt-1 font-mono text-sm font-semibold text-ink">
-                    {previewTake.metrics.integratedLufs} LUFS
-                  </p>
-                </div>
-              </div>
-
-              {previewTake.metrics.cleanup.denoise !== "neural" && (
-                <p role="status" data-testid="vb-simple-cleanup" className="text-xs font-semibold text-warn">
-                  Simpler cleanup used: {previewTake.metrics.cleanup.neuralSkipped ?? "the neural enhancer did not run"}. Room noise and echo are reduced less than usual.
-                </p>
-              )}
-
-              <div data-testid="vb-cleanup" className="grid gap-3 rounded-xl border border-line bg-paper-2 p-4 md:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <p className="text-xs font-semibold text-ink">What the cleanup did</p>
-                  <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-ink-soft">
-                    {previewTake.metrics.cleanup.steps.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                </div>
-                <table className="self-start text-xs text-ink">
-                  <thead>
-                    <tr className="text-ink-soft">
-                      <th className="py-1 pr-3 text-left font-medium">Measured</th>
-                      <th className="py-1 pr-3 text-right font-medium">Raw</th>
-                      <th className="py-1 text-right font-medium">Master</th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-mono">
-                    {(
-                      [
-                        ["Room noise below speech", (m: MeasuredAudio) => `${m.noiseBelowSpeechDb} dB`],
-                        ["Breaths below speech", (m: MeasuredAudio) => (m.breathBelowSpeechDb === null ? "none found" : `${m.breathBelowSpeechDb} dB`)],
-                        ["Digital silence", (m: MeasuredAudio) => `${m.digitalSilenceSec} s`],
-                        ["Noise on/off switches", (m: MeasuredAudio) => String(m.noiseSwitches)],
-                        ["Hard cuts (clicks)", (m: MeasuredAudio) => String(m.hardCuts)],
-                      ] as Array<[string, (m: MeasuredAudio) => string]>
-                    ).map(([label, show]) => (
-                      <tr key={label} className="border-t border-line">
-                        <td className="py-1 pr-3 font-sans text-ink-soft">{label}</td>
-                        <td className="py-1 pr-3 text-right">{show(previewTake.metrics.measured.raw)}</td>
-                        <td className="py-1 text-right">{show(previewTake.metrics.measured.master)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="flex flex-col gap-3 rounded-xl border border-line bg-paper-2 p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                    <Volume2 className="h-4 w-4 text-select" />
-                    <span>Instant A/B Preview</span>
-                  </div>
-                  <div className="flex items-center gap-1 rounded-lg bg-sunken p-1">
-                    <Button
-                      size="sm"
-                      tone={compareMode === "raw" ? "select" : "ghost"}
-                      onClick={() => setCompareMode("raw")}
-                    >
-                      Raw
-                    </Button>
-                    <Button
-                      size="sm"
-                      tone={compareMode === "master" ? "primary" : "ghost"}
-                      onClick={() => setCompareMode("master")}
-                    >
-                      Studio Master
-                    </Button>
-                  </div>
-                </div>
-                <audio
-                  key={`${previewTake.takeKind}-${compareMode}-${previewTake.masterUrl}`}
-                  controls
-                  className="w-full"
-                  src={compareMode === "master" ? previewTake.masterUrl : previewTake.rawUrl}
-                />
-              </div>
-            </div>
+            <BoothPreview
+              step={step}
+              previewTake={previewTake}
+              filmId={filmId}
+              filmName={filmName}
+              primaryScript={primaryScript}
+              shortScript={shortScript}
+              takes={takes}
+            />
           )}
 
           {step === "done" && (
-            <div className="flex flex-col items-center gap-4 py-8 text-center">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/15 text-success">
-                <CheckCircle2 className="h-7 w-7" />
-              </span>
-              <h3 className="font-title text-xl font-semibold text-ink">Takes saved</h3>
-              <p className="max-w-md text-sm text-ink-soft">
-                Every take is kept under its own name in {filmName}. Only takes marked "In use" below are the film's narration now.
-              </p>
-              <div className="mt-2 flex flex-col items-center gap-2">
-                {[inUse.long, longTake, inUse.short, shortTake]
-                  .filter((take, i, all): take is ProcessedTake => take !== null && all.findIndex((t) => t?.takeId === take.takeId) === i)
-                  .map((take) => {
-                    const takeInUse = inUse[take.takeKind]?.takeId === take.takeId;
-                    return (
-                      <div key={take.takeId} className="flex flex-wrap items-center justify-center gap-2">
-                        <Badge tone={takeInUse ? "success" : "quiet"}>
-                          {take.takeKind === "long" ? primaryScript : shortScript}: {take.metrics.masterDurationSec}s ({take.metrics.integratedLufs} LUFS)
-                        </Badge>
-                        {takeInUse ? (
-                          <Badge tone="success">In use by {filmName}</Badge>
-                        ) : (
-                          <>
-                            <Badge tone="quiet">Not in use</Badge>
-                            <Button
-                              size="sm"
-                              tone="ghost"
-                              disabled={processing || attachingTakeId !== null}
-                              onClick={() => void attachTake(take)}
-                            >
-                              Use for {filmName}
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+            <BoothSavedTakes
+              filmName={filmName}
+              primaryScript={primaryScript}
+              shortScript={shortScript}
+              takes={takes}
+            />
           )}
         </div>
 
@@ -871,41 +408,12 @@ export function VoiceBoothModal({
 
           {/* Always in view, however small the window: Record or Stop, and a file instead of the microphone */}
           {(step === "record-long" || step === "record-short") && !processing && (
-            <div className="flex flex-row-reverse flex-wrap items-center gap-3">
-              <Button
-                size="lg"
-                tone={isRecording ? "danger" : "primary"}
-                onClick={() => {
-                  if (isRecording) stopRecording();
-                  else void startRecording();
-                }}
-              >
-                {isRecording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                <span>{isRecording ? "Stop & Polish Take" : "Start Recording (R)"}</span>
-              </Button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="audio/*"
-                className="hidden"
-                onChange={(ev) => {
-                  const file = ev.target.files?.[0];
-                  if (file) void uploadAndProcessTake(file, activeTakeKind);
-                  ev.target.value = "";
-                }}
-              />
-              <Button
-                size="md"
-                tone="ghost"
-                disabled={isRecording}
-                onClick={() => fileInputRef.current?.click()}
-                title="Upload a pre-recorded audio file instead of using the microphone"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Upload Audio File</span>
-              </Button>
-            </div>
+            <BoothRecordingControls
+              isRecording={isRecording}
+              startRecording={startRecording}
+              stopRecording={stopRecording}
+              onUpload={(file) => void uploadAndProcessTake(file, activeTakeKind)}
+            />
           )}
 
           {step === "preview-short" && !processing && (
