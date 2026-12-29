@@ -3,7 +3,7 @@
  * Inputs and outputs: Film, loaded narration, draft and audio controls -> voice picker, availability and recording actions.
  * Used by: editor/src/components/ScriptEditor.tsx.
  */
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState } from "react";
 import type { Film } from "../../../src/dl/schema";
 import { voiceTrouble } from "../../../backend/voiceTrouble";
 import { useFilmSave } from "./FilmSaveContext";
@@ -139,16 +139,15 @@ const voiceGroups = VOICE_GROUPS.map(({ label, provider }) => ({
 }));
 
 interface RecordingPlayer {
-  audioRef: RefObject<HTMLAudioElement | null>;
-  setAudioUrl: (url: string) => void;
-  setDuration: (seconds: number) => void;
+  setRecording: (url: string, seconds: number) => void;
+  autoplayRecording: () => void;
 }
 
 export function useScriptVoice(
   film: Film,
   { selectedVoice, setSelectedVoice, userPickedVoiceRef, narration, refreshNarration, setStatusMsg, setDirty }: ReturnType<typeof useScriptLoading>,
   { script, unrecordedCount, spokenWords }: ReturnType<typeof useScriptSaving>,
-  { audioRef, setAudioUrl, setDuration }: RecordingPlayer,
+  { setRecording, autoplayRecording }: RecordingPlayer,
 ) {
   const saveFilm = useFilmSave();
   const [generating, setGenerating] = useState<boolean>(false);
@@ -207,10 +206,7 @@ export function useScriptVoice(
       }
       if (!ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
 
-      setAudioUrl(data.audioSrc);
-      if (data.actualDurationSec) {
-        setDuration(data.actualDurationSec);
-      }
+      setRecording(data.audioSrc, data.actualDurationSec);
 
       // The server writes the film with the new voiceover and returns it with its revision; without one, the studio
       // builds that voiceover itself (its path is repo-relative under the film's package, as the server writes it).
@@ -253,12 +249,7 @@ export function useScriptVoice(
       );
       if (!saved.ok) setStatusMsg({ type: "error", text: `The voiceover was recorded but the film was not saved: ${saved.reason}` });
 
-      if (audioRef.current) {
-        audioRef.current.load();
-        audioRef.current.play().catch((error) => {
-          if (error?.name !== "AbortError") console.warn("[Studio] Could not autoplay the recording", error);
-        });
-      }
+      autoplayRecording();
     } catch (err) {
       setStatusMsg({ type: "error", text: voiceProblem ? `Nothing was recorded. ${voiceProblem}` : `Nothing was recorded. ${(err as Error).message}` });
     } finally {
