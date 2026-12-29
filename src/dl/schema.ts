@@ -219,6 +219,20 @@ export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
 /** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
 const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
+/** Removed shot-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed"] as const;
+/** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
+/** Removed film-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_FILM_FIELDS = ["endCard", "stageProfile"] as const;
+
+// Returns `obj` untouched when none of `keys` are present; otherwise returns a shallow copy with those keys deleted.
+function omitKeys(obj: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  if (!keys.some((key) => key in obj)) return obj;
+  const next: Record<string, unknown> = { ...obj };
+  for (const key of keys) delete next[key];
+  return next;
+}
 
 // True for retired saved `AnalogyInset` forms (missing/false `fullScreenHero`, or a still-image / non-video `src`).
 // Older films could carry these before non-hero and still-image modes were retired, so parsing drops them like other retired blocks.
@@ -234,20 +248,27 @@ function isRetiredAnalogyInset(block: unknown): boolean {
 // Strips dead legacy fields from a raw `AnalogyInset` block, returning the input untouched when none are present.
 function stripLegacyAnalogyInsetFields(block: unknown): unknown {
   if (!block || typeof block !== "object" || (block as { c?: unknown }).c !== "AnalogyInset") return block;
-  const record = block as Record<string, unknown>;
-  if (!LEGACY_ANALOGY_INSET_FIELDS.some((key) => key in record)) return block;
-  const cleaned: Record<string, unknown> = { ...record };
-  for (const key of LEGACY_ANALOGY_INSET_FIELDS) delete cleaned[key];
-  return cleaned;
+  return omitKeys(block as Record<string, unknown>, LEGACY_ANALOGY_INSET_FIELDS);
 }
 
-// Normalizes retired blocks, AnalogyInset forms/fields, and the "top-down" cameraAngle alias on a raw shot/clip.
+// Normalizes a raw theme object: maps the removed "top-down" alias to "flat" and strips retired theme keys.
+function normalizeLegacyTheme(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const stripped = omitKeys(obj, LEGACY_THEME_FIELDS);
+  if (stripped.cameraAngle !== "top-down") return stripped === obj ? raw : stripped;
+  return { ...stripped, cameraAngle: "flat" };
+}
+
+// Normalizes a raw shot (or layered animation clip payload): drops retired block kinds and retired AnalogyInset forms,
+// strips dead AnalogyInset and shot fields, and maps the removed "top-down" cameraAngle alias to "flat". A shot whose
+// only blocks were dropped shows the bare canvas (stage "none"), not an empty panel.
 export function dropLegacyBlocks(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const shot = raw as Record<string, unknown>;
-  let next: Record<string, unknown> | null = null;
-  if (shot.cameraAngle === "top-down") {
-    next = { ...shot, cameraAngle: "flat" };
+  let next = omitKeys(shot, LEGACY_SHOT_FIELDS);
+  if (next.cameraAngle === "top-down") {
+    next = next === shot ? { ...shot, cameraAngle: "flat" } : { ...next, cameraAngle: "flat" };
   }
   if (Array.isArray(shot.blocks)) {
     let blocksChanged = false;
@@ -263,27 +284,28 @@ export function dropLegacyBlocks(raw: unknown): unknown {
       blocks.push(cleaned);
     }
     if (blocksChanged) {
-      next = { ...(next ?? shot), blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+      next = { ...next, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
     }
   }
-  return next ?? raw;
+  return next === shot ? raw : next;
 }
 
-// Applies legacy shot, theme, and film-level normalizations to a raw film, for the paths that serve film.json unparsed.
+// Applies the single legacy film normalizer (film-level fields, theme, and every shot) for paths that read film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const film = raw as Record<string, unknown>;
-  const hasLegacyEndCard = "endCard" in film;
+  let next = omitKeys(film, LEGACY_FILM_FIELDS);
   const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
-  const themeChanged = nextTheme !== film.theme;
-  const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
-  const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
-  if (!hasLegacyEndCard && !themeChanged && !shotsChanged) return raw;
-  const next: Record<string, unknown> = { ...film };
-  if (hasLegacyEndCard) delete next.endCard;
-  if (themeChanged) next.theme = nextTheme;
-  if (shotsChanged) next.shots = shots;
-  return next as T;
+  if (nextTheme !== film.theme) {
+    next = next === film ? { ...film, theme: nextTheme } : { ...next, theme: nextTheme };
+  }
+  if (Array.isArray(film.shots)) {
+    const shots = film.shots.map(dropLegacyBlocks);
+    if (!shots.every((shot, i) => shot === (film.shots as unknown[])[i])) {
+      next = next === film ? { ...film, shots } : { ...next, shots };
+    }
+  }
+  return (next === film ? raw : next) as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -353,22 +375,6 @@ export const cameraAngleSchema = z.enum([
   "orbit",
 ]);
 
-/** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
-const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
-
-// Normalizes legacy theme fields ("top-down" -> "flat" and stripping retired keys) so older saved films still open cleanly.
-function normalizeLegacyTheme(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const obj = raw as Record<string, unknown>;
-  const hasTopDown = obj.cameraAngle === "top-down";
-  const hasRemoved = LEGACY_THEME_FIELDS.some((key) => key in obj);
-  if (!hasTopDown && !hasRemoved) return raw;
-  const next: Record<string, unknown> = { ...obj };
-  if (hasTopDown) next.cameraAngle = "flat";
-  for (const key of LEGACY_THEME_FIELDS) delete next[key];
-  return next;
-}
-
 export const themeSchema = z.preprocess(normalizeLegacyTheme, z.object({
   background: backgroundPresetSchema.optional(),
   cameraAngle: cameraAngleSchema.optional(),
@@ -397,9 +403,6 @@ export const captionPlacementByFormatSchema = z.object({
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
 export type CaptionPlacementByFormat = z.infer<typeof captionPlacementByFormatSchema>;
 
-/** The semantic metaphor cue a shot may carry, shared by the film shot and the layered shot payload. */
-export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-scale", "clock-gears", "rocket-launch", "character-throw", "glowing-cluster", "typing-cursor-quote", "custom"]);
-
 /** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
 export const MIN_SCENE_DURATION_SEC = 0.5;
 
@@ -420,8 +423,6 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   /** Legacy alias for position */
   startSec: z.number().min(0).optional(),
   dur: z.number().min(MIN_SCENE_DURATION_SEC).max(90),
-  /** Legacy alias for start */
-  inSec: z.number().min(0).optional(),
   /** Legacy alias for layer */
   track: z.number().int().min(0).max(10).optional(),
   stage: stageSchema,
@@ -441,17 +442,8 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
-  /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
-  ground: z.object({
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    label: z.string().min(1).max(80).optional(),
-  }).optional(),
-  /** Optional semantic metaphor cue for script-driven visual depictions. */
-  metaphor: metaphorSchema.optional(),
   /** Flag for visual pipeline B-roll generation */
   needsFootage: z.boolean().optional(),
-  /** Narration / speech playback speed multiplier (e.g. 1.0x, 1.25x, 1.5x) */
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 
@@ -923,10 +915,6 @@ export const filmBaseSchema = z.object({
    * this is present with a non-empty reason, and records the reason beside the render.
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
-  /**
-   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
-   */
-  stageProfile: z.enum(["kinetic-launch"]).optional(),
   /**
    * Opt-in creative direction mode. Default "canvas" keeps the continuous persistent-stage explainer contract.
    * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.

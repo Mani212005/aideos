@@ -75,7 +75,6 @@ test("DesignVisuals: async compile renders a concrete no-footage visual with sta
     { title: "Probe Visual Film", maxFootageShots: 0 },
   );
   const firstShot = result.film.shots[0];
-  assert.equal(firstShot.metaphor, undefined, "no half-wired custom SVG metaphor");
   assert.deepEqual(
     firstShot.blocks.map((b) => b.c),
     ["TextReveal"],

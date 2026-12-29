@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { blockSchema, cameraAngleSchema, dropLegacyFilmBlocks, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { validateFilmAudioAndAssets } from "../src/dl/validateFilm";
 import { designSpecSchema } from "./designSpec/spec";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
@@ -256,4 +257,88 @@ test("legacy theme fields: fontFamily, videoType and storyStyle are stripped on 
     assert.equal(key in ((dropLegacyFilmBlocks(withLegacyTheme).theme ?? {}) as Record<string, unknown>), false, `dropLegacyFilmBlocks strips ${key}`);
   }
   assert.equal(parsed.theme?.background, raw.theme?.background);
+});
+
+test("legacy shot and stageProfile fields are stripped on parse/read and no longer fail validation", () => {
+  const raw = loadFixtureFilm("fixture-canvas-a");
+  const legacyFilm = {
+    ...raw,
+    stageProfile: "kinetic-launch",
+    shots: raw.shots.map((shot, i) => ({
+      ...shot,
+      inSec: i * 4,
+      ground: { color: "#111111", label: "dark" },
+      metaphor: "clock-gears",
+      speed: 1.25,
+    })),
+  };
+  const parsed = validateFilmAudioAndAssets(legacyFilm);
+  assert.equal("stageProfile" in parsed, false, "parseFilm strips stageProfile");
+  for (const key of ["inSec", "ground", "metaphor", "speed"]) {
+    assert.equal(key in parsed.shots[0], false, `parseFilm strips shot.${key}`);
+  }
+  const unparsed = dropLegacyFilmBlocks(legacyFilm) as Record<string, unknown>;
+  assert.equal("stageProfile" in unparsed, false, "dropLegacyFilmBlocks strips stageProfile");
+  const unparsedShot = (unparsed.shots as Array<Record<string, unknown>>)[0];
+  for (const key of ["inSec", "ground", "metaphor", "speed"]) {
+    assert.equal(key in unparsedShot, false, `dropLegacyFilmBlocks strips shot.${key}`);
+  }
+
+  const parsedDesign = designSpecSchema.parse({
+    brief: { concept: "Legacy design with stageProfile" },
+    stageProfile: "kinetic-launch",
+    assets: [],
+    clips: [],
+  });
+  assert.equal("stageProfile" in parsedDesign, false, "designSpecSchema strips legacy stageProfile");
+});
+
+test("combined legacy film: all retired film, theme, shot, and AnalogyInset fields normalize identically across parse, read, and layered conversion", () => {
+  const raw = loadFixtureFilm("fixture-canvas-a");
+  const combinedLegacy = {
+    ...raw,
+    endCard: { headline: "Subscribe", cta: "Watch next", durationSec: 4 },
+    stageProfile: "kinetic-launch",
+    theme: {
+      ...raw.theme,
+      cameraAngle: "top-down",
+      fontFamily: "inter",
+      videoType: "explainer",
+      storyStyle: "script-metaphor",
+    },
+    shots: raw.shots.map((shot, i) => ({
+      ...shot,
+      cameraAngle: "top-down",
+      inSec: i * 4,
+      ground: { color: "#111111", label: "dark" },
+      metaphor: "clock-gears",
+      speed: 1.25,
+      blocks: i === 0
+        ? [{ c: "AnalogyInset", caption: "Retired still", src: "videos/demo/still.png", fullScreenHero: true }, ...shot.blocks]
+        : shot.blocks,
+    })),
+  };
+
+  const parsed = parseFilm(combinedLegacy);
+  const unparsed = dropLegacyFilmBlocks(combinedLegacy) as Record<string, unknown>;
+  assert.equal("endCard" in parsed, false);
+  assert.equal("stageProfile" in parsed, false);
+  assert.equal("endCard" in unparsed, false);
+  assert.equal("stageProfile" in unparsed, false);
+  assert.equal(parsed.theme?.cameraAngle, "flat");
+  assert.equal((unparsed.theme as Record<string, unknown>).cameraAngle, "flat");
+  for (const key of ["fontFamily", "videoType", "storyStyle"]) {
+    assert.equal(key in (parsed.theme ?? {}), false);
+    assert.equal(key in (unparsed.theme as Record<string, unknown>), false);
+  }
+  for (const key of ["inSec", "ground", "metaphor", "speed"]) {
+    assert.equal(key in parsed.shots[0], false);
+    assert.equal(key in (unparsed.shots as Array<Record<string, unknown>>)[0], false);
+  }
+  assert.equal(parsed.shots[0].cameraAngle, "flat");
+  assert.equal((unparsed.shots as Array<Record<string, unknown>>)[0].cameraAngle, "flat");
+  assert.deepEqual(parsed.shots[0].blocks, raw.shots[0].blocks);
+
+  const layered = validateLayeredFilm(convertFilmToLayeredFilm(parsed));
+  assert.equal(layered.theme?.cameraAngle, "flat");
 });

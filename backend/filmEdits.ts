@@ -38,7 +38,7 @@ type Bag = Record<string, unknown>;
 type Shot = Film["shots"][number];
 
 /** Fields that only a design writes: a film made from the script alone says nothing about them. */
-const DESIGN_FIELDS = new Set(["scene", "accent", "stageProfile", "direction", "plainGround"]);
+const DESIGN_FIELDS = new Set(["scene", "accent", "direction", "plainGround"]);
 const DESIGN_SHOT_FIELDS = new Set(["blocks", "stage"]);
 /** Fields AIDeos works out itself every time; nobody edits them. */
 const DERIVED_FIELDS = new Set(["id", "design", "endCardVoice"]);
