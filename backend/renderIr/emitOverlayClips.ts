@@ -4,9 +4,9 @@
  * its own Sequence, at its opacity, inside the end card's freeze and push: an image overlay is an `<img>` fitted inside 60% of the
  * frame on each axis (`object-fit: contain`, its natural aspect), scaled by its payload's `scale` about its centre, centred on its
  * fractional `x`, `y` point or, without one, centred across the frame with its bottom at 90% of the height. An image overlay
- * A text overlay sits in the same box: a headline (TextReveal), a kicker eyebrow, body copy, a caption-size label, a
- * lower-third card, or a standalone subtitle cue; the emitter lays its text out (`text`, given by the caller).
- * Pure functions; each image's bytes are read by the caller.
+ * becomes an `/11` image node in the overlay, over its pinned file. A text overlay sits in the same box: a headline (TextReveal),
+ * a kicker eyebrow, body copy, a caption-size label, a lower-third card, or a standalone subtitle cue; the emitter lays its text
+ * out (`text`, given by the caller). Pure functions; each image's bytes are read by the caller.
  * Inputs and outputs: a film, a format, its delivery numbers and an image prober -> the overlay group, its image assets and package
  * files.
  * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitTextReveal.ts (the text overlay's box), backend/renderIr/emitTypes.ts (the prober type).

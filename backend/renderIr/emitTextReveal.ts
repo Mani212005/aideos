@@ -238,13 +238,16 @@ function lowerThirdOverlayNodes(
   const minX = ctx.layout.margin.left;
   const maxX = Math.max(minX, ctx.width - ctx.layout.margin.right - cardW);
   const minY = ctx.layout.margin.top;
-  const maxY = Math.max(minY, ctx.height - ctx.layout.margin.bottom - cardH);
+  // Keep the lower-third card clear of the chapter rail's bottom scrim (emit.ts: margin.bottom * 0.5 + px(120)).
+  const railScrimH = ctx.film.production?.chapterRail === "off" ? 0 : ctx.layout.margin.bottom * 0.5 + px(120);
+  const bottomClearance = Math.max(ctx.layout.margin.bottom, railScrimH);
+  const maxY = Math.max(minY, ctx.height - bottomClearance - cardH);
   const cardX = clip.payload.x !== undefined
     ? Math.max(minX, Math.min(maxX, clip.payload.x * ctx.width - cardW / 2))
     : minX;
   const cardY = clip.payload.y !== undefined
     ? Math.max(minY, Math.min(maxY, clip.payload.y * ctx.height - cardH / 2))
-    : Math.max(minY, ctx.height - ctx.layout.margin.bottom - g * 2 - cardH);
+    : Math.max(minY, ctx.height - bottomClearance - g * 2 - cardH);
 
   const textX = cardX + padX + barW + barGap;
   const children: Node[] = [

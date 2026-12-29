@@ -617,8 +617,16 @@ test("lower-third, kicker and body text overlay clips emit valid native IR in bo
     });
     const all = nodes(ir.overlay);
     // Lower-third card has backdrop, left accent bar, accented title word (56px at 1080p) and subtitle (33.6px at 1080p)
-    assert.ok(all.some((n) => n.id === "overlay-clip-0-bg" && n.kind === "rect"));
+    const ltBg = all.find((n) => n.id === "overlay-clip-0-bg");
+    assert.ok(ltBg && ltBg.kind === "rect");
     assert.ok(all.some((n) => n.id === "overlay-clip-0-bar" && n.kind === "rect"));
+    // Lower-third card must sit strictly above the chapter rail's bottom scrim in both formats.
+    const rail = all.find((n) => n.id === "rail");
+    assert.ok(rail && rail.kind === "rail");
+    const bgBox = ltBg.placement[format]!;
+    const railBox = rail.placement[format]!;
+    const frameH = format === "long" ? 1080 : 1920;
+    assert.ok(bgBox.y + bgBox.h <= frameH - railBox.scrimHeight, `${format}: lower-third bottom (${bgBox.y + bgBox.h}) must clear rail scrim (${frameH - railBox.scrimHeight})`);
     const ltTitle = all.find((n) => n.id === "overlay-clip-0-title-w1-core");
     assert.ok(ltTitle && ltTitle.kind === "text" && ltTitle.color === "#635BFF");
     const ltSub = all.find((n) => n.id === "overlay-clip-0-sub-w0");
