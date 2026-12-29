@@ -29,6 +29,13 @@ import { shortAfterSave } from "./reel";
 import { registerBeatCommand } from "./cli";
 import { mapFrames, planBeats, type BeatPlanInput, type Span } from "./plan";
 import { encodeWav } from "../pcm";
+import { parseFilm } from "../../src/dl/schema";
+import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
+import { resolveCinemaTimeline } from "../cinema/cues";
+import { applyBeatTiming, beatDistances } from "./apply";
+import { applyCinemaBeatTiming, cinemaBeatDistances, withoutCinemaBeatTiming } from "./cinema";
+import { planCinema } from "../pipeline/cinema";
+import { REPO_ROOT } from "../paths";
 
 const FPS = 30;
 /** The package the test film lives in. */
@@ -297,4 +304,115 @@ test("the Short that follows the beat is left alone when somebody changed it mea
   writeReelFilm(SLUG, { ...short, title: "Changed meanwhile" });
   await assert.rejects(follow(), /the Short was changed meanwhile/);
   assert.equal(readReelFilm(SLUG)!.title, "Changed meanwhile");
+});
+
+test("Cinema: cut on the beat snaps manifest shot cuts to library music beats inside silences, works via aideos beat and planCinema, and reverses cleanly", async () => {
+  const cinemaSlug = "beat-cuts-cinema-test";
+  const pkg = path.join(getVideosDir(), cinemaSlug);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  try {
+    const fixtureDir = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
+    const baseManifest = loadCinemaManifest(path.join(fixtureDir, "manifest.json"));
+    const words = loadTimedWords(path.join(fixtureDir, "words.json"));
+    const musicItem = loadAudioLibrary().items.find((one) => one.id.startsWith("test-music-") && one.roles.includes("explain"))!;
+    assert.ok(musicItem, "expected a synthetic test-music item in the test audio library");
+    // Give the synthetic test track a steady 105 BPM beat (period ~0.571s) so cuts land cleanly inside pauses.
+    const beat = { bpm: 105, firstBeatSec: 0.14, heard: [[0, musicItem.durationSec]] };
+    fs.writeFileSync(beatFilePath(musicItem), JSON.stringify({ schema: "aideos.track-beat/1", item: musicItem.id, sha256: musicItem.sha256, beat }));
+
+    const longManifest = {
+      ...baseManifest,
+      id: cinemaSlug,
+      width: 1920,
+      height: 1080,
+      music: { source: "library" as const, track: musicItem.id, offsetSec: 0, gainDb: 0, chosenBy: "author" as const },
+    };
+
+    fs.mkdirSync(path.join(pkg, "cinema"), { recursive: true });
+    const wavPath = path.join(pkg, "voiceover.wav");
+    writeNarration(wavPath, words, 11.2);
+    fs.writeFileSync(path.join(pkg, "voiceover_words.json"), JSON.stringify({ words }, null, 2));
+    fs.writeFileSync(path.join(pkg, "cinema/manifest.json"), JSON.stringify(longManifest, null, 2));
+
+    // 1. Direct manifest-level beat timing: cuts snap onto beats inside silences and captions never move.
+    const beforeTl = resolveCinemaTimeline(longManifest, words);
+    const notes: string[] = [];
+    const timedManifest = await applyCinemaBeatTiming({
+      manifest: longManifest,
+      words,
+      narrationWavPath: wavPath,
+      format: "long",
+      onNote: (msg) => notes.push(msg),
+    });
+    assert.ok(timedManifest.beatTiming, `expected Cinema beatTiming record, got notes: ${notes.join("; ")}`);
+    const afterTl = resolveCinemaTimeline(timedManifest, words);
+    assert.notDeepEqual(
+      afterTl.shots.slice(1).map((s) => s.startFrame),
+      beforeTl.shots.slice(1).map((s) => s.startFrame),
+      "at least one Cinema shot cut must move onto the beat",
+    );
+    const landed = timedManifest.beatTiming.cuts.filter((c) => c.why === undefined);
+    assert.ok(landed.length >= 2, `expected at least 2 Cinema cuts on the beat, got ${JSON.stringify(timedManifest.beatTiming.cuts)}`);
+    for (const cut of landed) {
+      assert.ok(cut.offMs !== null && Math.abs(cut.offMs) <= 45, `cut ${cut.shot} off by ${cut.offMs} ms`);
+    }
+    for (const shot of afterTl.shots.slice(1)) {
+      const cutSec = shot.startFrame / longManifest.fps;
+      assert.ok(!words.some((w) => w.start < cutSec - 0.02 && w.end > cutSec + 0.02), `cut ${shot.id} at ${cutSec}s landed inside a spoken word`);
+    }
+    assert.deepEqual(afterTl.captions, beforeTl.captions, "Cinema captions remain locked to the voice");
+    // Reversing restores the exact manifest.
+    assert.deepEqual(withoutCinemaBeatTiming(timedManifest), longManifest);
+
+    // 2. Film-level applyBeatTiming / withoutBeatTiming / beatDistances (Studio path).
+    const cinemaFilm = parseFilm({
+      id: cinemaSlug,
+      title: "Cinema Beat Test",
+      fps: 30,
+      direction: "cinema",
+      accent: "#ff490c",
+      voiceover: { src: `videos/${cinemaSlug}/voiceover.wav`, durationSec: 11.2 },
+      chapters: ["Swap"],
+      canvas: { nodes: [{ id: "n1", label: "Base", x: 0, y: 0 }, { id: "n2", label: "Swap", x: 240, y: 0 }], edges: [{ from: "n1", to: "n2" }] },
+      shots: [{ id: "s1", dur: 11.2, look: "n1", move: "cut", stage: "none", blocks: [] }],
+    });
+    const filmNotes: string[] = [];
+    const timedFilm = await applyBeatTiming(setBeatCuts(cinemaFilm, true), "long", (m) => filmNotes.push(m));
+    assert.ok(timedFilm.beatTiming, `applyBeatTiming must succeed for Cinema film (${filmNotes.join("; ")})`);
+    assert.ok(timedFilm.cinema?.manifest, "applyBeatTiming stores updated Cinema manifest on film");
+    const dists = await beatDistances(timedFilm, "long");
+    assert.equal(dists.length, longManifest.shots.length - 1);
+    assert.deepEqual(dists, await cinemaBeatDistances({ manifest: timedManifest, words }));
+    const undoneFilm = withoutBeatTiming(timedFilm);
+    assert.equal(undoneFilm.beatTiming, undefined);
+    assert.deepEqual(undoneFilm.cinema?.manifest, longManifest);
+
+    // 3. CLI `aideos beat <slug> on` and `off` on a manifest-only Cinema package (no film.json).
+    const runBeatCli = async (state?: "on" | "off") => {
+      const program = new Command();
+      const say = console.log;
+      registerBeatCommand(program);
+      console.log = () => {};
+      try {
+        await program.parseAsync(state ? ["beat", cinemaSlug, state] : ["beat", cinemaSlug], { from: "user" });
+      } finally {
+        console.log = say;
+      }
+    };
+    await runBeatCli("on");
+    const onDisk = loadCinemaManifest(path.join(pkg, "cinema/manifest.json"));
+    assert.ok(onDisk.beatTiming, "aideos beat <slug> on wrote beatTiming to cinema/manifest.json");
+    await runBeatCli("off");
+    const offDisk = loadCinemaManifest(path.join(pkg, "cinema/manifest.json"));
+    assert.equal(offDisk.beatTiming, undefined, "aideos beat <slug> off restored cinema/manifest.json");
+    assert.deepEqual(offDisk, longManifest);
+
+    // 4. Pipeline planCinema honors production.cutOnBeat: "on".
+    const plan = await planCinema(cinemaSlug, "long", false, undefined, { direction: "cinema", cutOnBeat: "on" });
+    assert.ok(!("kind" in plan && plan.kind === "needs_input"), "planCinema returned a real CinemaPlan");
+    const plannedDisk = loadCinemaManifest(path.join(pkg, "cinema/manifest.json"));
+    assert.ok(plannedDisk.beatTiming, "planCinema with cutOnBeat: on snapped cinema/manifest.json cuts to the beat");
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
 });
