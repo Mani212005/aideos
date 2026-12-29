@@ -92,9 +92,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
     reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, frameLayout.label(14), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
-      // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
-      // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
-      // frames directory (Film.tsx overlays it on any stage), is refused above.
+      // A `none` stage draws no shot panel, so its blocks never reach the frame (the screenplay compiler leaves primitive blocks on such shots).
       continue;
     }
     if (heroBlockOf(shot)) continue;
