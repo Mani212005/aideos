@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
@@ -877,6 +878,7 @@ export const filmBaseSchema = z.object({
    * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.
    */
   direction: filmDirectionSchema.optional(),
+  effects: filmEffectsSchema.optional(),
   /** Optional authored edit transition list used by review to distinguish intentional cuts from pixel-diff noise. */
   declaredEdits: z.array(declaredEditSchema).optional(),
   /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */

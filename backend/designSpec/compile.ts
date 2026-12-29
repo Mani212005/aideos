@@ -68,15 +68,15 @@ function compileCamera(inputPoses: SpecCamera[], cues: Cues, errors: string[], s
       if (pose.easing) errors.push(`camera "${id}": the first pose has no move to arrive by, so remove its easing`);
     } else {
       // Dropping a shot can merge two identical holds without creating a camera jump.
-      if (cues.collapsed?.size && frame === prev.frame && pose.center[0] === prev.pose.center[0] && pose.center[1] === prev.pose.center[1] && pose.zoom === prev.pose.zoom) return;
+      if (cues.collapsed?.size && frame === prev.frame && pose.center[0] === prev.pose.center[0] && pose.center[1] === prev.pose.center[1] && pose.zoom === prev.pose.zoom && (pose.rotation ?? 0) === (prev.pose.rotation ?? 0)) return;
       if (frame <= prev.frame) {
         errors.push(`camera "${id}": cue "${pose.at}" is frame ${frame}, not after "${prev.id}" at frame ${prev.frame}; list poses in time order, each at least one frame apart`);
       } else {
         try {
           timeline.camera({
             id,
-            from: { center: { x: prev.pose.center[0], y: prev.pose.center[1] }, zoom: prev.pose.zoom },
-            to: { center: { x: pose.center[0], y: pose.center[1] }, zoom: pose.zoom },
+            from: { center: { x: prev.pose.center[0], y: prev.pose.center[1] }, zoom: prev.pose.zoom, rotation: prev.pose.rotation },
+            to: { center: { x: pose.center[0], y: pose.center[1] }, zoom: pose.zoom, rotation: pose.rotation },
             start: prev.frame,
             end: frame,
             ...(pose.easing ? { easing: pose.easing } : {}),
@@ -340,6 +340,7 @@ export function compileDesign(
       ...film,
       ...(spec.accent ? { accent: spec.accent } : {}),
       ...(spec.stageProfile ? { stageProfile: spec.stageProfile } : {}),
+      ...(spec.effects ? { effects: spec.effects } : {}),
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),
       scene,

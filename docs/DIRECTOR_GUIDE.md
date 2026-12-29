@@ -21,3 +21,35 @@
 **Decide the last image first.** Let it bring back something from the opening that now means more. End there, without a recap. If the film asks the viewer for something, make the request follow from this story, in words that no other film could end with.
 
 **Judge it like a stranger.** Go through the whole film before you reread your plan. Note what you felt and where you lost interest. Then follow only the pictures: is there still a story? Read only the words: do you still want to know? Compare it with your recent films. If it could be one of them, change it, unless the owner asked for that. Ask what false conclusion someone could reasonably draw, and fix the picture, comparison or gap that put it there. Rebuild the weakest moment first. Tell the owner what does not work yet, where and why, and what you could not see or hear yourself.
+
+### Camera roll and stage effects
+
+In design.json, add `rotation` in clockwise degrees to a camera pose. Omit it for zero roll. Add an optional `effects` object alongside `camera`. Studio and export draw the same tracks.
+
+```json
+{
+  "effects": {
+    "shutter": { "samples": 8, "angle": 180 },
+    "transition": { "kind": "fade", "direction": "in", "startFrame": 0, "durationFrames": 15, "color": "#122035" },
+    "particles": [{
+      "seed": 328, "count": 180, "startFrame": 0, "lifetimeFrames": 25,
+      "x": 960, "y": 960, "velocityX": 0, "velocityY": 0,
+      "spread": 42, "gravity": 0, "radius": 5, "color": "#FFCC69"
+    }],
+    "titles": [{
+      "text": "GO", "fromFrame": 0, "toFrame": 60,
+      "x": 0.5, "y": 0.5, "size": 0.17, "color": "#FFFAEF",
+      "glyphTracks": [{
+        "glyph": 1, "property": "y",
+        "keyframes": [{ "frame": 0, "value": 60, "ease": "expoOut" }, { "frame": 15, "value": 0 }]
+      }]
+    }]
+  }
+}
+```
+
+All frame numbers start at zero. A title disappears at `toFrame`. Its centre uses fractions of the frame and its size a fraction of the shorter side. Count shaped glyphs from zero in paint order. Animate x and y in pixels, rotation in degrees, scale or opacity. Give every keyframe except the last an ease.
+
+Particles move in scene units per frame. Gravity changes vertical speed each frame. A 2D shutter takes 2 to 16 samples over an angle up to 360 degrees. Captions, rail and end card stay sharp. One fade or wipe per film covers (out) or reveals (in) the stage beneath overlays.
+
+![Clockwise camera roll with moving letters and particles, sharp and blurred above, fade and wipe below](evidence/film-effects.jpg)

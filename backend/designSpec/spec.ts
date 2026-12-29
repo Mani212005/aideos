@@ -17,6 +17,7 @@
  */
 
 import { z } from "zod";
+import { filmEffectsSchema } from "../../src/dl/filmEffects";
 import { blockSchema } from "../../src/dl/schema";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
@@ -166,6 +167,8 @@ export const specCameraSchema = z.object({
   /** Where the camera looks, in the 1920 x 1920 scene. */
   center: vec2.refine(([x, y]) => x >= 0 && x <= SCENE_SIZE.w && y >= 0 && y <= SCENE_SIZE.h, "the camera looks at a point inside the scene"),
   zoom: z.number().min(0.5).max(4),
+  /** Clockwise roll in degrees. */
+  rotation: z.number().optional(),
   /** The named look-plan cast object this pose is meant to keep in focus. */
   focus: z.string().regex(/^[a-z0-9-]+$/).optional(),
   easing: z.enum(["linear", "expoOut", "expoIn", "expoInOut", "hold"]).optional(),
@@ -211,6 +214,7 @@ export const designSpecSchema = z.object({
   stageProfile: z.enum(["kinetic-launch"]).optional().meta({ deprecated: true }),
   /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
   direction: filmDirectionSchema.optional(),
+  effects: filmEffectsSchema.optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
    * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`
