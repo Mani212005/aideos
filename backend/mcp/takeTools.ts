@@ -88,7 +88,7 @@ function convertJpegToPng(jpegFile: string, tmpDir: string): string {
     );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`could not convert ${path.basename(jpegFile)} to PNG with ffmpeg: ${detail}`);
+    throw new Error(`could not convert ${path.basename(jpegFile)} to PNG with ffmpeg: ${detail}`, { cause: error });
   }
   const stats = fs.statSync(out);
   if (stats.size === 0 || stats.size > MAX_PICTURE_BYTES || !hasSignature(out, PNG_SIGNATURE)) {

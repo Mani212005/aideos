@@ -166,7 +166,7 @@ function assessAsset(slug: string, assetId: string, uses: AssetUse[], logs: Map<
   if (record.retired) return refuse("retired", `Asset ${name} is used in ${places} but it is retired (taken out of use). Take it out of the film.`, withRights);
   const files = assetFiles(assetId, record.extension, record.kind);
   const master = path.join(pkg, files.master);
-  let masterSha: string | null = null;
+  let masterSha: string | null;
   try {
     masterSha = fs.existsSync(master) ? cachedFileHash(master) : null;
   } catch {
