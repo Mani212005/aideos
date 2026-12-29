@@ -4,17 +4,11 @@
  * Used by: backend/cinema/lenses/index.ts, backend/cinema/runner.ts, and backend/cinema/lenses/lenses.test.ts.
  */
 
-import { expressive2DLens } from "./expressive-2d/runner";
 import { liveStageLens } from "./live-stage/runner";
-import { miniatureSetLens } from "./miniature-set/runner";
-import { paintersDeskLens } from "./painters-desk/runner";
 import type { LensAdapter, LensDescriptor } from "./types";
 
 const registry = new Map<string, LensAdapter<unknown>>([
   [liveStageLens.descriptor.id, liveStageLens as LensAdapter<unknown>],
-  [expressive2DLens.descriptor.id, expressive2DLens as LensAdapter<unknown>],
-  [miniatureSetLens.descriptor.id, miniatureSetLens as LensAdapter<unknown>],
-  [paintersDeskLens.descriptor.id, paintersDeskLens as LensAdapter<unknown>],
 ]);
 
 // Registers a custom or plugin LensAdapter dynamically by its descriptor ID.

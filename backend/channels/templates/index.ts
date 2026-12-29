@@ -8,7 +8,6 @@ import { findStyleRecipe } from "../../../src/styleRecipes";
 import {
   CHANNEL_LENSES,
   CHANNEL_SCHEMA_VERSION,
-  CHANNEL_STUB_LENSES,
   CHANNEL_TEMPLATE_IDS,
   assertValidChannelSlug,
   parseChannelProfile,
@@ -48,7 +47,6 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     identityMode: "multi-style-lab",
     description: "Experimental lab channel where each film picks its own visual world, lens, and craft style.",
     visual: {
-      // live-stage, not the miniature-set stub: the default must be a lens that renders.
       defaultLens: "live-stage",
       allowedLenses: [...CHANNEL_LENSES],
       cadence: "cinema-30",
@@ -79,11 +77,12 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     identityMode: "signature-world",
     description: "Painterly watercolor horror and mystery stories with held-frame cadence and deliberate atmospheric silences.",
     visual: {
-      defaultLens: "painters-desk",
-      allowedLenses: ["painters-desk", "darkroom"],
+      defaultLens: "live-stage",
+      allowedLenses: [...CHANNEL_LENSES],
       cadence: "on-2s",
       darkroomPreset: "watercolor-paper",
       visualBibleDir: "visual-bible",
+      defaultRecipe: "obsidian-blueprint",
     },
     audio: {
       voiceProvider: "vcd",
@@ -109,7 +108,7 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     description: "Structured engineering explainers built on clean diagrams, crisp typography, and steady narration pacing.",
     visual: {
       defaultLens: "live-stage",
-      allowedLenses: ["live-stage", "expressive-2d", "miniature-set"],
+      allowedLenses: [...CHANNEL_LENSES],
       cadence: "cinema-30",
       darkroomPreset: "clean",
       visualBibleDir: "visual-bible",
@@ -164,10 +163,9 @@ export function createProfileFromTemplate(
   const validSlug = assertValidChannelSlug(slug);
   const base = CHANNEL_TEMPLATES[templateId];
   const defaultLens = overrides.defaultLens ?? base.visual.defaultLens;
-  if (CHANNEL_STUB_LENSES.includes(defaultLens)) {
+  if (!(CHANNEL_LENSES as readonly string[]).includes(defaultLens)) {
     throw new Error(
-      `Lens "${defaultLens}" is a stub that always throws, so it cannot be a channel's default lens. ` +
-        `Choose live-stage, expressive-2d or painters-desk; it can stay in the allowed lenses.`,
+      `Unsupported lens "${defaultLens}". Choose one of: ${CHANNEL_LENSES.join(", ")}.`,
     );
   }
   const allowedLenses = base.visual.allowedLenses.includes(defaultLens)
