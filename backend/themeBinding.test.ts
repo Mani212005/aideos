@@ -128,7 +128,7 @@ test("themeBinding: the agent briefs hand over the chosen accent and never prese
 
 test("themeBinding: a recompile keeps the chosen theme instead of replacing it with the defaults", async () => {
   const { script, segments, durations } = twoBeats();
-  const chosen = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Themed", textOnly: true, maxFootageShots: 0, theme: { background: "blueprint", accent: "#00E5FF" } });
+  const chosen = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Themed", textOnly: true, theme: { background: "blueprint", accent: "#00E5FF" } });
   assert.equal(chosen.film.accent, "#00E5FF");
   assert.equal(chosen.film.theme?.background, "blueprint");
   assert.equal(chosen.film.theme?.accent, "#00E5FF");
@@ -185,7 +185,7 @@ test("themeBinding: a look plan accent compiled into a film never becomes the us
   const { script, segments, durations } = twoBeats();
   const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed/design/look.json"), "utf8")));
   const teal = { ...plan, film: { ...plan.film, palette: { ...plan.film.palette, accent: "#00E5FF" } } } as typeof plan;
-  const compiled = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Unthemed", textOnly: true, maxFootageShots: 0, lookPlan: teal });
+  const compiled = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Unthemed", textOnly: true, lookPlan: teal });
   assert.equal(compiled.film.accent, "#00E5FF");
   assert.equal(compiled.film.theme?.accentChosen, undefined);
   assert.equal(boundTheme(compiled.film), null);
@@ -210,7 +210,7 @@ test("themeBinding: a design build binds the accent in the current film.json, no
   fs.cpSync(path.join(getVideosDir(), "speculative-decoding-designed"), dir, { recursive: true });
   try {
     fs.rmSync(path.join(dir, "design/look.json"), { force: true });
-    const purple = { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF", accentChosen: true };
+    const purple = { background: "smooth-dark", accent: "#635BFF", accentChosen: true };
     const active = { ...JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8")), id: slug, accent: "#635BFF", theme: purple };
     fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(active));
     const base = { ...active, accent: ORANGE, theme: { ...purple, accent: ORANGE } };
@@ -238,11 +238,11 @@ test("themeBinding: a bound film on a background that is not a dialog theme is n
 
 test("themeBinding: with no chosen theme and no look plan accent, a compile falls back to the default theme's accent, never purple", async () => {
   const { script, segments, durations } = twoBeats();
-  const plain = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Plain", textOnly: true, maxFootageShots: 0 });
+  const plain = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Plain", textOnly: true });
   assert.equal(plain.film.accent, DEFAULT_PROJECT_ACCENT);
   assert.notEqual(plain.film.accent, "#635BFF");
   assert.equal(boundTheme(plain.film), null);
-  const purple = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Purple", textOnly: true, maxFootageShots: 0, theme: { background: "paper-white", accent: "#635BFF" } });
+  const purple = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Purple", textOnly: true, theme: { background: "paper-white", accent: "#635BFF" } });
   assert.equal(purple.film.accent, "#635BFF", "a user-chosen purple is kept");
   assert.deepEqual(boundTheme(purple.film), { background: "paper-white", accent: "#635BFF" });
 });

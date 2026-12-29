@@ -1,7 +1,7 @@
 # File Description: Offline what-if of ducking transition effects under speech on a delivered mix, measured with the same clarity metrics.
 # Inputs and outputs: delivered mp4 + narration wav + film.json + effect cache dir (decoded in memory) -> JSON of before/after clarity per duck depth.
 # Used by: run by hand when judging narration clarity.
-# Rule simulated: only effects whose audio/library.json roles include "transition" are ducked under speech.
+# Rule simulated: only effects whose src/dl/audio/library.json roles include "transition" are ducked under speech.
 # Run: python3 -I scripts/speech_clarity/simulate_effect_duck.py <label> <mix.mp4> <voice.wav> <film.json> <effectCacheDir> [...]
 import glob
 import json
@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from measure_mix import band_powers, db, decode, separate_voice, sii_index, stoi  # noqa: E402
 
 HOLD_SEC, PRE_DUCK_SEC, FPS = 0.6, 0.25, 30
-LIBRARY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "audio", "library.json")
+LIBRARY_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "dl", "audio", "library.json"
+)
 
 
 # Returns the library item ids whose roles include "transition", the only effects the mixer ducks under speech.

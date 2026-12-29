@@ -10,7 +10,7 @@ Checks and types enforce most rules, and their messages explain them. This file 
 
 ## Before you write
 - One door for each kind of file. Read and write a film only through `backend/pipeline/filmStore.ts`, and find its folder with `backend/videoPackageLoader.ts`. Never build a path under `videos/` yourself.
-- `videos/` holds the owner's private films. Never commit them, copy them into tests or let a test touch them. Tests use `test_fixtures/`.
+- `videos/` holds the owner's private films. Never commit them, copy them into tests or let a test touch them. Tests use `backend/testSupport/fixtures/`.
 - Extend the one that exists: `backend/scriptIntake.ts` parses screenplays, `runProduction` in `backend/pipeline/run.ts` makes films, `backend/exportGate/` decides whether a film is finished, `src/dl/captionPlacement.ts` places captions, `src/dl/fullScreenHeroLayout.ts` owns the safe areas.
 - A command, a Studio route and an MCP tool only translate. The rule lives in one function that all of them call.
 - Check the shape of data where it comes in, then trust it.

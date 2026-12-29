@@ -198,13 +198,17 @@ function titleSpot({ x, y, position }: Extract<EditOp, { op: "add_text_overlay" 
   return { x: Math.min(0.7, Math.max(0.15, x ?? 0.5)), y: Math.min(0.9, Math.max(0.1, height ?? 0.5)) };
 }
 
-/** Adjusts the clip's source range and records its playback speed. */
+/** Adjusts the clip's source range and records playback speed for video/audio clips. */
 function retimeClip(clip: Clip, factor: number): Clip {
-  return {
-    ...clip,
-    end: round3(clip.start + (clip.end - clip.start) / factor),
-    payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
-  };
+  const end = round3(clip.start + (clip.end - clip.start) / factor);
+  if (clip.kind === "video" || clip.kind === "audio") {
+    return {
+      ...clip,
+      end,
+      payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
+    };
+  }
+  return { ...clip, end };
 }
 
 /**
@@ -272,42 +276,6 @@ function applySingleOp(
           lowerThird: true,
           accentWord: op.accentWord,
         },
-        opacity: 1,
-        volume: 1,
-      };
-
-      working = {
-        ...working,
-        clips: [...working.clips, newClip],
-      };
-      break;
-    }
-
-    case "add_slide": {
-      const dur = round3(op.endSec - op.startSec);
-      if (dur <= 0) throw new Error(`Invalid slide duration: start=${op.startSec}, end=${op.endSec}`);
-      const layerId = "layer-slide-overlay";
-      working = ensureLayerExists(working, layerId, "Slide Overlays", 12);
-
-      const clipId = `clip-slide-${Date.now().toString(36)}-${shortId()}`;
-      const newClip: Clip = {
-        id: clipId,
-        layerId,
-        position: round3(op.startSec),
-        start: 0,
-        end: dur,
-        kind: "animation",
-        payload: {
-          shotId: `shot-slide-${shortId()}`,
-          stage: "anchor",
-          look: "n1",
-          move: "cut",
-          drift: false,
-          zoom: 1,
-          visualDirection: op.visualDirection || "Slide graphic",
-          blocks: [],
-          ...(op.sceneSpec ? { sceneSpec: op.sceneSpec } : {}),
-        } as any,
         opacity: 1,
         volume: 1,
       };

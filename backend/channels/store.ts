@@ -14,9 +14,7 @@ import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
 import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
-  CHANNEL_FALLBACK_LENS,
   CHANNEL_TEMPLATE_IDS,
-  CHANNEL_STUB_LENSES,
   assertValidChannelSlug,
   parseChannelProfile,
   type ChannelLens,
@@ -39,6 +37,8 @@ export interface ResolvedChannelDefaults {
   silenceToleranceSec: number;
   /** The lens the channel really uses: its saved default, or live-stage when the saved default is a stub. */
   lens: ChannelLens;
+  /** The channel's default Darkroom finishing preset for Cinema renders when a manifest does not set its own. */
+  darkroomPreset: ChannelProfile["visual"]["darkroomPreset"];
   /** The tested recipe a film on this channel is proposed with by default, or null when the channel allows none (the legacy channel default). */
   defaultRecipe: StyleRecipe | null;
   /** Plain-language notices about the profile (for example a saved stub default lens that was replaced). */
@@ -153,16 +153,9 @@ export function initChannelProfile(
   return { profile, channelDir, profilePath, visualBibleDir };
 }
 
-// Returns the lens a channel really uses: a saved stub default (an older multi-style-lab profile) falls back to live-stage.
+// Returns the lens a channel uses (always live-stage after removed lenses are normalized on read).
 export function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
-  const saved = profile.visual.defaultLens;
-  if (!CHANNEL_STUB_LENSES.includes(saved)) return { lens: saved };
-  return {
-    lens: CHANNEL_FALLBACK_LENS,
-    notice:
-      `channel "${profile.slug}" names "${saved}" as its default lens, a stub that always throws; using "${CHANNEL_FALLBACK_LENS}" instead. ` +
-      `Fix the profile with: aideos channel init ${profile.slug} --template <template> --lens ${CHANNEL_FALLBACK_LENS} --force`,
-  };
+  return { lens: profile.visual.defaultLens };
 }
 
 // Lists the tested recipes a channel allows: those whose lens is in the channel's allowed lenses.
@@ -211,6 +204,7 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     allowSilencePauses: profile.audio.allowSilencePauses,
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
     lens,
+    darkroomPreset: profile.visual.darkroomPreset,
     defaultRecipe: channelDefaultRecipe(profile),
     notices: notice ? [notice] : [],
   };

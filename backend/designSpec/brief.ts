@@ -25,7 +25,7 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
-import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
+import { flatGroundAllowed, productionCaptionsOff, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
 import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
@@ -47,6 +47,11 @@ function insetRegionNote(): string {
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
   const greys = LOCKED_PALETTE.filter((hex) => hex !== "#635BFF").join(", ");
+  if (!singleAccentPalette(film)) {
+    return chosen
+      ? `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use the chosen \`${chosen.accent}\` accent on "${boundThemeName(chosen.background)}"). Pictures may have any colour.`
+      : `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use \`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
+  }
   if (!chosen) return `- Colours in SVG and cards: ${greys}, any other grey, and one accent (\`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
   return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Only the owner changes it, in the Look lens of the editor. Pictures may have any colour.`;
 }
@@ -100,7 +105,7 @@ ${beats}
 ${captionLine(film)}
 - Headline cards are drawn across the middle, about y 860 to 1060 in the wide film.
 - A shot staged \`"inset"\` shows one device beside the scene, in a fixed region (${insetRegionNote()}, with the camera at rest). Keep artwork out of it while that shot plays.
-- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.
+- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.${requiresExplainerPace(film.production) ? "" : " A fixed camera is allowed (omit `camera` or repeat one pose)."}
 
 ## Drawing
 

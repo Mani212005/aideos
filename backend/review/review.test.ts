@@ -211,7 +211,7 @@ const word = (text: string, left: number, top: number, width: number, height: nu
 
 test("ocr: monospace counter pixels retain their actual digits", { skip: !HAVE_FFMPEG || !HAVE_TESSERACT }, async () => {
   for (const [fixture, expected] of [["2500", "2,500"], ["30000", "30,000"]]) {
-    const image = path.resolve(__dirname, `../../test_fixtures/ocr/monospace-${fixture}.png`);
+    const image = path.resolve(__dirname, `../testSupport/fixtures/ocr/monospace-${fixture}.png`);
     const decoded = spawnSync("ffmpeg", ["-v", "error", "-i", image, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"], { maxBuffer: 3 * 1024 * 1024 });
     assert.equal(decoded.status, 0, decoded.stderr?.toString());
     const words = await ocrFrame(decoded.stdout, 1080, 1920);
@@ -596,7 +596,7 @@ test("source: entering scene targets hold initial opacity and SVG assets stay vi
 });
 
 test("source: the designed fixture package loads its plan and per-shot scene facts", () => {
-  const packageDir = path.join(process.cwd(), "test_fixtures/packages/speculative-decoding-designed");
+  const packageDir = path.join(process.cwd(), "backend/testSupport/fixtures/packages/speculative-decoding-designed");
   const loaded = loadFilmFacts(path.join(packageDir, "film.json"));
   assert.equal(loaded.facts.lookPlan?.schema, "aideos.look/1");
   assert.equal(loaded.facts.planShots?.length, loaded.film.shots.length);

@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the YouTube numbers: reading the official answers, storing them in the film's package, weighting click rate, and refusing to refresh without a connection. The sample answers in test_fixtures/youtube/ follow the formats Google documents; nothing here signs in or touches the network.
+ * File Description: Tests for the YouTube numbers: reading the official answers, storing them in the film's package, weighting click rate, and refusing to refresh without a connection. The sample answers in backend/testSupport/fixtures/youtube/ follow the formats Google documents; nothing here signs in or touches the network.
  * Inputs and outputs: sample answers through a stand-in connection -> stored records and summaries.
  * Used by: bun run test (the captain asked for this feature to be tested with recorded sample data).
  */
@@ -18,7 +18,7 @@ const FILM = "youtube-numbers-test";
 const VIDEO = "SampleVid01";
 
 // One sample answer from the fixtures folder.
-const sample = (name: string) => fs.readFileSync(path.join(__dirname, "../../test_fixtures/youtube", name), "utf8");
+const sample = (name: string) => fs.readFileSync(path.join(__dirname, "../testSupport/fixtures/youtube", name), "utf8");
 
 // A stand-in for YouTube that answers from the samples and remembers every request.
 function standIn(options: { hasJob?: boolean; reports?: unknown[]; empty?: boolean; brokenReach?: boolean } = {}): { connection: YoutubeConnection; asked: string[] } {

@@ -172,8 +172,15 @@ function metalMetrics(bin: MetalBinaryInfo, stderrText: string, frameCount: numb
   };
 }
 
-// Starts ffmpeg reading raw RGBA frames on stdin plus the WAV, encoding an H.264/AAC MP4; the caller wires its events.
-function spawnMp4Encoder(width: number, height: number, fps: number, audioWavPath: string, outMp4Path: string): ChildProcessByStdio<Writable, null, Readable> {
+// Starts ffmpeg reading raw RGBA frames on stdin plus the WAV, encoding an H.264/AAC MP4 (with an optional single-pass video filter); the caller wires its events.
+function spawnMp4Encoder(
+  width: number,
+  height: number,
+  fps: number,
+  audioWavPath: string,
+  outMp4Path: string,
+  videoFilter?: string,
+): ChildProcessByStdio<Writable, null, Readable> {
   return spawn(
     "ffmpeg",
     [
@@ -194,6 +201,7 @@ function spawnMp4Encoder(width: number, height: number, fps: number, audioWavPat
       "0:v:0",
       "-map",
       "1:a:0",
+      ...(videoFilter ? ["-vf", videoFilter] : []),
       "-c:v",
       "libx264",
       "-preset",
@@ -339,19 +347,19 @@ export async function renderFrames(
   });
 }
 
-// Streams rendered frames directly into ffmpeg alongside a master WAV to produce an H.264/AAC MP4.
+// Streams rendered frames directly into ffmpeg alongside a master WAV to produce an H.264/AAC MP4 in one pass.
 export async function renderFramesToMp4(
   frames: readonly PackedFrame[],
   audioWavPath: string,
   outMp4Path: string,
-  options: RenderStageOptions & { fps: number },
+  options: RenderStageOptions & { fps: number; videoFilter?: string },
 ): Promise<RenderStageMetrics> {
   fs.mkdirSync(path.dirname(outMp4Path), { recursive: true });
   const backend = resolveStageBackend(options.backend ?? "auto");
 
   if (backend === "software") {
     const stream = softwareFrames(frames, options);
-    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps);
+    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps, options.videoFilter);
     return stream.metrics();
   }
 
@@ -361,7 +369,7 @@ export async function renderFramesToMp4(
   return new Promise((resolve, reject) => {
     const stageProc = spawnMetalStage(bin, { rawPath: options.atlasRawPath, meta: options.atlasMeta }, options.width, options.height);
 
-    const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path);
+    const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path, options.videoFilter);
 
     let stageStderr = "";
     let ffStderr = "";
@@ -431,9 +439,10 @@ function encodeRgbaStreamToMp4(
   width: number,
   height: number,
   fps: number,
+  videoFilter?: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const ff = spawnMp4Encoder(width, height, fps, audioWavPath, outMp4Path);
+    const ff = spawnMp4Encoder(width, height, fps, audioWavPath, outMp4Path, videoFilter);
 
     let stderr = "";
     ff.stderr.on("data", (c: Buffer) => {

@@ -1,9 +1,11 @@
 /**
- * File Description: The support check of the Render IR emitter: lists, without any SVG source, Three-stage data or measuring, every reason a film cannot be drawn natively in a format (`nativeSupport`), so a caller can fall back to Remotion before any work is done. It asks every block, stage, audio and overlay emitter for its refusals: the block kinds the emitter lays out, generated identifiers that the IR forbids, a caption or a column too wide, Body copy with a character whose line breaks are not measured, the soundtrack, the footage and the overlay clips.
+ * File Description: The support check of the Render IR emitter: lists, without any SVG source, Three-stage data or measuring, every reason a film cannot be drawn in a format (`nativeSupport`) before any render work starts. It asks every block, stage, audio and overlay emitter for its refusals: unsupported block kinds, generated identifiers that the IR forbids, a caption or a column too wide, Body copy with unsupported characters, the soundtrack, the footage and the overlay clips.
  * Inputs and outputs: a Film and a format -> the list of reasons it is not supported (empty means no known film-only refusal; failures that need SVG source, evaluated Three-stage data, generated IR or the native measurer still surface during preparation).
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts, backend/renderIr/emit.ts (re-exported for its other callers) and the emitter tests.
  */
 import { type Film } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import type { EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
 import { buildTimeline } from "../../src/dl/camera";
@@ -20,8 +22,6 @@ import { isSimpleBlock, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCar
 import { stage3dCarryReasons } from "./emitStage3d";
 import { nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { analogyInsetReasons, heroBlockOf } from "./emitFootage";
-import { videoClipReasons } from "./emitClipLanes";
-import { overlayClipReasons } from "./emitOverlayClips";
 import { audioReasons } from "./emitAudio";
 import { bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
 import { tokenStripTooWide } from "./emitTokenStrip";
@@ -70,10 +70,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const emptyChapters = chaptersWithoutScenes(film);
   if (emptyChapters) reasons.push(emptyChapters);
-  // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
-  reasons.push(...videoClipReasons(film));
-  // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
-  reasons.push(...overlayClipReasons(film));
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage
   // (P2.4d) Film.tsx draws the texture too, but the scene's ground plane paints the opaque theme canvas over the whole frame,
@@ -81,7 +77,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = layoutFor(frameSize.width, frameSize.height);
-  const captions = film.subtitles !== false && film.captions !== "off";
+  const captions = !filmCaptionsOff(film) && !filmLaneState(film).isHidden(CONVERTED_LAYER_IDS.subtitles);
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
     const shot = t.shot;
@@ -91,25 +87,22 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
     reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, frameLayout.label(14), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
-      // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
-      // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
-      // frames directory (Film.tsx overlays it on any stage), is refused above.
+      // A `none` stage draws no shot panel, so its blocks never reach the frame (the screenplay compiler leaves primitive blocks on such shots).
       continue;
     }
     if (heroBlockOf(shot)) continue;
     if (shot.stage === "inset") {
-      // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one never parses and
-      // Remotion cannot render it either: there is nothing to draw.
-      if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels in a node-graph film (no scene) are not a valid film (the film schema keeps the inset stage for scene films), so Remotion cannot render one either`);
-      if (shot.blocks.length === 0) reasons.push(`shot ${shot.id}: a stage "inset" panel with no block is not measured against Remotion yet`);
-      if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs" && b.c !== "Distribution" && b.c !== "MatrixGrid" && b.c !== "VectorSpace")) reasons.push(`shot ${shot.id}: stage "inset" panels hold only a StatCounter, a TokenStrip, a LayerStack, a Plot, a ScaleBar, an AttentionArcs, a Distribution, a MatrixGrid or a VectorSpace natively`);
-    } else if (shot.stage !== "frame" && shot.stage !== "anchor") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are not drawn natively`);
+      // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one has nothing to draw.
+      if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels are only valid on scene films, not a node-graph film (no scene)`);
+      if (shot.blocks.length === 0) reasons.push(`shot ${shot.id}: a stage "inset" panel with no block is not supported`);
+      if (shot.blocks.some((b) => b.c !== "StatCounter" && b.c !== "TokenStrip" && b.c !== "LayerStack" && b.c !== "Plot" && b.c !== "ScaleBar" && b.c !== "AttentionArcs" && b.c !== "Distribution" && b.c !== "MatrixGrid" && b.c !== "VectorSpace")) reasons.push(`shot ${shot.id}: stage "inset" panels only support StatCounter, TokenStrip, LayerStack, Plot, ScaleBar, AttentionArcs, Distribution, MatrixGrid or VectorSpace`);
+    } else if (shot.stage !== "frame" && shot.stage !== "anchor") reasons.push(`shot ${shot.id}: stage "${shot.stage}" panels are not supported`);
     // P2.4: an `anchor` panel (the panel that grows out of the node a node-graph shot looks at, or out of a scene film's frame) is
     // drawn natively, its box, fade and content frame by frame as Film.tsx lays them out, clipped by a `/12` group clip.
     // P2.5a to P2.5f and P2.8a to P2.8d measured each block in the panel's centred flex column; the column solver
     // (emitColumn.ts) lays any number of them out in any order (a column too tall for its panel is refused when emitted).
     for (const block of shot.blocks) {
-      if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt with a character outside printable ASCII is not measured against Chrome`);
+      if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt must use printable ASCII characters only`);
     }
     for (const block of shot.blocks) {
       const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block, frameLayout.type("caption").fontSize) : undefined;
@@ -136,12 +129,12 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       }
     }
     for (const block of shot.blocks) {
-      if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are Phase 2`);
+      if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are not supported`);
       const size = block.c === "Body" ? bodySizes(frameLayout) : undefined;
-      if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no measured Chrome advance size`);
+      if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no supported font size`);
       const unmeasured = block.c === "Body" ? firstUnmeasuredBodyChar(block.text) : undefined;
       if (unmeasured !== undefined) {
-        reasons.push(`shot ${shot.id}: Body copy character ${JSON.stringify(unmeasured)} is not a measured character; only printable ASCII, whose line breaks were measured against Chrome (lineBreaks.ts), is drawn natively`);
+        reasons.push(`shot ${shot.id}: Body copy character ${JSON.stringify(unmeasured)} is not supported; only printable ASCII characters are supported`);
       }
     }
   }

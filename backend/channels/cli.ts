@@ -125,7 +125,7 @@ export function registerChannelCommands(program: Command): void {
     .requiredOption("--template <template>", `built-in template (${CHANNEL_TEMPLATE_IDS.join("|")})`)
     .option("--name <displayName>", "human-readable channel display name")
     .option("--description <text>", "short description of the channel")
-    .option("--lens <lens>", `override default visual lens (${CHANNEL_LENSES.join("|")}); miniature-set is a stub and cannot be the default`)
+    .option("--lens <lens>", `override default visual lens (${CHANNEL_LENSES.join("|")})`)
     .option("--recipe <id>", `default tested style recipe a film is proposed with (${STYLE_RECIPE_IDS.join("|")})`)
     .option("--cadence <cadence>", `override frame cadence (${CHANNEL_CADENCES.join("|")})`)
     .option("--darkroom <preset>", `override darkroom preset (${CHANNEL_DARKROOM_PRESETS.join("|")})`)

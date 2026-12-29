@@ -5,10 +5,11 @@
  */
 
 import path from "node:path";
+import { parseFilm, type Film } from "../../src/dl/schema";
 import type { Scene } from "../../src/dl/scene/types";
 import { stagedEntryClips, type SvgAnimationTimeline } from "../../src/dl/scene/svgAnimation";
 
-export const DIAGRAM_SVG = path.resolve("test_fixtures/svg/pipeline_diagram.svg");
+export const DIAGRAM_SVG = path.resolve("backend/testSupport/fixtures/svg/pipeline_diagram.svg");
 
 /** Builds the demo timeline: nodes stage in, edges draw on, a token travels, a caption lands. */
 export function makeDemoTimeline(): SvgAnimationTimeline {
@@ -67,4 +68,42 @@ export function makeDemoScene(): Scene {
     ],
     actors: [],
   };
+}
+
+/** Wraps a demo scene in a minimal Film manifest so the native Render IR emitter can emit and render it. */
+export function makeDemoFilm(scene: Scene = makeDemoScene()): Film {
+  return parseFilm({
+    schemaVersion: "1.0.0",
+    id: scene.sceneId,
+    title: "SVG Movie Demo",
+    fps: scene.fps,
+    accent: "#FF6B00",
+    theme: { background: "paper-white", fontFamily: "geist", accent: "#FF6B00" },
+    chapters: ["Pipeline"],
+    canvas: {
+      nodes: [
+        { id: "a", label: "a", x: 0, y: 0, w: 100, h: 60 },
+        { id: "b", label: "b", x: 200, y: 0, w: 100, h: 60 },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    },
+    captions: "off",
+    subtitles: false,
+    scene: scene as unknown as Record<string, unknown>,
+    shots: [
+      {
+        id: "demo",
+        ch: "Pipeline",
+        dur: Math.max(9, scene.durationFrames / scene.fps),
+        stage: "none",
+        look: "all",
+        move: "cut",
+        drift: false,
+        zoom: 1,
+        scriptText: "Pipeline diagram animation demo.",
+        speed: 1,
+        blocks: [],
+      },
+    ],
+  });
 }

@@ -43,19 +43,16 @@ export interface ResolvedContact {
 }
 
 /** Resolved audio cue event bound to exact sample and frame coordinates. */
-export interface ResolvedAudioCue {
+interface ResolvedAudioCue {
   id: string;
   kind: CinemaAudioCue["kind"];
   /** The library role a foley cue plays. */
-  role?: string;
+  role: string;
   timeSec: number;
   frame: number;
   sample: number;
   gain: number;
   pan: number;
-  durationSec?: number;
-  midi?: number;
-  direction?: 1 | -1;
   sourceCue: CueRef;
 }
 
@@ -407,9 +404,6 @@ export function resolveCinemaTimeline(
       sample: Math.round(timeSec * sampleRate),
       gain: a.gain,
       pan: a.pan,
-      durationSec: a.durationSec,
-      midi: a.midi,
-      direction: a.direction,
       sourceCue: a.cue,
     };
   });

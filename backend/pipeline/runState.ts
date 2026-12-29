@@ -14,7 +14,7 @@ import { packageDir } from "./filmStore";
 import { applyStageEvent } from "./runMachine";
 import { processAlive } from "../proc";
 import { productionControlsSchema, type ProductionControls } from "../../src/dl/productionControls";
-import { PRODUCTION_STAGES, ProductionError, type BrollClip, type RenderedOutput, type RunState, type StageRecord } from "./types";
+import { PRODUCTION_STAGES, ProductionError, type RenderedOutput, type RunState, type StageRecord } from "./types";
 
 const STATES = new Set(["pending", "running", "done", "failed", "needs_input"]);
 
@@ -45,14 +45,6 @@ function validOutput(value: unknown): value is RenderedOutput {
     typeof output.fps === "number" && typeof output.durationSec === "number" && typeof output.sizeBytes === "number";
 }
 
-// Confirms a persisted B-roll clip has every field required by resume consumers.
-function validBrollClip(value: unknown): value is BrollClip {
-  const clip = value as Partial<BrollClip> | null;
-  return typeof clip === "object" && clip !== null && typeof clip.shotId === "string" && typeof clip.prompt === "string" &&
-    typeof clip.path === "string" && typeof clip.staticPath === "string" && typeof clip.durationSec === "number" &&
-    typeof clip.width === "number" && typeof clip.height === "number";
-}
-
 /** Persists run state atomically so a kill mid-write never leaves a torn file. */
 export function saveRunState(state: RunState): void {
   state.updatedAt = new Date().toISOString();
@@ -78,17 +70,22 @@ export interface LoadedRunState { state: RunState; notices: string[] }
  */
 export function loadRunState(slug: string, title: string, runId: string): LoadedRunState {
   const file = runStatePath(slug);
-  const empty = (): RunState => ({ slug, title, updatedAt: new Date().toISOString(), stages: [], brollClips: [], outputs: [] });
+  const empty = (): RunState => ({ slug, title, updatedAt: new Date().toISOString(), stages: [], outputs: [] });
   const notices: string[] = [];
   if (!fs.existsSync(file)) return { state: empty(), notices };
 
   let parsed: RunState | null = null;
   try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as RunState;
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    const rawStages = Array.isArray(raw.stages)
+      ? raw.stages.filter((item) => !(typeof item === "object" && item !== null && (item as { stage?: unknown }).stage === "broll"))
+      : null;
     if ((raw.production === undefined || productionControlsSchema.safeParse(raw.production).success) &&
-      Array.isArray(raw.stages) && raw.stages.every(validRecord) &&
-      Array.isArray(raw.outputs) && raw.outputs.every(validOutput) &&
-      Array.isArray(raw.brollClips) && raw.brollClips.every(validBrollClip)) parsed = raw;
+      rawStages !== null && rawStages.every(validRecord) &&
+      Array.isArray(raw.outputs) && raw.outputs.every(validOutput)) {
+      const { brollClips: _legacyBrollClips, ...rest } = raw;
+      parsed = { ...(rest as unknown as RunState), stages: rawStages };
+    }
   } catch {
     parsed = null;
   }

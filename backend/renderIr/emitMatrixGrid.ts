@@ -19,9 +19,9 @@ const MONO = "mono-400";
 
 /** Why a MatrixGrid is not drawn natively, or undefined when it is: ragged rows, or label text outside printable ASCII. */
 export function matrixGridProblem(block: MatrixGridBlock): string | undefined {
-  if (block.values.some((row) => row.length !== block.values[0].length)) return "MatrixGrid rows of different lengths are not measured against Chrome";
+  if (block.values.some((row) => row.length !== block.values[0].length)) return "MatrixGrid rows must all have the same length";
   const label = [block.rowLabel, block.colLabel, block.valueLabel].find((t) => t !== undefined && !/^[\x20-\x7e]*$/.test(t));
-  return label === undefined ? undefined : `MatrixGrid label ${JSON.stringify(label)} holds a character outside printable ASCII, which is not measured against Chrome`;
+  return label === undefined ? undefined : `MatrixGrid label ${JSON.stringify(label)} holds a character outside printable ASCII, which is not supported`;
 }
 
 /** The geometry of one MatrixGrid: its items' sizes, the row's total width and height. */

@@ -1,15 +1,14 @@
 /**
  * File Description: Node-side loader that reads a scene's SVG assets off disk for rendering.
- * SceneView is a pure browser-safe component, so the filesystem half of asset resolution lives
- * here: this module turns a Scene into the svgSources map SceneView renders from, and fails loudly
- * with the asset path in the message when an asset is missing or will not parse.
- * Pictures (raster assets) are checked against their pinned file and given a file:// URL for still renders.
- * Inputs and outputs: asset directory and scene manifest -> loaded and validated SVG asset sources and picture URLs.
- * Used by: backend/nativeRenderer.ts, test_fixtures/stillTalking/buildFilm.ts and the scene tests.
+ * The scene compiler and Render IR emitter stay free of filesystem reads, so this module turns a
+ * Scene into the svgSources map and declared element-id index they need, failing loudly with the
+ * asset path in the message when an asset is missing or will not parse.
+ * Pictures (raster assets) are checked against their pinned file on disk.
+ * Inputs and outputs: asset directory and scene manifest -> loaded and validated SVG asset sources and element ids.
+ * Used by: backend/nativeRenderer.ts, backend/testSupport/fixtures/stillTalking/buildFilm.ts and the scene tests.
  */
 
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import { parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
@@ -25,17 +24,15 @@ export interface LoadSceneAssetsOptions {
 }
 
 export interface LoadedSceneAssets {
-  /** SVG source text keyed by the asset's svgSource path, as SceneView expects. */
+  /** SVG source text keyed by the asset's svgSource path, as the Render IR emitter expects. */
   svgSources: Record<string, string>;
   /** Element ids declared by each asset's document, keyed by assetId, for compile validation. */
   elementIdsByAssetId: Record<string, string[]>;
-  /** A file:// URL for each picture, keyed by its raster src, as SceneView's `rasterUrls` (still renders). */
-  rasterUrls: Record<string, string>;
   /** Assets that could not be loaded, when strict is disabled; `svgSource` names the picture file for a picture. */
   problems: Array<{ assetId: string; svgSource: string; message: string }>;
 }
 
-/** Reads every environment asset of a scene into the source map and id index SceneView needs. */
+/** Reads every environment asset of a scene into the source map and id index rendering needs. */
 export function loadSceneAssets(
   scene: Scene,
   options: LoadSceneAssetsOptions = {},
@@ -43,7 +40,6 @@ export function loadSceneAssets(
   const strict = options.strict !== false;
   const svgSources: Record<string, string> = {};
   const elementIdsByAssetId: Record<string, string[]> = {};
-  const rasterUrls: Record<string, string> = {};
   const problems: LoadedSceneAssets["problems"] = [];
 
   const assets: EnvironmentAsset[] = [];
@@ -61,7 +57,6 @@ export function loadSceneAssets(
         continue;
       }
       elementIdsByAssetId[asset.assetId] = rasterElementIds(asset);
-      rasterUrls[asset.raster.src] = pathToFileURL(resolveRepoAssetPath(asset.raster.src)).href;
       continue;
     }
     if (!asset.svgSource) continue;
@@ -88,5 +83,5 @@ export function loadSceneAssets(
     }
   }
 
-  return { svgSources, elementIdsByAssetId, rasterUrls, problems };
+  return { svgSources, elementIdsByAssetId, problems };
 }

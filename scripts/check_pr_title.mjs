@@ -7,7 +7,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Allowed Conventional Commit types matching the repository's commit history and cliff.toml. */
+/** Allowed Conventional Commit types matching the repository's commit history and config/cliff.toml. */
 export const ALLOWED_PR_TYPES = [
   "feat",
   "fix",

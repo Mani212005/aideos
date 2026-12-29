@@ -49,9 +49,9 @@ public/gpu_robot_arm/
 *.mp4
 *.mov
 # The footage fixture's two synthetic lavfi clips (no personal footage; see its footage/README.md)
-!/test_fixtures/packages/footage-hero/footage/*.mp4
+!/backend/testSupport/fixtures/packages/footage-hero/footage/*.mp4
 # The imported-footage fixture's two synthetic lavfi clips (see its footage/README.md)
-!/test_fixtures/packages/imported-footage/footage/*.mp4
+!/backend/testSupport/fixtures/packages/imported-footage/footage/*.mp4
 # The three small clips of the front page, made with aideos (see editor/front/README.md)
 !/editor/front/assets/film/*.mp4
 
@@ -87,5 +87,5 @@ examples/*/footage/
 # Python bytecode
 __pycache__/
 
-# Local state of the Cloudflare CLI (wrangler.jsonc).
+# Local state of the Cloudflare CLI (deploy/wrangler.jsonc).
 .wrangler/

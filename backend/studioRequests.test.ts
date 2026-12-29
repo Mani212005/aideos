@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { ask } from "../editor/src/state/ask";
 import { buildScenes, speakScript, storeScript, takeRecording } from "../editor/src/state/narration";
 import {
-  cancelAgent, changeSoundtrack, cinemaLookTests, cinemaProject, cinemaShotRender, designOverview, postDesignAction, listAssets, previewTrack, reelOf, saveAssetConsent, setAssetPreviews, startFootage, tagAsset, uploadAsset, uploadMedia, youtubeStep,
+  cancelAgent, changeSoundtrack, cinemaLookTests, cinemaProject, cinemaShotRender, designOverview, postDesignAction, listAssets, previewTrack, reelOf, saveAssetConsent, setAssetPreviews, tagAsset, uploadAsset, uploadMedia, youtubeStep,
 } from "../editor/src/state/panelRequests";
 import { getReadyToFollow } from "../editor/src/utils/followVoice";
 import { startFilm } from "../editor/src/state/startFilm";
@@ -75,7 +75,6 @@ const places: Place[] = [
   { name: "panel.reelOf (build)", call: () => reelOf("demo", true), own: (s) => `Reel request failed (${s}).` },
   { name: "panel.changeSoundtrack", call: () => changeSoundtrack("demo", {}) },
   { name: "panel.previewTrack", call: () => previewTrack("song") },
-  { name: "panel.startFootage", call: () => startFootage({}), },
   { name: "panel.uploadMedia", call: () => uploadMedia("a.png", "AAAA"), own: () => "Upload failed" },
   { name: "panel.cancelAgent", call: () => cancelAgent() },
   { name: "panel.designOverview", call: () => designOverview("demo", new AbortController().signal) },
@@ -131,11 +130,6 @@ test("startFilm names a good answer without a film by its status", async () => {
 
 test("postDesignAction says its reason before its error text", async () => {
   assert.equal(await sentence({ kind: "json", status: 400, body: { reason: "Not ready.", error: "Bad." } }, () => postDesignAction("demo", {})), "Not ready.");
-});
-
-test("startFootage counts ok: false in a good answer as a refusal", async () => {
-  assert.equal(await sentence({ kind: "json", status: 200, body: { ok: false } }, () => startFootage({})), noAnswer(200));
-  assert.equal(await sentence({ kind: "json", status: 200, body: { ok: false, error: "No GPU." } }, () => startFootage({})), "No GPU.");
 });
 
 test("speakScript hands a refusal that cannot be read back as an answer, and says the other cases", async () => {

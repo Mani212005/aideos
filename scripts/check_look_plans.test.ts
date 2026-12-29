@@ -14,9 +14,9 @@ import { spawnSyncBounded } from "../backend/proc";
 import { committedLookPlans, lookPlanProblems } from "./check_look_plans";
 
 test("every plan in the fixture packages is found and parses", () => {
-  const packages = path.join(REPO_ROOT, "test_fixtures/packages");
-  const onDisk = fs.readdirSync(packages).map((name) => `test_fixtures/packages/${name}/design/look.json`).filter((file) => fs.existsSync(path.join(REPO_ROOT, file)));
-  assert.ok(onDisk.includes("test_fixtures/packages/speculative-decoding-designed/design/look.json"));
+  const packages = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages");
+  const onDisk = fs.readdirSync(packages).map((name) => `backend/testSupport/fixtures/packages/${name}/design/look.json`).filter((file) => fs.existsSync(path.join(REPO_ROOT, file)));
+  assert.ok(onDisk.includes("backend/testSupport/fixtures/packages/speculative-decoding-designed/design/look.json"));
   const found = committedLookPlans();
   for (const file of onDisk) assert.ok(found.includes(file), file);
   assert.deepEqual(lookPlanProblems(found), []);
@@ -25,7 +25,7 @@ test("every plan in the fixture packages is found and parses", () => {
 test("a wrong treatment, broken JSON and no plan at all are problems", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-look-plans-"));
   try {
-    const plan = fs.readFileSync(path.join(REPO_ROOT, "test_fixtures/packages/speculative-decoding-designed/design/look.json"), "utf8");
+    const plan = fs.readFileSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/speculative-decoding-designed/design/look.json"), "utf8");
     fs.writeFileSync(path.join(root, "good.json"), plan);
     fs.writeFileSync(path.join(root, "wrong.json"), plan.replace('"treatment": "scene"', '"treatment": "sceen"'));
     fs.writeFileSync(path.join(root, "broken.json"), "{");

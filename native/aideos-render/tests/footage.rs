@@ -15,7 +15,7 @@ use skia_safe::{AlphaType, ColorType, ImageInfo};
 /// The footage-hero fixture package's clip directory.
 fn fixture_clip(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test_fixtures/packages/footage-hero/footage")
+        .join("../../backend/testSupport/fixtures/packages/footage-hero/footage")
         .join(name)
 }
 

@@ -4,13 +4,51 @@
  * Used by: backend/cinema/darkroom/index.ts, all Lens runners, and backend/cinema/lenses/lenses.test.ts.
  */
 
+/** Ordered list of supported Darkroom finishing preset ids. */
+export const DARKROOM_PRESET_IDS = [
+  "clean",
+  "35mm-warm",
+  "watercolor-paper",
+  "noir-grain",
+  "chalk-board",
+] as const;
+
 /** Named Darkroom finishing presets unifying mixed-lens shots in color, grain, and vignette/halation. */
-export type DarkroomPresetId =
-  | "clean"
-  | "35mm-warm"
-  | "watercolor-paper"
-  | "noir-grain"
-  | "chalk-board";
+export type DarkroomPresetId = (typeof DARKROOM_PRESET_IDS)[number];
+
+/** Values accepted in cinema/manifest.json `darkroom`: any preset or explicit "none" to turn off a channel default. */
+export const DARKROOM_MANIFEST_VALUES = ["none", ...DARKROOM_PRESET_IDS] as const;
+
+/** Per-film Darkroom setting in a Cinema manifest or CLI flag. */
+export type DarkroomManifestChoice = (typeof DARKROOM_MANIFEST_VALUES)[number];
+
+/** Where a film's effective Darkroom finish came from. */
+type DarkroomSource = "film" | "channel" | "none";
+
+/** Effective Darkroom finish applied to preview and export, plus where it came from. */
+export interface ResolvedDarkroomFinish {
+  preset: DarkroomPresetId | null;
+  source: DarkroomSource;
+  channelDefault: DarkroomPresetId | null;
+}
+
+// Resolves the concrete Darkroom finish for a film: an explicit manifest choice (including "none") always wins over the channel default.
+export function resolveDarkroomFinish(
+  manifestChoice: DarkroomManifestChoice | undefined,
+  channelDefault?: DarkroomPresetId,
+): ResolvedDarkroomFinish {
+  const inherited = channelDefault ?? null;
+  if (manifestChoice === "none") {
+    return { preset: null, source: "film", channelDefault: inherited };
+  }
+  if (manifestChoice !== undefined) {
+    return { preset: manifestChoice, source: "film", channelDefault: inherited };
+  }
+  if (inherited !== null) {
+    return { preset: inherited, source: "channel", channelDefault: inherited };
+  }
+  return { preset: null, source: "none", channelDefault: null };
+}
 
 /** Metadata describing one Darkroom finishing preset. */
 export interface DarkroomPresetSpec {

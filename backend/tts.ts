@@ -274,8 +274,8 @@ function createSayBackend(voice: string): TtsBackend {
 }
 
 /**
- * Silent placeholder sized from the word count. Exists so tests and CI can exercise the
- * assembly, timing and film-build code paths with no model download and no network.
+ * Silent placeholder sized from the word count. Produces silence (never an audible synthesized tone)
+ * so offline tests and CI can exercise assembly, timing, and film-build paths with no model download.
  */
 function createToneBackend(): TtsBackend {
   return {
@@ -284,15 +284,7 @@ function createToneBackend(): TtsBackend {
     async synthesize(text: string): Promise<Float32Array> {
       const words = text.split(/\s+/).filter(Boolean).length || 1;
       const seconds = Math.max(0.4, (words / 150) * 60);
-      const length = Math.round(seconds * PCM_SAMPLE_RATE);
-      const samples = new Float32Array(length);
-      // A quiet, slowly modulated tone: non-silent so silence trimming has something
-      // to keep, but never mistaken for narration by a listener.
-      for (let i = 0; i < length; i++) {
-        const t = i / PCM_SAMPLE_RATE;
-        samples[i] = 0.05 * Math.sin(2 * Math.PI * 180 * t) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 1.7 * t));
-      }
-      return samples;
+      return new Float32Array(Math.round(seconds * PCM_SAMPLE_RATE));
     },
   };
 }

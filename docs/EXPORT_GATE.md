@@ -44,9 +44,9 @@ The first four checks hold only where they are asked for. A channel asks with a 
 
 | Export | When | On a problem |
 | --- | --- | --- |
-| Canvas: `aideos render`, `aideos reel`, `film`, `direct`, `produce`, Studio Export | In the render job (`backend/renderJob.ts`), before a frame is drawn: the sound is mixed by the native mixer the export uses | The job fails with the sentences |
+| Canvas: `aideos render`, `aideos reel`, `film`, `direct`, Studio Export | In the render job (`backend/renderJob.ts`), before a frame is drawn: the sound is mixed by the native mixer the export uses | The job fails with the sentences |
 | Canvas on the farm | At submission (`scripts/farm.ts`) | Nothing is queued |
-| Cinema: `film`, `direct`, `produce` | On the draft (what it already breaks is printed, and a final export is refused), then on the rendered video with its stems | The run fails; `export-gate.json` beside the video holds the report |
+| Cinema: `film`, `direct` | On the draft (what it already breaks is printed, and a final export is refused), then on the rendered video with its stems | The run fails; `export-gate.json` beside the video holds the report |
 | `aideos cinema render` | After the render | The report is printed; the command makes a proof, not a finished film |
 | `aideos all-check` | Every round | The round does not pass |
 
@@ -64,4 +64,4 @@ A passing canvas export records the report in `<video>.render.json` under `gate`
 
 - The director prompt and both briefs ask for these rules.
 - Canvas: the default effects put one on every visual event (`backend/defaultSoundtrack.ts`), and an impact on the first event of the opening.
-- Cinema: effects are mixed against the voice, not the music. Before, they were held 18 dB under the voice together with the music, and most could not be heard. Every cut, camera move and contact gets recorded foley automatically, leveled under the speech; `score.autoCutSwish` no longer adds a synth swish (owner, 2026-12-24).
+- Cinema: effects are mixed against the voice, not the music. Before, they were held 18 dB under the voice together with the music, and most could not be heard. Every cut, camera move and contact gets recorded foley automatically, leveled under the speech (owner, 2026-12-24).

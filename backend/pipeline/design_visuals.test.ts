@@ -53,7 +53,7 @@ test("DesignVisuals: async compile produces a schema-valid film locked to the na
     SCRIPT,
     segments,
     shotDurations,
-    { title: "Probe Visual Film", maxFootageShots: 0 },
+    { title: "Probe Visual Film" },
   );
   assert.equal(result.film.shots.length, shotDurations.length);
   result.film.shots.forEach((shot, i) => {
@@ -72,10 +72,9 @@ test("DesignVisuals: async compile renders a concrete no-footage visual with sta
     SCRIPT,
     segments,
     shotDurations,
-    { title: "Probe Visual Film", maxFootageShots: 0 },
+    { title: "Probe Visual Film" },
   );
   const firstShot = result.film.shots[0];
-  assert.equal(firstShot.metaphor, undefined, "no half-wired custom SVG metaphor");
   assert.deepEqual(
     firstShot.blocks.map((b) => b.c),
     ["TextReveal"],
@@ -96,7 +95,7 @@ test("DesignVisuals: async compile authors Plot blocks when the narration suppor
     SCRIPT,
     segments,
     shotDurations,
-    { title: "Probe Visual Film", maxFootageShots: 0, deviceCaller },
+    { title: "Probe Visual Film", deviceCaller },
   );
   const withPlot = result.film.shots.filter((s) => s.blocks.some((b) => b.c === "Plot"));
   assert.ok(withPlot.length > 0, "heuristic Plot choice must author Plot blocks");
@@ -112,7 +111,7 @@ test("DesignVisuals: async compile keeps visual directions off screen copy", asy
     SCRIPT,
     segments,
     shotDurations,
-    { title: "Probe Visual Film", maxFootageShots: 0 },
+    { title: "Probe Visual Film" },
   );
   const rendered = result.film.shots.flatMap((s) =>
     s.blocks.flatMap((b) => ("text" in b && typeof b.text === "string" ? [b.text] : [])),
@@ -128,53 +127,6 @@ test("DesignVisuals: async compile refuses a mismatched narration spine", async 
     () => compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, { title: "Probe" }),
     /narration beat/,
   );
-});
-
-function footageScript(middleBeat: string): string {
-  return `## 0:00 - The Rat
-[VISUAL] A grey cartoon rat sniffing a wedge of cheese
-[NARRATION] Think of a language model like a curious rat.
-
-## 0:05 - Middle
-${middleBeat}
-
-## 0:10 - Tokens
-[VISUAL] The sentence splits into token chips, one per token
-[NARRATION] It reads text as a strip of tokens.
-`;
-}
-
-test("DesignVisuals: async compile keeps footage beats around a StatCounter or Text beat schema-valid", async () => {
-  const { segments, shotDurations } = spine([4, 4, 4]);
-  const cases = [
-    {
-      name: "no-copy",
-      middle: `[VISUAL] A big counter climbs to 70 billion\n[NARRATION] This one has seventy billion parameters.`,
-      checkMiddle: (kinds: string[]) => assert.deepEqual(kinds, [], "no-copy beat stays empty"),
-    },
-    {
-      name: "StatCounter",
-      middle: `[VISUAL] A big counter climbs to 70 billion\n[ON SCREEN] 70B parameters\n[NARRATION] This one has seventy billion parameters.`,
-      checkMiddle: (kinds: string[]) => assert.ok(kinds.includes("StatCounter"), `expected StatCounter on beat 2, got ${kinds.join(", ")}`),
-    },
-    {
-      name: "Text",
-      middle: `[VISUAL] A clean framing diagram\n[ON SCREEN] Clear framing\n[NARRATION] A calm explanation keeps the whole picture readable.`,
-      checkMiddle: (kinds: string[]) => assert.deepEqual(kinds, ["TextReveal"], `expected TextReveal on beat 2, got ${kinds.join(", ")}`),
-    },
-  ];
-  for (const c of cases) {
-    const result = await compileFilmFromScreenplayAsync(
-      footageScript(c.middle),
-      segments,
-      shotDurations,
-      { title: "Footage Probe", maxFootageShots: 2 },
-    );
-    const firsts = result.film.shots.map((s) => s.blocks[0]?.c);
-    assert.equal(firsts[0], "AnalogyInset", `${c.name}: beat 1 must be footage`);
-    c.checkMiddle(result.film.shots[1].blocks.map((b) => b.c));
-    assert.equal(firsts[2], "AnalogyInset", `${c.name}: beat 3 must be footage`);
-  }
 });
 
 test("DesignVisuals: a device the narration does not carry falls back to the on-screen copy", () => {
@@ -206,7 +158,7 @@ test("DesignVisuals: a StatCounter shows exactly the narrated number, never anot
 [NARRATION] It launched in 1977 and it has never once come back home.
 `;
   const { segments, shotDurations } = spine([6, 6]);
-  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Latency", maxFootageShots: 0 });
+  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Latency" });
   const counter = result.film.shots[0].blocks.find((b) => b.c === "StatCounter") as { to: number; suffix?: string; label: string } | undefined;
   assert.ok(counter, "a readable percentage becomes a counter");
   assert.equal(counter.to, 40);
@@ -225,7 +177,7 @@ test("DesignVisuals: a beat with no on-screen copy never carries a lone device",
 [NARRATION] Every one of those layers refines what the previous stack of layers produced.
 `;
   const { segments, shotDurations } = spine([6, 8]);
-  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Depth", maxFootageShots: 0 });
+  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Depth" });
   const bare = result.film.shots[1];
   assert.ok(!bare.blocks.some((b) => b.c === "LayerStack"), "a device needs a headline to sit under");
   assert.notEqual(bare.stage, "anchor");
@@ -235,10 +187,6 @@ test("DesignVisuals: a beat with no on-screen copy never carries a lone device",
 test("DesignVisuals: shot visuals are only recorded for beats that could take a device", async () => {
   const script = `## 0:00 - Mixed (mixed)
 
-[VISUAL] B-roll: a drop of water falling in near darkness.
-[ON SCREEN] Water
-[NARRATION] A single drop of water falls through the dark.
-
 [ON SCREEN] Short beat
 [NARRATION] Brief.
 
@@ -247,8 +195,7 @@ test("DesignVisuals: shot visuals are only recorded for beats that could take a 
 [ON SCREEN] Eligible
 [NARRATION] This beat has copy and a duration a device could hold.
 `;
-  const { segments, shotDurations } = spine([5, 2, 6, 6]);
-  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Mixed", maxFootageShots: 1 });
-  assert.equal(result.film.shots[0].needsFootage, true, "precondition: beat 1 is footage");
-  assert.deepEqual([...result.shotVisuals.keys()], ["beat-04"]);
+  const { segments, shotDurations } = spine([2, 6, 6]);
+  const result = await compileFilmFromScreenplayAsync(script, segments, shotDurations, { title: "Mixed" });
+  assert.deepEqual([...result.shotVisuals.keys()], ["beat-03"]);
 });

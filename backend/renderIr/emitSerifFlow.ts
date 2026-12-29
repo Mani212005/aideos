@@ -36,9 +36,9 @@ const MEASURED_SERIF_CHAR = /^[\x20-\x7e]*$/;
  * Chrome's UAX 14 breaker may wrap inside it.
  */
 export function serifTextProblem(what: string, text: string): string | undefined {
-  if (!MEASURED_SERIF_CHAR.test(text)) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored serif is the latin subset and font fallback is off)`;
+  if (!MEASURED_SERIF_CHAR.test(text)) return `${what} holds a character outside printable ASCII, which is not supported (the vendored serif is the latin subset without font fallback)`;
   const word = text.split(/\s+/).find((w) => w.length > 1 && /[-/]/.test(w));
-  if (word !== undefined) return `${what} word ${JSON.stringify(word)} holds a hyphen or slash, inside which Chrome may break the line (only breaks at spaces are measured)`;
+  if (word !== undefined) return `${what} word ${JSON.stringify(word)} holds a hyphen or slash; serif line breaking only breaks at spaces`;
   return undefined;
 }
 

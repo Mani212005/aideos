@@ -5,7 +5,7 @@
  * identity stable between frames. Has zero Node runtime imports so it runs in Remotion's browser
  * bundle and in Node tests alike.
  * Inputs and outputs: raw SVG XML string -> parsed SvgDocument element tree.
- * Used by: src/dl/scene/SceneView.tsx, backend/sceneKit/svg.ts, backend/scene/loadSceneAssets.ts, the SVG device emitters in backend/renderIr.
+ * Used by: backend/sceneKit/svg.ts, backend/scene/loadSceneAssets.ts, the SVG device emitters in backend/renderIr.
  */
 
 /** A single parsed SVG element: tag name, attributes, text content and children. */

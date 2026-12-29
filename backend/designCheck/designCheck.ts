@@ -27,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { filmCaptionsOff, filmDirection, flatGroundAllowed, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
 import { boundTheme, DEFAULT_SYSTEM_ACCENT, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
@@ -51,7 +52,6 @@ import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
 import { checkGround, checkPictures } from "./pictures";
-import { filmDirection, flatGroundAllowed } from "../../src/dl/productionControls";
 import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -167,15 +167,18 @@ function checkAsset(asset: EnvironmentAsset, film: Film, chosenAccent: string | 
   if (embeddedRaster) {
     findings.push({ rule: "static-art", severity: "error", where, message: "embeds a raster image; a picture is allowed only as a declared picture asset (design.json `pictures`), never inside SVG artwork, so its pixels are checked and pinned." });
   }
-  const foreign = chosenAccent ? foreignAccentColours(text, chosenAccent) : [];
+  const lockedPalette = singleAccentPalette(film);
+  const foreign = chosenAccent && lockedPalette ? foreignAccentColours(text, chosenAccent) : [];
   if (foreign.length) {
     findings.push({ rule: "accent", severity: "error", where, message: `draws with ${foreign.join(", ")}, the design system's default purple, but the user chose ${chosenAccent} for this project; recolour it to ${chosenAccent}.` });
   }
-  const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
-    !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
-  );
-  if (off.length) {
-    findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+  if (lockedPalette) {
+    const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
+      !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
+    );
+    if (off.length) {
+      findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+    }
   }
 }
 
@@ -353,13 +356,15 @@ function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, 
   };
 }
 
-// Checks the scene camera keyframes for valid speed limits and motion.
-function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignCheckContext["cameraTargets"] = []): void {
+// Checks the scene camera keyframes for valid speed limits and (when explainer pace is active) motion.
+function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignCheckContext["cameraTargets"] = [], requireMove = true): void {
   if (!scene.camera || !scene.camera.keyframes || scene.camera.keyframes.length === 0) return;
   const kfs = [...scene.camera.keyframes].sort((a, b) => a.frame - b.frame);
   if (kfs.length < 2) {
-    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves (needs at least two keyframes)." });
-    return;
+    if (requireMove) {
+      findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves (needs at least two keyframes)." });
+      return;
+    }
   }
   
   let hasMove = false;
@@ -387,7 +392,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     }
   }
   
-  if (!hasMove) {
+  if (!hasMove && requireMove) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves." });
     return;
   }
@@ -505,7 +510,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     const compiled = result.errors.length === 0 ? compileScene(scene, { clockMs: 0 }) : undefined;
     const stageTimes = compiled ? formats.map((format) => ({ format, timeline: stageTimeline(film, format, { compiled }) })) : [];
-    const hasCaptions = film.captions !== "off" && film.subtitles !== false;
+    const hasCaptions = !filmCaptionsOff(film);
     const defaultCaptionFormats = formats.filter((format) =>
       hasCaptions && film.shots.some((shot) => resolveCaptionPlacement(film, format, shot.id).source === "default"));
     const projections = context.collapsedClips?.length && result.errors.length === 0 ? formats.map((format) => {
@@ -541,12 +546,13 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     if (flatGroundAllowed(film.production) && filmDirection(film) !== "cinema") findings.push(...checkGround(film, scene, undefined, formats).filter((f) => f.severity === "warning"));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
     if (compiled) findings.push(...checkPictureComposition(film, scene, compiled, formats));
-    checkCamera(scene, findings, context.cameraTargets);
+    const explainerPace = requiresExplainerPace(film.production);
+    checkCamera(scene, findings, context.cameraTargets, explainerPace);
     checkPlannedChanges(film, scene, context.lookPlan, findings);
     // The inset rule reads the compiled scene, which only exists when the scene itself is valid.
     if (compiled) {
       for (const { format, timeline } of stageTimes) {
-        if (film.production?.tempo !== "free") for (const hold of timeline.holds) findings.push({
+        if (explainerPace) for (const hold of timeline.holds) findings.push({
           rule: "stage-hold", severity: "error", where: `${format} / shot ${hold.shots.join(", ")}`,
           message: `story picture holds unchanged from ${hold.start.toFixed(2)}s to ${hold.end.toFixed(2)}s (${(hold.end - hold.start).toFixed(2)}s; max ${STORY_HOLD_MAX_SEC}s). Animate a visible stage element or move the camera during this hold.`,
         });

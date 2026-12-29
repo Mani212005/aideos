@@ -19,6 +19,7 @@ import {
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { wantsBeatCuts } from "../beatTiming/record";
 import { resolveChannelDefaults } from "../channels/store";
+import type { DarkroomPresetId } from "../cinema/darkroom/presets";
 import type { DesignFilmOptions } from "../designSpec/designer";
 import { environment } from "../env";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
@@ -52,13 +53,14 @@ export interface SettledProductionRequest {
   forced: Set<ProductionStage>;
   mode: DesignMode;
   delivery: DesignFilmOptions & { mode: DesignMode; skipAgent: boolean };
-  wantsBroll: boolean;
   runId: string;
   owner: RunOwner;
   state: RunState;
   previousOutputs: RenderedOutput[];
   channelSlug?: string;
   channelDefaults?: ReturnType<typeof resolveChannelDefaults>;
+  /** Channel Darkroom finish captured in this film's approval.json; absent on older films so they stay unchanged. */
+  channelDarkroom?: DarkroomPresetId;
   cinemaPreset?: CinemaLookPreset;
   recipeTheme?: { background: string; accent: string };
   musicFile?: string;
@@ -103,12 +105,6 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     judgeRunner: request.designJudgeRunner,
   };
 
-  // B-roll is opt-in, and deliberately so: a clip costs roughly ten minutes of shared GPU
-  // time. Treating an unset flag as consent meant any caller that simply did not mention
-  // b-roll - a test, an MCP client, a script - silently submitted jobs to the remote box
-  // and then blocked polling them.
-  const wantsBroll = request.broll === true;
-
   // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
   const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
@@ -121,6 +117,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
   const channelSlug = approved?.record.channel ?? request.channel;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
+  const channelDarkroom = approved?.record.darkroom;
   warnings.push(...(channelDefaults?.notices ?? []));
   const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
   const canvasRecipe = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
@@ -188,8 +185,8 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   warnings.push(...loaded.notices);
 
   return {
-    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
-    runId, owner, state, previousOutputs, channelSlug, channelDefaults, cinemaPreset,
+    title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
     recipeTheme, musicFile, intakeScript: settings.script, cinema, formats, exportCinema,
     independent, production, stageControls, authoredTiming, effectiveTtsBackend,
     effectiveVoice, warnings,

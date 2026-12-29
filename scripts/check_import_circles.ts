@@ -13,7 +13,7 @@ import { execFileSyncBounded } from "../backend/proc";
 /** What a run-time import may point at when it leaves out the ending. */
 const ENDINGS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
 /** Test code loads production code and is loaded by nothing. */
-const TEST_CODE = /\.(test|journey|live)\.(ts|tsx|mjs)$|^backend\/testSupport\/|^test_fixtures\//;
+const TEST_CODE = /\.(test|journey|live)\.(ts|tsx|mjs)$|^backend\/testSupport\//;
 
 /** Lists what a source file imports when it loads. The compiler drops what serves only as a type, exactly as it does for the running program. */
 export function runtimeImports(file: string, source: string): string[] {

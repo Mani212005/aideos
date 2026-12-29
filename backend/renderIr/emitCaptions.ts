@@ -4,6 +4,8 @@
  * Used by: backend/renderIr/emit.ts (build).
  */
 import { type Film } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { type TimedShot } from "../../src/dl/camera";
 import type { CaptionWord } from "../../src/dl/captionPhrases";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
@@ -24,7 +26,7 @@ const CAPTION_FONT_WEIGHT = 600;
  * the film has captions off or no words. Line breaking and the card are the native evaluator's job.
  */
 export function captionsNode(film: Film, format: NativeFormat, timeline: TimedShot[], cardWords: CaptionWord[], accent: string, total: number): Node | null {
-  if (film.subtitles === false || film.captions === "off") return null;
+  if (filmCaptionsOff(film) || filmLaneState(film).isHidden(CONVERTED_LAYER_IDS.subtitles)) return null;
   const words = [...captionWordsForFilm(film), ...cardWords].filter((w) => w.startFrame < total).map((w) => ({ text: w.text, startFrame: w.startFrame, endFrame: Math.min(total, w.endFrame) }));
   if (words.length === 0) return null;
   const { width, height } = FORMAT_SIZE[format];

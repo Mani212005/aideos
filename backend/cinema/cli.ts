@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { callerWorkingDirectory } from "../paths";
 import type { CinemaRenderBackend } from "./craft/metalStage";
+import { DARKROOM_MANIFEST_VALUES, getDarkroomPreset, type DarkroomManifestChoice } from "./darkroom/presets";
 
 // Resolves a caller-supplied path against the caller working directory.
 function resolveInputPath(p: string): string {
@@ -30,6 +31,12 @@ function parseFramesOption(raw: string): number[] {
   });
 }
 
+// Parses an optional --darkroom preset flag cleanly ("none" turns off a manifest finish).
+function parseDarkroomOption(raw: string | undefined): DarkroomManifestChoice | undefined {
+  if (!raw) return undefined;
+  return raw === "none" ? "none" : getDarkroomPreset(raw).id;
+}
+
 // Registers the `cinema` subcommand tree on the root Aideos CLI program.
 export function registerCinemaCommands(program: Command): void {
   const cinema = program
@@ -41,12 +48,13 @@ export function registerCinemaCommands(program: Command): void {
     .description("Render a complete Cinema manifest into an H.264/AAC MP4, stems, contact sheets, and cinema-evidence.json")
     .argument("<manifest>", "path to aideos.cinema/1 manifest JSON")
     .option("--words <file>", "word timings JSON (defaults to words.json beside manifest)")
-    .option("--narration <wav>", "optional narration WAV file (synthesizes cadence narration if omitted)")
+    .option("--narration <wav>", "optional narration WAV file (voice stem is silent if omitted)")
     .option("--out <dir>", "output directory", "out/cinema")
     .option("--name <file>", "output MP4 filename (defaults to <manifest.id>.mp4)")
     .option("--backend <mode>", "renderer backend: auto, metal, or software", "auto")
     .option("--width <px>", "override output width")
     .option("--height <px>", "override output height")
+    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_MANIFEST_VALUES.join("|")})`)
     .option("--no-sheets", "skip generating contact-sheet.jpg and hud-sheet.jpg")
     .option("--json", "print machine-readable JSON output")
     .action(
@@ -60,6 +68,7 @@ export function registerCinemaCommands(program: Command): void {
           backend: string;
           width?: string;
           height?: string;
+          darkroom?: string;
           sheets: boolean;
           json?: boolean;
         },
@@ -74,6 +83,7 @@ export function registerCinemaCommands(program: Command): void {
           backend: parseBackendOption(opts.backend),
           width: opts.width ? Number(opts.width) : undefined,
           height: opts.height ? Number(opts.height) : undefined,
+          darkroom: parseDarkroomOption(opts.darkroom),
           generateSheets: opts.sheets,
         });
         const { formatGateReport, gateCinemaRender } = await import("../exportGate/index.js");
@@ -126,6 +136,7 @@ export function registerCinemaCommands(program: Command): void {
     .option("--backend <mode>", "renderer backend: auto, metal, or software", "auto")
     .option("--width <px>", "override output width")
     .option("--height <px>", "override output height")
+    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_MANIFEST_VALUES.join("|")})`)
     .option("--json", "print machine-readable JSON output")
     .action(
       async (
@@ -138,6 +149,7 @@ export function registerCinemaCommands(program: Command): void {
           backend: string;
           width?: string;
           height?: string;
+          darkroom?: string;
           json?: boolean;
         },
       ) => {
@@ -151,6 +163,7 @@ export function registerCinemaCommands(program: Command): void {
           backend: parseBackendOption(opts.backend),
           width: opts.width ? Number(opts.width) : undefined,
           height: opts.height ? Number(opts.height) : undefined,
+          darkroom: parseDarkroomOption(opts.darkroom),
         });
         if (opts.json) {
           console.log(JSON.stringify(res, null, 2));

@@ -211,8 +211,6 @@ export const designSpecSchema = z.object({
   }),
   /** The film's one accent colour; everything else uses the locked palette. */
   accent: hex.optional(),
-  /** Kept to read designs of before 2026-12-25; the review no longer judges how much of the stage stays. */
-  stageProfile: z.enum(["kinetic-launch"]).optional().meta({ deprecated: true }),
   /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
   direction: filmDirectionSchema.optional(),
   effects: filmEffectsSchema.optional(),

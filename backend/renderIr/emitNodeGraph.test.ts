@@ -1,6 +1,6 @@
 /**
  * File Description: Behavioural tests of the node-graph canvas emitter (native renderer Phase 2, P2.2b) through the public emitter: a flat node-graph film is drawn natively (P2.2c), and since P2.3 one seen through a 3D camera angle too; the flat fixture film emits a valid `aideos.render/5` document whose camera puts every card where `camera.ts`'s `projectBox` puts it on every story frame; a card is ghosted before its node arrives, lit (accent border, lit background, 2% lift) once its shot has held on it, and resting again after; overlapping cards are drawn under every camera angle (P2.8e and P2.8f), except a later card lit alone over its resting earlier card, which is refused with both cards and the shot named (cards that only come close are drawn), a card over more than one earlier card, and a chain of three under a perspective angle; and a label too wide for its card wraps onto a second line with its tag chip on whole units.
- * Inputs and outputs: test_fixtures/packages/node-graph-flat and the fake measurer -> asserted IR values and canvas SVG.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/node-graph-flat and the fake measurer -> asserted IR values and canvas SVG.
  * Used by: npm test (Node test runner).
  */
 
@@ -11,15 +11,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildTimeline, camAt, projectBox, nodeBox } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
+import { contrastRatio } from "../../src/dl/endCardLayout";
 import { frames } from "../../src/dl/motion";
-import type { Film } from "../../src/dl/schema";
+import type { BackgroundPreset, Film } from "../../src/dl/schema";
+import { BACKGROUND_THEMES } from "../../src/dl/tokens";
 import { emitRenderIr, nativeSupport, type EmitResult, type NativeFormat } from "./emit";
+import { canvasBehindGraph } from "./emitThemeTexture";
 import { sampleTrack } from "./emitTracks";
 import type { ColorKeyframe, Keyframe, Node } from "./schema";
 import { validateRenderIr } from "./validate";
 import { fakeMeasurer } from "../testSupport/nativeSceneFilm";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/node-graph-flat/film.json");
+const FIXTURE = path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-flat/film.json");
 
 /** The synthetic flat node-graph film. */
 function film(): Film {
@@ -124,15 +127,15 @@ test("a label too wide for its card wraps onto a second line, and the tag chip s
 // lit alone over its resting earlier card (0.9945 to 0.9949 against Remotion), a card over more than one earlier card, and a
 // chain of three under a perspective angle.
 test("overlapping node-graph cards are drawn, except a later card lit alone over its resting earlier card and unmeasured clusters", () => {
-  const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-cases/film.json"), "utf8")) as Film;
+  const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-cases/film.json"), "utf8")) as Film;
   assert.deepEqual(nativeSupport(cases, "long"), []);
   const overlapped = { ...cases, canvas: { ...cases.canvas, nodes: cases.canvas.nodes.map((nd) => (nd.id === "front" ? { ...nd, y: 80 } : nd)) } } as Film;
   for (const format of ["long", "reel"] as const) {
     const reasons = nativeSupport(overlapped, format);
-    assert.deepEqual(reasons, ['the node-graph card "front" is lit alone over the overlapped card "back" in shot "front-lit": on a flat camera its backdrop blur over that card measured 0.9945 to 0.9949 SSIM against Remotion, below the 0.995 bar (no other camera angle is measured), so it is not drawn natively']);
+    assert.deepEqual(reasons, ['the node-graph card "front" is lit alone over the overlapped card "back" in shot "front-lit", which is not supported']);
   }
   // Without a shot that lights the later card alone, the overlapping cards are drawn.
-  const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
+  const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
   for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(drawn, format), []);
   // Overlapping cards under every other camera angle are drawn too (slice 5d measures them), set on the theme or on a shot.
   for (const angle of ["isometric", "orbit", "cinematic-tilt", "low-angle"]) {
@@ -144,13 +147,182 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   const nested = { ...drawn, canvas: { ...drawn.canvas, nodes: [...drawn.canvas.nodes, { id: "top", label: "Head", sub: "Final", x: 120, y: 120, w: 220, h: 100 }] } } as Film;
   for (const format of ["long", "reel"] as const) {
     const reasons = nativeSupport(nested, format);
-    assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card ("back", "front"), a case that is not measured against Remotion, so it is not drawn natively']);
+    assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card ("back", "front"), which is not supported']);
   }
   // A chain of three is drawn on a flat camera and refused under a perspective angle (measured on a flat camera only).
-  const chain = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap-chain/film.json"), "utf8")) as Film;
+  const chain = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap-chain/film.json"), "utf8")) as Film;
   const chainOrbit = { ...chain, shots: chain.shots.map((s) => (s.id === "chain" ? { ...s, cameraAngle: "orbit" } : s)) } as Film;
   for (const format of ["long", "reel"] as const) {
     assert.deepEqual(nativeSupport(chain, format), []);
-    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is measured against Remotion on a flat or top-down camera only, so it is not drawn natively']);
+    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is only supported on a flat camera']);
+  }
+});
+
+/** Parses `#RRGGBB` or `#RRGGBBAA` into RGBA channels (0..255, alpha 0..1). */
+function hexToRgba(hex: string): [number, number, number, number] {
+  const n = (i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return [n(1), n(3), n(5), hex.length === 9 ? n(7) / 255 : 1];
+}
+
+/** Composites `#RRGGBB[AA]` over opaque `#RRGGBB` into `#RRGGBB`. */
+function over(fg: string, bg: string): string {
+  const [fr, fgC, fb, fa] = hexToRgba(fg);
+  const [br, bgC, bb] = hexToRgba(bg);
+  const h = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0").toUpperCase();
+  return `#${h(fr * fa + br * (1 - fa))}${h(fgC * fa + bgC * (1 - fa))}${h(fb * fa + bb * (1 - fa))}`;
+}
+
+/** Reads the stop colours of an SVG linearGradient as `#RRGGBBAA`. */
+function gradientStops(svg: string, id: string): string[] {
+  const m = new RegExp(`<linearGradient id="${id}"[^>]*>(.*?)</linearGradient>`).exec(svg);
+  assert.ok(m, `missing linearGradient #${id}`);
+  const h = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0").toUpperCase();
+  return [...m[1].matchAll(/stop-color="rgb\((\d+),\s*(\d+),\s*(\d+)\)"\s+stop-opacity="([^"]+)"/g)].map(
+    ([, r, g, b, a]) => `#${h(Number(r))}${h(Number(g))}${h(Number(b))}${h(Number(a) * 255)}`,
+  );
+}
+
+test("light-theme node graphs derive theme colours with WCAG >= 4.5:1 contrast in dimmed, idle and lit states and non-white link dashes", () => {
+  // Short 3-shot cut of the fixture so all 3 light presets x 5 accents x 3 states run well under 1s.
+  const full = film();
+  const base = {
+    ...full,
+    production: { ...full.production, cta: "off" as const },
+    canvas: {
+      nodes: full.canvas.nodes.slice(0, 3),
+      edges: full.canvas.edges.slice(0, 2),
+    },
+    shots: [
+      { ...full.shots[0], id: "s0", dur: 2, look: full.canvas.nodes[0].id, stage: "none" as const },
+      { ...full.shots[0], id: "s1", dur: 2, look: full.canvas.nodes[1].id, stage: "none" as const },
+      { ...full.shots[0], id: "s2", dur: 2, look: full.canvas.nodes[2].id, stage: "none" as const },
+    ],
+  } as Film;
+  const timeline = buildTimeline(base);
+  const index = 1;
+  const k = `node-${index}`;
+  const lit = timeline[1];
+  const after = timeline[2];
+  const framesByState = {
+    dimmed: 0,
+    lit: lit.from + Math.ceil(frames(700, base.fps)),
+    idle: after.from + Math.ceil(frames(700, base.fps)),
+  } as const;
+
+  const lightPresets: BackgroundPreset[] = ["paper-white", "parchment", "dot-grid"];
+  const accents = ["#635BFF", "#FF6B00", "#10B981", "#00D2D3", "#F59E0B"];
+  for (const preset of lightPresets) {
+    const theme = BACKGROUND_THEMES[preset];
+    for (const accent of accents) {
+      const f = { ...base, accent, theme: { ...base.theme, background: preset, accent } } as Film;
+      const res = emit(f, "long");
+      assert.ok(validateRenderIr(res.ir).ok);
+      const node = canvas(res);
+      const svgFile = res.files.find((file) => file.path === "visuals/canvas.svg");
+      assert.ok(svgFile && "text" in svgFile);
+      const svg = svgFile.text;
+
+      // Edges and live packet dashes must not be white on light themes.
+      assert.ok(!/id="edge-0-(?:base|off)"[^>]*stroke="rgb\(255,\s*255,\s*255\)"/.test(svg), `${preset}: edge base/off must not be white`);
+      const pkLive = /id="edge-0-pk-live"[^>]*stroke="([^"]+)"/.exec(svg);
+      assert.ok(pkLive, `${preset}: missing edge-0-pk-live`);
+      assert.notEqual(pkLive[1].toUpperCase(), "#FFFFFF", `${preset}: active link dashes must not be white`);
+      assert.ok(contrastRatio(pkLive[1], theme.canvas) >= 4.5, `${preset}/${accent}: active link dash ${pkLive[1]} lacks 4.5:1 contrast on ${theme.canvas}`);
+
+      const bgStopsByState = {
+        dimmed: gradientStops(svg, `${k}-bg-dim-g`),
+        idle: gradientStops(svg, `${k}-bg-g`),
+        lit: gradientStops(svg, `${k}-bg-live-g`),
+      };
+      const canvasBgs = [theme.canvas, canvasBehindGraph(theme, theme.canvas)];
+
+      for (const state of ["dimmed", "idle", "lit"] as const) {
+        const frame = framesByState[state];
+        const cardOpacity = elementAt(node, k, "opacity", frame, 1);
+        assert.equal(cardOpacity, 1, `${preset}/${accent} ${state}: light card stays opaque so dimmed text keeps contrast`);
+        const cardBgs = canvasBgs.flatMap((cBg) => bgStopsByState[state].map((stop) => over(stop, cBg)));
+        const labelColor = colorAt(node, `${k}-label`, "fill", frame);
+        const subColor = colorAt(node, `${k}-sub`, "fill", frame);
+        const chipFill = colorAt(node, `${k}-chip`, "fill", frame);
+        const chipText = colorAt(node, `${k}-chip-text`, "fill", frame);
+        for (const bg of cardBgs) {
+          const labelRatio = contrastRatio(over(labelColor, bg), bg);
+          const subRatio = contrastRatio(over(subColor, bg), bg);
+          const chipBg = over(chipFill, bg);
+          const chipRatio = contrastRatio(over(chipText, chipBg), chipBg);
+          assert.ok(labelRatio >= 4.5, `${preset}/${accent} ${state}: label ${labelColor} on ${bg} contrast ${labelRatio.toFixed(2)} < 4.5`);
+          assert.ok(subRatio >= 4.5, `${preset}/${accent} ${state}: sub ${subColor} on ${bg} contrast ${subRatio.toFixed(2)} < 4.5`);
+          assert.ok(chipRatio >= 4.5, `${preset}/${accent} ${state}: chip ${chipText} on ${chipBg} contrast ${chipRatio.toFixed(2)} < 4.5`);
+        }
+      }
+    }
+  }
+});
+
+test("light-theme node-graph card text fits inside every card box in both long and reel formats", () => {
+  const paper = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-paper/film.json"), "utf8")) as Film;
+  const dots = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-dots/film.json"), "utf8")) as Film;
+  const parchmentLongText = {
+    ...paper,
+    theme: { ...paper.theme, background: "parchment" },
+    canvas: {
+      ...paper.canvas,
+      nodes: paper.canvas.nodes.map((nd, i) => (i === 2 ? { ...nd, label: "Multiscale Attention Bottleneck Layer", sub: "Downsample -> Cross-Attend -> Upsample" } : nd)),
+    },
+  } as Film;
+
+  for (const f of [paper, dots, parchmentLongText]) {
+    for (const format of ["long", "reel"] as const) {
+      const res = emit(f, format);
+      const svgFile = res.files.find((file) => file.path === "visuals/canvas.svg");
+      assert.ok(svgFile && "text" in svgFile);
+      const svg = svgFile.text;
+      f.canvas.nodes.forEach((nd, i) => {
+        const innerTop = nd.y + 1;
+        const innerBottom = nd.y + nd.h - 1;
+        const innerLeft = nd.x + 1;
+        const innerRight = nd.x + nd.w - 1;
+
+        const chip = new RegExp(`<rect id="node-${i}-chip" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"`).exec(svg);
+        assert.ok(chip, `${f.id} ${format}: missing chip for ${nd.id}`);
+        const [cx, cy, cw, ch] = chip.slice(1).map(Number);
+        assert.ok(cx >= innerLeft && cx + cw <= innerRight, `${f.id} ${format} ${nd.id}: chip horizontal overflow`);
+        assert.ok(cy >= innerTop && cy + ch <= innerBottom, `${f.id} ${format} ${nd.id}: chip vertical overflow`);
+
+        for (const part of ["label", "sub"] as const) {
+          if (part === "sub" && !nd.sub) continue;
+          const group = new RegExp(`<g id="node-${i}-${part}"[^>]*font-size="([^"]+)"[^>]*>(.*?)</g>`).exec(svg);
+          assert.ok(group, `${f.id} ${format}: missing ${part} for ${nd.id}`);
+          const fontSize = Number(group[1]);
+          const lines = [...group[2].matchAll(/<text x="([^"]+)" y="([^"]+)">([^<]+)<\/text>/g)];
+          assert.ok(lines.length > 0, `${f.id} ${format}: empty ${part} for ${nd.id}`);
+          for (const line of lines) {
+            const x = Number(line[1]);
+            const baseline = Number(line[2]);
+            // Fake measurer descent is 0.2 * size; ensure every line baseline + descent stays strictly inside the card.
+            const bottom = baseline + Math.ceil(fontSize * 0.2);
+            assert.ok(x >= innerLeft && x < innerRight, `${f.id} ${format} ${nd.id} ${part}: x=${x} outside [${innerLeft}, ${innerRight}]`);
+            assert.ok(baseline >= innerTop && bottom <= innerBottom, `${f.id} ${format} ${nd.id} ${part}: bottom=${bottom} exceeds card bottom=${innerBottom} (label="${nd.label}", sub="${nd.sub}")`);
+          }
+        }
+      });
+    }
+  }
+});
+
+test("dark-theme node graphs keep the exact existing dark styling and unscaled card metrics", () => {
+  for (const slug of ["node-graph-flat", "node-graph-blueprint", "node-graph-charcoal"]) {
+    const f = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../testSupport/fixtures/packages/${slug}/film.json`), "utf8")) as Film;
+    const res = emit(f, "long");
+    const node = canvas(res);
+    const svgFile = res.files.find((file) => file.path === "visuals/canvas.svg");
+    assert.ok(svgFile && "text" in svgFile);
+    const svg = svgFile.text;
+    assert.ok(svg.includes('stop-color="rgb(22, 26, 36)" stop-opacity="0.878"'), `${slug}: keeps resting dark gradient`);
+    assert.ok(!svg.includes("bg-dim-g"), `${slug}: does not emit light-theme dimmed background gradient`);
+    assert.ok(/id="edge-0-pk-live"[^>]*stroke="#FFFFFF"/.test(svg), `${slug}: keeps white live packet dashes`);
+    assert.ok(/id="node-0-label"[^>]*font-size="18"/.test(svg), `${slug}: keeps unscaled 18px label font`);
+    assert.ok(/id="node-0-sub"[^>]*font-size="10\.5"/.test(svg), `${slug}: keeps unscaled 10.5px subtitle font`);
+    assert.equal(elementAt(node, "node-2", "opacity", 0, 1), 0.35, `${slug}: keeps 0.35 unarrived group opacity`);
   }
 });

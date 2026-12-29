@@ -19,11 +19,11 @@ import {
   setPackageVersion,
 } from "./releaseChangelog";
 
-test("gitCliffArgs pins cliff.toml, docs/CHANGELOG.md, optional tag and v0.5.0..HEAD range", () => {
+test("gitCliffArgs pins config/cliff.toml, docs/CHANGELOG.md, optional tag and v0.5.0..HEAD range", () => {
   const args = gitCliffArgs({ root: "/repo", tag: "v0.6.0" });
   assert.deepEqual(args, [
     "--config",
-    "/repo/cliff.toml",
+    "/repo/config/cliff.toml",
     "--output",
     "/repo/docs/CHANGELOG.md",
     "--tag",

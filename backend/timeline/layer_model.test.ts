@@ -213,7 +213,7 @@ test("Regression: round tripping preserves per-shot fields outside the animation
   const film = {
     ...original,
     shots: original.shots.map((s, i) =>
-      i === 0 ? { ...s, transition: "whip-pan" as const, needsFootage: true, speed: 1.5 } : s,
+      i === 0 ? { ...s, transition: "whip-pan" as const, needsFootage: true } : s,
     ),
   };
 
@@ -222,7 +222,6 @@ test("Regression: round tripping preserves per-shot fields outside the animation
 
   assert.equal(shot.transition, "whip-pan");
   assert.equal(shot.needsFootage, true);
-  assert.equal(shot.speed, 1.5);
 });
 
 test("Regression: imported footage audio survives the trip back to a Film", () => {

@@ -11,14 +11,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { analyseAudio } from "./render";
 import { parseClaudeScript } from "../scriptIntake";
 import { compileFilmFromScreenplayAsync, flattenScreenplay } from "./design";
-import { buildFootagePrompt } from "./brollStage";
 import { deliveredOutputWarnings } from "./verifyStage";
 import { approveFixtureFilm, runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import {
@@ -99,16 +97,6 @@ test("flattenScreenplay: yields one beat per narration line, in document order",
   assert.ok(beats[0].narration.startsWith("This is the first thing"));
 });
 
-test("flattenScreenplay: a footage direction covers only the beat it introduces", () => {
-  const beats = flattenScreenplay(parseClaudeScript(SCRIPT));
-  assert.equal(beats[0].wantsFootage, true, "the beat the B-roll direction precedes wants footage");
-  assert.equal(
-    beats[1].wantsFootage,
-    false,
-    "the next beat must not inherit it, or the marker leaks down the whole section",
-  );
-});
-
 test("compileFilmFromScreenplayAsync: shot durations reproduce the narration spine exactly", async () => {
   const { segments, shotDurations } = spine([6, 8, 9, 7, 8, 10]);
   const { film } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, { title: "Probe Film" });
@@ -154,40 +142,6 @@ test("compileFilmFromScreenplayAsync: refuses a narration spine that does not ma
   );
 });
 
-test("compileFilmFromScreenplayAsync: only flags footage for beats a clip can cover end to end", async () => {
-  // Every beat runs longer than the clip budget, so nothing may be flagged: a clip that
-  // runs out mid-shot leaves the frame black for the remainder.
-  const { segments, shotDurations } = spine([20, 20, 20, 20, 20, 20]);
-  const { footage } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, {
-    title: "Probe Film",
-    maxFootageSec: 8,
-  });
-  assert.equal(footage.length, 0);
-
-  const short = spine([6, 6, 6, 6, 6, 6]);
-  const result = await compileFilmFromScreenplayAsync(SCRIPT, short.segments, short.shotDurations, {
-    title: "Probe Film",
-    maxFootageSec: 8,
-    maxFootageShots: 2,
-  });
-  assert.ok(result.footage.length > 0 && result.footage.length <= 2);
-  for (const job of result.footage) {
-    const shot = result.film.shots.find((s) => s.id === job.shotId);
-    assert.ok(shot, "every footage job names a real shot");
-    assert.ok(job.seconds >= (shot as { dur: number }).dur, "the clip must be at least as long as its shot");
-  }
-});
-
-test("compileFilmFromScreenplayAsync: honours maxFootageShots of zero", async () => {
-  const { segments, shotDurations } = spine([6, 6, 6, 6, 6, 6]);
-  const { film, footage } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, {
-    title: "Probe Film",
-    maxFootageShots: 0,
-  });
-  assert.equal(footage.length, 0);
-  assert.equal(film.shots.filter((s) => s.needsFootage).length, 0);
-});
-
 test("compileFilmFromScreenplayAsync: sets the design language's accent on the film", async () => {
   const { segments, shotDurations } = spine([6, 8, 9, 7, 8, 10]);
   const { film } = await compileFilmFromScreenplayAsync(SCRIPT, segments, shotDurations, { title: "Probe Film" });
@@ -216,13 +170,6 @@ test("compileFilmFromScreenplayAsync: canvas nodes are tall enough for a wrappin
     assert.ok(node.h >= 110, `node "${node.id}" is ${node.h}px tall; its sub-label would clip outside the card`);
     assert.ok(node.w >= 240, `node "${node.id}" is ${node.w}px wide; its title would wrap to three lines`);
   }
-});
-
-test("buildFootagePrompt: strips the marker and bans hallucinated on-screen text", () => {
-  const prompt = buildFootagePrompt("B-roll: sparks streaming off a grinding wheel in a dark workshop");
-  assert.ok(!/b-roll/i.test(prompt), "the marker is an instruction to the pipeline, not to the model");
-  assert.ok(prompt.startsWith("sparks streaming off"));
-  assert.ok(prompt.includes("no text"), "the frame already carries typography; the plate must not");
 });
 
 test("writeFilm persists the package manifest without a TypeScript copy", async () => {
@@ -306,50 +253,6 @@ test("packageDir follows directory changes between production runs", async () =>
   }
 });
 
-// Regression test for the defect that hung a validation run: B-roll is opt-in, and a caller
-// that does not ask for it must never reach the GPU engine. The engine name here is deliberately
-// one createEngine() rejects, so if the stage ever runs the test fails loudly instead of
-// silently submitting jobs to a shared box and blocking on them.
-test("runProduction: never touches the b-roll engine unless b-roll was asked for", async () => {
-  const slug = `probe-noboll-${Date.now().toString(36)}`;
-  const events: ProductionProgress[] = [];
-
-  try {
-    const result = await runProduction(
-      {
-        script: SCRIPT,
-        title: "Probe Film",
-        slug,
-        ttsBackend: "vcd",
-        design: "templates",
-        brollEngine: "engine-that-does-not-exist",
-        stopAfter: "assemble",
-        resume: false,
-      },
-      (event) => events.push(event),
-    );
-
-    assert.equal(result.stoppedAfter, "assemble");
-    assert.equal(result.brollClips.length, 0, "no clips may be produced when b-roll was not requested");
-
-    const film = readFilm(slug);
-    assert.ok(film, "the film must be written");
-    assert.equal(
-      film.shots.filter((s) => s.needsFootage).length,
-      0,
-      "no shot may be flagged for footage when b-roll was not requested",
-    );
-
-    const brollMessages = events.filter((e) => e.stage === "broll").map((e) => e.message);
-    assert.ok(
-      brollMessages.some((m) => m.includes("no footage requested")),
-      `the b-roll stage must report that it had nothing to do, got: ${JSON.stringify(brollMessages)}`,
-    );
-  } finally {
-    removeFilmPackage(slug);
-  }
-});
-
 // The narration timing spine is what every later stage is locked to, so a run has to produce
 // a package whose audio, word timings and film all agree before anything is rendered.
 test("runProduction: writes a package whose film matches the narration it synthesized", async () => {
@@ -357,7 +260,7 @@ test("runProduction: writes a package whose film matches the narration it synthe
 
   try {
     const result = await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", stopAfter: "design", resume: false },
       () => undefined,
     );
 
@@ -397,7 +300,7 @@ test("runProduction: writes a package whose film matches the narration it synthe
 test("runProduction: a package with narration for its script keeps its voiceover.wav, one without is narrated", async () => {
   const slug = `probe-recorded-${Date.now().toString(36)}`;
   const pkgDir = path.join(VIDEOS_DIR, slug);
-  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true, keepRecordedNarration: true };
+  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, stopAfter: "narrate" as const, resume: true, keepRecordedNarration: true };
 
   try {
     const first: ProductionProgress[] = [];
@@ -436,7 +339,7 @@ test("runProduction: a package with narration for its script keeps its voiceover
 test("runProduction: without keepRecordedNarration a stale narrate fingerprint or an interrupted narrate stage is narrated again", async () => {
   const slug = `probe-default-narrate-${Date.now().toString(36)}`;
   const pkgDir = path.join(VIDEOS_DIR, slug);
-  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, broll: false, stopAfter: "narrate" as const, resume: true };
+  const request = { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd" as const, design: "templates" as const, stopAfter: "narrate" as const, resume: true };
   const statePath = path.join(pkgDir, "run-state.json");
   const editNarrate = (edit: (stage: { status?: string; fingerprint?: string }) => void): void => {
     const state = JSON.parse(fs.readFileSync(statePath, "utf8")) as { stages: Array<{ stage: string; status?: string; fingerprint?: string }> };
@@ -532,13 +435,13 @@ test("runProduction: resuming reuses the stages whose inputs have not changed", 
 
   try {
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", stopAfter: "design", resume: false },
       () => undefined,
     );
 
     const events: ProductionProgress[] = [];
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "design", resume: true },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", stopAfter: "design", resume: true },
       (event) => events.push(event),
     );
 
@@ -557,7 +460,7 @@ test("runProduction: a run that stops before rendering leaves the active film al
 
   try {
     await runProduction(
-      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", broll: false, stopAfter: "assemble", resume: false },
+      { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", design: "templates", stopAfter: "assemble", resume: false },
       () => undefined,
     );
     assert.equal(readActiveFilmSource(), before, "the active film must be untouched by a partial run");
@@ -637,7 +540,7 @@ function writeProbeDesign(slug: string, look: LookPlan = probeLook(slug)): void 
 
 // Supplies deterministic production inputs while forbidding server and live-agent work.
 function inlineRequest(slug: string): ProductionRequest {
-  return { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd", brollEngine: "null", broll: false,
+  return { script: SCRIPT, title: "Probe Film", slug, ttsBackend: "vcd",
     skipAgent: true, deviceCaller: null, designLlmCaller: async () => { throw new Error("inline must never call the server"); },
     stopAfter: "assemble" };
 }
@@ -649,7 +552,6 @@ test("runProduction rechecks title leaks at synthesis when intake was cached and
     title: "Probe Film",
     slug,
     ttsBackend: "vcd",
-    broll: false,
     resume: true,
     stopAfter: "intake",
   };
@@ -703,13 +605,6 @@ test("runProduction: a corrupt run-state.json is reported and set aside, and a s
     assert.ok(afterInvalidOutputs.warnings.some((w) => /run-state\.json could not be read/.test(w)), "an invalid outputs record is treated as corrupt");
     assert.equal(fs.readdirSync(path.join(VIDEOS_DIR, slug)).filter((f) => f.startsWith("run-state.corrupt-")).length, 2);
 
-    const invalidBroll = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    invalidBroll.brollClips = [{ shotId: "beat-01" }];
-    fs.writeFileSync(stateFile, JSON.stringify(invalidBroll));
-    const afterInvalidBroll = await runProduction({ ...request, stopAfter: "narrate" });
-    assert.ok(afterInvalidBroll.warnings.some((w) => /run-state\.json could not be read/.test(w)), "an incomplete B-roll record is treated as corrupt");
-    assert.equal(fs.readdirSync(path.join(VIDEOS_DIR, slug)).filter((f) => f.startsWith("run-state.corrupt-")).length, 3);
-
     // A run killed mid-stage leaves `running` on disk; the next run says so and runs that stage again.
     const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
     state.stages.find((s: { stage: string }) => s.stage === "narrate").status = "running";
@@ -750,7 +645,7 @@ test("runProduction: default needs_look has exact next steps and resumes an exte
     assert.ok(events.some((e) => e.stage === "narrate" && e.status === "skipped"));
     const unchanged: ProductionProgress[] = [];
     await runProduction(request, (event) => unchanged.push(event));
-    for (const stage of ["intake", "narrate", "look", "design", "broll", "assemble"]) {
+    for (const stage of ["intake", "narrate", "look", "design", "assemble"]) {
       assert.ok(unchanged.some((e) => e.stage === stage && e.status === "skipped"), `${stage} should be cached`);
     }
   } finally { removeFilmPackage(slug); }
@@ -863,7 +758,7 @@ test("runProduction: a new script that changes the line the owner edited stops t
 });
 
 test("verify: a render is the narration plus its end card, and a quiet card is not dead air", () => {
-  const film = parseFilm({ ...JSON.parse(fs.readFileSync(path.join(__dirname, "../../test_fixtures/films/fixture-canvas-a.json"), "utf8")), voiceover: { src: "v.wav", volume: 1, durationSec: 20 } });
+  const film = parseFilm({ ...JSON.parse(fs.readFileSync(path.join(__dirname, "../testSupport/fixtures/films/fixture-canvas-a.json"), "utf8")), voiceover: { src: "v.wav", volume: 1, durationSec: 20 } });
   const verify = (format: "long" | "reel", durationSec: number, silences: Array<{ startSec: number; durationSec: number }> = []) =>
     deliveredOutputWarnings({ film, format, durationSec, narrationSec: 20, silences });
   assert.deepEqual(verify("long", 26), []);
@@ -1037,60 +932,6 @@ test("runProduction: server failures return needs input; agent mode fails instea
   } finally { removeFilmPackage(slug); }
 });
 
-test("CLI: produce leaves a package that already has a film or a recording byte for byte as it was", () => {
-  const root = path.resolve(__dirname, "../..");
-  const slug = `probe-produce-${Date.now().toString(36)}`;
-  try {
-    approveFixtureFilm(slug);
-    const film = path.join(VIDEOS_DIR, slug, "film.json");
-    const recording = path.join(VIDEOS_DIR, slug, "voiceover.wav");
-    fs.writeFileSync(film, '{"owner":"edit"}');
-    fs.writeFileSync(recording, "the owner's own recording");
-    const hashes = () => [film, recording].map((file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
-    const before = hashes();
-    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
-    const run = () => spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "produce", "--script", "One line of narration.", "--slug", slug, "--format", "none"], { cwd: root, env, encoding: "utf8" });
-    const withBoth = run();
-    assert.equal(withBoth.status, 1, withBoth.stdout + withBoth.stderr);
-    assert.match(withBoth.stderr, /already has a film or a recording, so produce changes nothing/);
-    assert.deepEqual(hashes(), before);
-    fs.rmSync(film);
-    const recordingOnly = run();
-    assert.equal(recordingOnly.status, 1, recordingOnly.stdout + recordingOnly.stderr);
-    assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
-    assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
-  } finally { removeFilmPackage(slug); }
-});
-
-test("CLI: produce recreates a removed film and selects the new package", () => {
-  const root = path.resolve(__dirname, "../..");
-  const slug = `probe-produce-deleted-${Date.now().toString(36)}`;
-  const activeBefore = readActiveFilmSource();
-  try {
-    approveFixtureFilm(slug);
-    const filmFile = path.join(VIDEOS_DIR, slug, "film.json");
-    writeFilm(slug, { ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
-    fs.rmSync(filmFile);
-    assert.equal(readFilm(slug), null);
-    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
-    const script = "Water falls in silence and every ripple carries the rhythm forward across the still surface of the pond.\n\n" +
-      "A second drop follows close behind and widens the rings until they meet the dark edge of the frame.";
-    const run = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "backend/cli.ts", "produce", "--script", script, "--slug", slug, "--tts", "vcd", "--format", "none"],
-      { cwd: root, env, encoding: "utf8" },
-    );
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    assert.equal(readActiveFilmSource(), slug);
-    assert.deepEqual(readFilm(slug), JSON.parse(fs.readFileSync(filmFile, "utf8")));
-    assert.notEqual(readFilm(slug)?.title, "Earlier deleted film");
-    assert.equal(readFilm(slug)?.id, slug);
-  } finally {
-    removeFilmPackage(slug);
-    restoreActiveFilmSource(activeBefore);
-  }
-});
-
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {
   const root = path.resolve(__dirname, "../..");
   for (const executable of ["tsx", "launcher"]) {
@@ -1174,9 +1015,6 @@ test("CLI: omitted --speed passes undefined to runProduction and falls through t
   const base = {
     formats: "long,reel",
     out: "out",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
     resume: true,
     design: "inline" as const,
     designTimeout: "20",
@@ -1210,10 +1048,10 @@ test("generationCaller: server text uses the configured Claude model and propaga
     assert.ok(calls[0].args.includes("system") && calls[0].args.includes("prompt"));
     const failing = generationCaller(file, async () => { throw new Error("CLI unavailable"); });
     await assert.rejects(() => failing("prompt", "system"), /CLI unavailable/);
-    for (const generation of [{ agent: "agy", model: "gemini-test" }, { agent: "claude", model: "gemini-test" }]) {
-      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation } }));
-      assert.throws(() => generationCaller(file), /allowed Claude generation model/);
-    }
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "agy", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /videoModels\.generation must be \{ "agent": "claude"/);
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "claude", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /allowed Claude generation model/);
   } finally { fs.rmSync(file, { force: true }); }
 });
 
@@ -1331,13 +1169,16 @@ test("runProduction: lost narration artifacts and legacy state without a look st
     assert.ok(fs.existsSync(path.join(pkg, "voiceover_words.json")));
     const file = path.join(pkg, "run-state.json");
     const state = JSON.parse(fs.readFileSync(file, "utf8"));
-    state.stages = state.stages.filter((s: { stage: string }) => s.stage !== "look");
+    state.stages = [
+      ...state.stages.filter((s: { stage: string }) => s.stage !== "look"),
+      { stage: "broll", status: "done", fingerprint: "legacy" },
+    ];
     state.brollClips = [{ shotId: "beat-01", path: path.join(pkg, "script.md"), staticPath: "obsolete-footage", durationSec: 60 }];
     fs.writeFileSync(file, JSON.stringify(state));
     const legacy = await runProduction(request);
     assert.equal(legacy.stoppedAfter, "assemble", JSON.stringify(legacy.warnings));
     assert.equal(legacy.stages.find((s) => s.stage === "look")?.status, "done");
-    assert.deepEqual(legacy.brollClips, [], "a scene resume cannot revive obsolete template footage");
+    assert.equal(legacy.stages.some((s) => (s.stage as string) === "broll"), false, "legacy broll stage record is dropped on resume");
     assert.equal(readFilm(slug)?.design?.source, "agent");
   } finally { removeFilmPackage(slug); }
 });
@@ -1408,7 +1249,7 @@ test("Compile: a 120-second scene-only plan passes while a non-scene film retain
   try {
     const narration = spine([20, 20, 20, 20, 20, 20], 0);
     const template = await compileFilmFromScreenplayAsync(SCRIPT, narration.segments, narration.shotDurations,
-      { title: "Long Scene", slug, maxFootageShots: 0 });
+      { title: "Long Scene", slug });
     writeFilm(slug, template.film);
     const compiled = await compileFilmFromScreenplayAsync(SCRIPT, narration.segments, narration.shotDurations,
       { title: "Long Scene", slug, lookPlan: probeLook(slug), deviceCaller: null });

@@ -14,7 +14,7 @@
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 import { useStudioReadOnly } from "../state/studioAccess";
 
-import library from "../../../audio/library.json";
+import library from "../../../src/dl/audio/library.json";
 import React, {
   useCallback,
   useMemo,

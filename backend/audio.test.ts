@@ -18,7 +18,7 @@ import {
   normalizeNarrationLoudness,
   NARRATION_LOUDNESS_TARGET,
 } from "./audio";
-import { buildFilmFromAudioResult } from "./filmFromAudio";
+import { buildFilmFromAudioResult } from "./testSupport/filmFromAudio";
 import { retimeAudioSync, ensureRetimedAudio, resolveAudioSourcePath } from "./audioRetime";
 import { probeDuration } from "./media/probe";
 import { measureLoudness } from "./review/media";
@@ -201,7 +201,7 @@ test("resolveAudioSourcePath resolves files across packages and public directori
   const resolved = resolveAudioSourcePath(testAudioPath);
   assert.equal(resolved, testAudioPath);
 
-  const relative = resolveAudioSourcePath("test_fixtures/test_audio.wav");
+  const relative = resolveAudioSourcePath("backend/testSupport/fixtures/test_audio.wav");
   assert.equal(relative, testAudioPath);
 
   assert.throws(() => resolveAudioSourcePath("nonexistent/missing_file.wav"), /not found/);
@@ -308,7 +308,7 @@ test("ensureRetimedAudio pre-renders retimed audio for static Remotion CLI resol
     chapters: ["Ch 1"],
     canvas: { nodes: [{ id: "n1", label: "N1", x: 0, y: 0, w: 100, h: 50 }, { id: "n2", label: "N2", x: 100, y: 0, w: 100, h: 50 }], edges: [{ from: "n1", to: "n2" }] },
     shots: [{ id: "s1", dur: 3 }],
-    voiceover: { src: "test_fixtures/test_audio.wav", speed: 1.2 },
+    voiceover: { src: "backend/testSupport/fixtures/test_audio.wav", speed: 1.2 },
   };
 
   ensureRetimedAudio(mockFilm as any);
