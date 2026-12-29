@@ -2,7 +2,7 @@
  * File Description: Builds a schema-valid Film manifest from a narration timing spine, deriving
  * relationship-aware canvas nodes/edges, millisecond-grid shot durations, and fallback visual briefs.
  * Inputs and outputs: film title, FilmTimingSpine, and optional sfx -> validated Film object.
- * Used by: backend/cli.ts, backend/audio.test.ts, backend/sync.test.ts, backend/filmApproval/filmApproval.test.ts, backend/live/voiceover_stutter.live.ts.
+ * Used by: backend/audio.test.ts, backend/sync.test.ts, backend/live/voiceover_stutter.live.ts.
  */
 
 import { type Film, parseFilm } from "../src/dl/schema";

@@ -96,11 +96,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -392,7 +392,7 @@ if [ "$#" -gt 0 ]; then
       cd "$AIDEOS_DIR" && npm run lint "$@"
       exit 0
       ;;
-    produce|engine-test|film|direct|mcp|end-card)
+    film|direct|mcp|end-card)
       cd "$AIDEOS_DIR" && npm run backend -- "$CMD" "$@"
       exit 0
       ;;
@@ -407,7 +407,6 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos reel [film]   Render vertical reel (videos/<slug>/renders/reel.mp4; active film if omitted)"
       echo "  aideos studio        The same as aideos"
       echo "  aideos test          Run full test suite"
-      echo "  aideos produce       Audio-first timing spine generation"
       echo "  aideos direct <prompt>  Auto-prompt: LLM director plans and produces a draft film (--final-export renders mp4s)"
       echo "  aideos film          One call from a screenplay to a draft film (--final-export renders verified mp4s)"
       echo "  aideos gate <slug|mp4>      Is this film finished? Call to action, first 3 seconds, pace, sound effects"
@@ -438,7 +437,6 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"
       echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; one marked blocked never renders)"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
-      echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"
       echo "  aideos exit                 Stop this channel editor dev server (also: stop, down, kill)"
       echo ""

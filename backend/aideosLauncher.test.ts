@@ -125,7 +125,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "reel",
       "studio",
       "test",
-      "produce",
       "direct",
       "film",
       "all-check",
@@ -133,7 +132,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "look brief|check",
       "design check|brief|build",
       "mcp",
-      "engine-test",
       "lint",
     ]) {
       assert.ok(top.stdout.includes(`aideos ${command}`), `top-level help omits '${command}'`);
