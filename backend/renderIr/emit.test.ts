@@ -573,3 +573,31 @@ test("film caption size fits two lines in either format and usual preserves the 
     }
   }
 });
+
+test("Divider emits a visible horizontal rule that draws from left to right in both formats", () => {
+  const base = nativeSceneFilm();
+  const film: Film = {
+    ...base,
+    shots: [
+      {
+        ...base.shots[0],
+        stage: "frame",
+        blocks: [
+          { c: "TextReveal", text: "A rule under the headline", size: "headline", accentWord: "rule" },
+          { c: "Divider" },
+          { c: "IconLabel", text: "Details below the line" },
+        ],
+      },
+      ...base.shots.slice(1),
+    ],
+  };
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(nativeSupport(film, format), []);
+    const ir = emit(film, format);
+    const rule = nodes(ir.overlay).find((n) => n.id === "card-0-b1-rule");
+    assert.ok(rule && rule.kind === "rect", `expected Divider rect node in ${format}`);
+    assert.ok(rule.placement[format]!.w > 0 && rule.placement[format]!.h >= 2);
+    assert.ok(rule.tracks.some((t) => t.property === "scaleX"), "Divider draws horizontally via scaleX");
+    assert.ok(rule.tracks.some((t) => t.property === "opacity"), "Divider fades in via opacity");
+  }
+});
