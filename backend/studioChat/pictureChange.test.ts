@@ -14,7 +14,7 @@ import type { EditOp } from "../editPlanner/schema";
 import { drawingsIn } from "../filmWatch/filmCopy";
 import { describeChange } from "./changes";
 
-const PACKAGE = "test_fixtures/packages/speculative-decoding-designed";
+const PACKAGE = "backend/testSupport/fixtures/packages/speculative-decoding-designed";
 const FILM = parseFilm(JSON.parse(fs.readFileSync(`${PACKAGE}/film.json`, "utf8")));
 
 test("one word of a drawing that is redrawn changes only the moments that show it", () => {
@@ -40,7 +40,7 @@ test("a pause taken out and a picture held longer name the scene they are in, an
 });
 
 // What requests to a real film once changed in it, each with a card that named too much.
-const KEEPER_PACKAGE = "test_fixtures/packages/the-keeper-of-a-small";
+const KEEPER_PACKAGE = "backend/testSupport/fixtures/packages/the-keeper-of-a-small";
 const KEEPER = parseFilm(JSON.parse(fs.readFileSync(`${KEEPER_PACKAGE}/film.json`, "utf8")));
 const DRAWINGS = drawingsIn(KEEPER_PACKAGE);
 type Clip = NonNullable<NonNullable<Film["scene"]>["props"][number]["animation"]>["clips"][number];

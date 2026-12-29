@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import { z } from "zod";
-import library from "../../../audio/library.json";
+import library from "../../../src/dl/audio/library.json";
 import { filmSchema, type Film } from "../../../src/dl/schema";
 import type { SoundtrackEdit } from "../../../backend/designSpec/soundtrackStudio";
 import { Button, Range, cn } from "./ui";

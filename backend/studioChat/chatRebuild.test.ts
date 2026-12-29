@@ -394,7 +394,7 @@ async function pictureDesk(t: test.TestContext) {
     const file = path.join(pkg, "film.json");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("pictures-stage").join(id));
     // The stored files and not newly drawn ones: another JavaScript engine packs a PNG into other bytes, and the design names the hash.
-    fs.cpSync(path.join(REPO_ROOT, "test_fixtures/packages/pictures-stage/visuals/generated"), path.join(pkg, "visuals/generated"), { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/pictures-stage/visuals/generated"), path.join(pkg, "visuals/generated"), { recursive: true });
     addPicture(id, "orb", pngFile(t, "chip").file, { seconds: 1, replace: true });
     pinPictureTake(id, "orb", 1);
     const built = buildDesign(id, "agent");

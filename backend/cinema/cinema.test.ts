@@ -25,8 +25,8 @@ import {
 } from "./runner";
 import { getCinemaScene } from "./sceneProgram";
 
-const MANIFEST_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json");
-const WORDS_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/words.json");
+const MANIFEST_PATH = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json");
+const WORDS_PATH = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/words.json");
 
 // Finds the timestamp (in seconds) of the highest-energy sample inside [windowStartSec, windowEndSec] of a 16-bit WAV file.
 function findWavPeakTimeInWindow(wavPath: string, windowStartSec: number, windowEndSec: number): number {

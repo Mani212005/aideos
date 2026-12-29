@@ -166,7 +166,7 @@ test("owner rule 2026-12-24: once approved, authoring starts and the recipe owns
 });
 
 test("owner rule 2026-12-24: a Cinema manifest that leaves the approved style's look is refused", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
   const swiss = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "swiss-industrial")!;
   const obsidian = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "obsidian-blueprint")!;
   assert.deepEqual(cinemaPresetIssues(manifest, swiss), []);

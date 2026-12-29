@@ -50,7 +50,7 @@ test("Live Studio save refuses a film that names a missing media file and saves 
     assert.match(body.error, /never-uploaded-xyz\.wav/);
     assert.equal(fs.existsSync(path.join(videosDir, FILM_ID, "film.json")), false, "a refused save writes no film.json");
 
-    const accepted = await save(filmWithAudio("test_fixtures/test_audio.wav"));
+    const accepted = await save(filmWithAudio("backend/testSupport/fixtures/test_audio.wav"));
     assert.equal(accepted.status, 200, `the same film with a real file saves (server log: ${server.log().slice(-500)})`);
     const manifest = path.join(videosDir, FILM_ID, "film.json");
     assert.equal(fs.existsSync(manifest), true);

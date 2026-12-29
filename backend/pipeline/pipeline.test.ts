@@ -863,7 +863,7 @@ test("runProduction: a new script that changes the line the owner edited stops t
 });
 
 test("verify: a render is the narration plus its end card, and a quiet card is not dead air", () => {
-  const film = parseFilm({ ...JSON.parse(fs.readFileSync(path.join(__dirname, "../../test_fixtures/films/fixture-canvas-a.json"), "utf8")), voiceover: { src: "v.wav", volume: 1, durationSec: 20 } });
+  const film = parseFilm({ ...JSON.parse(fs.readFileSync(path.join(__dirname, "../testSupport/fixtures/films/fixture-canvas-a.json"), "utf8")), voiceover: { src: "v.wav", volume: 1, durationSec: 20 } });
   const verify = (format: "long" | "reel", durationSec: number, silences: Array<{ startSec: number; durationSec: number }> = []) =>
     deliveredOutputWarnings({ film, format, durationSec, narrationSec: 20, silences });
   assert.deepEqual(verify("long", 26), []);

@@ -1,5 +1,5 @@
 /**
- * File Description: A stand-in for Google on this machine: the sign-in page, the token and revoke addresses, and the three YouTube services, answering with the samples in test_fixtures/youtube/. It checks PKCE, the client and the return address the way Google does, and can be told to refuse in each way the product has to explain. Error answers copy the shape of Google's real ones.
+ * File Description: A stand-in for Google on this machine: the sign-in page, the token and revoke addresses, and the three YouTube services, answering with the samples in backend/testSupport/fixtures/youtube/. It checks PKCE, the client and the return address the way Google does, and can be told to refuse in each way the product has to explain. Error answers copy the shape of Google's real ones.
  * Inputs and outputs: HTTP requests -> Google-shaped answers; `behave` picks the refusal, `asked` lists what was requested.
  * Used by: backend/youtube/signIn.test.ts, and by hand (`npx tsx backend/testSupport/fakeGoogle.ts <port>`; POST /behave?as=<behaviour> switches it).
  */
@@ -25,7 +25,7 @@ export interface FakeGoogle {
   close: () => Promise<void>;
 }
 
-const sample = (name: string) => fs.readFileSync(path.join(__dirname, "../../test_fixtures/youtube", name), "utf8");
+const sample = (name: string) => fs.readFileSync(path.join(__dirname, "./fixtures/youtube", name), "utf8");
 
 // Google's error answer for the YouTube services.
 const refusal = (code: number, status: string, message: string, reason: string) => ({ error: { code, message, errors: [{ message, domain: "global", reason }], status } });

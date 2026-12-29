@@ -1,6 +1,6 @@
 /**
  * File Description: Journey for slices 5c and 5d (P2.8) of the native renderer: a node-graph film whose cards overlap (a later card's `backdrop-filter: blur(12px)` blurs the earlier card laid under it) is drawn natively instead of falling back to Remotion, and matches its committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance at every measured frame, in both formats: on a flat camera, seen through the isometric, orbit, cinematic-tilt and low-angle cameras, and as a chain of three overlapping cards.
- * Inputs and outputs: test_fixtures/packages/node-graph-overlap (and its -isometric, -orbit, -cinematic-tilt, -low-angle and -chain variants), the release binary and the committed goldens in backend/journeys/goldens/ -> one pass or fail naming every frame that changed, with the frame and its golden saved under .ci-artifacts/.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/node-graph-overlap (and its -isometric, -orbit, -cinematic-tilt, -low-angle and -chain variants), the release binary and the committed goldens in backend/journeys/goldens/ -> one pass or fail naming every frame that changed, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 

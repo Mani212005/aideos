@@ -4,7 +4,7 @@
  * Used by: backend/renderIr/emitAudio.ts, backend/soundtrack.ts and backend/designCheck/soundtrack.ts (the span and trim helpers).
  */
 
-import committedLibrary from "../../../audio/library.json";
+import committedLibrary from "./library.json";
 import type { DeliveryTimeline } from "../delivery";
 import type { Soundtrack, SoundtrackMix, SoundtrackSection, SoundtrackSfx } from "../schema";
 import { HOLD_SEC, voiceContextAt, type VoiceContext, type VoiceTimeline } from "./voiceActivity";

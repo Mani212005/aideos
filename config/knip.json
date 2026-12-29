@@ -11,6 +11,7 @@
   ],
   "workspaces": {
     ".": {
+      "eslint": { "config": ["config/eslint.config.mjs"] },
       "ignoreDependencies": ["git-cliff"],
       "entry": [
         "backend/cli.ts",
@@ -33,16 +34,15 @@
         "backend/journeys/**/*.journey.ts",
         "backend/live/**/*.live.ts",
         "scripts/**/*.{ts,mjs,cjs}",
-        "cloudflare/worker.ts",
-        "eslint.config.mjs",
-        "test_fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
+        "deploy/cloudflare/worker.ts",
+        "config/eslint.config.mjs",
+        "backend/testSupport/fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
       ],
       "project": [
         "src/**/*.{ts,tsx,js,mjs,cjs}",
         "backend/**/*.{ts,tsx,js,mjs,cjs}",
         "scripts/**/*.{ts,tsx,js,mjs,cjs}",
-        "cloudflare/**/*.{ts,tsx,js,mjs,cjs}",
-        "test_fixtures/stillTalking/**/*.{ts,tsx}"
+        "deploy/cloudflare/**/*.{ts,tsx,js,mjs,cjs}"
       ]
     },
     "editor": {

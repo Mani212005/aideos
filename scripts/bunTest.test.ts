@@ -2,7 +2,7 @@
  * File Description: Expect tests for the bun toolchain's test runner helpers: the JUnit reader against a real bun 1.4.4
  * report of every outcome (pass, fail, skip by option and by context, todo by option and bare, nested describe,
  * entity-encoded names), argument parsing, and glob expansion with node --test's refusal of a pattern or file that matches nothing.
- * Inputs and outputs: test_fixtures/bunJunit/kinds.xml and the repo's own test files -> assertions on parseJunit,
+ * Inputs and outputs: backend/testSupport/fixtures/bunJunit/kinds.xml and the repo's own test files -> assertions on parseJunit,
  * parseRunnerArgs, expandPatterns and runLanes.
  * Used by: npm test (and the bun path's unit job).
  */
@@ -18,7 +18,7 @@ const ROOT = path.resolve(__dirname, "..");
 
 test("parseJunit counts every testcase of a real bun report and splits skipped from todo by bun's TODO marker", () => {
   // Written by `bun test --reporter=junit` 1.4.4 for one node:test file with every outcome; only the hostname was replaced.
-  const report = parseJunit(fs.readFileSync(path.join(ROOT, "test_fixtures/bunJunit/kinds.xml"), "utf8"));
+  const report = parseJunit(fs.readFileSync(path.join(ROOT, "backend/testSupport/fixtures/bunJunit/kinds.xml"), "utf8"));
   assert.deepEqual(report, {
     tests: 8,
     failures: 2,

@@ -19,7 +19,7 @@ import { writeAndCheckReelCut } from "./reelTools";
 
 function withFilmCopy(body: (filmId: string, pkgDir: string) => Promise<void> | void): Promise<void> {
   const filmId = `reel-tool-test-${process.pid}-${Date.now().toString(36)}`;
-  const src = path.resolve(__dirname, "../../test_fixtures/packages/speculative-decoding-designed");
+  const src = path.resolve(__dirname, "../testSupport/fixtures/packages/speculative-decoding-designed");
   const dst = path.join(VIDEOS_DIR, filmId);
   fs.mkdirSync(VIDEOS_DIR, { recursive: true });
   fs.cpSync(src, dst, { recursive: true });

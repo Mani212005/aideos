@@ -181,7 +181,7 @@ export const cinemaScoreSchema = z.object({
 });
 
 /**
- * The film's music choice: one hash-locked track from audio/library.json (never looped) and who chose it. When a
+ * The film's music choice: one hash-locked track from src/dl/audio/library.json (never looped) and who chose it. When a
  * manifest omits it, the default scorer picks a cached library track and the production pipeline writes that choice
  * back into the manifest; the procedural score from `score` plays only when no cached library track fits.
  */

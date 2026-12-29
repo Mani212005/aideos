@@ -5,7 +5,7 @@
  * retimes the whole picture instead of drifting away from it, and a rewritten line that drops a
  * cued word fails the build instead of silently mis-timing the film.
  * Inputs and outputs: word timings and cue definitions -> resolved frame cues locked to narration.
- * Used by: backend/designSpec/, backend/designCheck/designCheck.ts, backend/lookPlan/check.ts, backend/reelCut/build.ts, test_fixtures/stillTalking/scene.ts.
+ * Used by: backend/designSpec/, backend/designCheck/designCheck.ts, backend/lookPlan/check.ts, backend/reelCut/build.ts, backend/testSupport/fixtures/stillTalking/scene.ts.
  */
 
 import type { Film } from "../../src/dl/schema";

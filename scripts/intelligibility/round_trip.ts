@@ -26,7 +26,7 @@ import { HOUSE_PACE } from "../../src/dl/pacingProfile";
 import { wordsPerMinute } from "../../backend/review/speech";
 
 /** The committed fixture whose shot lines are the round-trip script (the one the 2026-11-21 evidence measured). */
-const FIXTURE_FILM = path.resolve(__dirname, "../../test_fixtures/packages/sample-explainer/film.json");
+const FIXTURE_FILM = path.resolve(__dirname, "../../backend/testSupport/fixtures/packages/sample-explainer/film.json");
 const SCORER = path.resolve(__dirname, "transcribe_wer.py");
 const BACKENDS: readonly TtsBackendName[] = ["vcd", "kokoro", "say", "tone"];
 
