@@ -285,3 +285,93 @@ test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and a
   const errBody = (await errRes.json()) as { error: string };
   assert.equal(errBody.error, "caption serialization failed");
 });
+
+test("Cinema shot still cache hits on unchanged shots, refreshes real pixels on ground changes, and evicts LRU entries", async () => {
+  const slug = "cinema-shot-still-cache-test";
+  const { manifest } = seedCinemaPackage(slug);
+  const engine = createCinemaPreviewEngine();
+
+  try {
+    // 1. First render is a miss and serves a real PNG via /api/cinema/shot-still.
+    const postMock = createMockResponse();
+    const handledPost = handleCinemaRoute(
+      { method: "POST", url: "/api/cinema/shot-still" } as IncomingMessage,
+      postMock.res,
+      "/api/cinema/shot-still",
+      {
+        readBody: async () => ({ slug, format: "long", shotId: "ticket-in", width: 320 }),
+        sendJson,
+        serveFile: () => undefined,
+        engine: () => engine,
+      },
+    );
+    assert.equal(handledPost, true);
+    await postMock.done;
+    assert.equal(postMock.getStatus(), 200);
+    const first = JSON.parse(postMock.getBody().toString("utf8")) as {
+      key: string;
+      url: string;
+      cached: boolean;
+      width: number;
+      height: number;
+    };
+    assert.equal(first.cached, false);
+    assert.equal(first.width, 320);
+
+    const getMock = createMockResponse();
+    const handledGet = handleCinemaRoute(
+      { method: "GET", url: first.url } as IncomingMessage,
+      getMock.res,
+      "/api/cinema/shot-still",
+      {
+        readBody: async () => ({}),
+        sendJson,
+        serveFile: () => undefined,
+        engine: () => engine,
+      },
+    );
+    assert.equal(handledGet, true);
+    await getMock.done;
+    assert.equal(getMock.getStatus(), 200);
+    const firstPng = getMock.getBody();
+    assert.deepEqual([...firstPng.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+
+    // 2. Identical request hits the cache immediately with the same key and bytes.
+    const second = await engine.renderShotStill(slug, "long", "ticket-in", undefined, { width: 320 });
+    assert.equal(second.cached, true);
+    assert.equal(second.key, first.key);
+    assert.deepEqual(engine.shotStill(second.key), firstPng);
+
+    // 3. Render shot 2, then change shot 1's ground from cobalt to orange: shot 1 re-renders with new pixels while shot 2 stays cached.
+    const shot2Before = await engine.renderShotStill(slug, "long", "billing-dock", undefined, { width: 320 });
+    assert.equal(shot2Before.cached, false);
+
+    const orangeManifest = {
+      ...manifest,
+      width: 1920,
+      height: 1080,
+      shots: manifest.shots.map((s) => (s.id === "ticket-in" ? { ...s, ground: "orange" } : s)),
+    };
+    const orangeStill = await engine.renderShotStill(slug, "long", "ticket-in", orangeManifest, { width: 320 });
+    assert.equal(orangeStill.cached, false);
+    assert.notEqual(orangeStill.key, first.key);
+    const orangePng = engine.shotStill(orangeStill.key);
+    assert.ok(orangePng);
+    assert.notEqual(Buffer.compare(firstPng, orangePng), 0, "ground change must render genuinely different pixels");
+
+    const shot2After = await engine.renderShotStill(slug, "long", "billing-dock", orangeManifest, { width: 320 });
+    assert.equal(shot2After.cached, true, "unchanged shot must remain a cache hit");
+    assert.equal(shot2After.key, shot2Before.key);
+
+    // 4. Bounded LRU cap evicts the oldest entry when exceeded.
+    const capped = await engine.renderShotStill(slug, "long", "billing-output", orangeManifest, {
+      width: 320,
+      maxCacheEntries: 2,
+    });
+    assert.equal(capped.cached, false);
+    assert.equal(engine.shotStill(first.key), null, "oldest still must be evicted past LRU cap");
+    assert.ok(engine.shotStill(capped.key), "most recent still must remain cached");
+  } finally {
+    engine.close();
+  }
+});
