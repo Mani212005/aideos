@@ -8,7 +8,7 @@
  * Used by: editor/src/screens/ScriptStage.tsx.
  */
 
-import { useState, useRef } from "react";
+import { useState } from "react";
 import {
   FileEdit,
   Mic,
@@ -32,6 +32,7 @@ import type { Film } from "../../../src/dl/schema";
 import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useScriptLoading } from "../state/useScriptLoading";
+import { useScriptPlayback } from "../state/useScriptPlayback";
 import { useScriptSaving } from "../state/useScriptSaving";
 import { useScriptVoice } from "../state/useScriptVoice";
 import { REBUILD_QUESTION } from "../../../backend/scriptToFilm";
@@ -159,16 +160,8 @@ export function ScriptEditor({
   onAskForDesign,
 }: ScriptEditorProps) {
   const readOnly = useStudioReadOnly();
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  // Audio player state
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
-  const voiceSec = duration || film.voiceover?.durationSec || 0;
-  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
-
-  const player = { audioRef, setAudioUrl, setDuration };
+  const player = useScriptPlayback(film);
+  const { audioUrl, voiceSec, duration, isPlaying, currentTime, playbackRate } = player;
   const loaded = useScriptLoading(film, player);
   const draft = useScriptSaving(film, onUpdateFilm, loaded);
   const {
@@ -183,17 +176,6 @@ export function ScriptEditor({
     voiceList, voiceGroups, savedVoiceOnly, selectedVoice, selectedVoiceLabel, pickVoice, chooseVoice,
     voiceProblem, voiceReady, tryingVoice, tryVoiceAgain, generating, askToReplace, setAskToReplace, handleGenerateVoiceover,
   } = useScriptVoice(film, loaded, draft, player);
-
-  const togglePlayAudio = () => {
-    if (!audioRef.current) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-    } else {
-      audioRef.current.play().catch((error) => {
-        if (error?.name !== "AbortError") setStatusMsg({ type: "error", text: "Could not play the voiceover." });
-      });
-    }
-  };
 
   if (loadError) {
     return (
@@ -459,13 +441,7 @@ export function ScriptEditor({
                   </a>
                   {onNavigateToVideo && (
                     <button
-                      onClick={() => {
-                        if (audioRef.current) {
-                          audioRef.current.pause();
-                          setIsPlaying(false);
-                        }
-                        onNavigateToVideo();
-                      }}
+                      onClick={() => player.openVideo(onNavigateToVideo)}
                       className="text-xs px-3 py-1.5 bg-success hover:bg-success text-select-ink font-semibold flex items-center gap-1.5"
                     >
                       <FilmIcon size={13} /> View in Video Player
@@ -475,28 +451,12 @@ export function ScriptEditor({
               </div>
 
               {/* Hidden Native Audio Element */}
-              <audio
-                ref={audioRef}
-                src={audioUrl}
-                onTimeUpdate={() => {
-                  if (audioRef.current)
-                    setCurrentTime(audioRef.current.currentTime);
-                }}
-                onLoadedMetadata={() => {
-                  if (audioRef.current) setDuration(audioRef.current.duration);
-                }}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => {
-                  setIsPlaying(false);
-                  setCurrentTime(0);
-                }}
-              />
+              <audio ref={player.audioRef} src={audioUrl} {...player.audioEvents} />
 
               {/* Custom High-Fidelity Audio Controls */}
               <div className="flex items-center gap-4 bg-paper border border-line p-3">
                 <button
-                  onClick={togglePlayAudio}
+                  onClick={() => player.togglePlayAudio(setStatusMsg)}
                   className="w-10 h-10 bg-select hover:bg-select text-select-ink flex items-center justify-center font-semibold text-sm nb-interactive shrink-0"
                   title={isPlaying ? "Pause audio" : "Play voiceover"}
                 >
@@ -517,12 +477,7 @@ export function ScriptEditor({
                   max={duration || 100}
                   step={0.1}
                   value={currentTime}
-                  onChange={(e) => {
-                    const newTime = parseFloat(e.target.value);
-                    setCurrentTime(newTime);
-                    if (audioRef.current)
-                      audioRef.current.currentTime = newTime;
-                  }}
+                  onChange={(e) => player.seek(parseFloat(e.target.value))}
                   aria-label="Voiceover playback position"
                   className="flex-1 accent-select cursor-pointer h-1.5 bg-sunken"
                 />
@@ -535,11 +490,7 @@ export function ScriptEditor({
                   {[1.0, 1.25, 1.5].map((speed) => (
                     <button
                       key={speed}
-                      onClick={() => {
-                        setPlaybackRate(speed);
-                        if (audioRef.current)
-                          audioRef.current.playbackRate = speed;
-                      }}
+                      onClick={() => player.changeSpeed(speed)}
                       className={`text-xs px-2 py-0.5 font-mono ${
                         playbackRate === speed
                           ? "bg-select text-select-ink font-semibold"

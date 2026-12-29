@@ -1,0 +1,118 @@
+/**
+ * File Description: Maker connections, chat, team wishes, open maker sheets and the agent/team activity derivations shared across Studio surfaces.
+ * Inputs and outputs: open film, view, access state and undo chat-edit callback -> maker/chat/team state, sheet toggles, waiting script, picture version and timeline highlights.
+ * Used by: editor/src/App.tsx.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Film } from "../../../src/dl/schema";
+import type { Stage } from "../components/shell/StudioPath";
+import { messageName } from "../components/chat/filmWords";
+import { needsReading } from "../components/team/TeamCard";
+import { useAgentStatus } from "./useAgentStatus";
+import { useConnections } from "./useConnections";
+import { useFilmChat } from "./useFilmChat";
+import { useFilmTeam } from "./useFilmTeam";
+import { useMakerAndWish } from "./useMakerAndWish";
+
+/** Remembers whether the owner hid the chat panel. */
+const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
+/** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
+const CHAT_EDIT_TAIL_MS = 3000;
+
+interface UseStudioMakersInput {
+  film: Film;
+  stage: Stage | "films";
+  readOnly: boolean;
+  isLoading: boolean;
+  placeholderFilm: Film;
+  updateAccess: (confirmed: boolean | null) => void;
+  setChatEdit: (edit: { messageId: string; label: string } | null) => void;
+}
+
+export function useStudioMakers({
+  film,
+  stage,
+  readOnly,
+  isLoading,
+  placeholderFilm,
+  updateAccess,
+  setChatEdit,
+}: UseStudioMakersInput) {
+  const [agentSheetOpen, setAgentSheetOpen] = useState(false);
+  const agent = useAgentStatus(agentSheetOpen, updateAccess);
+  const [connecting, setConnecting] = useState(false);
+  const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
+  // A new owner meets the makers once, on the page where films begin; later says no without choosing.
+  const [later, setLater] = useState(false);
+  const firstStart = makers.first && !later && stage === "films" && !readOnly;
+  const [chatHidden, setChatHidden] = useState(() => localStorage.getItem(CHAT_HIDDEN_KEY) === "1");
+  /** Shows or hides the chat panel, and keeps it so. */
+  const showChat = useCallback((shown: boolean) => {
+    setChatHidden(!shown);
+    localStorage.setItem(CHAT_HIDDEN_KEY, shown ? "0" : "1");
+  }, []);
+  // The temporary film shown before one is loaded has no chat.
+  const chatFilmId = readOnly || isLoading || film === placeholderFilm ? null : film.id;
+  const chat = useFilmChat(chatFilmId);
+  const [choosingTeam, setChoosingTeam] = useState(false);
+  const team = useFilmTeam(
+    stage === "films" ? null : chatFilmId,
+    !readOnly,
+    (makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`).join(),
+  );
+  const maker = useMakerAndWish({ agent: agent.status, makers, chat, wish: team.open, readOnly });
+  const { wish, wishWork, editing, teamEdits } = maker;
+  const waitingScript = wish?.lead && needsReading(wish.lead) ? wish.lead.script : undefined;
+  // Words another page of the Studio puts into the chat's field; the owner still sends them.
+  const [readyWords, setReadyWords] = useState<string | null>(null);
+
+  // Everything the agent writes for one message, or the team for one wish, is one step in Undo, and so is the new line it speaks when the owner says so.
+  const workingId = editing?.id ?? teamEdits?.id;
+  const workingName = editing ? messageName(editing) : teamEdits && messageName({ text: teamEdits.what });
+  useEffect(() => {
+    if (!workingId || !workingName) return;
+    setChatEdit({ messageId: workingId, label: workingName });
+    return () => {
+      window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
+    };
+  }, [workingId, workingName, setChatEdit]);
+
+  // A changed drawing is not in film.json, so every settled change of the agent or the team asks for the picture again. The preview takes only a short key.
+  const settled = JSON.stringify(
+    [...chat.messages, ...team.wishes.flatMap(({ lead, jobs }) => [lead, ...jobs])].flatMap(({ id, change }) => (change ? [id, change] : [])),
+  );
+  const pictureVersion = String([...settled].reduce((sum, sign) => (sum * 31 + sign.charCodeAt(0)) | 0, 0));
+  // What the newest answer changed, lit up on the timeline as soon as it is there.
+  const newest = chat.messages[chat.messages.length - 1];
+  const changed = useMemo(
+    () => (newest?.change && !newest.change.undone && chat.filmId === film.id ? { id: newest.id, fromSec: newest.change.fromSec, toSec: newest.change.toSec } : null),
+    [newest, chat.filmId, film.id],
+  );
+  const atWork = wishWork.flatMap(({ state, sceneId, job }) => (state === "working" && sceneId ? [{ sceneId, job }] : []));
+
+  return {
+    agent,
+    makers,
+    chat,
+    team,
+    maker,
+    chatFilmId,
+    chatHidden,
+    showChat,
+    waitingScript,
+    atWork,
+    pictureVersion,
+    changed,
+    readyWords,
+    setReadyWords,
+    agentSheetOpen,
+    setAgentSheetOpen,
+    connecting,
+    setConnecting,
+    setLater,
+    firstStart,
+    choosingTeam,
+    setChoosingTeam,
+  };
+}

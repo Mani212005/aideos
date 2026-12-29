@@ -63,6 +63,7 @@ import { isDraggable, useTimelineDrag } from "./timeline/useTimelineDrag";
 import { useTimelineKeys } from "./timeline/useTimelineKeys";
 import { useTimelineDrawing } from "./timeline/useTimelineDrawing";
 import { LaneHeader } from "./timeline/LaneHeader";
+import { useTimelineDrop } from "./timeline/useTimelineDrop";
 import { TimelineRuler } from "./timeline/TimelineRuler";
 import { useTimelineZoom } from "./timeline/useTimelineZoom";
 import { peaksUrl } from "./timeline/useAudioPeaks";
@@ -171,9 +172,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [rippleEnabled, setRippleEnabled] = useState(false);
   const [selectedLaneId, setSelectedLaneId] = useState<string | null>(null);
-  const [dropHintSec, setDropHintSec] = useState<number | null>(null);
-  const [dropHintLaneId, setDropHintLaneId] = useState<string | null>(null);
-
   const playheadSec = currentFrame / fps;
   const timelineSec = Math.max(durationSec, api.contentEndSec, endCard?.endSec ?? 0) + RUNWAY_SEC;
   const { pxPerSec, zoomBy, zoomToFit } = useTimelineZoom(scrollRef, timelineSec);
@@ -292,46 +290,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     zoomToFit,
   });
 
-  /** Accept a media asset dropped from the asset bin onto a specific lane at a specific time. */
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setDropHintSec(null);
-      setDropHintLaneId(null);
-      try {
-        const raw = e.dataTransfer.getData("application/json");
-        if (!raw) return;
-        const asset = JSON.parse(raw) as {
-          filename?: string;
-          src?: string;
-          type?: "video" | "audio" | "image";
-          duration?: number;
-          width?: number;
-          height?: number;
-        };
-        if (!asset.src || !asset.type) return;
-        const at = timeFromClientX(e.clientX);
-        const laneId = laneFromClientY(e.clientY) ?? undefined;
-        api.importAsset(
-          {
-            filename: asset.filename ?? "asset",
-            src: asset.src,
-            type: asset.type,
-            duration: asset.duration && asset.duration > 0 ? asset.duration : 5,
-            width: asset.width,
-            height: asset.height,
-          },
-          at,
-          laneId,
-        );
-      } catch (err) {
-        onReject(
-          `Could not add that asset: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    },
-    [api, laneFromClientY, onReject, timeFromClientX],
-  );
+  const { dropHintSec, dropHintLaneId, handleDragOver, clearDropHint, handleDrop } =
+    useTimelineDrop({ api, laneFromClientY, timeFromClientX, onReject });
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sunken">
@@ -550,16 +510,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             "relative min-w-0 flex-1 overflow-auto bg-sunken",
             tool === "razor" && "cursor-crosshair",
           )}
-          onDragOver={readOnly ? undefined : (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "copy";
-            setDropHintSec(timeFromClientX(e.clientX));
-            setDropHintLaneId(laneFromClientY(e.clientY));
-          }}
-          onDragLeave={() => {
-            setDropHintSec(null);
-            setDropHintLaneId(null);
-          }}
+          onDragOver={readOnly ? undefined : handleDragOver}
+          onDragLeave={clearDropHint}
           onDrop={readOnly ? undefined : handleDrop}
         >
           <div className="relative" style={{ width: contentWidth }}>
