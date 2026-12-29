@@ -11,7 +11,7 @@ import type { AudioMasterMetrics, CinemaEffectRecord, CinemaMixLevels, CinemaMus
 import type { HudCheckSummary } from "./craft/hudOverlay";
 import type { ScreenRect } from "./craft/math3d";
 import type { RenderStageMetrics } from "./craft/metalStage";
-import type { CinemaClaim, CueRef } from "./schema";
+import type { CueRef } from "./schema";
 import { sha256File } from "../sha256";
 
 /** Schema identifier for Cinema verifiable render sidecar evidence. */
@@ -101,7 +101,6 @@ export interface CinemaEvidence {
   cues: EvidenceCueRecord[];
   camera: EvidenceCameraMoveRecord[];
   pacing: EvidencePacing;
-  claims: CinemaClaim[];
   /** The film's cadence (frame rate and picture hold), from a channel rule or the run; absent when it has none. */
   cadence?: { id: string; fps: number; holdFrames: number };
   /** The film's narration pauses (as-spoken, tight or long), from a channel rule or the run; absent when it has none. */
@@ -297,7 +296,6 @@ export function writeCinemaEvidence(params: {
     ...(cadence ? { cadence: { id: cadence.id, fps: cadence.fps, holdFrames: cadence.holdFrames } } : {}),
     ...(pauses ? { pauses } : {}),
     pacing: measureVisualPacing(timeline),
-    claims: timeline.manifest.claims,
     hudCheck,
     audio: {
       sampleRate: audioMetrics.sampleRate,

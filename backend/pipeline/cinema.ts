@@ -176,16 +176,6 @@ export async function planCinema(slug: string, format: ProductionFormat, require
   if (presetIssues.length) {
     throw new Error(`${manifestPath} leaves the approved "${preset!.name}" look: ${presetIssues.join("; ")}. See the approved style in cinema/BRIEF.md.`);
   }
-  if (inputs.independent) {
-    const source = cinemaInputs(slug, "long").manifestPath;
-    if (fs.existsSync(source)) {
-      const original = loadCinemaManifest(source);
-      for (const claim of manifest.claims) {
-        if (!original.claims.some((item) => item.id === claim.id && item.value === claim.value &&
-          item.unit === claim.unit && item.text === claim.text)) throw new Error(`Unverified reel claim: ${claim.id}`);
-      }
-    }
-  }
   const scene = await loadCinemaScene(manifestPath, manifest.scene);
   const sourceWords = loadTimedWords(wordsPath);
   if (!sourceWords.length || sourceWords.some((word, index) => !Number.isFinite(word.start) || !Number.isFinite(word.end) ||

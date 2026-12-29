@@ -98,10 +98,7 @@ export const cinemaShotSchema = z.object({
   startCue: cueRefSchema,
   endCue: cueRefSchema.optional(),
   ground: z.string().min(1),
-  /** Free-text description of the shot's camera idea; renderers read `camera`, not this label. */
-  cameraIntent: z.string().min(1).default("standard"),
   camera: z.array(cinemaCameraMoveSchema).default([]),
-  subject: z.string().min(1).default(""),
   flashOnCut: z.boolean().default(false),
   params: z.record(z.string(), z.unknown()).default({}),
 });
@@ -148,15 +145,6 @@ export const cinemaCaptionSchema = z.object({
   extendTailSec: z.number().min(0).max(1).default(0.24),
 });
 
-/** Typed numeric or factual claim displayed on screen. */
-export const cinemaClaimSchema = z.object({
-  id: z.string().min(1),
-  text: z.string().min(1),
-  value: z.string().min(1),
-  unit: z.string().optional(),
-  shotId: z.string().optional(),
-});
-
 /** Musical score and loudness mastering configuration. */
 export const cinemaScoreSchema = z.object({
   bpm: z.number().min(40).max(240).default(128),
@@ -174,8 +162,6 @@ export const cinemaScoreSchema = z.object({
   thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
-  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (every cut gets recorded foley automatically). */
-  autoCutSwish: z.boolean().default(true),
   quantizePauses: z.boolean().default(false),
   pauseGridSubdivision: z.number().int().min(1).max(8).default(2),
 });
@@ -217,7 +203,6 @@ export const cinemaManifestSchema = z.object({
   contacts: z.array(cinemaContactCueSchema).default([]),
   audioCues: z.array(cinemaAudioCueSchema).default([]),
   captions: z.array(cinemaCaptionSchema).default([]),
-  claims: z.array(cinemaClaimSchema).default([]),
   music: cinemaMusicSchema.optional(),
   score: cinemaScoreSchema.prefault({}),
 });
@@ -230,7 +215,6 @@ export type CinemaMusic = z.infer<typeof cinemaMusicSchema>;
 export type CinemaContactCue = z.infer<typeof cinemaContactCueSchema>;
 export type CinemaAudioCue = z.infer<typeof cinemaAudioCueSchema>;
 export type CinemaCaptionPhrase = z.infer<typeof cinemaCaptionSchema>;
-export type CinemaClaim = z.infer<typeof cinemaClaimSchema>;
 export type CinemaManifest = z.infer<typeof cinemaManifestSchema>;
 
 // Parses and validates a raw Cinema manifest object, enforcing unique shot IDs and valid references.

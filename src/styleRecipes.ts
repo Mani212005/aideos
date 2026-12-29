@@ -78,7 +78,7 @@ const CINEMA_TEXTURE: StyleDialSetting = {
 const CINEMA_CAMERA: StyleDialSetting = {
   value: "scene-program",
   label: "Camera moves authored in the scene program",
-  reads: "the scene program's renderFrame camera; the manifest's cameraIntent string is not read by any renderer",
+  reads: "the scene program's renderFrame camera and shots[].camera moves in cinema/manifest.json",
   fixed: true,
 };
 

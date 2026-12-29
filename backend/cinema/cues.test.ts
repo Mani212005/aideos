@@ -12,7 +12,8 @@ import type { TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
 import { quantizeNarrationPauses } from "./rhythm";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
-import { parseCinemaManifest } from "./schema";
+import { cinemaManifestSchema, parseCinemaManifest } from "./schema";
+import { schemaText } from "../schemaText";
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 
@@ -129,4 +130,27 @@ test("rejects duplicate shot IDs and unknown word cues cleanly", () => {
     ],
   });
   assert.throws(() => resolveCinemaTimeline(badManifest, words), /not found in word timings/);
+});
+
+test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject, claims) are stripped on parse and absent from active schema", () => {
+  const { manifest, words } = loadCartridgeFixture();
+  const briefSchema = schemaText(cinemaManifestSchema);
+  for (const field of ["autoCutSwish", "cameraIntent", "subject", "claims"]) {
+    assert.doesNotMatch(briefSchema, new RegExp(`\\b${field}\\b`), `${field} must not be advertised in active Cinema schema`);
+  }
+
+  const legacyRaw = {
+    ...manifest,
+    shots: manifest.shots.map((shot) => ({ ...shot, cameraIntent: "macro", subject: "legacy-prop" })),
+    claims: [{ id: "c1", text: "Two adapters", value: "2", unit: "adapters" }],
+    score: { ...manifest.score, autoCutSwish: false },
+  };
+  const parsed = parseCinemaManifest(legacyRaw);
+  assert.equal("claims" in parsed, false);
+  assert.equal("autoCutSwish" in parsed.score, false);
+  for (const shot of parsed.shots) {
+    assert.equal("cameraIntent" in shot, false);
+    assert.equal("subject" in shot, false);
+  }
+  assert.deepEqual(resolveCinemaTimeline(parsed, words), resolveCinemaTimeline(manifest, words));
 });
