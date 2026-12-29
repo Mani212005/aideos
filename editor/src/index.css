@@ -100,7 +100,8 @@
 @layer components {
   /* At night a painted sky lies behind the header and the start page. */
   :root[data-theme="dark"] .nb-sky {
-    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 65%, transparent), color-mix(in srgb, var(--nb-paper-2) 85%, transparent)), url("./assets/night.webp") 50% 30% / 1600px;
+    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 65%, transparent), color-mix(in srgb, var(--nb-paper-2) 85%, transparent)), url("./assets/night.webp") 50% 30% / 1600px, var(--nb-paper);
+    background-blend-mode: normal, luminosity;
   }
   :root[data-theme="dark"] .nb-night::before {
     content: "";
@@ -108,7 +109,8 @@
     inset: 0 0 auto;
     height: 66%;
     pointer-events: none;
-    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 40%, transparent), color-mix(in srgb, var(--nb-paper) 40%, transparent)), url("./assets/night.webp") 50% 0 / cover;
+    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 62%, transparent), color-mix(in srgb, var(--nb-paper) 62%, transparent)), url("./assets/night.webp") 50% 0 / cover, var(--nb-paper);
+    background-blend-mode: normal, luminosity;
     mask: linear-gradient(black 45%, transparent);
   }
 

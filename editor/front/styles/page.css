@@ -5,15 +5,15 @@
 */
 /* Colours of the page: paper by day, the cafe night when the lamp is on. */
 .night {
-  --bg: #0f1a4d;
+  --bg: var(--brand-ink);
 }
 .page {
   --pad: 38vh;
   padding-top: var(--pad);
-  --pg: #2a1a28;
-  --soft: #5a4753;
-  --dim: #3a57b5;
-  --ring: #3a57b5;
+  --pg: var(--brand-ink);
+  --soft: var(--soft-ink);
+  --dim: var(--terracotta);
+  --ring: var(--terracotta);
   position: relative;
   z-index: 1;
   isolation: isolate;
@@ -26,12 +26,13 @@
     color 0.4s;
 }
 .night .page {
-  --pg: #fff4dc;
-  --soft: #c6d0f5;
-  --dim: #a9bdf2;
-  --ring: #ffd98a;
+  --pg: var(--porcelain);
+  --soft: var(--soft-paper);
+  --dim: var(--terracotta-light);
+  --ring: var(--porcelain);
 }
 :root {
+  --shade: color-mix(in srgb, var(--brand-ink) 70%, transparent);
   --sky: url('../assets/night.jpg');
 }
 .sky {
@@ -48,7 +49,7 @@
   transition: opacity 0.8s;
   pointer-events: none;
   background:
-    linear-gradient(#0b12465c, #0b124630 45%, #0b12465c),
+    linear-gradient(var(--shade), var(--shade)),
     var(--sky) center/cover;
 }
 .night .sky {
@@ -195,14 +196,14 @@ html {
   z-index: 2;
   display: grid;
   place-items: center;
-  background: #1f3b3a radial-gradient(circle at 30% 20%, #ffffff1c, transparent 60%);
-  border: clamp(5px, 0.6vw, 8px) solid #c98a3c;
+  background: var(--brand-ink) radial-gradient(circle at 30% 20%, #ffffff1c, transparent 60%);
+  border: clamp(5px, 0.6vw, 8px) solid var(--terracotta);
   border-radius: 9px;
   box-shadow:
     0 0 0 2px #2a1620,
     inset 0 0 0 2px #2a1620,
     0 24px 50px -26px #2a1a28cc;
-  color: #fff4dc;
+  color: var(--porcelain);
   font:
     400 clamp(20px, 2.15vw, 31px)/1 G,
     cursive;
@@ -221,9 +222,9 @@ html {
   opacity: 0;
   padding: 12px 13px;
   border-radius: 14px;
-  color: #fff6e2;
+  color: var(--porcelain);
   background:
-    linear-gradient(color-mix(in srgb, var(--t) 86%, transparent), transparent 52%),
+    linear-gradient(var(--shade) 20%, transparent 52%),
     var(--pic) center/cover;
   box-shadow:
     0 0 0 2px #2a1620,
@@ -239,19 +240,15 @@ html {
   margin-top: 4px;
 }
 .ka {
-  --t: #5a160c;
   --pic: url('../assets/card-1.jpg');
 }
 .kb {
-  --t: #07123f;
   --pic: url('../assets/card-2.jpg');
 }
 .kc {
-  --t: #1c0b2c;
   --pic: url('../assets/card-3.jpg');
 }
 .kd {
-  --t: #071f1b;
   --pic: url('../assets/card-4.jpg');
 }
 .fin {
@@ -259,8 +256,8 @@ html {
   z-index: 2;
   opacity: 0;
   border-radius: 14px;
-  background: #fff6e0;
-  color: #2a1a28;
+  background: var(--porcelain);
+  color: var(--brand-ink);
   box-shadow:
     0 0 0 2px #2a1620,
     0 0 60px #ffb93899;
@@ -350,7 +347,7 @@ html {
   outline: none;
 }
 .reel button:focus-visible img {
-  box-shadow: 0 0 0 5px var(--go);
+  box-shadow: 0 0 0 5px var(--dim);
 }
 #frame {
   border: 0;
@@ -386,7 +383,7 @@ html {
   opacity: 1;
 }
 .night #frame:before {
-  background: var(--sky) center/cover;
+  background: linear-gradient(var(--shade), var(--shade)), var(--sky) center/cover;
 }
 .big {
   --fw: min(86vw, calc((100dvh - 176px) * 1.4035));
@@ -431,8 +428,8 @@ html {
   padding: 0;
   border-radius: 50%;
   border: 0;
-  background: var(--go);
-  color: var(--goink);
+  background: var(--terracotta);
+  color: var(--porcelain);
   cursor: pointer;
   transition:
     transform 0.35s cubic-bezier(0.2, 1.6, 0.3, 1),
@@ -456,8 +453,8 @@ html {
   right: 26px;
   bottom: 26px;
   opacity: 0;
-  background: #2a1a28;
-  color: #fff6e2;
+  background: var(--brand-ink);
+  color: var(--porcelain);
 }
 /* Small answers to the hand. */
 .bit {
@@ -473,7 +470,7 @@ html {
 .hop b {
   display: inline-block;
   font-weight: inherit;
-  color: color-mix(in srgb, #f0a21c var(--w, 0%), currentColor);
+  color: color-mix(in srgb, var(--dim) var(--w, 0%), currentColor);
 }
 .go,
 #copy {
@@ -491,7 +488,7 @@ html {
   left: calc(var(--mx, 50%) - 130px);
   top: calc(var(--my, 50%) - 130px);
   border-radius: 50%;
-  background: radial-gradient(circle, #fff8, transparent 62%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--brand-ink) 24%, transparent), transparent 62%);
   opacity: 0;
   transform: scale(0.4);
   transition:
@@ -505,7 +502,7 @@ html {
 }
 .alt:before,
 #copy:before {
-  background: radial-gradient(circle, #ffc24766, transparent 62%);
+  background: radial-gradient(circle, var(--highlight), transparent 62%);
 }
 .go svg {
   display: inline-block;
@@ -577,11 +574,12 @@ html {
   font-size: 25px;
 }
 .page .alt {
-  background: #2a1a28;
-  color: #fff6e2;
+  background: var(--brand-ink);
+  color: var(--porcelain);
 }
 .page #copy {
-  background: #2a1a28;
+  --copy-accent: var(--terracotta-light);
+  background: var(--brand-ink);
   margin: 18px 0 0;
   height: 76px;
   padding: 0 14px 0 32px;
@@ -597,21 +595,21 @@ html {
 }
 #copy s {
   text-decoration: none;
-  color: var(--go);
+  color: var(--copy-accent);
 }
 .page #copy em {
   min-width: 92px;
   padding: 0 20px;
   border-radius: 99px;
-  background: var(--go);
-  color: var(--goink);
+  background: var(--terracotta);
+  color: var(--porcelain);
   font:
     700 18px/48px system-ui,
     sans-serif;
   transition: background-color 0.3s;
 }
 #copy.ok em {
-  background: #54c08a;
+  background: var(--success-ink);
   animation: pop 0.45s cubic-bezier(0.2, 1.8, 0.3, 1);
 }
 #copy.ok code {
@@ -627,7 +625,7 @@ html {
 }
 @keyframes lit {
   0% {
-    color: var(--go);
+    color: var(--copy-accent);
   }
   100% {
     color: inherit;
@@ -635,7 +633,11 @@ html {
 }
 .night .page .alt,
 .night .page #copy {
-  background: #060b26;
+  background: var(--porcelain);
+  color: var(--brand-ink);
+}
+.night .page #copy {
+  --copy-accent: var(--terracotta);
 }
 .swimmer {
   position: absolute;
@@ -700,8 +702,8 @@ html {
   font:
     400 21px/1 G,
     cursive;
-  color: #2a1a28;
-  background: #ffd36a;
+  color: var(--porcelain);
+  background: var(--terracotta);
   border-radius: 4px;
   padding: 3px 9px 5px;
 }
@@ -710,22 +712,22 @@ html {
   z-index: 6;
 }
 .dawn h2 {
-  color: #2a1a28;
+  color: var(--brand-ink);
   font-size: clamp(46px, 6vw, 92px);
   text-shadow:
-    0 0 26px #f4efe3,
-    0 0 26px #f4efe3;
+    0 0 26px var(--porcelain),
+    0 0 26px var(--porcelain);
 }
 .dawn h2 i {
   display: block;
-  color: #3a57b5;
+  color: var(--terracotta);
 }
 .dawn p {
-  color: #5a4753;
+  color: var(--soft-ink);
   font-size: 19px;
   text-shadow:
-    0 0 14px #f4efe3,
-    0 0 14px #f4efe3;
+    0 0 14px var(--porcelain),
+    0 0 14px var(--porcelain);
   margin-top: 18px;
 }
 .dawn .n,
@@ -736,19 +738,18 @@ html {
   display: inline;
 }
 .night .dawn h2 {
-  color: #fff4dc;
+  color: var(--porcelain);
   text-shadow:
-    0 0 26px #0f1a4d,
-    0 0 26px #0f1a4d;
+    0 0 26px var(--brand-ink),
+    0 0 26px var(--brand-ink);
 }
 .night .dawn h2 i {
-  color: #a9bdf2;
+  color: var(--terracotta-light);
 }
 .night .dawn p {
-  color: #dfe6ff;
-  text-shadow: 0 0 14px #0f1a4d;
+  color: var(--soft-paper);
+  text-shadow: 0 0 14px var(--brand-ink);
 }
-.logo,
 .gh,
 .open {
   transition:
@@ -756,13 +757,8 @@ html {
     background-color 0.5s,
     transform 0.35s;
 }
-html:not(.night) .morn .logo,
 html:not(.night) .morn .gh {
-  color: #2a1a28;
-}
-html:not(.night) .morn .open {
-  background: #2a1a28;
-  color: #fff6e2;
+  color: var(--brand-ink);
 }
 /* Evening: the paper takes the colour of the night, and the house is there again. */
 .dusk {
@@ -773,7 +769,7 @@ html:not(.night) .morn .open {
     radial-gradient(circle at 30% 85%, #fff9 0 1px, transparent 2.5px) 0 100%/290px 210px no-repeat,
     radial-gradient(circle at 60% 50%, #ffe9b8aa 0 1.5px, transparent 3px) 78% 88%/330px 240px no-repeat,
     radial-gradient(circle at 40% 60%, #fff8 0 1px, transparent 2.5px) 45% 94%/200px 160px no-repeat,
-    linear-gradient(var(--bg), #f8dcb4 20%, #ee9d78 40%, #a8597f 58%, #4b3a8c 76%, #14245f 92%, #0d1c52);
+    linear-gradient(var(--bg), #f8dcb4 20%, #ee9d78 40%, #a8597f 58%, #4b3a8c 76%, #14245f 92%, var(--brand-ink));
 }
 .dusk:after {
   content: '';
@@ -797,10 +793,10 @@ html:not(.night) .morn .open {
 #night {
   height: 100vh;
   height: 100dvh;
-  background: #0d1c52;
-  color: #fff6e2;
-  --dim: #a9bdf2;
-  --ring: #ffd98a;
+  background: var(--brand-ink);
+  color: var(--porcelain);
+  --dim: var(--terracotta-light);
+  --ring: var(--porcelain);
   overflow: clip;
 }
 #night #gl {
@@ -826,7 +822,7 @@ html:not(.night) .morn .open {
   bottom: 0;
   z-index: 3;
   padding: 60px 104px 22px clamp(32px, 4.6vw, 76px);
-  background: linear-gradient(transparent, #0a0a1eb8);
+  background: linear-gradient(transparent, var(--shade));
 }
 footer {
   display: flex;
@@ -834,7 +830,7 @@ footer {
   align-items: center;
   font-size: 15.5px;
 }
-footer span {
+footer > .wordmark {
   font: 600 24px/1 F;
   letter-spacing: -0.04em;
 }
@@ -856,9 +852,9 @@ footer a:hover {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  border: 5px solid #6b3420;
+  border: 5px solid var(--terracotta);
   padding: 0;
-  background: #16255f;
+  background: var(--brand-ink);
   box-shadow:
     0 0 0 2px #2a1620,
     0 10px 24px -10px #000a;
@@ -877,17 +873,17 @@ footer a:hover {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  box-shadow: inset -7px -3px 0 0 #ffe3a3;
+  box-shadow: inset -7px -3px 0 0 var(--porcelain);
   transition: box-shadow 0.4s;
   rotate: 12deg;
 }
 .night #lamp {
-  background: #8fc4ee;
+  background: var(--porcelain);
 }
 .night #lamp i {
   box-shadow:
-    inset 0 0 0 12px #ffc247,
-    0 0 16px #ffc247;
+    inset 0 0 0 12px var(--terracotta),
+    0 0 16px var(--terracotta);
 }
 @media (max-aspect-ratio: 1/1) {
   .page h2 {

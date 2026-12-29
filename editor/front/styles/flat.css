@@ -5,7 +5,7 @@
 */
 
 .flat {
-  background: #101a4a;
+  background: var(--brand-ink);
 }
 .flat body {
   background: url('../assets/house.jpg') center/cover fixed;
@@ -29,7 +29,7 @@
 }
 .flat #night {
   background:
-    linear-gradient(#0d1c52, transparent 30%),
+    linear-gradient(var(--brand-ink), transparent 30%),
     url('../assets/house.jpg') center/cover;
 }
 .flat .opening {
@@ -63,14 +63,14 @@
   max-width: 22em;
 }
 .flat .dawn h2 {
-  color: #fff4dc;
+  color: var(--porcelain);
   text-shadow: none;
 }
 .flat .dawn h2 i {
-  color: #a9bdf2;
+  color: var(--terracotta-light);
 }
 .flat .dawn p {
-  color: #dfe6ff;
+  color: var(--soft-paper);
   text-shadow: none;
 }
 @media (max-aspect-ratio: 1/1) {
