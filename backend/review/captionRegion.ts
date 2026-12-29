@@ -4,6 +4,7 @@
  * Used by: measured review, criteria evaluation and Gemini deterministic OCR facts.
  */
 import type { Film } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
 import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
@@ -87,7 +88,7 @@ export function prepareCaptionReview(
   height: number | undefined,
   measureWords = measureCaptionWords,
 ): CaptionReviewRegion {
-  if (film.captions === "off" || film.subtitles === false) return null;
+  if (filmCaptionsOff(film)) return null;
   if (!width || !height)
     return hasCaptionPlacement(film)
       ? { unavailable: "Output dimensions are required to review placed captions." }

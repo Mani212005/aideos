@@ -5,6 +5,7 @@
  */
 import { type Block, type Shot } from "../../src/dl/schema";
 import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { type TimedShot } from "../../src/dl/camera";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
 import { captionCardRect, resolveCaptionPlacement } from "../../src/dl/captionPlacement";
@@ -263,7 +264,7 @@ function footageHeroNodes(ctx: LayoutCtx, id: string, t: TimedShot, span: { from
   const storyLast = Math.max(0, storyFrames - 1);
   const frames = linearKeyframes((f) => sourceFrameAt(probe, Math.min(f, storyLast) - t.from, ctx.fps), span.from, span.to - 1);
   const size = layout.label(14);
-  const captions = ctx.film.subtitles !== false && ctx.film.captions !== "off";
+  const captions = !filmCaptionsOff(ctx.film);
   const heroLayout = getFullScreenHeroLayout({
     ...layout,
     labelHeight: size * 1.6,

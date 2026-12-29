@@ -82,3 +82,11 @@ test("withFootage throws for a shot id the film does not have", () => {
 test("wireFootageIntoFilm throws for a film slug that has no package", () => {
   assert.throws(() => wireFootageIntoFilm("no-such-package-footage-wiring", "s1", "videos/x/footage/a.mp4", "caption"), /no film found/);
 });
+
+test("wiring footage onto a stage:none shot upgrades its stage to frame so the hero renders", () => {
+  const film = loadFilmWithoutInsets();
+  const noneShot = { ...film.shots[0], stage: "none" as const, blocks: [] };
+  const wired = withShotFootage(noneShot, "videos/x/footage/a.mp4", "caption");
+  assert.equal(wired.stage, "frame");
+  assert.equal(insetsOf(wired)[0].fullScreenHero, true);
+});
