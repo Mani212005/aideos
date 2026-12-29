@@ -15,7 +15,7 @@ You type an idea, a team of AI agents writes, draws, voices and edits the film, 
 ## Watch what happens
 
 - **Say your idea.** Type what the film should explain, pick your channel and voice, and press Start.
-- **The team makes it.** Five specialist agents write the words, draw the scenes, animate them, and check the finished frames.
+- **The team makes it.** A lead and four specialists write the words, draw the scenes, animate them, and check the finished frames.
 - **You finish it in the Studio.** Play the draft, click any moment to ask for a change in plain words, or adjust the timeline by hand.
 
 <picture>
@@ -25,16 +25,16 @@ You type an idea, a team of AI agents writes, draws, voices and edits the film, 
 
 ## Why it is different
 
-- **Wide and tall from one story.** Switch between landscape for YouTube and vertical for phones without rebuilding the film (`backend/pipeline/run.ts`).
-- **Change one sentence and the film follows.** Narration is recorded first and sets the timing for drawings, captions, camera moves, and sound (`backend/ownVoice.ts`, `src/dl/camera.ts`).
-- **The preview is the export.** A deterministic Rust renderer draws every frame, so what you watch in the Studio is the exact video you export (`native/aideos-render/`).
-- **Your own voice in the Voice Booth.** Record lines directly inside the Studio; change one sentence later and re-record only that line (`backend/ownVoice.ts`).
-- **Your own AI subscriptions.** Runs on your computer with the Claude, ChatGPT, Gemini, or OpenCode accounts you already have (`backend/agentRun/connectionTypes.ts`).
+- **Wide and tall from one story.** Switch between landscape for YouTube and vertical for phones without rebuilding the film.
+- **Change one sentence and the film follows.** Narration is recorded first and sets the timing for drawings, captions, camera moves, and sound.
+- **The preview is the export.** A deterministic Rust renderer draws every frame, so what you watch in the Studio is the exact video you export.
+- **Your own voice in the Voice Booth.** Record lines directly inside the Studio; change one sentence later and re-record only that line.
+- **Your own AI subscriptions.** Runs on your computer with the Claude, ChatGPT, Gemini, or OpenCode accounts you already have.
 - **Edit in words or by hand.** Click the film to ask for a change, or drag shots and captions directly on the timeline.
 
 ## Start
 
-Aideos runs on macOS and Linux. Install Node.js 22.5 or newer, Bun, Rust, and FFmpeg first. On Linux, also install `libfontconfig1-dev`.
+aideos runs on macOS and Linux. Install Node.js 22.5 or newer, Bun, Rust, and FFmpeg first. On Linux, also install `libfontconfig1-dev`.
 
 ```bash
 git clone https://github.com/Mani212005/aideos.git
@@ -60,7 +60,7 @@ Prefer the terminal? See [Making films](docs/MAKING_FILMS.md) for the command-li
 
 ## Status
 
-Aideos is early software before version 1.0. It is used to make real films, and formats and commands still change.
+aideos is early software before version 1.0. It is used to make real films, and formats and commands still change.
 
 ## Read more
 
