@@ -8,7 +8,7 @@
  * Used by: editor/src/screens/ScriptStage.tsx.
  */
 
-import { useState, useMemo, useRef } from "react";
+import { useState, useRef } from "react";
 import {
   FileEdit,
   Mic,
@@ -34,9 +34,9 @@ import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { useScriptLoading } from "../state/useScriptLoading";
-import { buildScenes, speakScript, storeScript, voiceOf } from "../state/narration";
-import { isDesigned, REBUILD_QUESTION } from "../../../backend/scriptToFilm";
-import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
+import { speakScript, voiceOf } from "../state/narration";
+import { REBUILD_QUESTION } from "../../../backend/scriptToFilm";
+import { useScriptSaving } from "../state/useScriptSaving";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
 import { editWritten, spokenPairs, stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
@@ -285,10 +285,7 @@ export function ScriptEditor({
 }: ScriptEditorProps) {
   const readOnly = useStudioReadOnly();
   const saveFilm = useFilmSave();
-  const [pasteText, setPasteText] = useState<string>("");
-  const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
-  const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
   const [selectedVoice, setSelectedVoice] = useState<string>(voiceOf(film));
   const userPickedVoiceRef = useRef<boolean>(false);
   const voiceList = useRef<HTMLSelectElement>(null);
@@ -296,8 +293,6 @@ export function ScriptEditor({
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   /** Why the server asks first: the film is spoken by the owner's own recording. */
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
-  const [askToRebuild, setAskToRebuild] = useState<string | null>(null);
-
   // Audio player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -306,148 +301,15 @@ export function ScriptEditor({
   const voiceSec = duration || film.voiceover?.durationSec || 0;
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
 
+  const loaded = useScriptLoading(film, { selectedVoice, setSelectedVoice, userPickedVoiceRef, audioRef, setAudioUrl });
   const {
-    story, setStory, dirty, setDirty, narration, diskChanged, setDiskChanged,
-    loadError, loading, statusMsg, setStatusMsg, refreshNarration, reloadFromDisk,
-  } = useScriptLoading(film, { selectedVoice, setSelectedVoice, userPickedVoiceRef, audioRef, setAudioUrl });
-  const script = useMemo(() => storyToScript(story), [story]);
-
-  // Narration lines, in order: exactly what the voiceover will speak.
-  const spokenBlocks = narrationLines(script);
-  const spokenWords = stripSpokenMarkup(spokenBlocks.join(" ")).split(/\s+/).filter(Boolean);
-  const paragraphCount = story.reduce((sum, section) => sum + section.paragraphs.length, 0);
-  const unrecordedCount = narration ? narration.lines.filter((line) => !line.recorded).length : 0;
-  // What the voiceover would actually say for each paragraph (quotes and markup removed), to tell whether it is recorded.
-  const spokenByParagraph = useMemo(
-    () =>
-      new Map(
-        story.flatMap((section) =>
-          section.paragraphs.map((p): [string, string] => [
-            p.id,
-            narrationLines(storyToScript([{ id: "p", title: "p", paragraphs: [{ ...p, visual: [], onScreen: [] }] }]))[0] ?? "",
-          ]),
-        ),
-      ),
-    [story],
-  );
-  const silentCount = narration ? narration.lines.filter((line) => !line.recorded && !line.heard).length : 0;
-  const recordedLines = new Set(narration ? narration.lines.filter((line) => line.recorded || line.heard).map((line) => line.text) : []);
-
-  /** Replaces the story's edited paragraph and marks the script as having unsaved edits. */
-  const updateParagraph = (sectionIdx: number, paraIdx: number, patch: Partial<StoryParagraph>) => {
-    setStory((current) =>
-      current.map((section, si) =>
-        si !== sectionIdx ? section : { ...section, paragraphs: section.paragraphs.map((p, pi) => (pi === paraIdx ? { ...p, ...patch } : p)) },
-      ),
-    );
-    setDirty(true);
-  };
-
-  /** Adds an empty paragraph below the given one (or a first section when the story is empty). */
-  const addParagraphBelow = (sectionIdx: number, paraIdx: number) => {
-    setStory((current) => {
-      if (current.length === 0) {
-        return [{ id: "part-1", title: "Part 1", paragraphs: [{ id: "part-1-1", narration: "", visual: [], onScreen: [] }] }];
-      }
-      return current.map((section, si) => {
-        if (si !== sectionIdx) return section;
-        const next = [...section.paragraphs];
-        next.splice(paraIdx + 1, 0, { id: `${section.id}-new-${Date.now()}`, narration: "", visual: [], onScreen: [] });
-        return { ...section, paragraphs: next };
-      });
-    });
-    setDirty(true);
-  };
-
-  /** Removes a paragraph, and its section when it was the last one in it. */
-  const removeParagraph = (sectionIdx: number, paraIdx: number) => {
-    setStory((current) =>
-      current
-        .map((section, si) => (si !== sectionIdx ? section : { ...section, paragraphs: section.paragraphs.filter((_, pi) => pi !== paraIdx) }))
-        .filter((section) => section.paragraphs.length > 0),
-    );
-    setDirty(true);
-  };
-
-  /** Turns pasted text (a plain story or an already tagged script) into story paragraphs. */
-  const addPastedStory = () => {
-    const pasted = scriptToStory(pasteText);
-    if (pasted.length === 0) return;
-    setStory((current) => [...current, ...pasted]);
-    setPasteText("");
-    setDirty(true);
-  };
-
-  /** Writes the text on the page into script.md. */
-  const saveStory = async () => {
-    await storeScript(film.id, script);
-    setDirty(false);
-  };
-
-  /**
-   * Saves the current script text to disk as videos/<projectId>/script.md.
-   */
-  const handleSaveScript = async () => {
-    setSaving(true);
-    setStatusMsg({ type: "info", text: "Saving the script..." });
-    try {
-      await saveStory();
-      setDiskChanged(false);
-      await refreshNarration(true);
-      setStatusMsg({ type: "success", text: "Script saved." });
-      setTimeout(() => setStatusMsg(null), 3500);
-    } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Error: ${err.message}` });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /**
-   * Parses director timestamps, on-screen text, and visual directions into film shots. They take the place of a design, so a
-   * designed film is asked about first.
-   */
-  const designed = isDesigned(film);
-  const handleAutoBuildScenes = async (removeDesign = false) => {
-    setAskToRebuild(designed && !removeDesign ? film.id : null);
-    if (designed && !removeDesign) return;
-    if (!script.trim()) {
-      setStatusMsg({
-        type: "error",
-        text: "Please enter a script before building scenes.",
-      });
-      return;
-    }
-    setBuildingScenes(true);
-    setStatusMsg({
-      type: "info",
-      text: "Parsing screenplay into video scenes, visual metaphors, and canvas nodes...",
-    });
-    try {
-      const { film: updatedFilm, scenes } = await buildScenes(film, script);
-
-      // Undo brings a design back, but not a script: a designed film keeps its file as it was unless its words were changed here.
-      if (dirty || !designed) await saveStory();
-
-      onUpdateFilm(updatedFilm);
-
-      const saved = await saveFilm(updatedFilm, "Update script");
-      if (!saved.ok) throw new Error(saved.reason);
-
-      setStatusMsg({
-        type: "success",
-        text: `The scenes are built (${scenes}).`,
-        design: true,
-      });
-    } catch (err: any) {
-      setStatusMsg({
-        type: "error",
-        text: `The scenes were not built. ${err.message}`,
-      });
-    } finally {
-      setBuildingScenes(false);
-    }
-  };
+    story, dirty, setDirty, narration, diskChanged, loadError, loading, statusMsg, setStatusMsg, refreshNarration, reloadFromDisk,
+  } = loaded;
+  const {
+    script, spokenWords, paragraphCount, unrecordedCount, silentCount, spokenByParagraph, recordedLines,
+    pasteText, setPasteText, addPastedStory, updateParagraph, addParagraphBelow, removeParagraph,
+    saving, handleSaveScript, designed, buildingScenes, askToRebuild, setAskToRebuild, handleAutoBuildScenes,
+  } = useScriptSaving(film, onUpdateFilm, loaded);
 
   const voiceProblem = selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available ? voiceTrouble(narration.voiceService.problem) : null;
   /** Looks for the owner's own voice at once instead of at the next round. */
@@ -545,8 +407,8 @@ export function ScriptEditor({
           if (error?.name !== "AbortError") console.warn("[Studio] Could not autoplay the recording", error);
         });
       }
-    } catch (err: any) {
-      setStatusMsg({ type: "error", text: voiceProblem ? `Nothing was recorded. ${voiceProblem}` : `Nothing was recorded. ${err.message}` });
+    } catch (err) {
+      setStatusMsg({ type: "error", text: voiceProblem ? `Nothing was recorded. ${voiceProblem}` : `Nothing was recorded. ${(err as Error).message}` });
     } finally {
       setGenerating(false);
     }
