@@ -4,7 +4,7 @@
  * Used by: editor/src/main.tsx.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
@@ -29,8 +29,9 @@ import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { useFilmComments } from "./state/useFilmComments";
 import { useStudioMakers } from "./state/useStudioMakers";
-import { openFrontPage, STAGES, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
+import { openFrontPage, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
+import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
@@ -119,53 +120,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
-  const { ask: askUndo } = undo;
-
-  // Global shortcuts that are not timeline-specific.
-  useEffect(() => {
-    if (boothFilm === film.id) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (project.isLoading) return;
-      const typing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (!readOnly) void project.save();
-        return;
-      }
-      const undoes = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z";
-      // A field takes back its own words. A slider has none, so there the film is meant.
-      if (typing && !(undoes && target instanceof HTMLInputElement && target.type === "range")) return;
-
-      // The one owner of undo; no lens registers its own handler for these keys.
-      if (undoes) {
-        e.preventDefault();
-        // A held key asks once, and with Shift it asks nothing: there is no way forward again.
-        if (!e.shiftKey && !e.repeat) askUndo();
-        return;
-      }
-      // An open window has the other keys for itself.
-      if (target?.closest?.('[role="dialog"]')) return;
-      if (e.key === "]" || e.key === "[") {
-        e.preventDefault();
-        const idx = STAGES.findIndex((s) => s === stage);
-        const next = e.key === "]" ? Math.min(STAGES.length - 1, idx + 1) : Math.max(0, idx - 1);
-        setStage(STAGES[Math.max(0, next)]);
-        return;
-      }
-      if (/^[1-4]$/.test(e.key)) {
-        e.preventDefault();
-        setStage(STAGES[Number(e.key) - 1]);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage, readOnly, boothFilm, film.id, askUndo]);
+  useStudioShortcuts({
+    filmId: film.id,
+    boothFilm,
+    isLoading: project.isLoading,
+    readOnly,
+    stage,
+    setStage,
+    save: project.save,
+    askUndo: undo.ask,
+  });
 
   const comments = useFilmComments({
     film, chat, frame: currentFrame, playing: isPlaying, lastFrame: deliveredFrames - 1, format, preview,
