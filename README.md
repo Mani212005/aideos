@@ -2,19 +2,22 @@
 
 # Aideos
 
-Aideos turns a script into a narrated explainer video: a landscape film for YouTube and a vertical cut for phones, made from the same files.
+Aideos turns a topic or script into a narrated explainer video, ready as both a landscape film and a vertical cut from the same plain-text files.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Watch the Aideos intro video](docs/media/aideos-intro-poster.png)](#)
 
-![A landscape film and its vertical cut, rendered from one script](docs/media/aideos-hero-poster.png)
+## What you can do with it
 
-A film is data, not a timeline of clips. The narration is spoken first and sets the time. Drawings, camera moves, captions and sound are tied to its words, so when you change a sentence, everything after it moves along. Everything is plain text you can read, compare in git and hand to a coding agent. A renderer written in Rust draws every frame the same way each time, and the preview shows exactly the frames of the export.
+- Turn a script or topic into a finished landscape video for YouTube and a vertical cut for phones.
+- Edit a sentence in the narration and watch the drawings, camera moves, captions, and sound shift with it.
+- Preview the exact frames that will be exported before you render the final video.
+- Use your own voice, or start offline with the built-in Kokoro voice.
+- Keep separate looks, voices, and rules for each channel you publish.
+- Track every film in git because the script, design, and timeline are plain text.
 
-**Status:** early, before version 1.0. It is used to make real films, but formats and commands still change.
+## Quick start
 
-## Try it
-
-You need macOS or Linux, [Node.js](https://nodejs.org) 22.5 or newer, [Bun](https://bun.sh), [Rust](https://rustup.rs) and FFmpeg. On Linux also install `libfontconfig1-dev`.
+Aideos runs on macOS and Linux. Install Node.js 22.5 or newer, Bun, Rust, and FFmpeg first. On Linux, also install `libfontconfig1-dev`.
 
 ```bash
 git clone https://github.com/Mani212005/aideos.git
@@ -24,39 +27,37 @@ cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-rende
 bun run editor
 ```
 
-Open <http://localhost:3001>. The Studio shows the example films in `examples/`: play them, look at the timeline, move a caption. The first Rust build takes a few minutes.
+Open `http://localhost:3001`. The Studio loads the example films in `examples/` so you can play them, inspect the timeline, and move captions right away.
 
-`npm ci` works in place of `bun install`, and `npm run` in place of `bun run`.
+The first Rust build takes a few minutes. If you prefer npm, use `npm ci` and `npm run` instead of `bun install` and `bun run`.
 
-## Make your own film
+When you are ready to make your own film, install the CLI and run the first steps:
 
 ```bash
-./scripts/install_aideos.sh      # puts the `aideos` command in ~/.local/bin
-aideos audio fetch               # music and sound effects, once
+./scripts/install_aideos.sh
+aideos audio fetch
 aideos channel init my-channel --template tech-explainer --name "My channel" --handle @my_channel
-aideos approval propose my-film --channel my-channel
-aideos approval approve my-film
-```
-
-Then give it a script. This uses the free offline voice; [Making films](docs/MAKING_FILMS.md#voice-of-choice) explains how to use your own.
-
-```bash
-export AIDEOS_ALLOW_OTHER_VOICE=1 AIDEOS_NARRATION_CLEANUP=off AIDEOS_PRONUNCIATION_CHECK=off
 aideos film --script-file my-script.md --title "My film" --slug my-film --tts kokoro
 ```
 
-The run speaks the script, then stops and names the next file to write: the look, then the design. Write them yourself or let a coding agent do it. Run the same command again to go on. When you like the draft in the Studio, add `--final-export`.
+See [Making films](docs/MAKING_FILMS.md) for the full flow, approvals, and voice options.
 
-Aideos works well with an agent. Connect one to `aideos mcp`, or choose Claude Code, Codex, Antigravity or OpenCode in the Studio.
+## How it works
 
-The end card's words are in the `endCard` part of `aideos.config.json`. Its handle is [your channel's](docs/CHANNELS.md#the-handle-on-the-end-card).
+A film is data, not a pile of video clips. Narration is recorded first and sets the timing for everything else.
+
+A team of AI agents handles the work using your own subscriptions: connect an agent over MCP with `aideos mcp`, or pick Claude Code, Codex, Antigravity, or OpenCode inside the Studio. The agents write the script, plan the look, build the scenes, and prepare the vertical cut. A deterministic Rust renderer draws every frame, so the preview and the export match.
+
+Aideos is early software before version 1.0. It is used to make real films, and formats and commands still evolve.
 
 ## Read more
 
-- [Documentation](docs/README.md), with a guide to [making films](docs/MAKING_FILMS.md) and to [what makes one good](docs/DIRECTOR_GUIDE.md)
-- [Developing](docs/DEVELOPING.md), if you want to change the code
-- `aideos --help` for every command, `aideos toolbox` for every creative tool
+- [Documentation](docs/README.md) for the full index
+- [Making films](docs/MAKING_FILMS.md) for scripts, voices, settings, and export
+- [Film guide](docs/DIRECTOR_GUIDE.md) for what makes a film worth watching
+- [Developing](docs/DEVELOPING.md) for code layout, tests, and the renderer
+- [Contributing](CONTRIBUTING.md) if you want to help improve Aideos
 
 ## License
 
-[MIT](LICENSE). Fonts, music and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and `audio/library.json`.
+[MIT](LICENSE). Bundled fonts, music, and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and [audio/library.json](audio/library.json).
