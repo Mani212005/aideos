@@ -4,7 +4,7 @@
  * approve it; the approved recipe then owns the film's direction, music and look; and a channel's default lens is
  * never the always-throwing miniature-set stub (audit finding F8). The owner's fix decisions of 2026-12-25 add: an
  * approved custom track, the legacy channel default for a channel that allows no tested recipe, a default recipe that
- * follows the channel's direction, `aideos produce` binding the approved theme and music, and a new proposal replacing
+ * follows the channel's direction, and a new proposal replacing
  * a record that fails to read.
  * Inputs and outputs: temporary AIDEOS_CHANNELS_DIR profiles and fixture film packages -> assertions on the intake
  * gate, the record, the MCP tools, the approve command and channel lens defaults.
@@ -22,11 +22,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import "../testSupport/fixtureVideosDir";
 import { answerFixtureVision } from "../testSupport/fixtureProduction";
 import { environment } from "../env";
-import { encodeWav } from "../pcm";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
 import { createMcpServer } from "../mcp/server";
-import { buildFilmFromAudioResult } from "../filmFromAudio";
 import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
 import { cinemaPresetIssues } from "../pipeline/cinema";
@@ -34,9 +32,8 @@ import { ProductionError } from "../pipeline/types";
 import { CINEMA_LOOK_PRESETS, applyLookPreset } from "../../src/dl/cinemaPresets";
 import { STYLE_RECIPES, recipeCinemaPreset } from "../../src/styleRecipes";
 import { CINEMA_PRESET_CARDS } from "../cinema/cinema.cards";
-import { projectThemeById } from "../../src/projectTheme";
 import {
-  applyApprovedCanvasChoices, approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
+  approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
 } from "./record";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -264,35 +261,6 @@ test("owner decision 2026-12-25: a no-recipe proposal on a mani-jos style legacy
   await withChannel((_channel, channelsDir) => withFilm((slug) => {
     writeLegacyLabProfile(channelsDir);
     assert.equal(proposeFilmApproval(slug, "legacy-lab").recipe, "canvas-smooth-dark");
-  }));
-});
-
-test("owner decision 2026-12-25: aideos produce binds an approved canvas-smooth-dark theme and its engine-score soundtrack", async () => {
-  await withChannel(async (channel) => withFilm(async (slug) => {
-    const proposed = proposeFilmApproval(slug, channel, "canvas-smooth-dark", "engine-score");
-    stampOwnerApproval(slug, proposed.revision, "owner");
-    const voiceover = path.join(packageDir(slug), "voiceover.wav");
-    fs.writeFileSync(voiceover, encodeWav(new Float32Array(Math.round(10.9 * 8000)), 8000));
-    const built = buildFilmFromAudioResult("Approval Test", {
-      segments: [
-        { text: "A cache keeps useful data close.", duration: 3.0, startOffset: 0, words: [] },
-        { text: "It sits next to the processor.", duration: 4.0, startOffset: 3.2, words: [] },
-        { text: "Try it on your own laptop today.", duration: 3.5, startOffset: 7.4, words: [] },
-      ],
-      shotDurations: [3.2, 4.2, 3.5],
-      totalAudioDuration: 10.9,
-    });
-
-    const film = await applyApprovedCanvasChoices(
-      { ...built, voiceover: { ...built.voiceover!, src: voiceover } }, requireFilmApproval(slug, {}), "long",
-    );
-    const theme = projectThemeById("smooth-dark");
-    assert.equal(film.theme?.background, "smooth-dark");
-    assert.equal(film.theme?.accent, theme.accent);
-    assert.equal(film.theme?.accentChosen, true);
-    assert.equal(film.accent, theme.accent);
-    assert.equal(film.soundtrack?.defaultScore?.format, "long");
-    assert.ok((film.soundtrack?.sections.length ?? 0) > 0, "the default soundtrack scored the film");
   }));
 });
 

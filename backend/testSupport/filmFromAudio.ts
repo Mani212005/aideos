@@ -1,34 +1,26 @@
 /**
- * File Description: Builds a schema-valid Film manifest from a narration timing spine, deriving
+ * File Description: Test helper that builds a schema-valid Film manifest from a narration timing spine, deriving
  * relationship-aware canvas nodes/edges, millisecond-grid shot durations, and fallback visual briefs.
- * Inputs and outputs: film title, FilmTimingSpine, and optional sfx -> validated Film object.
- * Used by: backend/cli.ts, backend/audio.test.ts, backend/sync.test.ts, backend/filmApproval/filmApproval.test.ts, backend/live/voiceover_stutter.live.ts.
+ * Inputs and outputs: film title and narration timing spine -> validated Film object.
+ * Used by: backend/audio.test.ts, backend/sync.test.ts, backend/live/voiceover_stutter.live.ts.
  */
 
-import { type Film, parseFilm } from "../src/dl/schema";
-import type { ProduceAudioResult } from "./audio";
-import { generateRelationshipAwareCanvas, type ConceptEntity } from "./ideation/graphLayout";
-import { buildBriefFromSegmentFallback } from "./ideation/segmentSync";
-import { shotDurationsOnMillisecondGrid } from "./pcm";
-import { slugify } from "./scriptIntake";
+import { type Film, parseFilm } from "../../src/dl/schema";
+import type { ProduceAudioResult } from "../audio";
+import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
+import { buildBriefFromSegmentFallback } from "../ideation/segmentSync";
+import { shotDurationsOnMillisecondGrid } from "../pcm";
+import { slugify } from "../scriptIntake";
 
-/**
- * The part of a narration result a film is built from: the spoken segments and their
- * durations. Narrowed from ProduceAudioResult so callers (and tests) can construct a film
- * from a timing spine without also having to produce a wav on disk.
- */
-export type FilmTimingSpine = Pick<
+type FilmTimingSpine = Pick<
   ProduceAudioResult,
   "segments" | "shotDurations" | "totalAudioDuration"
 >;
 
-/** Construct a valid Film schema object from produce result. */
+/** Construct a valid Film schema object from a measured narration spine for audio/sync tests. */
 export function buildFilmFromAudioResult(
   title: string,
   audioResult: FilmTimingSpine,
-  options?: {
-    sfx?: Array<{ timeSec: number; src: string; volume?: number }>;
-  },
 ): Film {
   const slug = slugify(title).slice(0, 48) || "produced-film";
 
@@ -54,7 +46,6 @@ export function buildFilmFromAudioResult(
   // Shot lengths on the millisecond grid of the narration's own offsets, so rounding never accumulates behind its words.
   const gridDurations = shotDurationsOnMillisecondGrid(audioResult.segments.map((seg) => seg.startOffset), audioResult.shotDurations);
 
-  // Create shots with segment-scoped visual brief mapping
   const shots = audioResult.segments.map((seg, i) => {
     const chIndex = Math.floor((i * chapters.length) / numShots);
     const chName = chapters[chIndex] || "chapter-1";
@@ -84,7 +75,6 @@ export function buildFilmFromAudioResult(
     shots,
     voiceover: { src: "voiceover.wav", volume: 1, durationSec: audioResult.totalAudioDuration },
     captions: "bottom",
-    ...(options?.sfx ? { sfx: options.sfx } : {}),
   };
 
   return parseFilm(filmRaw);

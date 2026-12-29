@@ -108,7 +108,7 @@ function checkVoiceover(slug: string, film: Record<string, unknown> | null, dir:
   problems.push({
     check: "voiceover",
     message: `the voiceover of "${slug}" is missing (${named ?? fallback})`,
-    fix: `generate it with the audio step: aideos produce (or re-run aideos film --script-file videos/${slug}/script.md --slug ${slug}); all-check never reviews a silent film`,
+    fix: `generate it by re-running aideos film --script-file videos/${slug}/script.md --slug ${slug}; all-check never reviews a silent film`,
   });
 }
 
