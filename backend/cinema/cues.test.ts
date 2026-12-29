@@ -132,25 +132,25 @@ test("rejects duplicate shot IDs and unknown word cues cleanly", () => {
   assert.throws(() => resolveCinemaTimeline(badManifest, words), /not found in word timings/);
 });
 
-test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject, claims) are stripped on parse and absent from active schema", () => {
+test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject) are stripped on parse and absent from active schema while claims stays checked", () => {
   const { manifest, words } = loadCartridgeFixture();
   const briefSchema = schemaText(cinemaManifestSchema);
-  for (const field of ["autoCutSwish", "cameraIntent", "subject", "claims"]) {
+  for (const field of ["autoCutSwish", "cameraIntent", "subject"]) {
     assert.doesNotMatch(briefSchema, new RegExp(`\\b${field}\\b`), `${field} must not be advertised in active Cinema schema`);
   }
+  assert.match(briefSchema, /\bclaims\b/, "claims remains in active schema for long/reel fact verification");
 
   const legacyRaw = {
     ...manifest,
     shots: manifest.shots.map((shot) => ({ ...shot, cameraIntent: "macro", subject: "legacy-prop" })),
-    claims: [{ id: "c1", text: "Two adapters", value: "2", unit: "adapters" }],
     score: { ...manifest.score, autoCutSwish: false },
   };
   const parsed = parseCinemaManifest(legacyRaw);
-  assert.equal("claims" in parsed, false);
   assert.equal("autoCutSwish" in parsed.score, false);
   for (const shot of parsed.shots) {
     assert.equal("cameraIntent" in shot, false);
     assert.equal("subject" in shot, false);
   }
+  assert.deepEqual(parsed.claims, manifest.claims);
   assert.deepEqual(resolveCinemaTimeline(parsed, words), resolveCinemaTimeline(manifest, words));
 });

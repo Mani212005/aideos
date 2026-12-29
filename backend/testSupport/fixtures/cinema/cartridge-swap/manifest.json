@@ -171,6 +171,15 @@
       "text": "Same ticket, new output."
     }
   ],
+  "claims": [
+    {
+      "id": "adapters-count",
+      "text": "Two interchangeable adapters on one frozen base model",
+      "value": "2",
+      "unit": "adapters",
+      "shotId": "cartridge-swap"
+    }
+  ],
   "score": {
     "bpm": 128,
     "seed": 576,
