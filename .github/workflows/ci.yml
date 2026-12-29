@@ -5,6 +5,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -53,6 +54,16 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ciChanges.mjs
+      - name: Install the video inspector
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'github.com/user-attachments/assets/')
+        uses: ./.github/actions/setup-apt
+        with:
+          packages: ffmpeg
+      - name: Verify PR proof
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/proof/pr.mjs ci
 
   static:
     name: static

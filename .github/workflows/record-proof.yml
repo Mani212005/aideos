@@ -1,0 +1,48 @@
+# File Description: Record a demonstration in a fresh GitHub runner with no personal desktop or Studio.
+# Inputs and outputs: A demo script from the selected commit -> an unpublished MP4 artifact.
+# Used by: Authors before opening a feature PR.
+name: Record proof
+on:
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: Bash demo in the checkout
+        default: scripts/proof/demo.sh
+        required: true
+  push:
+    branches-ignore: [main]
+    paths: [scripts/proof/**, .github/workflows/record-proof.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./.github/actions/setup-apt
+        with:
+          packages: ffmpeg xvfb xauth xterm xdotool fonts-dejavu-core
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/build-native
+        if: github.event_name == 'workflow_dispatch'
+      - name: Capture the demo
+        env:
+          DEMO: ${{ inputs.demo || 'scripts/proof/demo.sh' }}
+        run: |
+          git diff --exit-code HEAD
+          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash scripts/proof/record.sh "$DEMO"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: proof-${{ github.sha }}
+          path: proof.mp4
+          if-no-files-found: error
+          retention-days: 3
