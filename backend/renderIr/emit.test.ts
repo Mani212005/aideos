@@ -519,6 +519,8 @@ test("captions off or subtitles false emit no captions node", () => {
   const prodOff = nativeSceneFilm({ captions: "bottom", subtitles: true, production: { captions: "off" } });
   assert.deepEqual(captionWordsForFilm(prodOff), []);
   assert.equal(nodes(emit(prodOff).overlay).some((n) => n.kind === "captions"), false);
+  assert.equal(nativeSceneFilm({ captions: "kinetic" }).captions, "bottom");
+  assert.equal(nativeSceneFilm({ captions: "auto" }).captions, "bottom");
 });
 
 test("scene art may set words in any typeface that ships, and the export brings that font along", () => {

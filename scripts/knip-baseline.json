@@ -140,7 +140,6 @@
     "export:backend/designSpec/spec.ts:specPictureSchema",
     "export:backend/designSpec/spec.ts:specPicturesSchema",
     "export:backend/designSpec/spec.ts:specSoundtrackSfxSchema",
-    "export:backend/engine/sshWanGPEngine.ts:buildJobParams",
     "export:backend/exportGate/cta.ts:asksViewer",
     "export:backend/exportGate/facts.ts:cinemaStems",
     "export:backend/exportGate/facts.ts:filmWordsFile",

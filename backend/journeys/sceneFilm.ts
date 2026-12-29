@@ -169,8 +169,6 @@ export function journeyRequest(slug: string, overrides: Partial<ProductionReques
     title: "Packet arrives at dock",
     slug,
     ttsBackend: "vcd",
-    brollEngine: "null",
-    broll: false,
     skipAgent: true,
     deviceCaller: null,
     designLlmCaller: async () => {

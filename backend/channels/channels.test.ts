@@ -289,9 +289,6 @@ test("review silence gates honor allowSilencePauses for atmospheric channels wit
 test("CLI request builders forward optional --channel slug cleanly", () => {
   const filmReq = buildFilmProductionRequest("# Demo\n## Opening\n[NARRATION] Hello world.", {
     channel: "watercolor-horror",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
     resume: true,
     design: "inline",
     designTimeout: "20",
@@ -300,9 +297,6 @@ test("CLI request builders forward optional --channel slug cleanly", () => {
 
   const dirReq = buildDirectorRequest("Explain watercolor horror pacing", {
     channel: "watercolor-horror",
-    brollEngine: "ssh-wangp",
-    brollClips: "4",
-    brollSeconds: "8",
     maxAttempts: "3",
     resume: true,
     design: "inline",

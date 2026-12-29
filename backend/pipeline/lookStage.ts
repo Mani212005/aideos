@@ -75,7 +75,7 @@ export async function runLookStage(input: RunLookStageInput): Promise<RunLookSta
   if (mode === "templates") return { plan: false, warnings: [] };
   const warnings: string[] = [];
   const skeleton = await compileFilmFromScreenplayAsync(script, narrationSegments, shotDurations, {
-    ...compileOptions, textOnly: true, maxFootageShots: 0,
+    ...compileOptions, textOnly: true,
   });
   const remade = remakeStageFilm({ slug, film: skeleton.film, ownRecording, onProgress });
   if (remade.warning) warnings.push(remade.warning);

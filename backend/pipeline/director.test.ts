@@ -156,7 +156,6 @@ test("runDirector: a prompt is drafted and produced through the real pipeline en
         slug,
         generateScreenplay: fakeGenerator(),
         ttsBackend: "vcd",
-        broll: false,
         stopAfter: "design",
         resume: false,
       },
@@ -195,7 +194,6 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
         title: "The Overridden Title",
         generateScreenplay: fakeGenerator(),
         ttsBackend: "vcd",
-        broll: false,
         stopAfter: "design",
         resume: false,
       },
@@ -242,7 +240,7 @@ test("the guide is never silently left out: a missing or empty file stops the ru
 
 test("a resumed film whose ask is switched off is not told to ask for anything", async () => {
   const slug = `director-resume-${Date.now().toString(36)}`;
-  const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], brollClips: [], outputs: [], production: { cta: "off" as const } };
+  const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], outputs: [], production: { cta: "off" as const } };
   // The writer's instructions, as they leave for the model.
   const instructionsFor = async (request: { resume?: boolean; production?: { cta: "on" } }): Promise<string> => {
     let sent = "";

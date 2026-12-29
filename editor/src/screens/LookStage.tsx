@@ -1,5 +1,5 @@
 /**
- * File Description: Look lens for Aideos Studio. One lens, no sub-views. It shows the chosen scene playing (components/LookScene.tsx; the chat beside it takes the wishes), the footage action for a shot that needs footage, the look plan, the two film-wide choices (accent and background) and the shots with their pictures. The old theme gallery, Styleboard and shot modal are gone: texture, fonts, camera angle and per-shot fields are not director choices here, and Claude changes them from the chat.
+ * File Description: Look lens for Aideos Studio. One lens, no sub-views. It shows the chosen scene playing (components/LookScene.tsx; the chat beside it takes the wishes), the look plan, the two film-wide choices (accent and background) and the shots with their pictures. The old theme gallery, Styleboard and shot modal are gone: texture, fonts, camera angle and per-shot fields are not director choices here, and Claude changes them from the chat.
  * Inputs and outputs: film project, accent, chosen shot -> the Look lens; accent and background changes as film commits.
  * Used by: editor/src/App.tsx.
  */
@@ -13,7 +13,6 @@ import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
 import { DesignView } from "../components/DesignView";
 import { LookScene } from "../components/LookScene";
 import { LookChoices } from "../components/LookChoices";
-import { LookFootage } from "../components/LookFootage";
 import { Button, Panel, PanelBody } from "../components/ui";
 
 export interface LookStageProps {
@@ -57,10 +56,7 @@ export function LookStage({ film, commit, accent, onAccentChange, firstScene, on
         pictureVersion={pictureVersion}
         selectedShotId={shotId}
         topPanel={
-          <>
-            <LookScene film={film} shotId={shotId} onShotChange={chooseScene} />
-            {!readOnly ? <LookFootage film={film} shotId={shotId} commit={commit} /> : null}
-          </>
+          <LookScene film={film} shotId={shotId} onShotChange={chooseScene} />
         }
         choicesPanel={
           <div className="flex flex-col gap-3">

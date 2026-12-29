@@ -26,7 +26,7 @@ Commands:
   clips-list [options] <film> [shot]                  List the takes of each shot (Try 1, Try 2, Final) with the pinned one marked
   clips-pin <film> <shot> <take>                      Make one take the one the film plays in its shot: its master is wired through the footage rule
   produce [options]                                   Produce an audio-first Aideos film from a narration script
-  film [options]                                      One call from a script to a draft film (narration, design, GPU b-roll); --final-export also renders and verifies the mp4s
+  film [options]                                      One call from a script to a draft film (narration and design); --final-export also renders and verifies the mp4s
   direct [options] <prompt>                           Auto-prompt: an LLM director drafts a screenplay from your prompt, then produces a draft film; --final-export also renders the mp4s
   mcp                                                 Serve the production pipeline as an MCP server over stdio
   engine-test [options] <prompt>                      Render one clip through a VideoEngine (smoke test for the GPU render loop)

@@ -211,7 +211,6 @@ journey(
       script: SCRIPT,
       ttsBackend: "vcd",
       design: "templates",
-      broll: false,
       skipAgent: true,
       stopAfter: "design",
       deviceCaller: null,
