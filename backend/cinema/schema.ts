@@ -99,10 +99,7 @@ export const cinemaShotSchema = z.object({
   startCue: cueRefSchema,
   endCue: cueRefSchema.optional(),
   ground: z.string().min(1),
-  /** Free-text description of the shot's camera idea; renderers read `camera`, not this label. */
-  cameraIntent: z.string().min(1).default("standard"),
   camera: z.array(cinemaCameraMoveSchema).default([]),
-  subject: z.string().min(1).default(""),
   flashOnCut: z.boolean().default(false),
   params: z.record(z.string(), z.unknown()).default({}),
 });
@@ -149,7 +146,7 @@ export const cinemaCaptionSchema = z.object({
   extendTailSec: z.number().min(0).max(1).default(0.24),
 });
 
-/** Typed numeric or factual claim displayed on screen. */
+/** Typed numeric or factual claim verified between long and reel manifests and recorded in cinema-evidence.json (not drawn by the renderer). */
 export const cinemaClaimSchema = z.object({
   id: z.string().min(1),
   text: z.string().min(1),
@@ -175,8 +172,6 @@ export const cinemaScoreSchema = z.object({
   thinBars: z.array(z.number().int().min(0)).optional(),
   targetLufs: z.number().min(-24).max(-10).default(-16),
   maxTruePeakDbtp: z.number().min(-6).max(-0.5).default(-1.0),
-  /** Kept for manifest compatibility; Cinema no longer lays synthesized swishes (every cut gets recorded foley automatically). */
-  autoCutSwish: z.boolean().default(true),
   quantizePauses: z.boolean().default(false),
   pauseGridSubdivision: z.number().int().min(1).max(8).default(2),
 });

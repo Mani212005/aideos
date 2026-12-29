@@ -232,8 +232,6 @@ export interface CinemaProjectSnapshot {
       id: string;
       index: number;
       ground: string;
-      cameraIntent: string;
-      subject: string;
       flashOnCut: boolean;
       startSec: number;
       endSec: number;
@@ -646,8 +644,6 @@ function buildTimelineSnapshot(
       id: s.id,
       index: s.index,
       ground: s.manifest.ground,
-      cameraIntent: s.manifest.cameraIntent,
-      subject: s.manifest.subject,
       flashOnCut: s.manifest.flashOnCut,
       startSec: Number(s.startSec.toFixed(3)),
       endSec: Number(s.endSec.toFixed(3)),

@@ -9,7 +9,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { isLibrarySource, mixSections } from "../../src/dl/audio/sectionMixer";
-import { filmDirection } from "../../src/dl/productionControls";
+import { filmCaptionsOff, filmDirection } from "../../src/dl/productionControls";
 import { isVoiceoverClip, type BeatTiming, type Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
@@ -40,7 +40,7 @@ function playsWholeNarration(film: Film): boolean {
  * measured words do not match the caption text, the time they had.
  */
 function captionsOnVoice(plain: Film): string | null {
-  if (plain.subtitles === false || plain.captions === "off" || plain.captions?.includes("-->")) return null;
+  if (filmCaptionsOff(plain) || plain.captions?.includes("-->")) return null;
   const words = generateWordsFromFilm(plain);
   if (words.length === 0) return null;
   const src = plain.voiceover?.src;
