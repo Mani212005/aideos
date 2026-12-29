@@ -6,7 +6,7 @@
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
  * A film.json that exists but does not parse is an error (CorruptFilmError).
  * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json, or StaleFilmError; slug -> Film and its revision.
- * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
+ * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
  *
  * Personal packages live in videos/ (or AIDEOS_VIDEOS_DIR), with examples/ as a read-only fallback.
  */

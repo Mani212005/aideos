@@ -9,6 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applyEditProgram } from "./interpreter";
+import { validateEditProgram } from "./validator";
 import { convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import { MIN_SCENE_DURATION_SEC, shotSchema } from "../../src/dl/schema";
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
@@ -253,7 +254,6 @@ test("interpreter: add_caption_track clamps adjacent subtitle cue durations to p
   const ops: EditOp[] = [
     {
       op: "add_caption_track",
-      style: "kinetic",
     },
   ];
 
@@ -263,6 +263,9 @@ test("interpreter: add_caption_track clamps adjacent subtitle cue durations to p
   const subtitles = result.film.clips.filter((c) => c.kind === "subtitle");
   assert.equal(subtitles.length, 2);
   assert.ok(subtitles[0].position + (subtitles[0].end - subtitles[0].start) <= subtitles[1].position, "First subtitle must not overlap second subtitle");
+
+  // Retired unread style field on add_caption_track is rejected.
+  assert.equal(validateEditProgram([{ op: "add_caption_track", style: "standard" }], context).valid, false);
 });
 
 // Two scenes with one voice, whose cut falls into the last word of the first, as in the trial film "Forty years of light".

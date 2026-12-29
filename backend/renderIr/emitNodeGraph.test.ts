@@ -129,7 +129,7 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   const overlapped = { ...cases, canvas: { ...cases.canvas, nodes: cases.canvas.nodes.map((nd) => (nd.id === "front" ? { ...nd, y: 80 } : nd)) } } as Film;
   for (const format of ["long", "reel"] as const) {
     const reasons = nativeSupport(overlapped, format);
-    assert.deepEqual(reasons, ['the node-graph card "front" is lit alone over the overlapped card "back" in shot "front-lit": on a flat camera its backdrop blur over that card measured 0.9945 to 0.9949 SSIM against Remotion, below the 0.995 bar (no other camera angle is measured), so it is not drawn natively']);
+    assert.deepEqual(reasons, ['the node-graph card "front" is lit alone over the overlapped card "back" in shot "front-lit", which is not supported']);
   }
   // Without a shot that lights the later card alone, the overlapping cards are drawn.
   const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
@@ -144,13 +144,13 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   const nested = { ...drawn, canvas: { ...drawn.canvas, nodes: [...drawn.canvas.nodes, { id: "top", label: "Head", sub: "Final", x: 120, y: 120, w: 220, h: 100 }] } } as Film;
   for (const format of ["long", "reel"] as const) {
     const reasons = nativeSupport(nested, format);
-    assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card ("back", "front"), a case that is not measured against Remotion, so it is not drawn natively']);
+    assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card ("back", "front"), which is not supported']);
   }
   // A chain of three is drawn on a flat camera and refused under a perspective angle (measured on a flat camera only).
   const chain = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap-chain/film.json"), "utf8")) as Film;
   const chainOrbit = { ...chain, shots: chain.shots.map((s) => (s.id === "chain" ? { ...s, cameraAngle: "orbit" } : s)) } as Film;
   for (const format of ["long", "reel"] as const) {
     assert.deepEqual(nativeSupport(chain, format), []);
-    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is measured against Remotion on a flat or top-down camera only, so it is not drawn natively']);
+    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is only supported on a flat or top-down camera']);
   }
 });

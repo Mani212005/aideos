@@ -20,7 +20,6 @@ export const PRODUCTION_STAGES = [
   "look",
   "design",
   "reel",
-  "broll",
   "assemble",
   "render",
   "verify",
@@ -71,14 +70,6 @@ export interface ProductionRequest {
   outDir?: string;
   /** Publish full renders to the owner's title library unless outDir is set. Preview ranges use the internal render path. */
   deliver?: boolean;
-  /** Generate B-roll footage on the GPU and wire it into the film. */
-  broll?: boolean;
-  /** Which VideoEngine renders B-roll. Defaults to ssh-wangp when broll is on. */
-  brollEngine?: string;
-  /** Cap on how many B-roll clips one run will generate. */
-  brollMaxClips?: number;
-  /** Length of each generated B-roll clip, in seconds. */
-  brollSeconds?: number;
   /** Pin the speech synthesizer. Defaults to vcd (My voice, local cloned voice). */
   ttsBackend?: TtsBackendName;
   /** Voice id, interpreted by the chosen synthesizer. */
@@ -186,18 +177,6 @@ export interface RenderedOutput {
   };
 }
 
-/** One generated B-roll clip and where it landed in the film. */
-export interface BrollClip {
-  shotId: string;
-  prompt: string;
-  path: string;
-  /** Path relative to public/, which is what staticFile() resolves. */
-  staticPath: string;
-  durationSec: number;
-  width: number;
-  height: number;
-}
-
 /** Everything a finished run produced. */
 export interface ProductionResult {
   status: "completed" | "stopped" | "needs_cinema" | "needs_look" | "needs_design" | "needs_reel_cut";
@@ -214,7 +193,6 @@ export interface ProductionResult {
   ttsBackend: string;
   durationSec: number;
   shotCount: number;
-  brollClips: BrollClip[];
   outputs: RenderedOutput[];
   stages: StageRecord[];
   warnings: string[];
@@ -246,6 +224,5 @@ export interface RunState {
   title: string;
   updatedAt: string;
   stages: StageRecord[];
-  brollClips: BrollClip[];
   outputs: RenderedOutput[];
 }

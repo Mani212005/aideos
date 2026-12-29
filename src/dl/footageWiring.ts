@@ -3,7 +3,7 @@
  * finished clip into a shot as a full-screen AnalogyInset: an existing inset is updated in place (so wiring twice never
  * stacks a second one), and a caption is cut to the schema's AnalogyInset limit. Pure data, no Node or React imports.
  * Inputs and outputs: a film or shot, a clip path relative to public/, a caption -> a new film or shot with the clip wired in.
- * Used by: backend/pipeline/filmStore.ts, backend/pipeline/run.ts, backend/server/studioFilms.ts, editor/src/components/LookFootage.tsx, editor/src/screens/CheckStage.tsx.
+ * Used by: backend/designSpec/build.ts, backend/pipeline/filmStore.ts, editor/src/screens/CheckStage.tsx.
  */
 
 import type { Block, Film, Shot } from "./schema";

@@ -120,11 +120,6 @@ function describeRun(record: RunRecord, eventLimit: number) {
             filmPath: record.result.filmPath,
             voiceoverPath: record.result.voiceoverPath,
             captionsPath: record.result.captionsPath,
-            brollClips: record.result.brollClips.map((c) => ({
-              shotId: c.shotId,
-              path: c.path,
-              durationSec: c.durationSec,
-            })),
             outputs: record.result.outputs,
             warnings: record.result.warnings,
             stoppedAfter: record.result.stoppedAfter,
@@ -198,8 +193,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     {
       title: "Produce an Aideos film",
       description:
-        "Start a background production run: synthesize narration from the script, compile the film " +
-        "design and optionally render GPU b-roll. It stops after the assemble stage (a draft) unless finalExport is true, " +
+        "Start a background production run: synthesize narration from the script and compile the film " +
+        "design. It stops after the assemble stage (a draft) unless finalExport is true, " +
         "which you set only when the user explicitly asked in the terminal for the final export; then it also renders the requested formats and verifies the output. " +
         "Returns a runId right away; poll aideos_run_status to follow it. The design mode defaults " +
         "to inline. For needs_look, write look.json following LOOK_BRIEF.md, call aideos_look_check, " +
@@ -228,12 +223,6 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           .optional()
           .describe("Which deliverables to render: long is 1920x1080, reel is 1080x1920. Canvas defaults to both, Cinema defaults to long."),
         design: z.enum(DESIGN_MODES).default("inline").describe("Look and design delivery policy. Defaults to inline and returns needs_look/needs_design steps when authoring is needed."),
-        broll: z
-          .boolean()
-          .optional()
-          .describe("Generate b-roll footage on the GPU engine and wire it into the film. Adds roughly ten minutes per clip."),
-        brollMaxClips: z.number().int().min(0).max(12).optional().describe("Cap on generated b-roll clips. Defaults to 4."),
-        brollSeconds: z.number().min(3).max(12).optional().describe("Length of each b-roll clip in seconds. Defaults to 8."),
         ttsBackend: z
           .enum(["vcd", "kokoro", "say", "tone"])
           .optional()
@@ -473,7 +462,6 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             "authoring",
             "validation",
             "ai_edit",
-            "broll",
             "dispatch",
             "complete",
           ])
