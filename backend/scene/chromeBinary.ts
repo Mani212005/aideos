@@ -3,7 +3,7 @@
  * arguments every launch starts from. Kept free of
  * React and rendering imports so cheap callers (the CI step list) can ask whether Chrome exists.
  * Inputs and outputs: AIDEOS_CHROME_PATH and the well-known install paths -> the binary path, or null when none is present; a caller's own flags -> the full argument list.
- * Used by: backend/scene/renderStill.ts, every headless-Chrome caller for the lookup, scripts/ci.ts, scripts/warmChrome.ts and, for the arguments, every file that launches Chrome.
+ * Used by: every headless-Chrome caller for the lookup, scripts/ci.ts, scripts/warmChrome.ts and, for the arguments, every file that launches Chrome.
  */
 
 import { environment } from "../env";
