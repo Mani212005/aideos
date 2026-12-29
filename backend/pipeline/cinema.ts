@@ -141,7 +141,7 @@ ${schemaText(cinemaManifestSchema)}
 - \`camera\`: a push or pull has an \`amount\` (0.12 is 12 percent closer or wider), a pan has a \`direction\` and a \`distance\` in frame widths. Its cues say when it starts and ends; without them it lasts the whole shot.
 - \`contacts\`: the moments something touches, lands or changes.
 - \`music\`: a track id from \`aideos toolbox music\`. Leave it out and a scorer picks one.
-- \`audioCues\`: every cut, camera move and contact already gets a recorded sound. For another one use \`kind: "foley"\` and a \`role\`. The other kinds are synthesized and sound cheap. If a check says a sound is missing, run \`aideos audio fetch\`.
+- \`audioCues\`: every cut, camera move and contact already gets a recorded sound. For another one use \`kind: "foley"\` and a \`role\`. If a check says a sound is missing, run \`aideos audio fetch\`.
 - \`score.quantizePauses\` with \`score.bpm\` moves pauses onto the beat without changing the speech.
 
 ## Your own objects

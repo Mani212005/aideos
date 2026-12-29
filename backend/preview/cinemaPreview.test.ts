@@ -11,7 +11,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { parseFilm } from "../../src/dl/schema";
-import { synthesizeCadenceNarration } from "../cinema/craft/audioSynth";
+import { synthesizeCadenceNarration } from "../testSupport/cadenceVoice";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { encodeWav } from "../pcm";
 import { sendJson } from "../server/http";
