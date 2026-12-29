@@ -31,7 +31,9 @@ import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
 import { cinemaPresetIssues } from "../pipeline/cinema";
 import { ProductionError } from "../pipeline/types";
-import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
+import { CINEMA_LOOK_PRESETS, applyLookPreset } from "../../src/dl/cinemaPresets";
+import { STYLE_RECIPES, recipeCinemaPreset } from "../../src/styleRecipes";
+import { CINEMA_PRESET_CARDS } from "../cinema/cinema.cards";
 import { projectThemeById } from "../../src/projectTheme";
 import {
   applyApprovedCanvasChoices, approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
@@ -169,8 +171,28 @@ test("owner rule 2026-12-24: a Cinema manifest that leaves the approved style's 
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
   const swiss = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "swiss-industrial")!;
   const obsidian = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "obsidian-blueprint")!;
+  const ivory = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "editorial-ivory")!;
   assert.deepEqual(cinemaPresetIssues(manifest, swiss), []);
   assert.ok(cinemaPresetIssues(manifest, obsidian).length > 0);
+  assert.ok(cinemaPresetIssues(manifest, ivory).length > 0);
+  assert.deepEqual(cinemaPresetIssues(applyLookPreset(manifest, ivory), ivory), []);
+});
+
+test("every Cinema look preset including editorial-ivory is offered as an approvable style recipe", async () => {
+  for (const preset of CINEMA_LOOK_PRESETS) {
+    assert.ok(STYLE_RECIPES.some((recipe) => recipe.cinemaPreset === preset.id), `${preset.id} has a style recipe`);
+    const card = CINEMA_PRESET_CARDS.find((item) => item.id === `ground/${preset.id}`);
+    assert.equal(card?.reach, "film", `toolbox card ground/${preset.id} reaches film`);
+  }
+  await withChannel(async (channel) => withFilm(async (slug) => {
+    const proposed = proposeFilmApproval(slug, channel, "editorial-ivory", "engine-score");
+    assert.equal(proposed.recipe, "editorial-ivory");
+    assert.equal(proposed.dials?.color, "editorial-ivory");
+    stampOwnerApproval(slug, proposed.revision, "owner");
+    const approved = requireFilmApproval(slug, {});
+    assert.equal(approved.direction, "cinema");
+    assert.equal(recipeCinemaPreset(approved.recipe!)?.id, "editorial-ivory");
+  }));
 });
 
 // Writes a pre-fix mani-jos style channel profile (miniature-set lens, no defaultRecipe).
