@@ -26,6 +26,7 @@ export function withShotFootage(shot: Shot, src: string, caption: string): Shot 
   const next = structuredClone(shot);
   const text = caption.trim().slice(0, FOOTAGE_CAPTION_MAX);
   next.needsFootage = true;
+  if (next.stage !== "frame" && next.stage !== "anchor") next.stage = "frame";
   const inset = next.blocks.find((b): b is AnalogyInset => b.c === "AnalogyInset");
   if (inset) {
     inset.src = src;
