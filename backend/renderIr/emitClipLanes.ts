@@ -1,17 +1,18 @@
 /**
  * File Description: Imported video clips (`film.videoClips`) and footage sound in the Render IR emitter.
- * On a scene film each visible video clip is drawn in frame space above the stage and under shot cards, titles, overlays and
- * chrome, clipped to its destination box with aspect-preserving cover/contain framing and optional source crop, stepping
- * through source frames by its trim and playback speed and following the scene's frame scale and camera roll (so 2D motion
- * blur and shot cuts compose cleanly across the clip and the drawn scenes). Its unmuted sound track and each full-screen
- * footage hero's sound become IR audio clips in lockstep with the picture. Under a node-graph canvas, card backdrop-filter
- * blur over live footage is refused. Pure functions; each clip's probe comes from the caller.
+ * On both scene and node-graph films, each visible video clip is drawn in frame space above the stage and under shot cards,
+ * titles, overlays and chrome, clipped to its destination box with aspect-preserving cover/contain framing and optional
+ * source crop, stepping through source frames by its trim and playback speed and following the film's frame scale and
+ * camera roll (so 2D motion blur and shot cuts compose cleanly across the clip and the stage). Its unmuted sound track and
+ * each full-screen footage hero's sound become IR audio clips in lockstep with the picture. Pure functions; each clip's
+ * probe comes from the caller.
  * Inputs and outputs: a film, its timeline, the delivery numbers, camera scale/roll callbacks and a footage prober -> the
- * `video-clips` overlay group, its video assets and package files, the footage sound clips, and any refusal reasons.
- * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitAudio.ts (resolveAudio).
+ * `video-clips` overlay group, its video assets and package files, and the footage sound clips.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitAudio.ts (resolveAudio).
  */
 
 import type { Film, VideoClip } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import type { TimedShot } from "../../src/dl/camera";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
 import { footageAsset, footagePackagePath, heroBlockOf, isFootageHeroShot, sourceFrameAtSeconds, type FootageProber } from "./emitFootage";
@@ -123,8 +124,10 @@ export function videoClipLayer(input: {
   const children: Node[] = [];
   const storyLast = Math.max(0, storyFrames - 1);
   const timing: ClipLaneTiming = { fps, storyFrames, totalFrames };
+  const lanes = filmLaneState(film);
 
   clips.forEach((clip, i) => {
+    if (lanes.isHidden(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
     const opacity = clip.opacity ?? 1;
     if (opacity <= 0) return;
     const span = videoClipSpan(clip, timing);
@@ -195,16 +198,6 @@ export function videoClipLayer(input: {
   };
 }
 
-/**
- * Why the film's imported video clips cannot be drawn natively, or none. Scene films draw `film.videoClips` natively above
- * their stage; node-graph films use CSS backdrop-filter over their canvas backdrop and are refused.
- */
-export function videoClipReasons(film: Film): string[] {
-  if (!film.videoClips?.length) return [];
-  if (!film.scene) return ["imported video clips under a node-graph canvas require backdrop blur over live footage; use a scene film to place video clips"];
-  return [];
-}
-
 /** One footage sound clip for the IR audio list: its id, source file and placement, with a constant gain. */
 export interface FootageSound {
   id: string;
@@ -223,7 +216,9 @@ export interface FootageSound {
  */
 export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLaneTiming, probe: FootageProber): FootageSound[] {
   const out: FootageSound[] = [];
+  const lanes = filmLaneState(film);
   (film.videoClips ?? []).forEach((clip, i) => {
+    if (lanes.isMuted(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
     const volume = clip.muted ? 0 : clip.volume ?? 1;
     const span = videoClipSoundSpan(clip, timing);
     if (!span || volume <= 0 || !probe(clip.src).sound) return;
@@ -241,6 +236,7 @@ export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLan
   });
   for (const t of timeline) {
     if (!isFootageHeroShot(t.shot)) continue;
+    if (lanes.isMuted(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation)) continue;
     const src = heroBlockOf(t.shot)!.src!;
     const to = Math.min(t.to, timing.storyFrames, timing.totalFrames);
     if (to <= t.from || !probe(src).sound) continue;

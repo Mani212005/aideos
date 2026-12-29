@@ -3,7 +3,8 @@
  * Inputs and outputs: a Film, a format, the scene's SVG sources, a text measurer and whether the chapter rail shows (`showRail`, default true) -> a validated RenderIr plus the package files it references (fonts, artwork, audio) and the reasons a film is not supported.
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts (nativeSupport), backend/renderIr/emit.test.ts, backend/renderIr/emitNodeGraph.test.ts, backend/renderIr/stage3d.test.ts.
  */
-import { type Film } from "../../src/dl/schema";
+import { type Film, type Shot } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState, layerIdForOverlayKind } from "../../src/dl/convertFilm";
 import type { Scene } from "../../src/dl/scene/types";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
@@ -78,12 +79,50 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
 
   const overlay: Node[] = [];
   const { shutter, particles, transition, titles } = film.effects ?? {};
+  const lanes = filmLaneState(film);
 
-  if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
+  // Honour hidden shot lanes on the stage artwork and its theme texture without shortening the timeline.
+  const shotVisible = (shot: Shot) => !lanes.isHidden(shot.layerId ?? CONVERTED_LAYER_IDS.animation);
+  const allShotsHidden = timeline.length > 0 && timeline.every((t) => !shotVisible(t.shot));
+  const someShotsHidden = !allShotsHidden && timeline.some((t) => !shotVisible(t.shot));
+  const stageOpacityTrack = someShotsHidden
+    ? [{ property: "opacity" as const, keyframes: linearKeyframes((f) => (shotVisible(shotAt(timeline, frozen(f)).shot) ? 1 : 0), 0, last) }]
+    : null;
+  const stageNodes: Node[] = allShotsHidden
+    ? []
+    : stageOpacityTrack
+      ? stagePart.stage.some((n) => n.kind === "stage3d")
+        ? stagePart.stage.map((n, idx) =>
+            n.kind === "stage3d"
+              ? n
+              : { kind: "group", id: `stage-visibility-${idx}`, x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: [n] },
+          )
+        : [{ kind: "group", id: "stage-visibility", x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: stagePart.stage }]
+      : stagePart.stage;
 
-  // Imported video clips on a scene film sit above the stage and under shot cards, titles, overlays and chrome, inside 2D
-  // motion blur and shot cuts, following the scene's frame scale and camera roll.
-  const videoClips = scene && film.videoClips?.length
+  // Real archival paper grain on scene films for paper-white, parchment and charcoal themes: placed at the base of the overlay
+  // so it textures the scene stage and sits under uploaded clips, cards, captions and chrome.
+  const rawScenePaper = !allShotsHidden && scene && theme.gridType === "paper-fibers" ? themeTexture(theme, width, height, holdScale, last) : null;
+  const scenePaper = rawScenePaper && stageOpacityTrack
+    ? {
+        ...rawScenePaper,
+        node: { kind: "group" as const, id: "scene-paper-visibility", x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: [rawScenePaper.node] },
+      }
+    : rawScenePaper;
+  if (scenePaper) {
+    overlay.push(scenePaper.node);
+    ctx.extras.assets.push(scenePaper.asset);
+    ctx.extras.files.push(scenePaper.file);
+  }
+
+  const needsFootageProbe =
+    Boolean(film.videoClips?.some((c) => !lanes.isHidden(c.layerId ?? CONVERTED_LAYER_IDS.video) || (!c.muted && !lanes.isMuted(c.layerId ?? CONVERTED_LAYER_IDS.video))))
+    || timeline.some((t) => isFootageHeroShot(t.shot) && (!lanes.isHidden(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation) || !lanes.isMuted(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation)));
+  if (needsFootageProbe && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
+
+  // Imported video clips sit above the stage (scene or node-graph canvas, and scene paper grain) and under shot cards, titles,
+  // overlays and chrome, inside 2D motion blur and shot cuts, following the film's frame scale and camera roll.
+  const videoClips = film.videoClips?.length
     ? videoClipLayer({
       film, format, width, height, fps, storyFrames, totalFrames: total, frameScale, rotationAt: stagePart.rotationAt,
       probe: input.probeFootage!, resolvePath: input.resolvePath,
@@ -119,8 +158,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   }
 
   // The editor's overlay clips (Film.tsx `OverlayLayer`), over the stage and its cards, under the rail, the end card and the captions.
-  if (film.overlayClips?.length && !input.probeImage) throw new Error("the film has overlay clips, and the emitter was given no way to read their images");
-  const overlayClips = film.overlayClips?.length
+  const hasVisibleOverlayClip = Boolean(film.overlayClips?.some((c) => !lanes.isHidden(c.layerId ?? layerIdForOverlayKind(c.kind))));
+  if (hasVisibleOverlayClip && !input.probeImage) throw new Error("the film has overlay clips, and the emitter was given no way to read their images");
+  const overlayClips = hasVisibleOverlayClip
     ? overlayClipLayer({
       film, format, width, height, fps, storyFrames, totalFrames: total, holdScale, probe: input.probeImage!, resolvePath: input.resolvePath,
       refuse: (reasons) => new NativeUnsupportedError(reasons),
@@ -206,22 +246,28 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
   });
 
-  // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay. A 2D scene and a Three stage cover it with their ground plane's opaque theme canvas, so
-  // neither draws it.
-  const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
+  // The theme texture under a node-graph canvas (drawn in the `/7` underlay, pushed with the stage by the end card but not
+  // drifted). Scene films on paper-fibers themes carry their paper grain at the base of the overlay (`scenePaper` above) so
+  // it is not hidden behind the scene's opaque ground; blueprint and dot-grid stay node-graph-only.
+  const rawTexture = allShotsHidden || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
+  const texture = rawTexture && stageOpacityTrack
+    ? {
+        ...rawTexture,
+        node: { kind: "group" as const, id: "underlay-visibility", x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: [rawTexture.node] },
+      }
+    : rawTexture;
 
   const audio = resolveAudio(film, delivery, input.probeFootage);
   // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`);
   // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
   const footage = ctx.extras.assets.some((a) => a.kind === "video");
   const overlaySvg = ctx.extras.assets.length > 0;
-  // An image overlay puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
-  const overlayImage = overlayClips !== null;
+  // An image overlay (overlay clip or scene paper grain) puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
+  const overlayImage = overlayClips !== null || scenePaper !== null;
   // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
   const clipped = hasGroupClip(overlay);
   // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
-  const lit = stagePart.stage.some((n) => n.kind === "stage3d" && n.lit !== undefined);
+  const lit = stageNodes.some((n) => n.kind === "stage3d" && n.lit !== undefined);
   const schema = lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : film.effects ? RENDER_IR_VERSION_EFFECTS : stagePart.schema;
   const ir: RenderIr = {
     schema,
@@ -236,7 +282,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     ...(transition && !videoClips ? { transition } : {}),
     // Every document from `/7` on carries the underlay list (empty when there is no texture).
     ...(Number(schema.split("/")[1]) >= 7 ? { underlay: texture ? [texture.node] : [] } : {}),
-    stage: stagePart.stage,
+    stage: stageNodes,
     overlay,
     audio: audio.clips,
   };

@@ -4,6 +4,7 @@
  * Used by: backend/nativeRenderer.ts (prepare), backend/review/music.ts and backend/sceneKit/reviewStills.ts, backend/renderIr/emit.ts (re-exported for its other callers) and the emitter tests.
  */
 import { type Film } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import { filmCaptionsOff } from "../../src/dl/productionControls";
 import type { EnvironmentAsset } from "../../src/dl/scene/types";
 import { validateSvgTimeline } from "../../src/dl/scene/svgAnimation";
@@ -21,8 +22,6 @@ import { isSimpleBlock, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCar
 import { stage3dCarryReasons } from "./emitStage3d";
 import { nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { analogyInsetReasons, heroBlockOf } from "./emitFootage";
-import { videoClipReasons } from "./emitClipLanes";
-import { overlayClipReasons } from "./emitOverlayClips";
 import { audioReasons } from "./emitAudio";
 import { bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
 import { tokenStripTooWide } from "./emitTokenStrip";
@@ -71,10 +70,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const emptyChapters = chaptersWithoutScenes(film);
   if (emptyChapters) reasons.push(emptyChapters);
-  // Imported video clips draw natively on scene films (emitClipLanes.ts); node-graph films are refused there.
-  reasons.push(...videoClipReasons(film));
-  // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
-  reasons.push(...overlayClipReasons(film));
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage
   // (P2.4d) Film.tsx draws the texture too, but the scene's ground plane paints the opaque theme canvas over the whole frame,
@@ -82,7 +77,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   reasons.push(...audioReasons(film));
   const frameSize = FORMAT_SIZE[format];
   const frameLayout = layoutFor(frameSize.width, frameSize.height);
-  const captions = !filmCaptionsOff(film);
+  const captions = !filmCaptionsOff(film) && !filmLaneState(film).isHidden(CONVERTED_LAYER_IDS.subtitles);
   const shotTimeline = buildTimeline(film);
   for (const t of shotTimeline) {
     const shot = t.shot;
