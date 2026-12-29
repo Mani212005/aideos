@@ -7,11 +7,12 @@ A film is a folder of plain files, `videos/<slug>/`. Aideos turns a script into 
 ## Before the first film
 
 ```bash
+./scripts/install_aideos.sh
 cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode
 aideos audio fetch
 ```
 
-The first command builds the renderer, which draws the preview and the export. The second downloads the music and sound effects a film needs. Both are done once.
+The first command puts the `aideos` command in `~/.local/bin`. The second builds the renderer, which draws the preview and the export. The third downloads the music and sound effects a film needs. All three are done once.
 
 ## The steps
 
