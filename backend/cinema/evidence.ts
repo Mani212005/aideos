@@ -11,6 +11,7 @@ import type { AudioMasterMetrics, CinemaEffectRecord, CinemaMixLevels, CinemaMus
 import type { HudCheckSummary } from "./craft/hudOverlay";
 import type { ScreenRect } from "./craft/math3d";
 import type { RenderStageMetrics } from "./craft/metalStage";
+import type { DarkroomPresetId } from "./darkroom/presets";
 import type { CinemaClaim, CueRef } from "./schema";
 import { sha256File } from "../sha256";
 
@@ -106,6 +107,8 @@ export interface CinemaEvidence {
   cadence?: { id: string; fps: number; holdFrames: number };
   /** The film's narration pauses (as-spoken, tight or long), from a channel rule or the run; absent when it has none. */
   pauses?: string;
+  /** The Darkroom finishing preset applied to the rendered video; absent when none was applied. */
+  darkroom?: DarkroomPresetId;
   hudCheck: HudCheckSummary;
   audio: {
     sampleRate: number;
@@ -198,8 +201,9 @@ export function writeCinemaEvidence(params: {
   atlasBackend?: "pillow" | "software";
   cadence?: CinemaEvidence["cadence"];
   pauses?: string;
+  darkroom?: DarkroomPresetId;
 }): CinemaEvidence {
-  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence, pauses } = params;
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence, pauses, darkroom } = params;
   const mp4Sha256 = sha256File(mp4Path);
 
   const sx = width / timeline.manifest.width;
@@ -296,6 +300,7 @@ export function writeCinemaEvidence(params: {
     camera,
     ...(cadence ? { cadence: { id: cadence.id, fps: cadence.fps, holdFrames: cadence.holdFrames } } : {}),
     ...(pauses ? { pauses } : {}),
+    ...(darkroom ? { darkroom } : {}),
     pacing: measureVisualPacing(timeline),
     claims: timeline.manifest.claims,
     hudCheck,

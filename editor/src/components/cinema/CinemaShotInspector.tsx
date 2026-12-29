@@ -10,6 +10,7 @@ import type { Film } from "../../../../src/dl/schema";
 import { rgbTupleToCss, withCinemaManifest } from "../../../../src/dl/cinemaPresets";
 import type { Format } from "../../formats";
 import type { CinemaManifest, CueRef } from "../../../../backend/cinema/schema";
+import { DARKROOM_PRESETS, type DarkroomPresetId } from "../../../../backend/cinema/darkroom/presets";
 import type { CinemaProjectSnapshot } from "../../../../backend/preview/cinemaPreview";
 import { Badge, Button, PanelBody, PanelHeader, cn } from "../ui";
 import { cinemaProject, cinemaShotRender } from "../../state/panelRequests";
@@ -135,6 +136,17 @@ export function CinemaShotInspector({
     const next = updater(cloned);
     // One commit per tweak, so Studio's global Undo tracks each of them.
     onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, next) }, label);
+  };
+
+  // Sets or clears the film's Darkroom finishing pass (applied in preview and export) as one Studio undo step.
+  const updateDarkroomFinish = (preset: DarkroomPresetId | undefined) => {
+    if (!manifest || manifest.darkroom === preset) return;
+    const label = preset ? `Set Darkroom finish to ${DARKROOM_PRESETS[preset].name}` : "Remove Darkroom finish";
+    mutateManifest(label, (draft) => {
+      if (preset) draft.darkroom = preset;
+      else delete draft.darkroom;
+      return draft;
+    });
   };
 
   // Updates the selected shot's cue offset in seconds.
@@ -292,6 +304,60 @@ export function CinemaShotInspector({
                 <Sparkles className="h-3.5 w-3.5" />
                 Style Scout
               </Button>
+            </div>
+
+            {/* Film-wide Darkroom finishing pass */}
+            <div className="flex flex-col gap-1.5 rounded border border-line bg-paper-2 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-soft">
+                  Darkroom Finish
+                </span>
+                <span className="font-mono text-[11px] text-ink">
+                  {manifest.darkroom ? DARKROOM_PRESETS[manifest.darkroom].name : "None"}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  data-darkroom-pick="none"
+                  onClick={() => updateDarkroomFinish(undefined)}
+                  className={cn(
+                    "rounded border px-2 py-1 font-mono text-[11px] transition-colors",
+                    !manifest.darkroom
+                      ? "border-select bg-select-tint font-semibold text-ink"
+                      : "border-line bg-paper text-ink-soft hover:text-ink",
+                  )}
+                >
+                  None
+                </button>
+                {Object.values(DARKROOM_PRESETS).map((preset) => {
+                  const active = manifest.darkroom === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={readOnly}
+                      data-darkroom-pick={preset.id}
+                      title={preset.description}
+                      onClick={() => updateDarkroomFinish(preset.id)}
+                      className={cn(
+                        "rounded border px-2 py-1 font-mono text-[11px] transition-colors",
+                        active
+                          ? "border-select bg-select-tint font-semibold text-ink"
+                          : "border-line bg-paper text-ink-soft hover:text-ink",
+                      )}
+                    >
+                      {preset.name}
+                    </button>
+                  );
+                })}
+              </div>
+              {manifest.darkroom ? (
+                <p className="font-sans text-[11px] leading-snug text-ink-soft">
+                  {DARKROOM_PRESETS[manifest.darkroom].description}
+                </p>
+              ) : null}
             </div>
 
             {/* Ordered shot list */}

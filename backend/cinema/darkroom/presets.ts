@@ -4,13 +4,17 @@
  * Used by: backend/cinema/darkroom/index.ts, all Lens runners, and backend/cinema/lenses/lenses.test.ts.
  */
 
+/** Ordered list of supported Darkroom finishing preset ids. */
+export const DARKROOM_PRESET_IDS = [
+  "clean",
+  "35mm-warm",
+  "watercolor-paper",
+  "noir-grain",
+  "chalk-board",
+] as const;
+
 /** Named Darkroom finishing presets unifying mixed-lens shots in color, grain, and vignette/halation. */
-export type DarkroomPresetId =
-  | "clean"
-  | "35mm-warm"
-  | "watercolor-paper"
-  | "noir-grain"
-  | "chalk-board";
+export type DarkroomPresetId = (typeof DARKROOM_PRESET_IDS)[number];
 
 /** Metadata describing one Darkroom finishing preset. */
 export interface DarkroomPresetSpec {

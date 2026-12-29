@@ -24,7 +24,8 @@ export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map(
 export const DARKROOM_CARDS: readonly ToolCard[] = Object.values(DARKROOM_PRESETS).map((preset) => ({
   id: `light/${preset.id}`, name: `${preset.name} finish`, does: preset.description,
   goodFor: preset.goodFor, notFor: preset.notFor,
-  use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none", partOf: "light/darkroom",
+  use: `"darkroom": "${preset.id}" in cinema/manifest.json, aideos channel init --darkroom ${preset.id}, or Studio Cinema Shots`,
+  reach: "film", direction: "cinema", partOf: "light/darkroom",
 }));
 
 export const CINEMA_CARDS: readonly ToolCard[] = [
@@ -38,7 +39,8 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "light/darkroom", name: "Darkroom finishes",
     does: "Finishes the whole picture with grain, warmth, paper or chalk.",
     goodFor: "one mood over a whole film", notFor: "hiding a weak picture",
-    use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none",
+    use: "darkroom in cinema/manifest.json, aideos channel init --darkroom <preset>, or the Darkroom Finish picker in Studio Cinema Shots",
+    options: Object.keys(DARKROOM_PRESETS), reach: "film", direction: "cinema",
   },
   {
     id: "motion/cadence", name: "Frame cadence",

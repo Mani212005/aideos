@@ -20,6 +20,8 @@ import {
 } from "./craft/hudOverlay";
 import { CinemaStageBuilder, type PackedFrame, type ScreenRect } from "./craft/math3d";
 import { renderFrames, renderFramesToMp4, type CinemaRenderBackend, type RenderStageMetrics } from "./craft/metalStage";
+import { applyDarkroomPass, applyDarkroomToRgba } from "./darkroom";
+import type { DarkroomPresetId } from "./darkroom/presets";
 import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
@@ -60,6 +62,8 @@ export interface CinemaRenderOptions {
   cadence?: { id: Cadence; fps: number; holdFrames: number };
   /** The film's narration pauses (PAUSE_RESTS). Without them the manifest's score.quantizePauses decides. */
   pauses?: Pauses;
+  /** Optional Darkroom finishing preset overriding manifest.darkroom (from channel default or CLI). */
+  darkroom?: DarkroomPresetId;
 }
 
 /** Complete artifact bundle produced by renderCinemaFilm. */
@@ -224,16 +228,18 @@ async function writeCinemaSheets(options: {
   height: number;
   backend?: CinemaRenderBackend;
   outDir: string;
+  darkroom?: DarkroomPresetId;
 }): Promise<{ contactSheetPath: string; hudSheetPath: string }> {
-  const { manifest, frames, sampledFrames, atlas, width, height, backend, outDir } = options;
+  const { manifest, frames, sampledFrames, atlas, width, height, backend, outDir, darkroom } = options;
   const samplePacked = sampledFrames.map((idx) => frames[idx]);
-  const { rgbaFrames } = await renderFrames(samplePacked, {
+  const { rgbaFrames: rawRgbaFrames } = await renderFrames(samplePacked, {
     width,
     height,
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend,
   });
+  const rgbaFrames = darkroom ? rawRgbaFrames.map((rgba) => applyDarkroomToRgba(rgba, width, height, darkroom)) : rawRgbaFrames;
 
   const sx = width / manifest.width;
   const sy = height / manifest.height;
@@ -297,6 +303,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
 
+  const darkroom = options.darkroom ?? manifest.darkroom;
   const mp4Name = options.mp4Name ?? `${manifest.id}.mp4`;
   const mp4Path = path.join(outDir, mp4Name);
   const renderMetrics = await renderFramesToMp4(frames, audioMetrics.stems.masterPath, mp4Path, {
@@ -307,12 +314,15 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
   });
+  if (darkroom) {
+    await applyDarkroomPass({ inputMp4: mp4Path, outputMp4: mp4Path, preset: darkroom });
+  }
 
   let contactSheetPath: string | null = null;
   let hudSheetPath: string | null = null;
   if (options.generateSheets !== false) {
     ({ contactSheetPath, hudSheetPath } = await writeCinemaSheets({
-      manifest, frames, sampledFrames: selectRepresentativeFrames(timeline), atlas, width, height, backend: options.backend, outDir,
+      manifest, frames, sampledFrames: selectRepresentativeFrames(timeline), atlas, width, height, backend: options.backend, outDir, darkroom,
     }));
   }
 
@@ -330,6 +340,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     atlasBackend: atlas.backend,
     cadence,
     pauses: options.pauses,
+    darkroom,
   });
 
   return {
@@ -361,6 +372,8 @@ export async function renderCinemaShot(options: {
   holdFrames?: number;
   /** The film's narration pauses, applied to the source words and the recording together, as in the film. */
   pauses?: Pauses;
+  /** Optional Darkroom finishing preset overriding manifest.darkroom. */
+  darkroom?: DarkroomPresetId;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -392,6 +405,7 @@ export async function renderCinemaShot(options: {
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
   const mp4Path = path.join(outDir, `${manifest.id}-${shot.id}.mp4`);
+  const darkroom = options.darkroom ?? manifest.darkroom;
 
   const renderMetrics = await renderFramesToMp4(frames, audioMetrics.stems.masterPath, mp4Path, {
     width,
@@ -401,6 +415,9 @@ export async function renderCinemaShot(options: {
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
   });
+  if (darkroom) {
+    await applyDarkroomPass({ inputMp4: mp4Path, outputMp4: mp4Path, preset: darkroom });
+  }
 
   return {
     shotId: shot.id,
