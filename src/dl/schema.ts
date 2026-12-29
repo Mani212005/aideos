@@ -345,26 +345,6 @@ export const backgroundPresetSchema = z.enum([
   "smooth-dark",
 ]);
 
-export const fontPresetSchema = z.enum([
-  "geist",
-  "mono",
-  "serif",
-  "space-grotesk",
-  "inter",
-]);
-
-export const videoTypeSchema = z.enum([
-  "educational",
-  "fact",
-  "case-study",
-  "tutorial",
-]);
-
-export const storyStyleSchema = z.enum([
-  "spatial-map",
-  "script-metaphor",
-]);
-
 export const cameraAngleSchema = z.enum([
   "flat",
   "isometric",
@@ -373,18 +353,24 @@ export const cameraAngleSchema = z.enum([
   "orbit",
 ]);
 
-// Maps the removed "top-down" alias (which drew identically to "flat") to "flat" so older saved films still open.
+/** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
+
+// Normalizes legacy theme fields ("top-down" -> "flat" and stripping retired keys) so older saved films still open cleanly.
 function normalizeLegacyTheme(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const obj = raw as Record<string, unknown>;
-  return obj.cameraAngle === "top-down" ? { ...obj, cameraAngle: "flat" } : raw;
+  const hasTopDown = obj.cameraAngle === "top-down";
+  const hasRemoved = LEGACY_THEME_FIELDS.some((key) => key in obj);
+  if (!hasTopDown && !hasRemoved) return raw;
+  const next: Record<string, unknown> = { ...obj };
+  if (hasTopDown) next.cameraAngle = "flat";
+  for (const key of LEGACY_THEME_FIELDS) delete next[key];
+  return next;
 }
 
 export const themeSchema = z.preprocess(normalizeLegacyTheme, z.object({
   background: backgroundPresetSchema.optional(),
-  fontFamily: fontPresetSchema.optional(),
-  videoType: videoTypeSchema.optional(),
-  storyStyle: storyStyleSchema.optional(),
   cameraAngle: cameraAngleSchema.optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
@@ -473,9 +459,6 @@ export type CanvasNode = z.infer<typeof nodeSchema>;
 export type CanvasEdge = z.infer<typeof edgeSchema>;
 export type Shot = z.infer<typeof shotSchema>;
 export type BackgroundPreset = z.infer<typeof backgroundPresetSchema>;
-export type FontPreset = z.infer<typeof fontPresetSchema>;
-export type VideoType = z.infer<typeof videoTypeSchema>;
-export type StoryStyle = z.infer<typeof storyStyleSchema>;
 export type CameraAngle = z.infer<typeof cameraAngleSchema>;
 export type ThemeConfig = z.infer<typeof themeSchema>;
 
