@@ -30,7 +30,7 @@ AIDeos ships three repo-safe starter templates under `backend/channels/templates
 Every built-in channel uses `live-stage`. Older `channel.json` files that still name a removed lens (`expressive-2d`,
 `miniature-set`, `painters-desk`, or `darkroom`) still open and normalize to `live-stage`.
 
-A channel allows the tested style recipes whose lens is in its `allowedLenses` (all three need `live-stage`), and
+A channel allows the tested style recipes whose lens is in its `allowedLenses` (all four need `live-stage`), and
 `visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
 proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
 `multi-style-lab` profile gets `canvas-smooth-dark`). See
@@ -65,7 +65,7 @@ Optional overrides on `aideos channel init`:
 
 - `--name <displayName>`, `--description <text>`
 - `--lens <live-stage>`
-- `--recipe <swiss-poster|obsidian-blueprint|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
+- `--recipe <swiss-poster|obsidian-blueprint|editorial-ivory|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
 - `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
 - `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
 - `--voice-provider <vcd|kokoro|say|tone>`, `--voice <voiceId>`
