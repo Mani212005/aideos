@@ -32,6 +32,8 @@ import {
   leafBounds,
   multiply,
   NON_DRAWING_TAGS,
+  num,
+  paintOf,
   paintsNothing,
   parseTransform,
   rotation,
@@ -39,6 +41,7 @@ import {
   translation,
   type Affine,
   type Box,
+  type Paint,
 } from "./svgBounds";
 
 /** How far art may reach into the region before it counts, in render pixels (anti-alias fringe). */
@@ -100,12 +103,6 @@ export function resolveCaptionSvgSource(svgSource: string, packageSlug: string):
   }
 }
 
-// Reads an element's authored opacity, defaulting to opaque.
-function authoredOpacity(node: SvgNode): number {
-  const v = Number.parseFloat(node.attrs.opacity ?? "");
-  return Number.isFinite(v) ? v : 1;
-}
-
 // Flattens an asset document into its drawn elements, recording each one's chain of ancestors.
 function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   const file = packageSlug ? resolveCaptionSvgSource(svgSource, packageSlug) : resolveRepoAssetPath(svgSource);
@@ -117,17 +114,17 @@ function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
   if (cached) return cached;
   const leaves: Leaf[] = [];
   const doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
-  const visit = (node: SvgNode, chain: Leaf["chain"], nearestId: string | undefined): void => {
+  const visit = (node: SvgNode, chain: Leaf["chain"], nearestId: string | undefined, around: Paint): void => {
     if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
-    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: authoredOpacity(node) }];
-    const name = node.attrs.id ?? nearestId;
+    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: num(node, "opacity", 1) }];
+    const name = node.attrs.id ?? nearestId, paint = paintOf(node, around);
     const box = leafBounds(node);
     if (box && !paintsNothing(node)) {
-      leaves.push({ name: name ?? node.tag, box, strokeOnly: isStrokeOnly(node), chain: here });
+      leaves.push({ name: name ?? node.tag, box, strokeOnly: isStrokeOnly(paint), chain: here });
     }
-    for (const child of node.children) visit(child, here, name);
+    for (const child of node.children) visit(child, here, name, paint);
   };
-  for (const child of doc.children) visit(child, [], undefined);
+  for (const child of doc.children) visit(child, [], undefined, {});
   LEAF_CACHE.set(key, leaves);
   return leaves;
 }
@@ -136,6 +133,30 @@ function collectLeaves(svgSource: string, packageSlug?: string): Leaf[] {
 function rasterLeaves(entity: CompiledEntity): Leaf[] {
   const box = entity.raster ? pictureLocalBox(entity.raster) : null;
   return box ? [{ name: entity.entityId, box, strokeOnly: false, chain: [{ id: entity.entityId, transform: IDENTITY, opacity: 1 }] }] : [];
+}
+
+/**
+ * Composes an element's ancestor chain from `base`: each link's authored transform, then its animated state's matrix, with
+ * opacity multiplied the same way (the state's opacity, else the authored one). drawOn is the least draw-on along the chain.
+ */
+export function placeChain(
+  states: NonNullable<CompiledEntity["elementStates"]>,
+  chain: ReadonlyArray<{ id?: string; transform: Affine; opacity: number }>,
+  base: Affine,
+  opacity: number,
+): { m: Affine; opacity: number; drawOn: number } {
+  let m = base;
+  let drawOn = 1;
+  for (const link of chain) {
+    const state = link.id ? states[link.id] : undefined;
+    m = multiply(m, link.transform);
+    if (state) {
+      m = multiply(m, stateMatrix(state));
+      opacity *= elementOpacity(state, link.opacity);
+      drawOn = Math.min(drawOn, state.drawOn);
+    } else opacity *= link.opacity;
+  }
+  return { m, opacity, drawOn };
 }
 
 // The matrix an element's animated state adds on top of its authored transform (the renderer's order).
@@ -188,22 +209,9 @@ export function projectedSvgParts(
   const states = entity.elementStates ?? {};
   for (const leaf of entity.raster ? rasterLeaves(entity) : collectLeaves(entity.svgSource!, packageSlug)) {
     if (options.targets && !leaf.chain.some((link) => link.id && options.targets!.has(link.id))) continue;
-    let m = placed;
-    let opacity = entity.transform.opacity;
-    let drawn = true;
-    for (const link of leaf.chain) {
-      const state = link.id ? states[link.id] : undefined;
-      m = multiply(m, link.transform);
-      if (state) {
-        m = multiply(m, stateMatrix(state));
-        opacity *= elementOpacity(state, link.opacity);
-        // A stroke-only element with nothing drawn on yet has no ink to occupy the region with.
-        if (leaf.strokeOnly && state.drawOn <= 0.02) drawn = false;
-      } else {
-        opacity *= link.opacity;
-      }
-    }
-    if (!drawn || opacity <= minOpacity) continue;
+    const { m, opacity, drawOn } = placeChain(states, leaf.chain, placed, entity.transform.opacity);
+    // A stroke-only element with nothing drawn on yet has no ink to occupy the region with.
+    if ((leaf.strokeOnly && drawOn <= 0.02) || opacity <= minOpacity) continue;
     const corners = [apply(m, leaf.box.x0, leaf.box.y0), apply(m, leaf.box.x1, leaf.box.y0), apply(m, leaf.box.x0, leaf.box.y1), apply(m, leaf.box.x1, leaf.box.y1)];
     const box: Box = {
       x0: Math.min(...corners.map((c) => c[0])),
@@ -221,11 +229,8 @@ export function prepareSvgProjection(
   scene: Scene,
   width: number,
   height: number,
-  packageSlugOrOptions?: string | { includeBackground?: boolean; packageSlug?: string; includeAncestry?: boolean; minOpacity?: number },
-  options: { includeBackground?: boolean; includeAncestry?: boolean; minOpacity?: number } = {},
+  opts: { packageSlug?: string; includeBackground?: boolean; includeAncestry?: boolean; minOpacity?: number } = {},
 ) {
-  const packageSlug = typeof packageSlugOrOptions === "string" ? packageSlugOrOptions : packageSlugOrOptions?.packageSlug;
-  const opts = typeof packageSlugOrOptions === "object" && packageSlugOrOptions !== null ? packageSlugOrOptions : options;
   const compiled = compileScene(scene, { clockMs: 0 });
   // Returns the drawn parts at exactly this frame, preserving element animation and authored opacity.
   return (frame: number) => {
@@ -233,7 +238,7 @@ export function prepareSvgProjection(
     const matrix = sceneToFrame(current, scene, width, height);
     return current.entities
       .filter((e) => opts.includeBackground || e.kind !== "background")
-      .map((e) => ({ id: e.entityId, parts: projectedSvgParts(e, matrix, packageSlug, opts) }));
+      .map((e) => ({ id: e.entityId, parts: projectedSvgParts(e, matrix, opts.packageSlug, opts) }));
   };
 }
 

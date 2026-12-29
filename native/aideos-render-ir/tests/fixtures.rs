@@ -1,4 +1,4 @@
-//! File Description: Runs the Rust loader over the same fixture files and expectations as backend/renderIr/renderIr.test.ts, so the two implementations are held to one set of verdicts, plus the round trips of the `/1` golden example and the `/2` stage3d example, and the file-level error path.
+//! File Description: Runs the Rust loader over the same fixture files and expectations as backend/renderIr/renderIr.test.ts, so the two implementations are held to one set of verdicts, plus the round trip through the typed model of every valid example (its version kept), and the file-level error path.
 //! Inputs and outputs: native/aideos-render-ir/fixtures/** -> pass or fail.
 //! Used by: cargo test in native/ (the native CI job).
 
@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use aideos_render_ir::{load_from_path, load_from_str, LoadError, RenderIr};
+use aideos_render_ir::{load_from_path, load_from_str, LoadError};
 use serde_json::Value;
 
 /// The shared fixture directory.
@@ -62,16 +62,6 @@ fn every_fixture_file_is_listed_in_the_expectations() {
 }
 
 #[test]
-fn valid_fixtures_load() {
-    for rel in expectations()["valid"].as_array().unwrap() {
-        let rel = rel.as_str().unwrap();
-        if let Err(e) = load_from_str(&read(rel)) {
-            panic!("{rel} should load: {e}");
-        }
-    }
-}
-
-#[test]
 fn invalid_fixtures_are_refused_with_the_expected_verdict() {
     for (rel, want) in expectations()["invalid"].as_object().unwrap() {
         let err = load_from_str(&read(rel)).expect_err(rel);
@@ -111,40 +101,11 @@ fn invalid_fixtures_are_refused_with_the_expected_verdict() {
 }
 
 #[test]
-fn the_golden_example_survives_a_round_trip_through_the_typed_model() {
-    let text = read("valid/tiny-scene.json");
-    let ir: RenderIr = load_from_str(&text).expect("tiny-scene loads");
-    let again = serde_json::to_value(&ir).unwrap();
-    let original: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(
-        normalize(again),
-        normalize(original),
-        "a field was dropped or renamed by the typed model"
-    );
-}
-
-#[test]
-fn the_stage3d_example_survives_a_round_trip_and_keeps_its_version() {
-    let text = read("valid/stage3d-minimal.json");
-    let ir: RenderIr = load_from_str(&text).expect("stage3d-minimal loads");
-    assert_eq!(ir.schema, aideos_render_ir::VERSION_2);
-    let again = serde_json::to_value(&ir).unwrap();
-    let original: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(
-        normalize(again),
-        normalize(original),
-        "a field was dropped or renamed by the typed model"
-    );
-    let kinds: Vec<&str> = ir.stage.iter().map(|n| n.kind_name()).collect();
-    assert_eq!(kinds, ["group", "stage3d"]);
-}
-
-#[test]
 fn every_version_1_example_keeps_its_version_through_the_typed_model() {
     for rel in expectations()["valid"].as_array().unwrap() {
         let rel = rel.as_str().unwrap();
         let original: Value = serde_json::from_str(&read(rel)).unwrap();
-        let ir = load_from_str(&read(rel)).unwrap();
+        let ir = load_from_str(&read(rel)).unwrap_or_else(|e| panic!("{rel} should load: {e}"));
         assert_eq!(ir.schema, original["schema"].as_str().unwrap(), "{rel}");
         assert_eq!(
             normalize(serde_json::to_value(&ir).unwrap()),
@@ -214,5 +175,20 @@ fn a_non_string_or_missing_schema_field_is_an_invalid_document() {
             matches!(load_from_str(doc), Err(LoadError::Invalid(_))),
             "{doc}"
         );
+    }
+}
+
+#[test]
+fn each_release_reads_its_own_document_in_order() {
+    let mut document: Value = serde_json::from_str(&read("valid/tiny-scene.json")).unwrap();
+    for (index, name) in aideos_render_ir::SUPPORTED.split(", ").enumerate() {
+        let release = index + 1;
+        assert_eq!(name, format!("aideos.render/{release}"));
+        document["schema"] = Value::from(name);
+        if release == 7 {
+            document["underlay"] = Value::Array(Vec::new());
+        }
+        let loaded = load_from_str(&document.to_string()).unwrap();
+        assert_eq!(loaded.schema, name);
     }
 }

@@ -12,6 +12,7 @@ import { z } from "zod";
 import rawConfig from "../../aideos.config.json";
 import { buildTimeline, totalFrames, type TimedShot } from "./camera";
 import type { Film } from "./schema";
+import type { CaptionWord } from "./captionPhrases";
 
 /** The two deliverables. Matches `Format` in tokens.ts and the pipeline's production formats. */
 export type DeliveryFormat = "long" | "reel";
@@ -68,13 +69,6 @@ export const DELIVERY_CONFIG: DeliveryConfig = parseDeliveryConfig(rawConfig);
 /** Quiet the spoken line keeps before the card ends, so its last word is never clipped. */
 const LINE_TAIL_SEC = 0.15;
 
-/** A caption word of the end card's spoken line, in absolute frames of the delivered video. */
-export interface CardWord {
-  text: string;
-  startFrame: number;
-  endFrame: number;
-}
-
 /** Where the end card sits in a delivered video. */
 export interface EndCardSpan {
   /** First frame of the card (the frame after the story's last). */
@@ -96,7 +90,7 @@ export interface DeliveryTimeline {
   /** Frames the delivered video runs: story plus card. */
   totalFrames: number;
   /** The spoken line's words, offset into the card; empty for a silent card or no card. */
-  cardWords: CardWord[];
+  cardWords: CaptionWord[];
 }
 
 // The format a frame size renders, by the same rule as tokens.ts layoutFor.
@@ -104,7 +98,7 @@ export function formatForSize(width: number, height: number): DeliveryFormat {
   return width < height ? "reel" : "long";
 }
 
-// Resolves the CTA switch. The legacy endCard field has no effect on delivery.
+// Resolves the CTA / end-card switch from production controls (falling back to delivery config).
 export function endCardEnabledFor(film: Film, config: DeliveryConfig = DELIVERY_CONFIG): boolean {
   const choice = film.production?.cta;
   return choice === undefined ? config.endCard.enabled : choice === "on";
@@ -140,7 +134,7 @@ export function deliveryTimeline(
     ? Math.min(config.endCard.spokenLineDelaySec, Math.max(0, cardFrames / fps - voice.durationSec - LINE_TAIL_SEC))
     : 0;
   const lineFrom = voice ? storyFrames + Math.round(lineDelaySec * fps) : null;
-  const cardWords: CardWord[] =
+  const cardWords: CaptionWord[] =
     voice && lineFrom !== null
       ? voice.words
           .map((w) => ({
@@ -158,4 +152,14 @@ export function deliveryTimeline(
     totalFrames: to,
     cardWords,
   };
+}
+
+/** Whether the long film, with the reel's end card, fits the reel's length cap, so the reel can be the long film itself. */
+export function fitsReel(film: Film): boolean {
+  return deliveryTimeline(film, "reel").totalFrames / film.fps <= DELIVERY_CONFIG.reel.maxSec;
+}
+
+/** Whether the reel is the long film itself: it fits the reel's length cap, and neither its default score nor its cuts on the beat depend on the length of the end card. */
+export function reelIsLongFilm(film: Film): boolean {
+  return fitsReel(film) && !film.soundtrack?.defaultScore && !film.beatTiming;
 }

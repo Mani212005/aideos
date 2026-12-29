@@ -4,7 +4,7 @@
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
@@ -172,8 +172,15 @@ function metalMetrics(bin: MetalBinaryInfo, stderrText: string, frameCount: numb
   };
 }
 
-// Starts ffmpeg reading raw RGBA frames on stdin plus the WAV, encoding an H.264/AAC MP4; the caller wires its events.
-function spawnMp4Encoder(width: number, height: number, fps: number, audioWavPath: string, outMp4Path: string): ChildProcessByStdio<Writable, null, Readable> {
+// Starts ffmpeg reading raw RGBA frames on stdin plus the WAV, encoding an H.264/AAC MP4 (with an optional single-pass video filter); the caller wires its events.
+function spawnMp4Encoder(
+  width: number,
+  height: number,
+  fps: number,
+  audioWavPath: string,
+  outMp4Path: string,
+  videoFilter?: string,
+): ChildProcessByStdio<Writable, null, Readable> {
   return spawn(
     "ffmpeg",
     [
@@ -194,6 +201,7 @@ function spawnMp4Encoder(width: number, height: number, fps: number, audioWavPat
       "0:v:0",
       "-map",
       "1:a:0",
+      ...(videoFilter ? ["-vf", videoFilter] : []),
       "-c:v",
       "libx264",
       "-preset",
@@ -260,6 +268,33 @@ function softwareFrames(frames: readonly PackedFrame[], options: RenderStageOpti
   return { buffers: render(), metrics };
 }
 
+// Starts the Metal stage binary for one atlas and frame size, with pipes for packets in and RGBA frames out; the caller wires its events.
+export function spawnMetalStage(
+  bin: MetalBinaryInfo,
+  atlas: { rawPath: string; meta: AtlasMeta },
+  width: number,
+  height: number,
+): ChildProcessWithoutNullStreams {
+  return spawn(
+    bin.binaryPath,
+    [
+      "--width",
+      String(width),
+      "--height",
+      String(height),
+      "--shader",
+      bin.shaderPath,
+      "--atlas",
+      atlas.rawPath,
+      "--atlas-width",
+      String(atlas.meta.width),
+      "--atlas-height",
+      String(atlas.meta.height),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+}
+
 // Renders an arbitrary list of PackedFrames (sequential or random-access) into RGBA8 Buffers with full telemetry.
 export async function renderFrames(
   frames: readonly PackedFrame[],
@@ -277,24 +312,7 @@ export async function renderFrames(
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(
-      bin.binaryPath,
-      [
-        "--width",
-        String(options.width),
-        "--height",
-        String(options.height),
-        "--shader",
-        bin.shaderPath,
-        "--atlas",
-        options.atlasRawPath,
-        "--atlas-width",
-        String(options.atlasMeta.width),
-        "--atlas-height",
-        String(options.atlasMeta.height),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    const proc = spawnMetalStage(bin, { rawPath: options.atlasRawPath, meta: options.atlasMeta }, options.width, options.height);
 
     const outChunks: Buffer[] = [];
     let stderrText = "";
@@ -329,19 +347,19 @@ export async function renderFrames(
   });
 }
 
-// Streams rendered frames directly into ffmpeg alongside a master WAV to produce an H.264/AAC MP4.
+// Streams rendered frames directly into ffmpeg alongside a master WAV to produce an H.264/AAC MP4 in one pass.
 export async function renderFramesToMp4(
   frames: readonly PackedFrame[],
   audioWavPath: string,
   outMp4Path: string,
-  options: RenderStageOptions & { fps: number },
+  options: RenderStageOptions & { fps: number; videoFilter?: string },
 ): Promise<RenderStageMetrics> {
   fs.mkdirSync(path.dirname(outMp4Path), { recursive: true });
   const backend = resolveStageBackend(options.backend ?? "auto");
 
   if (backend === "software") {
     const stream = softwareFrames(frames, options);
-    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps);
+    await encodeRgbaStreamToMp4(stream.buffers, audioWavPath, outMp4Path, options.width, options.height, options.fps, options.videoFilter);
     return stream.metrics();
   }
 
@@ -349,26 +367,9 @@ export async function renderFramesToMp4(
   const tStart = performance.now();
 
   return new Promise((resolve, reject) => {
-    const stageProc = spawn(
-      bin.binaryPath,
-      [
-        "--width",
-        String(options.width),
-        "--height",
-        String(options.height),
-        "--shader",
-        bin.shaderPath,
-        "--atlas",
-        options.atlasRawPath,
-        "--atlas-width",
-        String(options.atlasMeta.width),
-        "--atlas-height",
-        String(options.atlasMeta.height),
-      ],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    const stageProc = spawnMetalStage(bin, { rawPath: options.atlasRawPath, meta: options.atlasMeta }, options.width, options.height);
 
-    const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path);
+    const ffProc = spawnMp4Encoder(options.width, options.height, options.fps, audioWavPath, outMp4Path, options.videoFilter);
 
     let stageStderr = "";
     let ffStderr = "";
@@ -438,9 +439,10 @@ function encodeRgbaStreamToMp4(
   width: number,
   height: number,
   fps: number,
+  videoFilter?: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const ff = spawnMp4Encoder(width, height, fps, audioWavPath, outMp4Path);
+    const ff = spawnMp4Encoder(width, height, fps, audioWavPath, outMp4Path, videoFilter);
 
     let stderr = "";
     ff.stderr.on("data", (c: Buffer) => {

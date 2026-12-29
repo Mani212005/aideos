@@ -75,3 +75,19 @@ test("a tracked personal package does not hide a raw dash elsewhere in the index
     '"notes.md"',
   ]);
 });
+
+test("non-test product code is refused when it synthesizes audible sound, while tests and testSupport are allowed", (t) => {
+  const root = fixture(t, {
+    "backend/cinema/craft/audioSynth.ts": "const x = Math.sin(2 * Math.PI * 440 * t);",
+    "editor/src/beep.ts": "ctx.createOscillator();",
+    "backend/bad.ts": "import { synthesizeCadenceNarration } from './testSupport/cadenceVoice';",
+    "backend/cinema/audio.test.ts": "import { synthesizeCadenceNarration } from '../testSupport/cadenceVoice';",
+    "backend/testSupport/cadenceVoice.ts": "const x = Math.sin(2 * Math.PI * 140 * t);",
+    "backend/audio/voiceBooth/setupEnhancer.ts": "const x = Math.sin(i * 0.02);",
+  });
+  assert.deepEqual(checkTrackedSources(root).map((finding) => finding.split(":")[0]), [
+    '"backend/bad.ts"',
+    '"backend/cinema/craft/audioSynth.ts"',
+    '"editor/src/beep.ts"',
+  ]);
+});

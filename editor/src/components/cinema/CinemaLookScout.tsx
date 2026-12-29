@@ -8,30 +8,21 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import {
   CINEMA_LOOK_PRESETS,
+  applyLookPreset,
   rgbTupleToCss,
   rgbTupleToHex,
+  withCinemaManifest,
   type CinemaLookPreset,
 } from "../../../../src/dl/cinemaPresets";
 import type { Film } from "../../../../src/dl/schema";
 import type { Format } from "../../formats";
 import { Badge, Button, cn } from "../ui";
-import type { BrowserCinemaManifest } from "./CinemaShotInspector";
-
-interface LookTestCardData {
-  preset: CinemaLookPreset;
-  hudPassed: boolean;
-  captionCollisions: number;
-  frames: Array<{
-    slot: number;
-    label: string;
-    timeSec: number;
-    frame: number;
-    dataUrl: string;
-  }>;
-}
+import { cinemaLookTests, cinemaProject } from "../../state/panelRequests";
+import type { CinemaManifest } from "../../../../backend/cinema/schema";
+import type { CinemaLookTestCard } from "../../../../backend/preview/cinemaPreview";
 
 interface LookTestsApiResponse {
-  cards: LookTestCardData[];
+  cards: CinemaLookTestCard[];
   totalMs: number;
   backend: "metal" | "software";
 }
@@ -45,58 +36,31 @@ export interface CinemaLookScoutProps {
   onClose: () => void;
 }
 
-// Applies a chosen Cinema look preset onto a Cinema manifest copy without mutating the input.
-function applyPresetClient(manifest: BrowserCinemaManifest, preset: CinemaLookPreset): BrowserCinemaManifest {
-  return {
-    ...manifest,
-    palette: { ...preset.palette },
-    shots: manifest.shots.map((shot, idx) => ({
-      ...shot,
-      ground: preset.groundSequence[idx % preset.groundSequence.length] ?? shot.ground,
-    })),
-  };
-}
-
 // 3-Way Look Test modal rendering Swiss Industrial 3D, Obsidian Blueprint, and Editorial Ivory side-by-side.
 export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClose }: CinemaLookScoutProps) {
   const [result, setResult] = useState<LookTestsApiResponse | null>(null);
-  const [baseManifest, setBaseManifest] = useState<BrowserCinemaManifest | null>(null);
+  const [baseManifest, setBaseManifest] = useState<CinemaManifest | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const manifestOverride = format === "reel" ? film.cinema?.reelManifest ?? film.cinema?.manifest : film.cinema?.manifest;
 
   // Fetches the Cinema manifest and renders the 3 side-by-side 5-second look tests via the backend.
   const loadLookTests = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const projRes = await fetch("/api/cinema/project", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: film.id, format, film, manifest: manifestOverride }),
-      });
-      const proj = (await projRes.json()) as { available: boolean; manifest: BrowserCinemaManifest | null; error?: string };
-      if (!projRes.ok) throw new Error(proj.error ?? `HTTP ${projRes.status}`);
+      const proj = await cinemaProject<{ available: boolean; manifest: CinemaManifest | null }>({ slug: film.id, format, film });
       if (!proj.available || !proj.manifest) {
         throw new Error(`No Cinema manifest found for "${film.id}" (${format}).`);
       }
       setBaseManifest(proj.manifest);
 
-      const testRes = await fetch("/api/cinema/look-tests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: film.id, format, manifest: proj.manifest }),
-      });
-      const data = (await testRes.json()) as LookTestsApiResponse & { error?: string };
-      if (!testRes.ok) throw new Error(data.error ?? `HTTP ${testRes.status}`);
-      setResult(data);
+      setResult(await cinemaLookTests<LookTestsApiResponse>({ slug: film.id, format, manifest: proj.manifest }));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [film, format, manifestOverride]);
+  }, [film, format]);
 
   useEffect(() => {
     if (!open) return;
@@ -117,17 +81,14 @@ export function CinemaLookScout({ open, film, format, readOnly, onCommit, onClos
 
   const activePresetId = film.cinema?.lookPreset ?? CINEMA_LOOK_PRESETS[0].id;
 
-  // Locks the selected look preset into the film via Studio's global undo/redo commit.
+  // Locks the selected look preset into the film via Studio's global undo commit.
   const lockLook = (preset: CinemaLookPreset) => {
     if (!baseManifest || readOnly) return;
-    const nextManifest = applyPresetClient(baseManifest, preset);
+    const nextManifest = applyLookPreset(baseManifest, preset);
     const accentRgb = preset.palette[preset.accentKey] ?? preset.palette.orange;
     const accentHex = accentRgb ? rgbTupleToHex(accentRgb) : film.accent;
-    const prevCinema = film.cinema ?? {};
-    const nextCinema =
-      format === "reel"
-        ? { ...prevCinema, lookPreset: preset.id, reelManifest: nextManifest as Record<string, unknown> }
-        : { ...prevCinema, lookPreset: preset.id, manifest: nextManifest as Record<string, unknown> };
+    // lookPreset goes in before the manifest, so the record keeps its key order.
+    const nextCinema = withCinemaManifest({ ...film, cinema: { ...film.cinema, lookPreset: preset.id } }, format, nextManifest);
     onCommit(
       {
         ...film,

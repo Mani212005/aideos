@@ -108,7 +108,7 @@ function checkVoiceover(slug: string, film: Record<string, unknown> | null, dir:
   problems.push({
     check: "voiceover",
     message: `the voiceover of "${slug}" is missing (${named ?? fallback})`,
-    fix: `generate it with the audio step: aideos produce (or re-run aideos film --script-file videos/${slug}/script.md --slug ${slug}); all-check never reviews a silent film`,
+    fix: `generate it by re-running aideos film --script-file videos/${slug}/script.md --slug ${slug}; all-check never reviews a silent film`,
   });
 }
 
@@ -123,7 +123,6 @@ export function packageProblems(slug: string): PreflightProblem[] {
 export function runPreflight(
   input: { slug: string; agent: AgentName | null; socketPath?: string },
   deps: PreflightDeps = REAL_PREFLIGHT_DEPS,
-  herdr: HerdrRun = deps.herdr,
 ): PreflightProblem[] {
   const problems: PreflightProblem[] = [];
   const { film, dir } = checkPackage(input.slug, problems);
@@ -141,13 +140,13 @@ export function runPreflight(
   } else if (!deps.which("herdr")) {
     problems.push({ check: "herdr", message: "herdr is not on PATH, and the background agent runs in its own Herdr workspace", fix: "brew install herdr" });
   } else {
-    const version = herdr(["--version"], { HERDR_SOCKET_PATH: input.socketPath ?? herdrSocket() });
+    const version = deps.herdr(["--version"], { HERDR_SOCKET_PATH: input.socketPath ?? herdrSocket() });
     const match = version.stdout.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
     const supported = version.status === 0 && match && (Number(match[1]) > 0 || Number(match[2]) >= 8);
     if (!supported) {
       problems.push({ check: "herdr", message: `Herdr 0.8.0 or newer is required (${version.stdout.trim() || version.stderr.trim() || "version unavailable"})`, fix: "herdr update" });
     } else {
-      const server = herdr(["workspace", "list"], { HERDR_SOCKET_PATH: input.socketPath ?? herdrSocket() });
+      const server = deps.herdr(["workspace", "list"], { HERDR_SOCKET_PATH: input.socketPath ?? herdrSocket() });
       if (server.status !== 0) problems.push({
         check: "herdr",
         message: `the Herdr server is not reachable on ${input.socketPath ?? herdrSocket()} (${server.stderr.trim() || server.stdout.trim() || "no response"})`,

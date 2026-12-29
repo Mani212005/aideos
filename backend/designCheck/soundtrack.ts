@@ -6,7 +6,7 @@
 
 import { loadAudioLibrary } from "../audioLibrary/library";
 import { deliveryTimeline } from "../../src/dl/delivery";
-import { lastSectionHeadroomFrames, lastSectionTrimFrames, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
+import { lastSectionHeadroomFrames, lastSectionTrimFrames, sectionSpan, soundtrackItemSrc } from "../../src/dl/audio/sectionMixer";
 import { FPS } from "../sceneKit";
 import type { Film } from "../../src/dl/schema";
 import type { DesignCheckContext, DesignFinding } from "./types";
@@ -67,12 +67,7 @@ export function checkSoundtrack(film: Film, findings: DesignFinding[], context: 
     const duration = section.to - section.from;
     const orderedIndex = orderedSections.indexOf(section);
     const last = orderedIndex === orderedSections.length - 1;
-    const fadeFrames = Math.round(expectedCrossfade * fps);
-    const fadeIn = orderedIndex > 0 && Math.abs(orderedSections[orderedIndex - 1].to - section.from) < 1 / fps ? fadeFrames : 0;
-    const fadeOut = !last && Math.abs(section.to - orderedSections[orderedIndex + 1].from) < 1 / fps ? fadeFrames : 0;
-    const fromFrame = Math.max(0, Math.round(section.from * fps) - Math.ceil(fadeIn / 2));
-    const toFrame = last && section.to >= delivery.storyFrames / fps - 1 / fps ? delivery.totalFrames :
-      Math.min(delivery.totalFrames, Math.round(section.to * fps) + Math.ceil(fadeOut / 2));
+    const { from: fromFrame, to: toFrame, fadeIn, fadeOut } = sectionSpan(orderedSections, orderedIndex, delivery);
     const spanFrames = toFrame - fromFrame;
     const trackFrames = Math.floor(item.durationSec * fps);
     const src = section.src || soundtrackItemSrc(item);

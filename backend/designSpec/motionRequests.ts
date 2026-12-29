@@ -6,18 +6,19 @@
  * videos/<id>/design/motion-requests.json with a snapshot of the design it replaced, so the studio
  * can show what came of it and revert it.
  * Inputs and outputs: film id, shot id, and owner motion prompt -> dispatched design task and recorded motion request snapshot.
- * Used by: editor/vite.config.ts, backend/designSpec/motionRequests.test.ts.
+ * Used by: backend/server/routes/design.ts, backend/designSpec/motionRequests.test.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import type { Film } from "../../src/dl/schema";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
+import { errorMessage, isFileNotFound } from "../fsErrors";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { shotLookContext } from "../agentBridge/contextBuilder";
 import { readFilm, remakeFilm } from "../pipeline/filmStore";
-import { buildDesign, designDir, readDesignStatus } from "./build";
+import { buildDesign, readDesignStatus } from "./build";
+import { designDir, newRequestId } from "./buildRecord";
 import { closeBuildRequest, openBuildRequest } from "./buildRecord";
 import { writeDesignBrief } from "./brief";
 import { designWithServerModel } from "./designer";
@@ -51,12 +52,20 @@ function snapshotFile(filmId: string, requestId: string): string {
   return path.join(designDir(filmId), "history", `${requestId}.json`);
 }
 
-// Reads a film's request log, newest first.
+// Reads a film's request log, newest first: empty when none was written yet. A log that cannot be read or parsed is an error, so a later write never replaces the earlier requests with one.
 function readLog(filmId: string): MotionRequest[] {
+  const file = logFile(filmId);
+  let text: string;
   try {
-    return JSON.parse(fs.readFileSync(logFile(filmId), "utf8")) as MotionRequest[];
-  } catch {
-    return [];
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (isFileNotFound(err)) return [];
+    throw new Error(`Could not read the motion request log ${file}: ${errorMessage(err)}`);
+  }
+  try {
+    return JSON.parse(text) as MotionRequest[];
+  } catch (err) {
+    throw new Error(`The motion request log ${file} is damaged (${errorMessage(err)}); fix or remove it first, so the earlier requests are not lost.`);
   }
 }
 
@@ -79,10 +88,10 @@ function update(filmId: string, id: string, patch: Partial<MotionRequest>): Moti
 /** How long an agent may work on a request before a failing build is taken as its answer. */
 const AGENT_GIVE_UP_MS = 30 * 60 * 1000;
 
-// True when the agent's task for a request has ended (completed, failed or timed out).
+// True when the agent's task for a request has ended (completed or failed).
 function taskEnded(taskId: string | undefined): boolean {
   const status = taskId ? taskQueue.getTask(taskId)?.status : undefined;
-  return status === "completed" || status === "failed" || status === "timed_out";
+  return status === "completed" || status === "failed";
 }
 
 /**
@@ -139,7 +148,8 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   if (!shot) throw new Error(`the film has no shot "${shotId}"`);
   if (!prompt.trim()) throw new Error("describe what should move");
 
-  const id = `m-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  readLog(film.id); // A log that cannot be read stops the request before anything is copied or sent.
+  const id = newRequestId("m");
   const spec = path.join(designDir(film.id), "design.json");
   const hadDesign = fs.existsSync(spec);
   fs.mkdirSync(path.dirname(snapshotFile(film.id, id)), { recursive: true });
@@ -167,14 +177,13 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
     filmTitle: film.title,
     customInstruction: request.prompt,
     metadata: { shotId, requestId: id, says: shot.scriptText ?? "", motion: true, ...(look ? { treatment: look.treatment, cast: look.cast } : {}) },
-    enableFallback: false,
   });
   request.taskId = dispatch.taskId;
   const delivered = reachedAgent(dispatch.channels);
 
   if (delivered) {
     request.by = "agent";
-    request.message = dispatch.channels.includes("agent_run") ? "sent to the agent the studio runs" : "sent to the agent in your terminal";
+    request.message = "sent to the agent the studio runs";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }
@@ -184,7 +193,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   const caller = options.llmCaller;
   if (!caller) {
     request.state = "undelivered";
-    request.message = "no coding agent is connected and no server model is configured: use the Agent button in the header";
+    request.message = "Nobody is connected who could do this. Connect a subscription in the Studio, then ask again.";
     writeLog(film.id, [request, ...readLog(film.id)]);
     return request;
   }
@@ -192,11 +201,7 @@ export async function requestMotion(film: Film, shotId: string, prompt: string, 
   request.by = "server-model";
   request.message = "no agent connected; the server model is working on it";
   writeLog(film.id, [request, ...readLog(film.id)]);
-  const run =
-    options.runServerModel ??
-    (async (filmId: string, instruction: string, c: DesignLlmCaller) => {
-      return designWithServerModel(filmId, instruction, c);
-    });
+  const run = options.runServerModel ?? designWithServerModel;
   const treatment = look ? ` Its planned treatment is "${look.treatment}" and its carried cast is ${look.cast.map((item) => `${item.id} (${item.what})`).join(", ") || "none"}.` : " The shot's checked look-plan treatment and cast are not available, so inspect look.json before changing the design.";
   const instruction = `In shot ${shotId} (it says: "${shot.scriptText ?? ""}"):${treatment} ${request.prompt}. Change only what that shot shows. Keep its planned treatment. A treatment may change only by editing design/look.json and passing aideos look check first.`;
   void run(film.id, instruction, caller)

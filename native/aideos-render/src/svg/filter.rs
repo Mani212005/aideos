@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::color::{parse_color, Rgba};
-use super::{attributes, err, number, opacity_value, SvgError};
+use super::color::Rgba;
+use super::{attributes, bbox_coord, color_with_opacity, err, num_attr, number_list, SvgError};
 
 /// The colour space a primitive operates in (`color-interpolation-filters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,35 +160,12 @@ fn inherited_space(node: roxmltree::Node) -> Result<ColorSpace, SvgError> {
     Ok(ColorSpace::LinearRgb)
 }
 
-/// Parses one region coordinate: a fraction or percentage in bounding-box units, a plain number in user units.
-fn region_coord(
-    attrs: &BTreeMap<String, String>,
-    name: &str,
-    default: f64,
-    bbox_units: bool,
-) -> Result<f64, SvgError> {
-    let Some(v) = attrs.get(name) else {
-        return Ok(default);
-    };
-    match v.trim().strip_suffix('%') {
-        Some(p) if bbox_units => Ok(number(p, name)? / 100.0),
-        Some(_) => err(format!(
-            "filter {name}: percentages in userSpaceOnUse filters are not supported"
-        )),
-        None => number(v, name),
-    }
-}
-
 /// Parses `stdDeviation`: one value for both axes or two; negative values are refused.
 fn std_deviation(value: Option<&String>) -> Result<(f64, f64), SvgError> {
     let Some(value) = value else {
         return Ok((0.0, 0.0));
     };
-    let parts: Vec<f64> = value
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|s| !s.is_empty())
-        .map(|s| number(s, "stdDeviation"))
-        .collect::<Result<_, _>>()?;
+    let parts = number_list(value, "stdDeviation")?;
     let (x, y) = match parts.as_slice() {
         [v] => (*v, *v),
         [x, y] => (*x, *y),
@@ -225,11 +202,6 @@ fn input(
             .get(name)
             .map_or(previous, |i| FilterInput::Result(*i))),
     }
-}
-
-/// Parses a numeric attribute that defaults to zero.
-fn num_or_zero(attrs: &BTreeMap<String, String>, name: &str) -> Result<f64, SvgError> {
-    attrs.get(name).map_or(Ok(0.0), |v| number(v, name))
 }
 
 /// Parses the `feMergeNode` children of an `feMerge` into its inputs.
@@ -280,23 +252,12 @@ fn primitive_op(
         }
         "feOffset" => FilterOp::Offset {
             input: input(attrs.get("in"), named, previous, tag)?,
-            dx: num_or_zero(attrs, "dx")?,
-            dy: num_or_zero(attrs, "dy")?,
+            dx: num_attr(attrs, "dx", 0.0)?,
+            dy: num_attr(attrs, "dy", 0.0)?,
         },
-        "feFlood" => {
-            let base = match attrs.get("flood-color") {
-                Some(c) => parse_color(c)
-                    .map_or_else(|| err(format!("flood-color: unsupported colour {c:?}")), Ok)?,
-                None => Rgba::from_u8(0, 0, 0, 255),
-            };
-            let alpha = match attrs.get("flood-opacity") {
-                Some(v) => opacity_value(v, "flood-opacity")?,
-                None => 1.0,
-            };
-            FilterOp::Flood {
-                color: base.with_alpha_scaled(alpha),
-            }
-        }
+        "feFlood" => FilterOp::Flood {
+            color: color_with_opacity(attrs, "flood-color", "flood-opacity")?,
+        },
         "feComposite" => {
             let operator = match attrs.get("operator").map(|o| o.trim()).unwrap_or("over") {
                 "over" => CompositeOperator::Over,
@@ -305,10 +266,10 @@ fn primitive_op(
                 "atop" => CompositeOperator::Atop,
                 "xor" => CompositeOperator::Xor,
                 "arithmetic" => CompositeOperator::Arithmetic {
-                    k1: num_or_zero(attrs, "k1")?,
-                    k2: num_or_zero(attrs, "k2")?,
-                    k3: num_or_zero(attrs, "k3")?,
-                    k4: num_or_zero(attrs, "k4")?,
+                    k1: num_attr(attrs, "k1", 0.0)?,
+                    k2: num_attr(attrs, "k2", 0.0)?,
+                    k3: num_attr(attrs, "k3", 0.0)?,
+                    k4: num_attr(attrs, "k4", 0.0)?,
                 },
                 other => return err(format!("feComposite: unsupported operator {other:?}")),
             };
@@ -353,10 +314,10 @@ pub fn parse_filter(node: roxmltree::Node) -> Result<Filter, SvgError> {
     };
     let region = FilterRegion {
         bbox_units,
-        x: region_coord(&attrs, "x", dx, bbox_units)?,
-        y: region_coord(&attrs, "y", dy, bbox_units)?,
-        width: region_coord(&attrs, "width", dw, bbox_units)?,
-        height: region_coord(&attrs, "height", dh, bbox_units)?,
+        x: bbox_coord(&attrs, "x", dx, bbox_units, true)?,
+        y: bbox_coord(&attrs, "y", dy, bbox_units, true)?,
+        width: bbox_coord(&attrs, "width", dw, bbox_units, true)?,
+        height: bbox_coord(&attrs, "height", dh, bbox_units, true)?,
     };
     let filter_space = match color_space(&attrs, "filter")? {
         Some(space) => space,

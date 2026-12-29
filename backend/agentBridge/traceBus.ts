@@ -24,24 +24,9 @@ export interface TraceStep {
   durationMs?: number;
   createdAt: string;
   error?: string;
-  metadata?: Record<string, any>;
 }
 
-export interface RecordStepInput {
-  id?: string;
-  phase?: string;
-  title: string;
-  description?: string;
-  timestamp?: string;
-  status?: TraceStatus;
-  details?: string[];
-  source?: string;
-  filmId?: string;
-  durationMs?: number;
-  createdAt?: string;
-  error?: string;
-  metadata?: Record<string, any>;
-}
+export type RecordStepInput = Partial<TraceStep> & Pick<TraceStep, "title">;
 
 export interface GetStepsFilter {
   filmId?: string;
@@ -126,7 +111,6 @@ export class TraceBus {
       durationMs: input.durationMs,
       createdAt: input.createdAt || now.toISOString(),
       error: input.error,
-      metadata: input.metadata,
     };
 
     const existingIndex = this.steps.findIndex((s) => s.id === id);

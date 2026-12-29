@@ -10,7 +10,6 @@
  * Used by: backend/audio.ts, backend/pipeline/run.ts, backend/narrationPronunciation.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +18,7 @@ import { environment, whisperEnvironment } from "./env";
 import { hearLines, whyLineIsNotJudged, type LineHearing } from "./narrationLines";
 import { decodeWav, encodeWav } from "./pcm";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 /** One entry in the narration pronunciation lexicon. */
 export interface PronunciationEntry {
@@ -428,8 +428,6 @@ export const DEFAULT_PRONUNCIATION_LEXICON: readonly PronunciationEntry[] = [
 /** Maximum time (ms) allowed for offline Whisper transcription of a narration WAV. */
 const TRANSCRIBE_TIMEOUT_MS = 30 * 60_000;
 
-export { stripSpokenMarkup };
-
 function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -441,17 +439,6 @@ export function normalizeForPronunciation(text: string): string {
     .replace(/'s\b/g, "")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-}
-
-// Merges custom lexicon entries over the default lexicon (custom entries with the same written form replace defaults).
-export function mergePronunciationLexicon(
-  custom?: readonly PronunciationEntry[],
-): readonly PronunciationEntry[] {
-  if (!custom || custom.length === 0) return DEFAULT_PRONUNCIATION_LEXICON;
-  const byKey = new Map<string, PronunciationEntry>();
-  for (const entry of DEFAULT_PRONUNCIATION_LEXICON) byKey.set(entry.written.toLowerCase(), entry);
-  for (const entry of custom) byKey.set(entry.written.toLowerCase(), entry);
-  return [...byKey.values()];
 }
 
 // Removes combining accents so a script spelling such as Erd\u0151s is compared as Erdos.
@@ -545,7 +532,7 @@ export function lexiconFingerprint(
   const pairs = [...lexicon]
     .map((entry) => [entry.written.toLowerCase(), entry.spoken, (entry.aliases ?? []).join("|")])
     .sort((a, b) => a[0].localeCompare(b[0]));
-  return createHash("sha256").update(JSON.stringify(pairs)).digest("hex").slice(0, 8);
+  return sha256Hex(JSON.stringify(pairs)).slice(0, 8);
 }
 
 // Counts occurrences of each lexicon entry present in the script, matching longest-first in a single pass.

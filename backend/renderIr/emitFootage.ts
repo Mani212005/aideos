@@ -1,10 +1,11 @@
 /**
  * File Description: Footage in the Render IR emitter (native Phase 2 steps P2.7 and P2.7c): which shots hold a footage hero (the full-screen AnalogyInset `footageWiring.ts` wires a finished B-roll or an imported clip into) on a `frame` or `anchor` stage, why a hero form is not drawn natively (a hero on an `inset` stage is not a valid film), the panel Film.tsx's `Stage` gives the hero at a film frame (the whole frame, or the anchored panel growing from its seed, with its open and close fade), how Blink lays out and pixel-snaps that panel and the hero's `object-fit: cover` frame image inside it (LayoutUnit arithmetic and pixel snapping), which source frame Remotion's `<OffthreadVideo>` shows at a film frame (its time, then the compositor's nearest presentation time), and the video asset a probed clip becomes. Pure functions; the clip's probe comes from the caller.
  * Inputs and outputs: shots, films, timelines, frame sizes and a clip's probe -> refusal reasons, the hero block, the hero's panel at a frame, pixel-snapped panel and media rects, source frame indices and the `/9` video asset.
- * Used by: backend/renderIr/emit.ts (nativeSupport and the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/renderIr/emitTypes.ts and backend/renderIr/emitCard.ts (the prober type), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
  */
 
-import type { Block, Film, Shot } from "../../src/dl/schema";
+import { FOOTAGE_VIDEO_SRC_RE, type Block, type Film, type Shot } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import type { TimedShot } from "../../src/dl/camera";
 import type { Format } from "../../src/dl/fullScreenHeroLayout";
@@ -34,9 +35,6 @@ export interface FootageProbe {
 /** Reads a clip's probe by its repo-relative path; throws when the clip cannot be drawn natively (the caller's refusal). */
 export type FootageProber = (repoRelative: string) => FootageProbe;
 
-/** Remotion's test for a video source (`devices.tsx` AnalogyInset `isVideo`). */
-const VIDEO_SRC = /\.(mp4|webm|mov)$/i;
-
 /** The full-screen AnalogyInset of a shot (Film.tsx `hasHero`), if any. */
 export function heroBlockOf(shot: Shot): AnalogyInsetBlock | undefined {
   return shot.blocks.find((b): b is AnalogyInsetBlock => b.c === "AnalogyInset" && Boolean(b.fullScreenHero));
@@ -51,49 +49,41 @@ export function isFootageHeroShot(shot: Shot): boolean {
   return HERO_STAGES.has(shot.stage) && hero !== undefined && footageHeroBlockReasons(hero).length === 0 && shot.blocks.filter((b) => b.c === "AnalogyInset").length === 1;
 }
 
-/** Why a full-screen AnalogyInset block is not a footage hero drawn natively (empty when it is one). */
+/** Why a full-screen AnalogyInset block cannot be drawn natively (empty when it is a valid video hero). */
 function footageHeroBlockReasons(b: AnalogyInsetBlock): string[] {
   const reasons: string[] = [];
-  if (b.framesDir) reasons.push("a full-screen AnalogyInset played from a frames directory is not drawn natively yet");
-  else if (!b.src) reasons.push("a full-screen AnalogyInset with no source is not drawn natively yet");
-  else if (!VIDEO_SRC.test(b.src)) reasons.push("a full-screen AnalogyInset showing a still image is not drawn natively yet");
-  if (b.delayFrames) reasons.push("a full-screen AnalogyInset that starts after its shot does is not measured against Remotion yet");
+  if (!b.src) reasons.push("a full-screen AnalogyInset with no source is not supported");
+  else if (!FOOTAGE_VIDEO_SRC_RE.test(b.src)) reasons.push("a full-screen AnalogyInset showing a still image is not supported");
   return reasons;
 }
 
 /**
- * Why a shot's AnalogyInset blocks keep the film off the native renderer, or none. Film.tsx draws a full-screen AnalogyInset
- * that plays a video over its whole panel: the frame on a `frame` stage (P2.7) and the anchored panel on an `anchor` stage
- * (P2.7c); nothing of a `none` stage is drawn (P2.5e) except the frames-directory hero, which `Dynamic3DHeroOverlay` draws on any
- * stage. A hero on an `inset` stage is not a valid film (the film schema keeps the inset region for one device or counter, so
- * Remotion refused the film too) and stays refused. Every other AnalogyInset form is refused. The hero's caption is set
- * in the panel from its left margin, so one that would wrap in the narrowest panel the shot shows is not measured.
+ * Why a shot's AnalogyInset blocks cannot be drawn natively, or none. A full-screen AnalogyInset playing a video fills its
+ * panel on a `frame` or `anchor` stage; nothing of a `none` stage is drawn. A hero on an `inset` stage is not a valid film
+ * (the film schema keeps the inset region for one non-hero device or counter) and stays refused. The hero's caption is set
+ * in the panel from its left margin, so one that would wrap in the narrowest panel the shot shows is refused.
  */
 export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedShot, format: Format, labelFontSize: number, marginLeft: number, size: { width: number; height: number }): string[] {
   const shot = t.shot;
   const insets = shot.blocks.filter((b): b is AnalogyInsetBlock => b.c === "AnalogyInset");
   if (insets.length === 0) return [];
-  if (insets.some((b) => b.fullScreenHero && b.framesDir && !b.src)) return [`shot ${shot.id}: a full-screen AnalogyInset played from a frames directory is not drawn natively yet`];
   if (shot.stage === "none") return [];
   const hero = heroBlockOf(shot);
-  if (!hero) return [`shot ${shot.id}: an AnalogyInset that is not full-screen is not drawn natively yet`];
-  if (insets.length > 1) return [`shot ${shot.id}: more than one AnalogyInset in a shot is not drawn natively yet`];
+  if (!hero) return [`shot ${shot.id}: an AnalogyInset that is not full-screen is not supported`];
+  if (insets.length > 1) return [`shot ${shot.id}: more than one AnalogyInset in a shot is not supported`];
   const reasons = footageHeroBlockReasons(hero).map((r) => `shot ${shot.id}: ${r}`);
-  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not a valid film (the film schema keeps the inset region for one device or counter, never a full-screen hero), so Remotion cannot render it either`);
-  else if (!HERO_STAGES.has(shot.stage)) reasons.push(`shot ${shot.id}: a footage hero on a stage "${shot.stage}" panel is not drawn natively yet`);
+  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not valid (the inset region holds one device or counter, never a full-screen hero)`);
+  else if (!HERO_STAGES.has(shot.stage)) reasons.push(`shot ${shot.id}: a footage hero on a stage "${shot.stage}" panel is not supported`);
   if (reasons.length > 0 && !HERO_STAGES.has(shot.stage)) return reasons;
   // The caption is one uppercase JetBrains Mono line (0.6 em advance plus 0.14 em letter spacing per glyph) set from the
-  // panel's left margin; one that would wrap at the panel's edge in any frame of the shot is not measured.
+  // panel's left margin; one that would wrap at the panel's edge in any frame of the shot is not supported.
   const captionWidth = hero.caption.length * (0.6 + 0.14) * labelFontSize;
   let panelWidth = Infinity;
   for (let f = t.from; f < t.to; f++) panelWidth = Math.min(panelWidth, heroPanelAt(film, timeline, t, f, size).rect.w);
-  if (captionWidth > panelWidth - marginLeft) reasons.push(`shot ${shot.id}: a footage hero caption about ${Math.round(captionWidth)} px wide would wrap in its ${Math.round(panelWidth)} px panel, which is not measured against Remotion yet`);
-  if (heroCaptionSide(film, format, shot.id) === undefined) reasons.push(`shot ${shot.id}: a footage hero caption that moves between the top and bottom margins is not measured against Remotion yet`);
+  if (captionWidth > panelWidth - marginLeft) reasons.push(`shot ${shot.id}: a footage hero caption about ${Math.round(captionWidth)} px wide does not fit on one line in its ${Math.round(panelWidth)} px panel`);
+  if (heroCaptionSide(film, format, shot.id) === undefined) reasons.push(`shot ${shot.id}: a footage hero caption that changes between top and bottom margins across adjacent shots is not supported`);
   return reasons;
 }
-
-/** A rectangle in render pixels (the shared stage panel's box type). */
-export type { PanelRect };
 
 /** The panel a footage hero fills at one film frame: its box in render pixels (Film.tsx's unsnapped `left`, `top`, `width`, `height`) and the panel's opacity. */
 export interface HeroPanel {
@@ -122,7 +112,7 @@ export function heroPanelAt(film: Film, timeline: TimedShot[], t: TimedShot, fra
  * word, which may lie in the shot before; undefined when the two shots disagree (the side could change mid-shot).
  */
 export function heroCaptionSide(film: Film, format: "long" | "reel", shotId: string): "top" | "bottom" | undefined {
-  if (film.subtitles === false || film.captions === "off") return "top";
+  if (filmCaptionsOff(film)) return "top";
   const side = (id: string) => (resolveCaptionPlacement(film, format, id).y < 0.5 ? "bottom" : "top");
   const here = side(shotId);
   const index = film.shots.findIndex((s) => s.id === shotId);
@@ -161,7 +151,9 @@ export function snappedPanelRect(r: PanelRect): PanelRect {
  * given origin (render pixels, laid out in LayoutUnits): `LayoutSize::FitToAspectRatio` grows the container to the image's
  * aspect in LayoutUnits (multiply, then divide, each truncated), the position is the percentage of the leftover space (a float
  * truncated to LayoutUnits) from the container's origin, and `ImagePainter` paints into the pixel-snapped rect
- * (`ToPixelSnappedRect`: location rounded, size snapped against the location's fraction).
+ * (`ToPixelSnappedRect`: location rounded, size snapped against the location's fraction). A `fullScreenHero` block owns the frame, so the
+ * media covers it in both formats rather than being letterboxed; the focal bias sits slightly above centre (45%) because framed B-roll
+ * subjects sit above the midline more often than below it.
  */
 export function heroMediaRect(containerW: number, containerH: number, imageW: number, imageH: number, originX = 0, originY = 0): PanelRect {
   const cw = toLU(containerW), ch = toLU(containerH), iw = imageW * LU, ih = imageH * LU;
@@ -176,14 +168,11 @@ export function heroMediaRect(containerW: number, containerH: number, imageW: nu
 }
 
 /**
- * The source frame `<OffthreadVideo>` shows `relativeFrame` frames into its Sequence (playback rate 1, no trim): its time is
- * the frame over the film's fps (Remotion's `getExpectedMediaFrameUncorrected`), and the compositor picks the frame whose
- * presentation time is nearest that time in the stream's time base (truncated), the later one on a tie, the last frame past
- * the end. Measured against the compositor at 12.5, 15, 16, 24 and 29.97 fps.
+ * The source frame whose presentation time is nearest `seconds` in the stream's time base (truncated), the later one on a tie,
+ * and the last frame past the end.
  */
-export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: number): number {
-  const seconds = Math.max(0, relativeFrame / fps);
-  const position = Math.trunc((seconds * probe.timeBase[1]) / probe.timeBase[0]);
+export function sourceFrameAtSeconds(probe: FootageProbe, seconds: number): number {
+  const position = Math.trunc((Math.max(0, seconds) * probe.timeBase[1]) / probe.timeBase[0]);
   const pts = probe.pts;
   // The first frame at or after the position, then the nearer of it and the one before (ties to the later).
   let lo = 0, hi = pts.length;
@@ -195,6 +184,16 @@ export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: n
   if (lo >= pts.length) return pts.length - 1;
   if (lo === 0) return 0;
   return position - pts[lo - 1] < pts[lo] - position ? lo - 1 : lo;
+}
+
+/**
+ * The source frame `<OffthreadVideo>` shows `relativeFrame` frames into its Sequence (playback rate 1, no trim): its time is
+ * the frame over the film's fps (Remotion's `getExpectedMediaFrameUncorrected`), and the compositor picks the frame whose
+ * presentation time is nearest that time in the stream's time base (truncated), the later one on a tie, the last frame past
+ * the end. Measured against the compositor at 12.5, 15, 16, 24 and 29.97 fps.
+ */
+export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: number): number {
+  return sourceFrameAtSeconds(probe, relativeFrame / fps);
 }
 
 /** Where a clip is staged inside the render package: by its pinned sha256 (and its extension), so a clip used twice is staged once. */

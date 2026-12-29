@@ -9,7 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { encodeWav } from "../../pcm";
-import { autoTrim, readSamples } from "./autoTrim";
+import { rng } from "../../sceneKit/svg";
+import { autoTrim } from "./autoTrim";
+import { readSamples } from "./sampleFiles";
 import {
   detectBreaths,
   digitalSilenceRuns,
@@ -25,14 +27,8 @@ const RATE = 48000;
 
 // Seeded uniform noise in [-1, 1] so every run measures the same signal.
 function noiseSource(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
-  };
+  const next = rng(seed);
+  return () => next() * 2 - 1;
 }
 
 // Band-passes a buffer in place with one RBJ biquad, to shape noise into breath-like or sibilant-like air.

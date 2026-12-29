@@ -11,16 +11,17 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { parseFilm } from "../../src/dl/schema";
-import { synthesizeCadenceNarration } from "../cinema/craft/audioSynth";
+import { synthesizeCadenceNarration } from "../testSupport/cadenceVoice";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
 import { encodeWav } from "../pcm";
-import { sendJson as serverSendJson } from "../server/http";
+import { sendJson } from "../server/http";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { createCinemaPreviewEngine, encodeRgbaToPng, type CinemaPreviewEngine } from "./cinemaPreview";
+import { createCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
+import { encodeRawPng } from "../pictures/png";
 import { handleCinemaRoute } from "./cinemaRoutes";
 import { handlePreviewRoute } from "./previewRoutes";
 
-const FIXTURE_DIR = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
 
 // Seeds a clean offline Cinema package inside the isolated test videos directory.
 function seedCinemaPackage(slug: string) {
@@ -65,12 +66,6 @@ function seedCinemaPackage(slug: string) {
   return { pkgDir, film, manifest, words };
 }
 
-// Writes a JSON payload directly into a mock HTTP response.
-const sendJson = (r: ServerResponse, st: number, payload: unknown) => {
-  r.statusCode = st;
-  r.end(JSON.stringify(payload));
-};
-
 // Creates a minimal mock HTTP response recorder for testing route handlers without opening sockets.
 function createMockResponse() {
   let status = 200;
@@ -102,7 +97,7 @@ function createMockResponse() {
 
 test("pure TS PNG encoder produces a valid PNG signature and decodable chunks", () => {
   const rgba = Buffer.alloc(4 * 4 * 4, 200);
-  const png = encodeRgbaToPng(rgba, 4, 4);
+  const png = encodeRawPng(4, 4, rgba, 4, 1);
   assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
   assert.equal(png.readUInt32BE(16), 4);
@@ -213,7 +208,7 @@ test("warm Cinema preview engine serves live PNG frames, audio stems, single-sho
 
 test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and answers cleanly on failure", async (t) => {
   const session = "0123456789abcdef0123456789abcdef";
-  const png = encodeRgbaToPng(Buffer.alloc(4 * 4 * 4, 180), 4, 4);
+  const png = encodeRawPng(4, 4, Buffer.alloc(4 * 4 * 4, 180), 4, 1);
   const caption = {
     left: 120,
     top: 820,
@@ -255,7 +250,7 @@ test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and a
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
     handlePreviewRoute(req, res, pathname, {
       readBody: async () => ({}),
-      sendJson: serverSendJson,
+      sendJson,
       serveFile: () => undefined,
       cinemaEngine: () => fakeEngine,
     });
@@ -289,4 +284,106 @@ test("preview frame route escapes non-ASCII caption text in X-Aideos-Frame and a
   assert.equal(errRes.headers.get("x-aideos-frame"), null);
   const errBody = (await errRes.json()) as { error: string };
   assert.equal(errBody.error, "caption serialization failed");
+});
+
+test("Cinema shot still cache hits on unchanged shots, refreshes real pixels on ground changes, and evicts LRU entries", async () => {
+  const slug = "cinema-shot-still-cache-test";
+  const { manifest } = seedCinemaPackage(slug);
+  const engine = createCinemaPreviewEngine();
+
+  try {
+    // 1. First render is a miss and serves a real PNG via /api/cinema/shot-still.
+    const postMock = createMockResponse();
+    const handledPost = handleCinemaRoute(
+      { method: "POST", url: "/api/cinema/shot-still" } as IncomingMessage,
+      postMock.res,
+      "/api/cinema/shot-still",
+      {
+        readBody: async () => ({ slug, format: "long", shotId: "ticket-in", width: 320 }),
+        sendJson,
+        serveFile: () => undefined,
+        engine: () => engine,
+      },
+    );
+    assert.equal(handledPost, true);
+    await postMock.done;
+    assert.equal(postMock.getStatus(), 200);
+    const first = JSON.parse(postMock.getBody().toString("utf8")) as {
+      key: string;
+      url: string;
+      cached: boolean;
+      width: number;
+      height: number;
+    };
+    assert.equal(first.cached, false);
+    assert.equal(first.width, 320);
+
+    const getMock = createMockResponse();
+    const handledGet = handleCinemaRoute(
+      { method: "GET", url: first.url } as IncomingMessage,
+      getMock.res,
+      "/api/cinema/shot-still",
+      {
+        readBody: async () => ({}),
+        sendJson,
+        serveFile: () => undefined,
+        engine: () => engine,
+      },
+    );
+    assert.equal(handledGet, true);
+    await getMock.done;
+    assert.equal(getMock.getStatus(), 200);
+    const firstPng = getMock.getBody();
+    assert.deepEqual([...firstPng.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+
+    // 2. Identical request hits the cache immediately with the same key and bytes.
+    const second = await engine.renderShotStill(slug, "long", "ticket-in", undefined, { width: 320 });
+    assert.equal(second.cached, true);
+    assert.equal(second.key, first.key);
+    assert.deepEqual(engine.shotStill(second.key), firstPng);
+
+    // 3. Render shot 2, then change shot 1's ground from cobalt to orange: shot 1 re-renders with new pixels while shot 2 stays cached.
+    const shot2Before = await engine.renderShotStill(slug, "long", "billing-dock", undefined, { width: 320 });
+    assert.equal(shot2Before.cached, false);
+
+    const orangeManifest = {
+      ...manifest,
+      width: 1920,
+      height: 1080,
+      shots: manifest.shots.map((s) => (s.id === "ticket-in" ? { ...s, ground: "orange" } : s)),
+    };
+    const orangeStill = await engine.renderShotStill(slug, "long", "ticket-in", orangeManifest, { width: 320 });
+    assert.equal(orangeStill.cached, false);
+    assert.notEqual(orangeStill.key, first.key);
+    const orangePng = engine.shotStill(orangeStill.key);
+    assert.ok(orangePng);
+    assert.notEqual(Buffer.compare(firstPng, orangePng), 0, "ground change must render genuinely different pixels");
+
+    const shot2After = await engine.renderShotStill(slug, "long", "billing-dock", orangeManifest, { width: 320 });
+    assert.equal(shot2After.cached, true, "unchanged shot must remain a cache hit");
+    assert.equal(shot2After.key, shot2Before.key);
+
+    // 3b. Changing the film's Darkroom finish updates the still cache key and renders graded pixels.
+    const noirManifest = { ...manifest, width: 1920, height: 1080, darkroom: "noir-grain" as const };
+    const noirStill = await engine.renderShotStill(slug, "long", "ticket-in", noirManifest, { width: 320 });
+    assert.equal(noirStill.cached, false);
+    assert.notEqual(noirStill.key, first.key, "darkroom finish must change shot still cache key");
+    const noirPng = engine.shotStill(noirStill.key);
+    assert.ok(noirPng);
+    assert.notEqual(Buffer.compare(firstPng, noirPng), 0, "darkroom finish must visibly grade shot still pixels");
+    const noirStillHit = await engine.renderShotStill(slug, "long", "ticket-in", noirManifest, { width: 320 });
+    assert.equal(noirStillHit.cached, true);
+    assert.equal(noirStillHit.key, noirStill.key);
+
+    // 4. Bounded LRU cap evicts the oldest entry when exceeded.
+    const capped = await engine.renderShotStill(slug, "long", "billing-output", orangeManifest, {
+      width: 320,
+      maxCacheEntries: 2,
+    });
+    assert.equal(capped.cached, false);
+    assert.equal(engine.shotStill(first.key), null, "oldest still must be evicted past LRU cap");
+    assert.ok(engine.shotStill(capped.key), "most recent still must remain cached");
+  } finally {
+    engine.close();
+  }
 });

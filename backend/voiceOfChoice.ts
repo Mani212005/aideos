@@ -72,10 +72,10 @@ export function voiceOfChoiceFinding(ttsBackend: unknown, allowOther: boolean): 
     ? `narrated by "${recorded}", not the voice of choice (the owner's cloned voice, vcd)`
     : "records no narrator (ttsBackend is missing or not a string), so it is not shown to be the voice of choice (the owner's cloned voice, vcd)";
   if (allowOther) {
-    return { severity: "warning", message: `${spoken}; kept because ${OTHER_VOICE_OVERRIDE_ENV} is set. Only the captain may allow another voice.` };
+    return { severity: "warning", message: `${spoken}; kept because ${OTHER_VOICE_OVERRIDE_ENV} is set. Only the owner may allow another voice.` };
   }
   return {
     severity: "error",
-    message: `${spoken}. Narrate it again with the default voice (start the voice service, see "Voice of choice" in docs/MAKING_FILMS.md). Only the captain may allow another voice, by setting ${OTHER_VOICE_OVERRIDE_ENV}=1.`,
+    message: `${spoken}. Narrate it again with the default voice (start the voice service, see "Voice of choice" in docs/MAKING_FILMS.md). Only the owner may allow another voice, by setting ${OTHER_VOICE_OVERRIDE_ENV}=1.`,
   };
 }

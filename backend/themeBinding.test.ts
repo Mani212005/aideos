@@ -29,7 +29,7 @@ import { boundTheme, DEFAULT_PROJECT_ACCENT, filmAccent, newProjectFilmTheme, PR
 import { getVideosDir } from "./videoPackageLoader";
 import { TEST_VIDEOS_DIR } from "./testSupport/fixtureVideosDir";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
-import type { SegmentAudioInfo } from "./audio";
+import type { SegmentAudioInfo } from "./pcm";
 
 const ORANGE = "#FF6B00";
 
@@ -56,6 +56,14 @@ function withPackage<T>(slug: string, film: unknown, body: () => T): T {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// A two-beat screenplay with its narration timing, fresh for each compile.
+function twoBeats(): { script: string; segments: SegmentAudioInfo[]; durations: number[] } {
+  const durations = [6, 6];
+  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [] }));
+  const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
+  return { script, segments, durations };
 }
 
 test("themeBinding: the dialog's choice resolves to a binding theme, and a bad accent falls back to the theme's own", () => {
@@ -87,13 +95,11 @@ test("themeBinding: an old film that still carries the narrator archetype opens 
 test("themeBinding: the chosen accent is in the project context and every agent task prompt", () => {
   const film = themedFilm(ORANGE, "smooth-dark");
   withPackage("theme-bound", film, () => {
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-bound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-bound" });
     assert.deepEqual(ctx.theme, { background: "smooth-dark", accent: ORANGE });
-    for (const eventType of ["produce_film", "design_film", "script_updated"] as const) {
-      const prompt = buildDirectingPrompt({ eventType, filmId: "theme-bound" });
-      assert.ok(prompt.includes(ORANGE), `${eventType} prompt must name the chosen accent`);
-      assert.ok(prompt.includes("Smooth Dark"), `${eventType} prompt must name the chosen theme`);
-    }
+    const prompt = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound" });
+    assert.ok(prompt.includes(ORANGE), "the design_film prompt must name the chosen accent");
+    assert.ok(prompt.includes("Smooth Dark"), "the design_film prompt must name the chosen theme");
     const shot = buildDirectingPrompt({ eventType: "design_film", filmId: "theme-bound", metadata: { shotId: "any" } });
     assert.ok(shot.includes(ORANGE), "a single-shot redesign carries the accent too");
   });
@@ -103,9 +109,9 @@ test("themeBinding: a project with no chosen accent gets no theme paragraph rath
   const film = themedFilm(ORANGE);
   delete film.theme.accent;
   withPackage("theme-unbound", film, () => {
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-unbound" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-unbound" });
     assert.equal(ctx.theme, null);
-    assert.ok(!buildDirectingPrompt({ eventType: "produce_film", filmId: "theme-unbound" }).includes("Theme (binding)"));
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-unbound" }).includes("Theme (binding)"));
   });
   assert.equal(themeDirective(null), "");
 });
@@ -121,10 +127,8 @@ test("themeBinding: the agent briefs hand over the chosen accent and never prese
 });
 
 test("themeBinding: a recompile keeps the chosen theme instead of replacing it with the defaults", async () => {
-  const durations = [6, 6];
-  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
-  const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
-  const chosen = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Themed", textOnly: true, maxFootageShots: 0, theme: { background: "blueprint", accent: "#00E5FF" } });
+  const { script, segments, durations } = twoBeats();
+  const chosen = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Themed", textOnly: true, theme: { background: "blueprint", accent: "#00E5FF" } });
   assert.equal(chosen.film.accent, "#00E5FF");
   assert.equal(chosen.film.theme?.background, "blueprint");
   assert.equal(chosen.film.theme?.accent, "#00E5FF");
@@ -171,21 +175,17 @@ test("themeBinding: a legacy project carrying the old purple default without the
   assert.equal(ruleFindings(legacy, "accent", { lookPlan: otherPlan }).length, 0);
   withPackage("theme-legacy", legacy, () => {
     assert.ok(readFilm("theme-legacy"), "the legacy package still reads");
-    const ctx = buildTaskContext({ eventType: "produce_film", filmId: "theme-legacy" });
+    const ctx = buildTaskContext({ eventType: "design_film", filmId: "theme-legacy" });
     assert.equal(ctx.theme, null);
-    for (const eventType of ["produce_film", "design_film"] as const) {
-      assert.ok(!buildDirectingPrompt({ eventType, filmId: "theme-legacy" }).includes("Theme (binding)"), `${eventType} prompt carries no binding paragraph`);
-    }
+    assert.ok(!buildDirectingPrompt({ eventType: "design_film", filmId: "theme-legacy" }).includes("Theme (binding)"), "the design_film prompt carries no binding paragraph");
   });
 });
 
 test("themeBinding: a look plan accent compiled into a film never becomes the user's choice", async () => {
-  const durations = [6, 6];
-  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
-  const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
+  const { script, segments, durations } = twoBeats();
   const plan = parseLookPlan(JSON.parse(fs.readFileSync(path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed/design/look.json"), "utf8")));
   const teal = { ...plan, film: { ...plan.film, palette: { ...plan.film.palette, accent: "#00E5FF" } } } as typeof plan;
-  const compiled = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Unthemed", textOnly: true, maxFootageShots: 0, lookPlan: teal });
+  const compiled = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Unthemed", textOnly: true, lookPlan: teal });
   assert.equal(compiled.film.accent, "#00E5FF");
   assert.equal(compiled.film.theme?.accentChosen, undefined);
   assert.equal(boundTheme(compiled.film), null);
@@ -210,7 +210,7 @@ test("themeBinding: a design build binds the accent in the current film.json, no
   fs.cpSync(path.join(getVideosDir(), "speculative-decoding-designed"), dir, { recursive: true });
   try {
     fs.rmSync(path.join(dir, "design/look.json"), { force: true });
-    const purple = { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF", accentChosen: true };
+    const purple = { background: "smooth-dark", accent: "#635BFF", accentChosen: true };
     const active = { ...JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8")), id: slug, accent: "#635BFF", theme: purple };
     fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(active));
     const base = { ...active, accent: ORANGE, theme: { ...purple, accent: ORANGE } };
@@ -237,14 +237,12 @@ test("themeBinding: a bound film on a background that is not a dialog theme is n
 });
 
 test("themeBinding: with no chosen theme and no look plan accent, a compile falls back to the default theme's accent, never purple", async () => {
-  const durations = [6, 6];
-  const segments: SegmentAudioInfo[] = durations.map((duration, i) => ({ text: `segment ${i}`, duration, startOffset: i * 6.2, words: [], utterances: [] }));
-  const script = "## 0:00 - 0:12 - Opening (opening)\n\n[ON SCREEN] One\n[NARRATION] The first thing said.\n\n[ON SCREEN] Two\n[NARRATION] The second thing said.\n";
-  const plain = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Plain", textOnly: true, maxFootageShots: 0 });
+  const { script, segments, durations } = twoBeats();
+  const plain = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Plain", textOnly: true });
   assert.equal(plain.film.accent, DEFAULT_PROJECT_ACCENT);
   assert.notEqual(plain.film.accent, "#635BFF");
   assert.equal(boundTheme(plain.film), null);
-  const purple = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Purple", textOnly: true, maxFootageShots: 0, theme: { background: "paper-white", accent: "#635BFF" } });
+  const purple = await compileFilmFromScreenplayAsync(script, segments, durations, { title: "Purple", textOnly: true, theme: { background: "paper-white", accent: "#635BFF" } });
   assert.equal(purple.film.accent, "#635BFF", "a user-chosen purple is kept");
   assert.deepEqual(boundTheme(purple.film), { background: "paper-white", accent: "#635BFF" });
 });

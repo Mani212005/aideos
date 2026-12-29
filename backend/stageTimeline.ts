@@ -1,7 +1,7 @@
 /**
  * File Description: Renderer-independent stage timeline with explicit motion and delivery segment transitions.
  * Inputs and outputs: film, format and compiled scene -> moving/holding spans within story/end-card segments and visible element identities.
- * Used by: design check, measured pacing, Gemini facts and pipeline verification.
+ * Used by: backend/studioChat/pictureChange.ts, design check, measured pacing, Gemini facts and pipeline verification.
  */
 import fs from "node:fs";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
@@ -15,18 +15,13 @@ import { adjustStageCameraForFormat } from "../src/dl/fullScreenHeroLayout";
 import { elementVisible, VISIBLE_OPACITY_MIN } from "../src/dl/scene/visibility";
 import { projectedSvgParts } from "./designCheck/insetRegion";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
+import { sceneAssets } from "../src/dl/scene/sceneAssets";
 
-export type StageState = { motion: "moving" | "holding"; segment: "story" | "end-card" };
+type StageState = { motion: "moving" | "holding"; segment: "story" | "end-card" };
 export interface StageSpan extends StageState { from: number; to: number }
 export interface TimeRange { start: number; end: number }
 /** Shared maximum story stillness, seconds, for preflight and measured review (the house pace: 3 s before 2026-11-21). */
 export const STORY_HOLD_MAX_SEC = HOUSE_PACE.storyHoldMaxSec;
-
-// Applies the legal forward transitions; returning from the end card to the story is impossible.
-export function transitionStage(state: StageState, next: StageState): StageState {
-  if (state.segment === "end-card" && next.segment === "story") throw new Error("Invalid stage transition: end-card -> story");
-  return next;
-}
 
 // Resolves story and end-card segments from the delivery contract, without compiling artwork.
 export function stageSegments(film: Film, format: DeliveryFormat) {
@@ -43,8 +38,8 @@ export function storyRanges(ranges: TimeRange[], storyEndSec: number): TimeRange
   return ranges.map(({ start, end }) => ({ start: Math.max(0, start), end: Math.min(end, storyEndSec) })).filter((r) => r.end > r.start);
 }
 
-// Compiles the SVG and camera curves the timeline measures; the Three cast contract is the design check's to validate.
-function compileStageLayer(scene: Scene): CompiledScene {
+/** Compiles the SVG and camera curves the timeline measures; the Three cast contract is the design check's to validate. */
+export function compileStageLayer(scene: Scene): CompiledScene {
   const { renderer: _renderer, cast: _cast, performances: _performances, treatment: _treatment, treatments: _treatments, treatmentResourceHash: _hash, ...layer } = scene;
   return compileScene(layer, { clockMs: 0 });
 }
@@ -101,7 +96,7 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
       return parts.length ? [entity.entityId, ...parts.flatMap((part) => (part.ancestors ?? []).map((id) => `${entity.entityId}::${id}`))] : [];
     });
   };
-  const assets = new Map([...(scene?.background ? [scene.background] : []), ...(scene?.props ?? [])].map((asset) => [asset.assetId, asset]));
+  const assets = new Map((scene ? sceneAssets(scene) : []).map((asset) => [asset.assetId, asset]));
   const shots = buildTimeline(film, film.voiceover?.durationSec);
   const overlays = overlayMotion(film, shots);
   const spans: StageSpan[] = [];
@@ -126,13 +121,11 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
     }
     const state: StageState = { segment: "story", motion: moving ? "moving" : "holding" };
     const last = spans[spans.length - 1];
-    if (last) transitionStage(last, state);
     if (last && last.motion === state.motion) last.to = frame + 1;
     else spans.push({ ...state, from: frame, to: frame + 1 });
   }
   if (delivery.card) {
     const state: StageState = { segment: "end-card", motion: "holding" };
-    if (spans.length) transitionStage(spans[spans.length - 1], state);
     spans.push({ ...state, from: delivery.card.from, to: delivery.card.to });
   }
   const holds = spans.filter((span) => span.segment === "story" && span.motion === "holding" && span.to - span.from > STORY_HOLD_MAX_SEC * film.fps)

@@ -1,55 +1,41 @@
 /**
- * File Description: Signal entrance and Relay workspace. Studio retains the project, undo stack,
- * timeline and playback across navigation. Each lens receives the shared editing actions.
- * Inputs and outputs: application props and state -> rendered single-page studio application with navigation.
+ * File Description: The Studio. One page for a film: the conversation about it at the left, the film and its timeline at the right; the script, the look and the check open in the place of the film, beside the same conversation. It keeps the project, the undo stack, the timeline and the playback from page to page.
+ * Inputs and outputs: application props and state -> the start page with the films, or one film.
  * Used by: editor/src/main.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CircleCheck,
-  Download,
-  FileText,
-  Loader2,
-  Mic,
-  Palette,
-  Redo2,
-  Save,
-  Scissors,
-  Undo2,
-} from "lucide-react";
+import { useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
-import { deliveryTimeline } from "../../src/dl/delivery";
 import { useFilmProject } from "./state/useFilmProject";
+import { useUndo } from "./state/useUndo";
 import { StudioReadOnly } from "./state/studioAccess";
 import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
-import { Button, Panel, SkeletonRows, Spinner, ToastStack, cn } from "./components/ui";
-import { Brand } from "./components/shell/Brand";
-import { LensBar } from "./components/shell/LensBar";
+import { Button, Panel, SkeletonRows, ToastStack } from "./components/ui";
+import { StudioHeader } from "./components/shell/StudioHeader";
+import { UndoWindow } from "./components/shell/UndoWindow";
+import { StudioPath } from "./components/shell/StudioPath";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
-import { clock } from "./components/chat/filmWords";
-import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
+import { formatTimecode } from "./utils/time";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
-import { Signal } from "./screens/Signal";
 import { ScriptStage } from "./screens/ScriptStage";
 import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
-import { agentName, useAgentStatus } from "./state/useAgentStatus";
-import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
-import { useFilmChat } from "./state/useFilmChat";
-import { whyNot } from "./components/team/teamWords";
+import { useStudioMakers } from "./state/useStudioMakers";
+import { openFrontPage, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
+import { useStudioPlayback } from "./state/useStudioPlayback";
+import { useStudioShortcuts } from "./state/useStudioShortcuts";
+import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
+import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
-import type { Format } from "./formats";
-import { previewAccent } from "../../src/projectTheme";
-import { usePreviewController } from "./preview/previewController";
+import { previewAccent, withAccent } from "../../src/projectTheme";
 
 /**
  * The project list comes from the dev server at runtime. The editor deliberately does not import
@@ -58,71 +44,18 @@ import { usePreviewController } from "./preview/previewController";
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
-/** Remembers whether the owner hid the chat panel. */
-const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
-/** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
-const CHAT_EDIT_TAIL_MS = 3000;
+/** What the script page puts into the chat once the scenes are built. */
+const DESIGN_REQUEST = "The scenes are built. Please design them.";
 
-type Stage = "script" | "look" | "cut" | "review";
-
-/** What the surface shows: one lens, or the Films home. */
-type View = Stage | "films";
-
-const STAGES: Array<{ id: Stage; label: string; icon: typeof FileText; title: string }> = [
-  { id: "script", label: "Words", icon: FileText, title: "Edit the words. Record the voice." },
-  { id: "look", label: "Look", icon: Palette, title: "Set how the film looks. Ask the agent for a change." },
-  { id: "cut", label: "Cut", icon: Scissors, title: "Set time and order. Edit caption words." },
-  { id: "review", label: "Check", icon: CircleCheck, title: "Test the film quality." },
-];
-
-/** Old links that now open the lens that took over their work: Edit became Cut. */
-const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
-
-// Read current and legacy deep links. The bare URL opens Signal.
-function readView(): View | null {
-  const hash = window.location.hash.slice(1);
-  if (!hash) return null;
-  if (hash === "films") return hash;
-  return STAGES.find((stage) => stage.id === (LEGACY_STAGE_HASH[hash] ?? hash))?.id ?? "script";
-}
-
-function linkedBoothFilm(): string | null {
-  return window.location.hash === "#voice-booth" ? new URLSearchParams(window.location.search).get("film") : null;
-}
-
-// Delay project loading until first entry. Keep Studio mounted when the logo returns to Signal.
+// Follow the view in the address and keep Studio mounted from view to view.
 export default function App() {
-  const [stage, setView] = useState(readView);
-  const [entered, setEntered] = useState(stage !== null);
+  const { stage, setStage } = useStudioView();
 
-  // A reload after an agent build must reopen the same lens.
-  const setStage = useCallback((next: View | null) => {
-    if (next) setEntered(true);
-    setView(next);
-    window.history.replaceState(null, "", next ? `#${next}` : window.location.pathname + window.location.search);
-  }, []);
-
-  useEffect(() => {
-    // Follow same-document links without rewriting the incoming hash.
-    const followLink = () => {
-      const next = readView();
-      if (next) setEntered(true);
-      setView(next);
-    };
-    window.addEventListener("hashchange", followLink);
-    return () => window.removeEventListener("hashchange", followLink);
-  }, []);
-
-  return (
-    <>
-      {!stage && <Signal onExplore={() => setStage("films")} />}
-      {entered && <Studio stage={stage} setStage={setStage} />}
-    </>
-  );
+  return stage && <Studio stage={stage} setStage={setStage} />;
 }
 
 // Keep the project, playback and shortcut owners together for the entire editing session.
-function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View | null) => void }) {
+function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => void }) {
   const [local, setLocal] = useState<boolean | null>(null);
   // A failed status poll must not unmount a local editor and discard unsaved input.
   const updateAccess = useCallback((confirmed: boolean | null) => {
@@ -132,24 +65,7 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
-  const shortOnly = film.production?.formats?.length === 1
-    ? film.production.formats[0] === "reel"
-    : film.soundtrack?.defaultScore?.format === "reel";
-  const [choice, setChoice] = useState<{ id: string; format: Format }>();
-  const format = choice?.id === film.id ? choice.format : shortOnly ? "reel" : "long";
-  const [boothFilm, setBoothFilm] = useState(linkedBoothFilm);
-  useEffect(() => {
-    const followBooth = () => setBoothFilm(linkedBoothFilm());
-    window.addEventListener("hashchange", followBooth);
-    return () => window.removeEventListener("hashchange", followBooth);
-  }, []);
-  const openBooth = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("film", film.id);
-    url.hash = "voice-booth";
-    window.history.replaceState(null, "", url);
-    setBoothFilm(film.id);
-  };
+  const { boothFilm, setBoothFilm, openBooth } = useBoothLink(film.id);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
@@ -160,212 +76,69 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
       [notify],
     ),
   );
-  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
-  const [currentFrame, setCurrentFrame] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  // The one playhead of the open film: the native preview draws it, the timeline and the shortcuts drive it.
-  const preview = usePreviewController();
 
   /** Surface a rejected timeline edit as a readable, non-blocking message. */
   const handleReject = useCallback((message: string) => notify("warn", message), [notify]);
 
   const timelineApi = useLayeredTimeline({ film, commit, onReject: handleReject });
+  const {
+    shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
+    currentFrame, isPlaying, preview, deliveredFrames,
+    seekFrame, showScene, lookAt, watchFrom, scene, selection, atSec,
+  } = useStudioPlayback({
+    film,
+    durationFrames: project.durationFrames,
+    clips: timelineApi.layered.clips,
+    stage,
+    setStage,
+  });
 
   const accent = previewAccent(film);
 
   /** Change the accent colour on the film itself rather than holding a parallel copy in the shell. */
   const setAccent = useCallback(
     (next: string) => {
-      commit({ ...film, accent: next, theme: { ...(film.theme ?? {}), accent: next } }, "Change accent colour");
+      commit(withAccent(film, next), "Change accent colour");
     },
     [commit, film],
   );
 
-  // The delivered length of the format on screen: the story plus its compulsory end card (src/dl/delivery.ts).
-  const deliveredFrames = useMemo(() => {
-    try {
-      return deliveryTimeline(film, format).totalFrames;
-    } catch {
-      return project.durationFrames;
-    }
-  }, [film, format, project.durationFrames]);
+  const studioMakers = useStudioMakers({
+    film,
+    stage,
+    readOnly,
+    isLoading: project.isLoading,
+    placeholderFilm: PLACEHOLDER_FILM,
+    updateAccess,
+    setChatEdit: project.setChatEdit,
+  });
+  const {
+    agent, makers, chat, team, maker, chatFilmId, chatHidden, showChat,
+    waitingScript, atWork, pictureVersion, changed, readyWords, setReadyWords,
+    agentSheetOpen, setAgentSheetOpen, connecting, setConnecting, setLater, firstStart,
+    choosingTeam, setChoosingTeam,
+  } = studioMakers;
+  const { name, seat, trouble, wish } = maker;
+  const undo = useUndo(project, chat, team, readOnly);
+  useStudioShortcuts({
+    filmId: film.id,
+    boothFilm,
+    isLoading: project.isLoading,
+    readOnly,
+    stage,
+    setStage,
+    save: project.save,
+    askUndo: undo.ask,
+  });
 
-  /** Seek the preview and keep the timeline playhead in step. */
-  const seekFrame = useCallback(
-    (frame: number) => {
-      const clamped = Math.max(0, Math.min(deliveredFrames - 1, Math.round(frame)));
-      setCurrentFrame(clamped);
-      preview.seekToFrame(clamped);
-    },
-    [deliveredFrames, preview],
-  );
-
-  /** Moves the playhead to the start of a scene. */
-  const showScene = useCallback(
-    (shotId: string) => {
-      const start = sceneStart(film, shotId);
-      if (start !== null) seekFrame(start);
-      // What was chosen on the timeline is not what is spoken about any more.
-      setSelectedClipIds([]);
-    },
-    [film, seekFrame],
-  );
-
-  // Keep the shell's frame and playing state in step with the preview's playhead.
-  useEffect(() => {
-    const offs = [
-      preview.onFrameUpdate((frame) => setCurrentFrame(frame)),
-      preview.onPlay(() => setIsPlaying(true)),
-      preview.onPause(() => setIsPlaying(false)),
-      preview.onEnded(() => setIsPlaying(false)),
-    ];
-    return () => offs.forEach((off) => off());
-  }, [preview]);
-
-  // Global shortcuts that are not timeline-specific.
-  useEffect(() => {
-    if (!stage || boothFilm === film.id) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (project.isLoading) return;
-      const typing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (!readOnly) void project.save();
-        return;
-      }
-      if (typing) return;
-
-      // The one owner of undo and redo; no lens registers its own handler for these keys.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (readOnly) return;
-        if (e.shiftKey) project.redo();
-        else project.undo();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        if (!readOnly) project.redo();
-        return;
-      }
-      if (e.key === "]" || e.key === "[") {
-        e.preventDefault();
-        const idx = STAGES.findIndex((s) => s.id === stage);
-        const next = e.key === "]" ? Math.min(STAGES.length - 1, idx + 1) : Math.max(0, idx - 1);
-        setStage(STAGES[Math.max(0, next)].id);
-        return;
-      }
-      if (/^[1-4]$/.test(e.key)) {
-        e.preventDefault();
-        setStage(STAGES[Number(e.key) - 1].id);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [project, stage, setStage, readOnly, boothFilm, film.id]);
-
-  const [agentSheetOpen, setAgentSheetOpen] = useState(false);
-  const agent = useAgentStatus(agentSheetOpen, updateAccess);
-  const [connecting, setConnecting] = useState(false);
-  const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
-  // A new owner meets the makers once, on the page where films begin; later says no without choosing.
-  const [later, setLater] = useState(false);
-  const firstStart = makers.first && !later && stage === "films" && !readOnly;
-  const [chatHidden, setChatHidden] = useState(() => localStorage.getItem(CHAT_HIDDEN_KEY) === "1");
-  /** Shows or hides the chat panel, and keeps it so. */
-  const showChat = useCallback((shown: boolean) => {
-    setChatHidden(!shown);
-    localStorage.setItem(CHAT_HIDDEN_KEY, shown ? "0" : "1");
-  }, []);
-  // The temporary film shown before one is loaded has no chat.
-  const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
-  const chat = useFilmChat(chatFilmId);
-  const { answers, refresh: refreshChat } = chat;
-  // A conversation may belong to another maker than the one that works elsewhere, so in a film its own answer counts.
-  const status = agent.status && answers !== undefined ? { ...agent.status, chatAgent: answers?.id } : agent.status;
-  // Until the server has looked at the makers nobody can say that none is connected.
-  const looking = !status?.chatAgent && !makers.problem && (makers.connections === null || makers.connections.some(({ checking }) => checking));
-  const trouble = answers && !answers.checking ? whyNot(answers) : null;
-  // A choice or a tick moves the chat to another maker, and a run may show that a maker is out of allowance.
-  const { refresh: refreshMakers } = makers;
-  useEffect(() => refreshChat(), [agent.status?.agent, agent.status?.chatAgent, refreshChat]);
-  const seated = answers && `${answers.id} ${answers.state}`;
-  useEffect(() => {
-    if (seated) refreshMakers();
-  }, [seated, refreshMakers]);
-  const [pointing, setPointing] = useState(false);
-  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
-  const clearPoint = useCallback(() => setPoint(null), []);
-  // A spot belongs to the picture it was chosen in.
-  useEffect(() => clearPoint(), [currentFrame, format, film.id, clearPoint]);
-  useEffect(() => {
-    if (!pointing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPointing(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pointing]);
-  /** Starts choosing a spot: the film stands still and is on screen. */
-  const startPointing = useCallback((on: boolean) => {
-    if (on) {
-      preview.pause();
-      if (stage !== "cut") setStage("cut");
-    }
-    setPointing(on);
-  }, [preview, setStage, stage]);
-
-  /** Puts a moment of the film on screen, standing still. */
-  const lookAt = useCallback((second?: number) => {
-    preview.pause();
-    if (stage !== "cut") setStage("cut");
-    if (second !== undefined) seekFrame(second * film.fps);
-  }, [preview, stage, setStage, seekFrame, film.fps]);
   const comments = useFilmComments({
-    filmId: film.id, chat, atSec: currentFrame / film.fps, format, picture: preview.getContainerNode,
-    look: useCallback(() => { setPointing(false); lookAt(); }, [lookAt]),
-    goTo: (second, shown) => { setChoice({ id: film.id, format: shown }); lookAt(second); },
+    film, chat, frame: currentFrame, playing: isPlaying, lastFrame: deliveredFrames - 1, format, preview,
+    look: useCallback(() => lookAt(), [lookAt]),
+    goTo: (second, shown) => { selectFormat(shown); lookAt(second); },
     onSend: () => showChat(true),
   });
 
-  // Everything the agent writes for one message is one step in Undo.
-  const { setChatEdit } = project;
-  const workingId = chat.working?.id;
-  const workingText = chat.working?.text;
-  useEffect(() => {
-    if (!workingId || !workingText) return;
-    setChatEdit({ messageId: workingId, label: `"${workingText.slice(0, 40)}"` });
-    return () => {
-      window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
-    };
-  }, [workingId, workingText, setChatEdit]);
-  // A changed drawing is not in film.json, so every settled change asks for the picture again.
-  const pictureVersion = chat.messages.filter((message) => message.change).map((message) => `${message.id}${message.change?.undone ? "u" : ""}`).slice(-2).join();
-
-  const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
-  const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
-  const atSec = currentFrame / film.fps;
-  const name = agentName(readOnly ? null : status);
-
-  /** Opens the Check lens, where Export, Start, Cancel and Download live. Nothing renders until the user presses Start there. */
-  const handleExport = useCallback(() => setStage("review"), [setStage]);
-
-  const hasVoiceover = Boolean(film.voiceover?.src);
-
-  const stageFlags = useMemo<Partial<Record<Stage, "warn" | "success">>>(
-    () => ({
-      script: hasVoiceover ? "success" : "warn",
-      ...(hasVoiceover ? {} : { cut: "warn" as const }),
-      ...(project.validation.ok ? {} : { review: "warn" as const }),
-    }),
-    [hasVoiceover, project.validation.ok],
-  );
+  const made = Boolean(film.voiceover?.src);
 
   /** Opens a film from the Films home: the film itself when it has a voice, else its words, where the voice is made. */
   const openFilm = useCallback(
@@ -375,8 +148,8 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
     },
     [project, setStage],
   );
-
-  if (!stage) return null;
+  const inFilm = stage !== "films";
+  const chatShown = Boolean(chatFilmId) && !chatHidden && inFilm;
 
   return (
     <StudioReadOnly.Provider value={readOnly}>
@@ -384,89 +157,29 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
       <span role="status" className="sr-only">{project.isLoading ? "Loading film..." : ""}</span>
       <fieldset disabled={project.isLoading} className="contents">
         <div inert={project.isLoading} className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
-          <header className="flex min-h-[68px] shrink-0 flex-wrap items-center justify-between gap-2 py-2 sm:flex-nowrap border-b border-line bg-paper-2 px-3 sm:px-panel">
-            <div className="flex min-w-0 items-center">
-              <Button tone="ghost" aria-label="Back to start" title="Back to start" className="h-10 px-0 text-ink hover:bg-transparent" onClick={() => setStage(null)}>
-                <Brand />
-              </Button>
-              <span className="ml-4 hidden min-w-0 truncate border-l border-line pl-4 text-base font-semibold sm:inline" title={film.id}>
-                {film.title || film.id}
-              </span>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 sm:flex-nowrap sm:gap-2">
-              <Button tone="ghost" size="md" iconOnly onClick={project.undo} disabled={readOnly || !project.canUndo} title={project.undoLabel ? `Undo ${project.undoLabel}` : "Undo"} aria-label="Undo">
-                <Undo2 className="h-4 w-4" />
-              </Button>
-              <Button tone="ghost" size="md" iconOnly onClick={project.redo} disabled={readOnly || !project.canRedo} title={project.redoLabel ? `Redo ${project.redoLabel}` : "Redo"} aria-label="Redo">
-                <Redo2 className="h-4 w-4" />
-              </Button>
-
-              <Button
-                size="sm"
-                active={!readOnly && !chatHidden && stage !== "films"}
-                aria-expanded={readOnly ? agentSheetOpen : !chatHidden}
-                onClick={() => {
-                  if (readOnly) setAgentSheetOpen(true);
-                  else showChat(chatHidden);
-                }}
-                title={readOnly ? "Agent" : chatHidden ? `Talk to ${name}` : `Hide ${name}`}
-              >
-                <span aria-hidden className={cn("h-2 w-2 rounded-full", readOnly || !status?.chatAgent ? "bg-ink-mute" : status.running ? "animate-pulse bg-info" : trouble ? "bg-warn" : "bg-success")} />
-                <span>{name}</span>
-              </Button>
-
-              <Button
-                size="md"
-                tone="ghost"
-                className="max-sm:px-2"
-                onClick={openBooth}
-                disabled={readOnly || project.isLoading}
-                title={readOnly ? "Voice Booth requires local Studio" : "Open Voice Booth for this film"}
-              >
-                <Mic className="h-4 w-4" />
-                <span className="hidden sm:inline">Voice Booth</span>
-              </Button>
-
-              <Button
-                size="md"
-                tone="ghost"
-                className="max-sm:px-2"
-                onClick={() => void project.save()}
-                disabled={readOnly || project.saving}
-                title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}
-              >
-                {project.saving ? <Spinner /> : <Save className={project.isDirty ? "h-4 w-4" : "h-4 w-4 text-success"} />}
-                <span className="hidden sm:inline">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
-              </Button>
-
-              {!readOnly && exportJob.job && stage !== "review" ? (
-                <Button
-                  size="sm"
-                  tone={exportJob.job.status === "done" ? "success" : exportJob.job.status === "failed" ? "danger" : "select"}
-                  onClick={handleExport}
-                  title="Export"
-                  aria-label="Export"
-                >
-                  {exportJob.active ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                  <span className="font-mono tabular-nums">
-                    {exportJob.active
-                      ? `Exporting ${Math.round(exportJob.job.progress * 100)}%`
-                      : exportJob.job.status === "done"
-                        ? "Export ready"
-                        : exportJob.job.status === "failed"
-                          ? "Export failed"
-                          : "Export cancelled"}
-                  </span>
-                </Button>
-              ) : null}
-
-              <Button size="md" tone="primary" className="max-sm:px-2" disabled={readOnly} onClick={handleExport} title="Export">
-                <Download className="h-4 w-4" />
-                <span className="hidden sm:inline">Export</span>
-              </Button>
-            </div>
-          </header>
+          <StudioHeader
+            project={project}
+            undo={undo}
+            stage={stage}
+            readOnly={readOnly}
+            format={format}
+            hasShape={made && (stage === "cut" || stage === "review")}
+            onFormat={selectFormat}
+            talk={chatShown ? null : {
+              name,
+              tone: maker.headerTone,
+              title: readOnly ? "Agent" : inFilm ? `Talk to ${name}` : "Who makes your films",
+              onOpen: () => {
+                if (readOnly) setAgentSheetOpen(true);
+                else if (inFilm) showChat(true);
+                else setConnecting(true);
+              },
+            }}
+            exportJob={exportJob.job}
+            exporting={exportJob.active}
+            onOpen={setStage}
+            onFrontPage={() => void project.settleBeforeLeaving().then((settled) => settled && openFrontPage())}
+          />
 
           {local === false ? (
             <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-select-tint px-3 py-2 text-xs text-ink">
@@ -475,14 +188,40 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
             </div>
           ) : null}
 
-          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <LensBar
-              lenses={STAGES.map((s) => ({ id: s.id, label: s.label, icon: <s.icon size={21} aria-hidden />, title: s.title }))}
-              active={stage}
-              flags={stageFlags}
-              onSelect={setStage}
-            />
+          {inFilm && !project.isLoading && (stage !== "cut" || (!made && !wish)) ? (
+            <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} onVoice={openBooth} />
+          ) : null}
 
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            {chatShown ? (
+              <FilmChat
+                chat={chat}
+                comments={comments}
+                maker={maker}
+                connections={makers.connections ?? []}
+                onSeat={agent.choose}
+                film={{
+                  id: film.id,
+                  label: `At ${formatTimecode(atSec)}${scene ? `, scene ${scene}` : ""}`,
+                  moment: { atSec, format, ...(selection.length ? { selected: selection } : {}) },
+                  picture: preview.getContainerNode,
+                  onWrite: preview.pause,
+                  readyWords,
+                  onReadyWordsTaken: () => setReadyWords(null),
+                }}
+                onSee={lookAt}
+                onWatch={watchFrom}
+                onUndo={undo.askMessage}
+                team={team}
+                onTeam={() => setChoosingTeam(true)}
+                onUndoWork={undo.askWork}
+                onWords={() => setStage("cut")}
+                onExport={() => setStage("review")}
+                onRecord={openBooth}
+                onSettings={() => setConnecting(true)}
+                onClose={() => showChat(false)}
+              />
+            ) : null}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {project.conflict ? (
                 <div
@@ -511,7 +250,9 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 ) : (
                   <>
                     {stage === "script" && (
-                      <ScriptStage film={film} commit={commit} notify={notify} onGoToCut={() => setStage("cut")} />
+                      <ScriptStage film={film} commit={commit} onGoToCut={() => setStage("cut")}
+                        designer={maker.hasMaker ? name : null}
+                        onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
                     )}
                     {stage === "look" && (
                       <LookStage
@@ -524,13 +265,15 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
                     )}
-                    {stage === "cut" && (
+                    {stage === "cut" && wish && waitingScript ? (
+                      <WordsPage key={film.id} film={film} script={waitingScript} chatOpen={chatShown} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openBooth} />
+                    ) : null}
+                    {stage === "cut" && !waitingScript && (
                       <EditStage
                         film={film}
                         project={project}
                         api={timelineApi}
                         format={format}
-                        onFormatChange={(format) => setChoice({ id: film.id, format })}
                         preview={preview}
                         currentFrame={currentFrame}
                         isPlaying={isPlaying}
@@ -539,17 +282,13 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         selectedClipIds={selectedClipIds}
                         onSelectionChange={setSelectedClipIds}
                         onReject={handleReject}
-                        onGoToScript={() => setStage("script")}
+                        onGoTo={setStage}
+                        onRecord={openBooth}
+                        changed={changed}
+                        atWork={atWork}
+                        teamMakes={wish !== null}
                         pictureVersion={pictureVersion}
                         comments={chatFilmId ? comments : null}
-                        pointing={{
-                          active: pointing,
-                          point,
-                          onPoint: (spot) => {
-                            setPoint(spot);
-                            setPointing(false);
-                          },
-                        }}
                       />
                     )}
                     {stage === "films" && (
@@ -557,10 +296,16 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                         filmIds={project.filmIds}
                         openId={film.id}
                         onOpen={(id) => void openFilm(id)}
-                        onStarted={async (newFilm) => {
+                        agent={seat ? name : null}
+                        one={seat && { seat, trouble, connections: makers.connections ?? [], onSeat: agent.choose, onConnect: () => setConnecting(true) }}
+                        onTeam={() => setChoosingTeam(true)}
+                        onStarted={async (newFilm, forTeam) => {
                           if (!(await project.registerFilm(newFilm))) return false;
-                          setStage("script");
-                          notify("success", `Film started: ${newFilm.id}`);
+                          const refused = forTeam === null ? null : await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
+                          if (refused) notify("danger", refused);
+                          if (forTeam !== null) showChat(true);
+                          setStage(forTeam === null || refused ? "script" : "cut");
+                          if (forTeam === null) notify("success", `Film started: ${newFilm.id}`);
                           return true;
                         }}
                       />
@@ -581,39 +326,16 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
                 )}
               </main>
             </div>
-            {chatFilmId && !chatHidden && stage !== "films" ? (
-              <FilmChat
-                chat={chat}
-                comments={comments}
-                status={looking ? null : status}
-                connections={makers.connections ?? []}
-                onSeat={agent.choose}
-                film={{
-                  id: film.id,
-                  label: `At ${clock(atSec)}${scene ? `, scene ${scene}` : ""}`,
-                  moment: { atSec, format, ...(selection.length ? { selected: selection } : {}), ...(point ? { point } : {}) },
-                  picture: preview.getContainerNode,
-                  onWrite: preview.pause,
-                  pointing,
-                  onPointingChange: startPointing,
-                  onPointClear: clearPoint,
-                }}
-                onSee={lookAt}
-                onRecord={openBooth}
-                onSettings={() => setConnecting(true)}
-                onClose={() => showChat(false)}
-              />
-            ) : null}
           </div>
 
           <VoiceBoothModal
             key={film.id}
             open={boothFilm === film.id && !project.isLoading && !readOnly}
             shortOnly={shortOnly}
+            withShort={made && !shortOnly && film.production?.formats?.length !== 1}
             filmId={film.id}
             filmTitle={film.title}
-            initialScript=""
-            readOnly={readOnly}
+            teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
             onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
             onNotify={notify}
           />
@@ -634,6 +356,12 @@ function Studio({ stage, setStage }: { stage: View | null; setStage: (view: View
               onDone={() => { if (connecting) setConnecting(false); else void makers.start(); }}
             />
           ) : null}
+
+          {choosingTeam && team.team ? (
+            <WhoDoesWhat team={team.team} connections={makers.connections ?? []} onSeat={team.seat} onConnect={() => { setChoosingTeam(false); setConnecting(true); }} onClose={() => setChoosingTeam(false)} />
+          ) : null}
+
+          <UndoWindow undo={undo} />
 
           <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
 

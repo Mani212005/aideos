@@ -1,7 +1,7 @@
 /**
  * File Description: The HTTP helpers every Studio server route shares: JSON replies, the capped JSON body reader, file streaming with byte ranges, and the replies for a stale or unreadable film.
  * Inputs and outputs: Node HTTP requests and responses, film ids and file paths -> JSON replies, parsed request bodies and streamed files.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts and the route files in backend/server/routes/.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -9,13 +9,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import { traceBus } from "../agentBridge/index";
-import { CorruptFilmError, readStoredFilm } from "../pipeline/filmStore";
+import { CorruptFilmError, readPackageRevision, StaleFilmError } from "../pipeline/filmStore";
 import { applyStudioCorsHeaders, resolveResourcePolicy } from "../studioApiGuard";
 import { bodyLimitFor, readJsonBody } from "../studioRequest";
 
+/** What a route file borrows from the Studio server: the body reader, the JSON reply and the check that a request comes from this machine. */
+export interface StudioRouteDeps {
+  readBody: (req: IncomingMessage) => Promise<unknown>;
+  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
+  isLocal: (req: IncomingMessage) => boolean;
+}
+
 // Refuses a write that was based on an older film, with the film now on disk, so the caller can keep both versions.
 export function sendStaleFilm(res: ServerResponse, id: string, message = 'conflict'): void {
-  const stored = readStoredFilm(id);
+  const stored = readPackageRevision(id);
+  if (!stored) message = new StaleFilmError(id, "missing").message;
   sendJson(res, 409, { error: message, code: 'stale_revision', rev: stored?.rev ?? null, order: traceBus.getFilmUpdateOrder(id), film: stored?.film ?? null });
 }
 

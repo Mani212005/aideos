@@ -1,17 +1,22 @@
 /**
  * File Description: The owner's own recording as the voice of a film. Finds each written line in a Voice Booth take, remembers which part of which take speaks it, and puts the narration together from those parts, so a changed line needs only that line recorded again and the rest stays exactly as it was spoken.
  * Inputs and outputs: a package folder, the script's lines, a take and the words recognised in it -> voice-booth/own-voice.json, the lines still to record, and the joined samples with the timing of every line and word.
- * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, editor/vite.config.ts.
+ * Used by: backend/audio.ts, backend/reelCut/build.ts, backend/endCard/voice.ts, backend/preview/voiceBoothRoutes.ts, backend/pipeline/recordedNarration.ts, backend/server/routes/voiceover.ts.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sha256File, wordsOfTake } from "./audio/voiceBooth/takeWords";
+import { voiceBoothTakesDir } from "./audio/voiceBooth/attachedTake";
+import { wordsOfTake } from "./audio/voiceBooth/takeWords";
 import type { BoothChild } from "./audio/voiceBooth/childRun";
-import { hearLines, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
+import { writeJsonAtomic } from "./fsAtomic";
+import { falseStarts } from "./audio/voiceBooth/falseStarts";
+import { hearLines, saidInstead, transcriptWords, whyLineIsNotJudged } from "./narrationLines";
 import { DEFAULT_PRONUNCIATION_LEXICON, type NarrationLineReport } from "./narrationPronunciation";
 import { decodeWav, distributeWordTimings, encodeWav, type PunctuatedWord, type SegmentAudioInfo, type TimedWord } from "./pcm";
+import { oneLine } from "./storyScript";
 import { OWN_RECORDING } from "./voiceOfChoice";
+import { sha256File } from "./sha256";
 
 /** The part of a take that speaks one line, in samples, with the line's words timed from the start of that part. */
 interface OwnLine {
@@ -34,6 +39,14 @@ export interface LineToRecord {
   why: string;
   /** Set when it is a line of the Short's own cut, not of the film's script. */
   short?: true;
+}
+
+/** A line the owner said in other words than the written ones. */
+export interface SaidLine {
+  line: number;
+  written: string;
+  /** What they said; empty when they left the line out. */
+  said: string;
 }
 
 /** Which narration of a film is meant: the film's own, or that of its Short when the Short is cut from it. */
@@ -77,12 +90,12 @@ const SPOKEN_SHARE = 0.4;
 const LEAD_SEC = 0.3;
 /** Fade at a join between two takes, inside the pause. */
 const JOIN_FADE_SEC = 0.01;
+/** This many words said in the place of a line that was not heard are another way to say it; fewer are stray sounds. */
+const REPHRASED_WORDS = 3;
 /** Shortest line that may be a scene of its own; a shorter one joins its neighbour. */
 const MIN_SCENE_SEC = 0.5;
 
-const spoken = (text: string): string => text.replace(/\s+/g, " ").trim();
 const boothDir = (pkgDir: string): string => path.join(pkgDir, "voice-booth");
-const takeDirOf = (pkgDir: string, takeId: string): string => path.join(boothDir(pkgDir), "takes", takeId);
 
 /** Names lines for a message. */
 export function describeLines(lines: LineToRecord[]): string {
@@ -90,7 +103,7 @@ export function describeLines(lines: LineToRecord[]): string {
 }
 
 // Reads a JSON file, or undefined when it is missing or unreadable.
-function readJson<T>(file: string): T | undefined {
+export function readJson<T>(file: string): T | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as T;
   } catch {
@@ -101,15 +114,18 @@ function readJson<T>(file: string): T | undefined {
 // The remembered lines whose take is still there.
 function readOwnLines(pkgDir: string): OwnLine[] {
   const stored = readJson<{ lines?: OwnLine[] }>(path.join(boothDir(pkgDir), "own-voice.json"))?.lines;
-  return Array.isArray(stored) ? stored.filter((line) => fs.existsSync(path.join(takeDirOf(pkgDir, line.takeId), "master.wav"))) : [];
+  return Array.isArray(stored) ? stored.filter((line) => fs.existsSync(voiceBoothTakesDir(pkgDir, line.takeId, "master.wav"))) : [];
 }
 
-// Remembers lines; the file is replaced in one step.
-function writeOwnLines(pkgDir: string, lines: OwnLine[]): void {
-  const file = path.join(boothDir(pkgDir), "own-voice.json");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ lines }, null, 1));
-  fs.renameSync(`${file}.${process.pid}.tmp`, file);
+// Remembers lines: they replace the remembered lines with the same text, and the file is replaced in one step.
+function writeOwnLines(pkgDir: string, added: OwnLine[]): void {
+  const now = new Set(added.map(({ text }) => text));
+  writeJsonAtomic(path.join(boothDir(pkgDir), "own-voice.json"), { lines: [...readOwnLines(pkgDir).filter(({ text }) => !now.has(text)), ...added] });
+}
+
+// Words moved by a number of seconds, each time rounded to a thousandth.
+function shiftWords<W extends { start: number; end: number }>(words: W[], bySec: number): W[] {
+  return words.map((word) => ({ ...word, start: Number((word.start + bySec).toFixed(3)), end: Number((word.end + bySec).toFixed(3)) }));
 }
 
 // Cuts whole sentences out of a longer recorded line, so leaving a sentence out needs no new recording.
@@ -120,13 +136,13 @@ function sentencesOf(pkgDir: string, line: OwnLine, text: string): OwnLine | und
   const at = written.findIndex((_, i) => ends(written[i - 1]) && wanted.every((word, k) => written[i + k] === word));
   const end = at + wanted.length;
   if (at < 0 || !ends(written[end - 1])) return undefined;
-  const { samples } = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, line.takeId), "master.wav")));
+  const { samples } = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, line.takeId, "master.wav")));
   const cut = (i: number): number => quietest(samples, line.sampleRate, line.from / line.sampleRate + line.words[i - 1].end - 0.05, line.from / line.sampleRate + line.words[i].start);
   const from = at === 0 ? line.from : cut(at), to = end === written.length ? line.to : cut(end);
   const moved = (from - line.from) / line.sampleRate;
   return {
     ...line, text, from, to, differences: undefined,
-    words: line.words.slice(at, end).map((word) => ({ ...word, start: Number((word.start - moved).toFixed(3)), end: Number((word.end - moved).toFixed(3)) })),
+    words: shiftWords(line.words.slice(at, end), -moved),
   };
 }
 
@@ -135,7 +151,7 @@ function partsFor(pkgDir: string, texts: readonly string[]): Array<OwnLine | und
   const stored = readOwnLines(pkgDir);
   const used = new Map<string, number>();
   return texts.map((text) => {
-    const key = spoken(text);
+    const key = oneLine(text);
     const same = stored.filter((line) => line.text === key);
     const n = used.get(key) ?? 0;
     used.set(key, n + 1);
@@ -148,9 +164,14 @@ function partsFor(pkgDir: string, texts: readonly string[]): Array<OwnLine | und
   });
 }
 
+/** The takes that speak lines of the film's own voice already. */
+export function usedTakes(pkgDir: string): Set<string> {
+  return new Set(readOwnLines(pkgDir).map(({ takeId }) => takeId));
+}
+
 /** The lines of the script that no recording of the owner speaks yet. */
 export function linesToRecord(pkgDir: string, texts: readonly string[]): LineToRecord[] {
-  return partsFor(pkgDir, texts).flatMap((part, i) => (part ? [] : [{ line: i + 1, text: spoken(texts[i]), why: "is not recorded" }]));
+  return partsFor(pkgDir, texts).flatMap((part, i) => (part ? [] : [{ line: i + 1, text: oneLine(texts[i]), why: "is not recorded" }]));
 }
 
 // The folder that holds a narration of the film.
@@ -159,7 +180,7 @@ const voiceDirOf = (pkgDir: string, part: OwnVoicePart): string => (part === "sh
 // The take a narration's voiceover.wav is a copy of, when it is one the owner recorded (or a cleaned copy of one).
 function attachedOwnTake(pkgDir: string, part: OwnVoicePart): string | undefined {
   const voice = path.join(voiceDirOf(pkgDir, part), "voiceover.wav");
-  const takes = path.join(boothDir(pkgDir), "takes");
+  const takes = voiceBoothTakesDir(pkgDir);
   if (!fs.existsSync(voice) || !fs.existsSync(takes)) return undefined;
   const { size } = fs.statSync(voice);
   const masters = fs.readdirSync(takes).map((takeId) => ({ takeId, file: path.join(takes, takeId, "master.wav") })).filter(({ file }) => fs.existsSync(file));
@@ -203,7 +224,7 @@ function quietest(samples: Float32Array, rate: number, fromSec: number, toSec: n
 
 /** Times the written words of a line by the words heard for it: a word heard as written keeps its time, and the others share the time between their neighbours. */
 function timeWrittenWords(text: string, heard: readonly TimedWord[], startSec: number, endSec: number): PunctuatedWord[] {
-  const written = spoken(text).split(" ").filter(Boolean);
+  const written = oneLine(text).split(" ").filter(Boolean);
   const plain = (word: string) => transcriptWords(word).join("");
   const a = written.map(plain), b = heard.map((word) => plain(word.punctuated_word ?? word.word));
   const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
@@ -237,7 +258,7 @@ function timeWrittenWords(text: string, heard: readonly TimedWord[], startSec: n
 
 // Splits a stretch of speech among lines that recognition cannot judge, by their length, at the quietest moment near each boundary.
 function shareOut(lines: readonly string[], samples: Float32Array, rate: number, fromSec: number, toSec: number): Array<{ from: number; to: number }> {
-  const letters = lines.map((line) => Math.max(1, spoken(line).length));
+  const letters = lines.map((line) => Math.max(1, oneLine(line).length));
   const total = letters.reduce((sum, n) => sum + n, 0);
   const cuts = [fromSec];
   let sum = 0;
@@ -253,7 +274,9 @@ function shareOut(lines: readonly string[], samples: Float32Array, rate: number,
 /**
  * Finds the lines a take speaks and remembers them. `readFrom` is the script the take was read from, when it is known: then
  * only its lines are looked for. A line that sounds missing, cut off or repeated is heard once more on its own, and is only
- * refused when both listens agree.
+ * refused when both listens agree. With `asSpoken` such a line is no fault: the owner said it that way, so it is remembered with
+ * the words they said, and `said` names it; a word or a line they started twice never becomes the script. That needs most of the lines in the take; a take of a few lines is judged as written.
+ * With `keep: false` nothing is remembered: the answer only tells what would be.
  */
 export async function learnTake(options: {
   pkgDir: string;
@@ -262,20 +285,36 @@ export async function learnTake(options: {
   words: readonly TimedWord[];
   readFrom?: readonly string[];
   hearAgain: HearAgain;
-}): Promise<{ learned: number; refused: LineToRecord[] }> {
-  const { pkgDir, takeId, texts, words, hearAgain } = options;
-  const read = options.readFrom && new Set(options.readFrom.map(spoken));
-  const wanted = texts.map((text, i) => ({ text: spoken(text), line: i + 1 }));
+  asSpoken?: boolean;
+  keep?: boolean;
+}): Promise<{ learned: number; refused: LineToRecord[]; said: SaidLine[] }> {
+  const { pkgDir, takeId, texts, hearAgain } = options;
+  let { words } = options;
+  const read = options.readFrom && new Set(options.readFrom.map(oneLine));
+  const wanted = texts.map((text, i) => ({ text: oneLine(text), line: i + 1 }));
   const known = read ? wanted.filter(({ text }) => read.has(text)) : [];
   const lines = known.length > 0 ? known : wanted;
-  const wav = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")));
+  const wav = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")));
   const rate = wav.sampleRate, endSec = wav.samples.length / rate;
 
+  // What was heard of each line.
+  const hear = () => hearLines(lines.map(({ text }) => text), words.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON);
+  let hearings = hear();
+  const reasons = lines.map(({ text }) => whyLineIsNotJudged(text));
+  const asSpoken = options.asSpoken === true && hearings.filter(({ fault }) => fault?.kind !== "missing").length * 2 >= lines.length;
+  if (asSpoken) {
+    const tries = falseStarts(words, lines.map(({ text }) => text));
+    words = words.filter((_, i) => !tries.some(({ from, to }) => i >= from && i < to));
+    hearings = hear();
+  }
   // The transcript words, each with the recognised word it came from.
   const tokens = words.flatMap((word) => transcriptWords(word.word).map(() => word));
-  const hearings = hearLines(lines.map(({ text }) => text), words.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON);
-  const reasons = lines.map(({ text }) => whyLineIsNotJudged(text));
-  const spans = hearings.map(({ span }, i) => (span && !reasons[i] && hearings[i].fault?.kind !== "missing" ? { from: tokens[span.from].start, to: tokens[span.to - 1].end } : undefined));
+  // A line said in other words holds everything said in its place.
+  const spans = hearings.map(({ span: written, reach, fault }, i) => {
+    const instead = reach && reach.to - reach.from >= (fault?.kind === "missing" ? REPHRASED_WORDS : 1) ? reach : null;
+    const span = asSpoken && fault ? instead : fault?.kind === "missing" ? null : written;
+    return span && !reasons[i] ? { from: tokens[span.from].start, to: tokens[span.to - 1].end } : undefined;
+  });
   // Lines that cannot be judged lie between the ones that can.
   for (let i = 0; i < lines.length; i += 1) {
     if (!reasons[i]) continue;
@@ -291,12 +330,17 @@ export async function learnTake(options: {
 
   const found = lines.map((_, i) => spans[i]).map((span, i) => ({ span, i })).filter((entry) => entry.span !== undefined);
   const cuts = found.map(({ span }, k) => (k === 0 ? 0 : quietest(wav.samples, rate, Math.max(found[k - 1].span!.to - 0.05, span!.from - LEAD_SEC), span!.from)));
-  const learned: OwnLine[] = [], refused: LineToRecord[] = [];
+  const learned: OwnLine[] = [], refused: LineToRecord[] = [], said: SaidLine[] = [];
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "own-voice-"));
   try {
-    for (const [i, { text, line }] of lines.entries()) {
+    for (const [i, { text: written, line }] of lines.entries()) {
+      let text = written;
       const k = found.findIndex((entry) => entry.i === i);
       const span = spans[i];
+      if (!span && !reasons[i] && asSpoken) {
+        said.push({ line, written, said: "" });
+        continue;
+      }
       const enough = span && span.to - span.from >= SPOKEN_SHARE * (text.length / LETTERS_PER_SEC) * (reasons[i] ? 1 : 0.5);
       if (!span || (reasons[i] && !enough)) {
         refused.push({ line, text, why: "was not heard in this recording" });
@@ -304,20 +348,25 @@ export async function learnTake(options: {
       }
       const from = cuts[k], to = cuts[k + 1] ?? wav.samples.length;
       const fault = reasons[i] ? null : hearings[i].fault;
+      const mine = words.filter((word) => word.start >= span.from - 0.001 && word.end <= span.to + 0.001);
       if (fault) {
         const file = path.join(scratch, `line-${line}.wav`);
         fs.writeFileSync(file, encodeWav(wav.samples.slice(from, to), rate));
         const again = await hearAgain(file, (to - from) / rate);
         if (!again || hearLines([text], again.map((word) => word.word).join(" "), DEFAULT_PRONUNCIATION_LEXICON)[0].fault) {
-          refused.push({ line, text, why: `is ${fault.kind} in this recording` });
-          continue;
+          if (!asSpoken) {
+            refused.push({ line, text, why: `is ${fault.kind} in this recording` });
+            continue;
+          }
+          text = saidInstead(written, mine.map((word) => word.punctuated_word ?? word.word));
+          if (text !== written) said.push({ line, written, said: text });
+          if (!text) continue;
         }
       }
-      const mine = words.filter((word) => word.start >= span.from - 0.001 && word.end <= span.to + 0.001);
       const start = from / rate;
       learned.push({
         text, takeId, sampleRate: rate, from, to,
-        words: timeWrittenWords(text, mine, span.from, span.to).map((word) => ({ ...word, start: Number((word.start - start).toFixed(3)), end: Number((word.end - start).toFixed(3)) })),
+        words: shiftWords(timeWrittenWords(text, mine, span.from, span.to), -start),
         ...(reasons[i] ? { notJudged: reasons[i] } : {}),
         ...(hearings[i].differences.length > 0 && !reasons[i] ? { differences: hearings[i].differences } : {}),
       });
@@ -325,19 +374,18 @@ export async function learnTake(options: {
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-  if (learned.length > 0) {
+  if (learned.length > 0 && options.keep !== false) {
     // The newest recording of a line replaces the earlier one.
-    const now = new Set(learned.map(({ text }) => text));
-    writeOwnLines(pkgDir, [...readOwnLines(pkgDir).filter(({ text }) => !now.has(text)), ...learned]);
+    writeOwnLines(pkgDir, learned);
   }
-  return { learned: learned.length, refused };
+  return { learned: learned.length, refused, said };
 }
 
 /** Moves the remembered lines onto a cleaned copy of the joined narration, which has the same timing. */
 export function moveOwnLinesTo(pkgDir: string, takeId: string, texts: readonly string[]): void {
   const parts = partsFor(pkgDir, texts);
   if (parts.some((part) => !part)) return;
-  const wav = decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")));
+  const wav = decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")));
   let at = 0;
   const moved = (parts as OwnLine[]).map((part, i) => {
     const from = at;
@@ -345,8 +393,7 @@ export function moveOwnLinesTo(pkgDir: string, takeId: string, texts: readonly s
     return { ...part, takeId, sampleRate: wav.sampleRate, from, to: i === parts.length - 1 ? wav.samples.length : at };
   });
   if (Math.abs(at - wav.samples.length) > wav.sampleRate * 0.05) return;
-  const now = new Set(moved.map(({ text }) => text));
-  writeOwnLines(pkgDir, [...readOwnLines(pkgDir).filter(({ text }) => !now.has(text)), ...moved]);
+  writeOwnLines(pkgDir, moved);
 }
 
 /** Puts the script's narration together from the owner's recordings, or throws naming the lines that are not recorded. */
@@ -354,7 +401,7 @@ export function ownNarration(pkgDir: string, texts: readonly string[], part: Own
   const missing = linesToRecord(pkgDir, texts);
   if (missing.length > 0) throw new OwnVoiceLinesError(missing, part);
   const parts = partsFor(pkgDir, texts) as OwnLine[];
-  const masters = new Map([...new Set(parts.map(({ takeId }) => takeId))].map((takeId) => [takeId, decodeWav(fs.readFileSync(path.join(takeDirOf(pkgDir, takeId), "master.wav")))]));
+  const masters = new Map([...new Set(parts.map(({ takeId }) => takeId))].map((takeId) => [takeId, decodeWav(fs.readFileSync(voiceBoothTakesDir(pkgDir, takeId, "master.wav")))]));
   const rate = parts[0].sampleRate;
   if (parts.some((part) => part.sampleRate !== rate)) throw new Error("The recordings of this film have different sample rates, so they cannot be joined. Record the changed lines in the Voice Booth again.");
   const joined = (i: number): boolean => i > 0 && i < parts.length && parts[i - 1].takeId === parts[i].takeId && parts[i - 1].to === parts[i].from;
@@ -377,13 +424,13 @@ export function ownNarration(pkgDir: string, texts: readonly string[], part: Own
     const relative = scene.flatMap((part) => {
       const lead = clock / rate - startOffset;
       clock += part.to - part.from;
-      return part.words.map((word) => ({ ...word, start: Number((word.start + lead).toFixed(3)), end: Number((word.end + lead).toFixed(3)) }));
+      return shiftWords(part.words, lead);
     });
     const duration = clock / rate - startOffset;
     const text = scene.map((part) => part.text).join(" ");
-    segments.push({ text, duration, startOffset, words: relative, utterances: [{ start: 0, end: duration, transcript: text }] });
+    segments.push({ text, duration, startOffset, words: relative });
     shotDurations.push(duration);
-    words.push(...relative.map((word) => ({ ...word, start: Number((word.start + startOffset).toFixed(3)), end: Number((word.end + startOffset).toFixed(3)) })));
+    words.push(...shiftWords(relative, startOffset));
   }
 
   // A listed name heard as another word is shown with its moment, any other word only as heard differently.

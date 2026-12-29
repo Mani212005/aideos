@@ -11,7 +11,7 @@ import { execSync } from "node:child_process";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
 import { sineTone } from "./audioParity";
-import { readFilm, ensureGenerated, packageDir } from "../pipeline/filmStore";
+import { readFilm, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { mixFilmAudioNatively } from "../review/music";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
@@ -202,7 +202,5 @@ journey("decision D6: studio soundtrack journey covers narration retention, asse
   } finally {
     // Teardown
     fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(REPO_ROOT, "src/dl/films", `${slug}.ts`), { force: true });
-    ensureGenerated();
   }
 });

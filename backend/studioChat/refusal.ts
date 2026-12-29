@@ -1,7 +1,7 @@
 /**
  * File Description: The refusal of the film chat: a request that cannot be carried out, said in one sentence the owner reads.
  * Inputs and outputs: an HTTP status and a sentence -> an error that carries both.
- * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/store.ts, backend/studioChat/routes.ts.
+ * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/store.ts, backend/studioChat/routes.ts, backend/filmApproval/routes.ts.
  */
 
 /** A refusal the owner should read, with the HTTP status that fits. */

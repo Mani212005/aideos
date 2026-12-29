@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { deliveryTimeline } from "../../src/dl/delivery";
+import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { buildReel, recordReelStatus, type ReelBuildStatus } from "../reelCut/build";
@@ -29,6 +30,7 @@ let queue: Promise<unknown> = Promise.resolve();
  * real rebuild.
  */
 export function shortAfterSave(slug: string, next: Film): (() => Promise<void>) | null {
+  if (filmDirection(next) === "cinema") return null;
   const was = readFilm(slug);
   if (!was || (!was.beatTiming && !next.beatTiming)) return null;
   const statusFile = path.join(resolvePackageDir(slug), "reel/status.json");

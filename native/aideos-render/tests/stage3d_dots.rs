@@ -4,12 +4,10 @@
 
 mod common;
 
-use std::sync::Arc;
-
-use aideos_render::{Format, RenderedFrame, Renderer};
+use aideos_render::{Format, Renderer};
 use serde_json::{json, Value};
 
-use common::pixel;
+use common::{at, mesh_bytes, pixel, Part};
 
 /// The film background, #0B0D10.
 const BACKGROUND: [u8; 4] = [0x0B, 0x0D, 0x10, 0xFF];
@@ -23,77 +21,6 @@ const PAPER_LINEAR: [f64; 3] = [
 const PAPER: [u8; 4] = [10, 10, 11, 255];
 /// The lit white of the cel toon material at this normal and light (band 2).
 const CEL: [u8; 4] = [248, 248, 248, 255];
-
-/// One synthetic part: triangles, a dot sample field (positions, normals, ranks) or line segment end points.
-enum Part {
-    Triangle {
-        id: &'static str,
-        corners: [[f32; 3]; 3],
-    },
-    Points {
-        id: &'static str,
-        samples: Vec<([f32; 3], f32)>,
-    },
-    Lines {
-        id: &'static str,
-        ends: Vec<[f32; 3]>,
-    },
-}
-
-impl Part {
-    /// The part's IR declaration.
-    fn declare(&self) -> Value {
-        match self {
-            Part::Triangle { id, .. } => {
-                json!({"id": id, "vertices": 3, "indices": 3, "uv": false})
-            }
-            Part::Points { id, samples } => {
-                json!({"id": id, "kind": "points", "vertices": samples.len(), "indices": 0, "uv": false})
-            }
-            Part::Lines { id, ends } => {
-                json!({"id": id, "kind": "lines", "vertices": ends.len(), "indices": 0, "uv": false})
-            }
-        }
-    }
-}
-
-/// Encodes parts as the AIDMESH format 1 file (flag bit 4: points, bit 5: lines).
-fn mesh_bytes(parts: &[Part]) -> Vec<u8> {
-    let mut out = b"AIDMESH\x01".to_vec();
-    out.extend((parts.len() as u32).to_le_bytes());
-    for p in parts {
-        let (v, i, flags) = match p {
-            Part::Triangle { .. } => (3, 3, 0u32),
-            Part::Points { samples, .. } => (samples.len(), 0, 16),
-            Part::Lines { ends, .. } => (ends.len(), 0, 32),
-        };
-        out.extend((v as u32).to_le_bytes());
-        out.extend((i as u32).to_le_bytes());
-        out.extend(flags.to_le_bytes());
-    }
-    let floats =
-        |out: &mut Vec<u8>, values: &[f32]| values.iter().for_each(|f| out.extend(f.to_le_bytes()));
-    for p in parts {
-        match p {
-            Part::Triangle { corners, .. } => {
-                corners.iter().for_each(|c| floats(&mut out, c));
-                (0..3).for_each(|_| floats(&mut out, &[0.0, 0.0, 1.0]));
-                [0u32, 1, 2]
-                    .iter()
-                    .for_each(|i| out.extend(i.to_le_bytes()));
-            }
-            Part::Points { samples, .. } => {
-                samples.iter().for_each(|(p, _)| floats(&mut out, p));
-                samples
-                    .iter()
-                    .for_each(|_| floats(&mut out, &[0.0, 0.0, 1.0]));
-                samples.iter().for_each(|(_, r)| floats(&mut out, &[*r]));
-            }
-            Part::Lines { ends, .. } => ends.iter().for_each(|e| floats(&mut out, e)),
-        }
-    }
-    out
-}
 
 /// A scene with one paper triangle (cel toon, dots paper) and optional dots and edges on it.
 struct Scene {
@@ -122,10 +49,7 @@ impl Scene {
     /// A paper triangle drawn in the given group treatment.
     fn new(group: &'static str) -> Scene {
         Scene {
-            parts: vec![Part::Triangle {
-                id: "paper",
-                corners: BIG,
-            }],
+            parts: vec![Part::triangle("paper", BIG)],
             default: "cel-v1",
             group,
             spans: Vec::new(),
@@ -190,14 +114,7 @@ impl Scene {
 
     /// Writes the package into a scratch directory and returns the IR path and package directory.
     fn write(&self, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = common::scratch_dir(name);
-        std::fs::create_dir_all(dir.join("meshes")).expect("create meshes");
-        std::fs::write(dir.join("meshes/stage.mesh"), mesh_bytes(&self.parts))
-            .expect("write the mesh");
-        let ir = dir.join("render.json");
-        std::fs::write(&ir, serde_json::to_vec(&self.ir()).expect("serialize"))
-            .expect("write the IR");
-        (ir, dir)
+        common::write_stage_package(name, mesh_bytes(&self.parts), &self.ir())
     }
 
     /// Opens a renderer over the scene.
@@ -205,15 +122,6 @@ impl Scene {
         let (ir, dir) = self.write(name);
         Renderer::open(ir, Some(&dir)).expect("the synthetic stage loads")
     }
-}
-
-/// The frame pixel of a world point: the scene is covered at 1/6, so world (x, y) lands at (160 + x / 6, 90 - y / 6).
-fn at(frame: &RenderedFrame, wx: f32, wy: f32) -> [u8; 4] {
-    pixel(
-        frame,
-        (160.0 + wx / 6.0).floor() as u32,
-        (90.0 - wy / 6.0).floor() as u32,
-    )
 }
 
 /// The world position of the corner between frame pixels (x - 1, x) and rows (y - 1, y): both odd, so the four pixels around it are one 2 x 2 quad.
@@ -508,40 +416,6 @@ fn a_dots_frame_is_deterministic_in_any_order_and_on_any_number_of_threads() {
     scene.edges = Some("edge");
     scene.spans = vec![(4, 6, "cel-v1")];
     let (ir, dir) = scene.write("dots-determinism");
-    let first = Renderer::open(&ir, Some(&dir)).expect("opens");
-    let reference: Vec<Vec<u8>> = (0..6u32)
-        .map(|f| first.render_frame(Format::Long, f).unwrap().rgba)
-        .collect();
+    let reference = common::assert_deterministic(&ir, &dir);
     assert!(reference[0] != reference[4], "the span changed nothing");
-    assert!(
-        first.render_frame(Format::Long, 0).unwrap().rgba == reference[0],
-        "a repeat render differs"
-    );
-    assert!(first.render_frame(Format::Long, 5).unwrap().rgba == reference[5]);
-    assert!(
-        first.render_frame(Format::Long, 1).unwrap().rgba == reference[1],
-        "a frame after another differs"
-    );
-    let shared = first.shared_assets();
-    assert!(shared.stage3d.is_some());
-    let reference = Arc::new(reference);
-    let handles: Vec<_> = (0..4u32)
-        .map(|t| {
-            let (ir, dir, shared, reference) =
-                (ir.clone(), dir.clone(), shared.clone(), reference.clone());
-            std::thread::spawn(move || {
-                let r = Renderer::open_shared(&ir, Some(&dir), shared).expect("opens");
-                for k in 0..6u32 {
-                    let f = (k * 5 + t) % 6;
-                    assert!(
-                        r.render_frame(Format::Long, f).unwrap().rgba == reference[f as usize],
-                        "thread {t} frame {f} differs"
-                    );
-                }
-            })
-        })
-        .collect();
-    for h in handles {
-        h.join().expect("a render thread panicked");
-    }
 }

@@ -1,0 +1,89 @@
+/**
+ * File Description: The one team store and the one team runner of the Studio server, joined to its makers, its tools and its other agent.
+ * Inputs and outputs: none -> the shared TeamStore and TeamRunner.
+ * Used by: backend/team/routes.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts, backend/server/routes/voiceover.ts, backend/server/studioServer.ts.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { connectionManager } from "../agentRun/connections";
+import { CONNECTION_LABEL, type AgentId } from "../agentRun/connectionTypes";
+import { agentRunner, RUN_LIMITS } from "../agentRun/runner";
+import { runSeat } from "../agentRun/seatRun";
+import { environment } from "../env";
+import { checkFilm } from "../filmCheck/studioCheck";
+import { takeBackAfterKill } from "../filmWatch/agentWrites";
+import { unbuiltOfChat } from "../studioChat/store";
+import { speaking } from "../studioChat/speaking";
+import { listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
+import { jobPrompt } from "./jobPrompt";
+import { TeamRunner, type SeatRefusal } from "./teamRunner";
+import { TeamStore } from "./teamStore";
+import type { Seat } from "./types";
+
+/** Who checks a film somebody else made, the first ticked one of these. */
+const CHECKERS: AgentId[] = ["agy", "claude", "codex"];
+
+let store: TeamStore | null = null;
+let runner: TeamRunner | null = null;
+
+/** The Studio server's team store: until the owner chooses, the maker that does the next task does every job, and another ticked one checks the film. */
+export function teamStore(): TeamStore {
+  store ??= new TeamStore({
+    everyone: () => agentRunner().chatAgent() ?? { agent: "claude" },
+    // Only the owner's ticks count, never how a maker stands now: a job moves to nobody else by itself.
+    checker: ({ agent }) => {
+      const ticked = connectionManager().snapshot().filter(({ id, enabled }) => enabled && id !== agent);
+      return CHECKERS.filter((id) => ticked.some((one) => one.id === id)).map((id) => ({ agent: id }))[0];
+    },
+    refuseChoice: (seat) => connectionManager().validateChoice(seat.agent, seat.model, seat.effort),
+  });
+  return store;
+}
+
+// Why the maker of a seat cannot work now. The makers' own rule would pass the work to another ticked one; a seat is the owner's choice, so here that is a refusal.
+async function refuseSeat({ agent }: Seat): Promise<SeatRefusal | null> {
+  const decision = await connectionManager().decideAgent(agent);
+  if (decision.agent === agent) return null;
+  if (decision.blocked?.agent === agent) return { message: decision.blocked.message, alternatives: decision.blocked.alternatives };
+  const able = (await connectionManager().list()).filter((one) => one.id !== agent && one.enabled && one.state === "connected");
+  return { message: `${CONNECTION_LABEL[agent]} is not ticked. Tick it, or give this job to another one.`, alternatives: able.map(({ id }) => ({ id, name: CONNECTION_LABEL[id] })) };
+}
+
+// Who else works on a film now.
+function busyWith(film: string): string | null {
+  if (speaking.has(film)) return "A new line of this film is being spoken right now. The team goes on afterwards.";
+  const { running } = agentRunner().status();
+  return running?.filmId === film ? `${running.agentLabel} is working on this film now. The team can start afterwards.` : null;
+}
+
+/** The Studio server's teams at work. */
+export function teamRunner(): TeamRunner {
+  runner ??= new TeamRunner({
+    teams: teamStore(),
+    runSeat,
+    turn: { env: { ...environment }, ...RUN_LIMITS, agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned") },
+    toolsUrl: (id) => {
+      const url = agentRunner().mcpUrl();
+      return url && `${url}?work=${encodeURIComponent(id)}`;
+    },
+    refuseSeat,
+    busyWith,
+    prompt: jobPrompt,
+    checkFilm,
+  });
+  return runner;
+}
+
+/** At the start of the Studio: takes back the design a message of the chat left half done, and closes the work a team left open, before anybody reads that design. */
+export function closeLeftWork(): void {
+  for (const film of listVideoPackages()) {
+    try {
+      const folder = resolvePackageDir(film);
+      if (fs.existsSync(path.join(folder, "chat"))) takeBackAfterKill(film, unbuiltOfChat(film));
+      if (fs.existsSync(path.join(folder, "work.json"))) teamRunner().list(film);
+    } catch (error) {
+      console.error(`[Studio] could not close what was left open in ${film}`, error);
+    }
+  }
+}

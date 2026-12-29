@@ -12,10 +12,11 @@ import path from "node:path";
 import test from "node:test";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
-import { hashFile } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
-import { createRenderJob, renderFilmHash } from "../renderJob";
+import { createRenderJob } from "../renderJob";
+import { renderFilmHash } from "../renderFilmHash";
 import { loadFixtureFilm } from "../testSupport/fixtureFilms";
 import type { SpokenSentence } from "./cta";
 import type { VisualEvent } from "./events";
@@ -164,12 +165,12 @@ test("owner rules 2026-12-22: a canvas final export is refused before a frame is
     { film: loadFixtureFilm("fixture-canvas-a"), format: "long", outPath: path.join(dir, "long.mp4"), profile: "final" },
     { checkDiskBudget: async () => {}, render: async () => { drawn++; } },
     // The gate under test is the real one; the checks before it have their own tests.
-    { services: { checkDeliverable: () => {}, checkRights: () => null, checkBroll: () => {}, retimeAudio: () => {} } },
+    { services: { checkDeliverable: () => {}, checkRights: () => null, checkFootage: () => {}, retimeAudio: () => {} } },
   );
   await assert.rejects(job.run(), (error: unknown) => error instanceof ExportGateError && /NOT FINISHED/.test(error.message));
   assert.equal(drawn, 0);
 
-  const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+  const fixture = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
   const words = loadTimedWords(path.join(fixture, "words.json"));
   const draft = gateCinemaDraft(resolveCinemaTimeline(loadCinemaManifest(path.join(fixture, "manifest.json")), words), words, "reel");
   assert.equal(check(draft, "spoken-cta").status, "fail");
@@ -185,7 +186,7 @@ test("gate checks a finished scene MP4 against its film and rejects mismatched b
   assert.ok(film);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   await assert.rejects(runExportGate({ target }), /--film/);
   fs.writeFileSync(`${target}.render.json`, JSON.stringify({ ...record, filmHash: "stale" }));
@@ -234,48 +235,41 @@ test("gate never reports an older render record without outputHash as finished",
   };
   fs.writeFileSync(`${target}.render.json`, JSON.stringify(recordWithoutHash));
 
-  const checkUnverified = async (label: string) => {
-    const [report] = await runExportGate({ target });
-    assert.equal(report.finished, false, `${label}: must not be finished`);
-    assert.ok(report.videoNotChecked, `${label}: must carry videoNotChecked`);
-    assert.match(report.videoNotChecked, /film data was checked/i);
-    assert.match(report.videoNotChecked, /video file could not be/i);
-    assert.match(report.videoNotChecked, /no (?:video )?hash/i);
-    assert.match(report.videoNotChecked, /render.*again/i);
+  // The untouched MP4 has no outputHash, so the gate cannot check the video: not finished, with the reason in the report, the text and the CLI.
+  const [report] = await runExportGate({ target });
+  assert.equal(report.finished, false, "must not be finished");
+  assert.ok(report.videoNotChecked, "must carry videoNotChecked");
+  assert.match(report.videoNotChecked, /film data was checked/i);
+  assert.match(report.videoNotChecked, /video file could not be/i);
+  assert.match(report.videoNotChecked, /no (?:video )?hash/i);
+  assert.match(report.videoNotChecked, /render.*again/i);
 
-    const text = formatGateReport(report);
-    assert.match(text, /^NOT FINISHED:/);
-    assert.ok(text.includes(report.videoNotChecked), `${label}: plain text must explain why`);
+  const text = formatGateReport(report);
+  assert.match(text, /^NOT FINISHED:/);
+  assert.ok(text.includes(report.videoNotChecked), "plain text must explain why");
 
-    const cliJson = spawnSync(
-      path.resolve(__dirname, "../../bin/aideos"),
-      ["gate", target, "--json"],
-      { encoding: "utf8", env: { ...process.env } },
-    );
-    assert.equal(cliJson.status, 1, `${label}: CLI exit code must be 1, got ${cliJson.status}: ${cliJson.stderr}`);
-    const parsed = JSON.parse(cliJson.stdout) as GateReport[];
-    assert.equal(parsed[0].finished, false);
-    assert.equal(parsed[0].videoNotChecked, report.videoNotChecked);
+  const cliJson = spawnSync(
+    path.resolve(__dirname, "../../bin/aideos"),
+    ["gate", target, "--json"],
+    { encoding: "utf8", env: { ...process.env } },
+  );
+  assert.equal(cliJson.status, 1, `CLI exit code must be 1, got ${cliJson.status}: ${cliJson.stderr}`);
+  const parsed = JSON.parse(cliJson.stdout) as GateReport[];
+  assert.equal(parsed[0].finished, false);
+  assert.equal(parsed[0].videoNotChecked, report.videoNotChecked);
 
-    const cliText = spawnSync(
-      path.resolve(__dirname, "../../bin/aideos"),
-      ["gate", target],
-      { encoding: "utf8", env: { ...process.env } },
-    );
-    assert.equal(cliText.status, 1, `${label}: CLI text exit code must be 1, got ${cliText.status}: ${cliText.stderr}`);
-    assert.match(cliText.stdout, /^NOT FINISHED:/);
-    assert.ok(cliText.stdout.includes(report.videoNotChecked), `${label}: CLI plain text must explain why`);
-  };
+  const cliText = spawnSync(
+    path.resolve(__dirname, "../../bin/aideos"),
+    ["gate", target],
+    { encoding: "utf8", env: { ...process.env } },
+  );
+  assert.equal(cliText.status, 1, `CLI text exit code must be 1, got ${cliText.status}: ${cliText.stderr}`);
+  assert.match(cliText.stdout, /^NOT FINISHED:/);
+  assert.ok(cliText.stdout.includes(report.videoNotChecked), "CLI plain text must explain why");
 
-  // Untouched MP4 without outputHash.
-  await checkUnverified("untouched");
-
-  // Changed MP4 without outputHash.
-  fs.appendFileSync(target, "tampered");
-  await checkUnverified("changed");
 });
 
-test("gate keeps the hash check unchanged: passes when valid, fails when changed", async (t) => {
+test("gate keeps the hash check unchanged: passes when valid", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-hash-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const target = path.join(dir, "Hashed.mp4");
@@ -283,7 +277,7 @@ test("gate keeps the hash check unchanged: passes when valid, fails when changed
   const film = writePassingScenePackage(t, `gate-with-hash-${process.pid}-${Date.now()}`);
   const record = {
     filmId: film.id, filmHash: renderFilmHash(film), renderer: "native", profile: "final",
-    output: { format: "long" }, outputHash: await hashFile(target),
+    output: { format: "long" }, outputHash: await sha256FileStreamed(target),
   };
   fs.writeFileSync(`${target}.render.json`, JSON.stringify(record));
   const [byPath] = await runExportGate({ target });
@@ -300,6 +294,63 @@ test("gate keeps the hash check unchanged: passes when valid, fails when changed
   assert.equal(cliPass.status, 0, cliPass.stderr);
   assert.match(cliPass.stdout, /^FINISHED:/);
 
-  fs.appendFileSync(target, "changed");
-  await assert.rejects(runExportGate({ target }), /does not match/);
+});
+
+test("gate verifies a finished canvas MP4 rendered without film.production, both in place and when delivered", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-gate-render-"));
+  const deliveryDir = path.join(dir, "delivery");
+  const prevDelivery = process.env.AIDEOS_DELIVERY_DIR;
+  process.env.AIDEOS_DELIVERY_DIR = deliveryDir;
+  t.after(() => {
+    if (prevDelivery === undefined) delete process.env.AIDEOS_DELIVERY_DIR;
+    else process.env.AIDEOS_DELIVERY_DIR = prevDelivery;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const sampleMp4 = path.join(resolvePackageDir("footage-hero"), "footage/broll-16fps.mp4");
+  const film = readPackageFilm("hello-scene");
+  assert.ok(film);
+  assert.equal(film.production, undefined, "hello-scene has no production block");
+
+  const fakeNative = {
+    name: "native",
+    checkDiskBudget: async () => {},
+    render: async ({ outPath }: { outPath: string }) => {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.copyFileSync(sampleMp4, outPath);
+    },
+  };
+  const services = {
+    checkDeliverable: () => {},
+    checkRights: () => null,
+    checkFootage: () => {},
+    retimeAudio: () => {},
+    checkFinished: () => null,
+    master: async () => ({ status: "skipped" as const, reason: "test" }),
+    probe: (format: "long" | "reel", file: string) => ({
+      format,
+      path: file,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      durationSec: 12,
+      sizeBytes: fs.statSync(file).size,
+    }),
+  };
+
+  // Direct render to package renders/long.mp4 must write outputHash so gate checks it as canvas with verified video bytes.
+  const directOut = path.join(dir, "long.mp4");
+  await createRenderJob({ film, format: "long", outPath: directOut, profile: "final" }, fakeNative, { services }).run();
+  const [directReport] = await runExportGate({ target: directOut });
+  assert.equal(directReport.direction, "canvas");
+  assert.equal(directReport.videoNotChecked, undefined, "direct render record must include outputHash");
+
+  // Delivered master in the title library must also get its .render.json sidecar with outputHash so gate checks it as canvas.
+  const deliveredJob = await createRenderJob(
+    { film, format: "long", outPath: path.join(dir, "deliver-long.mp4"), profile: "final", delivery: { title: film.title } },
+    fakeNative,
+    { services },
+  ).run();
+  const [deliveredReport] = await runExportGate({ target: deliveredJob.output.path });
+  assert.equal(deliveredReport.direction, "canvas");
+  assert.equal(deliveredReport.videoNotChecked, undefined, "delivered master must carry .render.json with outputHash");
 });

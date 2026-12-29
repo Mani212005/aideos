@@ -12,11 +12,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  trimSilence,
-  splitScriptIntoSegments,
-  buildCaptionsVtt,
-} from "./audio";
+import { splitScriptIntoSegments, buildCaptionsVtt } from "./audio";
+import { trimSilence } from "./pcm";
 import {
   applyEdgeFades,
   assembleSegments,

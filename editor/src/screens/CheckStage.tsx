@@ -7,7 +7,8 @@
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
-import { deliveryGaps } from "../../../backend/deliveryGate";
+import { holdsAnyClip } from "../../../src/dl/footageWiring";
+import { deliveryFixItems } from "../../../backend/deliveryGate";
 import type { CheckResult, CheckView } from "../../../backend/filmAcceptance/checkView";
 import type { ProjectValidation } from "../state/useFilmProject";
 import { useAcceptanceCheck } from "../state/useAcceptanceCheck";
@@ -62,29 +63,9 @@ const RESULT_TEXT_CLASS: Record<CheckResult, string> = {
 export function shotsNeedingFootage(film: Film): number[] {
   const waiting: number[] = [];
   film.shots.forEach((s, i) => {
-    if (s.needsFootage && !s.blocks.some((b) => b.c === "AnalogyInset" && Boolean((b as { src?: string }).src))) waiting.push(i + 1);
+    if (s.needsFootage && !holdsAnyClip(s.blocks)) waiting.push(i + 1);
   });
   return waiting;
-}
-
-/** What the delivery gate says the cut lacks, as fix items: music, sound effects and the end card. The export refuses a film that lacks any of them. */
-function deliveryItems(film: Film, format: "long" | "reel"): FixItem[] {
-  let gaps: ReturnType<typeof deliveryGaps> = [];
-  try {
-    gaps = deliveryGaps(film, format);
-  } catch {
-    // A film the timeline cannot measure has no delivery answer here; the validation item says why.
-    return [];
-  }
-  const items: FixItem[] = [];
-  const sound = gaps.filter((g) => g.requirement !== "end-card").map((g) => g.requirement);
-  if (sound.length > 0) {
-    const text = sound.length === 2 ? "No music or sound effects." : sound[0] === "music" ? "No music." : "No sound effects.";
-    items.push({ id: "sound", text, blocks: true, detail: `aideos design build ${film.id}` });
-  }
-  if (gaps.some((g) => g.requirement === "end-card"))
-    items.push({ id: "end-card", text: "No end card.", blocks: true, detail: "aideos.config.json" });
-  return items;
 }
 
 /** Plural of "shot" with its verb, for example "1 shot needs footage." */
@@ -140,15 +121,15 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         id: "lane",
         text: "Show a visual lane.",
         blocks: true,
-        go: { target: "cut", label: "Cut" },
+        go: { target: "cut", label: "Film" },
       });
-    list.push(...deliveryItems(renderFilm, format));
+    list.push(...deliveryFixItems(renderFilm, format));
     if (!film.voiceover?.src)
       list.push({
         id: "voice",
         text: "No voice.",
         blocks: false,
-        go: { target: "script", label: "Words" },
+        go: { target: "script", label: "Script" },
       });
     const failed = (view?.gates ?? []).filter((g) => g.result === "fail");
     if (failed.length > 0) {
@@ -185,9 +166,6 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
           )}
           <span className="ml-auto font-mono text-xs text-ink-soft">{format === "long" ? "16:9" : "9:16"}</span>
         </div>
-        {view && (view.state === "draft" || view.state === "old") ? (
-          <p className="font-mono text-xs text-ink-soft">aideos all-check {film.id}</p>
-        ) : null}
 
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
           <Panel>

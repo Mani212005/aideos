@@ -98,16 +98,12 @@ pub(crate) fn spec<'a>(
 pub fn measure(request: &MeasureRequest, base: &Path) -> Result<MeasureReport, String> {
     let mut files = Vec::new();
     for f in &request.fonts {
-        let path = if f.path.is_absolute() {
-            f.path.clone()
-        } else {
-            base.join(&f.path)
-        };
+        let path = base.join(&f.path);
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("font {:?}: cannot read {}: {e}", f.id, path.display()))?;
         files.push((f.id.clone(), f.family.clone(), f.weight, bytes));
     }
-    let fonts = Fonts::load(files).map_err(|e| e.0)?;
+    let fonts = Fonts::load(files)?;
     let known = |id: &str| -> Result<(), String> {
         fonts
             .face(id)

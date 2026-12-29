@@ -11,6 +11,14 @@ export interface KnotPoint {
   val: number; // Scalar value (e.g. angle in degrees or position coordinate)
 }
 
+// The knots of a keyed track over a film of `totalFrames` frames, at normalized time, padded flat to both ends of the film.
+export function paddedKnots<K extends { frame: number }>(keys: readonly K[], totalFrames: number, value: (key: K) => number): KnotPoint[] {
+  const knots = keys.map((k) => ({ t: totalFrames > 1 ? k.frame / (totalFrames - 1) : 0, val: value(k) }));
+  if (knots[0].t > 0) knots.unshift({ t: 0, val: knots[0].val });
+  if (knots[knots.length - 1].t < 1) knots.push({ t: 1, val: knots[knots.length - 1].val });
+  return knots;
+}
+
 // Returns the held value when there is nothing to interpolate, or the sorted knots and the index where the segment holding t starts.
 function findSegment(knots: KnotPoint[], t: number): number | { sorted: KnotPoint[]; idx: number } {
   if (knots.length === 0) return 0;

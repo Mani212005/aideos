@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      journeys: ${{ steps.classify.outputs.journeys }}
+      docs_only: ${{ steps.classify.outputs.journeys == 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +72,7 @@ jobs:
         run: pipx install "ruff==${RUFF_VERSION}"
       - name: Restore static tool cache
         id: static-tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /home/runner/.local/aideos-static-tools
           key: static-tools-${{ runner.os }}-${{ runner.arch }}-sc-${{ env.SHELLCHECK_VERSION }}-al-${{ env.ACTIONLINT_VERSION }}
@@ -109,8 +109,12 @@ jobs:
             bun scripts/ci.ts static
           fi
 
+  # Only a successful classification of a docs-only PR can skip the expensive jobs.
+  # A failed changes job or missing output still runs them and all-green checks changes itself.
   rust:
     name: rust
+    needs: changes
+    if: &run_tests ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -145,6 +149,8 @@ jobs:
   # Like the journeys below, each leg runs a disjoint, deterministic share of the test files and checks (scripts/ciJourneyShards.ts).
   unit:
     name: unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -192,6 +198,8 @@ jobs:
 
   lavapipe:
     name: lavapipe
+    needs: changes
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -221,23 +229,28 @@ jobs:
           test -r "$VK_DRIVER_FILES"
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/lavapipe-runtime"
           install -d -m 700 "$XDG_RUNTIME_DIR"
+          # Each test writes its hashes to its own files (one per frame) in this folder, so parallel test output can never be spliced into a hash.
           for run in 1 2; do
-            log="$RUNNER_TEMP/lavapipe-$run.log"
+            export AIDEOS_LAVAPIPE_HASH_DIR="$RUNNER_TEMP/lavapipe-hashes-$run"
+            rm -rf "$AIDEOS_LAVAPIPE_HASH_DIR"
+            mkdir "$AIDEOS_LAVAPIPE_HASH_DIR"
             cargo test --locked --release --manifest-path native/Cargo.toml -p aideos-render \
-              --features wgpu-stage --test golden wgpu_ -- --nocapture 2>&1 | tee "$log"
-            grep '^lavapipe RGBA SHA-256 ' "$log" > "$log.hashes"
+              --features wgpu-stage --test golden wgpu_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/lavapipe-$run.log"
           done
-          diff -u "$RUNNER_TEMP/lavapipe-1.log.hashes" "$RUNNER_TEMP/lavapipe-2.log.hashes"
+          # wgpu_stage_matches_the_cpu_reference: 2 stage packages x 2 formats x 3 frames. A missing hash fails here, as does a different one.
+          for run in 1 2; do
+            count=$(find "$RUNNER_TEMP/lavapipe-hashes-$run" -name '*.sha256' | wc -l)
+            test "$count" -eq 12 || { echo "run $run recorded $count lavapipe hashes, expected 12"; exit 1; }
+          done
+          diff -ru "$RUNNER_TEMP/lavapipe-hashes-1" "$RUNNER_TEMP/lavapipe-hashes-2"
 
   # The journeys run as parallel shards: each leg runs a disjoint, deterministic share of the journey files
   # (scripts/ciJourneyShards.ts), and `needs.journeys.result` below is the aggregate of every leg. fail-fast is off
   # so a failing shard never cancels the others and every shard keeps its own evidence.
   journeys:
     name: journeys (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    # Skipped only when scripts/ciChanges.mjs proves every changed file is outside the journeys (docs, skills, license). Pushes to
-    # main, manual runs and any doubt classify as true. If `changes` fails this job is skipped too and all-green fails.
     needs: changes
-    if: needs.changes.outputs.journeys == 'true'
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -288,9 +301,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One name for branch protection to require: it runs on every pull request and push, and fails if any job above failed or
-  # was cancelled. static, unit, lavapipe and changes must always succeed. journeys (the aggregate of every shard) must succeed too,
-  # unless `changes` classified it as not needed (output "false"): only then is "skipped" accepted.
+  # Branch protection always gets a result. Only the four jobs above may skip for docs.
   all-green:
     name: all-green
     if: always()
@@ -306,19 +317,18 @@ jobs:
           UNIT: ${{ needs.unit.result }}
           LAVAPIPE: ${{ needs.lavapipe.result }}
           JOURNEYS: ${{ needs.journeys.result }}
-          RUN_JOURNEYS: ${{ needs.changes.outputs.journeys }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
-          echo "changes=${CHANGES} static=${STATIC} rust=${RUST} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} (needed: ${RUN_JOURNEYS})"
+          echo "changes=${CHANGES} static=${STATIC} rust=${RUST} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} docs_only=${DOCS_ONLY}"
           failed=0
-          for pair in "changes:${CHANGES}" "static:${STATIC}" "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}"; do
+          for pair in "changes:${CHANGES}" "static:${STATIC}"; do
             [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
           done
-          if [ "${JOURNEYS}" = success ]; then
-            :
-          elif [ "${JOURNEYS}" = skipped ] && [ "${RUN_JOURNEYS}" = false ] && [ "${CHANGES}" = success ]; then
-            echo "journeys skipped: the changes job found nothing it covers"
-          else
-            echo "::error::journeys is ${JOURNEYS}, not success"
-            failed=1
-          fi
+          for pair in "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}" "journeys:${JOURNEYS}"; do
+            if [ "${pair#*:}" = skipped ] && [ "${DOCS_ONLY}" = true ] && [ "${CHANGES}" = success ]; then
+              echo "${pair%%:*} skipped for documentation only"
+              continue
+            fi
+            [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
+          done
           exit "${failed}"

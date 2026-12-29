@@ -1,5 +1,5 @@
 /**
- * File Description: Keeps who does which job: the team of one film in its folder (team.json) and the owner's usual team for every other film (~/.aideos/team.json). A film without a team of its own has the usual one, and before the owner ever chose, one maker does everything. Only the owner's own requests write here; no agent has a tool for it.
+ * File Description: Keeps who does which job: the team of one film in its folder (team.json) and the owner's usual team for every other film (~/.aideos/team.json). A film without a team of its own has the usual one, and before the owner ever chose, one maker does everything and, when the owner uses several, another one checks the film. Only the owner's own requests write here; no agent has a tool for it.
  * Inputs and outputs: a film id and the owner's choice -> the checked team of that film, or a plain sentence saying why it was refused.
  * Used by: backend/team/routes.ts, backend/team/team.test.ts.
  */
@@ -17,10 +17,10 @@ import { JOBS, type FilmTeam, type Seat, type Stops, type Team } from "./types";
 
 /** The owner asked for something that cannot be done; the message is a sentence for them. */
 export class TeamRefusal extends Error {
-  readonly status: 400 | 404;
+  readonly status: 400 | 404 | 409;
 
   // Keeps the HTTP status beside the sentence.
-  constructor(status: 400 | 404, message: string) {
+  constructor(status: 400 | 404 | 409, message: string) {
     super(message);
     this.name = "TeamRefusal";
     this.status = status;
@@ -45,6 +45,8 @@ const STOPS_AT_START: Stops = { afterScript: true, beforeExport: true };
 interface TeamStoreDeps {
   /** Who does everything while the owner chose no team. */
   everyone: () => Seat;
+  /** Who looks at the finished film then, when the owner uses more than one maker: another one than made it. */
+  checker?: (maker: Seat) => Seat | undefined;
   /** Says why a maker cannot take a model or thinking level, or null when it can. */
   refuseChoice: (seat: Seat) => Promise<string | null>;
   usualFile?: string;
@@ -61,10 +63,17 @@ export class TeamStore {
     this.usualFile = deps.usualFile ?? path.join(os.homedir(), ".aideos", "team.json");
   }
 
+  /** The folder of a film the owner has. */
+  folder(film: string): string {
+    return filmFolder(film);
+  }
+
   /** The team of every film that has none of its own. */
   usual(): Team {
     const saved = readTeamFile(this.usualFile, "your usual team");
-    return saved?.team ?? oneForEverything(this.deps.everyone());
+    if (saved?.team) return saved.team;
+    const maker = this.deps.everyone();
+    return { ...oneForEverything(maker), review: this.deps.checker?.(maker) ?? maker };
   }
 
   /** The team of a film and where it waits for the owner. */

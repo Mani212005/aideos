@@ -10,21 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { startEditor } from "./testSupport/studioDriver";
-import { FILMS_DIR, readActiveFilmSource, restoreActiveFilmSource } from "./pipeline/filmStore";
-import { encodeWav } from "./pcm";
+import { ensureFixtureAudio } from "./testSupport/fixtureAudio";
 
 const FILM_ID = "asset-guard-live";
-const FIXTURE_AUDIO = path.resolve(process.cwd(), "test_fixtures", "test_audio.wav");
-
-/** Makes sure the real audio file the accepted save points at exists, since *.wav is gitignored and only audio.test.ts would otherwise create it. */
-function ensureFixtureAudio(): void {
-  if (fs.existsSync(FIXTURE_AUDIO)) return;
-  fs.mkdirSync(path.dirname(FIXTURE_AUDIO), { recursive: true });
-  const sampleRate = 48000;
-  const samples = new Float32Array(sampleRate * 2);
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.5;
-  fs.writeFileSync(FIXTURE_AUDIO, encodeWav(samples, sampleRate));
-}
 
 /** A minimal valid film whose one audio clip points at `src`. */
 function filmWithAudio(src: string) {
@@ -48,7 +36,6 @@ function filmWithAudio(src: string) {
 test("Live Studio save refuses a film that names a missing media file and saves one that names a real file", async () => {
   ensureFixtureAudio();
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-save-assets-"));
-  const activeFilmBefore = readActiveFilmSource();
   const server = await startEditor(videosDir);
   const origin = new URL(server.url).origin;
   const save = (film: unknown) =>
@@ -63,13 +50,22 @@ test("Live Studio save refuses a film that names a missing media file and saves 
     assert.match(body.error, /never-uploaded-xyz\.wav/);
     assert.equal(fs.existsSync(path.join(videosDir, FILM_ID, "film.json")), false, "a refused save writes no film.json");
 
-    const accepted = await save(filmWithAudio("test_fixtures/test_audio.wav"));
+    const accepted = await save(filmWithAudio("backend/testSupport/fixtures/test_audio.wav"));
     assert.equal(accepted.status, 200, `the same film with a real file saves (server log: ${server.log().slice(-500)})`);
-    assert.equal(fs.existsSync(path.join(videosDir, FILM_ID, "film.json")), true);
+    const manifest = path.join(videosDir, FILM_ID, "film.json");
+    assert.equal(fs.existsSync(manifest), true);
+    const saved = await accepted.json() as { file: string };
+    assert.equal(path.resolve(__dirname, "..", saved.file), manifest);
+    fs.rmSync(manifest);
+    const films = await fetch(new URL("/api/films", server.url));
+    assert.ok(!(await films.json() as string[]).includes(FILM_ID));
+    assert.equal((await fetch(new URL(`/api/films/${FILM_ID}`, server.url))).status, 404);
+    const select = await fetch(new URL("/api/active-film", server.url), {
+      method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ id: FILM_ID }),
+    });
+    assert.equal(select.status, 404);
   } finally {
     server.stop();
-    restoreActiveFilmSource(activeFilmBefore);
-    fs.rmSync(path.join(FILMS_DIR, `${FILM_ID}.ts`), { force: true });
     fs.rmSync(videosDir, { recursive: true, force: true });
   }
 });

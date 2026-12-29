@@ -1,7 +1,7 @@
 /**
  * File Description: Derives the local release channel from Git rather than a configurable label.
  * Inputs and outputs: checkout directory -> channel, release tag, commit, dirty state, default port and the channel banner text.
- * Used by: scripts/release.ts, scripts/channel.ts, backend/cli.ts (the channel banner of a backend command) and editor/vite.config.ts.
+ * Used by: scripts/release.ts, scripts/channel.ts, backend/cli.ts (the channel banner of a backend command), editor/vite.config.ts and backend/server/studioServer.ts.
  */
 
 import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";

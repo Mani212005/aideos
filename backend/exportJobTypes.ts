@@ -21,10 +21,9 @@ export interface ExportJobSnapshot {
   /** Delivered length of the exported format, end card included. */
   durationInFrames: number;
   status: ExportStatus;
-  /** Whole-job progress from 0 to 1, from rendered and encoded frame counts. */
+  /** Whole-job progress from 0 to 1, from drawn frame counts. */
   progress: number;
   renderedFrames: number;
-  encodedFrames: number;
   /** Frames the renderer reported, or 0 until its first progress line. */
   totalFrames: number;
   filename: string;

@@ -1,10 +1,10 @@
 /**
  * File Description: Deterministic phrase splitting with placement fixed at the first spoken word.
  * Inputs and outputs: caption words, placement lookup and measured word widths -> timed two-line phrases.
- * Used by: KineticSubtitles and caption placement tests.
+ * Used by: KineticSubtitles, caption placement tests, and src/dl/delivery.ts, src/dl/endCardLayout.ts and backend/renderIr/emitCaptions.ts (the CaptionWord type of the end card line).
  */
 export interface CaptionWord { text: string; startFrame: number; endFrame: number }
-import type { CaptionPlacement } from "./schema";
+import type { CaptionPlacement, CaptionSize } from "./schema";
 import { resolveCaptionCardWidth, type CaptionFormat } from "./captionPlacement";
 export type CaptionPhrase = {
   startIndex: number;
@@ -70,30 +70,34 @@ export function buildCaptionPhrases({
   fps,
   width,
   format = "long",
+  size = "usual",
   placementAt,
   measure,
 }: {
   words: CaptionWord[];
   fps: number;
-  fontSize: number;
   width: number;
   format?: CaptionFormat;
+  size?: CaptionSize;
   placementAt: (frame: number) => CaptionPlacement & { source?: "shot" | "film" | "default" };
   measure: (text: string) => number;
 }): CaptionPhrase[] {
+  const resized = size !== "usual";
   const phrases: CaptionPhrase[] = [];
   let start = 0;
   while (start < words.length) {
     const placement = placementAt(words[start].startFrame);
     const card = resolveCaptionCardWidth(placement, width, format);
     const customWidth = card.fixed;
-    const enforceTwoLines = customWidth || format === "reel";
+    const enforceTwoLines = resized || customWidth || format === "reel";
     const inner = card.innerWidth;
     let end = start;
     while (end + 1 < words.length && end - start < 6) {
       const word = words[end];
+      const measured = Number.isFinite(measure(word.text)) && Number.isFinite(measure(words[end + 1].text));
       if (
-        customWidth &&
+        (resized || customWidth) &&
+        measured &&
         (fitCaptionWordToRow(word.text, inner, measure).maxWidth !== undefined ||
           fitCaptionWordToRow(words[end + 1].text, inner, measure).maxWidth !== undefined)
       )
@@ -105,8 +109,7 @@ export function buildCaptionPhrases({
         break;
       if (
         enforceTwoLines &&
-        Number.isFinite(measure(word.text)) &&
-        Number.isFinite(measure(words[end + 1].text)) &&
+        measured &&
         captionWordRows(words.slice(start, end + 2), inner, measure).length > 1
       )
         break;
@@ -120,7 +123,7 @@ export function buildCaptionPhrases({
       endFrame: chunk[chunk.length - 1].endFrame + Math.round(fps * 0.25),
       words: chunk,
       placement,
-      unfittableWords: customWidth
+      unfittableWords: customWidth && !resized
         ? chunk.filter(
             (word) => fitCaptionWordToRow(word.text, inner, measure).kind === "unfittable",
           )
@@ -130,7 +133,7 @@ export function buildCaptionPhrases({
   }
   for (let i = 0; i < phrases.length - 1; i++) {
     if (
-      phrases[i].placement.source !== "default" ||
+      resized || phrases[i].placement.source !== "default" ||
       phrases[i + 1].placement.source !== "default"
     ) {
       phrases[i].endFrame = Math.min(

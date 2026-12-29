@@ -19,30 +19,20 @@ import {
   countLexiconTermsInScript,
   DEFAULT_PRONUNCIATION_LEXICON,
   lexiconFingerprint,
-  mergePronunciationLexicon,
   PRONUNCIATION_CHECK_ENV,
   PronunciationAsrUnavailableError,
   PronunciationCheckError,
-  stripSpokenMarkup,
   toSpokenForm,
   verifyPronunciationTranscript,
-  type PronunciationEntry,
 } from "./narrationPronunciation";
+import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { lexiconVoiceKey, lineVoiceKey, produceAudioPipeline } from "./audio";
 import { pacedVoiceKey, unpacedVoiceKey } from "./voiceLines";
-import { PCM_SAMPLE_RATE, type TtsBackend } from "./tts";
+import type { TtsBackend } from "./tts";
 import { spawnSyncBounded } from "./proc";
+import { steadyTone } from "./testSupport/speechTone";
 
 const TRANSCRIBE_SCRIPT = path.join(__dirname, "narrationTranscribe.py");
-
-// Builds a steady non-silent synthetic speech buffer so produceAudioPipeline's flow check passes cleanly.
-function steadyTone(seconds = 1.4): Float32Array {
-  const out = new Float32Array(Math.round(seconds * PCM_SAMPLE_RATE));
-  for (let i = 0; i < out.length; i++) {
-    out[i] = 0.2 * Math.sin((2 * Math.PI * 210 * i) / PCM_SAMPLE_RATE);
-  }
-  return out;
-}
 
 // Decision 2026-11-28 (owner feedback): convert brand and technical names to spoken form for TTS without altering captions or script text.
 test("toSpokenForm: rewrites brand, AI, hardware and Riemann names in a single pass while preserving possessives and inline overrides", () => {
@@ -123,7 +113,7 @@ test("produceAudioPipeline: speaks lexicon spoken forms, preserves written capti
     maxChars: 1800,
     async synthesize(text) {
       spokenSentToTts.push(text);
-      return steadyTone(1.5);
+      return steadyTone(1.5, 0.2, 210);
     },
   };
   const line = "Companies like OpenAI and Anthropic train models on H100 GPUs.";
@@ -167,15 +157,14 @@ test("produceAudioPipeline: speaks lexicon spoken forms, preserves written capti
     );
 
     // Changing a lexicon entry changes lineVoiceKey so stale cached recordings are never reused.
-    const custom: PronunciationEntry[] = [
-      { written: "OpenAI", spoken: "Open A I", acceptedHeard: ["openai", "open ai", "open a i"] },
-    ];
-    const merged = mergePronunciationLexicon(custom);
-    assert.notEqual(lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON), lexiconFingerprint(merged));
-    assert.notEqual(lineVoiceKey(backend, 1), lineVoiceKey(backend, 1, undefined, merged));
+    const changed = DEFAULT_PRONUNCIATION_LEXICON.map((entry) =>
+      entry.written === "OpenAI" ? { ...entry, spoken: "Open A I" } : entry,
+    );
+    assert.notEqual(lexiconFingerprint(DEFAULT_PRONUNCIATION_LEXICON), lexiconFingerprint(changed));
+    assert.notEqual(lineVoiceKey(backend, 1), lineVoiceKey(backend, 1, undefined, changed));
     // The Studio keys its line recordings the same way and can still recover the plain voice from a recorded key.
-    assert.notEqual(lexiconVoiceKey("vcd:v:auto", DEFAULT_PRONUNCIATION_LEXICON), lexiconVoiceKey("vcd:v:auto", merged));
-    assert.equal(unpacedVoiceKey(pacedVoiceKey(lexiconVoiceKey("vcd:v:auto", merged), 1.2)), "vcd:v:auto");
+    assert.notEqual(lexiconVoiceKey("vcd:v:auto", DEFAULT_PRONUNCIATION_LEXICON), lexiconVoiceKey("vcd:v:auto", changed));
+    assert.equal(unpacedVoiceKey(pacedVoiceKey(lexiconVoiceKey("vcd:v:auto", changed), 1.2)), "vcd:v:auto");
     assert.equal(unpacedVoiceKey("vcd:v:auto"), "vcd:v:auto");
   } finally {
     fs.rmSync(pkg, { recursive: true, force: true });
@@ -191,7 +180,7 @@ test("produceAudioPipeline: AlphaGo and Lee Sedol use spoken forms, preserve cap
     maxChars: 1800,
     async synthesize(text) {
       spokenSentToTts.push(text);
-      return steadyTone(1.5);
+      return steadyTone(1.5, 0.2, 210);
     },
   };
   const line = "DeepMind's AlphaGo faced Lee Sedol in Go, and CASP14 cited Erd\u0151s.";

@@ -1,6 +1,6 @@
 /**
  * File Description: Audio library loader, item hashing, cache management, fetcher and verifier.
- * Inputs and outputs: audio/library.json and cache paths -> fetched and verified audio assets in .audio-library.
+ * Inputs and outputs: src/dl/audio/library.json and cache paths -> fetched and verified audio assets in .audio-library.
  * Used by: backend/audioLibrary/cli.ts, backend/defaultSoundtrack.ts, backend/masterAudio.ts, backend/designCheck/soundtrack.ts, backend/designSpec/brief.ts, backend/designSpec/soundtrack.ts, backend/designSpec/soundtrackStudio.ts, backend/server/routes/media.ts, scripts/release.ts.
  */
 
@@ -16,6 +16,7 @@ import { overrideSoundtrackLibrary } from "../../src/dl/audio/sectionMixer";
 import { audioItemIdSchema, parseAudioLibrary, type AudioItem, type AudioLibrary } from "./schema";
 import { fetchWithin, HttpDeadlineError, HTTP_DEADLINES, readWithin, startDeadline } from "../httpDeadline";
 import { execFileSyncBounded } from "../proc";
+import { sha256File } from "../sha256";
 
 export type AudioItemStatus = "valid" | "missing" | "mismatch" | "unavailable";
 
@@ -70,10 +71,10 @@ export interface AudioLibraryFetchReport {
   results: AudioFetchItemResult[];
 }
 
-// Resolves the default path to the committed audio/library.json file; AIDEOS_AUDIO_LIBRARY points tests at a synthetic manifest instead.
+// Resolves the default path to the committed src/dl/audio/library.json file; AIDEOS_AUDIO_LIBRARY points tests at a synthetic manifest instead.
 export function getDefaultLibraryPath(): string {
   const override = environment.AIDEOS_AUDIO_LIBRARY?.trim();
-  return override ? path.resolve(override) : path.resolve(getProjectRoot(), "audio/library.json");
+  return override ? path.resolve(override) : path.resolve(getProjectRoot(), "src/dl/audio/library.json");
 }
 
 // A test-only AIDEOS_AUDIO_LIBRARY manifest also replaces the one the browser-safe mixer resolves items from, in every Node process that loads this module.
@@ -81,7 +82,7 @@ if (environment.AIDEOS_AUDIO_LIBRARY?.trim()) {
   overrideSoundtrackLibrary(JSON.parse(fs.readFileSync(path.resolve(environment.AIDEOS_AUDIO_LIBRARY), "utf8")));
 }
 
-// Loads and validates audio/library.json from disk.
+// Loads and validates src/dl/audio/library.json from disk.
 export function loadAudioLibrary(): AudioLibrary {
   const filePath = getDefaultLibraryPath();
   if (!fs.existsSync(filePath)) {
@@ -111,75 +112,53 @@ export function getAudioItemCachePath(item: Pick<AudioItem, "id" | "url" | "arch
   return path.join(getAudioLibraryCacheDir(), getAudioItemFilename(item));
 }
 
-// Computes the lowercase SHA256 hex digest of a file on disk.
-export function computeFileSha256(filePath: string): string {
-  const hash = crypto.createHash("sha256");
-  const buffer = fs.readFileSync(filePath);
-  hash.update(buffer);
-  return hash.digest("hex");
-}
-
 // Verifies a single audio item against the cache on disk.
 export function verifyAudioItem(item: AudioItem): AudioItemVerifyResult {
   const filename = getAudioItemFilename(item);
   const filePath = getAudioItemCachePath(item);
+  const base = { id: item.id, kind: item.kind, title: item.title, filename, durationSec: item.durationSec };
+  const { sha256: expectedSha256, bytes: expectedBytes } = item;
 
   if (!fs.existsSync(filePath)) {
     if (item.url === null) {
       return {
-        id: item.id,
-        kind: item.kind,
-        title: item.title,
-        filename,
-        durationSec: item.durationSec,
+        ...base,
         status: "unavailable",
-        expectedSha256: item.sha256,
-        expectedBytes: item.bytes,
+        expectedSha256,
+        expectedBytes,
         message: "Manual item not yet imported into cache",
       };
     }
     return {
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      filename,
-      durationSec: item.durationSec,
+      ...base,
       status: "missing",
-      expectedSha256: item.sha256,
-      expectedBytes: item.bytes,
+      expectedSha256,
+      expectedBytes,
       message: "File missing from cache",
     };
   }
 
   const stat = fs.statSync(filePath);
-  const actualSha256 = computeFileSha256(filePath);
+  const actualSha256 = sha256File(filePath);
 
-  if (actualSha256 !== item.sha256) {
+  if (actualSha256 !== expectedSha256) {
     return {
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      filename,
-      durationSec: item.durationSec,
+      ...base,
       status: "mismatch",
-      expectedSha256: item.sha256,
+      expectedSha256,
       actualSha256,
-      expectedBytes: item.bytes,
+      expectedBytes,
       actualBytes: stat.size,
-      message: `SHA256 mismatch (expected ${item.sha256.slice(0, 16)}..., got ${actualSha256.slice(0, 16)}...)`,
+      message: `SHA256 mismatch (expected ${expectedSha256.slice(0, 16)}..., got ${actualSha256.slice(0, 16)}...)`,
     };
   }
 
   return {
-    id: item.id,
-    kind: item.kind,
-    title: item.title,
-    filename,
-    durationSec: item.durationSec,
+    ...base,
     status: "valid",
-    expectedSha256: item.sha256,
+    expectedSha256,
     actualSha256,
-    expectedBytes: item.bytes,
+    expectedBytes,
     actualBytes: stat.size,
   };
 }
@@ -281,9 +260,9 @@ export async function fetchAudioItem(
   const filename = getAudioItemFilename(item);
   const targetPath = path.join(cacheDir, filename);
 
-  // Check if file is already present with matching hash
-  if (fs.existsSync(targetPath) && !options.force) {
-    const existingSha256 = computeFileSha256(targetPath);
+  // Check if file is already present with matching hash (a manual item cannot be fetched again, so --force does not reach it)
+  if (fs.existsSync(targetPath) && (!options.force || item.url === null)) {
+    const existingSha256 = sha256File(targetPath);
     if (existingSha256 === item.sha256) {
       return {
         id: item.id,
@@ -298,19 +277,6 @@ export async function fetchAudioItem(
 
   // Handle manual items where url is null
   if (item.url === null) {
-    if (fs.existsSync(targetPath)) {
-      const existingSha256 = computeFileSha256(targetPath);
-      if (existingSha256 === item.sha256) {
-        return {
-          id: item.id,
-          filename,
-          status: "skipped",
-          bytes: item.bytes,
-          sha256: item.sha256,
-          message: "manual item already present in cache",
-        };
-      }
-    }
     return {
       id: item.id,
       filename,
@@ -350,7 +316,7 @@ export async function fetchAudioItem(
       throw new Error(`Failed to download audio item ${item.id} from ${item.url}`);
     }
 
-    const downloadedSha256 = computeFileSha256(tempPath);
+    const downloadedSha256 = sha256File(tempPath);
     if (downloadedSha256 !== item.sha256) {
       throw new Error(
         `SHA256 mismatch for "${item.id}": expected ${item.sha256}, got ${downloadedSha256}`
@@ -470,7 +436,7 @@ export function importManualAudioItem(
     throw new Error(`Source audio file not found: ${resolvedSource}`);
   }
 
-  const fileSha256 = computeFileSha256(resolvedSource);
+  const fileSha256 = sha256File(resolvedSource);
   if (item.sha256 && fileSha256 !== item.sha256) {
     throw new Error(
       `SHA256 mismatch for manual item "${id}": expected ${item.sha256}, got ${fileSha256}`

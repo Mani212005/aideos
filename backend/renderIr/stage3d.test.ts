@@ -10,7 +10,7 @@ import { BoxGeometry, DoubleSide, Group, type Light, Mesh, MeshBasicMaterial, Me
 import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
 import { emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
 import { decodeMesh } from "./mesh";
-import { RENDER_IR_VERSION_2, RENDER_IR_VERSION_13, type MeshAsset, type Stage3dNode } from "./schema";
+import { stageIr } from "../testSupport/stageIr";
 import { poseStage3d, worldVertices } from "./stage3d";
 import { parseRenderIr } from "./validate";
 
@@ -66,28 +66,6 @@ function buildPropFixture(): { entry: StageObjectEntry; meshes: Mesh[]; dispose:
   };
 }
 
-/** Wraps an emitted stage3d node and mesh asset in a minimal valid Render IR document. */
-function wrapIr(node: Stage3dNode, mesh: MeshAsset, durationFrames: number, lit = false) {
-  return {
-    schema: lit ? RENDER_IR_VERSION_13 : RENDER_IR_VERSION_2,
-    film: { id: "prop-stage-test", fps: 30, durationFrames },
-    scene: { width: 1920, height: 1920 },
-    formats: { long: { width: 1920, height: 1080 }, reel: { width: 1080, height: 1920 } },
-    background: "#0B0D10",
-    assets: [mesh],
-    camera: {
-      centerX: [{ frame: 0, value: 960 }],
-      centerY: [{ frame: 0, value: 960 }],
-      zoom: [{ frame: 0, value: 1 }],
-      rotation: [{ frame: 0, value: 0 }],
-    },
-    ...(lit ? { underlay: [] } : {}),
-    stage: [node],
-    overlay: [],
-    audio: [],
-  };
-}
-
 test("cel stage helpers build the three-band ramp, normal-extruded ink outline and key/fill lights", () => {
   const ramp = celRamp();
   const ink = inkMaterial(0.05, 0x112233);
@@ -110,7 +88,7 @@ test("a 3D prop stage emits a valid aideos.render/2 document with toon, ink, bas
   const fixture = buildPropFixture();
   try {
     const emitted = emitStage3dObjects([fixture.entry], 6);
-    const doc = wrapIr(emitted.node, emitted.mesh, 6);
+    const doc = stageIr(emitted.node, emitted.mesh, 6);
     const parsed = parseRenderIr(JSON.stringify(doc));
     assert.ok(parsed.ok, JSON.stringify(parsed.ok ? "" : parsed.error));
     assert.deepEqual(parsed.ir, doc);
@@ -182,7 +160,7 @@ test("a 3D prop stage with the opt-in lit look emits a valid aideos.render/13 do
       toneMapping: "aces-filmic",
       exposure: 1.1,
     });
-    const doc = wrapIr(emitted.node, emitted.mesh, 4, true);
+    const doc = stageIr(emitted.node, emitted.mesh, 4, true);
     const parsed = parseRenderIr(JSON.stringify(doc));
     assert.ok(parsed.ok, JSON.stringify(parsed.ok ? "" : parsed.error));
   } finally {

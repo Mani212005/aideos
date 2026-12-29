@@ -1,0 +1,76 @@
+/**
+ * File Description: What the owner's yes to a script means at this moment: which words it belongs to, and what is missing before the team may go on. The team never makes a voice; the owner reads the words and starts it, or records it.
+ * Inputs and outputs: a film -> the mark of its script, whether the voice says it, and what the owner does first.
+ * Used by: backend/team/teamRunner.ts, backend/server/routes/scripts.ts.
+ */
+
+import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
+import { readScriptText } from "../narrationLog";
+import { linesToRecord, ownVoiceState } from "../ownVoice";
+import { packageDir, readPackageFilm } from "../pipeline/filmStore";
+import { isDesigned } from "../scriptToFilm";
+import { hasVoice, unspokenLines } from "../spokenLine";
+import { scriptLines } from "../storyScript";
+import type { ScriptStop } from "./types";
+import { sha256Hex } from "../sha256";
+
+/** What the owner is asked, by what has to come before the yes. */
+const QUESTION: Record<ScriptStop["needs"], string> = {
+  voice: "The script is ready. Read it, and make the voice when you like the words; then the team goes on. Or say what should change.",
+  recording: "The script is ready. Your own voice speaks this film, so please record these lines; then the team goes on. Or say what should change.",
+  nothing: "The script is ready. Shall the team go on with it, or what should change?",
+};
+const RECORDED = "You have recorded this film. Take your recording, and the team goes on with it.";
+const OFFERED = "New words wait in the chat, each with its own button. When you have decided, shall the team go on, or what should change?";
+
+/** The mark of the words of a script. The page that shows them carries it back with the owner's yes. */
+export function scriptMark(script: string): string {
+  return sha256Hex(script).slice(0, 16);
+}
+
+/** Looks how the script of a film stands now. */
+export function scriptStop(filmId: string): ScriptStop {
+  const pkgDir = packageDir(filmId), film = readPackageFilm(filmId), script = readScriptText(pkgDir);
+  const rev = scriptMark(script);
+  const hasDesign = film !== null && isDesigned(film);
+  // Without a film there is only an idea, and a film that asked for no voice waits for none.
+  if (!film || film.production?.voice === "off") return { rev, needs: "nothing", hasDesign, spoken: false };
+  const waiting = recordedTakes(pkgDir), takes = waiting.length ? { takes: waiting } : {};
+  const voiced = hasVoice(filmId), unspoken = voiced ? unspokenLines(filmId) : [], spoken = voiced && unspoken.length === 0;
+  if (ownVoiceState(pkgDir) || film.production?.narrator === "owner") {
+    const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
+    if (spoken && lines.length === 0) return { rev, needs: "nothing", hasDesign, spoken };
+    return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes };
+  }
+  return spoken ? { rev, needs: "nothing", hasDesign, spoken } : { rev, needs: "voice", hasDesign, spoken, ...(unspoken.length ? { lines: unspoken } : {}), ...takes };
+}
+
+/** The question that belongs to it. */
+export function scriptQuestion({ needs, spoken, takes }: ScriptStop): string {
+  if (takes) return RECORDED;
+  return needs === "nothing" && spoken ? OFFERED : QUESTION[needs];
+}
+
+/** What a Lead has to know about recordings that wait, so it never asks for what is there already; empty when none do. */
+export function recordingsNote(filmId: string): string {
+  const { takes } = scriptStop(filmId);
+  if (!takes) return "";
+  const list = takes.map(({ at, sec, heard }) => `- ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, ${sec} seconds${heard ? `, begins "${heard}"` : ""}`).join("\n");
+  return `The owner has recorded this film already. These recordings are here and no voice of the film uses them yet, newest first:\n${list}\nNever ask them to record again, and do not have the words written again unless they ask for other words. When you end your turn, the Studio shows them these recordings in this conversation with a button that takes one; you are called again when the film speaks with it. Until then nobody draws or moves anything.`;
+}
+
+/** Why the owner's yes cannot count, in a sentence, or null when it does. `asked` is what the owner was shown, `read` the mark of the words they said yes to. */
+export function refuseYes(asked: ScriptStop, now: ScriptStop, read: string | undefined): string | null {
+  // In a film that is spoken already, only the owner's own buttons change the words.
+  const ownDecision = asked.needs === "nothing" && asked.spoken && now.spoken;
+  if (read !== now.rev && !ownDecision) return "The words changed since you read them. Please read them again.";
+  if (now.needs === "voice") return now.lines ? `The voice of this film does not say this yet: ${named(now.lines)}. Make the voice again, then the team goes on.` : "This film has no voice yet. Make the voice first, then the team goes on.";
+  if (now.needs === "recording") return `Your recording does not say this yet: ${named(now.lines ?? [])}. Record it first, then the team goes on.`;
+  return null;
+}
+
+// Names lines in a sentence, the long ones cut.
+function named(lines: string[]): string {
+  const some = lines.slice(0, 3).map((line) => `"${line.length > 90 ? `${line.slice(0, 87).trimEnd()}...` : line}"`).join(", ");
+  return lines.length > 3 ? `${some} and ${lines.length - 3} more` : some;
+}

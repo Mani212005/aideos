@@ -10,10 +10,10 @@
  * Used by: backend/audio.ts (produceAudioPipeline), backend/narrationTakes.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import type { LineAudio } from "./voiceLines";
 import { longestSilenceSec, trimSilence } from "./pcm";
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
+import { sha256Hex } from "./sha256";
 
 /** One take as a synthesizer returns it: the audio and, when the voice service reports one, its own naturalness score in 0..1. */
 export interface TakeResult {
@@ -174,7 +174,7 @@ export function assertValidSelector(selector: TakeSelector): void {
  */
 export function takeSelectorKey(selector: TakeSelector): string {
   const policy = JSON.stringify([selector.maxTakes, selector.acceptScore, selector.minScore, selector.gates, selector.scorer?.id ?? null, selector.scorer?.version ?? null]);
-  const hash = createHash("sha256").update(policy).digest("hex").slice(0, 8);
+  const hash = sha256Hex(policy).slice(0, 8);
   return `${selector.id}.${hash}`;
 }
 

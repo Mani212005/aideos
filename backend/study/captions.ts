@@ -10,6 +10,7 @@
 import { spawnSyncBounded } from "../proc";
 import { analyzeSample, captionRegion, ocrCaptionRegion, type OcrWord } from "../review/ocr";
 import { streamSampleFrames } from "../review/media";
+import { histogramQuantile, inkAgainst } from "../review/pixels";
 import type { VideoFacts } from "../review/types";
 import { resolveMetric } from "./agreement";
 import { STUDY, type Metric, type NotMeasured } from "./types";
@@ -43,15 +44,7 @@ export function bandHasInk(gray: Uint8Array, width: number, height: number): boo
     }
   }
   if (n === 0) return false;
-  let seen = 0;
-  let median = 128;
-  for (let v = 0; v < 256; v++) {
-    seen += bins[v];
-    if (seen >= n / 2) { median = v; break; }
-  }
-  let ink = 0;
-  for (let v = 0; v < 256; v++) if (Math.abs(v - median) > STUDY.captions.inkLevels) ink += bins[v];
-  const share = ink / n;
+  const share = inkAgainst(bins, n, histogramQuantile(bins, n, 0.5), STUDY.captions.inkLevels);
   return share >= STUDY.captions.inkShareMin && share <= STUDY.captions.inkShareMax;
 }
 

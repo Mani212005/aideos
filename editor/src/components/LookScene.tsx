@@ -18,7 +18,6 @@ export interface LookSceneProps {
   onShotChange: (id: string) => void;
 }
 
-/** The chosen scene as a looping picture. */
 export function LookScene({ film, shotId, onShotChange }: LookSceneProps) {
   const timeline = useMemo(() => {
     try {

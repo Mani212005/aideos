@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { hashFileOrNull } from "../filmAcceptance/store";
-import { FILM_ID } from "../pipeline/generatedFiles";
+import { SAFE_ID as FILM_ID } from "../studioRequest";
 
 /** The owner's decision after watching a film. */
 export type OwnerVerdictDecision = "publish" | "publish-after-fixes" | "reject";

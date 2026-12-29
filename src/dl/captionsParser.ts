@@ -1,12 +1,13 @@
 /**
  * File Description: Synchronizes speech audio (.wav) and script (.vtt) with Remotion frame rates, generating word-level timestamps and kinetic display phrases.
  * Inputs and outputs: WebVTT caption string and FPS -> parsed CaptionWord list with frame-level timing.
- * Used by: src/dl/convertFilm.ts, backend/renderIr/emit.ts, backend/designCheck/captionPlacement.ts, backend/designSpec/compile.ts, editor/src/screens/EditStage.tsx, editor/src/components/captions/captionWordEdit.ts, backend/captionsParser.test.ts.
+ * Used by: src/dl/convertFilm.ts, src/dl/scene/followCut.ts, backend/renderIr/emitCaptions.ts, backend/designCheck/captionPlacement.ts, backend/designSpec/compile.ts, editor/src/screens/EditStage.tsx, editor/src/components/captions/captionWordEdit.ts, backend/captionsParser.test.ts.
  */
 
 import { DEFAULT_FPS } from "./defaults";
 
 import type { Film } from "./schema";
+import { filmCaptionsOff } from "./productionControls";
 import type { CaptionWord } from "./captionPhrases";
 
 // Parses timestamp format "00:01:23.456" or "01:23.456" into total fractional seconds.
@@ -138,7 +139,7 @@ export function generateWordsFromFilm(film: CaptionSourceFilm): CaptionWord[] {
 
 // Returns the shared enabled caption track for preview and export.
 export function captionWordsForFilm(film: Film): CaptionWord[] {
-  return film.subtitles === false || film.captions === "off" ? [] : generateWordsFromFilm(film);
+  return filmCaptionsOff(film) ? [] : generateWordsFromFilm(film);
 }
 
 // Formats numeric seconds into standard HH:MM:SS.mmm WebVTT timecode string.
@@ -148,6 +149,11 @@ function formatVttTime(seconds: number): string {
   const s = Math.floor(seconds % 60);
   const ms = Math.floor((seconds % 1) * 1000);
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+}
+
+// Writes cues as WebVTT text, each time rounded to a thousandth of a second.
+export function cuesToVtt(cues: readonly VttCue[]): string {
+  return ["WEBVTT", ...cues.map((cue) => `${formatVttTime(cue.startSec + 0.0005)} --> ${formatVttTime(cue.endSec + 0.0005)}\n${cue.text}`)].join("\n\n");
 }
 
 // Converts structured CaptionWord array into standard WebVTT cue string.

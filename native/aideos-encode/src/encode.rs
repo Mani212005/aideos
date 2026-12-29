@@ -6,7 +6,7 @@ use crate::audio::{mix_plan_cancellable, write_wav_f32, AudioError, AudioPlan, S
 use crate::frames::{
     Fps, FrameSource, FrameSpec, Pattern, PixelFormat, SourceError, SyntheticSource,
 };
-use crate::probe::probe_cancellable;
+use crate::probe::{is_cancelled, probe_cancellable};
 use crate::profile::{Backend, BackendChoice, Profile, AUDIO_BITRATE, VAAPI_QP, X264_CRF};
 use crate::tools::Tools;
 use serde::Serialize;
@@ -367,11 +367,7 @@ fn run_ffmpeg(
     let mut frame = vec![0u8; spec.frame_bytes()];
     let mut failure: Option<EncodeError> = None;
     for done in 0..spec.frame_count {
-        if opts
-            .cancel
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-        {
+        if is_cancelled(opts.cancel.as_deref()) {
             failure = Some(EncodeError::Cancelled);
             break;
         }
@@ -405,12 +401,7 @@ fn run_ffmpeg(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if failure.is_some()
-                    || opts
-                        .cancel
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-                {
+                if failure.is_some() || is_cancelled(opts.cancel.as_deref()) {
                     if failure.is_none() {
                         failure = Some(EncodeError::Cancelled);
                     }
@@ -462,10 +453,7 @@ fn probe_backend_cancellable(
     backend: Backend,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(), String> {
-    if cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
+    if is_cancelled(cancel.as_deref()) {
         return Err("the encode was cancelled".to_string());
     }
     let spec = FrameSpec {
@@ -517,27 +505,14 @@ fn probe_backend_cancellable(
     Ok(())
 }
 
-/// Decides which encoder runs: software for a final export, otherwise a hardware encoder that passes the probe, otherwise software with the reason recorded.
+/// Decides which encoder runs: software for a final export, otherwise a hardware encoder that passes the probe, otherwise software with the reason recorded. The probe process can be cancelled through `cancel`.
 pub fn resolve_backend(
-    tools: &Tools,
-    profile: Profile,
-    choice: BackendChoice,
-) -> Result<(Backend, Option<String>), EncodeError> {
-    resolve_backend_cancellable(tools, profile, choice, None)
-}
-
-/// Resolves a backend while allowing the probe process to be cancelled.
-fn resolve_backend_cancellable(
     tools: &Tools,
     profile: Profile,
     choice: BackendChoice,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(Backend, Option<String>), EncodeError> {
-    let cancelled = || {
-        cancel
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    };
+    let cancelled = || is_cancelled(cancel.as_deref());
     if cancelled() {
         return Err(EncodeError::Cancelled);
     }
@@ -597,25 +572,8 @@ pub fn encode(
     let started = Instant::now();
     let spec = source.spec();
     spec.validate()?;
-    if opts
-        .cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
-        return Err(EncodeError::Cancelled);
-    }
     let (backend, fallback_reason) =
-        resolve_backend_cancellable(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
-    if opts
-        .cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
-        return Err(EncodeError::Cancelled);
-    }
-    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
+        resolve_backend(&opts.tools, opts.profile, opts.backend, opts.cancel.clone())?;
     let name = out
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -624,6 +582,7 @@ pub fn encode(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
     let partial = reserve_scratch(dir, &name, "partial.mp4")?;
     let mut cleanup = Cleanup(vec![partial.clone()]);
 

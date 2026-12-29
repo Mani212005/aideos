@@ -1,7 +1,7 @@
 /**
  * File Description: Emits a 3D stage (`aideos.render/2` `stage3d` node plus its binary mesh file) from Three.js prop objects, reading back Three's own local transforms, materials (toon, basic, ink outline, polygonOffset), cel lights, and optional dots-v1 treatment (paper materials, ink swap, Poisson dot samples, prop edge lines, treatment spans) and opt-in `/13` lit look (soft cast shadows and ACES filmic tone mapping). Characters and face paint were removed; a scene carrying removed character fields is refused clearly.
  * Inputs and outputs: Three.js stage objects (`StageObjectEntry[]`) and stage options -> the `stage3d` node, mesh asset declaration and binary mesh bytes; or `stage3dCarryReasons` for a scene.
- * Used by: backend/renderIr/emit.ts, backend/renderIr/stage3d.test.ts, backend/renderIr/dots.test.ts.
+ * Used by: backend/renderIr/emit.ts, backend/renderIr/emitStageArt.ts (the Three stage type), backend/renderIr/emitSupport.ts (the carry reasons), backend/renderIr/stage3d.test.ts, backend/renderIr/dots.test.ts.
  */
 
 import {

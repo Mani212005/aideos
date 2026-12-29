@@ -185,7 +185,6 @@ export function page() {
   let stops = [];
   let drop = null;
   const fall = { on: false, y: 0, r: 0, vy: 0, vr: 0 };
-  // Measure everything again when the size changes.
   // Work out where every part and the thread lie at this window size.
   const measure = () => {
     S.W = root.clientWidth;
@@ -286,7 +285,7 @@ export function page() {
         ? [down(B, C[0], mx(C[0])), over(C[0], C[1]), down(C[1], C[2], mx(C[1])), over(C[2], C[3]), down(C[3], D, mx(C[3]))]
         : [down(B, C[0], mx(C[0])), over(C[0], C[1]), over(C[1], C[2]), over(C[2], C[3]), over(C[3], D)]
     ).map((q) => thread(svg, q, tall ? 0.75 : 0.95, 1, 0));
-    P = { G, B, C, D, low: tall ? null : C[1].y + C[1].h + 52, join: first.point(1) };
+    P = { G, B, C, D, low: tall ? null : C[1].y + C[1].h + 52 };
     // The way over the ordinary part: always beside the words, never on them.
     const q = (s) => place($(s), root);
     const look = q('.strip');
@@ -476,7 +475,7 @@ export function page() {
     const { W, H, line: l, eye, tall } = S;
     const s = eye / H + S.max + 1;
     const sm = tall ? 0.5 : 0.8;
-    const beside = (p, x, y, o = {}) => ({ x, y, size: tall ? 0.46 : 0.66, z: 2, feel: 'curious', ...o });
+    const beside = (x, y, o = {}) => ({ x, y, size: tall ? 0.46 : 0.66, z: 2, feel: 'curious', ...o });
     // Morning: once around the headline between the flying pictures.
     if (s < S.max) {
       const k = clamp((s - S.from) / (S.max - S.from));
@@ -485,7 +484,7 @@ export function page() {
         [W * 0.1, H * (tall ? 0.52 : 0.56)],
         [W * (tall ? 0.12 : 0.13), H * (tall ? 0.47 : 0.24)],
         [W * 0.5, H * (tall ? 0.465 : 0.12)],
-        [W * (tall ? 0.87 : 0.87), H * (tall ? 0.48 : 0.26)],
+        [W * 0.87, H * (tall ? 0.48 : 0.26)],
         [W * (tall ? 0.84 : 0.8), H * 0.62],
         [W * (tall ? 0.84 : 0.7), H * 0.86],
       ])(k);
@@ -496,7 +495,7 @@ export function page() {
     if (l < P.G + P.B.y + 20 || s < S.max + 0.3) {
       const k = ramp(l, -H * (1 - LINE), 40);
       const b = [W * (tall ? 0.84 : 0.7), -H * 0.14];
-      return beside(0, lerp(b[0], p1.x + off, k), lerp(b[1], p1.y + P.G + (tall ? 68 : -34), k), {
+      return beside(lerp(b[0], p1.x + off, k), lerp(b[1], p1.y + P.G + (tall ? 68 : -34), k), {
         pull: k >= 1,
         to: -Math.sign(off),
         size: lerp(tall ? 0.55 : 0.9, tall ? 0.46 : 0.66, k),
@@ -513,7 +512,6 @@ export function page() {
       if (S.u < START - 0.02) {
         const k = ramp(S.u, 0, START);
         return beside(
-          0,
           lerp(p1.x + off, tall ? W * 0.74 : p.x + 60, k) + (tall ? 0 : Math.sin(k * Math.PI) ** 0.6 * (P.B.w * 0.62 + 70)),
           y0 + lerp(p1.y + (tall ? 68 : -34), p.y, k) + (tall ? Math.sin(k * Math.PI) * H * 0.1 : 0),
           { baton: true },
@@ -521,7 +519,6 @@ export function page() {
       }
       return tall
         ? beside(
-            0,
             ...[
               [W * 0.74, P.C[0].y + P.C[0].h * 0.4],
               [W * 0.74, P.C[2].y + P.C[2].h * 0.45],
@@ -531,7 +528,7 @@ export function page() {
             ][i].map((v, j) => (j ? v + y0 : v)),
             { baton: true, feel: S.glad > 0.3 ? 'proud' : 'curious' },
           )
-        : beside(0, p.x + (i === 0 ? 74 : 0), i === 0 ? y0 + p.y : y0 + P.low + 6, {
+        : beside(p.x + (i === 0 ? 74 : 0), i === 0 ? y0 + p.y : y0 + P.low + 6, {
             size: 0.8,
             baton: true,
             feel: S.glad > 0.3 ? 'proud' : 'curious',
@@ -558,7 +555,7 @@ export function page() {
     }
     // Evening: down along the last pipe, then home into the bowl.
     const p = last.point(S.w);
-    return beside(0, p.x + (tall ? -44 : -62), p.y - 20, { pull: true, to: 1, size: sm * 0.9, dark: true, home: l > stops.to + H * 0.1 });
+    return beside(p.x + (tall ? -44 : -62), p.y - 20, { pull: true, to: 1, size: sm * 0.9, dark: true, home: l > stops.to + H * 0.1 });
   };
   S.nightTop = () => stops.night;
   S.from = 5.9;
@@ -571,10 +568,9 @@ export function page() {
     }
     wasFlat = isFlat;
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  const again = () => measure();
-  addEventListener('resize', again);
-  document.fonts.ready.then(again);
-  addEventListener('load', again);
+  addEventListener('resize', measure);
+  document.fonts.ready.then(measure);
+  addEventListener('load', measure);
   requestAnimationFrame(step);
   stars(
     () => document.documentElement.classList.contains('night') && scrollY + innerHeight > S.top,
@@ -587,13 +583,8 @@ export function page() {
     lamp.setAttribute('aria-pressed', on);
     lamp.title = on ? 'Day version' : 'Night version';
   };
-  let kept;
-  try {
-    kept = localStorage.getItem('aideos-night');
-  } catch {
-    kept = null; // Storage is blocked: start with the day version.
-  }
-  dark(kept === '1');
+  // index.html has already put the class there for those who chose the night version (it does so before the first paint).
+  dark(document.documentElement.classList.contains('night'));
   lamp.onclick = () => {
     const on = !document.documentElement.classList.contains('night');
     dark(on);

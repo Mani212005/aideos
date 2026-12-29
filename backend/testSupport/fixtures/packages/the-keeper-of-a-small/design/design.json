@@ -1,0 +1,790 @@
+{
+  "brief": {
+    "concept": "A keeper counts ships for forty years and finds that the one ship nobody else saw was his own lamp, answered by the fog.",
+    "throughLine": "One orange point of light, then the same point again at the far end of its own beam.",
+    "motifs": [
+      "the lamp",
+      "the beam that ends at the ship",
+      "the log with its orange entries",
+      "the fog"
+    ]
+  },
+  "accent": "#FF6B00",
+  "direction": "canvas",
+  "background": {
+    "file": "visuals/ground.svg",
+    "scale": 4.8,
+    "why": "A drawn night coast: dark sky with a few stars, a black sea and a thin horizon, so every orange light is the brightest thing in the frame."
+  },
+  "assets": [
+    {
+      "id": "dawn",
+      "file": "visuals/dawn.svg",
+      "position": [
+        960,
+        760
+      ],
+      "scale": 4.8,
+      "layer": 1,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "beam",
+      "file": "visuals/beam.svg",
+      "position": [
+        960,
+        900
+      ],
+      "scale": 3,
+      "layer": 2,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "passers",
+      "file": "visuals/passers.svg",
+      "position": [
+        1150,
+        1100
+      ],
+      "scale": 1,
+      "layer": 3,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "phantom",
+      "file": "visuals/phantom.svg",
+      "position": [
+        1326,
+        1128
+      ],
+      "scale": 2,
+      "layer": 4,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "fog",
+      "file": "visuals/fog.svg",
+      "position": [
+        960,
+        1050
+      ],
+      "scale": 3.2,
+      "layer": 5,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "phantom-light",
+      "file": "visuals/phantomlight.svg",
+      "position": [
+        1290,
+        1080
+      ],
+      "scale": 2,
+      "layer": 6,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "lighthouse",
+      "file": "visuals/lighthouse.svg",
+      "position": [
+        600,
+        860
+      ],
+      "scale": 2,
+      "layer": 7,
+      "rotation": 0,
+      "opacity": 1
+    },
+    {
+      "id": "logbook",
+      "file": "visuals/logbook.svg",
+      "position": [
+        1250,
+        700
+      ],
+      "scale": 2,
+      "layer": 8,
+      "rotation": 0,
+      "opacity": 1
+    }
+  ],
+  "clips": [
+    {
+      "id": "lighthouse-slide-in",
+      "asset": "lighthouse",
+      "targets": [
+        "lighthouse-slide"
+      ],
+      "property": "translateX",
+      "from": -500,
+      "to": 0,
+      "start": "the-keeper-of-a-small-lighthouse",
+      "end": "the-keeper-of-a-small-lighthouse@0.15",
+      "easing": "expoOut"
+    },
+    {
+      "id": "beam-slide-in",
+      "asset": "beam",
+      "targets": [
+        "beam-slide"
+      ],
+      "property": "translateX",
+      "from": -500,
+      "to": 0,
+      "start": "the-keeper-of-a-small-lighthouse",
+      "end": "the-keeper-of-a-small-lighthouse@0.15",
+      "easing": "expoOut"
+    },
+    {
+      "id": "beam-sway",
+      "asset": "beam",
+      "targets": [
+        "beamAll"
+      ],
+      "property": "rotate",
+      "from": -1,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse",
+      "end": "end",
+      "easing": "linear",
+      "origin": [
+        -120,
+        -53.3
+      ]
+    },
+    {
+      "id": "a-in",
+      "asset": "passers",
+      "targets": [
+        "passerA"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse",
+      "end": "the-keeper-of-a-small-lighthouse@0.05"
+    },
+    {
+      "id": "a-move",
+      "asset": "passers",
+      "targets": [
+        "passerA"
+      ],
+      "property": "translateX",
+      "from": 0,
+      "to": -440,
+      "start": "the-keeper-of-a-small-lighthouse",
+      "end": "the-keeper-of-a-small-lighthouse@0.45",
+      "easing": "linear"
+    },
+    {
+      "id": "a-out",
+      "asset": "passers",
+      "targets": [
+        "passerA"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0,
+      "start": "the-keeper-of-a-small-lighthouse@0.38",
+      "end": "the-keeper-of-a-small-lighthouse@0.45"
+    },
+    {
+      "id": "b-in",
+      "asset": "passers",
+      "targets": [
+        "passerB"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse@0.2",
+      "end": "the-keeper-of-a-small-lighthouse@0.25"
+    },
+    {
+      "id": "b-move",
+      "asset": "passers",
+      "targets": [
+        "passerB"
+      ],
+      "property": "translateX",
+      "from": 0,
+      "to": -440,
+      "start": "the-keeper-of-a-small-lighthouse@0.2",
+      "end": "the-keeper-of-a-small-lighthouse@0.6",
+      "easing": "linear"
+    },
+    {
+      "id": "b-out",
+      "asset": "passers",
+      "targets": [
+        "passerB"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0,
+      "start": "the-keeper-of-a-small-lighthouse@0.53",
+      "end": "the-keeper-of-a-small-lighthouse@0.6"
+    },
+    {
+      "id": "c-in",
+      "asset": "passers",
+      "targets": [
+        "passerC"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse@0.35",
+      "end": "the-keeper-of-a-small-lighthouse@0.4"
+    },
+    {
+      "id": "c-move",
+      "asset": "passers",
+      "targets": [
+        "passerC"
+      ],
+      "property": "translateX",
+      "from": 0,
+      "to": -440,
+      "start": "the-keeper-of-a-small-lighthouse@0.35",
+      "end": "the-keeper-of-a-small-lighthouse@0.75",
+      "easing": "linear"
+    },
+    {
+      "id": "c-out",
+      "asset": "passers",
+      "targets": [
+        "passerC"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0,
+      "start": "the-keeper-of-a-small-lighthouse@0.68",
+      "end": "the-keeper-of-a-small-lighthouse@0.75"
+    },
+    {
+      "id": "tally-1",
+      "asset": "logbook",
+      "targets": [
+        "r1"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse:\"He wrote\"",
+      "end": "the-keeper-of-a-small-lighthouse:\"He wrote\"@end"
+    },
+    {
+      "id": "tally-2",
+      "asset": "logbook",
+      "targets": [
+        "r2"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse:\"each one\"",
+      "end": "the-keeper-of-a-small-lighthouse:\"each one\"@end"
+    },
+    {
+      "id": "tally-3",
+      "asset": "logbook",
+      "targets": [
+        "r3"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse:\"in a log\"",
+      "end": "the-keeper-of-a-small-lighthouse:\"in a log\"@end"
+    },
+    {
+      "id": "tally-rest",
+      "asset": "logbook",
+      "targets": [
+        "r4",
+        "r5",
+        "r6",
+        "r7"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse:\"Forty years\"",
+      "end": "the-keeper-of-a-small-lighthouse:\"Forty years\"@end",
+      "stagger": 5
+    },
+    {
+      "id": "log-rule",
+      "asset": "logbook",
+      "targets": [
+        "logRule"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "the-keeper-of-a-small-lighthouse:\"never a mistake\"",
+      "end": "the-keeper-of-a-small-lighthouse:\"never a mistake\"@end"
+    },
+    {
+      "id": "fog-in",
+      "asset": "fog",
+      "targets": [
+        "fogAll"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "one-foggy-night-he-counted-a-ship",
+      "end": "one-foggy-night-he-counted-a-ship:\"night\"@end"
+    },
+    {
+      "id": "fog-drift-ac",
+      "asset": "fog",
+      "targets": [
+        "fogA",
+        "fogC"
+      ],
+      "property": "translateX",
+      "from": 0,
+      "to": -40,
+      "start": "one-foggy-night-he-counted-a-ship",
+      "end": "end",
+      "easing": "linear"
+    },
+    {
+      "id": "fog-drift-b",
+      "asset": "fog",
+      "targets": [
+        "fogB"
+      ],
+      "property": "translateX",
+      "from": 0,
+      "to": 40,
+      "start": "one-foggy-night-he-counted-a-ship",
+      "end": "end",
+      "easing": "linear"
+    },
+    {
+      "id": "lamp-appears",
+      "asset": "phantom-light",
+      "targets": [
+        "phantom-light-all"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "one-foggy-night-he-counted-a-ship:\"a ship that\"",
+      "end": "one-foggy-night-he-counted-a-ship:\"a ship that\"@end"
+    },
+    {
+      "id": "hull-appears",
+      "asset": "phantom",
+      "targets": [
+        "hullAll"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 0.75,
+      "start": "one-foggy-night-he-counted-a-ship:\"nobody else saw\"",
+      "end": "one-foggy-night-he-counted-a-ship:\"nobody else saw\"@end"
+    },
+    {
+      "id": "entry-4",
+      "asset": "logbook",
+      "targets": [
+        "p4"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "one-foggy-night-he-counted-a-ship:\"nobody else saw\"",
+      "end": "one-foggy-night-he-counted-a-ship:\"nobody else saw\"@end"
+    },
+    {
+      "id": "lamp-swells",
+      "asset": "phantom-light",
+      "targets": [
+        "phantom-glow"
+      ],
+      "property": "scale",
+      "from": 1,
+      "to": 1.6,
+      "start": "one-foggy-night-he-counted-a-ship:\"one bright lamp\"",
+      "end": "one-foggy-night-he-counted-a-ship:\"one bright lamp\"@end",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "dawn-in",
+      "asset": "dawn",
+      "targets": [
+        "dawnAll"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 0.8,
+      "start": "one-foggy-night-he-counted-a-ship:\"until morning\"",
+      "end": "one-foggy-night-he-counted-a-ship@end"
+    },
+    {
+      "id": "dawn-out",
+      "asset": "dawn",
+      "targets": [
+        "dawnAll"
+      ],
+      "property": "opacity",
+      "from": 0.8,
+      "to": 0,
+      "start": "then-he-read-the-log-again",
+      "end": "then-he-read-the-log-again@0.2"
+    },
+    {
+      "id": "entry-6-7",
+      "asset": "logbook",
+      "targets": [
+        "p6",
+        "p7"
+      ],
+      "property": "drawOn",
+      "from": 0,
+      "to": 1,
+      "start": "then-he-read-the-log-again:\"The ship came\"",
+      "end": "then-he-read-the-log-again:\"The ship came\"@end+6",
+      "stagger": 6
+    },
+    {
+      "id": "fog-dots",
+      "asset": "logbook",
+      "targets": [
+        "f4",
+        "f6",
+        "f7"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "then-he-read-the-log-again:\"fog was thick\"",
+      "end": "then-he-read-the-log-again:\"fog was thick\"@end",
+      "stagger": 6
+    },
+    {
+      "id": "lamp-off-core",
+      "asset": "lighthouse",
+      "targets": [
+        "lamp-core",
+        "lamp-glow"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0.08,
+      "start": "then-he-read-the-log-again:\"and only when\"",
+      "end": "then-he-read-the-log-again:\"and only when\"@end"
+    },
+    {
+      "id": "lamp-off-beam",
+      "asset": "beam",
+      "targets": [
+        "beamAll"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0,
+      "start": "then-he-read-the-log-again:\"and only when\"",
+      "end": "then-he-read-the-log-again:\"and only when\"@end"
+    },
+    {
+      "id": "lamp-off-ship",
+      "asset": "phantom-light",
+      "targets": [
+        "phantom-light-all"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0,
+      "start": "then-he-read-the-log-again:\"and only when\"@end",
+      "end": "then-he-read-the-log-again:\"and only when\"@end+8"
+    },
+    {
+      "id": "lamp-off-hull",
+      "asset": "phantom",
+      "targets": [
+        "hullAll"
+      ],
+      "property": "opacity",
+      "from": 0.75,
+      "to": 0,
+      "start": "then-he-read-the-log-again:\"and only when\"@end",
+      "end": "then-he-read-the-log-again:\"and only when\"@end+8"
+    },
+    {
+      "id": "lamp-on-core",
+      "asset": "lighthouse",
+      "targets": [
+        "lamp-core",
+        "lamp-glow"
+      ],
+      "property": "opacity",
+      "from": 0.08,
+      "to": 1,
+      "start": "then-he-read-the-log-again:\"was lit\"",
+      "end": "then-he-read-the-log-again:\"was lit\"@end"
+    },
+    {
+      "id": "lamp-on-beam",
+      "asset": "beam",
+      "targets": [
+        "beamAll"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "then-he-read-the-log-again:\"was lit\"",
+      "end": "then-he-read-the-log-again:\"was lit\"@end"
+    },
+    {
+      "id": "lamp-on-ship",
+      "asset": "phantom-light",
+      "targets": [
+        "phantom-light-all"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 1,
+      "start": "then-he-read-the-log-again:\"was lit\"@end",
+      "end": "then-he-read-the-log-again:\"was lit\"@end+10"
+    },
+    {
+      "id": "lamp-on-hull",
+      "asset": "phantom",
+      "targets": [
+        "hullAll"
+      ],
+      "property": "opacity",
+      "from": 0,
+      "to": 0.75,
+      "start": "then-he-read-the-log-again:\"was lit\"@end",
+      "end": "then-he-read-the-log-again:\"was lit\"@end+10"
+    },
+    {
+      "id": "hull-fades",
+      "asset": "phantom",
+      "targets": [
+        "hullAll"
+      ],
+      "property": "opacity",
+      "from": 0.75,
+      "to": 0,
+      "start": "then-he-read-the-log-again:\"his own light\"",
+      "end": "then-he-read-the-log-again:\"his own light\"@end"
+    },
+    {
+      "id": "pulse-keeper-up",
+      "asset": "lighthouse",
+      "targets": [
+        "lamp-core"
+      ],
+      "property": "scale",
+      "from": 1,
+      "to": 1.3,
+      "start": "then-he-read-the-log-again:\"own light\"",
+      "end": "then-he-read-the-log-again:\"own light\"@end",
+      "origin": [
+        0,
+        -60
+      ]
+    },
+    {
+      "id": "pulse-ship-up",
+      "asset": "phantom-light",
+      "targets": [
+        "phantom-lamp"
+      ],
+      "property": "scale",
+      "from": 1,
+      "to": 1.3,
+      "start": "then-he-read-the-log-again:\"own light\"",
+      "end": "then-he-read-the-log-again:\"own light\"@end",
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "log-dims",
+      "asset": "logbook",
+      "targets": [
+        "logAll"
+      ],
+      "property": "opacity",
+      "from": 1,
+      "to": 0.25,
+      "start": "then-he-read-the-log-again:\"own light\"",
+      "end": "then-he-read-the-log-again@end"
+    }
+  ],
+  "camera": [
+    {
+      "id": "open",
+      "at": "the-keeper-of-a-small-lighthouse",
+      "center": [
+        900,
+        900
+      ],
+      "zoom": 1,
+      "focus": "logbook"
+    },
+    {
+      "id": "to-log",
+      "at": "the-keeper-of-a-small-lighthouse:\"Forty years\"",
+      "center": [
+        1080,
+        930
+      ],
+      "zoom": 1.2,
+      "focus": "logbook"
+    },
+    {
+      "id": "back-to-sea",
+      "at": "one-foggy-night-he-counted-a-ship",
+      "center": [
+        1090,
+        960
+      ],
+      "zoom": 1.2,
+      "focus": "phantom-light"
+    },
+    {
+      "id": "to-ship",
+      "at": "one-foggy-night-he-counted-a-ship:\"nobody else saw\"",
+      "center": [
+        1130,
+        1030
+      ],
+      "zoom": 1.3,
+      "focus": "phantom-light"
+    },
+    {
+      "id": "hold-ship",
+      "at": "one-foggy-night-he-counted-a-ship:\"stood still\"@end",
+      "center": [
+        1130,
+        1030
+      ],
+      "zoom": 1.3,
+      "focus": "phantom-light"
+    },
+    {
+      "id": "ease-wide",
+      "at": "one-foggy-night-he-counted-a-ship:\"never came closer\"",
+      "center": [
+        1050,
+        1000
+      ],
+      "zoom": 1,
+      "focus": "phantom-light"
+    },
+    {
+      "id": "hold-wide",
+      "at": "then-he-read-the-log-again",
+      "center": [
+        1050,
+        1000
+      ],
+      "zoom": 1,
+      "focus": "logbook"
+    },
+    {
+      "id": "read-log",
+      "at": "then-he-read-the-log-again:\"The ship came\"",
+      "center": [
+        1090,
+        900
+      ],
+      "zoom": 1.15,
+      "focus": "logbook"
+    },
+    {
+      "id": "stay-on-log",
+      "at": "then-he-read-the-log-again:\"fog was thick\"@end",
+      "center": [
+        1090,
+        900
+      ],
+      "zoom": 1.15,
+      "focus": "logbook"
+    },
+    {
+      "id": "both-lights",
+      "at": "then-he-read-the-log-again:\"lamp was lit\"@end",
+      "center": [
+        1000,
+        930
+      ],
+      "zoom": 1.1,
+      "focus": "beam"
+    },
+    {
+      "id": "last-image",
+      "at": "end",
+      "center": [
+        960,
+        930
+      ],
+      "zoom": 1,
+      "focus": "beam"
+    }
+  ],
+  "shots": {
+    "the-keeper-of-a-small-lighthouse": {
+      "blocks": [],
+      "stage": "none"
+    },
+    "one-foggy-night-he-counted-a-ship": {
+      "blocks": [],
+      "stage": "none"
+    },
+    "then-he-read-the-log-again": {
+      "blocks": [],
+      "stage": "none"
+    }
+  },
+  "soundtrack": {
+    "sections": [
+      {
+        "role": "explain",
+        "item": "mk-184",
+        "start": "the-keeper-of-a-small-lighthouse",
+        "end": "end",
+        "offsetSec": 205.253,
+        "volume": 0.4
+      }
+    ],
+    "sfx": [
+      {
+        "item": "hit-soft",
+        "at": "then-he-read-the-log-again:\"own light\"",
+        "gainDb": -8,
+        "event": "visual-event",
+        "volume": 1
+      }
+    ],
+    "quiet": [
+      {
+        "at": "then-he-read-the-log-again:\"own light\"@end",
+        "why": "After the line the two lights hold alone: nothing is added to the last image."
+      }
+    ]
+  },
+  "schema": "aideos.design/1",
+  "renderer": "svg"
+}

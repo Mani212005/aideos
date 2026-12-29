@@ -31,10 +31,11 @@ import {
   plainTextToTaggedScript,
 } from "./scriptIntake";
 import { runFixtureProduction as runProduction } from "./testSupport/fixtureProduction";
-import { FILMS_DIR, VIDEOS_DIR } from "./pipeline/filmStore";
+import { scriptToStory, storyToScript } from "./storyScript";
 import { checkVoiceoverIntake } from "./voiceoverIntake";
 import { startEditor } from "./testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "./testSupport/fakeVcd";
+import { removeFilmPackage } from "./testSupport/writeFixtureFilm";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -141,6 +142,17 @@ test("tagged screenplay: narration that begins with its own chapter title is an 
   assert.equal(checkScriptIntake(titleOnly)[0]?.kind, "narration-starts-with-title", "narration consisting only of its title is flagged");
 });
 
+test("a story without headings can be recorded: a title taken from its own opening is no leaked heading", () => {
+  for (const story of [
+    "A lighthouse keeper counts ships at night. One night he counts a ship that is not there.",
+    "He waited. Nobody came that night, and the lamp went out.",
+  ]) {
+    const script = storyToScript(scriptToStory(story));
+    assert.match(script, /^## .*(A lighthouse keeper|He waited)/, "the section is named by its opening words");
+    assert.deepEqual(checkScriptIntake(script).filter((issue) => issue.severity === "error"), []);
+  }
+});
+
 test("tagged screenplay: continued prose fragments are reported without changing spoken text", () => {
   const script = "## Opening\n[NARRATION]\nthe closing\nprocess is expensive";
   const issues = checkScriptIntake(script);
@@ -162,7 +174,6 @@ test("the shared synthesis boundary rejects a leaked title before any voice is s
           slug,
           ttsBackend: "vcd",
           design: "templates",
-          broll: false,
           resume: false,
         },
         (event) => messages.push(`${event.stage}:${event.status}`),
@@ -172,8 +183,7 @@ test("the shared synthesis boundary rejects a leaked title before any voice is s
     assert.ok(messages.includes("narrate:failed"));
     assert.ok(!messages.some((m) => m.includes("synthesizing 1/")), "nothing was synthesized");
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 

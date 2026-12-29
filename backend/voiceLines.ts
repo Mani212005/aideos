@@ -5,12 +5,12 @@
  * so regenerating the voice-over re-records only the lines whose fingerprint changed and reuses every other
  * recording untouched. Synthesis is injected, so the logic is tested without any speech engine.
  * Inputs and outputs: narration lines, a voice key and a one-line synthesizer -> per-line audio (reused or fresh) and counts.
- * Used by: backend/audio.ts, editor/vite.config.ts (api/generate-voiceover, api/narration), backend/voiceLines.test.ts.
+ * Used by: backend/audio.ts, backend/server/routes/voiceover.ts (api/generate-voiceover), backend/server/studioVoice.ts, backend/server/routes/scripts.ts (api/narration), backend/voiceLines.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256Hex } from "./sha256";
 
 /** One recorded chunk of a line: the text it spoke and its samples. */
 export interface LineChunk {
@@ -132,7 +132,7 @@ export function narratingVoiceKey(lines: ReadonlyArray<{ voiceKey: string }>, re
 
 /** The content fingerprint of one line: its words plus the voice key that speaks them. */
 export function lineFingerprint(text: string, voiceKey: string): string {
-  return createHash("sha256").update(JSON.stringify([STORE_VERSION, voiceKey, text])).digest("hex").slice(0, 24);
+  return sha256Hex(JSON.stringify([STORE_VERSION, voiceKey, text])).slice(0, 24);
 }
 
 /** Reads a stored recording, or null when it is absent or unreadable (an unreadable one is simply re-recorded). */

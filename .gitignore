@@ -49,9 +49,9 @@ public/gpu_robot_arm/
 *.mp4
 *.mov
 # The footage fixture's two synthetic lavfi clips (no personal footage; see its footage/README.md)
-!/test_fixtures/packages/footage-hero/footage/*.mp4
+!/backend/testSupport/fixtures/packages/footage-hero/footage/*.mp4
 # The imported-footage fixture's two synthetic lavfi clips (see its footage/README.md)
-!/test_fixtures/packages/imported-footage/footage/*.mp4
+!/backend/testSupport/fixtures/packages/imported-footage/footage/*.mp4
 # The three small clips of the front page, made with aideos (see editor/front/README.md)
 !/editor/front/assets/film/*.mp4
 
@@ -63,9 +63,7 @@ data/
 # Temporary and local user scripts (put personal scratch files under scripts/local/)
 /scripts/local/
 
-# Local Agent Director session and dispatch state backend/agentBridge/dispatcher.ts and
-# bin/aideos write to the repo root: which coding agent/tmux pane is connected, and the log
-# of prompts dispatched to it. Regenerated per machine; never something to commit.
+# What the terminal hand-over of earlier versions left in a checkout.
 /.aideos_session.json
 /.aideos_task.md
 /state/agent_events.jsonl
@@ -89,5 +87,5 @@ examples/*/footage/
 # Python bytecode
 __pycache__/
 
-# Local state of the Cloudflare CLI (wrangler.jsonc).
+# Local state of the Cloudflare CLI (deploy/wrangler.jsonc).
 .wrangler/

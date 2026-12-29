@@ -1,22 +1,14 @@
 /**
- * File Description: Isomorphic Claude screenplay parser/serializer shared by the browser Script Editor UI
+ * File Description: Isomorphic Claude screenplay parser/serializer shared by the browser Studio editor
  * and the backend dev server. Turns timestamped, tag-based Claude scripts ([VISUAL]/[NARRATION]/[ON SCREEN],
  * plus legacy VO:/Voiceover:/Narrator:/VISUAL:/ON-SCREEN TEXT: conventions) into structured segments, back
- * into canonical markdown, into strictly-spoken narration text, and into film sub-shots with on-screen
- * TextReveal overlays. Contains no Node-only imports so it can be bundled for the browser as-is.
- * Inputs and outputs: raw script text or structured ScriptData -> bidirectional parsed segments, beats, and formatted screenplay.
- * Used by: backend/pipeline/run.ts and backend/pipeline/director.ts for parsing, backend/audio.ts and the
- * Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/components/ScriptEditor.tsx.
+ * into canonical markdown, and into strictly-spoken narration text. Contains no Node-only imports so it can
+ * be bundled for the browser as-is.
+ * Inputs and outputs: raw script text or structured ScriptData -> bidirectional parsed segments, beats, spoken blocks, and formatted screenplay.
+ * Used by: backend/scriptToFilm.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/audio.ts, the Studio script-to-TTS route through assertScriptReadyForSynthesis, and editor/src/state/startFilm.ts.
  */
 
-import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
-
 import { formatDurationSec } from "./formatDurationSec";
-import {
-  type AnimatedPrimitive,
-  type PrimitiveSelectionState,
-  heuristicPrimitiveSelection,
-} from "./shotVisualHeuristic";
 import {
   type BeatType,
   type ScriptIssue,
@@ -49,71 +41,8 @@ export interface ScriptSegment {
   beats: ScriptBeat[];
 }
 
-/** A single narration-anchored micro-shot grouped out of a segment's beats. */
-export interface BeatGroup {
-  visual?: string;
-  narration?: string;
-  onscreen: string[];
-}
-
-/** The block type discriminator for generated shots. */
-export type GeneratedBlockType = AnimatedPrimitive | "Body";
-
-/** A Remotion-ready text/body/primitive block generated from on-screen or visual beats. */
-export interface GeneratedBlock {
-  c: GeneratedBlockType;
-  text?: string;
-  size?: "display" | "headline" | "subhead";
-  accentWord?: string;
-  to?: number;
-  label?: string;
-  format?: "plain" | "compact";
-  suffix?: string;
-  value?: number;
-  chapters?: number;
-  code?: string;
-  language?: string;
-  caption?: string;
-  title?: string;
-  body?: string;
-  state?: "idle" | "active";
-}
-
-/** A Remotion-ready shot (possibly a sub-shot split out of a multi-beat segment). */
-export interface GeneratedShot {
-  id: string;
-  dur: number;
-  look: string;
-  move: "cut" | "pan" | "zoom-in" | "zoom-out" | "hold";
-  stage: "anchor" | "frame" | "none";
-  zoom: number;
-  drift: boolean;
-  visualDirection?: string;
-  metaphor?: "spider-web" | "liquid-bucket" | "balance-scale" | "clock-gears" | "rocket-launch" | "character-throw" | "glowing-cluster" | "typing-cursor-quote" | "custom";
-  scriptText?: string;
-  blocks: GeneratedBlock[];
-}
-
-/** A canvas node generated for one segment, used by the film's spatial graph. */
-export interface GeneratedNode {
-  id: string;
-  label: string;
-  sub: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** A canvas edge connecting two consecutive segment nodes. */
-export interface GeneratedEdge {
-  from: string;
-  to: string;
-  dashed: boolean;
-}
-
 /** Slugifies arbitrary text into a lowercase, hyphenated id safe for the Film schema. */
-function slugify(text: string): string {
+export function slugify(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -277,8 +206,39 @@ export function serializeSegmentsToScript(segments: ScriptSegment[]): string {
   return lines.join("\n") + "\n";
 }
 
-/** Extracts a short, punchy summary headline for a paragraph (2-8 words). */
-function deriveHeadlineFromText(text: string, maxLength = 40): string {
+/** The fewest words by which a title taken from the opening of a paragraph is told apart from a heading the narrator would read aloud. */
+const DERIVED_TITLE_MIN_WORDS = 4;
+
+/** The most characters of a headline taken from a paragraph. */
+const HEADLINE_CHARS = 36;
+/** Words that leave a sentence hanging, so no title ends on them. */
+const HANGING_WORDS = new Set(("a an the this that these those and or but so if as than while when where who which what how why of to in on at by for from with into onto over under about like is was are were be been has have had do does did "
+  + "will would can could should may might must not no i he she it we you they his her its their my your our one some every each").split(" "));
+
+/** Cuts a text to a title that reads whole: all of it when it fits, else up to the end of a part of the sentence, else after a word that can end it, with `more` to say that it goes on. */
+export function wholeTitle(text: string, maxLength: number, more = "..."): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLength) return clean;
+  const words = clean.split(" ");
+  let end = words.length;
+  while (end > 0 && words.slice(0, end).join(" ").length > maxLength) end -= 1;
+  for (let part = end; part >= DERIVED_TITLE_MIN_WORDS; part -= 1) {
+    if (/[,;:.!?]$/.test(words[part - 1])) return words.slice(0, part).join(" ").replace(/[,;:.]$/, "");
+  }
+  // The title that ends after so many words.
+  const cut = () => `${words.slice(0, end).join(" ").replace(/[,;:]$/, "")}${more}`;
+  while (end > 1 && (cut().length > maxLength || HANGING_WORDS.has(words[end - 1].toLowerCase().replace(/[^a-z]/g, "")))) end -= 1;
+  return end > 0 && cut().length <= maxLength ? cut() : clean.slice(0, maxLength);
+}
+
+/** True when a title is the opening of its own paragraph: a section of a plain story that has no heading of its own. Scripts from before titles were cut whole keep theirs. */
+function isDerivedHeadline(title: string, narration: string): boolean {
+  const now = title.trim(), opening = openingSentence(narration), long = now.split(/\s+/).length >= DERIVED_TITLE_MIN_WORDS;
+  return (now === deriveHeadlineFromText(narration) && (long || now.endsWith("..."))) || (long && now === firstWords(opening, HEADLINE_CHARS));
+}
+
+// The sentence a paragraph opens with, without marks of writing.
+function openingSentence(text: string): string {
   const clean = text
     .replace(/^#+\s*/, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -286,17 +246,22 @@ function deriveHeadlineFromText(text: string, maxLength = 40): string {
     .replace(/["“”`]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  const opening = clean.split(/[.?!]\s+/)[0] || clean;
+  // A very short first sentence reads like a heading that leaked into the narration, so the title goes on into the next one.
+  return opening.split(/\s+/).length < DERIVED_TITLE_MIN_WORDS ? clean : opening;
+}
 
-  const firstSentence = clean.split(/[.?!]\s+/)[0] || clean;
-  if (firstSentence.length <= maxLength) return firstSentence;
+// As many whole words as fit: how titles were cut before.
+function firstWords(text: string, maxLength: number): string {
+  const words = text.split(" ");
+  let end = words.length;
+  while (end > 0 && words.slice(0, end).join(" ").length > maxLength) end -= 1;
+  return words.slice(0, end || 5).join(" ");
+}
 
-  const words = firstSentence.split(/\s+/);
-  let result = "";
-  for (const w of words) {
-    if ((result + " " + w).trim().length > maxLength) break;
-    result = (result + " " + w).trim();
-  }
-  return result || words.slice(0, 5).join(" ");
+/** Extracts a short summary headline for a paragraph. */
+function deriveHeadlineFromText(text: string): string {
+  return wholeTitle(openingSentence(text), HEADLINE_CHARS);
 }
 
 /** One run of the user's story: an optional `#Tag` heading and the paragraphs that follow it. */
@@ -362,11 +327,6 @@ function readPlainStory(raw: string): { sections: PlainStorySection[]; issues: S
   return { sections, issues };
 }
 
-/** The sections of a plain-text story; see `readPlainStory`. */
-function splitPlainStory(raw: string): PlainStorySection[] {
-  return readPlainStory(raw).sections;
-}
-
 /**
  * Checks a script before synthesis. A tagged screenplay whose narration begins
  * with its own section title is an error (the heading leaked into the spoken text); a plain
@@ -388,7 +348,7 @@ export function checkScriptIntake(raw: string): ScriptIssue[] {
   }
   for (const seg of segments) {
     for (const beat of seg.beats) {
-      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text)) {
+      if (beat.type === "narration" && narrationStartsWithTitle(seg.title, beat.text) && !isDerivedHeadline(seg.title, beat.text)) {
         issues.push({
           kind: "narration-starts-with-title",
           severity: "error",
@@ -424,8 +384,8 @@ export function plainTextToSegments(raw: string, options?: { speed?: number }): 
   const segments: ScriptSegment[] = [];
   let clock = 0;
 
-  splitPlainStory(raw).forEach((section, idx) => {
-    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0], 36) || `Part ${idx + 1}`;
+  readPlainStory(raw).sections.forEach((section, idx) => {
+    const title = section.tag || deriveHeadlineFromText(section.paragraphs[0]) || `Part ${idx + 1}`;
     const base = slugify(title) || `part-${idx + 1}`;
     let id = base;
     for (let n = 2; usedIds.has(id); n++) id = `${base}-${n}`;
@@ -442,12 +402,6 @@ export function plainTextToSegments(raw: string, options?: { speed?: number }): 
 
   return segments;
 }
-
-/** Drops the empty VISUAL / ON SCREEN slots from segments, the way parsing the serialized script would. */
-function withoutEmptyBeats(segments: ScriptSegment[]): ScriptSegment[] {
-  return segments.map((seg) => ({ ...seg, beats: seg.beats.filter((beat) => beat.text.trim()) }));
-}
-
 
 /** Reads the settings a script file may carry on lines of their own ("Cut on the beat: on") and returns the script without them, so they are never narrated. */
 export function readScriptSettings(raw: string): { script: string; cutOnBeat?: "on" | "off" } {
@@ -491,7 +445,17 @@ export function extractSpokenBlocks(raw: string): string[] {
     return [];
   }
 
-  return splitPlainStory(raw).flatMap((section) => section.paragraphs);
+  return readPlainStory(raw).sections.flatMap((section) => section.paragraphs);
+}
+
+/** The most chapters a film has; more sections than this are grouped evenly into chapters. */
+export const MAX_CHAPTERS = 12;
+
+// Maps each used section index (sorted, unique) to its chapter: one chapter per section up to MAX_CHAPTERS, else evenly grouped.
+// The film compiler (pipeline/design.ts) and the chapter breaths of the narration both use it, so their chapters agree.
+export function chaptersBySection(usedSections: readonly number[]): Map<number, number> {
+  const count = Math.min(MAX_CHAPTERS, usedSections.length);
+  return new Map(usedSections.map((sIdx, i): [number, number] => [sIdx, Math.min(count - 1, Math.floor((i * count) / usedSections.length))]));
 }
 
 /** Identifies which spoken narration beats mark the beginning of a new chapter in a Claude screenplay. */
@@ -506,21 +470,12 @@ export function detectChapterStartsFromScript(raw: string): boolean[] {
     }
   });
 
-  const MAX_CHAPTERS = 12;
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
   if (usedSections.length <= 1) {
     return new Array(beats.length).fill(false);
   }
 
-  const chapterIndexBySection = new Map<number, number>();
-  if (usedSections.length <= MAX_CHAPTERS) {
-    usedSections.forEach((sIdx, i) => chapterIndexBySection.set(sIdx, i));
-  } else {
-    usedSections.forEach((sIdx, i) => {
-      const cIdx = Math.min(MAX_CHAPTERS - 1, Math.floor((i * MAX_CHAPTERS) / usedSections.length));
-      chapterIndexBySection.set(sIdx, cIdx);
-    });
-  }
+  const chapterIndexBySection = chaptersBySection(usedSections);
 
   let lastChapterIdx = -1;
   return beats.map((b, i) => {
@@ -531,36 +486,8 @@ export function detectChapterStartsFromScript(raw: string): boolean[] {
   });
 }
 
-/** Groups a segment's ordered beats into narration-anchored micro-shots (sub-shot splitting). */
-function groupSegmentBeats(beats: ScriptBeat[]): BeatGroup[] {
-  const groups: BeatGroup[] = [];
-  let group: BeatGroup = { onscreen: [] };
-  let lastVisual: string | undefined;
-  let touched = false;
-
-  for (const beat of beats) {
-    if (beat.type === "visual") {
-      lastVisual = beat.text;
-      group.visual = beat.text;
-      touched = true;
-    } else if (beat.type === "onscreen") {
-      group.onscreen.push(beat.text);
-      touched = true;
-    } else {
-      if (group.narration) {
-        groups.push(group);
-        group = { visual: lastVisual, onscreen: [] };
-      }
-      group.narration = beat.text;
-      touched = true;
-    }
-  }
-  if (touched) groups.push(group);
-  return groups;
-}
-
 /** Spoken pace the duration estimates assume at voice speed 1. */
-const SPOKEN_WORDS_PER_MINUTE = 150;
+export const SPOKEN_WORDS_PER_MINUTE = 150;
 
 /**
  * Estimates how long a narration line takes to say, from its word count, the chosen voice speed
@@ -575,219 +502,6 @@ export function estimateNarrationSeconds(narrationText: string, speed = 1): numb
   return Math.max(0.5, Math.min(90, Number((spokenSec + breathingBuffer).toFixed(2))));
 }
 
-/** Estimates shot duration from spoken word count at ~150wpm plus a natural breathing buffer. */
-function estimateShotDuration(narrationText?: string): number {
-  if (!narrationText) return 4;
-  return estimateNarrationSeconds(narrationText);
-}
-
-// Builds conforming GeneratedBlock structures for a given animated primitive and beat group.
-export function buildBlocksForPrimitive(
-  primitive: AnimatedPrimitive,
-  group: BeatGroup,
-  fallbackTitle?: string,
-): GeneratedBlock[] {
-  const primaryText = (group.onscreen[0] || fallbackTitle || "Key concept").slice(0, 180);
-  const secondaryText = group.onscreen.slice(1).join(" ") || group.visual;
-
-  switch (primitive) {
-    case "TextReveal": {
-      const blocks: GeneratedBlock[] = [];
-      if (group.onscreen.length > 0) {
-        group.onscreen.forEach((text) => {
-          blocks.push({ c: "TextReveal", text: text.slice(0, 180), size: "headline" });
-        });
-      } else {
-        blocks.push({ c: "TextReveal", text: primaryText, size: "headline" });
-      }
-      return blocks;
-    }
-    case "StatCounter": {
-      const searchTarget = `${group.narration || ""} ${group.onscreen.join(" ")}`;
-      const match = searchTarget.match(
-        /\b(\d+(?:\.\d+)?)\s*(%|percent\b|x\b|times\b|ms\b|fps\b|gb\b|mb\b|tb\b|k\b|m\b|b\b|billion\b|million\b|trillion\b)?/i,
-      );
-      // No number in the beat means no counter: the beat keeps its text rather than a made-up 100.
-      if (!match || !match[1]) return buildBlocksForPrimitive("TextReveal", group, fallbackTitle);
-      const val = parseFloat(match[1]);
-      const rawSuffix = match[2] ? (match[2].toLowerCase() === "times" ? "x" : match[2]) : undefined;
-      const label = (group.onscreen[0] || fallbackTitle || "Key Metric").slice(0, 44);
-      return [
-        {
-          c: "StatCounter",
-          text: label,
-          to: val,
-          label,
-          format: val >= 1000 ? "compact" : "plain",
-          ...(rawSuffix ? { suffix: rawSuffix } : {}),
-        },
-      ];
-    }
-    case "CodeBlock": {
-      const fullText = `${group.onscreen.join("\n")}\n${group.visual || ""}`;
-      const codeMatch = fullText.match(/`([^`]+)`/);
-      // Only code the script actually writes is shown; there is no stand-in snippet.
-      if (!codeMatch) return buildBlocksForPrimitive("TextReveal", group, fallbackTitle);
-      const code = codeMatch[1].slice(0, 300);
-      const caption = (group.onscreen[0] || fallbackTitle || "Snippet").slice(0, 60);
-      return [
-        {
-          c: "CodeBlock",
-          text: code,
-          code,
-          caption,
-        },
-      ];
-    }
-    case "Card": {
-      const title = (group.onscreen[0] || fallbackTitle || "Overview").slice(0, 30);
-      const body = secondaryText ? secondaryText.slice(0, 80) : undefined;
-      return [
-        {
-          c: "Card",
-          text: title,
-          title,
-          ...(body ? { body } : {}),
-          state: "idle",
-        },
-      ];
-    }
-    case "Divider": {
-      return [{ c: "Divider", text: "" }, { c: "TextReveal", text: primaryText, size: "headline" }];
-    }
-    case "IconLabel": {
-      const text = (group.onscreen[0] || fallbackTitle || "Status").slice(0, 60);
-      return [
-        {
-          c: "IconLabel",
-          text,
-        },
-      ];
-    }
-    case "ProgressBar": {
-      const label = (group.onscreen[0] || fallbackTitle || "Progress").slice(0, 44);
-      // The fill is a percentage the beat says; with none, the bar is not drawn (no canned 75%).
-      const pct = /\b(\d{1,3}(?:\.\d+)?)\s*(?:%|percent\b)/i.exec(`${group.narration || ""} ${group.onscreen.join(" ")}`);
-      if (!pct || Number(pct[1]) > 100) return buildBlocksForPrimitive("TextReveal", group, fallbackTitle);
-      return [
-        {
-          c: "ProgressBar",
-          text: label,
-          value: Number(pct[1]) / 100,
-          label,
-        },
-      ];
-    }
-  }
-}
-
-/**
- * Compiles a raw Claude screenplay directly into film sub-shots, canvas nodes/edges,
- * and on-screen TextReveal overlays, splitting any multi-beat segment into alternating-move
- * micro-shots driven by narration length.
- */
-export function buildFilmPartsFromScript(
-  raw: string,
-  targetDurationSec?: number,
-  options?: { usePrimitives?: boolean },
-): {
-  shots: GeneratedShot[];
-  nodes: GeneratedNode[];
-  edges: GeneratedEdge[];
-  spokenText: string;
-  wordCount: number;
-  durationSec: number;
-} {
-  let segments = parseClaudeScript(raw);
-  if (segments.length === 0 && raw && raw.trim()) {
-    segments = withoutEmptyBeats(plainTextToSegments(raw));
-  }
-  const shots: GeneratedShot[] = [];
-  const nodes: GeneratedNode[] = [];
-
-  segments.forEach((seg, segIdx) => {
-    const groups = groupSegmentBeats(seg.beats);
-    if (groups.length === 0) return;
-
-    nodes.push({
-      id: seg.id,
-      label: seg.title.slice(0, 24) || seg.id,
-      sub: (groups[0].onscreen[0] || groups[0].visual || "Key concept").slice(0, 32),
-      x: -200 + (segIdx % 3) * 260,
-      y: -100 + Math.floor(segIdx / 3) * 180,
-      w: 230,
-      h: 68,
-    });
-
-    const split = groups.length > 1;
-    groups.forEach((group, gi) => {
-      const shotId = split ? `${seg.id}-${gi + 1}` : seg.id;
-      const isVeryFirstShot = shots.length === 0;
-      const move: GeneratedShot["move"] = isVeryFirstShot ? "cut" : gi % 2 === 0 ? "pan" : "zoom-out";
-
-      let blocks: GeneratedBlock[];
-      if (options?.usePrimitives) {
-        const state: PrimitiveSelectionState = {
-          visual: group.visual,
-          narration: group.narration,
-          onscreen: group.onscreen,
-          sceneTitle: seg.title,
-        };
-        const primitive = heuristicPrimitiveSelection(state);
-        blocks = buildBlocksForPrimitive(primitive, group, seg.title || shotId);
-      } else {
-        blocks = [];
-        group.onscreen.forEach((text) => {
-          blocks.push({ c: "TextReveal", text: text.slice(0, 180), size: "headline" });
-        });
-        if (blocks.length === 0) {
-          blocks.push({ c: "TextReveal", text: (seg.title || shotId).slice(0, 180), size: "headline" });
-        }
-      }
-
-      // A [VISUAL] beat is a direction to the renderer, not copy for the viewer. It travels
-      // on the shot's visualDirection field instead.
-      shots.push({
-        id: shotId,
-        dur: estimateShotDuration(group.narration),
-        look: seg.id,
-        move,
-        stage: gi === 0 ? (segIdx % 2 === 1 ? "none" : "frame") : "anchor",
-        zoom: 1,
-        drift: true,
-        visualDirection: group.visual || undefined,
-        scriptText: group.narration || undefined,
-        blocks: blocks.slice(0, 12),
-      });
-    });
-  });
-
-  if (targetDurationSec && targetDurationSec > 0 && shots.length > 0) {
-    const rawTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-    const scale = targetDurationSec / rawTotal;
-    shots.forEach((s) => {
-      s.dur = Number((s.dur * scale).toFixed(2));
-    });
-    const newTotal = shots.reduce((sum, s) => sum + s.dur, 0);
-    const diff = Number((targetDurationSec - newTotal).toFixed(2));
-    if (Math.abs(diff) >= 0.01) {
-      shots[shots.length - 1].dur = Number((shots[shots.length - 1].dur + diff).toFixed(2));
-    }
-  }
-
-  const edges: GeneratedEdge[] = [];
-  for (let i = 0; i < nodes.length - 1; i++) {
-    edges.push({ from: nodes[i].id, to: nodes[i + 1].id, dashed: false });
-  }
-
-  const spokenBlocks = extractSpokenBlocks(raw);
-  const spokenText = spokenBlocks.join("\n\n");
-  const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
-  const durationSec = targetDurationSec && targetDurationSec > 0 ? targetDurationSec : Math.round((wordCount / 150) * 60);
-
-  return { shots, nodes, edges, spokenText, wordCount, durationSec };
-}
-
 /**
  * What every agent-facing prompt says about the user's script, in one place so no instruction can drift back
  * to asking for a reformat. The user's story is already converted (deterministically, by Aideos) before any
@@ -797,61 +511,3 @@ export const STORY_SCRIPT_RULES =
   "The script is the user's own story, already converted by Aideos into the internal tagged structure (one NARRATION line per paragraph, empty VISUAL and ON SCREEN slots). " +
   "Fill only the VISUAL and ON SCREEN slots. Keep the user's narration as it is: it needs no reformatting, restructuring or retagging, and its voice-over must not be regenerated. " +
   "You may edit or write narration when asked, including the whole script from a topic or an empty project; every narration change is recorded in the visible change list, and only the lines you changed are re-recorded.";
-
-export interface DirectorTaskOptions {
-  projectId: string;
-  filmTitle?: string;
-  shotCount?: number;
-  durationSec?: number;
-  spokenWordCount?: number;
-}
-
-/** Generates a copy-pasteable directing prompt for terminal coding agents (Claude Code, AGY, Pi, Codex). */
-export function generateAgentPrompt(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  return `Direct the explainer video for "${title}" (${opts.projectId}):
-1. **Look task first:** run \`aideos look brief ${opts.projectId}\` and read the file it writes. Write design/look.json and run \`aideos look check ${opts.projectId}\` until PASS.
-2. **Design task second:** run \`aideos design brief ${opts.projectId}\` and read the file it writes, then author design/design.json and its SVG artwork to build the checked look.
-3. Run \`aideos design build ${opts.projectId}\`, then \`npm run validate:film videos/${opts.projectId}/film.json\` until both pass.
-4. ${STORY_SCRIPT_RULES}`;
-}
-
-/** Formats a full markdown directive task document to be written to videos/<id>/director_task.md and root .aideos_task.md */
-export function generateDirectorTaskDocument(opts: DirectorTaskOptions): string {
-  const title = opts.filmTitle || opts.projectId;
-  const shots = opts.shotCount ?? 0;
-  const duration = opts.durationSec ? `${opts.durationSec.toFixed(1)}s` : "measured";
-  const words = opts.spokenWordCount ?? 0;
-
-  return `# 🎬 Aideos Creative Director Directive: ${title}
-
-The screenplay narration spine for **${title}** has been compiled (${shots} shots, ${duration} runtime, ${words} spoken words).
-Give it its picture. The look brief says how.
-
----
-
-## 📋 Key Files & References:
-- **Active Film JSON**: [\`videos/${opts.projectId}/film.json\`](videos/${opts.projectId}/film.json)
-- **Screenplay / Narration**: [\`videos/${opts.projectId}/script.md\`](videos/${opts.projectId}/script.md)
-
----
-
-## 🎯 Directing Objectives:
-1. **Look task, then design task**:
-   - Run \`aideos look brief ${opts.projectId}\`, read the file it writes, then write \`design/look.json\` and run
-     \`aideos look check ${opts.projectId}\` until PASS before creating any picture assets.
-   - Run \`aideos design brief ${opts.projectId}\`, read the file it writes, and make \`design/design.json\`
-     and its artwork build the checked look.
-2. **The script**: ${STORY_SCRIPT_RULES}
-
----
-
-## 🧪 Validation & Live Studio:
-- **Instant Validation**:
-  \`\`\`bash
-  npm run validate:film videos/${opts.projectId}/film.json
-  \`\`\`
-- **Live Studio Preview**:
-  Check hot-reloaded canvas and timeline on \`http://localhost:${DEFAULT_STUDIO_PORT}\`
-`;
-}

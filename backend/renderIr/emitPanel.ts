@@ -1,14 +1,13 @@
 /**
  * File Description: The chrome of an anchored stage panel in the Render IR emitter (native Phase 2, P2.4): at one frame of its shot, the panel Film.tsx's `Stage` lays out (src/dl/stagePanel.ts) is painted in Blink's pixel-snapped border box: its CSS drop shadow (`0 16px 40px rgba(0, 0, 0, 0.35)`, blurred, offset and cut out of the rounded box as Chrome paints an outer `box-shadow`) as a generated SVG asset, its surface fill and its 1 px hairline border as rects, and its content is clipped (`overflow: hidden`) to the snapped padding box by a `/12` group clip. A scene film's panel also puts its text scrim (a gradient band across the middle of the padding box) behind the type.
  * Inputs and outputs: the panel's unsnapped border box, the theme, the card radius and the format -> the panel's chrome nodes, the shadow's generated asset and file, the clip box and the scrim node.
- * Used by: backend/renderIr/emit.ts (the anchored panels of the text cards).
+ * Used by: backend/renderIr/emitTextCards.ts (the anchored panels of the text cards).
  */
 
 import type { BackgroundTheme } from "../../src/dl/tokens";
 import { PANEL_SHADOW, type PanelRect } from "../../src/dl/stagePanel";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { outerShadowFilter } from "./emitNodeGraph";
-import { snappedPanelRect } from "./emitFootage";
+import { n, outerShadowFilter } from "./emitNodeGraph";
 import { cssColor, hexAlpha, rgbHex } from "./irValues";
 import type { Asset, Node } from "./schema";
 
@@ -20,11 +19,6 @@ export interface PanelShadow {
   asset: Asset;
   file: { path: string; text: string };
   node: Node;
-}
-
-/** Formats a number for SVG without float noise. */
-function n(v: number): string {
-  return String(Math.round(v * 1000) / 1000);
 }
 
 /**
@@ -58,10 +52,6 @@ export function panelFace(id: string, box: PanelRect, radius: number, theme: Bac
   ];
 }
 
-/** Blink's pixel-snapped border box of a panel laid out at an unsnapped box: what its shadow, fill and border are painted in. */
-export function panelBorderBox(rect: PanelRect): PanelRect {
-  return snappedPanelRect(rect);
-}
 
 /** The box a panel's `overflow: hidden` clips its content to: the snapped border box inside its 1 px border. */
 export function panelClipBox(border: PanelRect): PanelRect {

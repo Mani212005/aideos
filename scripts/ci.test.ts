@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveActionlint, resolveRuff, resolveShellcheck, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
+import { ACTIONLINT_VERSION, JOBS, PR_JOBS, RUFF_VERSION, SHELLCHECK_VERSION, TOOLCHAIN, forbiddenSkips, jobsFor, knownGapNotices, notCoveredNotices, resolveRuff, runJobs, runParallelBatch, runStep, summaryTable } from "./ci";
 import { testCommand, withTapReporter } from "./toolchain";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -200,9 +200,19 @@ test("ci.yml changes job is pinned by full SHA, has no if condition, and all-gre
   assert.ok(requireStep?.run, "all-green must have step to require every job");
 });
 
-// Decision (captain, 2026-12-08): path filters may skip journeys, but all-green must still report on every run
-// and a skip counts as a pass only when the changes job said that job is not needed. This runs the real all-green script.
-test("all-green accepts a skipped journeys only when changes said it is not needed", () => {
+test("only the four expensive jobs share the docs-only condition", () => {
+  const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
+  const jobs = ci.jobs!;
+  assert.equal(jobs.changes.outputs?.docs_only, "${{ steps.classify.outputs.journeys == 'false' }}");
+  assert.equal(jobs.static.if, undefined);
+  assert.equal(jobs.static.needs, undefined);
+  for (const id of ["rust", "unit", "lavapipe", "journeys"]) {
+    assert.equal(jobs[id].needs, "changes", id);
+    assert.equal(jobs[id].if, "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}", id);
+  }
+});
+
+test("all-green accepts skipped tests only for a successful docs-only classification", () => {
   const ci = YAML.parse(fs.readFileSync(path.join(workflowDir, "ci.yml"), "utf8")) as WorkflowDocument;
   const step = ci.jobs?.["all-green"]?.steps?.find((s) => s.name === "Require every job to have passed");
   assert.ok(step?.run, "all-green must have the require step");
@@ -211,17 +221,21 @@ test("all-green accepts a skipped journeys only when changes said it is not need
       env: { PATH: process.env.PATH ?? "", ...env },
       encoding: "utf8",
     }).status;
-  const green = { CHANGES: "success", STATIC: "success", RUST: "success", UNIT: "success", LAVAPIPE: "success", JOURNEYS: "success", RUN_JOURNEYS: "true" };
+  assert.equal(step.env?.DOCS_ONLY, "${{ needs.changes.outputs.docs_only }}");
+  const green = { CHANGES: "success", STATIC: "success", RUST: "success", UNIT: "success", LAVAPIPE: "success", JOURNEYS: "success", DOCS_ONLY: "false" };
   assert.equal(exitCode(green), 0, "every job green passes");
-  assert.equal(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "false" }), 0, "journeys skipped as not needed passes");
-  assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "true" }), 0, "journeys skipped although needed fails");
-  assert.notEqual(exitCode({ ...green, JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "journeys skipped with no classification fails");
-  assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", RUN_JOURNEYS: "" }), 0, "a failed changes job fails");
-  assert.notEqual(exitCode({ ...green, JOURNEYS: "failure" }), 0, "a failed journeys shard fails");
-  assert.notEqual(exitCode({ ...green, JOURNEYS: "cancelled", RUN_JOURNEYS: "false" }), 0, "cancelled is never a pass");
-  for (const job of ["STATIC", "RUST", "UNIT", "LAVAPIPE"]) {
-    assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} is never allowed to skip`);
-    assert.notEqual(exitCode({ ...green, [job]: "failure" }), 0, `${job} failing fails`);
+  const docs = { ...green, DOCS_ONLY: "true", RUST: "skipped", UNIT: "skipped", LAVAPIPE: "skipped", JOURNEYS: "skipped" };
+  assert.equal(exitCode(docs), 0, "all four jobs may skip together for docs");
+  assert.notEqual(exitCode({ ...green, CHANGES: "failure", JOURNEYS: "skipped", DOCS_ONLY: "" }), 0, "a failed changes job fails");
+  for (const job of ["CHANGES", "STATIC", "RUST", "UNIT", "LAVAPIPE", "JOURNEYS"]) {
+    assert.notEqual(exitCode({ ...green, [job]: "skipped" }), 0, `${job} required for code`);
+    assert.notEqual(exitCode({ ...green, [job]: "skipped", DOCS_ONLY: "" }), 0, `${job} required without a decision`);
+    const required = job === "CHANGES" || job === "STATIC";
+    assert.equal(exitCode({ ...green, [job]: "skipped", DOCS_ONLY: "true" }), required ? 1 : 0, `${job} docs skip rule`);
+    for (const status of ["failure", "cancelled"]) {
+      assert.notEqual(exitCode({ ...green, [job]: status }), 0, `${job} ${status} fails for code`);
+      assert.notEqual(exitCode({ ...docs, [job]: status }), 0, `${job} ${status} fails for docs`);
+    }
   }
 });
 
@@ -415,13 +429,6 @@ test("unfinished journey TODO events fail CI and reach the summary", async () =>
 test("resolveRuff picks the first launcher that answers and returns null when none does", () => {
   assert.deepEqual(resolveRuff((cmd) => cmd[0] === "python3"), ["python3", "-m", "ruff"]);
   assert.equal(resolveRuff(() => false), null);
-});
-
-test("resolveShellcheck and resolveActionlint detect available binaries and return null when absent", () => {
-  assert.deepEqual(resolveShellcheck((cmd) => cmd[0] === "shellcheck"), ["shellcheck"]);
-  assert.equal(resolveShellcheck(() => false), null);
-  assert.deepEqual(resolveActionlint((cmd) => cmd[0] === "actionlint"), ["actionlint"]);
-  assert.equal(resolveActionlint(() => false), null);
 });
 
 test("ci.yml pins the exact ruff, shellcheck and actionlint versions declared in scripts/ci.ts", () => {

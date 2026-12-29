@@ -1,7 +1,7 @@
 /**
- * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks), so the native emitter, the design check and the editor read the same tokens in plain Node; the React theme context lives in src/dl/theme.ts.
+ * File Description: Video design language tokens as plain data: the font families, the background themes and colour palette, the theme token and accent helpers, and the type scale and frame layout. Pure (no React hooks), so the native emitter, the design check and the editor read the same tokens in plain Node.
  * Inputs and outputs: theme presets, colours and frame sizes -> font family names, theme tokens and layouts.
- * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx, src/dl/accent.ts and src/dl/theme.ts.
+ * Used by: backend/renderIr/emit*.ts, backend/designCheck, backend/deliveryGround.ts, editor/src/components/LookChoices.tsx.
  */
 
 import { getFrameMargins } from "./fullScreenHeroLayout";
@@ -144,7 +144,7 @@ function hexChannels(hex: string): [number, number, number] {
 /** Splits a #rrggbb string into its three channel values as a CSS list. */
 const channels = (hex: string): string => hexChannels(hex).join(", ");
 
-/** The theme tokens of one background theme, outside React (the pure core of `useTokens` in src/dl/theme.ts). */
+/** The theme tokens of one background theme. */
 export function tokensFor(theme: BackgroundTheme): ThemeTokens {
   const inkAt = (alpha: number) => `rgba(${channels(theme.ink)}, ${alpha})`;
   return {
@@ -210,14 +210,14 @@ export type DLLayout = {
     letterSpacing: string;
     fontWeight: number;
   };
-  /** Uppercase mono label - the system's only decorative treatment. */
-  label: (size?: number) => React.CSSProperties;
+  /** The size of an uppercase mono label (the system's only decorative treatment), in render pixels. */
+  label: (size?: number) => number;
   /** A raw size in authored pixels, converted to render pixels. */
   px: (n: number) => number;
 };
 
-/** The layout of a frame of this size in one background theme, outside React (pure, no React). */
-export function layoutFor(width: number, height: number, theme: BackgroundTheme): DLLayout {
+/** The layout of a frame of this size, outside React (pure, no React). */
+export function layoutFor(width: number, height: number): DLLayout {
   const format: Format = width < height ? "reel" : "long";
   const k = width / REFERENCE_WIDTH[format];
   const typeScale = FORMAT_TYPE_SCALE[format];
@@ -246,15 +246,6 @@ export function layoutFor(width: number, height: number, theme: BackgroundTheme)
         fontWeight: s.weight,
       };
     },
-    // Muted comes from the theme that is actually rendering, not from the module-level
-    // paper-white PALETTE: the latter paints every label slate blue on the dark canvases
-    // every film uses, which is both unreadable and outside the locked palette.
-    label: (size = 16) => ({
-      fontFamily: MONO,
-      fontSize: size * typeScale * k * 0.75,
-      letterSpacing: "0.14em",
-      textTransform: "uppercase",
-      color: theme.muted,
-    }),
+    label: (size = 16) => size * typeScale * k * 0.75,
   };
 }

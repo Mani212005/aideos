@@ -1,6 +1,6 @@
 /**
  * File Description: Comprehensive end-to-end integration tests for the Aideos Bi-Directional Canvas & Edit Loop (Phase 4).
- * Verifies dispatch from the canvas surfaces (Canvas node additions, On-Canvas AI Editor),
+ * Verifies dispatch from the Canvas node surface,
  * real-time telemetry on the live TraceBus and instant studio hot-reload fan-out of film updates.
  * Inputs and outputs: canvas edit simulation and trace events -> test assertions.
  * Used by: npm test.
@@ -8,23 +8,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { Film, Shot } from "../../src/dl/schema";
 import {
   dispatchTask,
   taskQueue,
   traceBus,
   buildDirectingPrompt,
-  clearAllFallbackTimers,
   type FilmUpdateEvent,
   type TraceStep,
 } from "./index";
-import { applyEditProgram } from "../editPlanner/interpreter";
-import { buildEditContext } from "../editContext/buildEditContext";
-import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
-import type { EditOp } from "../editPlanner/schema";
 
 /** Helper to construct a minimal valid test Film for canvas loop testing. */
 function createTestFilm(id: string = "test-canvas-loop"): Film {
@@ -35,8 +27,6 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
     accent: "#635BFF",
     theme: {
       background: "dot-grid",
-      fontFamily: "geist",
-      storyStyle: "script-metaphor",
       cameraAngle: "isometric",
       accent: "#635BFF",
     },
@@ -75,141 +65,35 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
 
 test("Surface 1: Canvas node additions dispatch to Agent Bridge with full context", async () => {
   const film = createTestFilm("canvas-add-node-film");
-  const tempInbox = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-canvas-inbox-"));
+  const actionDesc = 'User added canvas node "node-3" at (700, 100)';
+  const updatedFilm: Film = {
+    ...film,
+    canvas: {
+      ...film.canvas,
+      nodes: [
+        ...film.canvas.nodes,
+        { id: "node-3", label: "New Node", x: 700, y: 100, w: 200, h: 80 },
+      ],
+    },
+  };
 
-  try {
-    const actionDesc = 'User added canvas node "node-3" at (700, 100)';
-    const updatedFilm: Film = {
-      ...film,
-      canvas: {
-        ...film.canvas,
-        nodes: [
-          ...film.canvas.nodes,
-          { id: "node-3", label: "New Node", x: 700, y: 100, w: 200, h: 80 },
-        ],
-      },
-    };
-
-    const dispatch = await dispatchTask({
-      eventType: "canvas_updated",
-      filmId: updatedFilm.id,
-      filmTitle: updatedFilm.title,
-      customInstruction: actionDesc,
-      inboxDir: tempInbox,
-      metadata: { action: "add_node", nodeId: "node-3", totalNodes: 3 },
-    });
-
-    assert.ok(dispatch.ok);
-    assert.equal(dispatch.task.eventType, "canvas_updated");
-    assert.equal(dispatch.task.filmId, film.id);
-    assert.ok(dispatch.prompt.includes("User added canvas node"));
-
-    // Verify task in TaskQueue
-    const queuedTask = taskQueue.getTask(dispatch.taskId);
-    assert.ok(queuedTask);
-    assert.equal(queuedTask.status, "pending");
-
-    // Verify Firstmate inbox message was written
-    const inboxFiles = fs.readdirSync(tempInbox);
-    assert.equal(inboxFiles.length, 1);
-    const content = fs.readFileSync(path.join(tempInbox, inboxFiles[0]), "utf8");
-    assert.ok(content.includes("canvas_updated"));
-    assert.ok(content.includes(film.id));
-  } finally {
-    clearAllFallbackTimers();
-    fs.rmSync(tempInbox, { recursive: true, force: true });
-  }
-});
-
-// Test 2: Surface 2 - On-Canvas AI-Edit Request dispatches to Bridge and executes dry-run plan & apply
-test("Surface 2: On-Canvas AI-Edit request dispatches to bridge, records trace steps, and applies operations", async () => {
-  const film = createTestFilm("ai-edit-canvas-film");
-  const capturedSteps: TraceStep[] = [];
-
-  const unsubTrace = traceBus.subscribe((step) => {
-    capturedSteps.push(step);
+  const dispatch = await dispatchTask({
+    eventType: "design_film",
+    filmId: updatedFilm.id,
+    filmTitle: updatedFilm.title,
+    customInstruction: actionDesc,
+    metadata: { action: "add_node", nodeId: "node-3", totalNodes: 3 },
   });
 
-  try {
-    const editRequest = "Add title overlay at start";
+  assert.ok(dispatch.ok);
+  assert.equal(dispatch.task.eventType, "design_film");
+  assert.equal(dispatch.task.filmId, film.id);
+  assert.ok(dispatch.prompt.includes("User added canvas node"));
 
-    // 1. Dispatch AI edit task to bridge
-    const dispatch = await dispatchTask({
-      eventType: "ai_edit",
-      filmId: film.id,
-      filmTitle: film.title,
-      customInstruction: editRequest,
-      metadata: { editRequest, dryRun: true },
-    });
-
-    assert.ok(dispatch.ok);
-    assert.equal(dispatch.task.eventType, "ai_edit");
-
-    // 2. Trace step for planning
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Request: "${editRequest}"`,
-      description: `Planning video edit program for ${film.title}`,
-      status: "running",
-    });
-
-    // 3. Plan deterministic ops (simulating planner output)
-    const plannedOps: EditOp[] = [
-      {
-        op: "add_text_overlay",
-        text: "Transformer Attention Key-Value Cache",
-        startSec: 0,
-        endSec: 4,
-        position: "bottom",
-        size: "headline",
-      },
-    ];
-
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Planned: ${plannedOps.length} op(s)`,
-      description: "Added introductory hero title text overlay",
-      status: "done",
-      details: ["add_text_overlay: start=0s, end=4s"],
-    });
-
-    // 4. Apply planned program via pure interpreter
-    const layered = convertFilmToLayeredFilm(film);
-    const context = buildEditContext(layered, [], [], [], {
-      fps: 30,
-      durationSec: 10,
-    });
-
-    const applied = applyEditProgram(layered, plannedOps, context);
-    assert.equal(applied.rejected.length, 0);
-
-    const updatedFilm = convertLayeredFilmToFilm(applied.film, film);
-    assert.ok(updatedFilm.overlayClips && updatedFilm.overlayClips.length > 0);
-    assert.equal((updatedFilm.overlayClips[0].payload as any).text, "Transformer Attention Key-Value Cache");
-
-    // 5. Trace step for applied edit
-    traceBus.recordStep({
-      phase: "ai_edit",
-      source: "pipeline",
-      filmId: film.id,
-      title: `AI Edit Applied: ${plannedOps.length} op(s)`,
-      description: `Successfully applied edit program to ${film.id}`,
-      status: "done",
-    });
-
-    const aiEditSteps = capturedSteps.filter((s) => s.phase === "ai_edit" && s.filmId === film.id);
-    assert.equal(aiEditSteps.length, 3);
-    assert.equal(aiEditSteps[0].status, "running");
-    assert.equal(aiEditSteps[1].status, "done");
-    assert.equal(aiEditSteps[2].status, "done");
-  } finally {
-    unsubTrace();
-    clearAllFallbackTimers();
-  }
+  // Verify task in TaskQueue
+  const queuedTask = taskQueue.getTask(dispatch.taskId);
+  assert.ok(queuedTask);
+  assert.equal(queuedTask.status, "pending");
 });
 
 test("Instant studio hot-reload: traceBus.notifyFilmUpdated broadcasts to all subscribers in real time", () => {
@@ -266,7 +150,7 @@ test("Design Invariant: Generated task prompts and directing context contain zer
   const film = createTestFilm("no-dash-film");
 
   const prompt = buildDirectingPrompt({
-    eventType: "canvas_updated",
+    eventType: "design_film",
     filmId: film.id,
     filmTitle: film.title,
     customInstruction: "Connected node-1 to node-2 with standard hyphen",

@@ -1,10 +1,6 @@
 /**
- * File Description: Cut lens for Aideos Studio.
- * The film is always whole and as large as the space allows, with its controls under it; "Just watch" and full screen
- * give it everything. Below it the layer-model timeline, which can be folded away; the split between them is remembered. Also owns the format switcher, the media bin that feeds drag and drop into the timeline,
- * the Your clips panel (the owner's own clips, their tags and the Gemini previews switch), and the guidance shown before a voiceover exists to lock the timeline to.
- * A selected clip opens its numbers in a panel on the right (the clip inspector), where a caption word is edited.
- * Inputs and outputs: film project, layered timeline, media assets -> multi-track video editing stage.
+ * File Description: The page of the film itself. The film is always whole and as large as the space allows, with its controls under it; "Just watch" and full screen give it everything. A click on the picture is a comment, a click on the captions selects them. Below it the calm timeline to mark parts and comment on them, or, behind "Edit by hand", the layer timeline with the inspector of a selected clip. What belongs to a row of the timeline (own photos and clips, the Short, the music, the look) opens from the name of that row.
+ * Inputs and outputs: film project, layered timeline, comments, media assets -> the film, its timeline and the panels beside it.
  * Used by: editor/src/App.tsx.
  */
 
@@ -12,27 +8,32 @@ import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, LayoutGrid, Maximize, MessageSquarePlus, Mic, Minimize, PanelBottomOpen, RefreshCw, Shrink, Sparkles, Subtitles } from "lucide-react";
+import { Clapperboard, Expand, EyeOff, FileText, GripHorizontal, Maximize, Mic, Minimize, PanelBottomOpen, Shrink, Subtitles, X } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
 import { buildTimeline } from "../../../src/dl/camera";
+import { whyNotShown } from "../../../src/dl/whyNotShown";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { FilmProject } from "../state/useFilmProject";
 import { useIsCinemaFilm } from "../state/useIsCinemaFilm";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
-import { Button, EmptyState, SegmentedTabs, Toolbar, ToolbarDivider, ToolbarGroup, cn } from "../components/ui";
-import { TimelineEditor } from "../components/TimelineEditor";
+import { Button, cn } from "../components/ui";
+import { TimelineEditor, clipLabel } from "../components/TimelineEditor";
+import { CalmTimeline, type CalmTimelineProps } from "../components/timeline/CalmTimeline";
+import { GoldfishMini } from "../components/Goldfish";
 import { AssetBin, type MediaAsset } from "../components/AssetBin";
 import { UserAssetsPanel } from "../components/UserAssetsPanel";
 import { SoundtrackPanel } from "../components/SoundtrackPanel";
 import { ReelPanel } from "../components/ReelPanel";
 import { CinemaShotInspector } from "../components/cinema/CinemaShotInspector";
 import { CinemaLookScout } from "../components/cinema/CinemaLookScout";
+import { CommentCards } from "../components/comments/CommentCards";
 import { CommentPins } from "../components/comments/CommentPins";
 import type { FilmComments } from "../state/useFilmComments";
 import { CaptionObject } from "../components/captions/CaptionObject";
 import { ClipInspector } from "../components/ClipInspector";
 import { editCaptionWord, type CaptionWordEdit } from "../components/captions/captionWordEdit";
-import { FORMATS, type Format } from "../formats";
+import type { Format } from "../formats";
+import { sceneParts, wordParts } from "../utils/filmParts";
 import { FilmPreviewCanvas } from "../preview/FilmPreviewCanvas";
 import { useWatching } from "../preview/useWatching";
 import { useTimelinePane } from "../state/useTimelinePane";
@@ -44,7 +45,6 @@ export interface EditStageProps {
   project: FilmProject;
   api: LayeredTimelineApi;
   format: Format;
-  onFormatChange: (format: Format) => void;
   /** The open film's playhead, which the native preview draws. */
   preview: PreviewController;
   currentFrame: number;
@@ -54,43 +54,19 @@ export interface EditStageProps {
   selectedClipIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onReject: (message: string) => void;
-  onGoToScript: () => void;
+  onGoTo: (stage: "script" | "look") => void;
+  /** Opens the Voice Booth. */
+  onRecord: () => void;
   /** Changes when something the film file does not show changed, such as a drawing, so the picture is drawn again. */
   pictureVersion: string;
-  /** Pointing at a spot for the chat: whether the next click chooses one, and the spot already chosen. */
-  pointing: PointingState;
+  /** What the last message of the chat changed, lit up once on the timeline. */
+  changed: CalmTimelineProps["changed"];
+  /** The scenes the team works on now. */
+  atWork: CalmTimelineProps["atWork"];
+  /** True while the team makes a film that cannot be watched yet, so there is nothing for the owner to do here. */
+  teamMakes: boolean;
   /** The owner's comments on the film, or null where none can be kept. */
   comments: FilmComments | null;
-}
-
-/** A spot in the picture, chosen for the chat. */
-interface PointingState {
-  active: boolean;
-  point: { x: number; y: number } | null;
-  onPoint: (point: { x: number; y: number }) => void;
-}
-
-// Lets the owner choose a spot in the picture, and marks the one they chose.
-function PointLayer({ active, point, onPoint }: PointingState) {
-  return (
-    <>
-      {active ? (
-        <button
-          type="button"
-          aria-label="Click the spot you mean"
-          className="absolute inset-0 z-40 cursor-crosshair"
-          onClick={(event) => {
-            event.stopPropagation();
-            const box = event.currentTarget.getBoundingClientRect();
-            onPoint({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
-          }}
-        >
-          <span className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-matte px-3 py-1.5 font-sans text-sm text-matte-text">Click the spot you mean</span>
-        </button>
-      ) : null}
-      {point ? <span aria-hidden data-chat-point className="pointer-events-none absolute z-30 h-10 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-matte-text outline outline-2 outline-matte" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} /> : null}
-    </>
-  );
 }
 
 /** Preview plus timeline: the stage where the film is actually cut. */
@@ -99,7 +75,6 @@ export function EditStage({
   project,
   api,
   format,
-  onFormatChange,
   preview,
   currentFrame,
   isPlaying,
@@ -108,9 +83,12 @@ export function EditStage({
   selectedClipIds,
   onSelectionChange,
   onReject,
-  onGoToScript,
+  onGoTo,
+  onRecord,
   pictureVersion,
-  pointing,
+  changed,
+  atWork,
+  teamMakes,
   comments,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
@@ -125,7 +103,6 @@ export function EditStage({
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [lookScoutOpen, setLookScoutOpen] = useState(false);
   const [mixSection, setMixSection] = useState<{ index: number } | null>(null);
-  const [previewKey, setPreviewKey] = useState(0);
   const isCinemaProject = useIsCinemaFilm(film, format);
   // The captions are an object in the preview, not a mode: selected by clicking them or the toolbar Captions button.
   const [captionsSelected, setCaptionsSelected] = useState(false);
@@ -188,153 +165,81 @@ export function EditStage({
     return null;
   };
 
+  const fps = film.fps || DEFAULT_FPS;
+  const words = useMemo(() => comments?.words ?? wordParts(film), [comments?.words, film]);
+  const scenes = useMemo(() => comments?.scenes ?? sceneParts(film, words), [comments?.scenes, film, words]);
+
+  // A voice does not repair this, so it is said before one is made.
+  const fault = useMemo(() => (film.voiceover?.src ? null : whyNotShown(film)), [film]);
+
   if (!film.voiceover?.src) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col xl:flex-row">
-        <EmptyState
-          icon={<Mic className="h-6 w-6" />}
-          title="No voiceover yet"
-          description="Cut needs the voice to set the time."
-          steps={["Open Words.", "Record the voice.", "Return here."]}
-          action={
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button tone="primary" size="md" onClick={onGoToScript}>
-                <FileText className="h-4 w-4" />
-                Open Words
-              </Button>
-              <Button size="md" active={reelOpen} onClick={() => setReelOpen((open) => !open)}>
-                <Clapperboard className="h-4 w-4" />Reel controls
-              </Button>
-            </div>
-          }
-        />
+      <div className="relative flex min-h-0 flex-1 flex-col bg-sunken xl:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <GoldfishMini className="h-24 w-24" />
+          <h2 className="font-title text-lg font-semibold">Your film shows up here</h2>
+          <p className="max-w-sm font-sans text-base text-ink-soft">{teamMakes ? "Your team is making it." : "No voiceover yet. The voice sets the time of the film, so it comes first."}</p>
+          {fault && !teamMakes ? <p role="alert" className="max-w-sm font-sans text-base text-ink">With a voice this film still cannot be shown. {fault}</p> : null}
+          {teamMakes ? null : <div className="mt-2 flex flex-wrap justify-center gap-2">
+            <Button tone="primary" size="lg" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
+            <Button size="lg" disabled={readOnly} onClick={onRecord}><Mic className="h-4 w-4" aria-hidden /> Record it yourself</Button>
+            <Button size="lg" tone="ghost" active={reelOpen} onClick={() => setReelOpen((open) => !open)}><Clapperboard className="h-4 w-4" aria-hidden /> Scenes for the Short</Button>
+          </div>}
+        </div>
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
     );
   }
 
+  /** Opens one panel beside the film; the others make room. */
+  const openPanel = (panel: "bin" | "clips" | "mix" | "reel" | "cinema") => {
+    preview.pause();
+    setBinOpen(panel === "bin");
+    setClipsOpen(panel === "clips");
+    setMixOpen(panel === "mix");
+    setMixSection(null);
+    setReelOpen(panel === "reel");
+    setCinemaOpen(panel === "cinema");
+  };
+  const mine = !readOnly;
+  const actions: CalmTimelineProps["actions"] = {
+    scenes: [
+      ...(mine ? [
+        { label: "Add your own photo or clip", onChoose: () => openPanel("bin") },
+        { label: "What your clips show", onChoose: () => openPanel("clips"), testId: "toggle-user-clips" },
+        { label: "Change the look", onChoose: () => onGoTo("look") },
+      ] : []),
+      ...(isCinemaProject ? [
+        { label: "Shot by shot", onChoose: () => openPanel("cinema"), testId: "toggle-cinema-inspector" },
+        { label: "Compare three looks", onChoose: () => { preview.pause(); setLookScoutOpen(true); }, testId: "open-look-scout" },
+      ] : []),
+      { label: "Scenes for the Short", onChoose: () => openPanel("reel") },
+      { label: "Show what the apps cover", onChoose: () => setHudOverlay((on) => !on), on: hudOverlay, testId: "toggle-hud-overlay" },
+    ],
+    words: mine ? [
+      { label: "Change the script", onChoose: () => onGoTo("script") },
+      { label: "Move the captions", onChoose: () => { preview.pause(); setCaptionsSelected(true); } },
+    ] : [],
+    voice: mine ? [
+      { label: "Choose another voice", onChoose: () => onGoTo("script") },
+      { label: "Record it yourself", onChoose: onRecord },
+    ] : [],
+    music: mine ? [{ label: "Music and sound effects", onChoose: () => openPanel("mix") }] : [],
+  };
+  const seek = (sec: number) => onSeekFrame(Math.round(sec * fps));
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <Toolbar>
-        <ToolbarGroup>
-          <SegmentedTabs
-            size="sm"
-            ariaLabel="Output format"
-            value={format}
-            onChange={onFormatChange}
-            items={(Object.keys(FORMATS) as Format[]).map((f) => ({
-              value: f,
-              label: f === "long" ? "Wide" : "Reel",
-              suffix: FORMATS[f].label,
-              title: `${FORMATS[f].width} by ${FORMATS[f].height}`,
-            }))}
-          />
-        </ToolbarGroup>
-
-        <ToolbarDivider />
-
-        <ToolbarGroup>
-          {comments ? (
-            <Button
-              size="sm"
-              tone={comments.placing ? "select" : "default"}
-              active={comments.placing}
-              aria-pressed={comments.placing}
-              data-testid="comment-button"
-              onClick={() => { setCaptionsSelected(false); comments.setPlacing(!comments.placing); }}
-              title="Click a spot in the film and write what should be different there"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
-              Comment
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            disabled={readOnly}
-            tone={captionsSelected ? "select" : "default"}
-            active={captionsSelected}
-            aria-pressed={captionsSelected}
-            onClick={() => { preview.pause(); setCaptionsSelected(!captionsSelected); }}
-            title="Drag captions to move them."
-          >
-            <Subtitles className="h-3.5 w-3.5" />
-            Captions
-          </Button>
-          <Button
-            size="sm"
-            tone={hudOverlay ? "select" : "default"}
-            active={hudOverlay}
-            aria-pressed={hudOverlay}
-            data-testid="toggle-hud-overlay"
-            onClick={() => setHudOverlay((on) => !on)}
-            title="Overlay YouTube Shorts / Reels HUD safe zones on the live preview"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            Safe zones
-          </Button>
-          <Button
-            size="sm"
-            iconOnly
-            onClick={() => setPreviewKey((k) => k + 1)}
-            title="Refresh preview"
-            aria-label="Refresh preview"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </Button>
-        </ToolbarGroup>
-
-        <div className="ml-auto flex gap-2">
-          {isCinemaProject ? (
-            <>
-              <Button
-                size="sm"
-                tone={cinemaOpen ? "select" : "default"}
-                active={cinemaOpen}
-                data-testid="toggle-cinema-inspector"
-                onClick={() => {
-                  preview.pause();
-                  setMixOpen(false);
-                  setReelOpen(false);
-                  setCinemaOpen((open) => !open);
-                }}
-                title="Cue-bound Cinema shot list and minute tweaks"
-              >
-                <Clapperboard className="h-3.5 w-3.5" />
-                Cinema Shots
-              </Button>
-              <Button
-                size="sm"
-                data-testid="open-look-scout"
-                onClick={() => {
-                  preview.pause();
-                  setLookScoutOpen(true);
-                }}
-                title="Compare 3 Cinema visual directions side-by-side (5s Style Scout)"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Style Scout
-              </Button>
-            </>
-          ) : null}
-          <Button size="sm" active={reelOpen} onClick={() => { preview.pause(); setMixOpen(false); setCinemaOpen(false); setReelOpen((open) => !open); }} title="Reel cut, checks and vertical preview"><Clapperboard className="h-3.5 w-3.5" />Reel cut</Button>
-          <Button size="sm" disabled={readOnly} active={mixOpen} onClick={() => { preview.pause(); setReelOpen(false); setCinemaOpen(false); setMixOpen((open) => !open); setMixSection(null); }} title="Music sections, sound effects and credits">Mix</Button>
-          <Button size="sm" disabled={readOnly} active={clipsOpen} onClick={() => setClipsOpen((p) => !p)} title="Your own clips and photos: scene cuts, descriptions and the Gemini previews switch" data-testid="toggle-user-clips">
-            Your clips
-          </Button>
-          <Button size="sm" disabled={readOnly} active={binOpen} onClick={() => setBinOpen((p) => !p)} title="Show or hide the media bin">
-            Media bin
-          </Button>
-        </div>
-      </Toolbar>
-
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {!readOnly && clipsOpen ? (
-          <div className="w-72 shrink-0 overflow-hidden border-r border-line bg-paper-2">
+          <div className="relative flex w-72 shrink-0 flex-col overflow-hidden border-r border-line bg-paper-2">
+            <PanelClose onClose={() => setClipsOpen(false)} />
             <UserAssetsPanel key={film.id} filmId={film.id} />
           </div>
         ) : null}
         {!readOnly && binOpen ? (
-          <div className="w-56 shrink-0 overflow-y-auto border-r border-line bg-paper-2">
+          <div className="relative flex w-64 shrink-0 flex-col overflow-y-auto border-r border-line bg-paper-2">
+            <PanelClose onClose={() => setBinOpen(false)} />
             <AssetBin onInsertAssetAsShot={insertAsset} />
           </div>
         ) : null}
@@ -345,7 +250,7 @@ export function EditStage({
             data-film-host
             data-watching={watching}
             ref={setPreviewHost}
-            className={cn("flex min-h-0 flex-1 items-center justify-center bg-paper p-4 pb-2 text-ink", watching ? "fixed inset-0 z-[80]" : "relative")}
+            className={cn("flex min-h-0 flex-1 items-center justify-center bg-sunken p-4 pb-2 text-ink", watching ? "fixed inset-0 z-[80]" : "relative")}
           >
             {!api.hasVisibleVisuals ? (
               <div className="flex max-w-sm flex-col items-center gap-2 p-6 text-center">
@@ -358,29 +263,33 @@ export function EditStage({
                 </p>
               </div>
             ) : previewTimeline ? (
-              <>
-                <FilmPreviewCanvas
-                  controller={preview}
-                  film={previewFilm}
-                  format={format}
-                  controls
-                  controlsEnd={
-                    <>
-                      <Button size="sm" tone="ghost" className="shrink-0" onClick={() => { setCaptionsSelected(false); if (fullScreen) toggleFullScreen(); setWatch(!watching); }} title={watching ? "Back to editing" : "Just watch"} aria-label={watching ? "Back to editing" : "Just watch"}>
-                        {watching ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
-                        <span className="hidden [@container(min-width:460px)]:inline">{watching ? "Back to editing" : "Just watch"}</span>
+              <FilmPreviewCanvas
+                controller={preview}
+                film={previewFilm}
+                format={format}
+                controls
+                controlsEnd={
+                  <>
+                    {watching ? null : (
+                      <Button size="sm" tone="ghost" disabled={readOnly} active={captionsSelected} aria-pressed={captionsSelected} className="shrink-0" onClick={() => { preview.pause(); comments?.cancel(); setCaptionsSelected(!captionsSelected); }} title="Move the captions">
+                        <Subtitles className="h-4 w-4" />
+                        <span className="hidden [@container(min-width:560px)]:inline">Captions</span>
                       </Button>
-                      <Button size="sm" tone="ghost" iconOnly className="shrink-0" onClick={() => { setCaptionsSelected(false); toggleFullScreen(); }} title={fullScreen ? "Leave full screen" : "Full screen"} aria-label={fullScreen ? "Leave full screen" : "Full screen"}>
-                        {fullScreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-                      </Button>
-                    </>
-                  }
-                  clickToPlay={!captionsSelected && !pointing.active && !comments?.placing && !comments?.draft && !comments?.opened}
-                  refreshKey={`${previewKey}-${pictureVersion}`}
-                  showHudOverlay={hudOverlay}
-                  overlay={<><PointLayer {...pointing} />{comments && !watching && !isPlaying ? <CommentPins comments={comments} /> : null}</>}
-                />
-              </>
+                    )}
+                    <Button size="sm" tone="ghost" className="shrink-0" onClick={() => { setCaptionsSelected(false); if (fullScreen) toggleFullScreen(); setWatch(!watching); }} title={watching ? "Back to editing" : "Just watch"} aria-label={watching ? "Back to editing" : "Just watch"}>
+                      {watching ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+                      <span className="hidden [@container(min-width:460px)]:inline">{watching ? "Back to editing" : "Just watch"}</span>
+                    </Button>
+                    <Button size="sm" tone="ghost" iconOnly className="shrink-0" onClick={() => { setCaptionsSelected(false); toggleFullScreen(); }} title={fullScreen ? "Leave full screen" : "Full screen"} aria-label={fullScreen ? "Leave full screen" : "Full screen"}>
+                      {fullScreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+                    </Button>
+                  </>
+                }
+                clickToPlay={!captionsSelected && (watching || !comments)}
+                refreshKey={pictureVersion}
+                showHudOverlay={hudOverlay}
+                overlay={comments && !watching ? <CommentPins comments={comments} moving={isPlaying} /> : null}
+              />
             ) : (
               <p className="p-6 text-center font-sans text-sm text-ink-soft">
                 The cut did not build. Open Check.
@@ -403,7 +312,7 @@ export function EditStage({
           )}
 
           <div style={pane.folded ? undefined : { height: pane.height }} className="relative min-h-0 shrink-0" data-testid="timeline-pane">
-            {!readOnly && !pointing.active && !comments?.placing && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
+            {!readOnly && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
             {pane.folded ? (
               <div className="flex h-12 items-center gap-3 border-t border-line bg-paper-2 px-4 font-sans text-sm">
                 <strong className="font-semibold">Timeline</strong>
@@ -414,7 +323,8 @@ export function EditStage({
               </div>
             ) : null}
             {/* Folded, it stays on the page unseen: it owns the keys for play and for moving through the film. */}
-            <div className={pane.folded ? "hidden" : "h-full overflow-hidden"}>
+            <div className={pane.folded ? "hidden" : "h-full"}>
+            {pane.byHand && !readOnly ? (
             <TimelineEditor
               film={film}
               api={api}
@@ -427,13 +337,37 @@ export function EditStage({
               onSeekFrame={onSeekFrame}
               onTogglePlay={onTogglePlay}
               onFold={() => pane.setFolded(true)}
+              onDone={() => { onSelectionChange([]); pane.setByHand(false); }}
               onReject={onReject}
               comments={comments?.all}
               onComment={comments?.show}
               onMusicSection={(index) => { preview.pause(); setReelOpen(false); setMixSection({ index }); setMixOpen(true); }}
             />
+            ) : (
+              <CalmTimeline
+                film={film}
+                clips={api.layered.clips}
+                scenes={scenes}
+                words={words}
+                totalSec={previewDelivery ? previewDelivery.totalFrames / previewDelivery.fps : project.durationSec}
+                atSec={currentFrame / fps}
+                playing={isPlaying}
+                comments={watching ? null : comments}
+                pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
+                changed={changed}
+                atWork={atWork}
+                actions={actions}
+                nameOf={(clip) => clipLabel(film, clip)}
+                onSeek={seek}
+                onTogglePlay={onTogglePlay}
+                onPause={preview.pause}
+                onByHand={() => { comments?.cancel(); pane.setByHand(true); }}
+                onFold={() => pane.setFolded(true)}
+              />
+            )}
+            </div>
           </div>
-          </div>
+          {comments && !watching ? <CommentCards comments={comments} /> : null}
         </div>
         {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen && !cinemaOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
@@ -460,7 +394,7 @@ export function EditStage({
             onClose={() => setCinemaOpen(false)}
           />
         ) : null}
-        {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
+        {!readOnly && mixOpen ? <SoundtrackPanel key={film.id} film={film} format={format} selectedSection={mixSection} onCommit={project.commit} onClose={() => setMixOpen(false)} onPreview={() => preview.pause()} /> : null}
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
       <CinemaLookScout
@@ -473,4 +407,9 @@ export function EditStage({
       />
     </div>
   );
+}
+
+// The way out of a panel that has none of its own.
+function PanelClose({ onClose }: { onClose: () => void }) {
+  return <Button size="sm" tone="ghost" className="m-1 self-end" onClick={onClose}><X className="h-3.5 w-3.5" aria-hidden /> Close</Button>;
 }

@@ -198,13 +198,13 @@ export interface ToastStackProps {
   onDismiss: (id: number) => void;
 }
 
-/** Non-blocking stack of status messages anchored to the bottom of the app shell. */
+/** Non-blocking stack of status messages under the header, where they cover neither the film controls nor the timeline. */
 export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   if (toasts.length === 0) return null;
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed bottom-3 left-1/2 z-[90] flex w-[min(560px,92vw)] -translate-x-1/2 flex-col gap-2"
+      className="pointer-events-none fixed left-1/2 top-16 z-[90] flex w-max max-w-[min(560px,92vw)] -translate-x-1/2 flex-col items-center gap-2"
     >
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onDismiss={onDismiss} />
@@ -229,18 +229,20 @@ function Toast({ toast, onDismiss }: ToastProps) {
   return (
     <div
       className={cn(
-        "nb-enter pointer-events-auto flex items-start gap-2 rounded-lg border bg-paper-2 px-3 py-2",
+        "nb-enter pointer-events-auto flex items-center gap-3 rounded-lg border py-2 pl-4 pr-2 shadow-float",
         NOTE_TONE[toast.tone],
+        // It floats over the page, so its ground is not see-through.
+        "bg-paper-2",
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="whitespace-pre-wrap break-words font-mono text-xs font-semibold leading-snug">{toast.text}</p>
+        <p className="whitespace-pre-wrap break-words font-sans text-sm leading-snug">{toast.text}</p>
       </div>
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss message"
-        className="shrink-0 rounded border border-line bg-paper-3 p-1 text-ink hover:bg-select-tint"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink hover:bg-sunken"
       >
         <X className="h-3 w-3" />
       </button>

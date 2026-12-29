@@ -16,10 +16,11 @@ import { filmFrom as sharedFilmFrom, insetSources } from "../testSupport/fixture
 import { withMcpClient } from "../testSupport/mcpClient";
 import { chipPicture, orbPicture } from "../testSupport/pictureFixtures";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { encodePng, sha256Hex } from "../pictures/png";
+import { encodePng } from "../pictures/png";
 import { execFileSyncBounded } from "../proc";
 import type { DeclaredPictures } from "../pictures/cache";
 import { registerTakeTools, resolveHandoverFile } from "./takeTools";
+import { sha256Hex } from "../sha256";
 
 let work: string;
 
@@ -268,6 +269,10 @@ test("resolveHandoverFile validates JPEG signatures, oversized pixel dimensions,
 
 test("aideos_add_picture converts a real JPEG to PNG in the store and cleans up its temp folder, and picturesOnly confines it to handoverDirs", async (t) => {
   const { id, pkg } = filmFrom(t, "pictures-stage");
+  // A JPEG has no transparency, so the design must not call it a cut-out.
+  const designFile = path.join(pkg, "design/design.json");
+  const cutOut = fs.readFileSync(designFile, "utf8");
+  fs.writeFileSync(designFile, cutOut.replace(/"cutout": "generator-alpha"/g, '"cutout": "none"'));
   const runDir = fs.mkdtempSync(path.join(work, "run-dir-"));
   const outsideDir = fs.mkdtempSync(path.join(work, "outside-dir-"));
   const tmpJpg = path.join(runDir, "painted.jpg");
@@ -300,4 +305,9 @@ test("aideos_add_picture converts a real JPEG to PNG in the store and cleans up 
   const pngs = fs.readdirSync(genDir).filter((name) => name.endsWith(".png"));
   assert.equal(pngs.length, 1);
   assert.deepEqual(fs.readFileSync(path.join(genDir, pngs[0])).subarray(0, 8), PNG_HEADER.subarray(0, 8));
+
+  fs.writeFileSync(designFile, cutOut);
+  const box = await tools.aideos_add_picture.handler({ filmId: id, pictureId: "orb", file: jpg, pin: true }, {});
+  assert.match(String(box.content[0]?.text), /no see-through pixel and would stand in the film as a bare box/);
+  assert.equal(fs.readFileSync(designFile, "utf8"), cutOut);
 });

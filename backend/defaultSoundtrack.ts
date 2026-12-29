@@ -6,15 +6,19 @@
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { buildTimeline } from "../src/dl/camera";
 import { lastSectionHeadroomFrames, lastSectionTrackFrames, soundtrackItemSrc } from "../src/dl/audio/sectionMixer";
 import { deliveryTimeline, type DeliveryFormat } from "../src/dl/delivery";
-import { keepEffectRules, soundtrackMixDefault, type Film, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
-import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
-import type { AudioItem, AudioLibrary } from "./audioLibrary/schema";
+import { isVoiceoverClip, keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../src/dl/schema";
+import { getDefaultLibraryPath, loadAudioLibrary, verifyAudioItem } from "./audioLibrary/library";
+import { automaticFoley, type AudioItem, type AudioLibrary } from "./audioLibrary/schema";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { resolveAudioSourcePath } from "./audio";
-import { detectVisualEvent, effectFamily, getVisualEventFrames } from "./designSpec/soundtrack";
+import { resolveAudioSourcePath } from "./audioRetime";
+import { detectVisualEvent, effectFamily, getVisualEventFrames, resolveSoundtrack } from "./designSpec/soundtrack";
+import type { SpecSoundtrack } from "./designSpec/spec";
+import { cuesOfFilm } from "./sceneKit/timing";
+import { readTimedWords } from "./timedWords";
 import { generateWordsFromFilm } from "../src/dl/captionsParser";
 import { filmEvents, visualMoments, type VisualEventKind } from "./exportGate/events";
 import { GATE_RULES } from "./exportGate/rules";
@@ -22,6 +26,7 @@ import { applyBeatTiming } from "./beatTiming/apply";
 import { wantsBeatCuts, withoutBeatTiming } from "./beatTiming/record";
 import { withoutGenerated } from "./filmEdits";
 import { pickMusic, rankMusic, type MusicAct, type MusicCandidate } from "./musicSelector";
+import { sha256File } from "./sha256";
 
 type Act = Pick<SoundtrackSection, "role" | "from" | "to">;
 
@@ -108,7 +113,6 @@ function sourceWindow(item: AudioItem, act: Act, index: number, count: number, f
 }
 
 /** Longest library effect the default scorer places; keeps long beds such as typing out of the accents. */
-const DEFAULT_EFFECT_MAX_SEC = 4;
 
 /** Library roles the default scorer lays on each kind of visual moment, most preferred first; a film's seed picks among the items of the first role that fits, except the end card, which takes the first by id. */
 const EFFECT_ROLES: Record<VisualEventKind | "impact" | "counter", string[]> = {
@@ -164,10 +168,7 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
     }
     cues.push({ frame, kind });
   }
-  const usable = library.items
-    // Only recorded foley (paper, latch, click, soft whoosh) is chosen automatically, never synthesized or tech sounds (owner, 2026-12-24).
-    .filter((item) => item.kind === "sfx" && item.foley === true && item.licence.attribution === null && item.durationSec <= DEFAULT_EFFECT_MAX_SEC)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const usable = automaticFoley(library.items);
   // The end card's own family is spoken for from the start, because the last effect may not be the one that breaks the limit.
   const endCard = EFFECT_ROLES["end-card"].flatMap((role) => usable.filter((item) => item.roles.includes(role)))[0];
   const families = new Set(endCard && cues.some((cue) => cue.kind === "end-card") ? [effectFamily(endCard.id)] : []);
@@ -183,6 +184,13 @@ export function defaultEffects(film: Film, format: DeliveryFormat, library: Audi
   });
 }
 
+// The level somebody set on the music that played at the same point of the story in the score this one replaces.
+function keptLevel(earlier: SoundtrackSection[], act: Act, end: number): number {
+  const earlierEnd = Math.max(0, ...earlier.map((section) => section.to));
+  const at = (act.from + act.to) / 2 / end * earlierEnd;
+  return (earlier.find((section) => at < section.to) ?? earlier[earlier.length - 1])?.volume ?? 1;
+}
+
 // Preserves owner audio and fills whichever of music and sound effects the film lacks with stable library choices.
 export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, library: AudioLibrary = loadAudioLibrary()): Film {
   const base = withoutGenerated(film);
@@ -192,6 +200,8 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
   const cachedLibrary: AudioLibrary = { ...library, items: library.items.filter((item) => verifyAudioItem(item).status === "valid") };
   const fade = Math.round((format === "reel" ? 1.5 : 3) * film.fps);
   let sections = base.soundtrack?.sections ?? [];
+  // A score is made again whenever the film changes; how loud somebody made the last one is theirs and stays.
+  const earlier = film.soundtrack?.defaultScore ? film.soundtrack : undefined;
   if (needsMusic) {
     const acts = actsFor(base, format, cachedLibrary, library);
     const used = new Set<string>();
@@ -204,21 +214,29 @@ export function scoreDefaultSoundtrack(film: Film, format: DeliveryFormat, libra
       used.add(item.id);
       const spanFrames = Math.round((act.to - act.from) * film.fps) + (index > 0 ? Math.ceil(fade / 2) : 0);
       const offsetSec = index === acts.length - 1 ? (Math.floor(item.durationSec * film.fps) - spanFrames) / film.fps : 0;
-      return { ...act, item: item.id, sha256: item.sha256, offsetSec, crossfadeSec: format === "reel" ? 1.5 : 3, volume: 1, duckUnderVoiceover: true };
+      return { ...act, item: item.id, sha256: item.sha256, offsetSec, crossfadeSec: format === "reel" ? 1.5 : 3, volume: keptLevel(earlier?.sections ?? [], act, acts[acts.length - 1].to), duckUnderVoiceover: true };
     });
   }
   const kept = base.soundtrack;
   const sfx = needsEffects ? defaultEffects(base, format, cachedLibrary) : kept?.sfx ?? [];
   return keepEffectRules({ ...base, soundtrack: {
-    library: computeFileSha256(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
+    library: sha256File(getDefaultLibraryPath()), ...(needsMusic ? { defaultScore: { format } } : {}), sections,
     speech: kept?.speech ?? [], speechSource: kept?.speechSource, narrationPeakDb: kept?.narrationPeakDb,
-    mix: kept?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
+    mix: kept?.mix ?? earlier?.mix ?? soundtrackMixDefault, sfx, credits: kept?.credits ?? [],
   } }, film);
 }
 
+// Resolves an authored design.json soundtrack for the reel format using the reel's own narration words.
+export function resolveReelSpecSoundtrack(pkg: string, film: Film, specSoundtrack: SpecSoundtrack): Soundtrack {
+  const isCut = film.voiceover?.src === `videos/${film.id}/reel/voiceover.wav`;
+  const wordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
+  const cues = cuesOfFilm(film, readTimedWords(wordsFile));
+  return resolveSoundtrack(specSoundtrack, cues, film, "reel");
+}
+
 // Validates the default music and effects and gets them ready for persistence; a missing narration file or audio cache leaves the gap for the delivery gate to refuse.
-async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
-  const clips = film.audioClips?.filter((clip) => (clip.channel ?? "voiceover") === "voiceover") ?? [];
+export function fillDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Film {
+  const clips = film.audioClips?.filter(isVoiceoverClip) ?? [];
   const sources = clips.length ? clips.map((clip) => clip.src) : film.voiceover?.src ? [film.voiceover.src] : [];
   const warn = onWarning ?? console.warn;
   try {
@@ -244,8 +262,14 @@ async function fillSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (m
   return scored;
 }
 
+/** The primary delivery format of a film: "reel" when the film is only a Short, else "long". */
+export function primaryFormatFor(film: Film): DeliveryFormat {
+  const formats = film.production?.formats;
+  return formats && formats.length > 0 && !formats.includes("long") ? "reel" : "long";
+}
+
 // Fills the music and sound effects a film lacks and, when the film asks for it, puts its cuts on the beat of that music. Scoring always starts from the film's own timing, so preparing a film twice gives the same film.
 export async function prepareDefaultSoundtrack(film: Film, format: DeliveryFormat, onWarning?: (message: string) => void): Promise<Film> {
-  const scored = await fillSoundtrack(withoutBeatTiming(film), format, onWarning);
+  const scored = fillDefaultSoundtrack(withoutBeatTiming(film), format, onWarning);
   return wantsBeatCuts(scored) ? applyBeatTiming(scored, format, onWarning ?? console.warn) : scored;
 }

@@ -1,13 +1,13 @@
 /**
  * File Description: Stores the owner's per-film channel, style recipe and music approval (videos/<slug>/approval.json)
  * and enforces it at production intake. Anyone can propose a record; only stampOwnerApproval, called from the owner's
- * interactive terminal, marks it approved.
+ * interactive terminal or from their click in the Studio, marks it approved.
  * A channel that allows none of the tested recipes is proposed the legacy channel default (no recipe: the channel's own
  * lens and defaults), which the owner approves the same way. A custom-track music choice names one background-music
  * file in public/. A new proposal replaces a record that fails to read and names its problem.
  * Inputs and outputs: Film slug and channel/recipe/music selections -> package-local approval record or actionable
- * error; an approved record and a built canvas film -> the film with the approved theme and music.
- * Used by: backend/filmApproval/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/cli.ts (produce),
+ * error.
+ * Used by: backend/filmApproval/cli.ts, backend/filmApproval/routes.ts, backend/filmApproval/view.ts, backend/pipeline/run.ts, backend/pipeline/director.ts,
  * backend/mcp/server.ts (aideos_propose_film_approval).
  */
 import fs from "node:fs";
@@ -15,23 +15,19 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
-import type { DeliveryFormat } from "../../src/dl/delivery";
 import type { FilmDirection } from "../../src/dl/productionControls";
-import type { BackgroundPreset, Film } from "../../src/dl/schema";
 import {
-  findStyleRecipe, MUSIC_CHOICES, musicChoicesFor, recipeCanvasTheme, recipeDialValues, STYLE_DIALS, STYLE_RECIPE_IDS,
+  findStyleRecipe, MUSIC_CHOICES, musicChoicesFor, recipeDialValues, STYLE_DIALS, STYLE_RECIPE_IDS,
   type StyleRecipe,
 } from "../../src/styleRecipes";
 import { channelAllowedRecipes, resolveChannelDefaults } from "../channels/store";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { DARKROOM_PRESET_IDS } from "../cinema/darkroom/presets";
 import { writeJsonAtomic } from "../fsAtomic";
 import { packageDir } from "../pipeline/filmStore";
 import { LEGACY_CHANNEL_DEFAULT } from "./constants";
 import { ProductionError, type ProductionRequest } from "../pipeline/types";
 import { NO_CHANNEL } from "../../src/vision";
 import { readVision } from "../vision/store";
-
-export { LEGACY_CHANNEL_DEFAULT };
 
 /** The aideos.film-approval/1 record: the proposed choices, and the owner's receipt once approved. */
 const recordSchema = z.strictObject({
@@ -46,6 +42,8 @@ const recordSchema = z.strictObject({
   music: z.enum(MUSIC_CHOICES),
   /** The background-music file in public/ of a custom-track music choice. */
   musicFile: z.string().min(1).optional(),
+  /** The channel's Darkroom finish captured when this film was proposed; absent on older films so they stay unchanged. */
+  darkroom: z.enum(DARKROOM_PRESET_IDS).optional(),
   approval: z.strictObject({ by: z.string().trim().min(1), at: z.iso.datetime() }).optional(),
 });
 
@@ -160,7 +158,7 @@ export function proposeFilmApproval(
   options: ProposeOptions = {},
 ): FilmApproval {
   const { musicFile } = options;
-  const { recipe } = resolveChoices(channel, recipeId, music, musicFile);
+  const { channelDefaults, recipe } = resolveChoices(channel, recipeId, music, musicFile);
   const readReplaceable = (film: string) => {
     try {
       return readFilmApproval(film);
@@ -175,6 +173,7 @@ export function proposeFilmApproval(
     return recordSchema.parse({
       schema: "aideos.film-approval/1", film: slug, revision: randomUUID(),
       channel, recipe: recipeValue, ...(recipe ? { dials: recipeDialValues(recipe) } : {}), music, ...(musicFile ? { musicFile } : {}),
+      darkroom: channelDefaults.darkroomPreset,
     });
   }, readReplaceable);
 }
@@ -192,9 +191,6 @@ export function stampOwnerApproval(slug: string, revision: string, owner: string
 
 type ApprovalRequest = Pick<ProductionRequest, "channel" | "direction" | "music" | "production">;
 
-/** An approved film's choices as intake resolved them against the live channel. */
-export type ApprovedFilm = ReturnType<typeof requireFilmApproval>;
-
 // Stops authoring unless the owner confirmed the film's channel, recipe and music.
 export function requireFilmApproval(slug: string, request: ApprovalRequest) {
   const record = readFilmApproval(slug);
@@ -204,14 +200,14 @@ export function requireFilmApproval(slug: string, request: ApprovalRequest) {
       `Film "${slug}" has no approved channel, style recipe or music, so authoring cannot start. ` +
       `See the tested styles with: aideos approval recipes --channel ${request.channel ?? "<channel>"}. ` +
       `Propose with: aideos approval propose ${slug} --channel ${request.channel ?? "<channel>"} [--recipe <id>] [--music engine-score|off|custom-track --music-file <file in public/>]. ` +
-      `Then the owner confirms in their own terminal with: aideos approval approve ${slug}.`,
+      `Then the owner approves it beside the chat in the Studio, or in their own terminal with: aideos approval approve ${slug}.`,
     );
   }
   const style = approvalStyleName(record);
   if (!record.approval) {
     throw intakeError(
       `Film "${slug}" is missing the owner's approval of channel "${record.channel}", style "${style}" and music "${record.music}", ` +
-      `so authoring cannot start. The owner confirms in their own terminal with: aideos approval approve ${slug}.`,
+      `so authoring cannot start. The owner approves it beside the chat in the Studio, or in their own terminal with: aideos approval approve ${slug}.`,
     );
   }
   const wanted = readVision(slug)?.answers.channel ?? NO_CHANNEL;
@@ -245,23 +241,4 @@ export function requireFilmApproval(slug: string, request: ApprovalRequest) {
     throw intakeError(`Film "${slug}" has approved music "${record.music}". Set the music choice through aideos approval.`);
   }
   return { record, channelDefaults, recipe, direction, music, musicFile: record.musicFile } as const;
-}
-
-// Binds an approved canvas recipe's theme and the approved music to a film built outside runProduction (aideos
-// produce): engine-score gets the default soundtrack the canvas pipeline uses, custom-track the approved file, off none.
-export async function applyApprovedCanvasChoices(
-  film: Film,
-  approved: ApprovedFilm,
-  format: DeliveryFormat,
-  onWarning?: (message: string) => void,
-): Promise<Film> {
-  const theme = approved.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
-  const themed: Film = theme
-    ? { ...film, accent: theme.accent, theme: { ...film.theme, background: theme.id as BackgroundPreset, accent: theme.accent, accentChosen: true } }
-    : film;
-  if (approved.record.music === "custom-track") {
-    return { ...themed, music: { src: approved.record.musicFile!, volume: 0.8, duckUnderVoiceover: true } };
-  }
-  if (approved.record.music === "off") return themed;
-  return prepareDefaultSoundtrack(themed, format, onWarning);
 }

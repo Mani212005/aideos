@@ -6,11 +6,12 @@
  * the studio is recorded the same way. The first sync only sets the baseline, so the user's own story is never
  * listed as a change.
  * Inputs and outputs: a package directory and a source ("user" or "agent") -> new change entries, persisted.
- * Used by: editor/vite.config.ts (api/scripts, api/narration, api/projects/new), backend/spokenLine.ts, backend/story_script.test.ts.
+ * Used by: backend/server/routes/scripts.ts (api/scripts, api/narration), backend/server/routes/voiceover.ts (api/generate-voiceover), backend/server/routes/projects.ts (api/projects/new), backend/spokenLine.ts, backend/story_script.test.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic, writeJsonAtomic } from "./fsAtomic";
 import { diffNarration, narrationLines, type NarrationChangeKind } from "./storyScript";
 
 /** Who made a narration change: the person in the studio, or the connected agent. */
@@ -68,8 +69,7 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   const lines = narrationLines(readScriptText(pkgDir));
   const log = readNarrationLog(pkgDir);
   if (!log) {
-    fs.mkdirSync(pkgDir, { recursive: true });
-    writeLog(pkgDir, { version: 1, current: lines, entries: [] });
+    writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [] });
     return [];
   }
 
@@ -78,22 +78,15 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
 
   let nextId = (log.entries[log.entries.length - 1]?.id ?? 0) + 1;
   const added: NarrationLogEntry[] = changes.map((change) => ({ id: nextId++, at: now.toISOString(), source, ...change }));
-  writeLog(pkgDir, { version: 1, current: lines, entries: [...log.entries, ...added] });
+  writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [...log.entries, ...added] });
   return added;
 }
 
-/** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's. */
-export function writeScriptWithLog(pkgDir: string, text: string): void {
+/** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's, unless an agent wrote it. */
+export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
   fs.mkdirSync(pkgDir, { recursive: true });
   syncNarrationLog(pkgDir, "agent");
-  fs.writeFileSync(path.join(pkgDir, "script.md"), text, "utf8");
-  syncNarrationLog(pkgDir, "user");
+  writeFileAtomic(path.join(pkgDir, "script.md"), text);
+  syncNarrationLog(pkgDir, by);
 }
 
-/** Writes the log atomically so a reader never sees half a file. */
-function writeLog(pkgDir: string, log: NarrationLogFile): void {
-  const target = narrationLogPath(pkgDir);
-  const tmp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(log, null, 2), "utf8");
-  fs.renameSync(tmp, target);
-}

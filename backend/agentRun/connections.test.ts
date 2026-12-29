@@ -27,10 +27,11 @@ import {
 } from "./connectionProbes";
 import { handleConnectionRoute } from "./connectionRoutes";
 import { ConnectionManager } from "./connections";
-import type { AgentId } from "./connectionTypes";
+import { effortsFor, type AgentId } from "./connectionTypes";
 import { acpDriver } from "./acpDriver";
 import { oneShotDriver } from "./oneShotDriver";
 import { AgentRunner } from "./runner";
+import { installFakeCodex } from "../testSupport/fakeClaude";
 
 function withTempDir(body: (dir: string) => Promise<void> | void): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-conn-test-"));
@@ -45,10 +46,6 @@ function writeExecutable(dir: string, name: string, script: string): string {
   return file;
 }
 
-function mockRes(): { res: ServerResponse } {
-  return { res: {} as ServerResponse };
-}
-
 async function callRoute(
   manager: ConnectionManager,
   method: string,
@@ -58,7 +55,7 @@ async function callRoute(
   let status = 0;
   let body: unknown;
   const req = { method } as IncomingMessage;
-  const handled = handleConnectionRoute(req, mockRes().res, url, {
+  const handled = handleConnectionRoute(req, {} as ServerResponse, url, {
     manager,
     isLocal: () => options.local ?? true,
     readBody: async () => options.body ?? {},
@@ -84,25 +81,21 @@ describe("connection probe parsers", () => {
       loggedIn: true,
       state: "connected",
       message: "Signed in (max).",
-      reportsKey: false,
     });
 
-    // Item 6: key mode with a plan sign-in must be state: "problem", never "connected".
+    // Key mode with a plan sign-in must be state: "problem", never "connected".
     const planWhileKeySelected = parseClaudeAuthStatus(signedIn, "key");
     assert.equal(planWhileKeySelected.state, "problem");
-    assert.equal(planWhileKeySelected.reportsKey, false);
     assert.match(planWhileKeySelected.message, /plan sign-in/i);
 
     const apiKeySignedIn = JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty" });
     const keyRes = parseClaudeAuthStatus(apiKeySignedIn, "key");
     assert.equal(keyRes.state, "connected");
-    assert.equal(keyRes.reportsKey, true);
     assert.match(keyRes.message, /paid per use/i);
 
-    // Item 6: plan mode reporting an API key sign-in must say it is paid per use.
+    // Plan mode reporting an API key sign-in must say it is paid per use.
     const keyWhilePlanSelected = parseClaudeAuthStatus(apiKeySignedIn, "plan");
     assert.equal(keyWhilePlanSelected.state, "connected");
-    assert.equal(keyWhilePlanSelected.reportsKey, true);
     assert.match(keyWhilePlanSelected.message, /paid per use/i);
 
     const signedOut = JSON.stringify({ loggedIn: false, authMethod: "none" });
@@ -124,6 +117,48 @@ describe("connection probe parsers", () => {
       { id: "default", name: "Default", efforts: ["low", "medium", "high", "xhigh", "max"] },
       { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: [] },
     ]);
+  });
+
+  // The owner saw only "Opus", or an old version, and could not tell which model works.
+  it("names Claude's models with the version they stand for, and keeps the older ones apart", () => {
+    const models = parseClaudeInitModels([
+      { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)", supportedEffortLevels: ["low", "max"] },
+      { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus", supportedEffortLevels: ["low", "max"] },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet 5.6" },
+      { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku", overflow: true },
+      { value: "claude-opus-5", resolvedModel: "claude-opus-5-20260101", displayName: "Opus" },
+    ]);
+    assert.deepEqual(models.map(({ name, older }) => [name, older ?? false]), [["Default (recommended)", false], ["Opus 5.6", false], ["Sonnet 5.6", false], ["Haiku 4.5", true], ["Opus 5", false]]);
+    assert.deepEqual(effortsFor(models), ["low", "max"], "nobody picked a model, so the usual one's levels count");
+    assert.deepEqual(effortsFor(models, "sonnet"), []);
+  });
+
+  // The owner missed models of Gemini, and every one of them claimed the levels of the one that was current.
+  it("gives each Antigravity model the levels its own list names", () => {
+    const names: Array<[string, string, string[]]> = [["gemini-4-neon", "Gemini Neon", ["high", "xhigh", "medium", "low"]], ["gemini-4-carbon", "Gemini Carbon", ["medium", "high", "low"]], ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)", []], ["gemini-pro-orchestrator", "Orchestrator (Carbon)", []], ["claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]]];
+    const availableModels = names.flatMap(([id, name, levels]) => (levels.length ? levels.map((level) => ({ modelId: `${id}-${level}`, name: `${name} (${level === "xhigh" ? "XHigh" : level[0].toUpperCase() + level.slice(1)})` })) : [{ modelId: id, name }]));
+    const { models } = parseAcpConfigOptions([
+      { id: "model", category: "model", type: "select", currentValue: "gemini-4-neon", options: names.map(([value, name]) => ({ value, name })) },
+      { id: "thought_level", category: "thought_level", type: "select", currentValue: "high", options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })) },
+    ], availableModels);
+    assert.deepEqual(models.map(({ id, efforts }) => [id, efforts.join(" ")]), [["gemini-4-neon", "low medium high xhigh"], ["gemini-4-carbon", "low medium high"], ["gemini-pro-orchestrator-neon", ""], ["gemini-pro-orchestrator", ""], ["claude-opus-5-5", "low medium high"]]);
+    assert.deepEqual(models.filter(({ usual }) => usual).map(({ id }) => id), ["gemini-4-neon"]);
+  });
+
+  it("asks OpenCode for the levels of each model, and a model it does not answer for stands there without", async () => {
+    await withTempDir(async (dir) => {
+      writeExecutable(dir, "opencode", `if [[ "$1" == "auth" ]]; then echo "DeepSeek  API key  stored"; exit 0; fi
+options() { echo '{"jsonrpc":"2.0","id":'$1',"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"'$2'","options":[{"value":"a/one","name":"One"},{"value":"a/two","name":"Two"},{"value":"opencode/free","name":"Free"}]},{"id":"effort","category":"thought_level","type":"select","options":[{"value":"'$3'","name":"X"},{"value":"default","name":"Default"}]}]}}'; }
+while read -r line; do
+  if [[ "$line" == *'"method":"initialize"'* ]]; then echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+  elif [[ "$line" == *'"method":"session/new"'* ]]; then options 2 opencode/free low
+  elif [[ "$line" == *'"value":"a/one"'* ]]; then options 10 a/one max
+  fi
+done`);
+      const { state, models } = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 8000 });
+      assert.equal(state, "connected", "a missing answer about levels made the maker look broken");
+      assert.deepEqual(models.map(({ id, efforts }) => [id, efforts]), [["a/one", ["max"]], ["a/two", []]]);
+    });
   });
 
   it("picks the reset of the Codex window that is really empty (later one when both are)", () => {
@@ -156,7 +191,7 @@ describe("connection probe parsers", () => {
     assert.equal(primaryEmpty.state, "allowance_empty");
     assert.equal(primaryEmpty.refillsAt, new Date(primaryReset * 1000).toISOString());
 
-    // Item 3: only weekly (secondary) is empty -> must report weekly reset, not primary!
+    // Only weekly (secondary) is empty -> must report weekly reset, not primary!
     const weekEmpty = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: false,
@@ -170,7 +205,7 @@ describe("connection probe parsers", () => {
     assert.equal(weekEmpty.state, "allowance_empty");
     assert.equal(weekEmpty.refillsAt, new Date(weeklyReset * 1000).toISOString());
 
-    // Item 3: both windows empty -> must report the later reset!
+    // Both windows empty -> must report the later reset!
     const bothEmpty = parseCodexProbe(account, models, {
       result: {
         ordinaryUsageAllowed: false,
@@ -240,7 +275,7 @@ describe("connection probe parsers", () => {
     assert.deepEqual(parsedAgy.efforts, ["low", "medium", "high", "xhigh"]);
     assert.deepEqual(parsedAgy.models[0].efforts, ["low", "medium", "high", "xhigh"]);
 
-    // Item 10: opencode/big-pickle and opencode/*-free are all filtered out.
+    // The models opencode/big-pickle and opencode/*-free are all filtered out.
     assert.equal(isOpencodeFreeModel("opencode/glm-4.5-free"), true);
     assert.equal(isOpencodeFreeModel("opencode/big-pickle"), true);
     assert.equal(isOpencodeFreeModel("deepseek/deepseek-v4-pro"), false);
@@ -256,43 +291,32 @@ describe("connection probe parsers", () => {
   });
 
   it("passes --gemini-dir scratch to agy and treats recorded PR 426 errors as sign_in_needed", async () => {
-    await withTempDir(async (dir) => {
-      const argsLog = path.join(dir, "agy-args.txt");
-      writeExecutable(
-        dir,
-        "agy",
-        `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
+    const recordedErrors = [
+      '{"code":-32000,"message":"Authentication required"}',
+      '{"code":-32603,"message":"No browser is available to sign in"}',
+    ];
+    for (const error of recordedErrors) {
+      await withTempDir(async (dir) => {
+        const argsLog = path.join(dir, "agy-args.txt");
+        writeExecutable(
+          dir,
+          "agy",
+          `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
 printf "%s\\n" "$*" >> "${argsLog}"
 while IFS= read -r line; do
   if [[ "$line" == *'"method":"initialize"'* ]]; then
     echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
   elif [[ "$line" == *'"method":"session/new"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required"}}'
+    echo '{"jsonrpc":"2.0","id":3,"error":${error}}'
   fi
 done`,
-      );
-      const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
-      assert.equal(res.state, "sign_in_needed");
-      // Item 9: must pass --gemini-dir so global MCP servers never launch during passive probe.
-      assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
-    });
-
-    await withTempDir(async (dir) => {
-      writeExecutable(
-        dir,
-        "agy",
-        `if [[ "$1" == "--version" ]]; then echo "1.6.4"; exit 0; fi
-while IFS= read -r line; do
-  if [[ "$line" == *'"method":"initialize"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[]}}'
-  elif [[ "$line" == *'"method":"session/new"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"No browser is available to sign in"}}'
-  fi
-done`,
-      );
-      const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
-      assert.equal(res.state, "sign_in_needed");
-    });
+        );
+        const res = await probeAgent("agy", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
+        assert.equal(res.state, "sign_in_needed", error);
+        // Must pass --gemini-dir so global MCP servers never launch during passive probe.
+        assert.match(fs.readFileSync(argsLog, "utf8"), /--gemini-dir /);
+      });
+    }
   });
 
   it("drops opencode/big-pickle when probing OpenCode ACP", async () => {
@@ -357,7 +381,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("starts a fresh probe when setClaudeAuthMode runs during an in-flight probe (Item 5)", async () => {
+  it("starts a fresh probe when setClaudeAuthMode runs during an in-flight probe", async () => {
     await withTempDir(async (dir) => {
       let resolveFirst!: (res: ProbeResult) => void;
       let calls = 0;
@@ -391,7 +415,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("refreshes stale cache in the background after 5 min and once refillsAt passes (Item 2)", async () => {
+  it("refreshes stale cache in the background after 5 min and once refillsAt passes", async () => {
     await withTempDir(async (dir) => {
       let nowMs = Date.parse("2026-12-27T00:00:00.000Z");
       let claudeCalls = 0;
@@ -469,10 +493,9 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("tracks sign-in start/stop, guards double-clicks, and refuses terminal-only OpenCode login (Items 7 & 8)", async () => {
+  it("tracks sign-in start/stop, guards double-clicks, and refuses terminal-only OpenCode login", async () => {
     await withTempDir(async (dir) => {
       let spawnCount = 0;
-      const children: Array<{ kill: () => boolean; once: () => void }> = [];
       writeExecutable(dir, "codex", "sleep 30");
       writeExecutable(dir, "opencode", "sleep 30");
       let resolveCheck!: (res: ProbeResult) => void;
@@ -482,7 +505,6 @@ describe("ConnectionManager and routes", () => {
         spawn: ((_cmd: string, _args: readonly string[]) => {
           spawnCount += 1;
           const fake = { pid: undefined, exitCode: null, signalCode: null, once: () => fake, kill: () => true };
-          children.push(fake);
           return fake;
         }) as unknown as typeof import("node:child_process").spawn,
         probe: (id) =>
@@ -511,7 +533,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("keeps agent stdout out of errorText in oneShotDriver so film prose cannot poison state (Item 1)", async () => {
+  it("keeps agent stdout out of errorText in oneShotDriver so film prose cannot poison state", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "codex", `echo "This script explains authentication, quota, allowance, and rate limit."; exit 1`);
       const controller = new AbortController();
@@ -536,7 +558,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("ignores agent prose words in run output and only judges maker errors (Item 1)", async () => {
+  it("ignores agent prose words in run output and only judges maker errors", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
@@ -569,6 +591,43 @@ describe("ConnectionManager and routes", () => {
       manager.recordRunFailure("claude", "needs_sign_in", "");
       claude = (await manager.list()).find((c) => c.id === "claude")!;
       assert.equal(claude.state, "sign_in_needed");
+    });
+  });
+
+  it("counts an OpenCode account with no money as empty, says so plainly and offers the other ticked makers", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async () => ({ state: "connected", models: [] }),
+      });
+      await manager.list();
+      for (const id of ["claude", "opencode"] as const) await manager.setEnabled(id, true);
+      manager.recordRunFailure("opencode", "error", "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)");
+      const blocked = manager.blockedNow("opencode");
+      assert.equal(blocked?.state, "allowance_empty");
+      assert.equal(blocked?.message, "Your OpenCode account has no money left. Add some there, or choose another one.");
+      assert.deepEqual(blocked?.alternatives.map((one) => one.id), ["claude"]);
+      assert.equal((await manager.list()).find((c) => c.id === "opencode")?.refillsAt, undefined, "nothing says when it is back");
+    });
+  });
+
+  it("reads \"Resets in 8m57s\" and its shorter forms as the time the allowance is back", async () => {
+    await withTempDir(async (dir) => {
+      const now = Date.parse("2026-12-27T10:00:00.000Z");
+      const manager = new ConnectionManager({ configFile: path.join(dir, "connections.json"), env: { PATH: dir }, nowMs: () => now, probe: async () => ({ state: "connected", models: [] }) });
+      await manager.list();
+      const notice = (span: string) => `\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${span}.`;
+      for (const [span, seconds] of [["8m57s", 537], ["1h 5m", 3900], ["45s", 45], ["2d 3h", 183600]] as const) {
+        manager.recordRunFailure("agy", "error", notice(span));
+        const agy = (await manager.list()).find((c) => c.id === "agy")!;
+        assert.equal(agy.state, "allowance_empty", span);
+        assert.equal(agy.refillsAt, new Date(now + seconds * 1000).toISOString(), span);
+        assert.match(agy.message ?? "", /^Allowance empty, back at /, span);
+        manager.recordRunSuccess("agy");
+      }
+      manager.recordRunFailure("agy", "error", "\u26a0 Individual quota reached. Please upgrade your subscription.");
+      assert.equal((await manager.list()).find((c) => c.id === "agy")?.refillsAt, undefined, "no time given, none made up");
     });
   });
 
@@ -759,7 +818,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(decision.agent, "agy");
       assert.ok(probeCalls >= 1);
 
-      // bf97e475 #3: POST /agy/check when claude is connected and agy is connected on first start (without defaultTickHint).
+      // POST /agy/check when claude is connected and agy is connected on first start (without defaultTickHint).
       const manager2 = new ConnectionManager({
         configFile: path.join(dir, "connections2.json"),
         env: { PATH: dir },
@@ -771,7 +830,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("returns checking: true immediately on GET /api/connections while probes run in background (bf97e475 #2 & #4 & #6)", async () => {
+  it("returns checking: true immediately on GET /api/connections while probes run in background", async () => {
     await withTempDir(async (dir) => {
       let release!: () => void;
       const gate = new Promise<void>((r) => {
@@ -835,13 +894,11 @@ describe("ConnectionManager and routes", () => {
       runner.noteStudioAddress({ address: "127.0.0.1", family: "IPv4", port: 4000 });
       assert.equal(runner.chatAgent()?.agent, "claude");
       assert.equal(runner.status().chatAgent, "claude");
-      assert.equal(runner.status().chatAgentLabel, "Claude Code");
 
       // Untick Claude -> falls back to Codex for status, chatAgent, and every task.
       ticked.delete("claude");
       assert.equal(runner.chatAgent()?.agent, "codex");
       assert.equal(runner.status().chatAgent, "codex");
-      assert.equal(runner.status().chatAgentLabel, "Codex");
       assert.equal(runner.enqueue({ id: "t-fallback", eventType: "design_film", filmId: "f1", prompt: "hi" }), true);
       await runner.whenIdle();
     });
@@ -875,7 +932,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("lets an explicit ticked choice beat a pin, switches chat session cleanly both ways, and drops an unticked pin (Fixes 1 & 2)", async () => {
+  it("lets an explicit ticked choice beat a pin, switches chat session cleanly both ways, and drops an unticked pin", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),
@@ -903,7 +960,8 @@ describe("ConnectionManager and routes", () => {
       let storedSession: { agent: AgentId; id: string } | undefined = { agent: "claude", id: "sess-claude-1" };
       const runnerFile = path.join(dir, "agent.json");
       writeExecutable(dir, "claude", "exit 0");
-      writeExecutable(dir, "codex", "exit 0");
+      // A chat turn with ChatGPT goes through its app-server, so the stand-in speaks it.
+      installFakeCodex(dir);
       const runner = new AgentRunner(runnerFile, {
         env: { PATH: `${dir}:${process.env.PATH}` },
         tmpDir: dir,
@@ -939,8 +997,6 @@ describe("ConnectionManager and routes", () => {
       choice = "codex";
       await sendTurn("m-2");
       assert.equal(seen[0].agent, "codex");
-      assert.equal(seen[0].session, undefined);
-      assert.match(seen[0].prompt, /earlier messages/);
 
       choice = "claude";
       await sendTurn("m-3");
@@ -987,7 +1043,7 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("cancels a task waiting in decide() and recovers cleanly if decide() throws (Fixes 4 & 5)", async () => {
+  it("cancels a task waiting in decide() and recovers cleanly if decide() throws", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(dir, "claude", "exit 0");
       const runnerFile = path.join(dir, "agent.json");
@@ -1023,7 +1079,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(started, false);
       assert.equal(runner.status().lastResult?.cancelled, true);
 
-      // Fix 5: decide() throwing must fail the task with a plain sentence and let the next queued task run.
+      // A decide() that throws must fail the task with a plain sentence and let the next queued task run.
       let call = 0;
       const runner2 = new AgentRunner(path.join(dir, "agent2.json"), {
         env: { PATH: `${dir}:${process.env.PATH}` },
@@ -1091,11 +1147,14 @@ describe("ConnectionManager and routes", () => {
       });
       await manager.list();
       assert.equal(await manager.validateChoice("claude", "claude-opus-5", "high"), null);
-      // Point 1: unknown full model id passes through so typed model names keep working.
+      // An unknown full model id passes through so typed model names keep working.
       assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929"), null);
       assert.equal(await manager.validateChoice("claude", "claude-sonnet-4-5-20250929", "high"), null);
       assert.match((await manager.validateChoice("claude", "claude-haiku-4-5-20251001", "high")) ?? "", /does not offer thinking level/i);
       assert.equal(await manager.validateChoice("codex", "any-model", "high"), null);
+      assert.match((await manager.validateChoice("claude", "--dangerous")) ?? "", /does not begin with a dash/);
+      const codexTask = agentCommand("codex", "hi", { mcpUrl: "http://127.0.0.1:1/api/mcp", scratch: dir, model: "gpt-6-sol", effort: "high" }).args;
+      assert.ok(codexTask.includes('model_reasoning_effort="high"'), "the level never reached codex");
 
       // Runner persists and restores effort
       writeExecutable(dir, "claude", "exit 0");
@@ -1107,7 +1166,7 @@ describe("ConnectionManager and routes", () => {
       assert.equal(r2.status().model, "claude-opus-5");
       assert.equal(r2.status().effort, "high");
 
-      // acpDriver sets thought_level using the updated configOptions returned after changing the model (Point 2).
+      // acpDriver sets thought_level using the updated configOptions returned after changing the model.
       const setLog = path.join(dir, "acp-set.log");
       fs.writeFileSync(
         path.join(dir, "agy"),

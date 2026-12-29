@@ -22,8 +22,8 @@ import {
 } from "../../src/dl/layeredSchema";
 import { shotSchema } from "../../src/dl/schema";
 import { editProgramSchema, type EditOp } from "./schema";
+import { errorMessage } from "../fsErrors";
 import { applyEditProgram } from "./interpreter";
-import { layeredFilmProblems, newLayeredFilmProblems } from "../../src/dl/validateLayeredFilm";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
 
 export interface EditProgramValidationResult {
@@ -52,7 +52,7 @@ function standInClip(c: EditContextClipSummary): Clip {
     case "video":
       return { ...base, kind: "video", payload: videoPayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "audio":
-      return { ...base, kind: "audio", payload: audioPayloadSchema.parse({ src: STAND_IN_SRC }) };
+      return { ...base, kind: "audio", payload: audioPayloadSchema.parse({ src: STAND_IN_SRC, speed: c.speed }) };
     case "image":
       return { ...base, kind: "image", payload: imagePayloadSchema.parse({ src: STAND_IN_SRC }) };
     case "text":
@@ -159,13 +159,6 @@ export function validateEditProgram(
         break;
       }
 
-      case "add_slide": {
-        if (op.startSec >= op.endSec) {
-          errors.push(`${opPrefix} startSec (${op.startSec}) must be strictly less than endSec (${op.endSec})`);
-        }
-        break;
-      }
-
       case "add_caption_track": {
         if (op.fromSec !== undefined && op.toSec !== undefined && op.fromSec >= op.toSec) {
           errors.push(`${opPrefix} fromSec (${op.fromSec}) must be strictly less than toSec (${op.toSec})`);
@@ -199,11 +192,12 @@ export function validateEditProgram(
         break;
       }
 
+      case "hold_picture":
       case "split_at": {
         if (op.atSec < 0 || op.atSec > filmDuration + 5) {
           errors.push(`${opPrefix} atSec (${op.atSec}) is out of timeline bounds [0, ${filmDuration.toFixed(1)}]`);
         }
-        if (op.clipId && !knownClipIds.has(op.clipId)) {
+        if (op.op === "split_at" && op.clipId && !knownClipIds.has(op.clipId)) {
           errors.push(`${opPrefix} referenced clipId "${op.clipId}" does not exist in timeline context`);
         }
         break;
@@ -268,20 +262,12 @@ export function validateEditProgram(
   // 3. Dry-run simulation gate: refuse only problems introduced by this edit, never pre-existing ones.
   try {
     const workingFilm = createLayeredFilmFromContext(context);
-    const beforeProblems = layeredFilmProblems(workingFilm);
     const result = applyEditProgram(workingFilm, ops, context);
-    if (result.rejected.length > 0) {
-      for (const rej of result.rejected) {
-        errors.push(`Simulation failed for ${rej.op.op}: ${rej.reason}`);
-      }
-    } else {
-      const newProblems = newLayeredFilmProblems(beforeProblems, layeredFilmProblems(result.film));
-      for (const p of newProblems) {
-        errors.push(`Dry-run simulation failed: ${p.message}`);
-      }
+    for (const rej of result.rejected) {
+      errors.push(`Simulation failed for ${rej.op.op}: ${rej.reason}`);
     }
   } catch (err: unknown) {
-    const dryRunError = err instanceof Error ? err.message : String(err);
+    const dryRunError = errorMessage(err);
     errors.push(`Dry-run simulation failed: ${dryRunError}`);
   }
 

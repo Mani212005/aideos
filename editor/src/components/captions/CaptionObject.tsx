@@ -141,14 +141,14 @@ export function CaptionObject({
       });
     return () => abort.abort();
   }, [session, words]);
-  const measured = wordWidths && words.every((word) => wordWidths.widths.has(word.text)) ? wordWidths.widths : null;
+  const measured = wordWidths && wordWidths.session === session && words.every((word) => wordWidths.widths.has(word.text)) ? wordWidths.widths : null;
   // phraseLayoutKey is the only film-derived input that changes phrase wrapping, so it stands in for the film here.
   const phrases = useMemo(() => measured ? buildCaptionPhrases({
-    words, fps, width: CAPTION_FRAMES[format].width, format, fontSize: 45,
+    words, fps, size: film.captionSize, width: CAPTION_FRAMES[format].width, format,
     placementAt: (startFrame) => resolveCaptionPlacement(shownFilmRef.current, format, shotAt(timeline, startFrame)?.shot.id),
     measure: (text) => measured.get(text) ?? Number.NaN,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }) : [], [words, fps, format, phraseLayoutKey, timeline, measured]);
+  }) : [], [words, fps, film.captionSize, format, phraseLayoutKey, timeline, measured]);
   const activePhrase = captionPhraseAtFrame(phrases, frame);
   const editingShot = activePhrase ? shotAt(timeline, activePhrase.startFrame).shot : shot;
   const { width, height } = CAPTION_FRAMES[format];
@@ -264,7 +264,7 @@ export function CaptionObject({
   // Where the box sits comes from the placement data so it never lags a drag; how big it is comes from the rendered card.
   const ghost = selected && !cardBox;
   const sizeSource = cardBox ?? lastCardBox.current;
-  const band = captionCardRect(format, width, height, effective);
+  const band = captionCardRect(format, width, height, effective, 2, film.captionSize);
   const defaultWidth = DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
   const boxW = cardBox?.w ?? (sizeSource && effective.w === undefined ? sizeSource.w : (effective.w ?? defaultWidth) * width);
   const boxH = sizeSource?.h ?? band.h;
@@ -660,6 +660,12 @@ export function CaptionObject({
       {selected ? (
         <div className="absolute inset-x-0 top-0 z-[60]">
           <CaptionStrip
+            size={film.captionSize ?? "usual"}
+            onSize={(captionSize) => {
+              if (captionSize === (film.captionSize ?? "usual")) return;
+              flushNudge();
+              onCommit({ ...shownFilm, captionSize }, "Change caption size");
+            }}
             formatName={formatName}
             otherFormatName={otherFormatName}
             shotCount={film.shots.length}

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { RENDER_IR_SCHEMA_PATH, RENDER_IR_SCHEMA_V2_PATH, RENDER_IR_SCHEMA_V3_PATH, RENDER_IR_SCHEMA_V4_PATH, RENDER_IR_SCHEMA_V5_PATH, renderIrJsonSchemaText, renderIrJsonSchemaV2Text, renderIrJsonSchemaV3Text, renderIrJsonSchemaV4Text, renderIrJsonSchemaV5Text } from "./jsonSchema";
+import { renderIrSchemaFiles } from "./jsonSchema";
 import { parseRenderIr, validateRenderIr } from "./validate";
 
 const FIXTURES = path.resolve(__dirname, "../../native/aideos-render-ir/fixtures");
@@ -81,20 +81,15 @@ test("the golden example declares both formats and the scene pieces", () => {
   assert.deepEqual(ir.overlay.map((n) => n.kind), ["group", "rail", "captions", "endCard"]);
 });
 
-test("the committed JSON Schema is the one the zod source produces", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_PATH, "utf8"), renderIrJsonSchemaText(), "run `npm run render-ir:schema`");
-});
-
-test("the committed /2 JSON Schema is the one the zod source produces", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_V2_PATH, "utf8"), renderIrJsonSchemaV2Text(), "run `npm run render-ir:schema`");
-});
-
-test("the committed /3 JSON Schema is the one the zod source produces", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_V3_PATH, "utf8"), renderIrJsonSchemaV3Text(), "run `npm run render-ir:schema`");
-});
-
-test("the committed /5 JSON Schema is the one the zod source produces", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_V5_PATH, "utf8"), renderIrJsonSchemaV5Text(), "run `npm run render-ir:schema`");
+test("every committed Render IR schema matches its version in release order", () => {
+  const files = renderIrSchemaFiles();
+  const directory = path.resolve(FIXTURES, "../schema");
+  const committed = fs.readdirSync(directory).filter((name) => /^aideos\.render\.\d+\.schema\.json$/.test(name));
+  assert.deepEqual(files.map(([file]) => path.basename(file)).sort(), committed.sort());
+  for (const [index, [file, text]] of files.entries()) {
+    assert.equal(path.basename(file), `aideos.render.${index + 1}.schema.json`);
+    assert.equal(fs.readFileSync(file, "utf8"), text, "run `npm run render-ir:schema`");
+  }
 });
 
 test("the /2 example and every /1 example survive a JSON round trip unchanged, keeping their version", () => {
@@ -109,10 +104,6 @@ test("the /2 example and every /1 example survive a JSON round trip unchanged, k
   }
   const stage = (JSON.parse(read("valid/stage3d-minimal.json")) as { schema: string }).schema;
   assert.equal(stage, "aideos.render/2");
-});
-
-test("the committed /4 JSON Schema is the one the zod source produces", () => {
-  assert.equal(fs.readFileSync(RENDER_IR_SCHEMA_V4_PATH, "utf8"), renderIrJsonSchemaV4Text(), "run `npm run render-ir:schema`");
 });
 
 test("a Render IR carrying removed character fields fails with a clear message", () => {

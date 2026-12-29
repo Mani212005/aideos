@@ -5,15 +5,14 @@
  */
 
 import { renderFilmHash } from "./renderFilmHash";
-export { renderFilmHash };
-import { hashFile } from "./assets/store";
+import { sha256FileStreamed } from "./sha256";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
 import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { shotsAwaitingFootage } from "./footageReady";
-import { ensureRetimedAudio } from "./audio";
+import { ensureRetimedAudio } from "./audioRetime";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
@@ -33,36 +32,18 @@ export type RenderState =
   | "cancelled";
 export type RenderProfile = "draft" | "review" | "final";
 
-/** Encoder policy shared with future native backends; adapters choose how to express it. */
-export const RENDER_PROFILES = Object.freeze({
-  draft: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
-  review: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
-  final: Object.freeze({
-    intermediate: "lossless",
-    codec: "h264",
-    crf: 16,
-    pixelFormat: "yuv420p",
-    range: "limited",
-    audioCodec: "aac",
-    audioBitrate: 320_000,
-  }),
+/** The encoder policy a render requests and its sidecar records. Every profile requests the same values today
+ * (native/aideos-encode/src/profile.rs returns one policy for all of them). */
+const ENCODER_POLICY = Object.freeze({
+  intermediate: "lossless",
+  codec: "h264",
+  crf: 16,
+  pixelFormat: "yuv420p",
+  range: "limited",
+  audioCodec: "aac",
+  audioBitrate: 320_000,
 });
+export const RENDER_PROFILES = Object.freeze({ draft: ENCODER_POLICY, review: ENCODER_POLICY, final: ENCODER_POLICY });
 export type RenderProfileSetting = keyof (typeof RENDER_PROFILES)["final"];
 
 const NEXT: Partial<Record<RenderState, RenderState>> = {
@@ -127,7 +108,7 @@ export interface RenderServices {
   checkDeliverable: (request: RenderRequest) => void;
   /** Refuses a film that uses a user asset marked as blocked, or one whose file cannot be used; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
   checkRights?: (film: Film) => RightsManifest | null;
-  checkBroll: (film: Film) => void;
+  checkFootage: (film: Film) => void;
   retimeAudio: (film: Film) => void;
   /** The export gate (docs/EXPORT_GATE.md): refuses a final export of a film that is not finished, before a frame is drawn. Returns its report, or null when the check ran elsewhere. */
   checkFinished: (request: RenderRequest, onLog?: (message: string) => void) => Promise<GateReport | null> | GateReport | null;
@@ -142,31 +123,31 @@ export interface RenderServices {
 }
 
 /** Refuses missing requested footage before invoking any renderer. */
-export function assertBrollReady(film: Film): void {
+export function assertFootageReady(film: Film): void {
   const pending = shotsAwaitingFootage(film);
   if (pending.length)
     throw new Error(
-      `Cannot render video: GPU B-Roll footage is still pending for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Please complete B-roll generation first.`,
+      `Cannot render video: clip footage is still missing for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Add and pin a clip with aideos clips add / aideos clips pin, or clear needsFootage on those shots.`,
     );
 }
 
 const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
   checkRights: (film) => buildRightsManifest(film.id, assertFilmRights(film)),
-  checkBroll: assertBrollReady,
+  checkFootage: assertFootageReady,
   retimeAudio: ensureRetimedAudio,
   checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),
   master: masterAudio,
   probe: describeVideo,
 };
 
-// Verifies that this complete native export came from the film whose controls are being reviewed.
-export async function matchesProductionRender(film: Film, file: string, format: ProductionFormat): Promise<boolean> {
+// Verifies that this complete native export came from the film whose controls are being reviewed. `forms` are the same film as it stands in its file, which is what a render records, and with its defaults filled in: they differ when the file was last written by hand or before a default existed.
+export async function matchesProductionRender(forms: readonly Film[], file: string, format: ProductionFormat): Promise<boolean> {
   try {
     const record = JSON.parse(await fs.promises.readFile(`${file}.render.json`, "utf8"));
     return record.renderer === "native" && record.output?.format === format && record.frames === undefined &&
-      record.filmHash === renderFilmHash(film) && typeof record.outputHash === "string" &&
-      record.outputHash === await hashFile(file);
+      forms.some((film) => record.filmHash === renderFilmHash(film)) && typeof record.outputHash === "string" &&
+      record.outputHash === await sha256FileStreamed(file);
   } catch {
     return false;
   }
@@ -320,19 +301,13 @@ export function createRenderJob(
       }
       // A title library that delivery cannot use fails now with its reason, not after the full render.
       if (request.delivery) prepareDeliveryRoot();
-      if (request.format !== "long" && request.format !== "reel")
-        throw new Error(
-          `Invalid format "${request.format}". Supported formats are: long, reel`,
-        );
-      if (!Object.prototype.hasOwnProperty.call(RENDER_PROFILES, request.profile))
-        throw new Error(`Invalid render profile "${request.profile}"`);
       move("preparing");
       if (options.prepareFilm)
         request.film = structuredClone(await options.prepareFilm(request.film));
       checkCancelled();
       services.checkDeliverable(request);
       const rightsManifest = services.checkRights?.(request.film) ?? null;
-      services.checkBroll(request.film);
+      services.checkFootage(request.film);
       services.retimeAudio(request.film);
       // A frame window or a draft is not an export of the film, so only a complete final render is held to the gate.
       const gate = request.profile === "final" && !request.frames ? await services.checkFinished(request, options.onLog) : null;
@@ -377,11 +352,9 @@ export function createRenderJob(
           {
             filmId: request.film.id,
             filmHash,
-            ...(request.film.production ? {
-              production: request.film.production,
-              outputHash: await hashFile(attemptRequest.outPath),
-              ...(request.frames ? { frames: request.frames } : {}),
-            } : {}),
+            outputHash: await sha256FileStreamed(attemptRequest.outPath),
+            ...(request.frames ? { frames: request.frames } : {}),
+            ...(request.film.production ? { production: request.film.production } : {}),
             ...(renderer.name ? { renderer: renderer.name } : {}),
             // A plain ground declared on purpose is delivered only with its written reason, recorded here.
             ...(declaredPlainGround(request.film) ? { plainGround: { reason: declaredPlainGround(request.film) } } : {}),
@@ -408,11 +381,9 @@ export function createRenderJob(
       if (request.delivery) {
         const delivered = await deliverMaster(request.film.id, request.delivery.title, attemptRequest.outPath, request.format, controller.signal);
         output = delivered;
-        if (request.film.production) {
-          const { delivery, ...facts } = delivered;
-          const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
-          fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
-        }
+        const { delivery, ...facts } = delivered;
+        const record = JSON.parse(fs.readFileSync(`${attemptRequest.outPath}.render.json`, "utf8")) as Record<string, unknown>;
+        fs.writeFileSync(`${delivered.path}.render.json`, JSON.stringify({ ...record, outputHash: delivery.sha256, output: facts }, null, 2) + "\n");
         fs.rmSync(attemptDir, { recursive: true, force: true });
         move("done");
         return { output, master, filmHash };
@@ -426,18 +397,12 @@ export function createRenderJob(
         if (request.noReplace) {
           await publishWithoutReplacing(request, attemptRequest.outPath);
         } else {
-          const attemptMasterReport = `${attemptRequest.outPath}.master.json`;
-          if (fs.existsSync(attemptMasterReport))
-            fs.renameSync(attemptMasterReport, `${request.outPath}.master.json`);
-          else fs.rmSync(`${request.outPath}.master.json`, { force: true });
-          // A render that uses user assets leaves the list of what was cleared beside it; one that does not leaves no stale list from an earlier render.
-          if (rightsManifest)
-            fs.renameSync(rightsManifestPath(attemptRequest.outPath), rightsManifestPath(request.outPath));
-          else fs.rmSync(rightsManifestPath(request.outPath), { force: true });
-          fs.renameSync(
-            `${attemptRequest.outPath}.render.json`,
-            `${request.outPath}.render.json`,
-          );
+          // A record the attempt made replaces the old one; one it did not make leaves no stale record from an earlier render (a render that uses no user assets leaves no list of what was cleared).
+          const attempted = sidecarPaths(attemptRequest.outPath);
+          sidecarPaths(request.outPath).forEach((target, i) => {
+            if (fs.existsSync(attempted[i])) fs.renameSync(attempted[i], target);
+            else fs.rmSync(target, { force: true });
+          });
           fs.renameSync(attemptRequest.outPath, request.outPath);
         }
       } finally {

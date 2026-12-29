@@ -19,9 +19,8 @@ import type { Film } from "../../src/dl/schema";
 import { applyEditProgram } from "../editPlanner/interpreter";
 import { editProgramSchema } from "../editPlanner/schema";
 import { createMcpServer } from "../mcp/server";
-import { filmEditState } from "../filmAcceptance/store";
-import { FILMS_DIR, readStoredFilm, writeFilm } from "../pipeline/filmStore";
-import { filmFromModule } from "../pipeline/generatedFiles";
+import { acceptancePath, filmEditState } from "../filmAcceptance/store";
+import { readStoredFilm, restoreFilmFile, writeFilm } from "../pipeline/filmStore";
 import { startEditor } from "../testSupport/studioDriver";
 import { getVideosDir } from "../videoPackageLoader";
 import { journey, REPO_ROOT } from "./harness";
@@ -106,7 +105,6 @@ async function withTwoWriters(slug: string, body: (desk: Desk) => Promise<void>,
     await mcp.close();
     studio.stop();
     fs.rmSync(pkg, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
   }
 }
 
@@ -143,6 +141,32 @@ journey("Two writers: an agent edit to the thing the owner just changed is refus
   });
 });
 
+journey("Studio reports a moved film.json without recreating it", async () => {
+  await withTwoWriters("clash-moved", async (desk) => {
+    await desk.ownerSaves((film) => ({ ...film, title: "Before the move" }));
+    const { film, rev } = await desk.read();
+    fs.renameSync(desk.filmFile, desk.filmFile + ".moved");
+    assert.throws(() => restoreFilmFile(film.id, JSON.stringify(film), rev), /film\.json.*missing/i);
+    const refused = await desk.post({ ...film, title: "After the move" }, rev);
+    assert.equal(refused.status, 409);
+    const body = await refused.json() as { error: string; film: Film | null };
+    assert.match(body.error, /film\.json.*missing/i);
+    assert.equal(body.film, null);
+    assert.throws(() => writeFilm(film.id, film, { owner: true, baseRev: rev }), /film\.json.*missing/i);
+    assert.equal(fs.existsSync(desk.filmFile), false);
+
+    // Moving the whole package folder reports the same error without recreating the old directory.
+    const pkg = path.dirname(desk.filmFile), movedPkg = pkg + ".moved";
+    fs.renameSync(pkg, movedPkg);
+    try {
+      assert.throws(() => restoreFilmFile(film.id, JSON.stringify(film), rev), /film\.json.*missing/i);
+      assert.equal(fs.existsSync(pkg), false);
+    } finally {
+      fs.rmSync(movedPkg, { recursive: true, force: true });
+    }
+  });
+});
+
 journey("Two writers: a Studio save based on an older film is refused with the film now on disk", async () => {
   await withTwoWriters("clash-studio-save", async (desk) => {
     const opened = await desk.read();
@@ -163,34 +187,35 @@ journey("Two writers: a Studio save based on an older film is refused with the f
   });
 });
 
-journey("Two writers: a second writer cannot step in between a film and the copies written beside it", async () => {
+journey("Two writers: a second writer cannot step in between a film and the record of its revision", async () => {
   await withTwoWriters("clash-race", async (desk) => {
-    const pkg = path.dirname(desk.filmFile), shadow = path.join(FILMS_DIR, "clash-race.ts");
+    const pkg = path.dirname(desk.filmFile);
     // Saves the film the way any program on this machine does.
     const save = (title: string) => { const { film, rev } = readStoredFilm("clash-race")!; writeFilm("clash-race", { ...film, title }, { owner: true, baseRev: rev }); };
-    const write = fs.writeFileSync;
+    const rename = fs.renameSync;
     let tried = 0;
-    // The moment the first save writes one of the copies, the second one starts, if the lock on the film lets it.
-    fs.writeFileSync = ((file: fs.PathOrFileDescriptor, ...rest: [string, fs.WriteFileOptions?]) => {
-      if (tried === 0 && file === shadow) {
+    // Try to enter after the manifest lands but before the store records its hash.
+    fs.renameSync = (from, to) => {
+      if (tried === 0 && to === acceptancePath(pkg)) {
         tried++;
+        assert.equal(onDisk(desk.filmFile).title, "The first save");
         if (!lockfile.checkSync(pkg, { realpath: false, lockfilePath: path.join(pkg, ".film.lock") })) save("The second save");
       }
-      write(file, ...rest);
-    }) as typeof fs.writeFileSync;
+      rename(from, to);
+    };
     try {
       save("The first save");
     } finally {
-      fs.writeFileSync = write;
+      fs.renameSync = rename;
     }
-    assert.equal(tried, 1, "the first save writes its shadow copy");
-    assert.equal(filmFromModule(fs.readFileSync(shadow, "utf8")).title, onDisk(desk.filmFile).title, "the shadow copy is the film on disk");
+    assert.equal(tried, 1, "the first save records its hash");
+    assert.equal(onDisk(desk.filmFile).title, "The first save");
     assert.equal(filmEditState(pkg), "clean", "the film on disk is known as a tool's own, not as a hand edit");
   });
 });
 
 /** A film with a finished design, and the scene whose heading that design writes. */
-const DESIGNED = "test_fixtures/packages/speculative-decoding-designed";
+const DESIGNED = "backend/testSupport/fixtures/packages/speculative-decoding-designed";
 const DESIGNED_SCENE = "beat-13";
 
 // Changes one scene of a film.
@@ -263,7 +288,7 @@ journey("Rebuild: a film from before edits were recorded names everything the de
   }, DESIGNED);
 });
 
-journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork timed to the uncut film is refused", async () => {
+journey("Rebuild: a scene the owner cut in the Studio stays cut, and new artwork lands at the same words in the cut film", async () => {
   await withTwoWriters("rebuild-cut", async (desk) => {
     assert.ok((await desk.agentRebuilds((design) => design)).passed);
     await desk.ownerSaves((film) => {
@@ -280,11 +305,19 @@ journey("Rebuild: a scene the owner cut in the Studio stays cut, and artwork tim
     assert.deepEqual(film.audioClips, owners.audioClips);
     assert.deepEqual(sceneOf(film, DESIGNED_SCENE).blocks, heading("Check all five together"));
 
-    const before = fs.readFileSync(desk.filmFile, "utf8");
-    const retimed = await desk.agentRebuilds((design) => ({ ...design, clips: design.clips.slice(0, -1) }));
-    assert.equal(retimed.passed, false, retimed.said);
-    assert.match(retimed.said, /cut|timing/i);
-    assert.match(retimed.said, /To get the new artwork, undo the cut in the Studio, build again, and then make the cut once more\./, "the message says what to do");
-    assert.equal(fs.readFileSync(desk.filmFile, "utf8"), before);
+    assert.deepEqual(film.scene, owners.scene, "an unchanged design leaves the artwork where the cut put it");
+
+    const redesigned = await desk.agentRebuilds((design) => ({ ...design, clips: design.clips.slice(0, -1) }));
+    assert.ok(redesigned.passed, redesigned.said);
+    const made = onDisk(desk.filmFile), uncut = onDisk(path.join(path.dirname(desk.filmFile), "design/unedited-film.json"));
+    assert.deepEqual(made.shots.map(({ id, dur }) => ({ id, dur })), owners.shots.map(({ id, dur }) => ({ id, dur })), "the cut stays");
+    assert.notDeepEqual(made.scene, owners.scene, "the new artwork is in the film");
+    const starts = (scene: Film["scene"]) => new Map([scene!.background, ...scene!.props].flatMap((asset) => (asset.animation?.clips ?? []).map((clip) => [`${asset.assetId}/${clip.clipId}`, clip.startFrame] as const)));
+    const now = starts(made.scene);
+    for (const [name, start] of starts(uncut.scene)) if (start >= 11 * uncut.fps) assert.equal(now.get(name), start - 2 * uncut.fps, name);
+
+    const text = fs.readFileSync(desk.filmFile, "utf8");
+    assert.ok((await desk.agentRebuilds((design) => design)).passed);
+    assert.equal(fs.readFileSync(desk.filmFile, "utf8"), text, "building the same design again changes nothing");
   }, DESIGNED);
 });

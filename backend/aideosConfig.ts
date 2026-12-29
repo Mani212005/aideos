@@ -8,11 +8,11 @@
  * browser bundle and Node agree. Node-only, with the file path injectable so tests never read the
  * real config.
  * Inputs and outputs: config file on disk or environment variables -> loaded AideosConfig object.
- * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, editor/vite.config.ts, scripts/releaseGateInputs.ts.
+ * Used by: backend/assets/visionAgy.ts, backend/pipeline/director.ts, backend/designSpec/designer.ts, backend/allCheck/agent.ts, backend/reelCut/writer.ts, backend/narrationCleanup.ts, backend/tts.ts, backend/voiceSynthesis.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, scripts/releaseGateInputs.ts.
  */
 
 import { environment } from "./env";
-import { REPO_ROOT as repositoryRoot } from "./paths";
+import { REPO_ROOT } from "./paths";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -33,7 +33,7 @@ export interface VoiceCloneConfig {
 
 /** An agent CLI plus the model id it is run with. */
 export interface AgentModel {
-  agent: "claude" | "agy";
+  agent: "claude";
   model: string;
 }
 
@@ -78,7 +78,7 @@ export interface AideosConfig {
   /** Local post-synthesis voice cleanup settings (absent section defaults to enabled: true, command: ""). */
   narrationCleanup?: NarrationCleanupConfig;
   /** The asset vision model (absent section takes DEFAULT_ASSET_VISION_MODEL). */
-  assetVision?: AssetVisionConfig;
+  assetVision: AssetVisionConfig;
 }
 
 /** An unusable config or a refused model, as one clear message. */
@@ -87,7 +87,6 @@ export class AideosConfigError extends Error {}
 /** Server-side generation is unavailable for this film: no session or override is known, the recorded harness cannot run headless, or its model is unusable. Callers fall back to the session instead of failing. */
 export class NoGenerationModelError extends AideosConfigError {}
 
-const REPO_ROOT = repositoryRoot;
 
 /** Where the committed config lives; AIDEOS_CONFIG points elsewhere. */
 export function configPath(env: NodeJS.ProcessEnv = environment): string {
@@ -97,8 +96,8 @@ export function configPath(env: NodeJS.ProcessEnv = environment): string {
 // Reads one { agent, model } entry, failing with the field name.
 function parseAgentModel(value: unknown, field: string): AgentModel {
   const v = value as Partial<AgentModel> | undefined;
-  if (!v || (v.agent !== "claude" && v.agent !== "agy") || typeof v.model !== "string" || !v.model.trim()) {
-    throw new AideosConfigError(`aideos.config.json: ${field} must be { "agent": "claude" | "agy", "model": "<model id>" }`);
+  if (!v || v.agent !== "claude" || typeof v.model !== "string" || !v.model.trim()) {
+    throw new AideosConfigError(`aideos.config.json: ${field} must be { "agent": "claude", "model": "<model id>" }`);
   }
   return { agent: v.agent, model: v.model.trim() };
 }
@@ -145,16 +144,14 @@ function parseAssetVision(raw: unknown): AssetVisionConfig {
 }
 
 /** The model that describes asset preview sheets: an explicit id, then AIDEOS_ASSET_VISION_MODEL, then assetVision.model in aideos.config.json. */
-export function assetVisionModel(explicit?: string, env: NodeJS.ProcessEnv = environment, file?: string): string {
-  return explicit?.trim() || env.AIDEOS_ASSET_VISION_MODEL?.trim() || (loadAideosConfig(file ?? configPath(env)).assetVision?.model ?? DEFAULT_ASSET_VISION_MODEL);
+export function assetVisionModel(explicit?: string): string {
+  return explicit?.trim() || environment.AIDEOS_ASSET_VISION_MODEL?.trim() || loadAideosConfig(configPath(environment)).assetVision.model;
 }
 
 // Validates the optional narrationCleanup section, defaulting to enabled: true and an empty command until configured.
 function parseNarrationCleanup(raw: unknown): NarrationCleanupConfig {
-  const section = (raw as { narrationCleanup?: Record<string, unknown> } | undefined)?.narrationCleanup;
-  if (section === undefined) {
-    return { enabled: true, command: "", timeoutSec: 600 };
-  }
+  const given = (raw as { narrationCleanup?: Record<string, unknown> } | undefined)?.narrationCleanup;
+  const section = given === undefined ? {} : given;
   if (!section || typeof section !== "object" || Array.isArray(section)) {
     throw new AideosConfigError(`aideos.config.json: narrationCleanup must be an object`);
   }
@@ -175,10 +172,8 @@ function parseNarrationCleanup(raw: unknown): NarrationCleanupConfig {
 
 // Validates the optional voiceClone section, defaulting to the local loopback vcd endpoint.
 function parseVoiceClone(raw: unknown): VoiceCloneConfig {
-  const section = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
-  if (section === undefined) {
-    return { url: DEFAULT_VCD_URL, voiceId: "", language: "auto" };
-  }
+  const given = (raw as { voiceClone?: Record<string, unknown> } | undefined)?.voiceClone;
+  const section = given === undefined ? {} : given;
   if (!section || typeof section !== "object" || Array.isArray(section)) {
     throw new AideosConfigError(`aideos.config.json: voiceClone must be an object`);
   }

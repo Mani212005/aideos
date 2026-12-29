@@ -9,19 +9,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { spawnSyncBounded } from "../proc";
 import { createRenderJob, type Renderer, type RenderServices } from "../renderJob";
 import type { Film } from "../../src/dl/schema";
 import { addFakeAsset, filmUsingAssets, GREEN_SOURCE, makeRightsPackage } from "../testSupport/rightsFixtures";
-import { makeClip } from "../testSupport/assetFixtures";
+import { makeClip, runCli } from "../testSupport/assetFixtures";
 import { forAll, pick, randInt } from "../testSupport/propertyTest";
 import { AssetRefusal } from "./limits";
-import { declareRights, headEntry, readRightsLog, rightsLogPath, RIGHTS_CLASSES, type RightsDeclaration } from "./rights";
+import { declareRights, headEntry, readRightsLog, rightsLogPath, type RightsDeclaration } from "./rights";
+import { RIGHTS_CLASSES } from "./schema";
 import { assessFilmRights } from "./rightsGate";
 import { buildRightsManifest, rightsManifestPath } from "./rightsOutputs";
 import { readAsset, retireAsset } from "./store";
 
-const ROOT = path.resolve(__dirname, "../..");
 
 // Runs a function that must throw an AssetRefusal and returns it.
 function refusal(run: () => unknown): AssetRefusal {
@@ -130,7 +129,7 @@ function stubs(): { calls: string[]; renderer: Renderer; services: Partial<Rende
     },
     services: {
       checkDeliverable: () => {},
-      checkBroll: () => {},
+      checkFootage: () => {},
       retimeAudio: () => {},
       master: () => ({ status: "skipped", reason: "synthetic audio" }),
       probe: (format, file) => ({ format, path: file, width: 16, height: 16, fps: 30, durationSec: 0.1, sizeBytes: fs.statSync(file).size }),
@@ -231,13 +230,7 @@ test("aideos assets add --rights and aideos assets rights work end to end", () =
     fs.mkdirSync(path.join(work, "videos", "demo"), { recursive: true });
     fs.writeFileSync(path.join(work, "videos", "demo", "film.json"), "{}");
     const clip = makeClip(work, "mine", { size: [160, 90], seconds: 1 });
-    const cli = (args: string[]) => {
-      const result = spawnSyncBounded("npx", ["tsx", path.join(ROOT, "backend/cli.ts"), ...args], {
-        cwd: work, encoding: "utf8", timeout: 5 * 60_000,
-        env: { ...process.env, AIDEOS_VIDEOS_DIR: path.join(work, "videos"), AIDEOS_CALLER_CWD: work },
-      });
-      return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
-    };
+    const cli = (args: string[]) => runCli(work, args);
     const amber = cli(["assets-add", "demo", clip, "--rights", "amber"]);
     assert.equal(amber.status, 1);
     assert.match(amber.stderr, /refused: "amber" is not a rights class\. Use one of: own, green, unknown, blocked/);

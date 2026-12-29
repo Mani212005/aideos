@@ -1,7 +1,7 @@
 /**
  * File Description: Local-first network binding, CORS allowlisting, and request guard for the Aideos Studio HTTP API.
  * Inputs and outputs: incoming HTTP request metadata, pathname, and process env -> host bind setting, allowlisted CORS origin, and allow/403 guard decision.
- * Used by: editor/vite.config.ts, backend/server/http.ts, backend/studioApiGuard.test.ts.
+ * Used by: editor/vite.config.ts, backend/server/studioServer.ts, backend/server/http.ts, backend/server/routes/export.ts, backend/server/routes/agent.ts, backend/studioApiGuard.test.ts.
  */
 
 import { environment } from "./env";
@@ -185,6 +185,11 @@ export function isLocalStudioRequest(req: StudioGuardRequest): boolean {
   return isLoopbackHostname(requestOrigin.hostname) && origin.origin === requestOrigin.origin;
 }
 
+// True for a request the browser itself says comes from the Studio's own page here. Programs that call the Studio, as agents do, send none of this.
+export function isOwnerClick(req: StudioGuardRequest): boolean {
+  return isLocalStudioRequest(req) && singleHeader(req.headers, "sec-fetch-site")?.toLowerCase() === "same-origin";
+}
+
 // Resolves the exact allowlisted CORS origin to echo for a request, or null when no CORS grant applies.
 export function resolveAllowedCorsOrigin(
   req: StudioGuardRequest,
@@ -222,7 +227,7 @@ export function resolveAllowedCorsOrigin(
   return null;
 }
 
-// Checks whether a hosted Studio browser request (direct Render or the same-origin pass-through of cloudflare/worker.ts) is permitted for hosted-safe routes.
+// Checks whether a hosted Studio browser request (direct Render or the same-origin pass-through of deploy/cloudflare/worker.ts) is permitted for hosted-safe routes.
 function isAllowedHostedStudioBrowserRequest(
   req: StudioGuardRequest,
   env: NodeJS.ProcessEnv = environment,

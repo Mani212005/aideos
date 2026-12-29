@@ -9,11 +9,14 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { freePort } from "../freePort";
 
 /** Software WebGL keeps pixels the same across GPUs and operating systems. */
-export const SOFTWARE_GL_FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const SOFTWARE_GL_FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+
+/** The longest one page may take to produce its answer (ms). */
+const PAGE_TIMEOUT_MS = 120000;
 
 /** The longest one local DevTools HTTP request may take (ms); the endpoint is on this machine, so a stall means Chrome is wedged. */
 const DEVTOOLS_REQUEST_MS = 5000;
@@ -29,14 +32,13 @@ async function waitForChrome(port: number, timeoutMs: number): Promise<void> {
 }
 
 // Opens a local page, evaluates an expression that resolves to JSON, and returns it with collected page errors.
-export async function evaluatePage<T>(htmlFile: string, expression: string, options: { timeoutMs?: number; flags?: string[] } = {}): Promise<{ value: T; errors: string[] }> {
+export async function evaluatePage<T>(htmlFile: string, expression: string): Promise<{ value: T; errors: string[] }> {
   const chrome = findChromeBinary();
   if (!chrome) throw new Error("BLOCKING_BROWSER_UNAVAILABLE: no Chrome or Chromium found; install Chrome or set AIDEOS_CHROME_PATH");
-  const timeoutMs = options.timeoutMs ?? 120000;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-blocking-browser-"));
   const port = await freePort();
   const browser = spawn(chrome, headlessChromeArgs(["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars", "--force-device-scale-factor=1",
-    ...(options.flags ?? SOFTWARE_GL_FLAGS), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"]), { stdio: "ignore" });
+    ...SOFTWARE_GL_FLAGS, `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"]), { stdio: "ignore" });
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     await waitForChrome(port, 30000);
@@ -67,7 +69,7 @@ export async function evaluatePage<T>(htmlFile: string, expression: string, opti
     });
     await send("Runtime.enable");
     await send("Page.enable");
-    const timer = new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error(`blocking page did not finish within ${timeoutMs} ms`)), timeoutMs); });
+    const timer = new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error(`blocking page did not finish within ${PAGE_TIMEOUT_MS} ms`)), PAGE_TIMEOUT_MS); });
     await send("Page.navigate", { url: pathToFileURL(htmlFile).href });
     await Promise.race([loadedEvent, timer]);
     const evaluation = send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });

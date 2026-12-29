@@ -5,8 +5,10 @@
  */
 
 import { z } from "zod";
+import { color, frame, keyframeSchema, glyphTrackSchema, filmEffectsSchema, MAX_FRAME } from "../../src/dl/filmEffects";
+export { glyphTrackSchema, keyframeSchema, MAX_FRAME } from "../../src/dl/filmEffects";
 
-/** The first version: SVG scene films (Phase 1). Every film without a Three stage is still written as `/1`. */
+/** The first version: SVG scene films (Phase 1). */
 export const RENDER_IR_VERSION = "aideos.render/1";
 /** The second version, a strict superset of `/1`: adds the `stage3d` stage node and the `mesh` asset (Phase 4). */
 export const RENDER_IR_VERSION_2 = "aideos.render/2";
@@ -32,38 +34,16 @@ export const RENDER_IR_VERSION_11 = "aideos.render/11";
 export const RENDER_IR_VERSION_12 = "aideos.render/12";
 /** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
 export const RENDER_IR_VERSION_13 = "aideos.render/13";
-/** Every version the loaders read; any other value is rejected before the rest of the document is read. */
-export const RENDER_IR_VERSIONS = [RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSION_5, RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13] as const;
-export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];
-
-/** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
-export const MAX_FRAME = 26_000_000;
 /** Largest pixel dimension of a scene or a format. */
 export const MAX_DIMENSION = 16_384;
 
 /** Element and node ids: letters, digits, dot, underscore and hyphen, starting with a letter or digit. */
 export const ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
-/** Colours are `#RRGGBB` or `#RRGGBBAA`, never named or functional notation. */
-export const COLOR_PATTERN = "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$";
-
-const frame = z.number().int().min(0).max(MAX_FRAME);
 const count = z.number().int().min(1).max(MAX_FRAME);
 const dimension = z.number().int().min(1).max(MAX_DIMENSION);
 const unit = z.number().min(0).max(1);
 const id = z.string().regex(new RegExp(ID_PATTERN));
-const color = z.string().regex(new RegExp(COLOR_PATTERN));
 const text = z.string().min(1);
-
-/** Easing applied to the segment that starts at a keyframe; `spline` is the monotone cubic through neighbouring keyframes. */
-export const EASES = ["linear", "hold", "expoIn", "expoOut", "expoInOut", "spline"] as const;
-export const easeSchema = z.enum(EASES);
-
-/** One keyframe: the value at a frame, plus the easing of the segment that follows it. */
-export const keyframeSchema = z.strictObject({
-  frame,
-  value: z.number(),
-  ease: easeSchema.optional(),
-});
 
 /** Properties a node-level track may drive (scene units on the stage, render pixels in the overlay); `scaleX` and `scaleY` multiply `scale` on one axis. */
 export const NODE_PROPERTIES = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "opacity"] as const;
@@ -144,13 +124,6 @@ export const textNodeSchema = z.strictObject({
   placement: perFormat(z.strictObject({ x: z.number(), y: z.number(), w: z.number().min(0), h: z.number().min(0), fontSize: z.number().gt(0) })),
 });
 
-/** A shaped glyph, indexed in the renderer's laid-out paint order, with its own tracks. */
-export const glyphTrackSchema = z.strictObject({
-  glyph: frame,
-  property: z.enum(["x", "y", "scale", "rotation", "opacity"]),
-  keyframes: z.array(keyframeSchema).min(1),
-});
-
 /** Text with optional glyph tracks, exclusive to /4. */
 export const textNodeSchemaV4 = textNodeSchema.extend({ glyphTracks: z.array(glyphTrackSchema).optional() });
 
@@ -172,6 +145,7 @@ export const railNodeSchema = z.strictObject({
 
 export const captionsNodeSchema = z.strictObject({
   kind: z.literal("captions"),
+  fitWords: z.boolean().optional(),
   ...nodeBase,
   font: id,
   color,
@@ -247,16 +221,23 @@ export type Node =
   | z.infer<typeof endCardNodeSchema>
   | GroupNode;
 
-const groupNodeSchema = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchema); },
-});
+// The group node of one Render IR version: its children are that version's nodes, and `extra` adds fields before them
+// (`/12`'s clip), in the order the committed JSON Schemas list them.
+function groupSchemaOf<E extends z.ZodRawShape = Record<never, never>>(children: () => z.ZodType<Node>, extra: E = {} as E) {
+  return z.strictObject({
+    kind: z.literal("group"),
+    ...nodeBase,
+    x: z.number(),
+    y: z.number(),
+    scale: z.number().gt(0),
+    rotation: z.number(),
+    tracks: z.array(nodeTrackSchema),
+    ...extra,
+    get children(): z.ZodArray<z.ZodType<Node>> { return z.array(children()); },
+  });
+}
+
+const groupNodeSchema = groupSchemaOf(() => nodeSchema);
 
 /** Any node; `kind` selects the variant. */
 export const nodeSchema: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -300,7 +281,7 @@ export const cameraSchema = z.strictObject({
 const size = z.strictObject({ width: dimension, height: dimension });
 
 /** The whole document. */
-export const renderIrSchema = z.strictObject({
+const renderIrSchema = z.strictObject({
   schema: z.literal(RENDER_IR_VERSION),
   film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
   /** The scene coordinate space the stage is composed in (square for scene films). */
@@ -484,16 +465,7 @@ export type Stage3dNode = z.infer<typeof stage3dNodeSchemaV13>;
 export type StageMaterial = z.infer<typeof stageMaterialSchema>;
 export type MeshAsset = z.infer<typeof meshAssetSchema>;
 
-const groupNodeSchemaV2 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV2); },
-});
+const groupNodeSchemaV2 = groupSchemaOf(() => nodeSchemaV2);
 
 /** Any `/2` node; the stage3d node is allowed only at the top of the stage (a cross-reference rule). */
 export const nodeSchemaV2: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -507,26 +479,14 @@ export const nodeSchemaV2: z.ZodType<Node> = z.discriminatedUnion("kind", [
   groupNodeSchemaV2,
 ]);
 
-export const assetSchemaV2 = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("svg"), ...assetBase, elementIds: z.array(text) }),
-  z.strictObject({ kind: z.literal("font"), ...assetBase, family: text, weight: z.number().int().min(100).max(900) }),
-  z.strictObject({ kind: z.literal("image"), ...assetBase, width: dimension, height: dimension }),
-  z.strictObject({ kind: z.literal("audio"), ...assetBase }),
-  meshAssetSchema,
-]);
+export const assetSchemaV2 = z.discriminatedUnion("kind", [...assetSchema.options, meshAssetSchema]);
 
 /** The whole `/2` document: `/1` plus the stage3d node and the mesh asset. */
-export const renderIrSchemaV2 = z.strictObject({
+const renderIrSchemaV2 = renderIrSchema.extend({
   schema: z.literal(RENDER_IR_VERSION_2),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
   assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV2),
   overlay: z.array(nodeSchemaV2),
-  audio: z.array(audioClipSchema),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -563,16 +523,7 @@ export const imageNodeSchema = z.strictObject({
 
 export type ImageNode = z.infer<typeof imageNodeSchema>;
 
-const groupNodeSchemaV3 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV3); },
-});
+const groupNodeSchemaV3 = groupSchemaOf(() => nodeSchemaV3);
 
 /** Any `/3` node; an image node is drawn only on the stage (a cross-reference rule). */
 export const nodeSchemaV3: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -588,26 +539,15 @@ export const nodeSchemaV3: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/3` document: `/2` plus the image node. Its assets are `/2`'s (the image asset already exists in `/1`). */
-export const renderIrSchemaV3 = z.strictObject({
+export const renderIrSchemaV3 = renderIrSchemaV2.extend({
   schema: z.literal(RENDER_IR_VERSION_3),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
-  assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV3),
   overlay: z.array(nodeSchemaV3),
-  audio: z.array(audioClipSchema),
 });
 
 
 // /4 adds an opt-in shutter and per-glyph tracks, preserving older closed schemas.
-const groupNodeSchemaV4 = z.strictObject({
-  kind: z.literal("group"), ...nodeBase, x: z.number(), y: z.number(), scale: z.number().gt(0),
-  rotation: z.number(), tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV4); },
-});
+const groupNodeSchemaV4 = groupSchemaOf(() => nodeSchemaV4);
 
 /** Nodes supported by /4, including text with shaped-glyph tracks. */
 export const nodeSchemaV4: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -616,13 +556,11 @@ export const nodeSchemaV4: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The /4 document, with a bounded number of evenly spaced shutter samples. */
-export const renderIrSchemaV4 = z.strictObject({
+const renderIrSchemaV4 = renderIrSchemaV3.extend({
   schema: z.literal(RENDER_IR_VERSION_4),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size, formats: perFormat(size), background: color, assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(), stage: z.array(nodeSchemaV4), overlay: z.array(nodeSchemaV4),
-  audio: z.array(audioClipSchema),
-  shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
+  stage: z.array(nodeSchemaV4),
+  overlay: z.array(nodeSchemaV4),
+  shutter: filmEffectsSchema.shape.shutter,
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -632,14 +570,7 @@ export const renderIrSchemaV4 = z.strictObject({
 
 /** `/5` element properties: `/4`'s plus `dashOffset`, the element's `stroke-dashoffset` in its own user units (the travelling dashes of a node-graph edge). */
 export const ELEMENT_PROPERTIES_V5 = [...ELEMENT_PROPERTIES, "dashOffset"] as const;
-export const elementTrackSchemaV5 = z.strictObject({
-  /** Id of an element inside the SVG asset's own document. */
-  target: text,
-  property: z.enum(ELEMENT_PROPERTIES_V5),
-  /** Transform origin in the asset's coordinate space; only for scale and rotate properties. */
-  origin: z.strictObject({ x: z.number(), y: z.number() }).optional(),
-  keyframes: z.array(keyframeSchema).min(1),
-});
+export const elementTrackSchemaV5 = elementTrackSchema.extend({ property: z.enum(ELEMENT_PROPERTIES_V5) });
 
 /** How a colour track moves between two keyframes: straight to the next colour per channel, or held until it. */
 export const COLOR_EASES = ["linear", "hold"] as const;
@@ -668,30 +599,12 @@ export type ColorTrack = z.infer<typeof colorTrackSchema>;
 export type ColorKeyframe = z.infer<typeof colorKeyframeSchema>;
 
 /** A `/5` svg node: `/4`'s plus the `dashOffset` element track and optional colour tracks (absent means none). */
-export const svgNodeSchemaV5 = z.strictObject({
-  kind: z.literal("svg"),
-  ...nodeBase,
-  asset: id,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  layer: z.number().int().min(-2147483648).max(2147483647),
-  tracks: z.array(nodeTrackSchema),
+export const svgNodeSchemaV5 = svgNodeSchema.extend({
   elementTracks: z.array(elementTrackSchemaV5),
   colorTracks: z.array(colorTrackSchema).optional(),
 });
 
-const groupNodeSchemaV5 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV5); },
-});
+const groupNodeSchemaV5 = groupSchemaOf(() => nodeSchemaV5);
 
 /** Any `/5` node: `/4`'s (text with glyph tracks) with the `/5` svg node. */
 export const nodeSchemaV5: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -707,35 +620,17 @@ export const nodeSchemaV5: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/5` document: `/4` (glyph tracks, the optional shutter) plus colour tracks and the dash offset track on svg nodes. */
-export const renderIrSchemaV5 = z.strictObject({
+const renderIrSchemaV5 = renderIrSchemaV4.extend({
   schema: z.literal(RENDER_IR_VERSION_5),
-  film: z.strictObject({ id, fps: z.number().int().min(1).max(240), durationFrames: count }),
-  scene: size,
-  formats: perFormat(size),
-  background: color,
-  assets: z.array(assetSchemaV2),
-  camera: cameraSchema.optional(),
   stage: z.array(nodeSchemaV5),
   overlay: z.array(nodeSchemaV5),
-  audio: z.array(audioClipSchema),
-  shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
 });
 
 /** Optional native-only effects. A transition reveals or covers the scene with a solid colour. */
 export const renderIrSchemaEffects = renderIrSchemaV5.extend({
   schema: z.literal(RENDER_IR_VERSION_EFFECTS),
-  transition: z.strictObject({
-    kind: z.enum(["fade", "wipe"]), direction: z.enum(["in", "out"]),
-    startFrame: frame, durationFrames: z.number().int().min(1).max(MAX_FRAME), color,
-  }).optional(),
-  particles: z.array(z.strictObject({
-    seed: z.number().int().min(0).max(4294967295), count: z.number().int().min(1).max(1000),
-    startFrame: frame, lifetimeFrames: z.number().int().min(1).max(MAX_FRAME),
-    x: z.number().min(-1000000).max(1000000), y: z.number().min(-1000000).max(1000000),
-    velocityX: z.number().min(-10000).max(10000), velocityY: z.number().min(-10000).max(10000),
-    spread: z.number().min(0).max(10000), gravity: z.number().min(-10000).max(10000),
-    radius: z.number().gt(0).max(1000), color,
-  })).max(16).optional(),
+  transition: filmEffectsSchema.shape.transition,
+  particles: filmEffectsSchema.shape.particles,
 });
 
 /**
@@ -743,7 +638,7 @@ export const renderIrSchemaEffects = renderIrSchemaV5.extend({
  * and before the stage, in order. It holds svg, image and group nodes; a theme texture that sits under the canvas (the
  * `blueprint-grid` and `subtle-dots` patterns of `Film.tsx`) is drawn there.
  */
-export const renderIrSchemaV7 = renderIrSchemaEffects.extend({
+const renderIrSchemaV7 = renderIrSchemaEffects.extend({
   schema: z.literal(RENDER_IR_VERSION_7),
   underlay: z.array(nodeSchemaV5),
 });
@@ -753,7 +648,7 @@ export const renderIrSchemaV7 = renderIrSchemaEffects.extend({
  * the validators apply, which now lets the overlay hold svg nodes, drawn in frame space above the stage (a device such as a
  * plot drawn in a card). Image and stage3d nodes stay out of the overlay.
  */
-export const renderIrSchemaV8 = renderIrSchemaV7.extend({
+const renderIrSchemaV8 = renderIrSchemaV7.extend({
   schema: z.literal(RENDER_IR_VERSION_8),
 });
 
@@ -784,14 +679,7 @@ export const videoAssetSchema = z.strictObject({
 });
 
 /** `/9` assets: `/2`'s plus the video. */
-export const assetSchemaV9 = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("svg"), ...assetBase, elementIds: z.array(text) }),
-  z.strictObject({ kind: z.literal("font"), ...assetBase, family: text, weight: z.number().int().min(100).max(900) }),
-  z.strictObject({ kind: z.literal("image"), ...assetBase, width: dimension, height: dimension }),
-  z.strictObject({ kind: z.literal("audio"), ...assetBase }),
-  meshAssetSchema,
-  videoAssetSchema,
-]);
+export const assetSchemaV9 = z.discriminatedUnion("kind", [...assetSchemaV2.options, videoAssetSchema]);
 
 /**
  * A video frame drawn in frame space (the overlay or the underlay): the asset's frame named by the `frames` track (a source
@@ -817,16 +705,7 @@ export const textShadowSchema = z.strictObject({ dx: z.number(), dy: z.number(),
 /** A `/9` text node: `/4`'s plus an optional text shadow. */
 export const textNodeSchemaV9 = textNodeSchemaV4.extend({ shadow: textShadowSchema.optional() });
 
-const groupNodeSchemaV9 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV9); },
-});
+const groupNodeSchemaV9 = groupSchemaOf(() => nodeSchemaV9);
 
 /** Any `/9` node: `/5`'s with the video node and the shadowed text node; a video node is drawn only in frame space (a cross-reference rule). */
 export const nodeSchemaV9: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -843,7 +722,7 @@ export const nodeSchemaV9: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/9` document: `/8` plus the video asset and node and the text shadow. */
-export const renderIrSchemaV9 = renderIrSchemaV8.extend({
+const renderIrSchemaV9 = renderIrSchemaV8.extend({
   schema: z.literal(RENDER_IR_VERSION_9),
   assets: z.array(assetSchemaV9),
   underlay: z.array(nodeSchemaV9),
@@ -899,16 +778,7 @@ export type ProjectionLayer = z.infer<typeof projectionLayerSchema>;
 /** A `/10` svg node: `/5`'s plus the optional projection (a cross-reference rule keeps it on the stage). */
 export const svgNodeSchemaV10 = svgNodeSchemaV5.extend({ projection: projectionSchema.optional() });
 
-const groupNodeSchemaV10 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV10); },
-});
+const groupNodeSchemaV10 = groupSchemaOf(() => nodeSchemaV10);
 
 /** Any `/10` node: `/9`'s with the `/10` svg node. */
 export const nodeSchemaV10: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -925,7 +795,7 @@ export const nodeSchemaV10: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/10` document: `/9` plus the projection of stage svg nodes. */
-export const renderIrSchemaV10 = renderIrSchemaV9.extend({
+const renderIrSchemaV10 = renderIrSchemaV9.extend({
   schema: z.literal(RENDER_IR_VERSION_10),
   underlay: z.array(nodeSchemaV10),
   stage: z.array(nodeSchemaV10),
@@ -939,7 +809,7 @@ export const renderIrSchemaV10 = renderIrSchemaV9.extend({
 // ---------------------------------------------------------------------------------------------
 
 /** The whole `/11` document: `/10`'s structure; the overlay may also hold image nodes (a cross-reference rule). */
-export const renderIrSchemaV11 = renderIrSchemaV10.extend({
+const renderIrSchemaV11 = renderIrSchemaV10.extend({
   schema: z.literal(RENDER_IR_VERSION_11),
 });
 
@@ -949,17 +819,9 @@ export const renderIrSchemaV11 = renderIrSchemaV10.extend({
 // cover` frame image and its caption with `overflow: hidden`).
 // ---------------------------------------------------------------------------------------------
 
-const groupNodeSchemaV12 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
+const groupNodeSchemaV12 = groupSchemaOf(() => nodeSchemaV12, {
   /** The box, per format and in the group's own coordinates (after its placement and tracks), outside which its children are not drawn. */
   clip: perFormat(box).optional(),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV12); },
 });
 
 /** Any `/12` node: `/10`'s with the group that may clip. */
@@ -977,7 +839,7 @@ export const nodeSchemaV12: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/12` document: `/11` plus the group clip. */
-export const renderIrSchemaV12 = renderIrSchemaV11.extend({
+const renderIrSchemaV12 = renderIrSchemaV11.extend({
   schema: z.literal(RENDER_IR_VERSION_12),
   underlay: z.array(nodeSchemaV12),
   stage: z.array(nodeSchemaV12),
@@ -1006,25 +868,13 @@ export const stageLitSchema = z.strictObject({
   exposure: z.number().gt(0).max(8),
 });
 
-export type StageLit = z.infer<typeof stageLitSchema>;
-
 /** The `/13` Three stage: `/2`'s node plus the optional lit look. */
 export const stage3dNodeSchemaV13 = stage3dNodeSchema.extend({
   /** The opt-in lit look; absent means the stage draws exactly as before. */
   lit: stageLitSchema.optional(),
 });
 
-const groupNodeSchemaV13 = z.strictObject({
-  kind: z.literal("group"),
-  ...nodeBase,
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().gt(0),
-  rotation: z.number(),
-  tracks: z.array(nodeTrackSchema),
-  clip: perFormat(box).optional(),
-  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV13); },
-});
+const groupNodeSchemaV13 = groupSchemaOf(() => nodeSchemaV13, { clip: perFormat(box).optional() });
 
 /** Any `/13` node: `/12`'s with the Three stage that may be lit. */
 export const nodeSchemaV13: z.ZodType<Node> = z.discriminatedUnion("kind", [
@@ -1041,9 +891,29 @@ export const nodeSchemaV13: z.ZodType<Node> = z.discriminatedUnion("kind", [
 ]);
 
 /** The whole `/13` document: `/12` plus the stage's lit look. */
-export const renderIrSchemaV13 = renderIrSchemaV12.extend({
+const renderIrSchemaV13 = renderIrSchemaV12.extend({
   schema: z.literal(RENDER_IR_VERSION_13),
   underlay: z.array(nodeSchemaV13),
   stage: z.array(nodeSchemaV13),
   overlay: z.array(nodeSchemaV13),
 });
+
+/** In release order. Each document declares its own exact version in its schema field. */
+export const RENDER_IR_SCHEMAS = [
+  renderIrSchema,
+  renderIrSchemaV2,
+  renderIrSchemaV3,
+  renderIrSchemaV4,
+  renderIrSchemaV5,
+  renderIrSchemaEffects,
+  renderIrSchemaV7,
+  renderIrSchemaV8,
+  renderIrSchemaV9,
+  renderIrSchemaV10,
+  renderIrSchemaV11,
+  renderIrSchemaV12,
+  renderIrSchemaV13,
+] as const;
+
+export const RENDER_IR_VERSIONS = RENDER_IR_SCHEMAS.map((document) => document.shape.schema.value);
+export type RenderIrVersion = (typeof RENDER_IR_VERSIONS)[number];

@@ -190,14 +190,3 @@ export function formatBlockingIssues(issues: BlockingIssue[]): string {
   return issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n");
 }
 
-/** Serialises a value with object keys sorted at every depth, so equal scenes give equal text whatever order their keys were written in. */
-export function canonicalJson(value: unknown): string {
-  const sort = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(sort);
-    if (node && typeof node === "object") {
-      return Object.fromEntries(Object.entries(node as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, child]) => [key, sort(child)]));
-    }
-    return node;
-  };
-  return JSON.stringify(sort(value));
-}

@@ -19,7 +19,8 @@ import type { StyleRecipeId } from "../../src/styleRecipes";
 import { runDirector, type DirectorRequest } from "../pipeline/director";
 import { runProduction, type ProgressHandler } from "../pipeline/run";
 import type { ProductionRequest } from "../pipeline/types";
-import { NO_CHANNEL, YOU_DECIDE } from "../../src/vision";
+import { NO_CHANNEL } from "../../src/vision";
+import { answersFor } from "./visionAnswers";
 import { saveVision } from "../vision/store";
 
 // Runs the real pipeline on a fixture film, exempt from the owner approval gate.
@@ -34,10 +35,7 @@ export function runFixtureDirector(request: DirectorRequest, onProgress?: Progre
 
 // Answers the vision questions for a fixture film, so the run reaches the step after them.
 export function answerFixtureVision(slug: string): void {
-  saveVision(slug, {
-    channel: NO_CHANNEL, voice: "cloned-voice", feeling: YOU_DECIDE, audience: YOU_DECIDE,
-    style: YOU_DECIDE, music: YOU_DECIDE, shape: YOU_DECIDE, extra: YOU_DECIDE,
-  }, "an agent");
+  saveVision(slug, answersFor(NO_CHANNEL), "an agent");
 }
 
 /** The throwaway channel fixture films are approved on. */

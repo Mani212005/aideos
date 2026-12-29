@@ -37,9 +37,9 @@ test("isCodeFile excludes non-code, fixture, and documentation files", () => {
   assert.equal(isCodeFile("editor/.gitignore"), false);
   assert.equal(isCodeFile(".prettierrc"), false);
   assert.equal(isCodeFile("LICENSE"), false);
-  assert.equal(isCodeFile("test_fixtures/films/fixture-canvas-a.json"), false);
-  assert.equal(isCodeFile("test_fixtures/packages/still-talking/visuals/sun.svg"), false);
-  assert.equal(isCodeFile("test_fixtures/code.ts"), false);
+  assert.equal(isCodeFile("backend/testSupport/fixtures/films/fixture-canvas-a.json"), false);
+  assert.equal(isCodeFile("backend/testSupport/fixtures/packages/still-talking/visuals/sun.svg"), false);
+  assert.equal(isCodeFile("backend/testSupport/fixtures/code.ts"), false);
 });
 
 test("extractFirstComment extracts JSDoc and block comments", () => {

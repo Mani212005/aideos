@@ -27,7 +27,7 @@ use skia_safe::{
 
 use crate::eval::{self, captions::Phrase, CameraPose, Format, NodeTransform};
 use crate::renderer::RenderError;
-use crate::svg::color::{parse_color, Rgba};
+use crate::svg::color::ir_color;
 use crate::svg::SvgDocument;
 
 use self::text::{to_color, Fonts, TextSpec};
@@ -57,16 +57,6 @@ struct StageView {
     width: u32,
     height: u32,
     pose: CameraPose,
-}
-
-/// Reads an IR colour (`#RRGGBB` or `#RRGGBBAA`). The loader's schema guarantees that format for every colour field of a loaded IR, so a parse failure is unreachable there: no silent black fallback and no panic on bad input. The opaque black fallback only keeps this a total function for hand-built IR that skipped the loader.
-pub fn ir_color(s: &str) -> Rgba {
-    parse_color(s).unwrap_or(Rgba {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 1.0,
-    })
 }
 
 /// A caption card a frame draws, in frame pixels after pixel snapping, with the phrase it shows: what the editor rings.
@@ -428,6 +418,17 @@ pub(crate) fn with_opacity(canvas: &Canvas, opacity: f64, body: impl FnOnce()) {
     }
 }
 
+/// [`with_opacity`] for a body that can fail; the layer is restored before the error is returned.
+fn try_with_opacity(
+    canvas: &Canvas,
+    opacity: f64,
+    body: impl FnOnce() -> Result<(), RenderError>,
+) -> Result<(), RenderError> {
+    let mut result = Ok(());
+    with_opacity(canvas, opacity, || result = body());
+    result
+}
+
 /// Draws one stage node in scene space.
 fn draw_stage_node(
     canvas: &Canvas,
@@ -445,30 +446,27 @@ fn draw_stage_node(
                 canvas,
                 l,
                 n,
+                frame,
                 time,
                 (view.width, view.height),
             )
         }
-        Node::Svg(n) => draw_svg_node(canvas, l, n, time),
-        Node::Image(n) => draw_image_node(canvas, l, n, time),
+        Node::Svg(n) => draw_svg_node(canvas, l, n, frame, time),
+        Node::Image(n) => draw_image_node(canvas, l, n, frame, time),
         // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
-        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, time),
+        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, frame, time),
         Node::Stage3d(n) => return draw_stage3d_node(canvas, l, n, frame, view),
         Node::Group(g) => {
-            if !eval::is_visible_at(g.visible.as_ref(), time) {
+            if !eval::is_visible(g.visible.as_ref(), frame) {
                 return Ok(());
             }
             let t = group_transform(g, time, dur);
             canvas.save();
             apply_placement(canvas, &t);
-            let mut result = Ok(());
-            with_opacity(canvas, t.opacity, || {
-                for child in stage_order(&g.children) {
-                    if let Err(e) = draw_stage_node(canvas, l, child, time, frame, view) {
-                        result = Err(e);
-                        break;
-                    }
-                }
+            let result = try_with_opacity(canvas, t.opacity, || {
+                stage_order(&g.children)
+                    .into_iter()
+                    .try_for_each(|child| draw_stage_node(canvas, l, child, time, frame, view))
             });
             canvas.restore();
             return result;
@@ -492,7 +490,7 @@ fn draw_underlay_layer(
     frame: u32,
     view: &StageView,
 ) -> Result<(), RenderError> {
-    if !eval::is_visible_at(g.visible.as_ref(), time) {
+    if !eval::is_visible(g.visible.as_ref(), frame) {
         return Ok(());
     }
     let t = group_transform(g, time, l.ir.film.duration_frames.0);
@@ -505,16 +503,11 @@ fn draw_underlay_layer(
         && t.scale * t.scale_y == 1.0
         && t.rotation == 0.0;
     if identity {
-        let mut result = Ok(());
-        with_opacity(canvas, t.opacity, || {
-            for child in stage_order(&g.children) {
-                if let Err(e) = draw_stage_node(canvas, l, child, time, frame, view) {
-                    result = Err(e);
-                    break;
-                }
-            }
+        return try_with_opacity(canvas, t.opacity, || {
+            stage_order(&g.children)
+                .into_iter()
+                .try_for_each(|child| draw_stage_node(canvas, l, child, time, frame, view))
         });
-        return result;
     }
     let info = skia_safe::ImageInfo::new_n32_premul((view.width as i32, view.height as i32), None);
     let mut layer = canvas
@@ -611,36 +604,20 @@ fn end_card_resamples_stage(l: &Loaded, frame: u32) -> bool {
 
 /// A group's resolved transform at a frame.
 fn group_transform(g: &GroupNode, time: f64, dur: u32) -> NodeTransform {
-    let base = NodeTransform {
-        x: g.x,
-        y: g.y,
-        scale: g.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: g.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(g.x, g.y, g.scale, g.rotation);
     eval::placed_transform_at(base, g.opacity, &g.tracks, time, dur)
 }
 
 /// Draws an SVG asset placed on the stage with its element states for the frame.
-pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, frame: u32, time: f64) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return;
     }
     let Some(doc) = l.svgs.get(&n.asset) else {
         return;
     };
     let dur = l.ir.film.duration_frames.0;
-    let base = NodeTransform {
-        x: n.x,
-        y: n.y,
-        scale: n.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: n.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(n.x, n.y, n.scale, n.rotation);
     let t = eval::placed_transform_at(base, n.opacity, &n.tracks, time, dur);
     let states = eval::element_states_at(n, time, dur);
     canvas.save();
@@ -683,23 +660,15 @@ fn image_sampling(device_scale: f64) -> SamplingOptions {
 /// Draws a picture placed on the stage: the node placement, then its element state about its origin, then the image
 /// stretched over the `width` x `height` box centred there, with straight alpha blended over what is below (SceneView's
 /// `<image preserveAspectRatio="none">`). Opacity is the node's (a layer, like an svg node) times the element's own.
-fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, time: f64) {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, frame: u32, time: f64) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return;
     }
     let Some(image) = l.images.get(&n.asset) else {
         return;
     };
     let dur = l.ir.film.duration_frames.0;
-    let base = NodeTransform {
-        x: n.x,
-        y: n.y,
-        scale: n.scale,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: n.rotation,
-        opacity: 1.0,
-    };
+    let base = NodeTransform::placed(n.x, n.y, n.scale, n.rotation);
     let t = eval::placed_transform_at(base, n.opacity, &n.tracks, time, dur);
     let state = eval::element_states_of_at(&n.element_tracks, time, dur)
         .remove(&n.element)
@@ -775,7 +744,7 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
     let time = ctx.time;
     match node {
         Node::Group(g) => {
-            if !eval::is_visible_at(g.visible.as_ref(), time) {
+            if !eval::is_visible(g.visible.as_ref(), ctx.frame) {
                 return Ok(());
             }
             let t = group_transform(g, time, ctx.dur());
@@ -790,14 +759,10 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
                     true,
                 );
             }
-            let mut result = Ok(());
-            with_opacity(canvas, t.opacity, || {
-                for child in &g.children {
-                    if let Err(e) = draw_overlay_node(canvas, ctx, child) {
-                        result = Err(e);
-                        break;
-                    }
-                }
+            let result = try_with_opacity(canvas, t.opacity, || {
+                g.children
+                    .iter()
+                    .try_for_each(|child| draw_overlay_node(canvas, ctx, child))
             });
             canvas.restore();
             return result;
@@ -808,11 +773,11 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
         Node::Captions(c) => chrome::draw_captions(canvas, ctx, c),
         Node::EndCard(e) => chrome::draw_end_card(canvas, ctx, e),
         // From `/8` an svg node may sit in the overlay (a device drawn in a card), in frame pixels.
-        Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, time),
+        Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, ctx.frame, time),
         // From `/9` a video node (footage) may sit in the overlay, in frame pixels.
-        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, time),
+        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, ctx.frame, time),
         // From `/11` an image node (an image overlay clip) may sit in the overlay, in frame pixels.
-        Node::Image(n) => draw_image_node(canvas, ctx.l, n, time),
+        Node::Image(n) => draw_image_node(canvas, ctx.l, n, ctx.frame, time),
         // The loader refuses stage3d nodes in the overlay.
         Node::Stage3d(_) => {}
     }
@@ -828,9 +793,10 @@ fn draw_video_node(
     l: &Loaded,
     n: &VideoNode,
     format: Format,
+    frame: u32,
     time: f64,
 ) -> Result<(), RenderError> {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return Ok(());
     }
     let Some(b) = format.pick(&n.placement) else {
@@ -891,7 +857,7 @@ fn apply_boxed(canvas: &Canvas, t: &NodeTransform, x: f64, y: f64, w: f64, h: f6
 
 /// Draws a rounded rectangle node with its fill and centred stroke.
 fn draw_rect_node(canvas: &Canvas, ctx: &OverlayCtx, r: &RectNode) {
-    if !eval::is_visible_at(r.visible.as_ref(), ctx.time) {
+    if !eval::is_visible(r.visible.as_ref(), ctx.frame) {
         return;
     }
     let Some(b) = ctx.format.pick(&r.placement) else {
@@ -935,10 +901,7 @@ fn draw_gradient(
     let colors: Vec<Color4f> = g
         .stops
         .iter()
-        .map(|s| {
-            let c = ir_color(&s.color);
-            Color4f::new(c.r, c.g, c.b, c.a)
-        })
+        .map(|s| svg::color4f(ir_color(&s.color)))
         .collect();
     let pos: Vec<f32> = g.stops.iter().map(|s| s.offset as f32).collect();
     let gradient = Gradient::new(
@@ -984,7 +947,7 @@ pub(crate) fn text_spec(t: &TextNode, font_size: f64) -> TextSpec<'_> {
 
 /// Draws a text node wrapped to its box width, top-aligned in the box. Letter spacing is in ems.
 fn draw_text_node(canvas: &Canvas, ctx: &OverlayCtx, t: &TextNode) {
-    if !eval::is_visible_at(t.visible.as_ref(), ctx.time) {
+    if !eval::is_visible(t.visible.as_ref(), ctx.frame) {
         return;
     }
     let Some(b) = ctx.format.pick(&t.placement) else {

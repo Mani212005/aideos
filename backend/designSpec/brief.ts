@@ -11,8 +11,9 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { CAPTION_SAFE_SQUARE, FORMAT_WINDOWS, SAFE_SQUARE, SCENE_SIZE } from "../sceneKit";
 import { boundTheme, boundThemeName, filmAccent } from "../../src/projectTheme";
-import { LOCKED_PALETTE, MAX_CAMERA_PAN_ACCEL_WIDTHS, MAX_CAMERA_PAN_WIDTHS, MAX_CAMERA_ZOOM_STEP } from "../designCheck/designCheck";
-import { designDir } from "./build";
+import { LOCKED_PALETTE } from "../designCheck/designCheck";
+import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
+import { designDir } from "./buildRecord";
 import { filmGuide } from "../filmGuide";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { TYPEFACES } from "../../src/dl/tokens";
@@ -24,8 +25,9 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
-import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
+import { flatGroundAllowed, productionCaptionsOff, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
+import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
 
 
@@ -45,6 +47,11 @@ function insetRegionNote(): string {
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
   const greys = LOCKED_PALETTE.filter((hex) => hex !== "#635BFF").join(", ");
+  if (!singleAccentPalette(film)) {
+    return chosen
+      ? `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use the chosen \`${chosen.accent}\` accent on "${boundThemeName(chosen.background)}"). Pictures may have any colour.`
+      : `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use \`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
+  }
   if (!chosen) return `- Colours in SVG and cards: ${greys}, any other grey, and one accent (\`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
   return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Only the owner changes it, in the Look lens of the editor. Pictures may have any colour.`;
 }
@@ -66,7 +73,6 @@ function captionLine(film: Film): string {
   return `- Captions sit where the owner put them (x is the centre, y the top, w the width, each a share of the frame): ${JSON.stringify(placed)}. Preserve these entries and keep art clear of them.`;
 }
 
-// Says how an SVG callout is tied to the picture it explains, only for a film that has pictures.
 const CALLOUTS = `## Labels on a picture
 
 To point at a part of a picture, wrap the callout in \`<g data-callout="<picture asset id>">\` and mark its one dot or arrow tip \`data-anchor="true"\`. Its leader is a stroked \`<line>\`, \`<polyline>\` or straight \`<path>\`. Give the callout asset the picture's position, layer it above the picture, and give both the same scale or move clip. The build fails an anchor beside the picture, a label the picture hides, and a leader or label that cannot be read on it.`;
@@ -99,7 +105,7 @@ ${beats}
 ${captionLine(film)}
 - Headline cards are drawn across the middle, about y 860 to 1060 in the wide film.
 - A shot staged \`"inset"\` shows one device beside the scene, in a fixed region (${insetRegionNote()}, with the camera at rest). Keep artwork out of it while that shot plays.
-- The camera may travel ${Math.round(SCENE_SIZE.w * MAX_CAMERA_PAN_WIDTHS)} units a second, change zoom by ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * MAX_CAMERA_PAN_ACCEL_WIDTHS)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.
+- The camera may travel ${Math.round(SCENE_SIZE.w * CAMERA_PAN_CEILING)} units a second, change zoom by ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% a frame and speed up by ${Math.round(SCENE_SIZE.w * CAMERA_PAN_ACCEL_CEILING)} units per second squared. Faster is hard to watch. Leave \`easing\` off a pose and the camera flows through it. Repeat a pose to hold it.${requiresExplainerPace(film.production) ? "" : " A fixed camera is allowed (omit `camera` or repeat one pose)."}
 
 ## Drawing
 
@@ -126,7 +132,7 @@ ${schemaText(designSpecSchema)}
 ## Pictures
 
 People, faces and photos from the internet or the owner are welcome. Never make a fake realistic picture of a real person doing something they did not do.
-Declare a picture you want made under \`pictures\`, place it as an asset with \`picture\`, and store the file with \`aideos pictures add\`. \`aideos pictures status ${film.id}\` prints the exact prompt of each one still to make. Words in a picture are fine when you list them under \`words\`. A supplied photo or chart is an exhibit: \`aideos pictures exhibit\`.
+Declare a picture you want made under \`pictures\`, place it as an asset with \`picture\` (and \`shot\` when it belongs to one beat, so the build shows it exactly from cut to cut), and store the file with \`aideos pictures add\`. \`aideos pictures status ${film.id}\` prints the exact prompt of each one still to make. Words in a picture are fine when you list them under \`words\`. A supplied photo or chart is an exhibit: \`aideos pictures exhibit\`.
 
 ${CALLOUTS}
 
@@ -146,6 +152,6 @@ export function writeDesignBrief(filmId: string): string {
   const dir = designDir(filmId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "BRIEF.md");
-  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(film)));
+  fs.writeFileSync(file, withFilmContext(filmId, renderDesignBrief(filmToPlan(filmId, film))));
   return file;
 }

@@ -1,11 +1,12 @@
 /**
  * File Description: Defines the core Zod schema contracts, film data structures, block types, and theme definitions for Aideos.
  * Inputs and outputs: raw film JSON objects -> Zod validated Film, Shot, CanvasNode, and Block instances.
- * Used by: editor/vite.config.ts, backend/pipeline/run.ts, backend/renderIr/emit.ts and every module that reads a film.
+ * Used by: backend/pipeline/run.ts, backend/renderIr/emit.ts and every module that reads a film.
  */
 
 import { z } from "zod";
-import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
+import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
+import { filmDirectionSchema, productionControlsSchema, requiresExplainerPace } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
@@ -57,6 +58,9 @@ export const edgeSchema = z.object({
  * no colour. A block that could specify its own colour would be a block that
  * could break §01.
  */
+/** Video file endings accepted by a full-screen `AnalogyInset` clip block. */
+export const FOOTAGE_VIDEO_SRC_RE = /\.(mp4|webm|mov)$/i;
+
 export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("Kicker"),
@@ -172,12 +176,18 @@ export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("AnalogyInset"),
     caption: z.string().min(1).max(80),
-    /** Optional still in `public/`. Falls back to a drawn placeholder. */
-    src: z.string().optional(),
-    framesDir: z.string().optional(),
-    totalFrames: z.number().optional(),
-    delayFrames: z.number().optional(),
-    fullScreenHero: z.boolean().optional(),
+    /** Video clip path (`.mp4`, `.webm`, `.mov`). For a still picture, use `imagery/exhibit`. */
+    src: z
+      .string()
+      .regex(
+        FOOTAGE_VIDEO_SRC_RE,
+        "AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
+      )
+      .optional(),
+    /** Full-screen video hero plate; non-hero picture insets are retired. */
+    fullScreenHero: z.literal(true, {
+      error: "AnalogyInset only supports fullScreenHero: true video clips; for a still picture use imagery/exhibit",
+    }),
   }),
   z.object({
     c: z.literal("Card"),
@@ -207,27 +217,95 @@ export type Block = z.infer<typeof blockSchema>;
  */
 export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
-// Removes retired block kinds from a raw shot (or a timeline animation payload, same fields) before it
-// is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
-export function dropLegacyBlocks(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw;
-  const shot = raw as { blocks?: unknown };
-  if (!Array.isArray(shot.blocks)) return raw;
-  const blocks = shot.blocks.filter((block) => {
-    const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
-  });
-  if (blocks.length === shot.blocks.length) return raw;
-  return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+/** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
+const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
+/** Removed shot-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed"] as const;
+/** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
+/** Removed film-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_FILM_FIELDS = ["endCard", "stageProfile"] as const;
+
+// Returns `obj` untouched when none of `keys` are present; otherwise returns a shallow copy with those keys deleted.
+function omitKeys(obj: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  if (!keys.some((key) => key in obj)) return obj;
+  const next: Record<string, unknown> = { ...obj };
+  for (const key of keys) delete next[key];
+  return next;
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+// True for retired saved `AnalogyInset` forms (missing/false `fullScreenHero`, or a still-image / non-video `src`).
+// Older films could carry these before non-hero and still-image modes were retired, so parsing drops them like other retired blocks.
+function isRetiredAnalogyInset(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const record = block as { c?: unknown; fullScreenHero?: unknown; src?: unknown };
+  if (record.c !== "AnalogyInset") return false;
+  if (record.fullScreenHero !== true) return true;
+  if (typeof record.src === "string" && !FOOTAGE_VIDEO_SRC_RE.test(record.src)) return true;
+  return false;
+}
+
+// Strips dead legacy fields from a raw `AnalogyInset` block, returning the input untouched when none are present.
+function stripLegacyAnalogyInsetFields(block: unknown): unknown {
+  if (!block || typeof block !== "object" || (block as { c?: unknown }).c !== "AnalogyInset") return block;
+  return omitKeys(block as Record<string, unknown>, LEGACY_ANALOGY_INSET_FIELDS);
+}
+
+// Normalizes a raw theme object: maps the removed "top-down" alias to "flat" and strips retired theme keys.
+function normalizeLegacyTheme(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const stripped = omitKeys(obj, LEGACY_THEME_FIELDS);
+  if (stripped.cameraAngle !== "top-down") return stripped === obj ? raw : stripped;
+  return { ...stripped, cameraAngle: "flat" };
+}
+
+// Normalizes a raw shot (or layered animation clip payload): drops retired block kinds and retired AnalogyInset forms,
+// strips dead AnalogyInset and shot fields, and maps the removed "top-down" cameraAngle alias to "flat". A shot whose
+// only blocks were dropped shows the bare canvas (stage "none"), not an empty panel.
+export function dropLegacyBlocks(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const shot = raw as Record<string, unknown>;
+  let next = omitKeys(shot, LEGACY_SHOT_FIELDS);
+  if (next.cameraAngle === "top-down") {
+    next = next === shot ? { ...shot, cameraAngle: "flat" } : { ...next, cameraAngle: "flat" };
+  }
+  if (Array.isArray(shot.blocks)) {
+    let blocksChanged = false;
+    const blocks: unknown[] = [];
+    for (const block of shot.blocks) {
+      const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
+      if ((LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind) || isRetiredAnalogyInset(block)) {
+        blocksChanged = true;
+        continue;
+      }
+      const cleaned = stripLegacyAnalogyInsetFields(block);
+      if (cleaned !== block) blocksChanged = true;
+      blocks.push(cleaned);
+    }
+    if (blocksChanged) {
+      next = { ...next, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+    }
+  }
+  return next === shot ? raw : next;
+}
+
+// Applies the single legacy film normalizer (film-level fields, theme, and every shot) for paths that read film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as Record<string, unknown>;
+  let next = omitKeys(film, LEGACY_FILM_FIELDS);
+  const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
+  if (nextTheme !== film.theme) {
+    next = next === film ? { ...film, theme: nextTheme } : { ...next, theme: nextTheme };
+  }
+  if (Array.isArray(film.shots)) {
+    const shots = film.shots.map(dropLegacyBlocks);
+    if (!shots.every((shot, i) => shot === (film.shots as unknown[])[i])) {
+      next = next === film ? { ...film, shots } : { ...next, shots };
+    }
+  }
+  return (next === film ? raw : next) as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -246,8 +324,18 @@ export const DEVICE_BLOCKS = [
 const isDevice = (b: Block) =>
   (DEVICE_BLOCKS as readonly string[]).includes(b.c);
 
-/** Blocks an inset shot may carry: the device library plus the counter (a precise number the narrator says). */
-export const INSET_BLOCKS = [...DEVICE_BLOCKS, "StatCounter"] as const;
+/** Blocks an inset shot may carry: every non-hero device plus the counter (a precise number the narrator says). */
+export const INSET_BLOCKS = [
+  "MatrixGrid",
+  "Distribution",
+  "TokenStrip",
+  "AttentionArcs",
+  "VectorSpace",
+  "LayerStack",
+  "ScaleBar",
+  "Plot",
+  "StatCounter",
+] as const;
 
 /** Blocks that spend one of the frame's three accents. */
 const accentCost = (b: Block): number => {
@@ -279,45 +367,27 @@ export const backgroundPresetSchema = z.enum([
   "smooth-dark",
 ]);
 
-export const fontPresetSchema = z.enum([
-  "geist",
-  "mono",
-  "serif",
-  "space-grotesk",
-  "inter",
-]);
-
-export const videoTypeSchema = z.enum([
-  "educational",
-  "fact",
-  "case-study",
-  "tutorial",
-]);
-
-export const storyStyleSchema = z.enum([
-  "spatial-map",
-  "script-metaphor",
-]);
-
 export const cameraAngleSchema = z.enum([
   "flat",
   "isometric",
   "cinematic-tilt",
   "low-angle",
   "orbit",
-  "top-down",
 ]);
 
-export const themeSchema = z.object({
+export const themeSchema = z.preprocess(normalizeLegacyTheme, z.object({
   background: backgroundPresetSchema.optional(),
-  fontFamily: fontPresetSchema.optional(),
-  videoType: videoTypeSchema.optional(),
-  storyStyle: storyStyleSchema.optional(),
   cameraAngle: cameraAngleSchema.optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
   accentChosen: z.boolean().optional(),
-});
+  /** The accents the design was made with, once the owner picked another: the film then draws these colours in the new accent (src/projectTheme.ts). A colour that was only tried is not here. */
+  drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+}));
+
+/** Caption size for the whole film in both formats. An absent size means usual. */
+export const captionSizeSchema = z.enum(["small", "usual", "large"]);
+export type CaptionSize = z.infer<typeof captionSizeSchema>;
 
 /** An owner-controlled caption placement; absent w keeps the content-sized auto card. */
 export const captionPlacementSchema = z.object({
@@ -333,8 +403,8 @@ export const captionPlacementByFormatSchema = z.object({
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
 export type CaptionPlacementByFormat = z.infer<typeof captionPlacementByFormatSchema>;
 
-/** The semantic metaphor cue a shot may carry, shared by the film shot and the layered shot payload. */
-export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-scale", "clock-gears", "rocket-launch", "character-throw", "glowing-cluster", "typing-cursor-quote", "custom"]);
+/** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
+export const MIN_SCENE_DURATION_SEC = 0.5;
 
 export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
@@ -352,9 +422,7 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   layerId: z.string().optional(),
   /** Legacy alias for position */
   startSec: z.number().min(0).optional(),
-  dur: z.number().min(0.5).max(90),
-  /** Legacy alias for start */
-  inSec: z.number().min(0).optional(),
+  dur: z.number().min(MIN_SCENE_DURATION_SEC).max(90),
   /** Legacy alias for layer */
   track: z.number().int().min(0).max(10).optional(),
   stage: stageSchema,
@@ -374,17 +442,8 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
-  /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
-  ground: z.object({
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    label: z.string().min(1).max(80).optional(),
-  }).optional(),
-  /** Optional semantic metaphor cue for script-driven visual depictions. */
-  metaphor: metaphorSchema.optional(),
   /** Flag for visual pipeline B-roll generation */
   needsFootage: z.boolean().optional(),
-  /** Narration / speech playback speed multiplier (e.g. 1.0x, 1.25x, 1.5x) */
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 
@@ -392,9 +451,6 @@ export type CanvasNode = z.infer<typeof nodeSchema>;
 export type CanvasEdge = z.infer<typeof edgeSchema>;
 export type Shot = z.infer<typeof shotSchema>;
 export type BackgroundPreset = z.infer<typeof backgroundPresetSchema>;
-export type FontPreset = z.infer<typeof fontPresetSchema>;
-export type VideoType = z.infer<typeof videoTypeSchema>;
-export type StoryStyle = z.infer<typeof storyStyleSchema>;
 export type CameraAngle = z.infer<typeof cameraAngleSchema>;
 export type ThemeConfig = z.infer<typeof themeSchema>;
 
@@ -448,8 +504,6 @@ export const soundtrackSectionSchema = z.object({
   crossfadeSec: z.number().min(0).default(0),
   /** Optional source file path for legacy or direct file media playback. */
   src: z.string().optional(),
-  /** Backend-probed source channels so mono-to-stereo playback preserves measured loudness. */
-  sourceChannels: z.number().int().min(1).max(32).optional(),
   /** Volume multiplier gain (default 1). */
   volume: z.number().min(0).max(2).default(1).optional(),
   /** Whether this section ducks under voiceover speech (default true). */
@@ -524,7 +578,7 @@ export const soundtrackMixDefault = {
  * Captures music sections, speech ducking intervals, mix levels, sound effects, and description credits.
  */
 export const soundtrackSchema = z.object({
-  /** SHA-256 hash of the audio/library.json manifest used for this film. */
+  /** SHA-256 hash of the src/dl/audio/library.json manifest used for this film. */
   library: z.string().optional(),
   /** Provenance permits a generated long score to be recomputed for a derived reel. */
   defaultScore: z.object({ format: z.enum(["long", "reel"]) }).optional(),
@@ -565,6 +619,30 @@ export const beatTimingSchema = z.strictObject({
 });
 export type BeatTiming = z.infer<typeof beatTimingSchema>;
 
+/**
+ * The artwork of a film as it was before the timeline was cut, and the clock it was timed to: which part of the voice or of a
+ * scene played when. src/dl/scene/followCut.ts writes it with the first cut and places the artwork from it after every later one.
+ */
+const artworkBeforeCutSchema = z.strictObject({
+  scene: sceneSchema.optional(),
+  /** Captions with times of their own (WebVTT), which move with the voice. */
+  captions: z.string().optional(),
+  /** The picture moments left without a sound, which move with the pictures. */
+  quiet: soundtrackSchema.shape.quiet,
+  clock: z.array(z.strictObject({
+    line: z.enum(["voice", "scene"]),
+    /** The voice file, or the scene as it was before it was split. */
+    key: z.string(),
+    /** When it plays in the film and for how long, in seconds. */
+    at: z.number(),
+    length: z.number(),
+    /** Where it starts in the voice file or in the scene, in seconds at the normal speed. */
+    from: z.number(),
+    speed: z.number().positive(),
+  })),
+});
+export type ArtworkBeforeCut = z.infer<typeof artworkBeforeCutSchema>;
+
 export type SpeechInterval = z.infer<typeof speechIntervalSchema>;
 export type SoundtrackSection = z.infer<typeof soundtrackSectionSchema>;
 export type SoundtrackMix = z.infer<typeof soundtrackMixSchema>;
@@ -590,7 +668,7 @@ type EffectRules = Required<Pick<SoundtrackMix, "effectCutsFrom" | "effectStart"
 
 const EFFECT_RULES: EffectRules = { effectCutsFrom: "played", effectStart: "onset" };
 
-// Every audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
+// Every src/dl/audio/library.json from before the rules changed, by the hash a scored film records. The change itself edited that file, so a later score names another one.
 const LIBRARIES_OF_OLD_RULES = new Set([
   "a37ddc389417ed7f6e672c02e4f0557f4aba7876c7be8382384b5053650b7c16",
   "70d06a6f2eb5f8f0da5762f23bed1270272e64c46b0ce9ee99bba6f83c082325",
@@ -630,59 +708,13 @@ export function normalizeFilmSoundtrack(film: {
   sfx?: Array<{ src: string; timeSec: number; volume?: number; durationSec?: number }>;
   shots?: Array<{ dur?: number }>;
 }): Soundtrack {
-  if (film.soundtrack && film.soundtrack.sections.length > 0) {
-    const rawSpeech = film.soundtrack.speech ?? [];
-    return {
-      library: film.soundtrack.library,
-      defaultScore: film.soundtrack.defaultScore,
-      sections: film.soundtrack.sections,
-      speech: rawSpeech,
-      speechSource: film.soundtrack.speechSource,
-      narrationPeakDb: film.soundtrack.narrationPeakDb,
-      mix: {
-        targetLufs: film.soundtrack.mix?.targetLufs ?? -16,
-        duckDb: film.soundtrack.mix?.duckDb ?? -18,
-        transitionDuckDb: film.soundtrack?.mix?.transitionDuckDb,
-        pauseGainDb: film.soundtrack.mix?.pauseGainDb ?? -10,
-        musicOnlyGainDb: film.soundtrack.mix?.musicOnlyGainDb ?? -8,
-        maxTruePeakDb: film.soundtrack.mix?.maxTruePeakDb ?? -1,
-        masterGainDb: film.soundtrack.mix?.masterGainDb ?? 0,
-        ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
-      },
-      // Legacy effects keep playing under authored sections when the soundtrack names none of its own.
-      sfx: film.soundtrack.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
-      credits: film.soundtrack.credits ?? [],
-    };
-  }
-
-  // Derive one-section soundtrack from legacy music or audio fields
-  const effectiveMusicSrc = (film.music?.src || film.audio?.src || "").trim();
-  const totalDur = film.shots?.reduce((acc, s) => acc + (s.dur || 3), 0) ?? 0;
-  const sections: SoundtrackSection[] = effectiveMusicSrc
-    ? [
-        {
-          role: "explain",
-          item: effectiveMusicSrc,
-          src: effectiveMusicSrc,
-          from: 0,
-          to: totalDur,
-          offsetSec: film.audio?.trimBefore ?? 0,
-          crossfadeSec: 0,
-          volume: film.music?.volume ?? 1,
-          duckUnderVoiceover: film.music?.duckUnderVoiceover ?? true,
-        },
-      ]
-    : [];
-
-  const legacySfx = legacySfxOf(film.sfx);
-
-  const rawSpeech = film.soundtrack?.speech ?? [];
-
+  // Authored sections win over the legacy music and audio fields; without them one section is derived from those fields.
+  const sections = film.soundtrack && film.soundtrack.sections.length > 0 ? film.soundtrack.sections : legacySectionsOf(film);
   return {
     library: film.soundtrack?.library,
     defaultScore: film.soundtrack?.defaultScore,
-    sections: sections.length > 0 ? sections : (film.soundtrack?.sections ?? []),
-    speech: rawSpeech,
+    sections,
+    speech: film.soundtrack?.speech ?? [],
     speechSource: film.soundtrack?.speechSource,
     narrationPeakDb: film.soundtrack?.narrationPeakDb,
     mix: {
@@ -695,9 +727,30 @@ export function normalizeFilmSoundtrack(film: {
       masterGainDb: film.soundtrack?.mix?.masterGainDb ?? 0,
       ...(knownEffectRules(film.soundtrack) ?? EFFECT_RULES),
     },
-    sfx: film.soundtrack?.sfx && film.soundtrack.sfx.length > 0 ? film.soundtrack.sfx : legacySfx,
+    // Legacy effects keep playing, also under authored sections, when the soundtrack names none of its own.
+    sfx: film.soundtrack?.sfx?.length ? film.soundtrack.sfx : legacySfxOf(film.sfx),
     credits: film.soundtrack?.credits ?? [],
   };
+}
+
+// Derives the one-section soundtrack of the legacy music or audio fields; the soundtrack's own (empty) sections when there are none.
+function legacySectionsOf(film: Parameters<typeof normalizeFilmSoundtrack>[0]): SoundtrackSection[] {
+  const effectiveMusicSrc = (film.music?.src || film.audio?.src || "").trim();
+  if (!effectiveMusicSrc) return film.soundtrack?.sections ?? [];
+  const totalDur = film.shots?.reduce((acc, s) => acc + (s.dur || 3), 0) ?? 0;
+  return [
+    {
+      role: "explain",
+      item: effectiveMusicSrc,
+      src: effectiveMusicSrc,
+      from: 0,
+      to: totalDur,
+      offsetSec: film.audio?.trimBefore ?? 0,
+      crossfadeSec: 0,
+      volume: film.music?.volume ?? 1,
+      duckUnderVoiceover: film.music?.duckUnderVoiceover ?? true,
+    },
+  ];
 }
 
 export const audioClipSchema = z.object({
@@ -716,6 +769,16 @@ export const audioClipSchema = z.object({
   linkedClipId: z.string().optional(),
 });
 
+/** Normalized `[0, 1]` rectangle inside a source video or output frame. */
+export const normalizedBoxSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().gt(0).max(1),
+  h: z.number().gt(0).max(1),
+}).refine((b) => b.x + b.w <= 1 + 1e-6 && b.y + b.h <= 1 + 1e-6, {
+  message: "box must stay inside [0, 1] on both axes",
+});
+
 /**
  * An imported footage picture clip. Mirrors `audioClipSchema`: the layer model is the authority
  * for video clips once any exist, and this array is how the picture survives the round trip back
@@ -731,6 +794,12 @@ export const videoClipSchema = z.object({
   sourceDuration: z.number().positive().optional(),
   width: z.number().positive().optional(),
   height: z.number().positive().optional(),
+  /** How the clip fills its destination box (`cover` crops overflow, `contain` fits inside). */
+  fit: z.enum(["cover", "contain"]).optional(),
+  /** Normalized `[0, 1]` crop rectangle inside the source picture (default: full source). */
+  crop: normalizedBoxSchema.optional(),
+  /** Normalized `[0, 1]` destination rectangle on the output frame (default: full frame). */
+  frame: normalizedBoxSchema.optional(),
   opacity: z.number().min(0).max(1).default(1),
   volume: z.number().min(0).max(2).default(1),
   speed: z.number().min(0.25).max(4).default(1).optional(),
@@ -770,7 +839,6 @@ export const subtitlePayloadSchema = z.object({
   endFrame: z.number().int().min(0).optional(),
 });
 
-export type TextPayload = z.infer<typeof textPayloadSchema>;
 export type ImagePayload = z.infer<typeof imagePayloadSchema>;
 export type SubtitlePayload = z.infer<typeof subtitlePayloadSchema>;
 
@@ -803,8 +871,8 @@ export const overlayClipSchema = z.discriminatedUnion("kind", [
 export type OverlayClip = z.infer<typeof overlayClipSchema>;
 
 /**
- * A timeline lane the editor draws clips on. Purely an editing construct: it carries z-order and
- * the per-lane visibility, lock and mute flags, and never changes how a shot itself renders.
+ * A timeline lane the editor draws clips on. Carries z-order and the per-lane visibility, lock and
+ * mute flags honoured by both Studio preview and export.
  * Optional on a film so every existing manifest keeps working with the default lane set.
  */
 export const timelineLayerSchema = z.object({
@@ -822,6 +890,11 @@ export type SfxItem = z.infer<typeof sfxItemSchema>;
 export type MusicTrack = z.infer<typeof musicTrackSchema>;
 export type AudioClip = z.infer<typeof audioClipSchema>;
 export type TimelineLayer = z.infer<typeof timelineLayerSchema>;
+
+/** True when an audio clip belongs to the narration channel (missing channel defaults to voiceover). */
+export function isVoiceoverClip(clip: { channel?: AudioClip["channel"] }): boolean {
+  return (clip.channel ?? "voiceover") === "voiceover";
+}
 
 /** One authored editorial transition declared in film data for deterministic cut verification. */
 export const declaredEditSchema = z.object({
@@ -859,14 +932,11 @@ export const filmBaseSchema = z.object({
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**
-   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
-   */
-  stageProfile: z.enum(["kinetic-launch"]).optional(),
-  /**
    * Opt-in creative direction mode. Default "canvas" keeps the continuous persistent-stage explainer contract.
    * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.
    */
   direction: filmDirectionSchema.optional(),
+  effects: filmEffectsSchema.optional(),
   /** Optional authored edit transition list used by review to distinguish intentional cuts from pixel-diff noise. */
   declaredEdits: z.array(declaredEditSchema).optional(),
   /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */
@@ -901,6 +971,8 @@ export const filmBaseSchema = z.object({
   production: productionControlsSchema.optional(),
   /** Record of `production.cutOnBeat` at work; absent when the option is off or has not run yet. */
   beatTiming: beatTimingSchema.optional(),
+  /** The artwork before the timeline was cut; absent while the artwork plays at the times it was made for. */
+  artworkBeforeCut: artworkBeforeCutSchema.optional(),
   audio: z.object({ src: z.string().min(1), trimBefore: z.number().min(0).default(0) }).optional(),
   voiceover: z
     .object({
@@ -924,15 +996,21 @@ export const filmBaseSchema = z.object({
   /** Editor timeline lanes. Absent means the editor derives its default lane set. */
   layers: z.array(timelineLayerSchema).optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
-  /** Burned-in captions rendering. default is "bottom". A named mode, "" (no words), or inline WebVTT text (it has a "-->" cue timing line). */
-  captions: z
-    .union([
-      z.enum(["bottom", "off", "kinetic", "auto"]),
-      z.literal(""),
-      z.string().refine((value) => value.includes("-->"), { message: 'captions must be "bottom", "off", "kinetic", "auto" or inline WebVTT text with a "-->" cue' }),
-    ])
-    .default("bottom")
-    .optional(),
+  captionSize: captionSizeSchema.optional(),
+  /** Burned-in captions rendering. Default is "bottom". Legacy "kinetic" and "auto" values normalize to "bottom" on parse. */
+  captions: z.preprocess(
+    (value) => (value === "kinetic" || value === "auto" ? "bottom" : value),
+    z
+      .union([
+        z.enum(["bottom", "off"]),
+        z.literal(""),
+        z.string().refine((value) => value.includes("-->"), {
+          message: 'captions must be "bottom", "off" or inline WebVTT text with a "-->" cue',
+        }),
+      ])
+      .default("bottom")
+      .optional(),
+  ),
   /**
    * Burn kinetic subtitles into the picture. Omit to keep the long-standing default of on.
    * Set false for a film that puts its own words on screen: §04 leaves subtitles to the platform,
@@ -946,8 +1024,6 @@ export const filmBaseSchema = z.object({
    * mix loudness targets, and description credits (Decision D6 and Report Section 4.9).
    */
   soundtrack: soundtrackSchema.optional(),
-  /** Legacy per-film switch, kept so old films still parse. Ignored: the end card is compulsory (src/dl/delivery.ts). */
-  endCard: z.object({ enabled: z.boolean() }).strict().optional(),
   /**
    * The end card's spoken line, synthesized once in this film's own narration voice. Derived data:
    * the narrate stage and `ensureEndCardVoice` (backend/endCard/voice.ts) write it, nobody authors
@@ -967,6 +1043,8 @@ export const filmBaseSchema = z.object({
 
 // The film-level rules, with the shortest film allowed (seconds) as the one pace-dependent input.
 const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>, ctx: z.core.$RefinementCtx): void => {
+    const problem = canvasEffectProblem(film, film.effects, !!film.scene?.camera?.keyframes.some(p => p.rotation));
+    if (problem) ctx.addIssue({ code: "custom", path: [film.effects ? "effects" : "scene"], message: problem });
     const ids = new Set(film.canvas.nodes.map((n) => n.id));
 
     const dupes = film.canvas.nodes
@@ -995,8 +1073,10 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
         });
     });
 
-    // ---- §08 Runsheet. These are the rules that make it a rhythm rather than
-    // a look, so they are enforced rather than written down and forgotten.
+    // ---- §08 Runsheet. Structural shot rules always hold; style-specific explainer
+    // pace caps apply only when `requiresExplainerPace(film.production)` is true
+    // (explainer channels with `tempo: "quick"` and legacy films without own settings).
+    const explainerPace = requiresExplainerPace(film.production);
     let clock = 0;
     let lastDevice: string | null = null;
     let sinceBeat = 0;
@@ -1017,31 +1097,32 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
       const isSpine = shot.stage === "none";
 
       if (device) {
-        // No device holds the frame past 25 seconds: attention decays after
-        // roughly twenty on the same visual device.
-        if (shot.dur > 25)
-          ctx.addIssue({
-            code: "custom",
-            path: [...at, "dur"],
-            message: `${device.c} holds for ${shot.dur}s; no device may hold past 25s`,
-          });
-        // Never the same device twice in a row.
-        if (device.c === lastDevice)
-          ctx.addIssue({
-            code: "custom",
-            path: [...at, "blocks"],
-            message: `${device.c} follows itself; put the canvas or another device between them`,
-          });
+        if (explainerPace) {
+          // No device holds the frame past 25 seconds: attention decays after
+          // roughly twenty on the same visual device.
+          if (shot.dur > 25)
+            ctx.addIssue({
+              code: "custom",
+              path: [...at, "dur"],
+              message: `${device.c} holds for ${shot.dur}s; no device may hold past 25s`,
+            });
+          // Never the same device twice in a row.
+          if (device.c === lastDevice)
+            ctx.addIssue({
+              code: "custom",
+              path: [...at, "blocks"],
+              message: `${device.c} follows itself; put the canvas or another device between them`,
+            });
+        }
         lastDevice = device.c;
       } else if (isSpine || isBeat) {
         // Returning to the spine or to a beat resets the device rotation.
         lastDevice = null;
       }
 
-      // At most three accents per frame. A fourth means the frame is doing too
-      // much, which is a scripting problem rather than a design one.
+      // At most three accents per frame on explainer pace.
       const accents = shot.blocks.reduce((sum, b) => sum + accentCost(b), 0);
-      if (accents > 3)
+      if (explainerPace && accents > 3)
         ctx.addIssue({
           code: "custom",
           path: [...at, "blocks"],
@@ -1062,9 +1143,7 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
             path: [...at, "stage"],
             message: 'stage "inset" shares a scene stage, so only a scene film can use it',
           });
-        const bad = shot.blocks.find(
-          (b) => !(INSET_BLOCKS as readonly string[]).includes(b.c) || (b.c === "AnalogyInset" && b.fullScreenHero),
-        );
+        const bad = shot.blocks.find((b) => !(INSET_BLOCKS as readonly string[]).includes(b.c));
         if (bad)
           ctx.addIssue({
             code: "custom",
@@ -1090,13 +1169,13 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
       sinceCanvas = isSpine ? 0 : sinceCanvas + shot.dur;
 
       // A persistent scene carries the beat through motion without requiring a text card.
-      if (!film.scene && sinceBeat > 90)
+      if (explainerPace && !film.scene && sinceBeat > 90)
         ctx.addIssue({
           code: "custom",
           path: [...at, "dur"],
           message: `${Math.round(sinceBeat)}s without a text beat; the viewer needs a breather every 60-90s`,
         });
-      if (sinceCanvas > 90)
+      if (explainerPace && sinceCanvas > 90)
         ctx.addIssue({
           code: "custom",
           path: [...at, "look"],
@@ -1113,7 +1192,7 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
         message: 'the first shot has nothing to move from: use move: "cut"',
       });
 
-    if (clock < minFilmSec)
+    if (explainerPace && clock < minFilmSec)
       ctx.addIssue({ code: "custom", path: ["shots"], message: filmUnderFloorMessage(minFilmSec) });
   };
 

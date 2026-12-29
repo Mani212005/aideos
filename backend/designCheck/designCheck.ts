@@ -27,13 +27,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme, sameColour } from "../../src/projectTheme";
+import { filmCaptionsOff, filmDirection, flatGroundAllowed, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
+import { boundTheme, DEFAULT_SYSTEM_ACCENT, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
 import {
   compileCameraTrack,
   measureCameraMotion,
   CAMERA_CUE_LANDING_TOLERANCE_SECONDS,
+  CAMERA_PAN_ACCEL_CEILING,
+  CAMERA_PAN_CEILING,
   CAMERA_ZOOM_STEP_CEILING,
 } from "../../src/dl/scene/cameraTrack";
 import { parseSvgDocument, svgTypefaces, walkSvgNodes } from "../../src/dl/scene/svgDocument";
@@ -43,14 +46,12 @@ import type { ShotVisual } from "../shotVisualTypes";
 import { resolvePackageDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { checkInsetRegions, prepareSvgProjection } from "./insetRegion";
 import { safeParseLookPlan, type LookPlan } from "../lookPlan/schema";
-import { matchCameraPose } from "../lookPlan/contract";
-import { createCues, narrationTimingForFilm, FPS, CAPTION_SAFE_SQUARE } from "../sceneKit";
-import type { TimedWord } from "../pcm";
+import { cameraTargetsFor } from "../lookPlan/contract";
+import { FPS, CAPTION_SAFE_SQUARE, cuesOfFilm } from "../sceneKit";
 import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
 import { checkGround, checkPictures } from "./pictures";
-import { filmDirection, flatGroundAllowed } from "../../src/dl/productionControls";
 import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -59,23 +60,15 @@ import { narrationCheckStatus } from "../narrationCheckStatus";
 import { assessFilmRights } from "../assets/rightsGate";
 
 import type { DesignFinding, DesignReport, DesignCheckContext } from "./types";
+import { readTimedWords } from "../timedWords";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 export type { DesignRule, DesignFinding, DesignReport, DesignCheckContext } from "./types";
 
 /** The locked design-system palette; a film may add its own accent. */
 export const LOCKED_PALETTE = ["#0A0A0B", "#F5F5F5", "#8A8A8E", "#635BFF", "#101013"] as const;
 
-/** The design system's default accent, which is only allowed in a scene when it is the film's own accent. */
-const DEFAULT_SYSTEM_ACCENT = "#635BFF";
-
 /** Elements that would make an asset animate itself or reach outside the package. */
 const FORBIDDEN_TAGS = new Set(["script", "animate", "animateTransform", "animateMotion", "foreignObject", "set"]);
-
-// Converts a #rgb or #rrggbb literal to its channels.
-function hexChannels(hex: string): [number, number, number] {
-  const full = hex.length === 4 ? `#${hex.slice(1).split("").map((c) => c + c).join("")}` : hex;
-  const n = parseInt(full.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
 
 // True for greys, black and white, allowing a few units of tint (shadows, scrims, surfaces).
 function isNeutral([r, g, b]: [number, number, number]): boolean {
@@ -125,18 +118,18 @@ export function offPaletteColours(svgText: string, accent?: string, chosenAccent
 // Lists the locked default accent as drawn in an asset when the film's accent is a different colour.
 export function foreignAccentColours(svgText: string, accent: string): string[] {
   if (sameColour(accent, DEFAULT_SYSTEM_ACCENT)) return [];
-  const target = hexChannels(DEFAULT_SYSTEM_ACCENT).join(",");
+  const target = colorChannels(DEFAULT_SYSTEM_ACCENT)?.join(",");
   const found = new Set(svgColours(svgText).filter(({ channels }) => channels.join(",") === target).map(({ literal }) => literal));
   for (const match of svgText.matchAll(/(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*[:=]\s*["']?purple\b/gi)) found.add(match[0].match(/purple$/i)?.[0] ?? "purple");
   return [...found];
 }
 
 // Checks one asset document is static, self-contained, on palette (and on the user's chosen accent, when there is one) and in the allowed typefaces.
-function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenAccent: string | undefined, findings: DesignFinding[]): void {
+function checkAsset(asset: EnvironmentAsset, film: Film, chosenAccent: string | undefined, findings: DesignFinding[]): void {
   if (!asset.svgSource) return;
   const file = resolveRepoAssetPath(asset.svgSource);
   if (!fs.existsSync(file)) return; // The scene rule already reports a missing file.
-  const text = fs.readFileSync(file, "utf8");
+  const text = inFilmAccent(fs.readFileSync(file, "utf8"), film), accent = chosenAccent ?? film.accent;
   const where = asset.svgSource;
   let doc;
   try {
@@ -174,15 +167,18 @@ function checkAsset(asset: EnvironmentAsset, accent: string | undefined, chosenA
   if (embeddedRaster) {
     findings.push({ rule: "static-art", severity: "error", where, message: "embeds a raster image; a picture is allowed only as a declared picture asset (design.json `pictures`), never inside SVG artwork, so its pixels are checked and pinned." });
   }
-  const foreign = chosenAccent ? foreignAccentColours(text, chosenAccent) : [];
+  const lockedPalette = singleAccentPalette(film);
+  const foreign = chosenAccent && lockedPalette ? foreignAccentColours(text, chosenAccent) : [];
   if (foreign.length) {
     findings.push({ rule: "accent", severity: "error", where, message: `draws with ${foreign.join(", ")}, the design system's default purple, but the user chose ${chosenAccent} for this project; recolour it to ${chosenAccent}.` });
   }
-  const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
-    !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
-  );
-  if (off.length) {
-    findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+  if (lockedPalette) {
+    const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
+      !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
+    );
+    if (off.length) {
+      findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+    }
   }
 }
 
@@ -343,13 +339,6 @@ function checkHonestData(film: Film, findings: DesignFinding[]): void {
   }
 }
 
-/** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
-export const MAX_CAMERA_ZOOM_STEP = CAMERA_ZOOM_STEP_CEILING;
-/** Largest camera pan speed allowed, as a fraction of the scene width per second. */
-export const MAX_CAMERA_PAN_WIDTHS = 0.2;
-/** Largest pan acceleration allowed, as a fraction of the scene width per second squared (a stop-and-burst move is several times this). */
-export const MAX_CAMERA_PAN_ACCEL_WIDTHS = 0.3;
-
 // Resolves the scene-space position of a prop or animated element at a given frame, accounting for translations.
 function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, frame: number): { x: number; y: number } {
   const clips = prop.animation?.clips ?? [];
@@ -367,13 +356,15 @@ function objectPositionAt(prop: EnvironmentAsset, targetId: string | undefined, 
   };
 }
 
-// Checks the scene camera keyframes for valid speed limits and motion.
-function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignCheckContext["cameraTargets"] = []): void {
+// Checks the scene camera keyframes for valid speed limits and (when explainer pace is active) motion.
+function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignCheckContext["cameraTargets"] = [], requireMove = true): void {
   if (!scene.camera || !scene.camera.keyframes || scene.camera.keyframes.length === 0) return;
   const kfs = [...scene.camera.keyframes].sort((a, b) => a.frame - b.frame);
   if (kfs.length < 2) {
-    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves (needs at least two keyframes)." });
-    return;
+    if (requireMove) {
+      findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves (needs at least two keyframes)." });
+      return;
+    }
   }
   
   let hasMove = false;
@@ -392,7 +383,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     if (frames > 0) {
       const durationSec = frames / scene.fps;
       const speed = dist / durationSec;
-      const maxSpeed = scene.sceneSize.w * MAX_CAMERA_PAN_WIDTHS;
+      const maxSpeed = scene.sceneSize.w * CAMERA_PAN_CEILING;
       if (speed > maxSpeed) {
         findings.push({ rule: "camera", severity: "error", where: `scene.camera segment ${p1.frame}-${p2.frame}`, message: `camera moves ${speed.toFixed(1)} px/s, exceeding the speed limit of 20% of frame width (${maxSpeed} px/s).` });
       }
@@ -401,7 +392,7 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
     }
   }
   
-  if (!hasMove) {
+  if (!hasMove && requireMove) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: "declares a camera but has no moves." });
     return;
   }
@@ -409,10 +400,10 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
   // The compiled curve is what the viewer sees: an eased move can stay under the average speed cap and still burst.
   const stats = measureCameraMotion(compileCameraTrack(scene.camera, scene.durationFrames, scene.sceneSize, scene.fps), scene.fps);
   const hint = "Leave `easing` off the keyframes so the camera flows through them, or give the move more frames.";
-  if (stats.peakZoomStep > MAX_CAMERA_ZOOM_STEP) {
-    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(MAX_CAMERA_ZOOM_STEP * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
+  if (stats.peakZoomStep > CAMERA_ZOOM_STEP_CEILING) {
+    findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera zoom changes ${(stats.peakZoomStep * 100).toFixed(2)}% in a single frame, above the ${(CAMERA_ZOOM_STEP_CEILING * 100).toFixed(1)}% limit, which reads as a jerk. ${hint}` });
   }
-  const maxAccel = scene.sceneSize.w * MAX_CAMERA_PAN_ACCEL_WIDTHS;
+  const maxAccel = scene.sceneSize.w * CAMERA_PAN_ACCEL_CEILING;
   if (stats.peakPanAccel > maxAccel) {
     findings.push({ rule: "camera", severity: "error", where: "scene.camera", message: `camera pan accelerates at ${stats.peakPanAccel.toFixed(0)} px/s^2, above the limit of ${maxAccel.toFixed(0)} px/s^2, which reads as a jerk. ${hint}` });
   }
@@ -510,8 +501,8 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
   let clips = 0;
   const scene = film.scene;
   const formats = context.formats ?? film.production?.formats ?? ["long", "reel"];
-  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats));
-  const assets: EnvironmentAsset[] = scene ? [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])] : [];
+  findings.push(...checkCaptionPlacements(film, scene, undefined, film, formats, context.captionPlacementSource));
+  const assets: EnvironmentAsset[] = scene ? sceneAssets(scene) : [];
   if (scene) {
     const result = validateSceneWithNodeAssets(scene);
     for (const e of result.errors) {
@@ -519,7 +510,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     const compiled = result.errors.length === 0 ? compileScene(scene, { clockMs: 0 }) : undefined;
     const stageTimes = compiled ? formats.map((format) => ({ format, timeline: stageTimeline(film, format, { compiled }) })) : [];
-    const hasCaptions = film.captions !== "off" && film.subtitles !== false;
+    const hasCaptions = !filmCaptionsOff(film);
     const defaultCaptionFormats = formats.filter((format) =>
       hasCaptions && film.shots.some((shot) => resolveCaptionPlacement(film, format, shot.id).source === "default"));
     const projections = context.collapsedClips?.length && result.errors.length === 0 ? formats.map((format) => {
@@ -533,7 +524,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
       if (defaultCaptionFormats.length && asset.position.y > CAPTION_SAFE_SQUARE.y1 && asset.assetId !== "background") {
         findings.push({ rule: "safe-area", severity: "error", where: asset.assetId, message: `placed at y=${asset.position.y}, which is inside the default caption band in ${defaultCaptionFormats.join(" and ")} (y > ${CAPTION_SAFE_SQUARE.y1}); move it up to keep it readable.` });
       }
-      checkAsset(asset, chosenAccent ?? film.accent, chosenAccent, findings);
+      checkAsset(asset, film, chosenAccent, findings);
       clips += checkContinuity(asset, findings, stageTimes.length ? (target, frame) =>
         stageTimes.some(({ timeline }) => timeline.visibleAt(frame - 1).includes(`${asset.assetId}::${target}`) && timeline.visibleAt(frame).includes(`${asset.assetId}::${target}`)) : undefined);
       for (const collapsed of context.collapsedClips?.filter((c) => c.asset === asset.assetId) ?? []) {
@@ -555,12 +546,13 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     if (flatGroundAllowed(film.production) && filmDirection(film) !== "cinema") findings.push(...checkGround(film, scene, undefined, formats).filter((f) => f.severity === "warning"));
     // SVG composed with pictures: callouts stay on their picture, no picture hides a label, leaders keep contrast.
     if (compiled) findings.push(...checkPictureComposition(film, scene, compiled, formats));
-    checkCamera(scene, findings, context.cameraTargets);
+    const explainerPace = requiresExplainerPace(film.production);
+    checkCamera(scene, findings, context.cameraTargets, explainerPace);
     checkPlannedChanges(film, scene, context.lookPlan, findings);
     // The inset rule reads the compiled scene, which only exists when the scene itself is valid.
     if (compiled) {
       for (const { format, timeline } of stageTimes) {
-        if (film.production?.tempo !== "free") for (const hold of timeline.holds) findings.push({
+        if (explainerPace) for (const hold of timeline.holds) findings.push({
           rule: "stage-hold", severity: "error", where: `${format} / shot ${hold.shots.join(", ")}`,
           message: `story picture holds unchanged from ${hold.start.toFixed(2)}s to ${hold.end.toFixed(2)}s (${(hold.end - hold.start).toFixed(2)}s; max ${STORY_HOLD_MAX_SEC}s). Animate a visible stage element or move the camera during this hold.`,
         });
@@ -615,8 +607,7 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   const parsed = safeParseLookPlan(JSON.parse(fs.readFileSync(lookFile, "utf8")));
   if (!parsed.success) return checkFilmDesign(film, narrator);
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = film.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
+  const words = film.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
   const designFile = path.join(pkg, "design", "design.json");
   let designCamera: Array<{ at: string | number; focus?: string }> = [];
   try {
@@ -624,18 +615,14 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   } catch {
     designCamera = [];
   }
-  const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+  const cues = cuesOfFilm(film, words);
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = designCamera.map((pose) => ({
       frame: resolveCue(pose.at, cues),
       focus: typeof pose.focus === "string" ? pose.focus : undefined,
     }));
-    cameraTargets = parsed.data.film.camera.map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * film.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(parsed.data.film.camera, authoredPoses, cues, film.fps);
   } catch {
     cameraTargets = [];
   }

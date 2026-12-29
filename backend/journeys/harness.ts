@@ -6,11 +6,13 @@
 
 import "../testSupport/fixtureVideosDir";
 import test from "node:test";
+import { readActiveFilmSource, restoreActiveFilmSource } from "../pipeline/filmStore";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { probeVideo as probeMedia, type VideoFacts } from "../media/probe";
+import type { StatFs } from "../farm/resources";
 
 /**
  * Every journey process works in its own temp dir: the renderer and Chrome write their packages
@@ -24,7 +26,6 @@ process.on("exit", () => fs.rmSync(PRIVATE_TMP, { recursive: true, force: true }
 export const REPO_ROOT = path.resolve(__dirname, "../..");
 /** Where failing frames and reports are copied so CI can upload them. */
 export const ARTIFACT_DIR = process.env.AIDEOS_CI_ARTIFACTS ? path.resolve(process.env.AIDEOS_CI_ARTIFACTS) : path.join(REPO_ROOT, ".ci-artifacts");
-const ACTIVE_FILM_FILE = path.join(REPO_ROOT, "src/dl/activeFilm.ts");
 
 /** Free space the journeys refuse to go below, in GiB. A render writes every frame to disk first. */
 export const MIN_FREE_GIB = Number(process.env.AIDEOS_JOURNEY_MIN_FREE_GIB ?? 3);
@@ -39,7 +40,7 @@ export class DiskHeadroomError extends Error {
 }
 
 /** Free space under a directory in GiB; `statfs` is injectable so the guard is testable. */
-export function freeGiB(dir: string, statfs: (p: string) => { bavail: number | bigint; bsize: number | bigint } = fs.statfsSync): number {
+export function freeGiB(dir: string, statfs: StatFs = fs.statfsSync): number {
   const s = statfs(dir);
   return (Number(s.bavail) * Number(s.bsize)) / 1024 ** 3;
 }
@@ -52,13 +53,10 @@ export function assertDiskHeadroom(dirs: string[] = [os.tmpdir(), REPO_ROOT], ne
   }
 }
 
-/** Remembers src/dl/activeFilm.ts (a render rewrites it) and returns the function that restores it. */
+/** Restores the test library's selection after a journey. */
 export function holdActiveFilm(): () => void {
-  const before = fs.existsSync(ACTIVE_FILM_FILE) ? fs.readFileSync(ACTIVE_FILM_FILE, "utf8") : null;
-  return () => {
-    if (before === null) fs.rmSync(ACTIVE_FILM_FILE, { force: true });
-    else if (fs.readFileSync(ACTIVE_FILM_FILE, "utf8") !== before) fs.writeFileSync(ACTIVE_FILM_FILE, before, "utf8");
-  };
+  const before = readActiveFilmSource();
+  return () => restoreActiveFilmSource(before);
 }
 
 /** Temp entries a render or journey may create; anything with these prefixes left behind is a leak. */
@@ -168,7 +166,7 @@ export function saveArtifacts(name: string, kept: string[]): void {
 
 /**
  * Declares one journey test. It checks disk headroom first, gives the body a private work dir,
- * restores the generated active film afterwards, and saves every kept file when the body throws.
+ * restores the active film afterwards, and saves every kept file when the body throws.
  */
 export function journey(name: string, body: (ctx: JourneyContext) => Promise<void> | void, options: { disk?: boolean } = {}): void {
   test(name, async () => {

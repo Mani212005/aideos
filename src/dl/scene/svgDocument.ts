@@ -5,7 +5,7 @@
  * identity stable between frames. Has zero Node runtime imports so it runs in Remotion's browser
  * bundle and in Node tests alike.
  * Inputs and outputs: raw SVG XML string -> parsed SvgDocument element tree.
- * Used by: src/dl/scene/SceneView.tsx, backend/sceneKit/svg.ts, backend/scene/loadSceneAssets.ts.
+ * Used by: backend/sceneKit/svg.ts, backend/scene/loadSceneAssets.ts, the SVG device emitters in backend/renderIr.
  */
 
 /** A single parsed SVG element: tag name, attributes, text content and children. */
@@ -59,6 +59,11 @@ function decodeEntities(raw: string): string {
 /** Escapes a string so it is safe to emit as XML character data. */
 export function escapeXmlText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Escapes a value for a double-quoted XML attribute. */
+export function escapeXmlAttr(value: string): string {
+  return escapeXmlText(value).replace(/"/g, "&quot;");
 }
 
 /** Parses the attribute section of a start tag into a plain attribute record. */
@@ -210,15 +215,4 @@ export function svgTypefaces(doc: SvgDocument): Set<string> {
     if (name) names.add(name);
   });
   return names;
-}
-
-/** Reads the four numbers of a viewBox attribute, or null when it is absent or malformed. */
-export function parseViewBox(
-  viewBox: string | null,
-): { minX: number; minY: number; width: number; height: number } | null {
-  if (!viewBox) return null;
-  const parts = viewBox.trim().split(/[\s,]+/).map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
-  if (parts[2] <= 0 || parts[3] <= 0) return null;
-  return { minX: parts[0], minY: parts[1], width: parts[2], height: parts[3] };
 }

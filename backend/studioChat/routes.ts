@@ -1,7 +1,7 @@
 /**
  * File Description: The Studio's film chat over HTTP: read a film's conversation, send a message, stop it, send it again, undo its change, take or leave a new spoken line, start over, and show a picture that was sent. The comments on the film are placed, edited, opened again, deleted and sent here too. Only the Studio on the owner's own machine has a chat.
  * Inputs and outputs: /api/chat/<film> requests -> the conversation as JSON, a stored picture, or one plain sentence saying why not.
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import fs from "node:fs";
@@ -9,16 +9,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { clearChat, leaveLine, resendMessage, sayLine, sendComments, sendMessage, stopMessage, undoMessage, viewChat } from "./chat";
 import { addComment, closeComment, deleteComment, editComment, reopenComment } from "./comments";
+import type { StudioRouteDeps } from "../server/http";
 import { ChatRefusal } from "./refusal";
 import { picturePath, pictureType } from "./store";
 import { MAX_CHAT_PICTURES, MAX_CHAT_TEXT, MAX_COMMENT_TEXT, MAX_COMMENTS_SENT } from "./types";
-
-/** What the routes borrow from the Studio server. */
-export interface ChatRouteDeps {
-  readBody: (req: IncomingMessage) => Promise<unknown>;
-  sendJson: (res: ServerResponse, status: number, body: unknown) => void;
-  isLocal: (req: IncomingMessage) => boolean;
-}
 
 const fraction = z.number().min(0).max(1);
 const messageId = z.string().regex(/^m-[a-z0-9-]{6,60}$/);
@@ -28,12 +22,13 @@ const newComment = z.object({
   id: commentId,
   text: commentText,
   atSec: z.number().min(0),
+  toSec: z.number().optional(),
   format: z.enum(["long", "reel"]),
-  spot: z.discriminatedUnion("kind", [z.object({ kind: z.literal("point"), x: fraction, y: fraction })]),
+  spot: z.discriminatedUnion("kind", [z.object({ kind: z.literal("point"), x: fraction, y: fraction }), z.object({ kind: z.literal("whole") })]),
   picture: z.string().optional(),
-});
+}).refine(({ atSec, toSec }) => toSec === undefined || toSec > atSec, { path: ["toSec"], message: "must be after atSec" });
 const editedComment = z.object({ text: commentText });
-const sentComments = z.object({ id: messageId, comments: z.array(commentId).min(1).max(MAX_COMMENTS_SENT) });
+const sentComments = z.object({ id: messageId, comments: z.array(commentId).min(1).max(MAX_COMMENTS_SENT), text: z.string().trim().max(MAX_CHAT_TEXT).default(""), references: z.array(z.string()).max(MAX_CHAT_PICTURES).default([]) });
 const newMessage = z.object({
   id: messageId,
   text: z.string().trim().min(1).max(MAX_CHAT_TEXT),
@@ -53,7 +48,7 @@ const ROUTE = /^\/api\/chat\/([a-z0-9-]+)(?:\/picture\/([a-z0-9.]+)|\/(m-[a-z0-9
 const COMMENT_ROUTE = /^\/api\/chat\/([a-z0-9-]+)\/comments(?:\/(send)|\/(c-[a-z0-9-]+)(?:\/(reopen|done))?)?$/;
 
 /** Handles a film chat request; returns false for any other URL so the server keeps routing. */
-export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: ChatRouteDeps): boolean {
+export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: string, deps: StudioRouteDeps): boolean {
   if (!url.startsWith("/api/chat/")) return false;
   // Answers a refusal with its own sentence, anything else as a server fault.
   const fail = (error: unknown) => deps.sendJson(res, error instanceof ChatRefusal ? error.status : 500, { error: error instanceof Error ? error.message : String(error) });
@@ -62,7 +57,7 @@ export function handleChatRoute(req: IncomingMessage, res: ServerResponse, url: 
 }
 
 // Carries out one request and answers it.
-async function answer(req: IncomingMessage, res: ServerResponse, url: string, deps: ChatRouteDeps): Promise<void> {
+async function answer(req: IncomingMessage, res: ServerResponse, url: string, deps: StudioRouteDeps): Promise<void> {
   const route = ROUTE.exec(url), onComments = COMMENT_ROUTE.exec(url);
   if (!route && !onComments) throw new ChatRefusal(400, "There is no such chat address.");
   if (!deps.isLocal(req)) throw new ChatRefusal(403, "The chat works only in the Studio on your own machine.");
@@ -92,17 +87,17 @@ async function answer(req: IncomingMessage, res: ServerResponse, url: string, de
 }
 
 // Reads a request's body in its shape, or refuses it with what is wrong.
-async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: ChatRouteDeps, shape: T, refusal: string): Promise<z.infer<T>> {
+async function bodyOf<T extends z.ZodType>(req: IncomingMessage, deps: StudioRouteDeps, shape: T, refusal: string): Promise<z.infer<T>> {
   const parsed = shape.safeParse(await deps.readBody(req));
   if (parsed.success) return parsed.data;
   throw new ChatRefusal(400, `${refusal}: ${parsed.error.issues[0].path.join(".")} ${parsed.error.issues[0].message}`);
 }
 
 // Carries out one request about the comments on a film and answers with the conversation and the comments.
-async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: ChatRouteDeps): Promise<void> {
+async function answerComments(req: IncomingMessage, res: ServerResponse, [, filmId, send, comment, action]: RegExpExecArray, deps: StudioRouteDeps): Promise<void> {
   if (send && req.method === "POST") {
-    const { id, comments } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
-    sendComments(filmId, id, comments);
+    const { id, comments, text, references } = await bodyOf(req, deps, sentComments, "These comments cannot be sent");
+    sendComments(filmId, id, comments, undefined, { words: text, references });
   } else if (!comment && !send && req.method === "POST") addComment(filmId, await bodyOf(req, deps, newComment, "This comment cannot be saved"));
   else if (comment && action && req.method === "POST") (action === "done" ? closeComment : reopenComment)(filmId, comment, viewChat(filmId).messages);
   else if (comment && !action && req.method === "PUT") {

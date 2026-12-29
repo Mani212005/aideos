@@ -11,8 +11,9 @@ import path from "node:path";
 import test from "node:test";
 import { addPicture, pictureTakes, pinPictureTake } from "./cli";
 import { pictureFingerprint, pictureFiles, requestFor, type DeclaredPictures, type PictureRecord } from "./cache";
-import { sha256Hex } from "./png";
+import { encodePng } from "./png";
 import { picturesFilm, pngFile as png } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 const film = (t: test.TestContext) => picturesFilm(t, "pictures-takes");
 
@@ -106,6 +107,39 @@ test("pictures stored before takes existed list as Try 1 and Try 2 in date order
     fs.writeFileSync(file, JSON.stringify(record));
   }
   assert.deepEqual(pictureTakes(id, "orb").map((x) => x.take), [1, 2]);
-  addPicture(id, "orb", png(t, "plate").file, { seconds: 1, replace: true });
+  const third = path.join(pkg, "third.png");
+  fs.writeFileSync(third, encodePng({ width: 2, height: 2, rgba: new Uint8Array(16) }));
+  addPicture(id, "orb", third, { seconds: 1, replace: true });
   assert.deepEqual(pictureTakes(id, "orb").map((x) => x.take), [1, 2, 3]);
+});
+
+test("pictures stored before takes existed keep Try 1 and Try 2 even when a newer picture has the same time stamp", (t) => {
+  const { id, pkg } = film(t);
+  addPicture(id, "orb", png(t, "orb").file, { seconds: 1 });
+  addPicture(id, "orb", png(t, "chip").file, { seconds: 1, replace: true });
+  const generated = path.join(pkg, "visuals/generated");
+  const records = () => fs.readdirSync(generated).filter((n) => n.endsWith(".json")).map((n) => path.join(generated, n));
+  for (const file of records()) {
+    const record = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    delete record.take;
+    fs.writeFileSync(file, JSON.stringify(record));
+  }
+  const earlier = pictureTakes(id, "orb").map((x) => x.record.sha256).sort();
+  // A third picture whose hash sorts between the two earlier ones: with equal time stamps it then lands between them in the list.
+  let third = "";
+  for (let n = 0; n < 500 && !third; n++) {
+    const file = path.join(pkg, `third-${n}.png`);
+    fs.writeFileSync(file, encodePng({ width: 2, height: 2, rgba: new Uint8Array(16).fill(n % 256, 0, 16).map((v, i) => (i === 0 ? n >> 8 : i === 1 ? n & 255 : v)) }));
+    const sha = sha256Hex(fs.readFileSync(file));
+    if (sha > earlier[0] && sha < earlier[1]) third = file;
+  }
+  assert.ok(third, "a picture with a hash between the two earlier ones was found");
+  addPicture(id, "orb", third, { seconds: 1, replace: true });
+  // One moment for every record, as when the clock gives the same millisecond to three pictures.
+  for (const file of records()) {
+    const record = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    record.createdAt = "2026-12-28T00:00:00.000Z";
+    fs.writeFileSync(file, JSON.stringify(record));
+  }
+  assert.deepEqual(pictureTakes(id, "orb").map((x) => x.take), [1, 2, 3], "three pictures, three different take numbers, in order");
 });

@@ -1,19 +1,15 @@
 /**
  * File Description: Tool cards of music, sound effects and quiet. Every library item gets its card from the roles, moods and
- * energy it already declares in audio/library.json, so a new sound is listed as soon as it is in the library.
+ * energy it already declares in src/dl/audio/library.json, so a new sound is listed as soon as it is in the library.
  * Inputs and outputs: the audio library -> tool cards.
  * Used by: backend/toolbox/catalog.ts.
  */
 
 import type { MusicChoice } from "../../src/styleRecipes";
 import type { ToolCard } from "../../src/toolbox/card";
-import { specSoundtrackSectionSchema } from "../designSpec/spec";
 import type { AudioItem, AudioLibrary } from "./schema";
 
 const ENERGY = ["", "very calm", "calm", "steady", "driving", "intense"] as const;
-
-/** The parts of a story design.json can give a track to; a track with none of them is a reel track. */
-const DESIGN_ROLES = specSoundtrackSectionSchema.shape.role.unwrap().options;
 
 /** What a piece of music at each end of the energy scale would fight with. */
 const MUSIC_CLASHES = (energy: number) => (energy >= 4 ? "quiet, sad or frightening moments" : energy <= 2 ? "fast montage and celebration" : "the quietest and the loudest moments");
@@ -28,14 +24,13 @@ function itemCard(item: AudioItem): ToolCard {
     goodFor: item.roles.join(", "),
     notFor: music ? MUSIC_CLASHES(item.energy) : item.foley ? "clean digital worlds" : "worlds of paper, wood and hands",
     use: music
-      ? `${DESIGN_ROLES.some((role) => item.roles.includes(role)) ? `soundtrack.sections[].item "${item.id}" in design.json with one of its roles` : "the automatic score of a reel"}, or music { "source": "library", "track": "${item.id}" } in cinema/manifest.json`
+      ? `soundtrack.sections[].item "${item.id}" in design.json (roles are advice, not a rule), or music { "source": "library", "track": "${item.id}" } in cinema/manifest.json`
       : `soundtrack.sfx[].item "${item.id}" in design.json${item.foley ? `, or an audioCues entry of kind "foley" with one of its roles in cinema/manifest.json` : ""}`,
     reach: "film", ...(music || item.foley ? {} : { direction: "canvas" as const }),
     partOf: music ? "music/library" : item.foley ? "effects/recorded" : "effects/designed",
   };
 }
 
-// Lists the cards of every item in the library.
 export function audioItemCards(library: AudioLibrary): ToolCard[] {
   return library.items.map(itemCard);
 }
@@ -69,7 +64,7 @@ export const SOUND_CARDS: readonly ToolCard[] = [
     does: "One or more finished tracks, free to publish, one for each part of the story.",
     goodFor: "choosing the feeling yourself, part by part", notFor: "a famous or exact song",
     use: "soundtrack.sections in design.json (item, role, start, end), or music in cinema/manifest.json", reach: "film",
-    limits: "You cannot hear them from here: choose by mood and energy, and let the owner listen. Run aideos audio fetch first. Sections must cover the whole film and change at chapter cuts, at most 2 in a reel; Cinema takes one track, longer than the film.",
+    limits: "You cannot hear them from here: choose by mood and energy, and let the owner listen. Run aideos audio fetch first. Track roles are advice, not a rule; sections cannot overlap or run past the track length; Cinema takes one track, longer than the film.",
   },
   {
     id: "effects/recorded", name: "Recorded sounds",

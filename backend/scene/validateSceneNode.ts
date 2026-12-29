@@ -5,10 +5,9 @@
  * still has its pinned sha256, and that every element id referenced by a custom animation clip is actually declared
  * in that SVG document.
  * Inputs and outputs: Scene data and asset directory -> filesystem existence checks and asset validation.
- * Used by: backend/designCheck/designCheck.ts, backend/mcp/designTools.ts, test_fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
+ * Used by: backend/designCheck/designCheck.ts, backend/mcp/designTools.ts, backend/testSupport/fixtures/stillTalking/buildFilm.ts, backend/scene/scene.test.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "fs";
 import { validateScene as pureValidateScene, type ValidationResult } from "../../src/dl/scene/validateScene";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
@@ -16,19 +15,20 @@ import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDo
 import { DOT_RESOURCES, DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import { rasterFileProblems } from "../pictures/png";
+import { sha256Hex } from "../sha256";
 
 /** Verifies frozen dots-v1 resource hashes on disk when a Three stage uses dots-v1. */
 function validateDotResources(): string[] {
   const errors = Object.entries(DOT_RESOURCES).flatMap(([file, expected]) => {
     try {
-      return crypto.createHash("sha256").update(fs.readFileSync(resolveRepoAssetPath(file))).digest("hex") === expected
+      return sha256Hex(fs.readFileSync(resolveRepoAssetPath(file))) === expected
         ? []
         : [`stage resource ${file}: hash differs from frozen version`];
     } catch {
       return [`stage resource ${file}: missing or unreadable`];
     }
   });
-  if (crypto.createHash("sha256").update(JSON.stringify(DOT_RESOURCES)).digest("hex") !== DOT_RESOURCE_HASH) {
+  if (sha256Hex(JSON.stringify(DOT_RESOURCES)) !== DOT_RESOURCE_HASH) {
     errors.push("dots identity: resource manifest hash differs from frozen version");
   }
   return errors;

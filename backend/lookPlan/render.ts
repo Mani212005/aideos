@@ -9,6 +9,8 @@ import path from "node:path";
 import { type LookPlan, parseLookPlan } from "./schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { formatDurationSec } from "../formatDurationSec";
+import { parseFilm } from "../../src/dl/schema";
+import { filmToPlan } from "../designSpec/startingFilm";
 
 // Renders markdown for a look plan.
 export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: { id: string; start: number; end: number; dur: number }[]): string {
@@ -118,21 +120,14 @@ export function writeLookMd(filmId: string): string {
   let timings: { id: string; start: number; end: number; dur: number }[] | undefined;
   const filmFile = path.join(pkgDir, "film.json");
   if (fs.existsSync(filmFile)) {
-    try {
-      const film = JSON.parse(fs.readFileSync(filmFile, "utf8"));
-      if (film.title) title = film.title;
-      if (Array.isArray(film.shots)) {
-        let t = 0;
-        timings = film.shots.map((s: { id: string; dur?: number }) => {
-          const dur = typeof s.dur === "number" ? s.dur : 5;
-          const res = { id: s.id, start: t, end: t + dur, dur };
-          t += dur;
-          return res;
-        });
-      }
-    } catch {
-      // Ignore errors reading film.json
-    }
+    const film = filmToPlan(filmId, parseFilm(JSON.parse(fs.readFileSync(filmFile, "utf8"))));
+    if (film.title) title = film.title;
+    let t = 0;
+    timings = film.shots.map((s) => {
+      const res = { id: s.id, start: t, end: t + s.dur, dur: s.dur };
+      t += s.dur;
+      return res;
+    });
   }
 
   const content = renderLookMd(look, title, timings);

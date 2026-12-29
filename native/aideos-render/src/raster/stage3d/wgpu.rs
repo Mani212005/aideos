@@ -278,12 +278,12 @@ impl StageGpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let lit = match scene.lit {
-            Some(_) => {
+        let lit = match &scene.lit {
+            Some(look) => {
                 let pipelines = self.lit_pipelines()?;
                 Some((
                     pipelines,
-                    lit::LitFrame::new(device, pipelines, scene, prepared, crop)?,
+                    lit::LitFrame::new(device, pipelines, scene, look, prepared, crop)?,
                 ))
             }
             None => None,
@@ -398,7 +398,11 @@ fn draw_triangles(
     prepared: &Prepared,
     crop: Crop,
 ) -> Result<(), String> {
-    let (materials, data, vertices) = pack_triangles(scene, prepared, crop);
+    let (materials, mut data, vertices) = pack_triangles(scene, prepared, crop);
+    // A storage buffer may not be empty, and a frame of flat materials reads none of it.
+    if data.is_empty() {
+        data.push(0);
+    }
     let vertex_count = u32::try_from(vertices.len()).map_err(|_| "too many stage vertices")?;
     let buffers = [
         device.create_buffer_init(&util_buffer(
@@ -480,68 +484,61 @@ fn create_pipelines(device: &Device, shader: &ShaderModule, samples: u32) -> Sta
     }
 }
 
-/// Creates a stage pipeline with a shared less-or-equal depth test.
-fn create_pipeline(
+/// What differs between the stage pipelines: their names, vertex layout and whether they blend (and then read depth only).
+struct PipelineSpec<'a> {
+    label: &'static str,
+    vertex: &'static str,
+    fragment: &'static str,
+    attributes: &'a [VertexAttribute],
+    stride: usize,
+    step: VertexStepMode,
+    topology: PrimitiveTopology,
+    /// Blends premultiplied and does not write depth.
+    transparent: bool,
+}
+
+/// Creates a stage pipeline with a shared less-or-equal depth test: `layout` None lets the shader derive it.
+fn build_pipeline(
     device: &Device,
     shader: &ShaderModule,
+    layout: Option<&PipelineLayout>,
     samples: u32,
-    sprites: bool,
+    spec: &PipelineSpec,
 ) -> RenderPipeline {
-    let triangle_attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
-    let sprite_attributes = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Sint32x2];
-    let (label, vertex, fragment, attributes, stride, step, topology) = if sprites {
-        (
-            "stage point sprites",
-            "dot_vertex",
-            "dot_fragment",
-            sprite_attributes.as_slice(),
-            size_of::<DotInstance>(),
-            VertexStepMode::Instance,
-            PrimitiveTopology::TriangleStrip,
-        )
-    } else {
-        (
-            "stage triangles",
-            "vertex",
-            "fragment",
-            triangle_attributes.as_slice(),
-            size_of::<Vertex>(),
-            VertexStepMode::Vertex,
-            PrimitiveTopology::TriangleList,
-        )
-    };
     device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some(label),
-        layout: None,
+        label: Some(spec.label),
+        layout,
         vertex: VertexState {
             module: shader,
-            entry_point: Some(vertex),
+            entry_point: Some(spec.vertex),
             buffers: &[Some(VertexBufferLayout {
-                array_stride: stride as u64,
-                step_mode: step,
-                attributes,
+                array_stride: spec.stride as u64,
+                step_mode: spec.step,
+                attributes: spec.attributes,
             })],
             compilation_options: Default::default(),
         },
         fragment: Some(FragmentState {
             module: shader,
-            entry_point: Some(fragment),
+            entry_point: Some(spec.fragment),
             targets: &[Some(ColorTargetState {
                 format: COLOR,
-                blend: sprites.then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                blend: spec
+                    .transparent
+                    .then_some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
         }),
         depth_stencil: Some(DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(!sprites),
+            depth_write_enabled: Some(!spec.transparent),
             depth_compare: Some(CompareFunction::LessEqual),
             stencil: Default::default(),
             bias: Default::default(),
         }),
         primitive: PrimitiveState {
-            topology,
+            topology: spec.topology,
             ..Default::default()
         },
         multisample: MultisampleState {
@@ -553,21 +550,54 @@ fn create_pipeline(
     })
 }
 
-/// The 8-bit sRGB to linear table three's sRGB8 decode gives, which the lit shader reads flat colours through (computed once, in f32 as the shader's formula is).
-fn srgb_to_linear_table() -> &'static [f32; 256] {
-    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut t = [0f32; 256];
-        for (i, v) in t.iter_mut().enumerate() {
-            let c = i as f32 / 255.0;
-            *v = if c <= 0.040_45 {
-                c * 0.077_399_38
-            } else {
-                (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
-            };
+/// Creates the cel triangle pipeline or the dots sprite pipeline (blends, reads depth only).
+fn create_pipeline(
+    device: &Device,
+    shader: &ShaderModule,
+    samples: u32,
+    sprites: bool,
+) -> RenderPipeline {
+    let triangle_attributes = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32];
+    let sprite_attributes = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Sint32x2];
+    let spec = if sprites {
+        PipelineSpec {
+            label: "stage point sprites",
+            vertex: "dot_vertex",
+            fragment: "dot_fragment",
+            attributes: sprite_attributes.as_slice(),
+            stride: size_of::<DotInstance>(),
+            step: VertexStepMode::Instance,
+            topology: PrimitiveTopology::TriangleStrip,
+            transparent: true,
         }
-        t
-    })
+    } else {
+        PipelineSpec {
+            label: "stage triangles",
+            vertex: "vertex",
+            fragment: "fragment",
+            attributes: triangle_attributes.as_slice(),
+            stride: size_of::<Vertex>(),
+            step: VertexStepMode::Vertex,
+            topology: PrimitiveTopology::TriangleList,
+            transparent: false,
+        }
+    };
+    build_pipeline(device, shader, None, samples, &spec)
+}
+
+/// One 8-bit sRGB channel as the linear light three's sRGB8 decode gives (in f32, as the table the CPU renderer reads is).
+fn srgb8_to_linear(byte: u32) -> f32 {
+    let c = byte as f32 / 255.0;
+    if c <= 0.040_45 {
+        c * 0.077_399_38
+    } else {
+        (c * 0.947_867_3 + 0.052_132_7).powf(2.4)
+    }
+}
+
+/// A packed flat colour (red in the lowest byte) in linear light, which the lit shader reads from the material's tint.
+fn flat_linear(rgba: u32) -> [f32; 3] {
+    [0, 8, 16].map(|shift| srgb8_to_linear((rgba >> shift) & 255))
 }
 
 /// Packs triangles in draw order and deduplicates materials within this frame.
@@ -576,7 +606,7 @@ fn pack_triangles(
     prepared: &Prepared,
     crop: Crop,
 ) -> (Vec<Material>, Vec<u32>, Vec<Vertex>) {
-    let mut data: Vec<u32> = srgb_to_linear_table().iter().map(|v| v.to_bits()).collect();
+    let mut data: Vec<u32> = Vec::new();
     let mut material_ids = vec![[None; 3]; scene.drawables.len()];
     let mut materials = Vec::new();
     let mut vertices = Vec::with_capacity(prepared.tris.len() * 3);

@@ -178,22 +178,44 @@ fn spline_knots(keyframes: &[Keyframe], duration_frames: u32) -> Vec<Knot> {
     knots
 }
 
-/// The value of a track at a fractional frame: hold the first value before it, the last after it, and ease each segment by its first keyframe.
-pub fn sample_at(keyframes: &[Keyframe], frame: f64, duration_frames: u32) -> f64 {
-    let (Some(first), Some(last)) = (keyframes.first(), keyframes.last()) else {
-        return 0.0;
-    };
-    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
-        return first.value;
+/// Where a fractional frame falls on a keyframe list.
+pub enum Segment<'a, K> {
+    /// At one keyframe: before the first, after the last, or the only one.
+    Held(&'a K),
+    /// Between two keyframes, `t` of the way from the first to the second.
+    Between(&'a K, &'a K, f64),
+}
+
+/// Finds the segment of `keyframes` (in frame order, `frame_of` reading each one's frame) that holds `frame`: the first
+/// keyframe at or before its frame, the last at or after its frame, else the two around it. None for an empty list.
+pub fn segment_at<K>(
+    keyframes: &[K],
+    frame: f64,
+    frame_of: impl Fn(&K) -> u32,
+) -> Option<Segment<'_, K>> {
+    let (first, last) = (keyframes.first()?, keyframes.last()?);
+    if keyframes.len() == 1 || frame <= f64::from(frame_of(first)) {
+        return Some(Segment::Held(first));
     }
-    if frame >= f64::from(last.frame.0) {
-        return last.value;
+    if frame >= f64::from(frame_of(last)) {
+        return Some(Segment::Held(last));
     }
     let next = keyframes
         .iter()
-        .position(|k| f64::from(k.frame.0) > frame)
+        .position(|k| f64::from(frame_of(k)) > frame)
         .unwrap_or(keyframes.len() - 1);
     let (k0, k1) = (&keyframes[next - 1], &keyframes[next]);
+    let t = (frame - f64::from(frame_of(k0))) / f64::from(frame_of(k1) - frame_of(k0));
+    Some(Segment::Between(k0, k1, t))
+}
+
+/// The value of a track at a fractional frame: hold the first value before it, the last after it, and ease each segment by its first keyframe.
+pub fn sample_at(keyframes: &[Keyframe], frame: f64, duration_frames: u32) -> f64 {
+    let (k0, k1, t) = match segment_at(keyframes, frame, |k| k.frame.0) {
+        None => return 0.0,
+        Some(Segment::Held(k)) => return k.value,
+        Some(Segment::Between(k0, k1, t)) => (k0, k1, t),
+    };
     // The loader guarantees an ease on every keyframe but the last; expoOut mirrors the TypeScript default.
     let ease = k0.ease.unwrap_or(Ease::ExpoOut);
     if ease == Ease::Spline {
@@ -204,6 +226,5 @@ pub fn sample_at(keyframes: &[Keyframe], frame: f64, duration_frames: u32) -> f6
         let t = if span > 0.0 { frame / span } else { 0.0 };
         return monotone_spline(&spline_knots(keyframes, duration_frames), t);
     }
-    let t = (frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0);
     k0.value + (k1.value - k0.value) * apply_ease(ease, t)
 }

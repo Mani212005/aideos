@@ -9,12 +9,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { probeVideo } from "../media/probe";
+import { streamFrames } from "../review/media";
 import { resolveMetric } from "./agreement";
 import { analyzeAudio } from "./audio";
 import { analyzeCamera, buildPyramid, cornerSpeed, estimateBlocks, estimateTiles, staticOverlayMask, type FramePyramid, type MotionModel, type OverlayMask, type SpeedSeries } from "./camera";
 import { measureCaptions, type CaptionDeps } from "./captions";
 import { analyzeCuts, changedBlockShare, sceneCutsFfmpeg } from "./cuts";
-import { analysisSize, streamRawFrames } from "./decode";
+import { analysisSize } from "./decode";
 import { measureTone } from "./tone";
 import { IP_BOUNDARY, round, STUDY, STUDY_SCHEMA, type Metric, type NotMeasured, type StudyBible } from "./types";
 
@@ -64,7 +65,7 @@ async function framePass(file: string, width: number, height: number, sourceFps:
   const speedB: SpeedSeries = [];
   let prevGray: Uint8Array | null = null;
   let prevPyr: FramePyramid | null = null;
-  const frames = await streamRawFrames(file, `fps=${fps},scale=${size.width}:${size.height}:flags=area`, "gray", size.width * size.height, (gray, index) => {
+  const frames = await streamFrames(file, `fps=${fps},scale=${size.width}:${size.height}:flags=area`, "gray", size.width * size.height, (gray, index) => {
     const pyr = buildPyramid(gray, size.width, size.height);
     if (prevGray && prevPyr) {
       const share = changedBlockShare(prevGray, gray, size.width, size.height);
@@ -83,7 +84,7 @@ async function framePass(file: string, width: number, height: number, sourceFps:
     }
     prevGray = gray;
     prevPyr = pyr;
-  });
+  }, "study");
   return { fps, frames, blockCuts, speedA, speedB };
 }
 
@@ -97,14 +98,21 @@ function maskCuts(series: SpeedSeries, cutTimes: number[], fps: number): SpeedSe
   return out;
 }
 
+/** Refuses a URL and a missing file, with the reason; returns the path (resolved against `cwd` when one is given). */
+export function requireLocalVideo(reference: string, cwd?: string): string {
+  if (isRemoteReference(reference)) {
+    throw new Error(`"${reference}" is a URL. aideos study reads local files only: it never downloads or scrapes anything. Save the video yourself where you are allowed to, then pass its path.`);
+  }
+  const file = cwd === undefined ? reference : path.resolve(cwd, reference);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
+  return file;
+}
+
 // Studies one local reference video and returns its bible. Throws a clear error for a URL, a missing file or an unreadable video.
 export async function studyReference(file: string, options: StudyOptions = {}): Promise<StudyBible> {
   const deps = options.deps ?? {};
   const say = deps.onProgress ?? (() => undefined);
-  if (isRemoteReference(file)) {
-    throw new Error(`"${file}" is a URL. aideos study reads local files only: it never downloads or scrapes anything. Save the video yourself where you are allowed to, then pass its path.`);
-  }
-  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
+  requireLocalVideo(file);
   const video = probeVideo(file);
   const notMeasured: NotMeasured[] = [];
   say(`probed ${path.basename(file)}: ${video.width}x${video.height}, ${video.durationSec.toFixed(1)} s, ${video.fps} fps`);

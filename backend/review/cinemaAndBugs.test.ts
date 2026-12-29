@@ -16,7 +16,8 @@ import { narrationHash } from "../reelCut/constraints";
 import { resolvePackageLookPlan } from "../reelCut/keptLook";
 import { formatInputs } from "../reelCut/store";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
-import { computeFileSha256Async, loadCinemaEvidence } from "./cinemaEvidence";
+import { loadCinemaEvidence } from "./cinemaEvidence";
+import { sha256FileStreamed } from "../sha256";
 import { evaluateCaptionHudCollision } from "./captionRegion";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { analyzeSample, matchesScheduledCaption, type OcrWord } from "./ocr";
@@ -282,6 +283,24 @@ test("bug 1: retained-plan resolution handles long, identity, dropped-shot, miss
   }
 });
 
+test("a reel/status.json that cannot be read makes the cut stale, it is not taken as 'no build recorded'", () => {
+  const { pkg } = createFourShotPackage("bug1-unreadable-status", { longDurEach: 60, dropIds: ["beat-02", "beat-03"] });
+  try {
+    assert.equal(resolvePackageLookPlan({ packageDir: pkg, format: "reel" }).kind, "kept-from-cut");
+
+    fs.writeFileSync(path.join(pkg, "reel", "status.json"), '{"state": "passed", "finger');
+    const damaged = resolvePackageLookPlan({ packageDir: pkg, format: "reel" });
+    assert.equal(damaged.kind, "stale-cut");
+    assert.equal(damaged.plan, null);
+    assert.match(damaged.reason ?? "", /reel\/status\.json is unreadable/);
+
+    fs.writeFileSync(path.join(pkg, "reel", "status.json"), JSON.stringify({ state: "failed" }));
+    assert.match(resolvePackageLookPlan({ packageDir: pkg, format: "reel" }).reason ?? "", /records a failed reel build/);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
 test("bug 2: declared edits separate authored transitions from pixel-diff noise and sidecar SHA-256 rejects stale evidence", async () => {
   // Pure reconciliation unit check
   const classified = classifyPixelSpikes([2.8, 3.4, 3.5, 5.0, 7.2, 8.9], [2.78, 5.02, 10.0], 0.15);
@@ -299,7 +318,7 @@ test("bug 2: declared edits separate authored transitions from pixel-diff noise 
       "-f", "lavfi", "-i", "testsrc=size=160x284:rate=10:duration=2",
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-y", mp4,
     ]);
-    const actualSha = await computeFileSha256Async(mp4);
+    const actualSha = await sha256FileStreamed(mp4);
     const sidecarPath = path.join(dir, "cinema-evidence.json");
     fs.writeFileSync(sidecarPath, JSON.stringify({
       schema: "aideos.cinema-evidence/1",

@@ -21,12 +21,18 @@ test("ShotTools: the overview places every clip in the shot it starts in, in tim
   const overview = designOverview(DESIGNED);
   assert.equal(overview.design?.source, "hand-built");
   assert.equal(overview.artwork.length, DESIGNED.scene!.props.length);
-  const clips = DESIGNED.scene!.props.reduce((n, p) => n + (p.animation?.clips.length ?? 0), 0);
-  assert.equal(overview.shots.reduce((n, s) => n + s.motion.length, 0), clips);
-  for (const shot of overview.shots) {
-    for (const m of shot.motion) assert.ok(m.startSec >= shot.startSec - 1e-6 && m.startSec < shot.endSec, `${m.clip} outside ${shot.id}`);
-    assert.deepEqual(shot.motion.map((m) => m.startSec), [...shot.motion.map((m) => m.startSec)].sort((a, b) => a - b));
-  }
+  // Each clip, by its start frame, belongs to the shot whose span holds it; a shot lists its clips' artwork in time order.
+  const fps = DESIGNED.scene!.fps;
+  const clips = DESIGNED.scene!.props.flatMap((p) => (p.animation?.clips ?? []).map((c) => ({ asset: p.assetId, frame: c.startFrame })));
+  let start = 0;
+  const expected = DESIGNED.shots.map((shot) => {
+    const end = start + shot.dur;
+    const inShot = clips.filter((c) => c.frame / fps >= start - 1e-6 && c.frame / fps < end - 1e-6).sort((a, b) => a.frame - b.frame);
+    start = end;
+    return { id: shot.id, assets: inShot.map((c) => c.asset) };
+  });
+  assert.deepEqual(overview.shots, expected);
+  assert.equal(overview.shots.reduce((n, s) => n + s.assets.length, 0), clips.length, "every clip lands in one shot");
 });
 
 test("ShotTools: the overview exposes cast and per-shot treatments", () => {
@@ -37,14 +43,14 @@ test("ShotTools: the overview exposes cast and per-shot treatments", () => {
   assert.equal(overview.lookError, null);
 });
 
-test("ShotTools: captain approval is persisted to look.json", () => {
+test("ShotTools: the approval is persisted to look.json", () => {
   const planFile = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed/design/look.json");
   const original = fs.readFileSync(planFile, "utf8");
   try {
     const approved = approveLookPlan("speculative-decoding-designed");
     const saved = JSON.parse(fs.readFileSync(planFile, "utf8"));
-    assert.equal(approved.approval?.captain, "Captain");
-    assert.equal(saved.approval.captain, "Captain");
+    assert.equal(approved.approval?.captain, "owner");
+    assert.equal(saved.approval.captain, "owner");
   } finally {
     fs.writeFileSync(planFile, original, "utf8");
   }

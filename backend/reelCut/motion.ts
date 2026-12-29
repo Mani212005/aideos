@@ -5,13 +5,8 @@
  */
 import type { Film } from "../../src/dl/schema";
 import { buildTimeline, MIN_SHOT_FRAMES } from "../../src/dl/camera";
-import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
+import { compileCameraTrack, CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "../../src/dl/scene/cameraTrack";
 import { projectStagePoint, SAFE_SQUARE } from "../../src/dl/scene/projection";
-import {
-  MAX_CAMERA_PAN_WIDTHS,
-  MAX_CAMERA_PAN_ACCEL_WIDTHS,
-  MAX_CAMERA_ZOOM_STEP,
-} from "../designCheck/designCheck";
 import { MS } from "../../src/dl/motion";
 
 // Measures the time scale required by speed, zoom and acceleration on each shot's actual curve.
@@ -44,8 +39,8 @@ export function minimumShotSeconds(film: Film): Map<string, number> {
           Math.hypot(b.center.x - a.center.x, b.center.y - a.center.y) * fps;
         scale = Math.max(
           scale,
-          speed / (scene.sceneSize.w * MAX_CAMERA_PAN_WIDTHS),
-          Math.abs(b.zoom - a.zoom) / a.zoom / MAX_CAMERA_ZOOM_STEP,
+          speed / (scene.sceneSize.w * CAMERA_PAN_CEILING),
+          Math.abs(b.zoom - a.zoom) / a.zoom / CAMERA_ZOOM_STEP_CEILING,
         );
         if (f > 1) {
           const before = camera[f - 2];
@@ -58,7 +53,7 @@ export function minimumShotSeconds(film: Film): Map<string, number> {
             scale,
             Math.sqrt(
               (Math.abs(speed - prevSpeed) * fps) /
-                (scene.sceneSize.w * MAX_CAMERA_PAN_ACCEL_WIDTHS),
+                (scene.sceneSize.w * CAMERA_PAN_ACCEL_CEILING),
             ),
           );
         }
@@ -83,7 +78,7 @@ export function minimumShotSeconds(film: Film): Map<string, number> {
                 scale,
                 (Math.hypot(q.x - p.x, q.y - p.y) * fps) /
                   1080 /
-                  MAX_CAMERA_PAN_WIDTHS,
+                  CAMERA_PAN_CEILING,
               );
               if (f > 1) {
                 const r = projectStagePoint(
@@ -100,7 +95,7 @@ export function minimumShotSeconds(film: Film): Map<string, number> {
                       fps *
                       fps) /
                       1080 /
-                      MAX_CAMERA_PAN_ACCEL_WIDTHS,
+                      CAMERA_PAN_ACCEL_CEILING,
                   ),
                 );
               }

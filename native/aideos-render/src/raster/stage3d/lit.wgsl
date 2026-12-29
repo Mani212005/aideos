@@ -76,15 +76,6 @@ fn aces_filmic(value: vec3<f32>) -> vec3<f32> {
     return clamp(output * (a / b), vec3(0.0), vec3(1.0));
 }
 
-// Decodes a packed sRGB8 colour to linear light through the CPU renderer's table.
-fn decode_rgba(rgba: u32) -> vec3<f32> {
-    return vec3<f32>(
-        bitcast<f32>(shader_data[rgba & 255u]),
-        bitcast<f32>(shader_data[(rgba >> 8u) & 255u]),
-        bitcast<f32>(shader_data[(rgba >> 16u) & 255u]),
-    );
-}
-
 struct LitOut {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(linear, center) surface_value: vec3<f32>,
@@ -109,7 +100,7 @@ fn lit_fragment(input: LitOut) -> @location(0) vec4<f32> {
     let material = materials[input.material];
     var color: vec3<f32>;
     if material.kind == 0u {
-        color = decode_rgba(material.data);
+        color = material.tint.rgb;
     } else {
         let length_n = max(length(input.surface_value), 1e-12);
         let normal = input.surface_value / length_n;

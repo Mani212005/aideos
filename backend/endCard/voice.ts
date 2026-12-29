@@ -6,10 +6,9 @@
  * narrated before its voice was recorded keeps a silent card and gets a notice instead of a guessed
  * voice that would not match.
  * Inputs and outputs: package slug, film and narration.json -> endcard/ audio, words and line.json, and a film carrying `endCardVoice`.
- * Used by: backend/pipeline/run.ts (narrate and render stages), editor/vite.config.ts (/api/export).
+ * Used by: backend/pipeline/run.ts (narrate and render stages), backend/server/routes/export.ts (/api/export).
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { produceAudioPipeline, type ProduceAudioOptions, type ProduceAudioResult } from "../audio";
@@ -23,6 +22,8 @@ import type { ProductionControls } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { changeFilm, readFilm } from "../pipeline/filmStore";
+import { macVoiceFor, STUDIO_KOKORO_SPEED } from "../voiceSynthesis";
+import { sha256Hex } from "../sha256";
 
 /** Folder inside a package holding the spoken line. */
 export const END_CARD_DIR = "endcard";
@@ -99,10 +100,22 @@ export function readNarrationVoice(pkgDir: string): NarrationVoice | null {
   }
 }
 
+/**
+ * The voice that can speak more of a film: the one chosen in the Studio, which the film names, or else the one in narration.json,
+ * which may still tell of the voice before it. Null when nothing here can speak in that voice again.
+ */
+export function filmNarrationVoice(film: Pick<Film, "voiceover">, pkgDir: string): NarrationVoice | null {
+  const chosen = film.voiceover?.voice;
+  if (chosen?.startsWith("kokoro-")) return { backend: "kokoro", voice: chosen.slice("kokoro-".length), speed: STUDIO_KOKORO_SPEED };
+  if (chosen?.startsWith("macos-")) return { backend: "say", voice: macVoiceFor(chosen), speed: null };
+  const recorded = readNarrationVoice(pkgDir);
+  return !chosen || (chosen.startsWith("vcd-") && recorded?.backend === "vcd") ? recorded : null;
+}
+
 // Short stable hash of the line, its voice and the mastering version.
 export function endCardLineFingerprint(text: string, voice: NarrationVoice): string {
   const fields = [END_CARD_MASTER_VERSION, text, voice.backend, voice.voice, voice.speed, ...(voice.language ? [voice.language] : []), ...(voice.narrationRate === undefined ? [] : [`rate:${voice.narrationRate}`])];
-  return crypto.createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 16);
+  return sha256Hex(JSON.stringify(fields)).slice(0, 16);
 }
 
 // Reads a package's line.json when it matches the fingerprint and its audio is still there.

@@ -1,6 +1,7 @@
 /**
  * File Description: Tests for the studio-run agent. The real runner starts stand-in agent programs (small Node scripts named
- * claude, agy, opencode, placed on a temporary PATH) with the exact command line it gives the real agents; the stand-ins
+ * claude, agy, opencode, placed on a temporary PATH; opencode only has to be found, its ACP runs are tested in
+ * opencodeDriver.test.ts) with the exact command line it gives the real agents; the stand-ins
  * call the real aideos MCP endpoint served on a loopback port. The Antigravity stand-in speaks ACP over stdio. The tests
  * check what the owner sees (status, activity, the last result and its hint), how the task queue follows the process,
  * cancelling, the ACP approval policy (an aideos tool is allowed, anything else refused and shown), that the endpoint refuses
@@ -44,7 +45,7 @@ else if (mode === "fail") { console.error("Error: invalid api key"); process.exi
 else {
   let url;
   if (name === "claude") url = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8")).mcpServers.aideos.url;
-  else url = JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")).mcp.aideos.url;
+  else throw new Error(name + " is not run as a command line");
   const call = async (id, method, params) => {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
     if (!res.ok) throw new Error(method + " HTTP " + res.status);
@@ -145,7 +146,7 @@ async function harness(t: test.TestContext, agents: string[] = ["claude", "agy",
 
 // Puts a task in the queue the way the dispatcher does and hands it to the runner.
 function send(runner: AgentRunner, id: string, prompt = "design the film"): boolean {
-  taskQueue.createTask({ id, eventType: "design_film", filmId: "demo", filmTitle: "Demo", prompt, context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"], timeoutMs: 1000 });
+  taskQueue.createTask({ id, eventType: "design_film", filmId: "demo", filmTitle: "Demo", prompt, context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["agent_run"] });
   return runner.enqueue({ id, eventType: "design_film", filmId: "demo", prompt });
 }
 
@@ -179,13 +180,13 @@ test("AgentRun: design and reel_cut tasks are taken; unknown events stay with th
   const { runner, calls } = await harness(t);
   runner.choose("claude");
   const skippedId = "task-skip-unknown";
-  taskQueue.createTask({ id: skippedId, eventType: "other_event" as never, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  taskQueue.createTask({ id: skippedId, eventType: "other_event" as never, filmId: "demo", filmTitle: "Demo", prompt: "do it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"] });
   assert.equal(runner.enqueue({ id: skippedId, eventType: "other_event", filmId: "demo", prompt: "do it" }), false, "unknown event is not taken");
   assert.equal(taskQueue.getTask(skippedId)!.status, "pending");
   assert.equal(runner.status().running, undefined);
 
   const reelId = "task-take-reel-cut";
-  taskQueue.createTask({ id: reelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"], timeoutMs: 1000 });
+  taskQueue.createTask({ id: reelId, eventType: "reel_cut", filmId: "demo", filmTitle: "Demo", prompt: "cut it", context: { filmId: "demo", filmTitle: "Demo" }, dispatchedChannels: ["mcp_queue"] });
   assert.equal(runner.enqueue({ id: reelId, eventType: "reel_cut", filmId: "demo", prompt: "cut it" }), true, "a reel_cut task is taken");
   assert.equal(send(runner, "task-skip-design"), true, "a design task is taken");
   await runner.whenIdle();
@@ -196,18 +197,18 @@ test("AgentRun: design and reel_cut tasks are taken; unknown events stay with th
 
 test("AgentRun: tasks run one at a time in order, and the choice outlives a studio restart", async (t) => {
   const { runner, env, root, calls } = await harness(t);
-  runner.choose("opencode", "anthropic/claude-sonnet-4-5");
+  runner.choose("claude", "claude-sonnet-4-5");
   send(runner, "task-order-1", "first");
   send(runner, "task-order-2", "second");
   assert.equal(runner.status().queued, 1, "the second waits for the first");
   await runner.whenIdle();
-  const runs = calls().filter((c) => c.name === "opencode");
-  assert.deepEqual(runs.map((c) => c.args[c.args.length - 1]), ["first", "second"]);
-  assert.deepEqual(runs[0].args.slice(1, 3), ["--model", "anthropic/claude-sonnet-4-5"]);
+  const runs = calls().filter((c) => c.name === "claude");
+  assert.deepEqual(runs.map((c) => c.args[c.args.indexOf("-p") + 1]), ["first", "second"]);
+  assert.equal(runs[0].args[runs[0].args.indexOf("--model") + 1], "claude-sonnet-4-5");
   assert.equal(taskQueue.getTask("task-order-2")!.status, "completed");
 
   const restarted = new AgentRunner(path.join(root, "agent.json"), { env, tmpDir: root });
-  assert.deepEqual(restarted.chosen(), { agent: "opencode", model: "anthropic/claude-sonnet-4-5" });
+  assert.deepEqual(restarted.chosen(), { agent: "claude", model: "claude-sonnet-4-5" });
 });
 
 test("AgentRun: Antigravity runs over ACP, the studio hands its endpoint over in the session, and nothing is written to its global config", async (t) => {
@@ -373,8 +374,11 @@ test("AgentRun: every agent command is confined to the aideos MCP tools", () => 
   assert.ok(codex.args.includes(`mcp_servers.aideos.url="${opts.mcpUrl}"`));
   assert.equal(codex.args[codex.args.length - 1], "do it", "the prompt stays the last arg");
   assert.deepEqual(acpLaunchFor("agy")?.args, ["acp", "--sandbox"], "Antigravity starts inside its own sandbox and never skips permission prompts");
-  const oc = agentCommand("opencode", "do it", opts);
-  assert.deepEqual(JSON.parse(fs.readFileSync(oc.env.OPENCODE_CONFIG, "utf8")).permission, { edit: "deny", bash: "deny", webfetch: "deny" });
+  assert.deepEqual(
+    acpLaunchFor("opencode")?.config?.content,
+    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
+    "OpenCode allows everything it is not told to refuse, so its file refuses every action and then allows only the aideos tools",
+  );
   assert.ok(!agentCommand("claude", "x", opts).args.includes("--model"), "no model flag without a model");
   fs.rmSync(scratch, { recursive: true, force: true });
 });

@@ -36,6 +36,8 @@ export const STUDY = {
   camera: {
     /** A frame pair is moving when the fastest frame corner moves at least this many frame widths per second. */
     moveMinWidthsPerSec: 0.01,
+    /** Each method must have measured at least this many frame pairs, or its camera readings are reported as unusable. */
+    minPairs: 10,
     /** Moving runs shorter than this many frame pairs are noise; gaps up to this many pairs inside a move are bridged. */
     minMoveFrames: 3,
     bridgeGapFrames: 2,

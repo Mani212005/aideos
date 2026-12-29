@@ -1,7 +1,7 @@
 /**
  * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers, the lens a channel really uses (never a stub), and the tested style recipes a channel allows and proposes by default.
  * Inputs and outputs: Channel slugs and template options -> stored channel.json files, ChannelProfile listings, and resolved pipeline/review defaults.
- * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts.
+ * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts, backend/server/routes/projects.ts.
  */
 
 import fs from "node:fs";
@@ -14,8 +14,7 @@ import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
 import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
-  CHANNEL_FALLBACK_LENS,
-  CHANNEL_STUB_LENSES,
+  CHANNEL_TEMPLATE_IDS,
   assertValidChannelSlug,
   parseChannelProfile,
   type ChannelLens,
@@ -38,6 +37,8 @@ export interface ResolvedChannelDefaults {
   silenceToleranceSec: number;
   /** The lens the channel really uses: its saved default, or live-stage when the saved default is a stub. */
   lens: ChannelLens;
+  /** The channel's default Darkroom finishing preset for Cinema renders when a manifest does not set its own. */
+  darkroomPreset: ChannelProfile["visual"]["darkroomPreset"];
   /** The tested recipe a film on this channel is proposed with by default, or null when the channel allows none (the legacy channel default). */
   defaultRecipe: StyleRecipe | null;
   /** Plain-language notices about the profile (for example a saved stub default lens that was replaced). */
@@ -152,16 +153,9 @@ export function initChannelProfile(
   return { profile, channelDir, profilePath, visualBibleDir };
 }
 
-// Returns the lens a channel really uses: a saved stub default (an older multi-style-lab profile) falls back to live-stage.
+// Returns the lens a channel uses (always live-stage after removed lenses are normalized on read).
 export function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
-  const saved = profile.visual.defaultLens;
-  if (!CHANNEL_STUB_LENSES.includes(saved)) return { lens: saved };
-  return {
-    lens: CHANNEL_FALLBACK_LENS,
-    notice:
-      `channel "${profile.slug}" names "${saved}" as its default lens, a stub that always throws; using "${CHANNEL_FALLBACK_LENS}" instead. ` +
-      `Fix the profile with: aideos channel init ${profile.slug} --template <template> --lens ${CHANNEL_FALLBACK_LENS} --force`,
-  };
+  return { lens: profile.visual.defaultLens };
 }
 
 // Lists the tested recipes a channel allows: those whose lens is in the channel's allowed lenses.
@@ -210,6 +204,7 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     allowSilencePauses: profile.audio.allowSilencePauses,
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
     lens,
+    darkroomPreset: profile.visual.darkroomPreset,
     defaultRecipe: channelDefaultRecipe(profile),
     notices: notice ? [notice] : [],
   };
@@ -258,7 +253,7 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
 // Formats a concise table for `aideos channel list`.
 export function formatChannelList(profiles: readonly ChannelProfile[], channelsDir: string): string {
   if (profiles.length === 0) {
-    return `No channels found in ${channelsDir}.\nCreate one with: aideos channel init <slug> --template <multi-style-lab|watercolor-horror|tech-explainer>`;
+    return `No channels found in ${channelsDir}.\nCreate one with: aideos channel init <slug> --template <${CHANNEL_TEMPLATE_IDS.join("|")}>`;
   }
   const lines = [`Channels in ${channelsDir}:`];
   for (const p of profiles) {

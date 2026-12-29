@@ -1,18 +1,18 @@
 /**
- * File Description: Lowers shot-bound exhibit designs to ordinary scene pictures, cue-timed fades, zooms to a region, highlight boxes and the source credit.
+ * File Description: Holds pictures to the shot they name, and lowers shot-bound exhibit designs to ordinary scene pictures, cue-timed fades, zooms to a region, highlight boxes and the source credit.
  * Inputs and outputs: design, narration cues and package evidence -> resolved pictures and a design the scene compiler already accepts.
  * Used by: the design and reel builders.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { sha256Hex } from "../pictures/png";
 import { resolveExhibit } from "../pictures/exhibits";
 import { el, g, PAL, stroke, text } from "../sceneKit/svg";
 import type { Cues } from "../sceneKit/timing";
 import type { RasterSource } from "../../src/dl/scene/types";
 import { resolveCue } from "./cues";
-import type { DesignSpec, LegacyDesignSpec, SpecClip, SpecExhibit } from "./spec";
+import { sha256Hex } from "../sha256";
+import type { DesignSpec, SpecClip, SpecExhibit } from "./spec";
 
 export const EXHIBIT_CREDIT_SECONDS = 2;
 export const EXHIBIT_CREDIT_FONT_PX = 28;
@@ -83,10 +83,37 @@ function focusClips(asset: string, target: string, focus: NonNullable<SpecExhibi
   ];
 }
 
-/** Lowers every kept exhibit to the assets and clips already checked by the normal design pipeline. */
-export function prepareExhibitDesign(pkg: string, slug: string, spec: DesignSpec, cues: Cues, fps: number): { spec: DesignSpec; sources: Record<string, RasterSource> } {
+/** Shows every picture that names its shot from the first frame of that shot to its last; a shot the reel leaves out takes its pictures along. */
+function holdToShots(spec: DesignSpec, cues: Cues): DesignSpec {
+  const left = new Set<string>();
+  const clips: SpecClip[] = [];
+  for (const asset of spec.assets) {
+    const { id } = asset, shot = "shot" in asset ? asset.shot : undefined;
+    if (!shot) continue;
+    if (cues.collapsed?.has(shot)) {
+      left.add(id);
+      continue;
+    }
+    if (spec.clips.some((clip) => clip.asset === id && clip.property === "opacity")) throw new Error(`Picture "${id}" names its shot "${shot}", which already shows and hides it: take out its opacity clips, or take out "shot"`);
+    let start: number, end: number;
+    try {
+      [start, end] = [cues.from(shot), cues.to(shot)];
+    } catch (error) {
+      throw new Error(`Picture "${id}" in shot "${shot}": ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const cut = { asset: id, targets: [id], property: "opacity" as const };
+    if (start > 0) clips.push({ ...cut, id: `${id}-in`, from: 0, to: 1, start: start - 1, end: start });
+    if (end < cues.durationFrames) clips.push({ ...cut, id: `${id}-out`, from: 1, to: 0, start: end - 1, end });
+  }
+  if (left.size === 0 && clips.length === 0) return spec;
+  return { ...spec, assets: spec.assets.filter(({ id }) => !left.has(id)), clips: [...spec.clips.filter(({ asset }) => !left.has(asset)), ...clips] } as DesignSpec;
+}
+
+/** Holds pictures to their shots and lowers every kept exhibit to the assets and clips already checked by the normal design pipeline. */
+export function prepareExhibitDesign(pkg: string, slug: string, designed: DesignSpec, cues: Cues, fps: number): { spec: DesignSpec; sources: Record<string, RasterSource> } {
+  const spec = holdToShots(designed, cues);
   if (!spec.exhibits?.length) return { spec, sources: {} };
-  const assets: LegacyDesignSpec["assets"] = [];
+  const assets: DesignSpec["assets"] = [];
   const clips: SpecClip[] = [];
   const sources: Record<string, RasterSource> = Object.create(null) as Record<string, RasterSource>;
   const assetIds = new Set(["background", ...spec.assets.map(({ id }) => id)]);

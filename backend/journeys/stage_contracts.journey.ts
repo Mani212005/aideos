@@ -1,5 +1,5 @@
 /**
- * File Description: Behavior tests of the 3D stage's contracts and of a scene film in the editor: the projector agrees with three's own camera in both crops, a Three stage names every broken rule and what it misses, a scene that still names characters says they were removed, and the scene survives the editor's layers, save and reload.
+ * File Description: Behavior tests of the 3D stage's contracts and of a scene film in the editor: the projector agrees with three's own camera in both crops, a Three stage names every broken rule, a scene that still names characters says they were removed, and the scene survives the editor's layers, save and reload.
  * Inputs and outputs: a designed scene film without characters and synthetic scenes -> observable projection, validation and save outcomes.
  * Used by: npm run test:journeys and the CI journeys job.
  */
@@ -11,8 +11,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
 import { validateScene } from "../../src/dl/scene/validateScene";
-import { validateStageSvgResources } from "../../src/dl/scene/validateStage";
-import { applyStageCamera, projectStagePoint, stageViewport } from "../../src/dl/scene/projection";
+import { projectStagePoint, stageViewport } from "../../src/dl/scene/projection";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
 import type { Scene } from "../../src/dl/scene/types";
 
@@ -36,26 +35,13 @@ test("projection agrees with actual orthographic camera matrices in both crops, 
   }
 });
 
-test("the runtime camera projects a point where the shared projector puts it, in both crops", () => {
-  for (const [width, height] of [[1920, 1080], [1080, 1920]]) for (let i = 1; i <= 25; i++) {
-    const pose = { center: { x: 960 - i, y: 960 + i }, zoom: 1 + i / 30, rotation: i * 2 }, camera = new OrthographicCamera();
-    applyStageCamera(camera, pose, width, height);
-    const p = { x: 700 + i * 20, y: 1200 - i * 9 }, seen = new Vector3(p.x - 960, 960 - p.y, i * 3).project(camera), projected = projectStagePoint(p, pose, width, height);
-    assert.ok(Math.abs(projected.x - (seen.x + 1) * width / 2) < 1e-8);
-    assert.ok(Math.abs(projected.y - (1 - seen.y) * height / 2) < 1e-8);
-  }
-});
-
-test("a Three stage names each broken rule, and a missing plane file", () => {
+test("a Three stage names each broken rule", () => {
   const scene = { ...sceneFilm().scene, renderer: "three" } as Scene;
   assert.match(messages(scene), /no 3D object to draw/);
   assert.match(messages({ ...scene, treatment: "dots-v1" }), /incompatible dots resources/);
   assert.match(messages({ ...scene, treatment: "dots-v1", lit: { backdropDepth: 200, softness: 0.5, shadowStrength: 0.5 } }), /lit look draws only cel-v1 stages/);
   assert.match(messages({ ...scene, treatments: [{ startFrame: 30, endFrame: 20, treatment: "cel-v1" }] }), /spans must be ordered/);
   assert.match(messages({ ...scene, renderer: "svg", treatment: "cel-v1" }), /requires renderer three/);
-  const sources = Object.fromEntries([scene.background, ...scene.props].flatMap((a) => a.svgSource ? [[a.svgSource, "<svg/>"]] : []));
-  assert.deepEqual(validateStageSvgResources(scene, sources), []);
-  assert.match(validateStageSvgResources(scene, {}).join("\n"), /missing SVG resource/);
 });
 
 test("a film that still names characters is refused with a message that says they were removed", () => {

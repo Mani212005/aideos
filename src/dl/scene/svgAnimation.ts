@@ -5,47 +5,16 @@
  * state. Every value is a pure function of the frame index: no wall clock, no CSS transitions and
  * no unseeded randomness, so a scene renders identically on every pass.
  * Inputs and outputs: declarative SVG animation clips and frame index -> compiled per-element animated attributes.
- * Used by: src/dl/scene/compile.ts, src/dl/scene/schema.ts (the property and easing lists), backend/scene/svgAnimation.test.ts.
+ * Used by: src/dl/scene/compile.ts, src/dl/scene/schema.ts (the property and easing lists), backend/renderIr/emitTracks.ts (the clip span, value and slots), backend/scene/svgAnimation.test.ts.
  */
 
-import type { Vec2 } from "./types";
+import type { SvgAnimationClip, SvgAnimationTimeline, Vec2 } from "./types";
 
 export { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS } from "./animationProperties";
 import { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS, type SvgAnimatableProperty, type SvgEasing } from "./animationProperties";
 export type { SvgAnimatableProperty, SvgEasing } from "./animationProperties";
 
-/** One declarative animation: a property moving from one value to another over a frame span. */
-export interface SvgAnimationClip {
-  /** Unique within its timeline. Stable across patches so the editor can address a clip. */
-  clipId: string;
-  /**
-   * Ids of elements inside the asset's SVG document that this clip drives.
-   * Listing several targets in one clip is how a staged, staggered entry is authored.
-   */
-  targets: string[];
-  property: SvgAnimatableProperty;
-  from: number;
-  to: number;
-  /** First frame of the clip, relative to the scene. Integer >= 0. */
-  startFrame: number;
-  /** Length of the clip in frames. Integer > 0. */
-  durationFrames: number;
-  /** Omit for the project standard ease-out-expo. */
-  easing?: SvgEasing;
-  /** Frames of delay added per target index, so ordered targets land one after another. */
-  staggerFrames?: number;
-  /**
-   * Transform origin in the asset's own coordinate space. Omit to transform about the origin of
-   * that space. Only meaningful for scale and rotate.
-   */
-  origin?: Vec2;
-}
-
-/** A named set of clips animating the elements of one SVG asset. */
-export interface SvgAnimationTimeline {
-  timelineId: string;
-  clips: SvgAnimationClip[];
-}
+export type { SvgAnimationClip, SvgAnimationTimeline } from "./types";
 
 /** The fully resolved animated state of one SVG element at one frame. */
 export interface SvgElementState {
@@ -180,7 +149,7 @@ export function quantize(value: number): number {
 }
 
 /** Computes the inclusive frame span a clip occupies for a given target index. */
-function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start: number; end: number } {
+export function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start: number; end: number } {
   const delay = (clip.staggerFrames ?? 0) * targetIndex;
   const start = clip.startFrame + delay;
   return { start, end: start + clip.durationFrames };
@@ -191,7 +160,7 @@ function clipSpanForTarget(clip: SvgAnimationClip, targetIndex: number): { start
  * Before the clip starts the element holds `from`; after it ends it holds `to`. Holding rather
  * than snapping back is what makes a scene evolve continuously instead of cutting between states.
  */
-function evaluateClipValue(clip: SvgAnimationClip, targetIndex: number, frame: number): number {
+export function evaluateClipValue(clip: SvgAnimationClip, targetIndex: number, frame: number): number {
   const { start, end } = clipSpanForTarget(clip, targetIndex);
   if (frame <= start) return clip.from;
   if (frame >= end) return clip.to;
@@ -214,7 +183,7 @@ function assignSlot(state: SvgElementState, slot: SvgStateSlot, value: number): 
 }
 
 /** The element state slots a property writes, used to detect conflicting overlapping clips. */
-function propertySlots(property: SvgAnimatableProperty): SvgStateSlot[] {
+export function propertySlots(property: SvgAnimatableProperty): SvgStateSlot[] {
   if (property === "scale") return ["scaleX", "scaleY"];
   return [property as SvgStateSlot];
 }
@@ -417,28 +386,6 @@ export function compileSvgTimeline(
   }
 
   return { frames };
-}
-
-/**
- * Builds the SVG transform attribute for an element state.
- * Returns null when the state is the identity, so untouched elements emit no extra attribute.
- */
-export function svgElementStateToTransform(state: SvgElementState): string | null {
-  const moved = state.translateX !== 0 || state.translateY !== 0;
-  const scaled = state.scaleX !== 1 || state.scaleY !== 1;
-  const rotated = state.rotate !== 0;
-  if (!moved && !scaled && !rotated) return null;
-
-  const parts: string[] = [];
-  if (moved) parts.push(`translate(${state.translateX}, ${state.translateY})`);
-  if (scaled || rotated) {
-    const needsOrigin = state.originX !== 0 || state.originY !== 0;
-    if (needsOrigin) parts.push(`translate(${state.originX}, ${state.originY})`);
-    if (rotated) parts.push(`rotate(${state.rotate})`);
-    if (scaled) parts.push(`scale(${state.scaleX}, ${state.scaleY})`);
-    if (needsOrigin) parts.push(`translate(${-state.originX}, ${-state.originY})`);
-  }
-  return parts.join(" ");
 }
 
 /**

@@ -6,7 +6,6 @@
 
 import { REPO_ROOT } from "../paths";
 
-import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +20,7 @@ import type { TaskRecord } from "./queue";
 import type { PriorityClass } from "./taskSpec";
 import { stubBytes, stubEmit, stubFilm } from "../testSupport/farmStub";
 import { freeDiskBytes } from "./resources";
+import { sha256Hex } from "../sha256";
 
 export interface LoadTestOptions {
   /** Farm root; the test creates its queue, store, cache, work root and logs here. */
@@ -38,7 +38,12 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  /** True for the check that measures wall-clock time, which depends on the machine as much as on the farm. */
+  wallClock?: true;
 }
+
+/** p95 completion must be within this many times the ideal makespan. */
+export const P95_FACTOR = 1.5;
 
 export interface LoadTestReport {
   films: number;
@@ -109,8 +114,6 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
   const leaseMs = 2_000;
   const killWaves = options.killWaves ?? 3;
   const killFraction = options.killFraction ?? 0.1;
-  /** p95 completion must be within this many times the ideal makespan. */
-  const p95Factor = 1.5;
   const timeoutMs = 240_000;
   const paths = farmPaths(options.root);
   for (const dir of [paths.root, paths.logsDir, paths.workRoot]) fs.mkdirSync(dir, { recursive: true });
@@ -239,7 +242,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
   let identical = 0;
   for (const task of done) {
     const irText = store.readBytes(task.spec.irHash).toString("utf8");
-    const expected = createHash("sha256").update(stubBytes(`${irText}|${task.spec.format}|${task.spec.profile}`, outputBytes)).digest("hex");
+    const expected = sha256Hex(stubBytes(`${irText}|${task.spec.format}|${task.spec.profile}`, outputBytes));
     if (task.result?.outputDigest === expected && (await store.verify(expected))) identical++;
   }
 
@@ -267,7 +270,7 @@ export async function runLoadTest(options: LoadTestOptions): Promise<LoadTestRep
     { name: "a repeated submission costs no render", ok: metrics.cacheHits + metrics.coalesced === expectedDuplicates, detail: `${metrics.cacheHits} cache hits and ${metrics.coalesced} coalesced for ${expectedDuplicates} repeats` },
     { name: "every output equals the deterministic expectation (so a repeated task gives the same bytes)", ok: identical === done.length && done.length > 0, detail: `${identical} of ${done.length} identical` },
     { name: "killed workers' tasks were repeated", ok: killWaves === 0 || (killed > 0 && killedTasks >= killed), detail: `${killed} workers killed mid-render, ${killedTasks} tasks needed a second attempt` },
-    { name: `p95 completion within ${p95Factor} times the ideal`, ok: idealMakespanSeconds > 0 && p95Finish <= p95Factor * idealMakespanSeconds, detail: `p95 ${p95Finish.toFixed(1)} s, ideal ${idealMakespanSeconds.toFixed(1)} s, ratio ${(idealMakespanSeconds ? p95Finish / idealMakespanSeconds : 0).toFixed(2)}` },
+    { name: `p95 completion within ${P95_FACTOR} times the ideal`, wallClock: true, ok: idealMakespanSeconds > 0 && p95Finish <= P95_FACTOR * idealMakespanSeconds, detail: `p95 ${p95Finish.toFixed(1)} s, ideal ${idealMakespanSeconds.toFixed(1)} s, ratio ${(idealMakespanSeconds ? p95Finish / idealMakespanSeconds : 0).toFixed(2)}` },
   ];
 
   queue.close();

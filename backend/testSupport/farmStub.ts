@@ -11,7 +11,7 @@ import type { EmitResult } from "../renderIr/emit";
 import { parseRenderIr } from "../renderIr/validate";
 import type { Renderer, RenderServices } from "../renderJob";
 import type { ExecutionContext } from "../farm/worker";
-import { canonicalJson } from "../farm/taskSpec";
+import { canonicalJson } from "../canonicalJson";
 
 /** A minimal valid Render IR for film `seed`, with `frames` frames, and one package text file. */
 export function stubEmit(seed: string | number, frames = 30): EmitResult {

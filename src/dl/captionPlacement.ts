@@ -1,11 +1,12 @@
 /**
  * File Description: Shared caption placement geometry and carry-forward for owner-controlled film settings.
  * Inputs and outputs: film, format, scope and pointer deltas -> safe card rectangles and updated films.
- * Used by: the native emitter (backend/renderIr), studio caption controls, film writers, design checks and review.
+ * Used by: the native emitter (backend/renderIr), studio caption controls, film writers, design checks, review, the export gate and the production verify step (CAPTION_FRAMES).
  */
 import type {
   CaptionPlacement,
   CaptionPlacementByFormat,
+  CaptionSize,
   Film,
 } from "./schema";
 import {
@@ -13,9 +14,11 @@ import {
   SUBTITLE_BAND_TOP_RATIO,
   getFrameMargins,
   subtitleCardHeight as captionCardHeight,
+  INSET_FORMAT_FRAMES,
   type CaptionRect,
+  type Format,
 } from "./fullScreenHeroLayout";
-export type CaptionFormat = "long" | "reel";
+export type CaptionFormat = Format;
 export type CaptionScope = { kind: "film" } | { kind: "shot"; shotId: string };
 export type ResolvedCaptionPlacement = CaptionPlacement & {
   source: "shot" | "film" | "default";
@@ -38,10 +41,7 @@ export const DEFAULT_CAPTION_PLACEMENT_BY_FORMAT: Record<CaptionFormat, CaptionP
     locked: false,
   },
 };
-export const CAPTION_FRAMES = {
-  long: { width: 1920, height: 1080 },
-  reel: { width: 1080, height: 1920 },
-};
+export const CAPTION_FRAMES = INSET_FORMAT_FRAMES;
 export const MIN_CAPTION_WIDTH = { long: 0.4, reel: 0.6 };
 // Right-hand platform action-button strip (Shorts, Reels, TikTok) derived from REEL_CAPTION_SAFE_ZONE.
 export const REEL_ACTION_ZONE = {
@@ -70,11 +70,13 @@ export function captionBounds(
   w: number,
   y = 0.2,
   minimumWidth = MIN_CAPTION_WIDTH[format],
+  size: CaptionSize = "usual",
 ) {
+  const cardHeight = captionCardHeight(width, height, 2, size);
   const margins = getFrameMargins(format, width);
   const right =
     format === "reel" &&
-    y + captionCardHeight(width, height) / height > REEL_ACTION_ZONE.y
+    y + cardHeight / height > REEL_ACTION_ZONE.y
       ? Math.min(1 - margins.right / width, REEL_ACTION_ZONE.x)
       : 1 - margins.right / width;
   const left =
@@ -83,16 +85,10 @@ export function captionBounds(
       : margins.left / width;
   const maxWidth = right - left;
   const safeWidth = clamp(w, minimumWidth, maxWidth);
-  const maxY =
-    format === "reel"
-      ? Math.max(
-          REEL_CAPTION_SAFE_ZONE.defaultY,
-          (height * REEL_CAPTION_SAFE_ZONE.bottom - captionCardHeight(width, height)) / height,
-        )
-      : Math.max(
-          SUBTITLE_BAND_TOP_RATIO,
-          (height - margins.bottom - captionCardHeight(width, height)) / height,
-        );
+  const bottom = format === "reel" ? height * REEL_CAPTION_SAFE_ZONE.bottom : height - margins.bottom;
+  const lastTop = (bottom - cardHeight) / height;
+  // Usual keeps the historical default even where the two-row envelope extends into the margin.
+  const maxY = size === "usual" ? Math.max(DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format].y, lastTop) : lastTop;
   return {
     minX: left + safeWidth / 2,
     maxX: right - safeWidth / 2,
@@ -107,6 +103,7 @@ export function captionBounds(
 export function clampCaptionPlacement(
   placement: CaptionPlacement,
   format: CaptionFormat,
+  size?: CaptionSize,
 ): CaptionPlacement {
   const { width, height } = CAPTION_FRAMES[format];
   const hasExplicitWidth = placement.w !== undefined;
@@ -117,6 +114,7 @@ export function clampCaptionPlacement(
     placement.w ?? DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format],
     placement.y,
     hasExplicitWidth ? MIN_CAPTION_WIDTH[format] : 0,
+    size,
   );
   return {
     x: clamp(placement.x, bounds.minX, bounds.maxX),
@@ -136,7 +134,7 @@ export function migrateLegacyReelPlacement(
 }
 // Resolves shot, film and format-specific default independently in each format.
 export function resolveCaptionPlacement(
-  film: Pick<Film, "captionPlacement" | "shots">,
+  film: Pick<Film, "captionPlacement" | "captionSize" | "shots">,
   format: CaptionFormat,
   shotId?: string,
 ): ResolvedCaptionPlacement {
@@ -145,6 +143,11 @@ export function resolveCaptionPlacement(
   ];
   const saved = shot ?? film.captionPlacement?.[format];
   const entry = saved && migrateLegacyReelPlacement(saved, format);
+  // Fit the visible card without overwriting the saved position when the size changes.
+  if (film.captionSize && film.captionSize !== "usual") {
+    const safe = clampCaptionPlacement(entry ?? DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format], format, film.captionSize);
+    return { ...safe, source: shot ? "shot" : saved ? "film" : "default" };
+  }
   if (!entry) return { ...DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format], source: "default" };
   const { width, height } = CAPTION_FRAMES[format];
   const normalizedWidth = entry.w === undefined
@@ -163,13 +166,14 @@ export function captionCardRect(
   height: number,
   placement: CaptionPlacement,
   lines = 2,
+  size?: CaptionSize,
 ): CaptionRect {
   const card = resolveCaptionCardWidth(placement, width, format);
   return {
     x: placement.x * width - card.width / 2,
     y: placement.y * height,
     w: card.width,
-    h: captionCardHeight(width, height, lines),
+    h: captionCardHeight(width, height, lines, size),
   };
 }
 // Tests a pair of output-space rectangles for visible intersection.
@@ -346,6 +350,42 @@ function sameCaptionPlacement(a: CaptionPlacement | undefined, b: CaptionPlaceme
   return !!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w &&
     a.locked === b.locked;
 }
+/** True when a saved placement entry sits within the format's safe area and width limits. */
+export function isCaptionPlacementInBounds(
+  savedEntry: CaptionPlacement,
+  format: CaptionFormat,
+): boolean {
+  const entry = migrateLegacyReelPlacement(savedEntry, format);
+  const safe = clampCaptionPlacement(entry, format);
+  const formatDefault = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
+  const isDefaultPosition =
+    entry.w === undefined &&
+    entry.x === formatDefault.x &&
+    entry.y === formatDefault.y;
+  return (
+    isDefaultPosition ||
+    Math.abs(safe.x - entry.x) +
+      Math.abs(safe.y - entry.y) +
+      (entry.w === undefined ? 0 : Math.abs((safe.w ?? 0) - entry.w)) <=
+      1e-6
+  );
+}
+// Merges two caption-placement maps per format; an unlocked out-of-bounds previous entry counts as absent so a rebuild can replace or drop it.
+function mergeCarriedCaptionPlacement(
+  prev?: CaptionPlacementByFormat,
+  incoming?: CaptionPlacementByFormat,
+  agentEdit = false,
+): CaptionPlacementByFormat | undefined {
+  if (!prev) return incoming;
+  const result: CaptionPlacementByFormat = { ...incoming };
+  for (const format of ["long", "reel"] as const) {
+    const entry = prev[format];
+    if (!entry) continue;
+    if (!entry.locked && !isCaptionPlacementInBounds(entry, format)) continue;
+    if (!agentEdit || entry.locked || !incoming?.[format]) result[format] = entry;
+  }
+  return result.long || result.reel ? result : undefined;
+}
 // Carries owner caption settings and legacy endCard entry across rebuilds while allowing owner writes to change them.
 export function carryCaptionPlacement(
   previous: Film | null,
@@ -360,19 +400,6 @@ export function carryCaptionPlacement(
       : [shot];
   });
   const mergedNext = { ...next, shots: nextShots };
-  // Merges the two format entries without introducing fields on untouched films.
-  const carry = (
-    prev?: CaptionPlacementByFormat,
-    incoming?: CaptionPlacementByFormat,
-  ): CaptionPlacementByFormat | undefined => {
-    if (!prev) return incoming;
-    const result = { ...incoming };
-    for (const format of ["long", "reel"] as const) {
-      if (prev[format] && (!agentEdit || prev[format].locked || !incoming?.[format]))
-        result[format] = prev[format];
-    }
-    return result;
-  };
   const orphans = previous.shots.filter((shot) => {
     if (!shot.captionPlacement || mergedNext.shots.some((s) => s.id === shot.id)) return false;
     const descendants = splitCaptionDescendants(mergedNext.shots, shot.id);
@@ -387,19 +414,17 @@ export function carryCaptionPlacement(
     throw new Error(
       `caption-placement: rebuild removes shots with owner placement: ${orphans.map((s) => s.id).join(", ")}. Reset those exceptions before rebuilding.`,
     );
-  const filmPlacement = carry(previous.captionPlacement, mergedNext.captionPlacement);
-  const endCard = previous.endCard
-    ? { ...mergedNext.endCard, enabled: previous.endCard.enabled }
-    : mergedNext.endCard;
+  const filmPlacement = mergeCarriedCaptionPlacement(previous.captionPlacement, mergedNext.captionPlacement, agentEdit);
   return {
     ...mergedNext,
+    ...(!next.captionSize && previous.captionSize ? { captionSize: previous.captionSize } : {}),
     ...(filmPlacement ? { captionPlacement: filmPlacement } : {}),
-    ...(endCard ? { endCard } : {}),
     shots: mergedNext.shots.map((shot) => {
       const previousShot = previous.shots.find((s) => s.id === shot.id);
-      const placement = carry(
+      const placement = mergeCarriedCaptionPlacement(
         previousShot?.captionPlacement,
         shot.captionPlacement,
+        agentEdit,
       );
       if (!placement) return shot;
       const effective = { ...placement };

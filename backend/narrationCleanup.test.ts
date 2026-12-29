@@ -21,6 +21,7 @@ import {
   NARRATION_CLEANUP_CMD_ENV,
   NARRATION_CLEANUP_ENV,
   resolveNarrationCleanupConfig,
+  voiceErrorInWords,
 } from "./narrationCleanup";
 import { loadAideosConfig } from "./aideosConfig";
 import { produceAudioPipeline } from "./audio";
@@ -28,15 +29,7 @@ import { NarrationFlowError } from "./narrationFlow";
 import { PronunciationAsrUnavailableError, PronunciationCheckError } from "./narrationPronunciation";
 import { decodeWav, encodeWav } from "./pcm";
 import { PCM_SAMPLE_RATE, type TtsBackend } from "./tts";
-
-// Builds a steady non-silent synthetic speech signal at PCM_SAMPLE_RATE.
-function steadyTone(seconds = 1.6, amplitude = 0.25): Float32Array {
-  const out = new Float32Array(Math.round(seconds * PCM_SAMPLE_RATE));
-  for (let i = 0; i < out.length; i++) {
-    out[i] = amplitude * Math.sin((2 * Math.PI * 220 * i) / PCM_SAMPLE_RATE);
-  }
-  return out;
-}
+import { steadyTone } from "./testSupport/speechTone";
 
 // Decision 2026-11-28: cleanup is ON by default; when unconfigured it must fail plainly naming the setting rather than silently skipping, and AIDEOS_NARRATION_CLEANUP=off turns it off.
 test("narration cleanup: ON by default fails plainly when unconfigured; off switch disables cleanly", async () => {
@@ -66,6 +59,9 @@ test("narration cleanup: ON by default fails plainly when unconfigured; off swit
         assert.match(err.message, new RegExp(NARRATION_CLEANUP_CMD_ENV));
         assert.match(err.message, /narrationCleanup\.command/);
         assert.match(err.message, new RegExp(`${NARRATION_CLEANUP_ENV}=off`));
+        // An owner who reads it in the Studio gets words, not the names of settings.
+        assert.match(voiceErrorInWords(err), /not set up on this computer/);
+        assert.doesNotMatch(voiceErrorInWords(err), /AIDEOS_|\{in\}|narrationCleanup/);
         return true;
       },
     );

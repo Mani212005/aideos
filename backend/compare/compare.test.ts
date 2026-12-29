@@ -16,7 +16,7 @@ import test, { after, before } from "node:test";
 import { resolveMetric } from "../study/agreement";
 import type { StudyBible } from "../study/types";
 import { buildRows } from "./diff";
-import { decodePng } from "./png";
+import { decodePng } from "../pictures/png";
 import { runCompare } from "./run";
 import { buildSummary } from "./summary";
 import type { CompareReport, CompareRow } from "./types";
@@ -160,7 +160,7 @@ test("contact sheet: REF on the left, OURS on the right, labelled with frame ids
   assert.ok(sheet.heading[0].startsWith("REF (LEFT) VS OURS (RIGHT)"));
   assert.ok(sheet.heading.some((h) => /NUMBERS, NOT A VERDICT/.test(h)));
   // Pixels: a swatch is filled with exactly its stated colour, the left frame is the brighter one, and the heading text is drawn.
-  const px = (x: number, y: number): number[] => Array.from(png.rgb.slice((y * png.width + x) * 3, (y * png.width + x) * 3 + 3));
+  const px = (x: number, y: number): number[] => Array.from(png.rgba.slice((y * png.width + x) * 4, (y * png.width + x) * 4 + 3));
   for (const c of moments.slice(0, 4)) {
     assert.ok(c.swatches.length >= 1);
     const s = c.swatches[0];

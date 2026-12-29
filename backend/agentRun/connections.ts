@@ -4,7 +4,7 @@
  * "key", never any key or email), drives the maker's own sign-in command with clean stop/re-check, and updates connection state
  * when a real run fails for sign-in or allowance reasons or later succeeds.
  * Inputs and outputs: AgentId, authMode choice, run outcomes -> Connection objects (JSON-ready for the Studio routes).
- * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/agentRun/connections.test.ts.
+ * Used by: backend/agentRun/connectionRoutes.ts, backend/agentRun/runner.ts, backend/server/routes/agent.ts, backend/agentRun/connections.test.ts.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -18,8 +18,10 @@ import {
   AGENT_JOBS,
   AGENT_PAINTS,
   CONNECTION_LABEL,
+  effortsFor,
   INSTALL_URLS,
   SIGN_IN_COMMANDS,
+  withNewMakerNote,
   type AgentAlternative,
   type AgentDecision,
   type AgentId,
@@ -27,7 +29,8 @@ import {
   type Connection,
   type ConnectionModel,
 } from "./connectionTypes";
-import type { RunStop } from "./driver";
+import { acpLaunchFor } from "./launchTable";
+import type { RunStop } from "./connectionTypes";
 import { signalTree, trackAgentStop } from "./processGroup";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -35,7 +38,9 @@ const BLOCK_STALE_MS = 30 * 1000;
 const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
+const BALANCE_ERROR_PATTERN = /insufficient (?:balance|funds|credits?)/i;
 const ALLOWANCE_ERROR_PATTERN = /usage limit|rate limit|quota|allowance|resets at/i;
+const RESETS_IN_PATTERN = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
 
 /** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
@@ -65,22 +70,24 @@ interface ActiveSignIn {
   stopped: boolean;
 }
 
-/** True for a known Studio connection id. */
-export function isAgentId(value: unknown): value is AgentId {
-  return typeof value === "string" && (RUN_AGENTS as readonly string[]).includes(value);
-}
-
 // True for a valid Claude auth mode choice.
 function isClaudeAuthMode(value: unknown): value is ClaudeAuthMode {
   return value === "plan" || value === "key";
 }
 
-// Extracts an explicit ISO timestamp from a run's limit message, or undefined when none is stated.
-function extractRefillsAt(output: string): string | undefined {
+// The time a run's limit message says the allowance is back, or undefined when it says none: an ISO timestamp, or "Resets in 8m57s" / "resets in 1h 5m" / "resets in 45s" counted from now.
+function extractRefillsAt(output: string, nowMs: number): string | undefined {
   const match = ISO_TIMESTAMP_PATTERN.exec(output);
-  if (!match) return undefined;
-  const ms = Date.parse(match[0]);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  if (match) {
+    const ms = Date.parse(match[0]);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  }
+  const span = RESETS_IN_PATTERN.exec(output)?.[1];
+  if (!span) return undefined;
+  const unitMs = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+  let total = 0;
+  for (const part of span.matchAll(/(\d+)\s*([dhms])/gi)) total += Number(part[1]) * unitMs[part[2].toLowerCase() as keyof typeof unitMs];
+  return total > 0 ? new Date(nowMs + total).toISOString() : undefined;
 }
 
 /** Holds cached probe state, Claude auth mode choice, and active sign-in processes for all four makers. */
@@ -252,6 +259,8 @@ export class ConnectionManager {
    */
   async validateChoice(agent: AgentId, model?: string, effort?: string): Promise<string | null> {
     if (!model && !effort) return null;
+    // Any other name may exist though the maker's list does not carry it, so its program decides.
+    if (model && !/^[^\s-]\S*$/.test(model)) return "The name of a model has no spaces and does not begin with a dash.";
     const entry = this.cache.get(agent) ?? (await this.check(agent));
     if (entry.models.length === 0) return null;
     if (model) {
@@ -263,8 +272,7 @@ export class ConnectionManager {
       return null;
     }
     if (effort) {
-      const offered = new Set(entry.models.flatMap((m) => m.efforts));
-      if (!offered.has(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
+      if (!effortsFor(entry.models).includes(effort)) return `${CONNECTION_LABEL[agent]} does not offer thinking level "${effort}".`;
     }
     return null;
   }
@@ -291,6 +299,7 @@ export class ConnectionManager {
       installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
       models: result.models,
+      ...(acpLaunchFor(id) ? {} : { anyModel: true as const }),
       can: [...AGENT_JOBS[id]],
       paints: AGENT_PAINTS[id],
       checkedAt: this.now(),
@@ -304,7 +313,6 @@ export class ConnectionManager {
         state: "connected",
         message: `Looking at ${CONNECTION_LABEL[id]}...`,
         models: [],
-        ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
       }),
       checking: true,
     };
@@ -316,7 +324,6 @@ export class ConnectionManager {
       state: "problem",
       message: `Checking ${CONNECTION_LABEL[id]}...`,
       models: [],
-      ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
     });
   }
 
@@ -350,7 +357,6 @@ export class ConnectionManager {
               resolve({
                 state: "problem",
                 message: `${CONNECTION_LABEL[id]} did not answer in time.`,
-                ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
                 models: this.cache.get(id)?.models ?? [],
               });
             }, this.timeoutMs + PROBE_HARD_MARGIN_MS);
@@ -360,7 +366,6 @@ export class ConnectionManager {
         result = {
           state: "problem",
           message: redactProbeText(err instanceof Error ? err.message : String(err)),
-          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
           models: this.cache.get(id)?.models ?? [],
         };
       } finally {
@@ -454,9 +459,6 @@ export class ConnectionManager {
 
   /** Saves Claude's open authMode choice ("plan" or "key") and always runs a fresh probe with the new mode. */
   async setClaudeAuthMode(mode: ClaudeAuthMode): Promise<Connection> {
-    if (!isClaudeAuthMode(mode)) {
-      throw new Error('authMode must be "plan" or "key".');
-    }
     this.config = { ...this.config, claudeAuthMode: mode };
     this.saveConfig();
     return this.runProbe("claude", false, true);
@@ -501,7 +503,6 @@ export class ConnectionManager {
           state: "problem",
           message: redactProbeText(err instanceof Error ? err.message : String(err)),
           models: base.models,
-          ...(id === "claude" ? { authMode: this.claudeAuthMode() } : {}),
         });
         this.cache.set(id, failed);
         return failed;
@@ -571,27 +572,18 @@ export class ConnectionManager {
   recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string): void {
     const current = this.cache.get(id) ?? this.placeholder(id);
     if (stop === "needs_sign_in" || SIGN_IN_ERROR_PATTERN.test(output)) {
-      const next: Connection = {
-        ...current,
-        state: "sign_in_needed",
-        message: `Sign in to ${CONNECTION_LABEL[id]} to continue.`,
-        checkedAt: this.now(),
-      };
-      delete next.refillsAt;
-      this.cache.set(id, next);
+      this.markRun(id, current, "sign_in_needed", `Sign in to ${CONNECTION_LABEL[id]} to continue.`);
+      return;
+    }
+    if (BALANCE_ERROR_PATTERN.test(output)) {
+      // The account has no money left: it counts as empty like a used-up allowance, and nothing says when it will be back.
+      this.markRun(id, current, "allowance_empty", `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`);
       return;
     }
     if (ALLOWANCE_ERROR_PATTERN.test(output)) {
-      const refillsAt = extractRefillsAt(output);
-      const next: Connection = {
-        ...current,
-        state: "allowance_empty",
-        ...(refillsAt ? { refillsAt } : {}),
-        message: refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.",
-        checkedAt: this.now(),
-      };
-      if (!refillsAt) delete next.refillsAt;
-      this.cache.set(id, next);
+      const refillsAt = extractRefillsAt(output, this.nowMs());
+      const message = refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.";
+      this.markRun(id, current, "allowance_empty", message, refillsAt);
     }
   }
 
@@ -600,13 +592,14 @@ export class ConnectionManager {
     const current = this.cache.get(id);
     if (!current) return;
     if (current.state !== "allowance_empty" && current.state !== "sign_in_needed") return;
-    const next: Connection = {
-      ...current,
-      state: "connected",
-      message: "Connected.",
-      checkedAt: this.now(),
-    };
-    delete next.refillsAt;
+    this.markRun(id, current, "connected", withNewMakerNote(id, "Connected."));
+  }
+
+  // Caches a connection with the state and message a real run left it in; `refillsAt` is kept only when the run says when it is back.
+  private markRun(id: AgentId, current: Connection, state: Connection["state"], message: string, refillsAt?: string): void {
+    const next: Connection = { ...current, state, message, checkedAt: this.now() };
+    if (refillsAt) next.refillsAt = refillsAt;
+    else delete next.refillsAt;
     this.cache.set(id, next);
   }
 }

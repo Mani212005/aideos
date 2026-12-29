@@ -9,12 +9,11 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { deliveryTimeline, endCardSeconds, parseDeliveryConfig } from "../src/dl/delivery";
-import type { Film } from "../src/dl/schema";
+import { dropLegacyFilmBlocks, parseFilm, soundtrackMixDefault, type Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import { defaultEffects, hasExplicitEffects, hasExplicitMusic } from "./defaultSoundtrack";
-import { assertDeliverable, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
+import { assertDeliverable, deliveryFixItems, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { soundtrackMixDefault } from "../src/dl/schema";
 import { silentFilm } from "./testSupport/fixtureFilms";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -53,8 +52,11 @@ test("captain's rule: owner music and owner effects satisfy the gate in both for
   assert.ok(hasExplicitMusic(film) && hasExplicitEffects(film));
 });
 
-test("captain's rule: the end card is compulsory, so a per-film off switch no longer removes it", () => {
-  const film: Film = { ...scoredFilm(), endCard: { enabled: false } };
+test("legacy film.endCard is stripped on parse and read while delivery keeps the end card", () => {
+  const legacyRaw = { ...scoredFilm(), endCard: { enabled: false } };
+  const film = parseFilm(legacyRaw);
+  assert.equal("endCard" in film, false, "parseFilm strips legacy endCard");
+  assert.equal("endCard" in dropLegacyFilmBlocks(legacyRaw), false, "dropLegacyFilmBlocks strips legacy endCard");
   for (const [format, sec] of [["long", 6], ["reel", 3]] as const) {
     assert.equal(endCardSeconds(film, format), sec);
     assert.ok(deliveryTimeline(film, format).card, `${format} keeps its card`);
@@ -88,8 +90,37 @@ test("captain's rule: default effects sit on real visual events, end with the en
   }
 });
 
-test("captain's rule: aideos end-card <film> off is retired with a message saying the end card is compulsory", () => {
+test("the retired aideos end-card CLI command is removed", () => {
   const result = spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "end-card", "fixture-canvas-a", "off"], { cwd: ROOT, encoding: "utf8" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /The end card is compulsory/);
+  assert.match(result.stderr, /unknown command 'end-card'/);
+});
+
+test("Check lens delivery items show voice, captions, format and timing gaps as blocking items with their own messages", () => {
+  const film: Film = {
+    ...scoredFilm(),
+    voiceover: { src: "videos/x/voiceover.wav", volume: 1 },
+    subtitles: true,
+    production: {
+      formats: ["reel"],
+      voice: "off",
+      captions: "off",
+      timeSource: { kind: "shots", seconds: [999] },
+    },
+  };
+  const items = deliveryFixItems(film, "long");
+  const byId = new Map(items.map((item) => [item.id, item]));
+  assert.equal(byId.get("delivery-format-long")?.blocks, true);
+  assert.match(byId.get("delivery-format-long")?.text ?? "", /was not selected in the film's production formats/);
+  assert.equal(byId.get("delivery-voice-long")?.blocks, true);
+  assert.match(byId.get("delivery-voice-long")?.text ?? "", /declares voice off/);
+  assert.equal(byId.get("delivery-captions-long")?.blocks, true);
+  assert.match(byId.get("delivery-captions-long")?.text ?? "", /caption track that disagrees/);
+  assert.equal(byId.get("delivery-timing-long")?.blocks, true);
+  assert.match(byId.get("delivery-timing-long")?.text ?? "", /authored shot durations/);
+  assert.equal(byId.has("sound"), false, "non-sound gaps must not be misreported as missing sound");
+
+  // Missing music and sound effects still group into the sound fix item.
+  const silentItems = deliveryFixItems(silentFilm(), "long");
+  assert.deepEqual(silentItems.map((i) => [i.id, i.text, i.blocks]), [["sound", "No music or sound effects.", true]]);
 });

@@ -27,7 +27,7 @@ test("isJourneysSkippable checks specific file types", () => {
   assert.equal(isJourneysSkippable("src/dl/Film.tsx"), false);
 
   assert.equal(isStageFile("src/dl/scene/compile.ts"), true);
-  assert.equal(isStageFile("test_fixtures/stillTalking/scene.ts"), true);
+  assert.equal(isStageFile("backend/testSupport/fixtures/stillTalking/scene.ts"), true);
   assert.equal(isStageFile("src/dl/Film.tsx"), false);
 
   assert.equal(isWorkflowFile(".github/dependabot.yml"), true);
@@ -45,6 +45,39 @@ test("docs-only skips journeys", () => {
   });
   assert.equal(result.journeys, "false");
   assert.ok(result.reasons.some((r: string) => r.includes("documentation")));
+});
+
+test("PR 1024 and other documentation, media and templates skip the expensive jobs", () => {
+  const files = [
+    "README.md", "docs/MAKING_FILMS.md", "docs/media/aideos-hero-poster.png",
+    "docs/media/studio-dark.webp", "docs/media/studio-light.webp",
+    "docs/media/demo/walkthrough.mp4", "docs/evidence/verify/still.jpg",
+    "AGENTS.md", "CLAUDE.md", "LICENSE", ".agents/skills/verify/SKILL.md",
+    ".github/ISSUE_TEMPLATE/bug_report.yml", ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/PULL_REQUEST_TEMPLATE/docs.md", "native/fonts/README.md",
+  ];
+  const result = classify({ event: "pull_request", files });
+  assert.equal(result.journeys, "false");
+  assert.equal(result.risk, "High", "the shadow rating for .github files must not drive the test decision");
+});
+
+test("one unverified file among docs runs every suite", () => {
+  for (const file of [
+    "docs/DIRECTOR_GUIDE.md", "docs/CHANGELOG.md", "backend/cinema/lenses/live-stage/PLAYBOOK.md",
+    "backend/testSupport/fixtures/packages/the-keeper-of-a-small/script.md", "examples/hello-scene/README.md",
+    "backend/journeys/notes.md", "videos/film/script.md", ".agents/skills/verify/check.sh",
+    "docs/evidence/verify/result.json", "docs/media/tool.ts", "docs/media-other/image.png",
+    ".github/ISSUE_TEMPLATE/check.js", ".github/workflows/ci.yml", "README.md ", "LICENSE-MIT",
+  ]) {
+    assert.equal(classify({ event: "pull_request", files: ["README.md", file] }).journeys, "true", file);
+  }
+});
+
+test("a partial diff with an error or an invalid path cannot qualify as documentation only", () => {
+  assert.equal(classify({ event: "pull_request", files: ["README.md"], error: new Error("partial diff") }).journeys, "true");
+  assert.equal(classify({ event: "pull_request", files: ["README.md", ""] }).journeys, "true");
+  const malformed = JSON.parse('["README.md", null]');
+  assert.equal(classify({ event: "pull_request", files: malformed }).journeys, "true");
 });
 
 test("one code file runs journeys", () => {
@@ -65,7 +98,7 @@ test("a runtime doc runs journeys", () => {
 
   const fixtureResult = classify({
     event: "pull_request",
-    files: ["test_fixtures/packages/still-talking/README.md"],
+    files: ["backend/testSupport/fixtures/packages/still-talking/README.md"],
   });
   assert.equal(fixtureResult.journeys, "true");
 });
@@ -191,6 +224,7 @@ test("formatJobSummary includes area counts and job decisions", () => {
   assert.match(summary, /## Changed Files Analysis/);
   assert.match(summary, /- \*\*docs\*\* \(2 files\):/);
   assert.match(summary, /\| journeys \| skip \|/);
+  for (const job of ["rust", "unit", "lavapipe"]) assert.ok(summary.includes(`| ${job} | skip |`));
   assert.match(summary, /all-green reports on every run/);
 });
 
@@ -241,7 +275,7 @@ test("computeRisk rates High for render, stage, golden, workflows, dependencies,
   assert.equal(computeRisk({ event: "pull_request", files: ["native/aideos-render/src/main.rs"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/ThreeStage.tsx"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/compile.ts"] }).risk, "High");
-  assert.equal(computeRisk({ event: "pull_request", files: ["test_fixtures/stillTalking/scene.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/testSupport/fixtures/stillTalking/scene.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["backend/journeys/nativeGoldens.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/workflows/ci.yml"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/dependabot.yml"] }).risk, "High");

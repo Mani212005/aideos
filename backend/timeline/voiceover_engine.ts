@@ -1,164 +1,166 @@
 /**
  * File Description: Voiceover Editing & Close-Gap Dependency Shift Engine (Phase L-4).
- * Implements OpenShot-grade audio clip manipulations:
- * - Splitting and trimming voiceover audio clips.
- * - Deleting audio sections leaving silent gaps (U-8).
- * - Close-Gap action that ripples following audio clips AND shifts dependent visual/subtitle clips (U-9).
+ * Implements the Close-Gap action that ripples following audio clips AND shifts dependent
+ * visual/subtitle clips (U-9).
  * This module stays free of Node-only imports so the editor bundle can use it in the browser;
  * PCM waveform extraction lives in ./waveform.ts because it shells out to ffmpeg.
- * Inputs and outputs: voiceover clips, split points, and trim bounds -> shifted dependent audio and caption clips.
+ * Inputs and outputs: a gap start and length -> shifted dependent audio and caption clips.
  * Used by: backend/editPlanner/interpreter.ts.
  */
 
 import type { LayeredFilm, Clip } from "../../src/dl/layeredSchema";
-import {
-  type UpdateAction,
-  generateUUID,
-} from "./updates";
-import { resolveLayerCollisions } from "./layer_engine";
+import { MIN_SCENE_DURATION_SEC } from "../../src/dl/schema";
+import { TimelineEditError, clipDuration, makeSplitPiece, minClipDuration, resolveLayerCollisions, round3 } from "./layer_engine";
+import { generateUUID } from "./updates";
+
+const EPS = 1e-4;
 
 /**
- * Split an audio clip at an exact playhead timestamp.
+ * Cut `[cutStart, cutEnd]` out of every scene (`kind === "animation"`) on every lane in one place.
+ * Keeps scenes contiguous and synced with the voice: if either side of an interior cut would be shorter
+ * than MIN_SCENE_DURATION_SEC, the scene stays whole and shortens by what the cut took; if less than the
+ * minimum of the whole scene remains, its rest goes to the scene beside it on the same lane (preferring
+ * the preceding scene so later scenes never shift against the voice). Refuses when no neighbour can take it.
  */
-export function splitAudioClip(
-  film: LayeredFilm,
-  clipId: string,
-  playheadSec: number
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
-  const clipIndex = film.clips.findIndex((c) => c.id === clipId);
-  if (clipIndex === -1) {
-    throw new Error(`Audio clip "${clipId}" not found in film`);
+function cutScenesInSpan(film: LayeredFilm, cutStart: number, cutEnd: number): Clip[] {
+  const gap = round3(cutEnd - cutStart);
+  const byLayer = new Map<string, Clip[]>();
+  for (const clip of film.clips) {
+    if (clip.kind !== "animation") continue;
+    const list = byLayer.get(clip.layerId) ?? [];
+    list.push(JSON.parse(JSON.stringify(clip)) as Clip);
+    byLayer.set(clip.layerId, list);
   }
 
-  const clip = film.clips[clipIndex];
-  if (clip.kind !== "audio") {
-    throw new Error(`Clip "${clipId}" is of kind "${clip.kind}", not audio`);
+  const result: Clip[] = [];
+  for (const [layerId, laneClips] of byLayer.entries()) {
+    const layer = film.layers.find((l) => l.id === layerId);
+    laneClips.sort((a, b) => a.position - b.position);
+
+    if (layer?.locked && laneClips.some((c) => c.position + clipDuration(c) > cutStart + EPS)) {
+      throw new TimelineEditError(
+        `Cut rejected: layer "${layer.label}" is locked. Unlock the layer to edit its clips.`,
+      );
+    }
+
+    const pieces: Clip[] = [];
+    for (const clip of laneClips) {
+      const cStart = clip.position;
+      const cDur = clipDuration(clip);
+      const cEnd = round3(cStart + cDur);
+
+      if (cEnd <= cutStart + EPS) {
+        pieces.push(clip);
+        continue;
+      }
+
+      if (cStart >= cutEnd - EPS) {
+        clip.position = Math.max(0, round3(cStart - gap));
+        pieces.push(clip);
+        continue;
+      }
+
+      const left = Math.max(0, round3(Math.min(cEnd, cutStart) - cStart));
+      const right = Math.max(0, round3(cEnd - Math.max(cStart, cutEnd)));
+      const surviving = round3(left + right);
+      if (surviving <= EPS) continue;
+
+      const taken = round3(cDur - surviving);
+
+      if (left >= MIN_SCENE_DURATION_SEC && right >= MIN_SCENE_DURATION_SEC) {
+        const suffix = generateUUID().slice(-4);
+        const leftEnd = round3(clip.start + left);
+        const rightStart = round3(clip.start + round3(cutEnd - cStart));
+        pieces.push(
+          makeSplitPiece(clip, "a", suffix, { position: cStart, start: clip.start, end: leftEnd }),
+          makeSplitPiece(clip, "b", suffix, { position: round3(cutStart), start: rightStart, end: clip.end }),
+        );
+        continue;
+      }
+
+      const newPos = left > EPS ? cStart : round3(cutStart);
+      if (left <= EPS || (left < MIN_SCENE_DURATION_SEC && right >= MIN_SCENE_DURATION_SEC)) {
+        clip.position = newPos;
+        clip.start = round3(clip.start + taken);
+      } else {
+        clip.position = newPos;
+        clip.end = round3(clip.start + surviving);
+      }
+      pieces.push(clip);
+    }
+
+    for (;;) {
+      const idx = pieces.findIndex((p) => round3(clipDuration(p)) < MIN_SCENE_DURATION_SEC);
+      if (idx === -1) break;
+      const sliver = pieces[idx];
+      const sliverStart = sliver.position;
+      const sliverLen = round3(clipDuration(sliver));
+      const sliverEnd = round3(sliverStart + sliverLen);
+
+      const prev = idx > 0 ? pieces[idx - 1] : null;
+      const next = idx + 1 < pieces.length ? pieces[idx + 1] : null;
+      const prevTouches = prev !== null && Math.abs(round3(prev.position + clipDuration(prev)) - sliverStart) <= 0.01;
+      const nextTouches = next !== null && Math.abs(sliverEnd - next.position) <= 0.01;
+
+      if (prev && prevTouches) {
+        const grownLen = round3(sliverEnd - prev.position);
+        prev.end = round3(prev.start + grownLen);
+        pieces.splice(idx, 1);
+      } else if (next && nextTouches) {
+        const nextEnd = round3(next.position + clipDuration(next));
+        const grownLen = round3(nextEnd - sliverStart);
+        const extra = round3(grownLen - clipDuration(next));
+        next.position = sliverStart;
+        if (next.start >= extra) {
+          next.start = round3(next.start - extra);
+        } else {
+          next.end = round3(next.end + (extra - next.start));
+          next.start = 0;
+        }
+        pieces.splice(idx, 1);
+      } else {
+        throw new TimelineEditError(
+          "This cut would leave a scene shorter than half a second.",
+          "min-duration",
+        );
+      }
+    }
+
+    if (laneClips.length > 0 && pieces.length === 0) {
+      throw new TimelineEditError(
+        "This cut would remove every scene from the film.",
+        "min-duration",
+      );
+    }
+
+    result.push(...pieces);
   }
 
-  const clipDur = clip.end - clip.start;
-  const clipEndPos = clip.position + clipDur;
-
-  if (playheadSec <= clip.position || playheadSec >= clipEndPos) {
-    throw new Error(`Playhead at ${playheadSec.toFixed(2)}s is outside clip range [${clip.position}s..${clipEndPos.toFixed(2)}s]`);
-  }
-
-  const splitOffset = playheadSec - clip.position;
-  const leftDur = Number(splitOffset.toFixed(3));
-
-  const leftClip: Clip = {
-    ...JSON.parse(JSON.stringify(clip)),
-    id: `${clip.id}-part1`,
-    position: clip.position,
-    start: clip.start,
-    end: Number((clip.start + leftDur).toFixed(3)),
-  };
-
-  const rightClip: Clip = {
-    ...JSON.parse(JSON.stringify(clip)),
-    id: `${clip.id}-part2`,
-    position: Number(playheadSec.toFixed(3)),
-    start: Number((clip.start + leftDur).toFixed(3)),
-    end: clip.end,
-  };
-
-  const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  newClips.splice(clipIndex, 1, leftClip, rightClip);
-
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [
-    {
-      type: "delete",
-      path: ["clips", clipIndex],
-      oldValue: clip,
-      newValue: null,
-      transactionId: txId,
-      label: `Split audio ${clip.id}`,
-      timestamp: Date.now(),
-    },
-    {
-      type: "insert",
-      path: ["clips", clipIndex],
-      oldValue: null,
-      newValue: leftClip,
-      transactionId: txId,
-      label: `Insert ${leftClip.id}`,
-      timestamp: Date.now(),
-    },
-    {
-      type: "insert",
-      path: ["clips", clipIndex + 1],
-      oldValue: null,
-      newValue: rightClip,
-      transactionId: txId,
-      label: `Insert ${rightClip.id}`,
-      timestamp: Date.now(),
-    },
-  ];
-
-  return {
-    film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
-  };
-}
-
-/**
- * Delete a voiceover section leaving a silent gap (U-8).
- * Subsequent clips remain at their exact stored positions.
- */
-export function deleteAudioSection(
-  film: LayeredFilm,
-  clipId: string
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
-  const clipIndex = film.clips.findIndex((c) => c.id === clipId);
-  if (clipIndex === -1) {
-    throw new Error(`Clip "${clipId}" not found`);
-  }
-
-  const deletedClip = film.clips[clipIndex];
-  const newClips = film.clips.filter((c) => c.id !== clipId);
-  const txId = generateUUID();
-
-  const actions: UpdateAction[] = [
-    {
-      type: "delete",
-      path: ["clips", clipIndex],
-      oldValue: deletedClip,
-      newValue: null,
-      transactionId: txId,
-      label: `Delete audio clip ${clipId} (leaves gap)`,
-      timestamp: Date.now(),
-    },
-  ];
-
-  return {
-    film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
-  };
+  return result;
 }
 
 /**
  * Close an audio gap at gapStartSec of length gapLengthSec (U-9).
- * Shifts all following audio clips left by gapLengthSec AND shifts all dependent
- * animation, text, and subtitle clips positioned after gapStartSec left by the same amount.
+ * Shifts all following audio clips left by gapLengthSec AND updates dependent
+ * animation, text, and subtitle clips so picture and voice stay in sync.
  */
 export function closeAudioGapWithDependencies(
   film: LayeredFilm,
   gapStartSec: number,
   gapLengthSec: number
-): { film: LayeredFilm; actions: UpdateAction[]; transactionId: string } {
+): { film: LayeredFilm } {
   if (gapLengthSec <= 0) {
-    return { film, actions: [], transactionId: generateUUID() };
+    return { film };
   }
 
-  const gapEndSec = gapStartSec + gapLengthSec;
-  const newClips = JSON.parse(JSON.stringify(film.clips)) as Clip[];
-  const txId = generateUUID();
-  const actions: UpdateAction[] = [];
+  const gapEndSec = round3(gapStartSec + gapLengthSec);
+  const sceneClips = cutScenesInSpan(film, gapStartSec, gapEndSec);
 
-  for (let i = 0; i < newClips.length; i++) {
-    const clip = newClips[i];
+  const beforeNonScene = film.clips.filter((c) => c.kind !== "animation");
+  const nonSceneClips = JSON.parse(JSON.stringify(beforeNonScene)) as Clip[];
+
+  for (let i = 0; i < nonSceneClips.length; i++) {
+    const clip = nonSceneClips[i];
     const clipStart = clip.position;
     const clipDur = clip.end - clip.start;
     const clipEnd = clipStart + clipDur;
@@ -174,78 +176,46 @@ export function closeAudioGapWithDependencies(
       // If clip started inside the gap (between gapStart and gapEnd), it lands at gapStartSec
       // If clip started after the gap (>= gapEnd), it shifts left by gapLengthSec
       const newPos = clipStart < gapEndSec
-        ? Number(gapStartSec.toFixed(3))
-        : Number(Math.max(gapStartSec, oldPos - gapLengthSec).toFixed(3));
+        ? round3(gapStartSec)
+        : round3(Math.max(gapStartSec, oldPos - gapLengthSec));
 
       clip.position = newPos;
-
-      actions.push({
-        type: "update",
-        path: ["clips", i, "position"],
-        oldValue: oldPos,
-        newValue: newPos,
-        transactionId: txId,
-        label: `Shift ${clip.id} left to close gap`,
-        timestamp: Date.now(),
-      });
       continue;
     }
 
-    // Case 3: Clip straddles across the gap -> trim its out-point to end at gap boundary
-    const trimmedDur = Number((gapStartSec - clipStart).toFixed(3));
+    // Case 3: Clip straddles across the gap. When it runs past the gap too, shorten it by the gap
+    // instead of chopping its whole tail off; otherwise trim its out-point to the gap boundary.
+    const targetDur = clipEnd > gapEndSec + 0.001
+      ? round3(clipDur - gapLengthSec)
+      : round3(gapStartSec - clipStart);
+    const minDur = minClipDuration(clip);
+    const trimmedDur = clipDur >= minDur ? Math.min(clipDur, Math.max(targetDur, minDur)) : targetDur;
     if (trimmedDur > 0) {
-      const oldEnd = clip.end;
-      clip.end = Number((clip.start + trimmedDur).toFixed(3));
-      actions.push({
-        type: "update",
-        path: ["clips", i, "end"],
-        oldValue: oldEnd,
-        newValue: clip.end,
-        transactionId: txId,
-        label: `Trim ${clip.id} to end at gap boundary ${gapStartSec.toFixed(2)}s`,
-        timestamp: Date.now(),
-      });
+      clip.end = round3(clip.start + trimmedDur);
     }
   }
 
-  // Resolve collisions once across every layer. The earliest clip on each layer anchors the pass
-  // and everything after it ripples downstream, which is a single linear sweep per layer.
+  // Resolve collisions once across every non-scene layer. The earliest clip on each layer anchors the pass
+  // and everything after it ripples downstream, which is a single linear sweep per layer. Two clips
+  // that overlapped before the gap closed and moved by the same amount keep their overlap; an overlap the ripple made is pushed apart.
   const anchors: number[] = [];
   for (const layer of film.layers) {
     let earliest = -1;
-    for (let i = 0; i < newClips.length; i++) {
-      if (newClips[i].layerId !== layer.id) continue;
-      if (earliest === -1 || newClips[i].position < newClips[earliest].position) earliest = i;
+    for (let i = 0; i < nonSceneClips.length; i++) {
+      if (nonSceneClips[i].layerId !== layer.id) continue;
+      if (earliest === -1 || nonSceneClips[i].position < nonSceneClips[earliest].position) earliest = i;
     }
     if (earliest !== -1) anchors.push(earliest);
   }
 
-  const resolved = resolveLayerCollisions(newClips, anchors);
-  for (let k = 0; k < newClips.length; k++) {
-    if (newClips[k].position === resolved[k].position) continue;
-    const oldP = newClips[k].position;
-    newClips[k].position = resolved[k].position;
-    const existingAction = actions.find(
-      (a) => a.path[0] === "clips" && a.path[1] === k && a.path[2] === "position",
-    );
-    if (existingAction) {
-      existingAction.newValue = newClips[k].position;
-    } else {
-      actions.push({
-        type: "update",
-        path: ["clips", k, "position"],
-        oldValue: oldP,
-        newValue: newClips[k].position,
-        transactionId: txId,
-        label: `Shift ${newClips[k].id} to resolve collision`,
-        timestamp: Date.now(),
-      });
+  const resolvedNonScene = resolveLayerCollisions(nonSceneClips, anchors, beforeNonScene);
+  const combined = [...resolvedNonScene, ...sceneClips];
+  const survivingIds = new Set(combined.map((c) => c.id));
+  for (const clip of combined) {
+    if (clip.linkedClipId && !survivingIds.has(clip.linkedClipId)) {
+      clip.linkedClipId = null;
     }
   }
 
-  return {
-    film: { ...film, clips: newClips },
-    actions,
-    transactionId: txId,
-  };
+  return { film: { ...film, clips: combined } };
 }

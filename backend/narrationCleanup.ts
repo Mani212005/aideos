@@ -11,14 +11,15 @@
  * Used by: backend/audio.ts, backend/pipeline/run.ts, backend/narrationCleanup.test.ts.
  */
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { shellQuote } from "./proc";
 import { environment } from "./env";
 import { loadAideosConfig, configPath, type NarrationCleanupConfig } from "./aideosConfig";
 import { decodeWav } from "./pcm";
 import { isProcTimeout, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 /** Environment variable that toggles voice cleanup on ("on"/"1"/"true") or off ("off"/"0"/"false"). Default: on. */
 export const NARRATION_CLEANUP_ENV = "AIDEOS_NARRATION_CLEANUP";
@@ -88,6 +89,20 @@ export class NarrationCleanupError extends Error {
   }
 }
 
+const CLEANUP_IN_WORDS: Record<NarrationCleanupError["code"], string> = {
+  not_configured: "The step that cleans the voice is not set up on this computer. Whoever set up this Studio can add it or turn it off.",
+  invalid_config: "The step that cleans the voice is set up wrongly on this computer. Whoever set up this Studio can put it right or turn it off.",
+  command_failed: "The step that cleans the voice stopped with an error.",
+  invalid_output: "The step that cleans the voice gave back a sound that cannot be used.",
+  timeout: "The step that cleans the voice took too long and was stopped.",
+};
+
+/** Why a voice could not be made, as the owner reads it in the Studio. The names of settings and commands stay in the error itself, for the log and the command line. */
+export function voiceErrorInWords(error: unknown): string {
+  if (error instanceof NarrationCleanupError) return CLEANUP_IN_WORDS[error.code];
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Parses a boolean toggle string ("on"/"1"/"true" vs "off"/"0"/"false"), throwing on invalid values.
 function parseToggle(raw: string, label: string): boolean {
   const norm = raw.trim().toLowerCase();
@@ -111,11 +126,6 @@ function parseTimeoutSeconds(raw: string, label: string): number {
   return Math.round(secs * 1000);
 }
 
-// Quotes a filesystem path safely for POSIX /bin/sh single-quoted substitution.
-function shellQuote(filePath: string): string {
-  return `'${filePath.replace(/'/g, `'\\''`)}'`;
-}
-
 // Validates that a local cleanup command template includes both {in} and {out} placeholders.
 export function assertValidCleanupCommand(command: string): void {
   const trimmed = command.trim();
@@ -137,7 +147,7 @@ export function assertValidCleanupCommand(command: string): void {
 
 // Computes a short deterministic hash of the cleanup command for narration cache fingerprinting.
 export function cleanupCommandHash(command: string): string {
-  return createHash("sha256").update(command.trim()).digest("hex").slice(0, 12);
+  return sha256Hex(command.trim()).slice(0, 12);
 }
 
 // Resolves cleanup settings: explicit options -> env vars -> aideos.config.json -> defaults (enabled: true, command: "").

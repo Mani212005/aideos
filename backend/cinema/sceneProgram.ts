@@ -3,13 +3,13 @@
  * Inputs and outputs: Manifest location and scene ID -> validated scene program and source identity.
  * Used by: backend/cinema/runner.ts and backend/pipeline/cinema.ts.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { FrameContext, ResolvedCinemaTimeline } from "./cues";
 import type { AtlasBuildSpec } from "./craft/atlas";
 import type { AtlasMeta, CinemaStageBuilder } from "./craft/math3d";
 import { cartridgeSwapScene } from "./scenes/cartridgeSwap";
+import { sha256Hex } from "../sha256";
 
 export interface CinemaSceneProgram {
   id: string;
@@ -64,9 +64,9 @@ export async function loadCinemaScene(manifestPath: string, id: string): Promise
     }],
   });
   const code = result.outputFiles[0].contents;
-  const hash = createHash("sha256").update(code).digest("hex");
+  const hash = sha256Hex(code);
   // A content-addressed module URL lets a resumed render see edits without a stale CJS cache.
-  const scope = createHash("sha256").update(file).digest("hex");
+  const scope = sha256Hex(file);
   const scoped = Buffer.concat([Buffer.from(`// package ${scope}\n`), code]);
   const url = `data:text/javascript;base64,${scoped.toString("base64")}`;
   const loaded = await import(url) as { default?: Partial<CinemaSceneProgram> };

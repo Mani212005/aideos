@@ -8,6 +8,7 @@ import { acpDriver } from "./acpDriver";
 import { removeStaleAgyServerOnce } from "./agyMigration";
 import { runFailureHint, type RunAgent } from "./agents";
 import { claudeChatDriver } from "./claudeChatDriver";
+import { codexChatDriver } from "./codexChatDriver";
 import { connectionManager } from "./connections";
 import type { AgentAlternative } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
@@ -15,7 +16,7 @@ import { acpLaunchFor } from "./launchTable";
 import { oneShotDriver } from "./oneShotDriver";
 
 /** The makers with a driver of their own for a conversation. Any other one without an ACP row runs through the one-shot driver. */
-const CHAT_DRIVERS: Partial<Record<RunAgent, AgentDriver>> = { claude: claudeChatDriver };
+const CHAT_DRIVERS: Partial<Record<RunAgent, AgentDriver>> = { claude: claudeChatDriver, codex: codexChatDriver };
 
 /** What one turn needs: what the driver takes, without what this file works out itself. */
 interface SeatRunOptions extends Omit<DriverRunOptions, "claudeAuthMode"> {
@@ -41,9 +42,7 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
     if (note) onNote(note);
   }
   const claudeAuthMode = agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
-  const ran: RunOutcome = signal.aborted
-    ? { ok: false, stop: "cancelled", exitCode: null, output: "" }
-    : await driver.run({ ...turn, ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
+  const ran: RunOutcome = await driver.run({ ...turn, ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
   const cancelled = signal.aborted;
   const ok = ran.ok && !cancelled;
   if (!cancelled) {

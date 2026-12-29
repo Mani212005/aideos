@@ -1,6 +1,6 @@
 /**
- * File Description: Expect test of the pure timeline and caption results: the shot timeline (buildTimeline), the delivered length with its end card in each format (deliveryTimeline), and the caption placement defaults, bounds and clamping in each format, all compared with the reviewed output captured from the real functions in test_fixtures/expect/timeline/. A changed frame boundary, card length or caption limit shows up as one changed line in the diff.
- * Inputs and outputs: the synthetic scene film, the fixture canvas film with a narration length, and a fixed list of caption placements -> equality with test_fixtures/expect/timeline/*.json.
+ * File Description: Expect test of the pure timeline and caption results: the shot timeline (buildTimeline), the delivered length with its end card in each format (deliveryTimeline), and the caption placement defaults, bounds and clamping in each format, all compared with the reviewed output captured from the real functions in backend/testSupport/fixtures/expect/timeline/. A changed frame boundary, card length or caption limit shows up as one changed line in the diff.
+ * Inputs and outputs: the synthetic scene film, the fixture canvas film with a narration length, and a fixed list of caption placements -> equality with backend/testSupport/fixtures/expect/timeline/*.json.
  * Used by: npm test (found by glob), the CI unit job.
  */
 

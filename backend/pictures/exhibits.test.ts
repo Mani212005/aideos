@@ -9,7 +9,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { buildTimeline } from "../../src/dl/camera";
 import { buildDesign } from "../designSpec/build";
+import { prepareExhibitDesign } from "../designSpec/exhibits";
+import type { DesignSpec } from "../designSpec/spec";
+import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
 import { checkFilmDesign } from "../designCheck/designCheck";
 import { readFilm } from "../pipeline/filmStore";
 import { resolvePackageDir } from "../videoPackageLoader";
@@ -17,8 +21,9 @@ import type { Scene } from "../../src/dl/scene/types";
 import { compileScene } from "../../src/dl/scene/compile";
 import { stateMatrix } from "../designCheck/insetRegion";
 import { exhibitFiles, resolveExhibit, storeExhibit, type ExhibitSource } from "./exhibits";
-import { encodePng, sha256Hex } from "./png";
+import { encodePng } from "./png";
 import { paint } from "../testSupport/pictureFixtures";
+import { sha256Hex } from "../sha256";
 
 const SLUG = "pictures-stage";
 const SOURCE: ExhibitSource = { url: "https://example.com/release", owner: "Example Lab", capturedOn: "2026-12-01" };
@@ -230,4 +235,34 @@ test("owner decision T4 (2026-11-28): a credit that cannot be read inside the fr
   fs.writeFileSync(artFile, original.replace("Example Lab", "Someone Else"));
   const changed = checkFilmDesign(film).findings.filter((f) => f.rule === "provenance" && f.severity === "error");
   assert.match(JSON.stringify(changed), /source credit artwork is missing or has changed/);
+});
+
+test("owner wish (2026-12-27): a picture that names its shot is on screen from the first frame of that shot to its last, and in no other", (t) => {
+  withDesign(t, "held-orb", (design) => {
+    const { assets, clips } = design as { assets: Array<Record<string, unknown>>; clips: Array<{ id: string }> };
+    assets.find((asset) => asset.id === "orb")!.shot = "orb";
+    design.clips = clips.filter(({ id }) => id !== "orb-in");
+  });
+  const status = buildDesign(SLUG, "hand-built");
+  assert.equal(status.state, "passed", JSON.stringify(status.errors.concat(status.findings.map((f) => f.message))));
+  const film = readFilm(SLUG)!;
+  const shot = buildTimeline(film, film.voiceover?.durationSec).find((timed) => timed.shot.id === "orb")!;
+  const shown = compileScene(film.scene as unknown as Scene, { clockMs: 0 }).frames.flatMap(({ entities }, frame) => {
+    const opacity = entities.find((entity) => entity.entityId === "orb")?.elementStates?.orb?.opacity ?? 0;
+    assert.ok(opacity === 0 || opacity === 1, `frame ${frame} shows the picture at ${opacity}`);
+    return opacity ? [frame] : [];
+  });
+  assert.deepEqual([shown[0], shown[shown.length - 1], shown.length], [shot.from, shot.to - 1, shot.to - shot.from]);
+});
+
+test("a picture that names its shot is refused with opacity clips of its own or an unknown shot, and leaves a Short together with that shot", () => {
+  const spec = JSON.parse(fs.readFileSync(path.join(resolvePackageDir(SLUG), "design/design.json"), "utf8")) as DesignSpec;
+  const held = (shot: string, clips = spec.clips.filter(({ id }) => id !== "orb-in")) => ({ ...spec, clips, assets: spec.assets.map((asset) => (asset.id === "orb" ? { ...asset, shot } : asset)) }) as DesignSpec;
+  const film = readFilm(SLUG)!;
+  const timing = narrationTimingForFilm(film, []);
+  const prepare = (design: DesignSpec, collapsed?: Map<string, number>) => prepareExhibitDesign(resolvePackageDir(SLUG), SLUG, design, createCues(timing, film.fps, { collapsed }), film.fps).spec;
+  assert.throws(() => prepare(held("orb", spec.clips)), /"orb" names its shot "orb".*take out its opacity clips/);
+  assert.throws(() => prepare(held("nowhere")), /Picture "orb" in shot "nowhere"/);
+  const short = prepare(held("orb"), new Map([["orb", 10]]));
+  assert.ok(!short.assets.some(({ id }) => id === "orb") && !short.clips.some(({ asset }) => asset === "orb"));
 });

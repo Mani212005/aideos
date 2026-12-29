@@ -11,6 +11,7 @@ import { environment } from "../../env";
 import { execFileSyncBounded } from "../../proc";
 import type { TranscribedWord } from "../../transcribe";
 import { runAudio } from "./analyzeRoom";
+import { available } from "./fileCheck";
 import type { Span } from "./trimPlan";
 
 const resultSchema = z.object({ transcription: z.array(z.object({
@@ -18,16 +19,6 @@ const resultSchema = z.object({ transcription: z.array(z.object({
   offsets: z.object({ from: z.number(), to: z.number() }),
   tokens: z.array(z.object({ text: z.string(), t_dtw: z.number().optional() })).optional(),
 })) });
-
-// Look for a regular executable or a readable model, including symlinked Homebrew installations.
-function available(file: string, mode: number): boolean {
-  try {
-    fs.accessSync(file, mode);
-    return fs.statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
 
 // Prefer an explicit model, then the local recorder model, then other cached Whisper weights.
 export function cachedModel(home: string, override?: string): string | undefined {
@@ -94,19 +85,54 @@ export function localWhisperStatus(tool: "whisper-cli" | "whisper-server" = "whi
   return { binary, model };
 }
 
+// Hears 16 kHz files in one run of the recogniser and returns what it wrote about each; undefined for a file it wrote nothing about.
+function recognise(files: string[], { binary, model }: { binary: string; model: string }): unknown[] {
+  // DTW needs flash attention disabled. Other model families still provide word offsets via -ml 1.
+  const preset = path.basename(model).match(/^ggml-((?:tiny|base|small|medium)(?:\.en)?)(?:-q\w+)?\.bin$/)?.[1];
+  const alignment = preset ? ["-nfa", "-dtw", preset] : [];
+  execFileSyncBounded(binary, ["-m", model, ...files.flatMap((file) => ["-f", file]), "-ml", "1", "-sow", "-ojf",
+    ...alignment, "--prompt", "Um, uh, I, I think, um, that, that is, uh, well, hmm, a test."],
+    { stdio: ["ignore", "ignore", "pipe"], timeout: 600000 });
+  return files.map((file) => (fs.existsSync(`${file}.json`) ? JSON.parse(fs.readFileSync(`${file}.json`, "utf8")) as unknown : undefined));
+}
+
 // Do not invoke a real recognizer from tests or download models. Installed decoder errors propagate.
 export function localWhisper(wav: string, duration: number, silence: Span[]): TranscribedWord[] | undefined {
   const { binary, model } = localWhisperStatus();
   if (!binary || !model) return undefined;
-  const prefix = path.join(path.dirname(wav), "recognition");
-  runAudio(["-v", "error", "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", prefix + ".wav"]);
-  // DTW needs flash attention disabled. Other model families still provide word offsets via -ml 1.
-  const preset = path.basename(model).match(/^ggml-((?:tiny|base|small|medium)(?:\.en)?)(?:-q\w+)?\.bin$/)?.[1];
-  const alignment = preset ? ["-nfa", "-dtw", preset] : [];
-  execFileSyncBounded(binary, ["-m", model, "-f", prefix + ".wav", "-ml", "1", "-sow", "-ojf", "-of", prefix,
-    ...alignment, "--prompt", "Um, uh, I, I think, um, that, that is, uh, well, hmm, a test."],
-    { stdio: ["ignore", "ignore", "pipe"], timeout: 600000 });
-  const words = whisperWords(JSON.parse(fs.readFileSync(prefix + ".json", "utf8")), duration, silence);
+  const file = path.join(path.dirname(wav), "recognition.wav");
+  runAudio(["-v", "error", "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file]);
+  const words = whisperWords(recognise([file], { binary, model })[0], duration, silence);
   if (!words.length) throw new Error("Local Whisper returned no timed speech. Use --no-whisper for silence only.");
   return words;
+}
+
+/** A piece this long is a sentence or two: the recogniser writes a repeated word twice there, and still knows what it is about. */
+const PIECE_SEC = 12;
+/** A cut between two pieces needs a rest this long. */
+const PIECE_REST_SEC = 0.25;
+
+/** The stretches between rests in which a recording is heard piece by piece. */
+export function pieces(duration: number, pauses: Span[]): Span[] {
+  const cuts = [0];
+  for (const { start, end } of pauses) {
+    const middle = (start + end) / 2;
+    if (end - start >= PIECE_REST_SEC && middle - cuts[cuts.length - 1] >= PIECE_SEC && duration - middle >= 1) cuts.push(middle);
+  }
+  return cuts.map((start, i) => ({ start, end: cuts[i + 1] ?? duration }));
+}
+
+/** Hears a recording once more in short pieces, cut in its rests. A piece nothing was heard in gives no words. */
+export function hearInPieces(wav: string, duration: number, silence: Span[], pauses: Span[]): TranscribedWord[] {
+  const { binary, model } = localWhisperStatus(), parts = pieces(duration, pauses);
+  if (!binary || !model) return [];
+  const files = parts.map(({ start, end }, i) => {
+    const file = path.join(path.dirname(wav), `piece-${i}.wav`);
+    runAudio(["-v", "error", "-ss", String(start), "-to", String(end), "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file]);
+    return file;
+  });
+  return recognise(files, { binary, model }).flatMap((heard, i) => {
+    const { start, end } = parts[i], moved = silence.map((gap) => ({ start: gap.start - start, end: gap.end - start }));
+    return heard ? whisperWords(heard, end - start, moved).map((word) => ({ ...word, start: word.start + start, end: word.end + start })) : [];
+  });
 }

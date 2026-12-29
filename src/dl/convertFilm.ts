@@ -26,6 +26,7 @@ import {
   type VideoPayload,
 } from "./layeredSchema";
 import { computeShotStartTimes } from "./shotTiming";
+import { followCut } from "./scene/followCut";
 import { generateWordsFromFilm } from "./captionsParser";
 import { DEFAULT_PROJECT_ACCENT } from "../projectTheme";
 
@@ -49,16 +50,24 @@ export const CONVERTED_LAYER_IDS = {
   image: "layer-image-overlay",
 } as const;
 
-/** Lane ids that are only ever created on demand (never part of the always-present default set). */
-const ON_DEMAND_LAYER_IDS: readonly string[] = [
-  CONVERTED_LAYER_IDS.footage,
-  CONVERTED_LAYER_IDS.video,
-  CONVERTED_LAYER_IDS.text,
-  CONVERTED_LAYER_IDS.image,
-];
+/** Default lane settings added only when a clip needs them. */
+const ON_DEMAND_LAYERS = {
+  [CONVERTED_LAYER_IDS.footage]: { number: 5, label: "Footage Audio", height: 48 },
+  [CONVERTED_LAYER_IDS.video]: { number: 15, label: "Video Footage", height: 72 },
+  [CONVERTED_LAYER_IDS.text]: { number: 16, label: "Text Overlays", height: 48 },
+  [CONVERTED_LAYER_IDS.image]: { number: 17, label: "Image Overlays", height: 56 },
+};
+type OnDemandLayerId = keyof typeof ON_DEMAND_LAYERS;
+const ON_DEMAND_LAYER_IDS = Object.keys(ON_DEMAND_LAYERS) as OnDemandLayerId[];
+
+/** Creates a fresh lane so edits can change its number and flags. */
+export function defaultOnDemandLayer(id: OnDemandLayerId): Layer {
+  const { number, label, height } = ON_DEMAND_LAYERS[id];
+  return { id, number, label, locked: false, hidden: false, muted: false, height };
+}
 
 /** Resolve which audio lane a channel belongs on. */
-function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
+export function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
   if (channel === "music") return CONVERTED_LAYER_IDS.music;
   if (channel === "sfx") return CONVERTED_LAYER_IDS.sfx;
   if (channel === "external") return CONVERTED_LAYER_IDS.footage;
@@ -66,10 +75,34 @@ function layerIdForChannel(channel: AudioClip["channel"] | undefined): string {
 }
 
 /** Resolve which lane an overlay clip belongs on by default. */
-function layerIdForOverlayKind(kind: OverlayClip["kind"]): string {
+export function layerIdForOverlayKind(kind: OverlayClip["kind"]): string {
   if (kind === "image") return CONVERTED_LAYER_IDS.image;
   if (kind === "subtitle") return CONVERTED_LAYER_IDS.subtitles;
   return CONVERTED_LAYER_IDS.text;
+}
+
+/** Lane visibility and mute flags read from `film.layers` by preview and export alike. */
+export interface FilmLaneState {
+  hiddenIds: ReadonlySet<string>;
+  mutedIds: ReadonlySet<string>;
+  isHidden: (layerId: string) => boolean;
+  isMuted: (layerId: string) => boolean;
+}
+
+/** Returns the hidden and muted lane ids declared on a film (empty sets when no layers are saved). */
+export function filmLaneState(film: Pick<Film, "layers">): FilmLaneState {
+  const hiddenIds = new Set<string>();
+  const mutedIds = new Set<string>();
+  for (const layer of film.layers ?? []) {
+    if (layer.hidden) hiddenIds.add(layer.id);
+    if (layer.muted) mutedIds.add(layer.id);
+  }
+  return {
+    hiddenIds,
+    mutedIds,
+    isHidden: (layerId) => hiddenIds.has(layerId),
+    isMuted: (layerId) => mutedIds.has(layerId),
+  };
 }
 
 /** A subtitle clip whose id matches the pattern forward-conversion synthesizes from voiceover words. */
@@ -111,6 +144,16 @@ export function defaultTimelineLayers(): Layer[] {
   ];
 }
 
+// The library file a soundtrack item plays: its pinned copy when it has a checksum, else the item's name.
+function librarySrc(entry: { item: string; sha256?: string }): string {
+  return entry.sha256 ? soundtrackItemSrc(soundtrackItem(entry.item, entry.sha256)) : entry.item;
+}
+
+// The file a soundtrack effect plays.
+function effectSrc(effect: Soundtrack["sfx"][number]): string {
+  return effect.src || librarySrc(effect);
+}
+
 /**
  * Converts a legacy/generated Film manifest into an OpenShot-grade LayeredFilm.
  * When the film carries its own `layers` list that list is used verbatim, with any lane a clip
@@ -128,57 +171,10 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
   /** Guarantee a lane exists before a clip is routed onto it, appending a default when missing. */
   const ensureLayer = (layerId: string): string => {
     if (layers.some((l) => l.id === layerId)) return layerId;
-    const fallback = defaultTimelineLayers().find((l) => l.id === layerId);
+    const fallback = [...defaultTimelineLayers(), ...ON_DEMAND_LAYER_IDS.map(defaultOnDemandLayer)]
+      .find((l) => l.id === layerId);
     if (fallback) {
       layers.push(fallback);
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.footage) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.footage,
-        number: 5,
-        label: "Footage Audio",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 48,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.video) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.video,
-        number: 15,
-        label: "Video Footage",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 72,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.text) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.text,
-        number: 16,
-        label: "Text Overlays",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 48,
-      });
-      return layerId;
-    }
-    if (layerId === CONVERTED_LAYER_IDS.image) {
-      layers.push({
-        id: CONVERTED_LAYER_IDS.image,
-        number: 17,
-        label: "Image Overlays",
-        locked: false,
-        hidden: false,
-        muted: false,
-        height: 56,
-      });
       return layerId;
     }
     // A lane referenced by a clip but missing from the manifest falls back to the scenes lane.
@@ -201,6 +197,8 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
         position: ac.position,
         start: ac.start ?? 0,
         end: ac.end,
+        // Without the length of the recording, a voice that was only made shorter would look untouched and play in full after the next edit.
+        ...(ac.id === SPINE_CLIP_ID && film.voiceover?.src === ac.src ? { sourceDuration: film.voiceover.durationSec } : {}),
         kind: "audio",
         payload: {
           src: ac.src,
@@ -251,7 +249,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
           end: offsetSec + Math.max(0.01, toSec - fromSec),
           kind: "audio",
           payload: {
-            src: sec.src || (sec.sha256 ? soundtrackItemSrc(soundtrackItem(sec.item, sec.sha256)) : sec.item),
+            src: sec.src || librarySrc(sec),
             channel: "music",
             duckUnderVoiceover: sec.duckUnderVoiceover ?? true,
             role: sec.role,
@@ -300,7 +298,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
           end: SFX_CLIP_DURATION,
           kind: "audio",
           payload: {
-            src: sfx.src || (sfx.sha256 ? soundtrackItemSrc(soundtrackItem(sfx.item, sfx.sha256)) : sfx.item),
+            src: effectSrc(sfx),
             channel: "sfx",
             event: sfx.event,
             itemId: sfx.item,
@@ -345,7 +343,15 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
         end: vc.end,
         sourceDuration: vc.sourceDuration,
         kind: "video",
-        payload: { src: vc.src, width: vc.width, height: vc.height, speed: vc.speed },
+        payload: {
+          src: vc.src,
+          width: vc.width,
+          height: vc.height,
+          ...(vc.fit !== undefined ? { fit: vc.fit } : {}),
+          ...(vc.crop !== undefined ? { crop: vc.crop } : {}),
+          ...(vc.frame !== undefined ? { frame: vc.frame } : {}),
+          speed: vc.speed,
+        },
         linkedClipId: vc.linkedClipId ?? null,
         volume: vc.muted ? 0 : Math.min(2, Math.max(0, vc.volume ?? 1)),
         opacity: vc.opacity ?? 1,
@@ -385,10 +391,8 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
         cameraAngle: shot.cameraAngle,
         drift: shot.drift ?? false,
         zoom: shot.zoom ?? 1,
-        speed: shot.speed,
         scriptText: shot.scriptText,
         visualDirection: shot.visualDirection,
-        metaphor: shot.metaphor,
         blocks: shot.blocks || [],
       },
       opacity: 1,
@@ -428,6 +432,7 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
 
   return {
     id: film.id,
+    captionSize: film.captionSize,
     captionPlacement: film.captionPlacement,
     title: film.title,
     fps: film.fps,
@@ -477,26 +482,37 @@ function isSoundtrackSfxClip(clip: Clip): boolean {
   return /^clip-soundtrack-sfx-\d+$/.test(clip.id);
 }
 
+/** True when two layer definitions share every stored property. */
+function matchesLayer(a: Layer, b: Layer): boolean {
+  return (
+    a.number === b.number &&
+    a.label === b.label &&
+    a.locked === b.locked &&
+    a.hidden === b.hidden &&
+    a.muted === b.muted &&
+    a.height === b.height
+  );
+}
+
 /** True when a lane list is still exactly the derived default set, ignoring lane order. */
 function isDefaultLayerSet(layers: Layer[]): boolean {
   const defaults = defaultTimelineLayers();
   const byId = new Map(defaults.map((l) => [l.id, l]));
-  // Lanes created on demand (footage audio, video, text/image overlays) do not count as a user
-  // change: their presence only reflects that an import or an AI edit used them.
-  const meaningful = layers.filter((l) => !ON_DEMAND_LAYER_IDS.includes(l.id));
-  if (meaningful.length !== defaults.length) return false;
-  return meaningful.every((l) => {
+  const onDemandById = new Map<string, Layer>(ON_DEMAND_LAYER_IDS.map((id) => [id, defaultOnDemandLayer(id)]));
+  // Lanes created on demand (footage audio, video, text/image overlays) count as unchanged only
+  // while they keep their default properties; hiding, muting, locking or renaming one persists it.
+  let defaultCount = 0;
+  for (const l of layers) {
+    const onDemand = onDemandById.get(l.id);
+    if (onDemand) {
+      if (!matchesLayer(l, onDemand)) return false;
+      continue;
+    }
     const d = byId.get(l.id);
-    return (
-      d !== undefined &&
-      d.number === l.number &&
-      d.label === l.label &&
-      d.locked === l.locked &&
-      d.hidden === l.hidden &&
-      d.muted === l.muted &&
-      d.height === l.height
-    );
-  });
+    if (!d || !matchesLayer(l, d)) return false;
+    defaultCount += 1;
+  }
+  return defaultCount === defaults.length;
 }
 
 /**
@@ -539,10 +555,8 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       cameraAngle: p.cameraAngle,
       drift: p.drift,
       zoom: p.zoom,
-      speed: p.speed,
       scriptText: p.scriptText,
       visualDirection: p.visualDirection,
-      metaphor: p.metaphor,
       blocks: p.blocks,
     };
   });
@@ -595,6 +609,9 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             sourceDuration: c.sourceDuration,
             width: p.width,
             height: p.height,
+            ...(p.fit !== undefined ? { fit: p.fit } : {}),
+            ...(p.crop !== undefined ? { crop: p.crop } : {}),
+            ...(p.frame !== undefined ? { frame: p.frame } : {}),
             opacity: c.opacity ?? 1,
             volume: c.volume ?? 1,
             speed: p.speed,
@@ -640,6 +657,14 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       }))
     : undefined;
 
+  // Effects that nobody touched keep what only the scorer writes (`generated`), so AIDeos still knows them as its own.
+  const effects = sfxClips.filter(isSoundtrackSfxClip);
+  const before = base?.soundtrack?.sfx ?? [];
+  const effectsUntouched = effects.length === before.length && effects.every((c) => {
+    const was = before[Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1])], p = c.payload as AudioPayload | undefined;
+    return was && c.position === was.timeSec && (c.volume ?? 1) === (was.volume ?? 1) && p?.itemId === was.item && p.src === effectSrc(was) && (p.gainDb ?? 0) === (was.gainDb ?? 0);
+  });
+
   const soundtrack: Soundtrack | undefined = base?.soundtrack
     ? {
         ...base.soundtrack,
@@ -649,7 +674,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-music-section-(\d+)/.exec(c.id)?.[1]);
           const origSec = base.soundtrack?.sections[index];
-          const derivedSrc = origSec ? (origSec.sha256 ? soundtrackItemSrc(soundtrackItem(origSec.item, origSec.sha256)) : origSec.item) : undefined;
+          const derivedSrc = origSec ? librarySrc(origSec) : undefined;
           const keepSrc = origSec?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
           const sha256 = origSec?.sha256;
           return {
@@ -661,18 +686,17 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
             offsetSec: c.start,
             ...(origSec?.beatShiftFrames === undefined ? {} : { beatShiftFrames: origSec.beatShiftFrames }),
             crossfadeSec: p?.crossfadeSec ?? origSec?.crossfadeSec ?? 0,
-            ...(origSec?.sourceChannels === undefined ? {} : { sourceChannels: origSec.sourceChannels }),
             ...(keepSrc ? { src: p?.src } : {}),
             volume: c.volume ?? 1,
             duckUnderVoiceover: p?.duckUnderVoiceover ?? origSec?.duckUnderVoiceover ?? true,
           };
         }),
-        sfx: sfxClips.filter(isSoundtrackSfxClip).map((c) => {
+        sfx: effectsUntouched ? before : effects.map((c) => {
           const p = c.payload as AudioPayload | undefined;
           const itemIdentity = p?.itemId || p?.src || c.id;
           const index = Number(/^clip-soundtrack-sfx-(\d+)/.exec(c.id)?.[1]);
           const origSfx = base.soundtrack?.sfx[index];
-          const derivedSrc = origSfx ? (origSfx.sha256 ? soundtrackItemSrc(soundtrackItem(origSfx.item, origSfx.sha256)) : origSfx.item) : undefined;
+          const derivedSrc = origSfx ? librarySrc(origSfx) : undefined;
           const keepSrc = origSfx?.src !== undefined || (p?.src !== undefined && p.src !== derivedSrc);
           const sha256 = origSfx?.sha256;
           const event = p?.event || origSfx?.event;
@@ -692,6 +716,7 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
   const film: Film = {
     ...(base ?? {}),
     id: layeredFilm.id,
+    captionSize: layeredFilm.captionSize,
     captionPlacement: layeredFilm.captionPlacement,
     title: layeredFilm.title,
     fps: layeredFilm.fps as 24 | 30 | 60,
@@ -711,5 +736,5 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
     ...(sfx ? { sfx } : {}),
     ...(soundtrack ? { soundtrack } : {}),
   };
-  return keepEffectRules(film, base);
+  return keepEffectRules(base ? followCut(base, film) : film, base);
 }

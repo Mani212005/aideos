@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { areaOf, CREATIVE_AREAS, type CreativeArea, type ToolCard } from "../../src/toolbox/card";
 import { loadAudioLibrary } from "../audioLibrary/library";
-import { isLensRegistered } from "../cinema/lenses/registry";
+import { getLens } from "../cinema/lenses/registry";
 import { REPO_ROOT } from "../paths";
 import { answerToolboxQuestion, shortToolList, toolCards } from "./catalog";
 
@@ -39,7 +39,7 @@ function cardsIn(value: unknown): ToolCard[] {
 test("owner rule 2026-12-25: every lens, card table and library sound is in the toolbox", async () => {
   const lensDir = path.join(REPO_ROOT, "backend/cinema/lenses");
   for (const entry of fs.readdirSync(lensDir, { withFileTypes: true }).filter((item) => item.isDirectory())) {
-    assert.ok(isLensRegistered(entry.name), `the lens "${entry.name}" is not registered, so the toolbox does not list it`);
+    assert.ok(ids.has(getLens(entry.name).descriptor.card.id), `the lens "${entry.name}" has no card in the toolbox`);
   }
   for (const file of [...filesEndingIn("src", ".cards.ts"), ...filesEndingIn("backend", ".cards.ts")]) {
     for (const card of cardsIn(Object.values(await import(file)))) {
@@ -76,6 +76,7 @@ test("owner rule 2026-12-25: the short list stays short, and details come on req
   for (const folded of ["parchment", "ranked-chances", "noir-grain"]) assert.ok(list.includes(folded), `${folded} is hidden inside its family`);
   const [music, one, horror] = ["music", "light/dots", "horror"].map((question) => answerToolboxQuestion(question, cards));
   assert.match(music, /music\/mk-615 - Tapis/);
+  assert.doesNotMatch(music, /with one of its roles|change at chapter cuts/);
   assert.match(one, /Good for: .*\n {2}Not for: .*\n {2}Use: /);
   assert.match(horror, /ending\/last-image/);
   assert.throws(() => answerToolboxQuestion("no-such-tool", cards), /Areas: look, light/);

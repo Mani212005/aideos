@@ -12,8 +12,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { journey, decodeFrame } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
@@ -204,19 +203,14 @@ function brightBounds(
 journey(
   "J13 captions: move resize scope lock undo reset reload and preview/export in Wide and Reel",
   async (ctx) => {
-    const chrome = findChromeBinary();
-    if (!chrome) {
-      if (process.env.AIDEOS_SMOKE_REQUIRED === "1")
-        throw new Error("Chrome required for caption placement");
-      return;
-    }
+    const chrome = chromeForJourney("caption placement");
+    if (!chrome) return;
     const produced = await runProduction({
       slug: SLUG,
       title: "Caption journey",
       script: SCRIPT,
       ttsBackend: "vcd",
       design: "templates",
-      broll: false,
       skipAgent: true,
       stopAfter: "design",
       deviceCaller: null,
@@ -254,6 +248,8 @@ journey(
         `document.querySelector('[data-film-preview]')`,
         "late mounted player",
       );
+      // Owner decision 2026-12-27: the calm timeline comes first; its frame counter and "Go to end" are in the one to edit by hand.
+      await page.clickButton("Edit by hand", { exact: true });
       await page.waitFor(
         `document.querySelector('audio')?.readyState >= 2`,
         "narration ready",
@@ -328,6 +324,7 @@ journey(
         assert.ok(resolveCaptionPlacement(film(), format).y < before.y);
         assert.equal(film().shots[0].captionPlacement?.[format], undefined, "a drag never writes a shot-only position");
         await page.clickButton("Undo");
+        await page.confirmUndo();
         await saved(page);
         assert.equal(resolveCaptionPlacement(film(), format).y, before.y);
         await page.drag("[data-caption-object]", 0, moveDy);

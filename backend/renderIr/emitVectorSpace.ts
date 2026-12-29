@@ -1,9 +1,10 @@
 /**
  * File Description: Lowers the VectorSpace device (src/dl/devices.tsx `VectorSpace`, native serif slice) to one generated SVG asset in the device's own 520 x 320 units and the element tracks that animate it, for an svg node in the Render IR `/8` overlay. The asset carries the L-shaped axes, the points with their italic-serif labels, the one labelled arrow (a line drawn on by its dash offset, its head dot and its serif label shown once the draw passes 85%) and the mono axis labels. Chrome draws the arrow with `pathLength={1}`: the asset dashes it by its real length and offsets it by that length times `1 - EXPO(p)`, the same visible fraction. Pure: no I/O.
  * Inputs and outputs: a VectorSpace block, the theme colours, the device's sweep and the svg element's box in device units -> the SVG text (clipped to that box, as Chrome clips an svg element), its element ids and the element tracks.
- * Used by: backend/renderIr/emit.ts (the device of a text card or an inset panel).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitSvgDevices.ts (the device of a text card or an inset panel).
  */
 
+import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";
 import { EXPO } from "../../src/dl/motion";
 import { linearKeyframes } from "./irValues";
 import type { Keyframe } from "./schema";
@@ -43,17 +44,7 @@ export interface VectorSpaceElementTrack {
 export function vectorSpaceProblem(block: VectorSpaceBlock): string | undefined {
   const texts = [block.xLabel, block.yLabel, block.arrow?.label, ...block.points.map((p) => p.label)].filter((t): t is string => t !== undefined);
   const bad = texts.find((t) => !/^[\x20-\x7e]*$/.test(t));
-  return bad === undefined ? undefined : `VectorSpace label ${JSON.stringify(bad)} holds a character outside printable ASCII, which is not measured against Chrome`;
-}
-
-/** Escapes text for an SVG text node. */
-function escapeText(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** Escapes a value for a double-quoted SVG attribute. */
-function escapeAttr(value: string): string {
-  return escapeText(value).replace(/"/g, "&quot;");
+  return bad === undefined ? undefined : `VectorSpace label ${JSON.stringify(bad)} holds a character outside printable ASCII, which is not supported`;
 }
 
 /** A number as it prints in an SVG attribute without float noise. */
@@ -70,15 +61,15 @@ export function vectorSpaceAsset(block: VectorSpaceBlock, colours: VectorSpaceCo
   const H = VECTOR_SPACE_HEIGHT;
   const px = (x: number) => PAD.l + x * (W - PAD.l - PAD.r);
   const py = (y: number) => H - PAD.b - y * (H - PAD.t - PAD.b);
-  const mono = escapeAttr(colours.mono);
-  const serif = escapeAttr(colours.serif);
+  const mono = escapeXmlAttr(colours.mono);
+  const serif = escapeXmlAttr(colours.serif);
   const elementIds = ["vs-axes"];
   const parts: string[] = [`<path id="vs-axes" d="M${PAD.l} ${PAD.t} V${H - PAD.b} H${W - PAD.r}" fill="none" stroke="${colours.axes}" stroke-width="1"/>`];
   block.points.forEach((pt, i) => {
     parts.push(`<circle id="vs-point-${i}" cx="${n(px(pt.x))}" cy="${n(py(pt.y))}" r="3" fill="${colours.point}"/>`);
     elementIds.push(`vs-point-${i}`);
     if (pt.label) {
-      parts.push(`<text id="vs-point-label-${i}" x="${n(px(pt.x) + 8)}" y="${n(py(pt.y) - 7)}" font-family="${serif}" font-size="14" fill="${colours.muted}">${escapeText(pt.label)}</text>`);
+      parts.push(`<text id="vs-point-label-${i}" x="${n(px(pt.x) + 8)}" y="${n(py(pt.y) - 7)}" font-family="${serif}" font-size="14" fill="${colours.muted}">${escapeXmlText(pt.label)}</text>`);
       elementIds.push(`vs-point-label-${i}`);
     }
   });
@@ -93,7 +84,7 @@ export function vectorSpaceAsset(block: VectorSpaceBlock, colours: VectorSpaceCo
     parts.push(
       `<path id="vs-arrow" d="M${n(px(a.x))} ${n(py(a.y))} L${n(px(b.x))} ${n(py(b.y))}" fill="none" stroke="${colours.accent}" stroke-width="2" stroke-dasharray="${n(dash)} ${n(2 * dash)}" stroke-dashoffset="${n(dash)}"/>`,
       `<circle id="vs-head" cx="${n(px(b.x))}" cy="${n(py(b.y))}" r="4.5" fill="${colours.accent}"/>`,
-      `<text id="vs-arrow-label" x="${n(px(b.x) + 9)}" y="${n(py(b.y) - 9)}" font-family="${serif}" font-size="16" fill="${colours.accent}">${escapeText(block.arrow.label)}</text>`,
+      `<text id="vs-arrow-label" x="${n(px(b.x) + 9)}" y="${n(py(b.y) - 9)}" font-family="${serif}" font-size="16" fill="${colours.accent}">${escapeXmlText(block.arrow.label)}</text>`,
     );
     elementIds.push("vs-arrow", "vs-head", "vs-arrow-label");
     tracks.push(
@@ -103,11 +94,11 @@ export function vectorSpaceAsset(block: VectorSpaceBlock, colours: VectorSpaceCo
     );
   }
   if (block.xLabel) {
-    parts.push(`<text id="vs-x-label" x="${PAD.l}" y="${H - 12}" font-family="${mono}" font-size="11" fill="${colours.faint}">${escapeText(block.xLabel)}</text>`);
+    parts.push(`<text id="vs-x-label" x="${PAD.l}" y="${H - 12}" font-family="${mono}" font-size="11" fill="${colours.faint}">${escapeXmlText(block.xLabel)}</text>`);
     elementIds.push("vs-x-label");
   }
   if (block.yLabel) {
-    parts.push(`<text id="vs-y-label" x="${PAD.l - 6}" y="${PAD.t + 2}" font-family="${mono}" font-size="11" fill="${colours.faint}" text-anchor="end">${escapeText(block.yLabel)}</text>`);
+    parts.push(`<text id="vs-y-label" x="${PAD.l - 6}" y="${PAD.t + 2}" font-family="${mono}" font-size="11" fill="${colours.faint}" text-anchor="end">${escapeXmlText(block.yLabel)}</text>`);
     elementIds.push("vs-y-label");
   }
   const svg = [

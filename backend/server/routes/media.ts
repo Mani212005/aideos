@@ -1,13 +1,13 @@
 /**
  * File Description: The Studio's media routes: example artwork under /examples/, package files under /videos/, retimed audio under /.tmp_audio/, waveform peaks, the public/media list and upload, and the audio library preview.
  * Inputs and outputs: Incoming HTTP requests -> streamed files with byte ranges, JSON replies, or false when the request is not one of these (or is a /videos/ or /.tmp_audio/ file that does not exist, which goes on to the next handler).
- * Used by: editor/vite.config.ts.
+ * Used by: backend/server/studioServer.ts.
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveAudioSourcePath } from "../../audio";
+import { resolveAudioSourcePath } from "../../audioRetime";
 import { fetchAudioItem, getAudioItemFilename, loadAudioLibrary, verifyAudioItem } from "../../audioLibrary/library";
 import { probeDuration } from "../../media/probe";
 import { storeUploadedMedia } from "../../media/uploadStore";
@@ -88,21 +88,15 @@ export function handleMediaRoute(req: IncomingMessage, res: ServerResponse, url:
       sendJson(res, 400, { error: 'src parameter is required' });
       return true;
     }
-    let resolvedPath: string;
-    try {
-      resolvedPath = resolveAudioSourcePath(src);
-    } catch (err) {
-      console.error('[audio/peaks] Error extracting audio peaks:', err);
-      sendJson(res, 500, { error: (err as Error | null)?.message || 'Failed to extract audio peaks' });
-      return true;
-    }
     const peakCount = Math.max(10, Math.min(5000, Number.isFinite(points) ? points : 100));
-    void extractAudioPeaksAsync(resolvedPath, peakCount)
-      .then((peaksData) => sendJson(res, 200, peaksData))
-      .catch((err: unknown) => {
+    void (async () => {
+      try {
+        sendJson(res, 200, await extractAudioPeaksAsync(resolveAudioSourcePath(src), peakCount));
+      } catch (err) {
         console.error('[audio/peaks] Error extracting audio peaks:', err);
-        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to extract audio peaks' });
-      });
+        sendJson(res, 500, { error: (err as Error | null)?.message || 'Failed to extract audio peaks' });
+      }
+    })();
     return true;
   }
 

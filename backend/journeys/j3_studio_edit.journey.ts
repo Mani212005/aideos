@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { journey } from "./harness";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
@@ -22,26 +22,17 @@ import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "./playerFrames";
+import { LOAD_BALANCER_SCREENPLAY } from "../testSupport/loadBalancerScreenplay";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
 
-const ROOT = path.resolve(__dirname, "../..");
 const AI_SLUG = "journey-ai-edit";
 const NEW_SLUG = "journey-new-project";
 const NEW_ACCENT = "#ff5500";
-const SCRIPT = [
-  "## 0:00 - Idea",
-  "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
-  "[VISUAL] A row of servers",
-  "## 0:10 - Check",
-  "[NARRATION] Every few seconds it asks each server whether it is healthy, and it stops sending work to any server that stays silent.",
-  "[VISUAL] A heartbeat line",
-].join("\n");
 
-/** Runs `body` against a live studio on a throwaway videos folder, then restores the env, the generated shadows and the processes. */
+/** Runs `body` against a live studio on a throwaway videos folder, then restores the environment and stops the processes. */
 async function withStudio(
-  slugs: string[],
   body: (studio: { page: StudioPage; url: string; videosDir: string; serverLog: () => string }) => Promise<void>,
   cwd?: string,
 ): Promise<void> {
@@ -58,7 +49,7 @@ async function withStudio(
   let page: StudioPage | undefined;
   try {
     const { runFixtureProduction: runProduction } = await import("../testSupport/fixtureProduction");
-    const produced = await runProduction({ script: SCRIPT, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null });
+    const produced = await runProduction({ script: LOAD_BALANCER_SCREENPLAY, title: "Journey studio", slug: AI_SLUG, ttsBackend: "vcd", design: "templates", skipAgent: true, stopAfter: "design", deviceCaller: null });
     assert.equal(produced.status, "stopped", `could not prepare the journey film: ${produced.status} ${produced.warnings.join("; ")}`);
     server = await startEditor(videosDir, cwd);
     page = await StudioPage.open(chrome);
@@ -66,7 +57,6 @@ async function withStudio(
   } finally {
     await page?.close();
     server?.stop();
-    for (const slug of slugs) fs.rmSync(path.join(ROOT, "src/dl/films", `${slug}.ts`), { force: true });
     if (envBefore === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
     else process.env.AIDEOS_VIDEOS_DIR = envBefore;
     fs.rmSync(videosDir, { recursive: true, force: true });
@@ -79,6 +69,12 @@ async function openProject(page: StudioPage, url: string, slug: string, stage: s
   await page.eval(`localStorage.setItem('aideos_active_film_id', ${JSON.stringify(slug)})`);
   await page.goto(`${url}#${stage}`);
   await page.reload();
+}
+
+/** Opens the timeline to edit by hand (owner decision 2026-12-27: the calm timeline comes first, cutting by hand is one press away). */
+async function editByHand(page: StudioPage): Promise<void> {
+  await page.waitFor(`document.querySelector('[data-testid="calm-timeline"]')`, "the calm timeline");
+  await page.clickButton("Edit by hand", { exact: true });
 }
 
 /** Fails with every browser error and dev-server error seen, so a journey that "passed" through a swallowed exception cannot. */
@@ -94,7 +90,7 @@ async function waitForSaved(page: StudioPage): Promise<void> {
 }
 
 journey("J3 studio: Look keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     await openProject(page, url, AI_SLUG, "look");
     await page.waitFor(`document.querySelector('select[aria-label="Shot"]')`, "the Look shot selector");
     const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
@@ -113,7 +109,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
   const calls = installFakeClaude(path.join(ctx.workDir, "bin"));
   const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "bin"));
   try {
-    await withStudio([AI_SLUG], async ({ page, url, videosDir, serverLog }) => {
+    await withStudio(async ({ page, url, videosDir, serverLog }) => {
       const filmFile = path.join(videosDir, AI_SLUG, "film.json");
       const accentOnDisk = () => (JSON.parse(fs.readFileSync(filmFile, "utf8")) as { accent: string }).accent.toLowerCase();
       const accentBefore = accentOnDisk();
@@ -156,6 +152,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
       assert.ok(score >= PREVIEW_SSIM_MIN, `the reloaded preview does not match the native export of the edited film (SSIM ${score}, under ${PREVIEW_SSIM_MIN})`);
 
       await page.eval(`[...${card}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Undo').click()`);
+      await page.confirmUndo();
       await page.waitFor(panelSays("Undone. The film is as it was before."), "the undo to be confirmed");
       assert.equal(accentOnDisk(), accentBefore, "the undo did not reach film.json");
       assertNoErrors(page, serverLog());
@@ -174,7 +171,7 @@ journey("J3 studio: a message to Claude changes the film, survives a reload, and
 });
 
 journey("J3 studio: the film is always whole, as large as the space allows, with its controls under it and nothing over it", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     type Box = { left: number; top: number; right: number; bottom: number };
     const boxOf = (selector: string) => page.eval<Box>(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(document.querySelector('${selector}').getBoundingClientRect())`);
     const PICTURE = "[data-film-picture]";
@@ -263,7 +260,7 @@ journey("J3 studio: the film is always whole, as large as the space allows, with
 });
 
 journey("J3 studio: deleting a scene of a film with sound effects saves, and so does every edit after it", async () => {
-  await withStudio([AI_SLUG], async ({ page, url }) => {
+  await withStudio(async ({ page, url }) => {
     // The owner's film had an effect on its end card; the first scene's place stays empty after the delete, so the end card does not move.
     const stored = readFilm(AI_SLUG)!;
     // The first scene in two halves: the film stays long enough without one of them, and as long as its voice before that.
@@ -278,6 +275,7 @@ journey("J3 studio: deleting a scene of a film with sound effects saves, and so 
     assert.ok(scenes > 1, "the fixture film needs a scene to lose");
 
     await openProject(page, url, AI_SLUG, "cut");
+    await editByHand(page);
     await page.waitFor(`document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]')`, "the scenes on the timeline");
     await waitForSaved(page);
     const at = await page.eval<{ x: number; y: number }>(`(({ left, top }) => ({ x: left + 12, y: top + 8 }))(document.querySelector('[data-lane-id="layer-animation-main"] [data-clip-id]').getBoundingClientRect())`);
@@ -299,7 +297,7 @@ journey("J3 studio: deleting a scene of a film with sound effects saves, and so 
 });
 
 journey("J3 studio: a film is picked by its title and picture, opens as a film with its own address, and shows the scene that is chosen", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     await page.goto(`${url}#films`);
     const card = `document.querySelector('[data-testid="films-home"] [data-film="${AI_SLUG}"]')`;
     await page.waitFor(`${card}?.innerText.includes("Journey studio")`, "the film by its title");
@@ -325,6 +323,7 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the picture again");
 
     // Choosing the second scene moves the film to it; the scenes are named by number and first words.
+    await editByHand(page);
     const second = `document.querySelectorAll('[data-lane-id="layer-animation-main"] [data-clip-id]')[1]`;
     await page.waitFor(second, "the second scene on the timeline");
     assert.match(await page.eval<string>(`${second}.getAttribute("aria-label")`), /^2\. \w/);
@@ -336,8 +335,10 @@ journey("J3 studio: a film is picked by its title and picture, opens as a film w
   });
 });
 
-journey("J3 studio: a new project's script saves to disk and is still there after a reload", async () => {
-  await withStudio([AI_SLUG, NEW_SLUG], async ({ page, url, videosDir, serverLog }) => {
+journey("J3 studio: a new project's script saves to disk and is still there after a reload", async (ctx) => {
+  // Without any maker the owner starts by hand. With one, Start gives the film to the team, and a real maker would work on it.
+  const realMakersBack = onlyFakeClaude(path.join(ctx.workDir, "nobody"));
+  await withStudio(async ({ page, url, videosDir, serverLog }) => {
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
 
@@ -372,11 +373,11 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
     await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')`, "the story after reload");
     await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]').value.includes('A cache keeps recent answers')`, "the saved story to be shown after reload");
     assertNoErrors(page, serverLog());
-  });
+  }).finally(realMakersBack);
 });
 
 journey("J3 studio: the story takes no input until the stored script has loaded, then replaces it cleanly", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, serverLog }) => {
+  await withStudio(async ({ page, url, serverLog }) => {
     // The stored script's answer is held in flight, which is what a slow or loaded server looks like to a user.
     const releaseScript = await page.hold("GET", `/api/scripts/${AI_SLUG}`);
     await openProject(page, url, AI_SLUG, "script");
@@ -396,7 +397,7 @@ journey("J3 studio: the story takes no input until the stored script has loaded,
 });
 
 journey("J3 studio: an edit made while the connection is down saves itself when the connection returns", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+  await withStudio(async ({ page, url, videosDir }) => {
     const filmFile = path.join(videosDir, AI_SLUG, "film.json");
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
@@ -404,6 +405,7 @@ journey("J3 studio: an edit made while the connection is down saves itself when 
     const before = fs.readFileSync(filmFile, "utf8");
     const connection = (offline: boolean) => page.send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 
+    await editByHand(page);
     await page.send("Network.enable");
     await connection(true);
     await page.key("End");
@@ -427,12 +429,13 @@ journey("J3 studio: an edit made while the connection is down saves itself when 
 });
 
 journey("J3 studio: an edit made just before the page closes is saved", async () => {
-  await withStudio([AI_SLUG], async ({ page, url, videosDir }) => {
+  await withStudio(async ({ page, url, videosDir }) => {
     const filmFile = path.join(videosDir, AI_SLUG, "film.json");
     await openProject(page, url, AI_SLUG, "cut");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "the preview to show the film");
     await waitForSaved(page);
     const before = fs.readFileSync(filmFile, "utf8");
+    await editByHand(page);
     await page.key("End");
     for (let i = 0; i < 3; i++) await page.key("ArrowLeft", { shift: true });
     await page.key("s");

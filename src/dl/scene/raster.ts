@@ -1,7 +1,7 @@
 /**
- * File Description: The pure rules of a picture asset (`EnvironmentAsset.raster`, the illustrated stage's plate and generated objects) that both renderers, the scene validator and the design build share: where a picture's file may live, its one animatable element id, the box it draws in its asset's local space and the checks on its declared size and pin. Pure: no Node imports, so the Remotion bundle, the emitter and the validators all read the same rules.
- * Inputs and outputs: an environment asset or its raster source -> its element ids, drawn box and the problems with its declaration.
- * Used by: src/dl/scene/SceneView.tsx, src/dl/scene/compile.ts, src/dl/scene/validateScene.ts, backend/scene/validateSceneNode.ts, backend/scene/loadSceneAssets.ts, backend/renderIr/emit.ts, backend/designCheck/*.
+ * File Description: The pure rules of a picture asset (`EnvironmentAsset.raster`, the illustrated stage's plate and generated objects) that the emitter, the scene validator and the design build share: where a picture's file may live, its one animatable element id and the checks on its declared size and pin. Pure: no Node imports, so the emitter and the validators all read the same rules.
+ * Inputs and outputs: an environment asset or its raster source -> its element ids and the problems with its declaration.
+ * Used by: src/dl/scene/compile.ts, src/dl/scene/validateScene.ts, backend/scene/validateSceneNode.ts, backend/scene/loadSceneAssets.ts, backend/renderIr/emitSupport.ts, backend/renderIr/emitStageArt.ts, backend/designCheck/*.
  */
 
 import type { EnvironmentAsset, RasterSource } from "./types";
@@ -15,11 +15,6 @@ export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 /** The element ids a picture asset declares: the picture itself, named by the asset id. */
 export function rasterElementIds(asset: Pick<EnvironmentAsset, "assetId">): string[] {
   return [asset.assetId];
-}
-
-/** The box a picture draws in its asset's local space: centred on the origin, one unit per pixel. */
-export function rasterBox(raster: Pick<RasterSource, "width" | "height">): { x: number; y: number; w: number; h: number } {
-  return { x: -raster.width / 2, y: -raster.height / 2, w: raster.width, h: raster.height };
 }
 
 /** Every problem with a picture declaration (path, size and pin), as sentences naming the asset. */

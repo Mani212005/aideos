@@ -15,10 +15,14 @@ import { declareRights, RIGHTS_LOG_FILE } from "../assets/rights";
 import { retireAsset } from "../assets/store";
 import { assetFiles } from "../assets/schema";
 import { readFilm } from "../pipeline/filmStore";
-import { makeClip, makeTransparentPng } from "../testSupport/assetFixtures";
+import { getVideosDir } from "../videoPackageLoader";
+import { buildDesign } from "../designSpec/build";
+import { isFootageHeroShot } from "../renderIr/emitFootage";
+import { nativeSupport } from "../renderIr/emitSupport";
+import { makeClip, makeTransparentPng, refusedWith } from "../testSupport/assetFixtures";
 import { filmFrom, insetSources } from "../testSupport/fixtureFilms";
-import { sha256Hex } from "../pictures/png";
 import { addClip, ClipRefusal, clipTakeSchema, listClipTakes, pinClipTake } from "./clips";
+import { sha256Hex } from "../sha256";
 
 const SHOT = "hook-1";
 
@@ -38,17 +42,6 @@ const film = (t: test.TestContext) => filmFrom(t, "sample-explainer", "clips");
 function clip(name: string, size: [number, number]): { file: string; sha256: string } {
   const file = makeClip(work, `${name}.mp4`, { size, seconds: 1 });
   return { file, sha256: sha256Hex(fs.readFileSync(file)) };
-}
-
-// Awaits a call that must be refused and returns the refusal.
-async function refused(promise: Promise<unknown>): Promise<ClipRefusal> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof ClipRefusal, `expected a ClipRefusal, got ${error instanceof Error ? error.stack : String(error)}`);
-    return error;
-  }
-  throw new assert.AssertionError({ message: "expected the call to be refused" });
 }
 
 test("a handed-over clip is stored byte for byte with its prompt, tool, model, seed, take and sha256", async (t) => {
@@ -141,7 +134,7 @@ test("handing a different file over for a take number that is taken is refused a
   const filmBefore = JSON.stringify(readFilm(id));
   const assetsBefore = fs.readdirSync(path.join(pkg, "assets")).sort();
 
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "second", tool: "t", take: 1 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "second", tool: "t", take: 1 }));
   assert.equal(refusal.code, "take-conflict");
   assert.match(refusal.message, new RegExp(`take 1 .* already holds a different clip \\(sha256 ${a.sha256}\\).*${b.sha256}`));
   assert.deepEqual(fs.readFileSync(path.join(pkg, "clips", SHOT, "take-1.json")), recordBefore);
@@ -157,7 +150,7 @@ test("a file whose sha256 is not the one the hand-over expected is refused befor
   const { id, pkg } = film(t);
   const a = clip("m1", [160, 90]);
   const b = clip("m2", [162, 90]);
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "p", tool: "t", sha256: a.sha256 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: b.file, prompt: "p", tool: "t", sha256: a.sha256 }));
   assert.equal(refusal.code, "sha-mismatch");
   assert.match(refusal.message, new RegExp(`${b.sha256}.*${a.sha256}`));
   assert.equal(fs.existsSync(path.join(pkg, "assets")), false, "nothing was stored");
@@ -170,7 +163,7 @@ test("the same bytes are never two takes", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("d1", [160, 90]);
   await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 1 });
-  const refusal = await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 2 }));
+  const refusal = await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 2 }));
   assert.equal(refusal.code, "duplicate-bytes");
   const same = await addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t" });
   assert.equal(same.created, false, "with no take given the same clip is take 1 again");
@@ -180,13 +173,13 @@ test("the same bytes are never two takes", async (t) => {
 test("a shot the film does not have, an image, a missing tool or prompt, a bad take and an unknown take are refused with their reasons", async (t) => {
   const { id, pkg } = film(t);
   const a = clip("r1", [160, 90]);
-  assert.equal((await refused(addClip(pkg, id, { shot: "no-such-shot", file: a.file, prompt: "p", tool: "t" }))).code, "no-shot");
-  assert.equal((await refused(addClip(pkg, id, { shot: "../escape", file: a.file, prompt: "p", tool: "t" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: makeTransparentPng(work, "still.png"), prompt: "p", tool: "t" }))).code, "not-a-video");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "  ", tool: "t" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "" }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 0 }))).code, "bad-input");
-  assert.equal((await refused(addClip(pkg, id, { shot: SHOT, file: path.join(work, "absent.mp4"), prompt: "p", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: "no-such-shot", file: a.file, prompt: "p", tool: "t" }))).code, "no-shot");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: "../escape", file: a.file, prompt: "p", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: makeTransparentPng(work, "still.png"), prompt: "p", tool: "t" }))).code, "not-a-video");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "  ", tool: "t" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "" }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: a.file, prompt: "p", tool: "t", take: 0 }))).code, "bad-input");
+  assert.equal((await refusedWith(ClipRefusal, addClip(pkg, id, { shot: SHOT, file: path.join(work, "absent.mp4"), prompt: "p", tool: "t" }))).code, "bad-input");
   await assert.rejects(pinClipTake(pkg, id, SHOT, 7), (error) => error instanceof ClipRefusal && error.code === "unknown-take");
   assert.equal(fs.existsSync(path.join(pkg, "clips")), false, "no refusal left a record");
 });
@@ -215,4 +208,55 @@ test("a hand-over whose pin is refused still stores the take, reports it unpinne
   assert.equal(list.pinnedTake, null);
   assert.equal(fs.existsSync(path.join(pkg, "clips", "conv-2", "pin.json")), false, "no pin was written");
   assert.deepEqual(fs.readFileSync(path.join(pkg, "film.json")), filmBefore, "film.json is unchanged");
+});
+
+test("aideos design build keeps active pinned clip takes, upgrades stage:none to a native footage hero, respects design.json shot block overrides, and notes retired pins", async (t) => {
+  const id = `clips-design-build-${process.pid}`;
+  const pkg = path.join(getVideosDir(), id);
+  fs.cpSync(path.resolve(__dirname, "../testSupport/fixtures/packages/pictures-stage"), pkg, { recursive: true });
+  t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));
+  const filmFile = path.join(pkg, "film.json");
+  fs.writeFileSync(filmFile, fs.readFileSync(filmFile, "utf8").split("pictures-stage").join(id));
+  const initial = buildDesign(id, "hand-built");
+  assert.equal(initial.state, "passed", initial.errors.join("\n"));
+
+  const one = await addClip(pkg, id, { shot: "orb", file: clip("db1", [160, 90]).file, prompt: "first orb clip", tool: "codex-video", pin: true });
+  const masterOf = (assetId: string) => `videos/${id}/assets/${assetId}/master.mp4`;
+  const afterPin = readFilm(id)!.shots.find((s) => s.id === "orb")!;
+  assert.equal(afterPin.stage, "frame", "pinning onto a stage:none shot upgrades it to stage:frame");
+  assert.equal(isFootageHeroShot(afterPin), true);
+
+  // Even without unedited-film.json and after editing design.json, buildDesign re-applies clips/orb/pin.json.
+  fs.rmSync(path.join(pkg, "design/unedited-film.json"), { force: true });
+  const designFile = path.join(pkg, "design/design.json");
+  const spec = JSON.parse(fs.readFileSync(designFile, "utf8")) as { brief: { concept: string }; shots?: Record<string, { blocks: unknown[] }> };
+  spec.brief.concept = "Updated concept after pinning take 1";
+  fs.writeFileSync(designFile, JSON.stringify(spec, null, 2));
+  const rebuilt = buildDesign(id, "hand-built");
+  assert.equal(rebuilt.state, "passed", rebuilt.errors.join("\n"));
+  assert.deepEqual(insetSources(id, "orb"), [masterOf(one.take.assetId)]);
+  assert.equal(readFilm(id)!.shots.find((s) => s.id === "orb")!.stage, "frame");
+  assert.deepEqual(nativeSupport(readFilm(id)!, "long"), [], "rebuilt film with pinned clip renders natively");
+
+  // Re-pinning take 2 and rebuilding keeps take 2.
+  const two = await addClip(pkg, id, { shot: "orb", file: clip("db2", [162, 90]).file, prompt: "second orb clip", tool: "codex-video", pin: true });
+  spec.brief.concept = "Updated concept after pinning take 2";
+  fs.writeFileSync(designFile, JSON.stringify(spec, null, 2));
+  assert.equal(buildDesign(id, "hand-built").state, "passed");
+  assert.deepEqual(insetSources(id, "orb"), [masterOf(two.take.assetId)]);
+
+  // Retiring the pinned asset causes buildDesign to skip the pin and record a note.
+  retireAsset(pkg, two.take.assetId);
+  const afterRetire = buildDesign(id, "hand-built");
+  assert.equal(afterRetire.state, "passed");
+  assert.match((afterRetire.notes ?? []).join("\n"), /skipped pinned take 2 on shot "orb": asset retired/);
+
+  // Explicit spec.shots[shot].blocks override takes precedence over an active pin.
+  await pinClipTake(pkg, id, "orb", 1);
+  spec.shots = { orb: { blocks: [{ c: "TextReveal", text: "Explicit headline", size: "headline" }] } };
+  fs.writeFileSync(designFile, JSON.stringify(spec, null, 2));
+  const overridden = buildDesign(id, "hand-built", { replace: ["scene orb (what it shows)"] });
+  assert.equal(overridden.state, "passed", overridden.errors.join("\n"));
+  assert.deepEqual(insetSources(id, "orb"), []);
+  assert.equal(readFilm(id)!.shots.find((s) => s.id === "orb")!.blocks[0]?.c, "TextReveal");
 });

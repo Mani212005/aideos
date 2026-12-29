@@ -1,7 +1,7 @@
 // File Description: the opening of the front page: a small red house at night, painted live, that opens like a dollhouse to show the crew, and lights up when the film is done.
 // Inputs and outputs: scroll, pointer, typed letters, pictures and example films -> the moving picture behind the headlines.
 // Used by: editor/front/index.html.
-import { T, $, stage, run, ask, film, load, play, pause, seek, moment, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
+import { T, V, $, stage, run, ask, film, load, play, pause, seek, moment, tex, mouse, ramp, lerp, clamp, rnd, calm } from './kit.js';
 import { films, pictures } from './assets.js';
 import { crew } from './crew.js';
 import { page } from './page.js';
@@ -9,10 +9,10 @@ import { outside } from './outside.js';
 import { flight } from './flight.js';
 import { picture } from './picture.js';
 import { starFilm } from './starFilm.js';
-import { V, DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
+import { DOOR, WIN, EYE, LAMP, NB, bulbs, L, NOISE, OUT, VS, crook, paint } from './paint.js';
 const pg = page();
 if (!document.documentElement.classList.contains('flat')) {
-  const s = stage({ dpr: 1.5 });
+  const s = stage();
   s.r.domElement.addEventListener('webglcontextlost', () => document.documentElement.classList.add('flat'));
   const r = s.r;
   const sc = new T.Scene();
@@ -26,7 +26,7 @@ if (!document.documentElement.classList.contains('flat')) {
   const LAST = AT.rooms + AT.step * 6;
   // What happens to the example idea in each room.
   const WAVE = '00976686399667557665442034666185565641346623';
-  const bars = (s, f = (x) => x) => [...s].map((h, i) => `<i style="height:${8 + f(+h, i) * 10}%"></i>`).join('');
+  const bars = (s) => [...s].map((h) => `<i style="height:${8 + +h * 10}%"></i>`).join('');
   const LINE = 'Air bounces blue the most.';
   const words = LINE.split(' ')
     .map((w, i) => `<b style="--i:${i}">${w}</b>`)
@@ -57,7 +57,7 @@ if (!document.documentElement.classList.contains('flat')) {
     new T.ShaderMaterial({
       glslVersion: T.GLSL3,
       depthWrite: false,
-      uniforms: { ...L, id: { value: 0 }, sm: { value: V(0, 0) } },
+      uniforms: { ...L, id: { value: 0 } },
       vertexShader: VS,
       fragmentShader: `${OUT}uniform float time;
 uniform vec3 fl;${NOISE}
@@ -131,7 +131,7 @@ float rg=${h.toFixed(2)}+(fb(vec2(x*2.,.5))-.45)*${(i === 2 ? 2.2 : 8.5).toFixed
 if(P.y>rg)discard;
 float d=rg-P.y,w=fb(P.xy*vec2(.8,1.1)+${sd}),sl=fb(vec2(P.x*.9+P.y*.7,P.y*1.5)+${sd});
 vec3 c=mix(vec3(${a}),vec3(.07,.17,.46),smoothstep(0.,6.,d)*.6);
-float sn=smoothstep(.47,.53,sl+.16-d*.10)*step(.0,1.);
+float sn=smoothstep(.47,.53,sl+.16-d*.10);
 c=mix(c,vec3(${b}),sn*.85);
 c*=.72+.5*w;
 c*=1.-.35*smoothstep(.16,.0,d);
@@ -182,7 +182,6 @@ c*=mix(.42,1.,ao);`,
   FR.add(GLOW);
   const H = new T.Group();
   H.position.set(3.1, 0, 0);
-  H.rotation.y = 0.0;
   sc.add(H);
   {
     const w = 2.3;
@@ -221,8 +220,7 @@ float show=smoothstep(.60,.68,fb(P.xy*1.15+11.));
 br=show*step(.42,max(bf.x*.92,bf.y));
 c=mix(c,c*vec3(.62,.42,.40),br);
 c=mix(c,c*vec3(1.16,.86,.72),show*.35);
-c*=1.-.34*smoothstep(1.15,.42,P.y+.35*(w-.5));
-c*=1.-.35*smoothstep(.35,.0,abs(P.x-3.1)*.72+P.y-4.86)*0.;`;
+c*=1.-.34*smoothstep(1.15,.42,P.y+.35*(w-.5));`;
     add(new T.ShapeGeometry(sh, 24), paint(RED2, RED, { side: T.DoubleSide, body: plaster }), 3.1, 0, 0, FR);
     add(new T.PlaneGeometry(3.2, 2.8), paint(RED, '#9c2a28', { side: T.DoubleSide }), -w, b + 1.4, -1.6, H).rotation.y = -Math.PI / 2;
     add(new T.PlaneGeometry(3.2, 2.8), paint(RED, '#9c2a28', { side: T.DoubleSide }), w, b + 1.4, -1.6, H).rotation.y = Math.PI / 2;
@@ -505,7 +503,6 @@ o0=vec4(vec3(.30,.42,.80),a*.62);
 o1=vec4(0.);
 }`,
     });
-    m.blending = T.NormalBlending;
     const o = add(new T.PlaneGeometry(1, 1), m, 0, 0, -1.4);
     o.renderOrder = 5;
     smoke.push(o);
@@ -649,8 +646,8 @@ o1=vec4(0.);
   const aim = V(0, 0);
   const bw0 = bulbs.map((b) => b.clone());
   // Handwritten notes stay with the thing they belong to.
-  const tag = (cls, html, el = 'span') => {
-    const e = document.createElement(el);
+  const tag = (cls, html) => {
+    const e = document.createElement('span');
     e.className = 'nt ' + cls;
     e.innerHTML = html;
     $('.stage').append(e);
@@ -729,27 +726,20 @@ o1=vec4(0.);
     (on ? nightEl : stageEl).prepend(r.domElement);
   };
   const c0m = new T.PerspectiveCamera(36, 1, 0.1, 90);
-  pg.chimney = () => {
-    const v = KEY[0][1];
+  // Where a point of the scene lands, in pixels, when the camera stands at a stop of the opening.
+  const seen = (stop, point) => {
+    const v = stop[1];
     c0m.aspect = s.W / s.H;
     c0m.updateProjectionMatrix();
     c0m.position.set(v[0], v[1], v[2]);
     c0m.lookAt(v[3], v[4], v[5]);
     c0m.updateMatrixWorld();
-    const q = V(4.25, 5.62, -1.5).project(c0m);
+    const q = point.project(c0m);
     return [(q.x * 0.5 + 0.5) * s.W, (0.5 - q.y * 0.5) * s.H];
   };
+  pg.chimney = () => seen(KEY[0], V(4.25, 5.62, -1.5));
   // The door of the house as it stands in the last picture of the opening: the thread of light starts there.
-  pg.door = () => {
-    const v = KEY.at(-1)[1];
-    c0m.aspect = s.W / s.H;
-    c0m.updateProjectionMatrix();
-    c0m.position.set(v[0], v[1], v[2]);
-    c0m.lookAt(v[3], v[4], v[5]);
-    c0m.updateMatrixWorld();
-    const q = V(DOOR[0] + 0.05, 0.6, 0.05).project(c0m);
-    return [(q.x * 0.5 + 0.5) * s.W, (0.5 - q.y * 0.5) * s.H];
-  };
+  pg.door = () => seen(KEY.at(-1), V(DOOR[0] + 0.05, 0.6, 0.05));
   s.onfit(() => pg.refresh());
   // He comes home: from where he was on the page into the room, then he swims to his bowl himself.
   pg.landed = (x, y) => {
@@ -900,8 +890,6 @@ o1=vec4(0.);
       }
       if (!pond.out) {
         CR.swim(aim, sz, look, t, dt, { ...o, held });
-      }
-      if (!pond.out) {
         CR.eyes(mx * (p < 0.5 ? 1 : 0.4), my);
       }
     }
@@ -913,8 +901,7 @@ o1=vec4(0.);
     const live = so > 0.002;
     pc.style.opacity = so;
     pc.style.visibility = live ? 'visible' : 'hidden';
-    const big = big0;
-    const now = live ? 1 + (big > 0) : 0;
+    const now = live ? 1 + (big0 > 0) : 0;
     if (now !== playing) {
       const [a, b] = pv;
       if (now === 2) {
@@ -925,8 +912,8 @@ o1=vec4(0.);
       [a, b].forEach((v, i) => (now === i + 1 ? play(v) : pause(v)));
       playing = now;
     }
-    pv[1].style.opacity = big;
-    $('.ask3').classList.toggle('done', big > 0.5);
+    pv[1].style.opacity = big0;
+    $('.ask3').classList.toggle('done', big0 > 0.5);
     // The stars become the film, and its light falls on the house.
     const roll = p > AT.studio + 0.7;
     if (roll !== rolling) {

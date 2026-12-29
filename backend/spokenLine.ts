@@ -1,7 +1,7 @@
 /**
  * File Description: Changes one spoken line of a finished film. It says beforehand what would happen, and then only that line is spoken again: by the film's own computer voice, or by the owner when the film plays their recording, which no computer voice ever replaces. The rest of the narration stays as it was, and captions, pictures and cuts move along with every edit kept.
  * Inputs and outputs: a film id, the line as it is and the new words -> what will change; and on the owner's word the new narration, script, captions and film, or the script line that waits for their recording.
- * Used by: backend/mcp/chatTools.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts.
+ * Used by: backend/mcp/wordTools.ts, backend/team/scriptStop.ts, backend/studioChat/chat.ts, backend/preview/voiceBoothRoutes.ts.
  */
 
 import fs from "node:fs";
@@ -10,19 +10,21 @@ import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { produceAudioPipeline, publishOwnNarration, writeNarrationTimings, type ProduceAudioResult } from "./audio";
-import { pacedVoice, readNarrationVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
+import { buildDesign, buildFaults } from "./designSpec/build";
+import { filmNarrationVoice, pacedVoice, voiceOptions, type LineSynthesizer, type NarrationVoice } from "./endCard/voice";
 import { respeakFilm, RespeakError, respokenSpan, type Respoken, type SpokenTrack } from "./filmRespeak";
 import { writeJsonAtomic } from "./fsAtomic";
 import { readScriptText, writeScriptWithLog } from "./narrationLog";
 import { linesToRecord, ownNarration, ownVoiceState } from "./ownVoice";
 import { decodeWav, distributeWordTimings, type SegmentAudioInfo, type TimedWord } from "./pcm";
-import { readBaseFilm, readStoredFilm, readUneditedFilm, writeFilm } from "./pipeline/filmStore";
-import { changeScriptLine, scriptLines } from "./storyScript";
+import { isHandEdited, packageDir, readBaseFilm, readPackageFilm, readStoredFilm, readUneditedFilm, undoFilm, writeFilm, type StoredFilm } from "./pipeline/filmStore";
+import { heardLines } from "./pipeline/recordedNarration";
+import { changeScriptLine, oneLine, scriptLines } from "./storyScript";
 import type { SpokenLinePlan } from "./studioChat/types";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { resampleLinear } from "./voiceLines";
 import { floatToPcm16, pcm16ToWav, wavDataChunk } from "./voiceSynthesis";
-import { changeVoice } from "./voiceVersions";
+import { changeVoice, followDesign } from "./voiceVersions";
 
 /** Where the changed line is in the film. */
 export interface SpokenAt {
@@ -31,9 +33,20 @@ export interface SpokenAt {
   toSec: number;
 }
 
-const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
-const tokensOf = (text: string): string[] => plain(text).split(" ").filter(Boolean);
+const tokensOf = (text: string): string[] => oneLine(text).split(" ").filter(Boolean);
 const wordText = (word: TimedWord): string => word.punctuated_word ?? word.word;
+
+/** Whether a film has a voice already, made or recorded, so that its words can no longer change without it. */
+export function hasVoice(filmId: string): boolean {
+  const pkgDir = packageDir(filmId);
+  return Boolean(readPackageFilm(filmId)?.voiceover) || fs.existsSync(path.join(pkgDir, "voiceover.wav")) || ownVoiceState(pkgDir) !== null;
+}
+
+/** The lines of the script that the voice of a film does not say. */
+export function unspokenLines(filmId: string): string[] {
+  const pkgDir = packageDir(filmId), lines = scriptLines(readScriptText(pkgDir)), heard = heardLines(pkgDir, lines);
+  return lines.filter((_, i) => !heard[i]).map((line) => oneLine(stripSpokenMarkup(line)));
+}
 
 // The film with its folder, its spoken lines and its timed words; a film that has none of them cannot change one line.
 function open(filmId: string) {
@@ -58,13 +71,13 @@ type OpenFilm = ReturnType<typeof open>;
 
 // The place of a line in the script.
 function indexOfLine({ lines }: OpenFilm, said: string): number {
-  const same = (line: string) => [line, stripSpokenMarkup(line)].some((text) => plain(text) === plain(said));
+  const same = (line: string) => [line, stripSpokenMarkup(line)].some((text) => oneLine(text) === oneLine(said));
   const at = lines.flatMap((line, i) => (same(line) ? [i] : []));
   if (at.length === 1) return at[0];
   if (at.length > 1) throw new RespeakError("The film says this line more than once, so it is not clear which one to change.");
-  const part = lines.filter((line) => plain(stripSpokenMarkup(line)).toLowerCase().includes(plain(said).toLowerCase()));
+  const part = lines.filter((line) => oneLine(stripSpokenMarkup(line)).toLowerCase().includes(oneLine(said).toLowerCase()));
   throw new RespeakError(part.length > 0
-    ? `Give the whole line. ${part.slice(0, 3).map((line) => `The film says: "${plain(stripSpokenMarkup(line))}"`).join(" ")}`
+    ? `Give the whole line. ${part.slice(0, 3).map((line) => `The film says: "${oneLine(stripSpokenMarkup(line))}"`).join(" ")}`
     : "No line of the film says exactly that. Read script.md and give the line as it is there.");
 }
 
@@ -81,7 +94,7 @@ function wordsOfLine({ lines, words }: OpenFilm, index: number): { first: number
 
 // The changed line as the scenes of the film write it, with or without its pronunciation marks.
 function linePair(film: Film, before: string, after: string): { before: string; after: string } | null {
-  const holds = (text: string) => film.shots.some((shot) => plain(shot.scriptText ?? "").includes(plain(text)));
+  const holds = (text: string) => film.shots.some((shot) => oneLine(shot.scriptText ?? "").includes(oneLine(text)));
   if (holds(before)) return { before, after };
   const shown = stripSpokenMarkup(before);
   return holds(shown) ? { before: shown, after: stripSpokenMarkup(after) } : null;
@@ -96,10 +109,7 @@ function scriptWith(pkgDir: string, index: number, text: string): string {
 
 /** The voice that speaks a film with a computer voice, or the reason why it cannot say one more line. */
 function computerVoice({ film, pkgDir }: OpenFilm): NarrationVoice {
-  const chosen = film.voiceover?.voice, recorded = readNarrationVoice(pkgDir);
-  // A voice chosen in the Studio is named in the film; narration.json may still tell of the one before it.
-  const voice = chosen?.startsWith("kokoro-") ? { backend: "kokoro" as const, voice: chosen.slice("kokoro-".length), speed: null }
-    : !chosen || (chosen.startsWith("vcd-") && recorded?.backend === "vcd") ? recorded : null;
+  const voice = filmNarrationVoice(film, pkgDir);
   if (!voice) throw new RespeakError("The voice of this film cannot speak a single line. Change the words in the script and generate the whole voice again.");
   const paced = pacedVoice(voice, film.production);
   const language = film.voiceover?.language;
@@ -133,12 +143,31 @@ function moveAlong(film: Film, respoken: Respoken): { film: Film; uneditedFilm?:
   return { film: respeakFilm(film, respoken), ...(uneditedFilm ? { uneditedFilm } : {}), ...(baseFilm ? { baseFilm } : {}) };
 }
 
+// Whether the design of a film builds; a film without one has nothing that could break.
+function designProblem(filmId: string, pkgDir: string): string | null {
+  if (!fs.existsSync(path.join(pkgDir, "design/design.json"))) return null;
+  const status = buildDesign(filmId, "agent", { checkOnly: true });
+  return status.state === "passed" || status.clashes?.length ? null : buildFaults(status).join("\n");
+}
+
+/** Writes a film that follows a new line, with its design on the new words. A design that built before and does not build with them any more would stop every later change, so then the film goes back and the line is refused. */
+function writeAlong(stored: StoredFilm, { film, ...others }: ReturnType<typeof moveAlong>, pkgDir: string, builtBefore: boolean): Film {
+  followDesign(pkgDir, stored.film, film);
+  const handEdited = isHandEdited(film.id);
+  const written = writeFilm(film.id, film, { owner: false, baseRev: stored.rev, ...others });
+  const problem = builtBefore ? designProblem(film.id, pkgDir) : null;
+  if (problem === null) return written;
+  undoFilm(film.id, { text: stored.text!, handEdited }, readStoredFilm(film.id)!.rev);
+  console.error(`[spoken line] The design of ${film.id} does not build with the new line:\n${problem}`);
+  throw new RespeakError("The pictures of this film cannot follow the new line, so nothing in the film was changed. Words closer to the old ones may work.");
+}
+
 /** Says what changing a line would do. Nothing is written; a line that cannot be changed is refused with the reason. */
 export function planSpokenLine(filmId: string, said: string, text: string): SpokenLinePlan {
   const now = open(filmId);
   const index = indexOfLine(now, said);
-  const [before, after] = [now.lines[index], plain(text)];
-  if (!after || plain(before) === after) throw new RespeakError("The new line says the same as the old one.");
+  const [before, after] = [now.lines[index], oneLine(text)];
+  if (!after || oneLine(before) === after) throw new RespeakError("The new line says the same as the old one.");
   scriptWith(now.pkgDir, index, after);
   const pair = linePair(now.film, before, after);
   if (!pair) throw new RespeakError("No scene of the film has this line as its words, so it cannot be changed by itself.");
@@ -201,8 +230,8 @@ function recordWith(pkgDir: string, now: OpenFilm, index: number, text: string, 
   } catch {
     return null;
   }
-  const shown = now.lines.map((line) => plain(stripSpokenMarkup(line)));
-  if (!Array.isArray(record.segments) || plain(record.segments.map((segment) => segment.text).join(" ")) !== shown.join(" ")) return null;
+  const shown = now.lines.map((line) => oneLine(stripSpokenMarkup(line)));
+  if (!Array.isArray(record.segments) || oneLine(record.segments.map((segment) => segment.text).join(" ")) !== shown.join(" ")) return null;
   const by = track.totalSec - now.totalSec;
   // A line too short for a scene of its own shares a segment with its neighbour.
   let line = 0, word = 0;
@@ -210,16 +239,16 @@ function recordWith(pkgDir: string, now: OpenFilm, index: number, text: string, 
   const segments = record.segments.map((segment, i): SegmentAudioInfo => {
     const held: string[] = [];
     let mine = false;
-    while (line < shown.length && plain(held.join(" ")) !== plain(segment.text)) {
+    while (line < shown.length && oneLine(held.join(" ")) !== oneLine(segment.text)) {
       mine ||= line === index;
       held.push(shown[line]);
       line += 1;
     }
     if (mine) changed = i;
-    const next = mine ? held.map((one, k) => (line - held.length + k === index ? plain(stripSpokenMarkup(text)) : one)).join(" ") : segment.text;
+    const next = mine ? held.map((one, k) => (line - held.length + k === index ? oneLine(stripSpokenMarkup(text)) : one)).join(" ") : segment.text;
     const startOffset = segment.startOffset + (changed >= 0 && i > changed ? by : 0), duration = segment.duration + (mine ? by : 0);
     const words = track.words.slice(word, word += tokensOf(next).length).map((one) => ({ word: one.word, punctuated_word: wordText(one), start: Number((one.start - startOffset).toFixed(3)), end: Number((one.end - startOffset).toFixed(3)) }));
-    return { ...segment, text: next, duration, startOffset, words, ...(mine ? { utterances: [{ start: 0, end: duration, transcript: next }] } : {}) };
+    return { ...segment, text: next, duration, startOffset, words };
   });
   // The film's check stands only while the new line passed it too.
   const { pronunciationCheck } = spoken;
@@ -257,15 +286,15 @@ export async function speakLine(
     const script = scriptWith(now.pkgDir, index, change.after);
     const pair = linePair(now.film, now.lines[index], change.after) ?? change;
     const respoken: Respoken = { before: now, after: track, lines: [pair], version: Date.now().toString() };
-    const { film, ...others } = moveAlong(now.film, respoken);
+    const along = moveAlong(now.film, respoken), builds = designProblem(filmId, now.pkgDir) === null;
     const record = recordWith(now.pkgDir, now, index, change.after, track, spoken);
     beforeWriting();
-    return whereNow(changeVoice(now.pkgDir, now.film, [{ before: now.lines[index], after: plain(change.after) }], () => {
+    return whereNow(changeVoice(now.pkgDir, now.film, [{ before: now.lines[index], after: oneLine(change.after) }], () => {
       replaceVoice(now.pkgDir, wav);
       writeNarrationTimings(now.pkgDir, [...track.words]);
       if (record) writeJsonAtomic(path.join(now.pkgDir, "narration.json"), record);
       writeScriptWithLog(now.pkgDir, script);
-      return writeFilm(filmId, film, { owner: false, baseRev: now.stored.rev, ...others });
+      return writeAlong(now.stored, along, now.pkgDir, builds);
     }), respoken);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -294,7 +323,7 @@ export function waitForRecording(filmId: string, change: { before: string; after
 export function stopWaiting(filmId: string, change: { before: string; after: string }): void {
   const pkgDir = resolvePackageDir(filmId);
   const lines = scriptLines(readScriptText(pkgDir));
-  const index = lines.findIndex((line) => plain(stripSpokenMarkup(line)) === plain(change.after));
+  const index = lines.findIndex((line) => oneLine(stripSpokenMarkup(line)) === oneLine(change.after));
   // Somebody changed the line again meanwhile: theirs stays.
   if (index >= 0) writeScriptWithLog(pkgDir, scriptWith(pkgDir, index, change.before));
 }
@@ -302,6 +331,7 @@ export function stopWaiting(filmId: string, change: { before: string; after: str
 /**
  * Puts the owner's newest recording of single lines into a film that their recording already speaks, and moves the film along.
  * Null when the film was spoken by another voice before, or its lines are not the same ones: such a film is timed anew.
+ * A line the film cannot take is refused; the recording stays in the Voice Booth.
  */
 export function respeakFromRecording(filmId: string, texts: readonly string[] = scriptLines(readScriptText(resolvePackageDir(filmId))), beforeReplacing: () => void = () => {}): { narration: ProduceAudioResult; at: SpokenAt } | null {
   const pkgDir = resolvePackageDir(filmId), stored = readStoredFilm(filmId);
@@ -317,14 +347,19 @@ export function respeakFromRecording(filmId: string, texts: readonly string[] = 
   const respoken: Respoken = {
     before: { words: earlier.words, totalSec: earlier.totalAudioDuration },
     after: { words: next.words, totalSec: next.totalSec },
-    lines: next.segments.flatMap(({ text }, i) => (plain(text) === plain(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
+    lines: next.segments.flatMap(({ text }, i) => (oneLine(text) === oneLine(earlier.segments[i].text) ? [] : [{ before: earlier.segments[i].text, after: text }])),
     version: Date.now().toString(),
   };
-  const { film, ...others } = moveAlong(stored.film, respoken);
-  let narration!: ProduceAudioResult;
-  const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
-    narration = publishOwnNarration(pkgDir, texts, beforeReplacing);
-    return film === stored.film ? film : writeFilm(filmId, film, { owner: false, baseRev: stored.rev, ...others });
-  });
-  return { narration, at: whereNow(written, respoken) };
+  try {
+    const along = moveAlong(stored.film, respoken), builds = designProblem(filmId, pkgDir) === null;
+    let narration!: ProduceAudioResult;
+    const written = changeVoice(pkgDir, stored.film, respoken.lines, () => {
+      narration = publishOwnNarration(pkgDir, texts, beforeReplacing);
+      return along.film === stored.film ? along.film : writeAlong(stored, along, pkgDir, builds);
+    });
+    return { narration, at: whereNow(written, respoken) };
+  } catch (error) {
+    if (error instanceof RespeakError) throw new RespeakError(`${error.message} Your recording is kept in the Voice Booth.`);
+    throw error;
+  }
 }

@@ -16,7 +16,7 @@
 | `native/` | the Rust renderer, encoder and document loader |
 | `editor/` | the Studio, a React app served by Vite with the API as middleware, and the [front page](../editor/front/README.md) in `editor/front/` |
 | `examples/` | small films that open on a fresh clone |
-| `test_fixtures/` | everything tests need. Tests never read `videos/` |
+| `backend/testSupport/fixtures/` | everything tests need. Tests never read `videos/` |
 
 A film flows one way: script, narration with word times, look plan, design, `film.json`, render document, frames, video. Narration sets the time; nothing later moves it.
 

@@ -1,5 +1,5 @@
 /**
- * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, a flat plate for the ground rule, and the committed word picture for the no-text rule). `writeFixturePictures` stores each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite test_fixtures/packages/pictures-stage/ and test_fixtures/packages/picture-callouts/ visuals/generated/.
+ * File Description: Tiny synthetic pictures for the illustrated stage's tests and its fixture packages, drawn pixel by pixel in code (never generated art, never an image service): a dark plate with a faint accent grid, an accent orb on a transparent background, a neutral chip, a lens (steel ring, dark glass, glowing core) for the worked example of SVG callouts on a picture, and the cases the picture rules must catch (strong colour off the accent, a busy plate, a flat plate for the ground rule, and the committed word picture for the no-text rule). `writeFixturePictures` stores each fixture film's pictures in a package through the real picture cache, with a fixed date so the files are byte for byte reproducible; run this file to rewrite backend/testSupport/fixtures/packages/pictures-stage/ and backend/testSupport/fixtures/packages/picture-callouts/ visuals/generated/.
  * Inputs and outputs: nothing, or a package directory -> RGBA images, PNG bytes and the stored records of the fixture pictures.
  * Used by: backend/pictures/*.test.ts, backend/designCheck/pictures.test.ts, backend/journeys/pictures_stage.journey.ts, and by hand to refresh the fixture packages.
  */
@@ -8,9 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type test from "node:test";
-import { encodePng, sha256Hex, type RgbaImage } from "../pictures/png";
+import { encodePng, type RgbaImage } from "../pictures/png";
 import { storePicture, type PictureRecord, type PictureRequest } from "../pictures/cache";
 import { filmFrom } from "./fixtureFilms";
+import { sha256Hex } from "../sha256";
 
 /** Paints an image from a function of its pixel centre, returning [r, g, b, a] 0 to 255. */
 export function paint(width: number, height: number, at: (x: number, y: number) => [number, number, number, number]): RgbaImage {
@@ -105,8 +106,8 @@ export function busyPlatePicture(): RgbaImage {
   });
 }
 
-/** A case the no-text rule must catch: the word SIGNAL in Geist Bold drawn by the native renderer (test_fixtures/pictures/README.md). */
-export const TEXT_PICTURE_FIXTURE = path.resolve(__dirname, "../../test_fixtures/pictures/text-signal.png");
+/** A case the no-text rule must catch: the word SIGNAL in Geist Bold drawn by the native renderer (backend/testSupport/fixtures/pictures/README.md). */
+export const TEXT_PICTURE_FIXTURE = path.resolve(__dirname, "./fixtures/pictures/text-signal.png");
 
 /** The fixture film's style paragraph, tool label and pictures, as its design.json declares them. */
 export const PICTURES_STAGE = {
@@ -160,7 +161,7 @@ export function pngFile(t: test.TestContext, draw: "orb" | "chip" | "plate"): { 
 
 // Rewrites the committed fixture pictures when run directly, printing each pin for design.json.
 if (typeof require !== "undefined" && require.main === module) {
-  const fixtures = path.resolve(__dirname, "../../test_fixtures/packages");
+  const fixtures = path.resolve(__dirname, "./fixtures/packages");
   for (const [slug, fixture] of [["pictures-stage", PICTURES_STAGE], ["picture-callouts", PICTURE_CALLOUTS]] as const) {
     for (const [id, record] of Object.entries(writeFixturePictures(path.join(fixtures, slug), fixture))) console.log(`${slug} ${id}: visuals/generated/${record.fingerprint}.png sha256 ${record.sha256} (${record.width} x ${record.height})`);
   }

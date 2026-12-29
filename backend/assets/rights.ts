@@ -4,16 +4,16 @@
  * Used by: backend/assets/cli.ts (`aideos assets add --rights` and `aideos assets rights`), backend/assets/rightsGate.ts, backend/assets/rightsOutputs.ts, the rights tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { AssetRefusal } from "./limits";
-import { assetIdSchema, GREEN_BASES, singleLine, type AssetRecord } from "./schema";
+import { assetIdSchema, GREEN_BASES, RIGHTS_CLASSES, singleLine, type AssetRecord } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentFacesConsent } from "./vision";
+import { sha256Hex } from "../sha256";
 
 /** The schema tag every rights log line carries. */
 export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
@@ -22,7 +22,6 @@ export const RIGHTS_ENTRY_SCHEMA = "aideos.rights-entry/1";
 export const RIGHTS_LOG_FILE = "assets/rights-log.jsonl";
 
 /** The rights states of an asset. Only `blocked`, which a person marks, keeps an asset out of a film; `unknown` is an asset nobody said anything about. */
-export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
 
 /** The hash a log's first line chains to. */
@@ -106,8 +105,7 @@ function defaultDeclarer(): string {
 /** Checks a typed rights class and refuses anything else with a reason that lists them. */
 export function parseRightsClass(value: unknown): RightsClass {
   if ((RIGHTS_CLASSES as readonly unknown[]).includes(value)) return value as RightsClass;
-  const word = typeof value === "string" ? value : String(value);
-  throw new AssetRefusal("bad-rights", `"${word}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
+  throw new AssetRefusal("bad-rights", `"${String(value)}" is not a rights class. Use one of: ${CLASS_LIST} (own: the owner made it; green: licensed on the green list; unknown: nothing declared; blocked: never renders)`);
 }
 
 /** Validates a declaration and turns it into the fields a log line carries (class, reason, source, by, via). Throws a `bad-rights` refusal that names what is missing. */
@@ -132,10 +130,6 @@ export function parseDeclaration(declaration: RightsDeclaration): Pick<RightsEnt
   return { class: state, reason: reason.data, source, by: by.data, via: declaration.via ?? "cli" };
 }
 
-/** The sha256 hex of a string, used to chain log lines. */
-function lineHash(line: string): string {
-  return crypto.createHash("sha256").update(line).digest("hex");
-}
 
 /** What reading a log found: the lines that verify, and the first problem when a line does not. */
 export interface RightsLog {
@@ -165,7 +159,7 @@ export function readRightsLog(pkg: string): RightsLog {
     if (entry.seq !== index + 1) return { entries, problem: `${where} is numbered ${entry.seq}, expected ${index + 1} (a line was removed or moved)` };
     if (entry.prev !== previous) return { entries, problem: `${where} does not follow the line before it (the log was edited)` };
     entries.push(entry);
-    previous = lineHash(lines[index]);
+    previous = sha256Hex(lines[index]);
   }
   return { entries, problem: null };
 }
@@ -243,7 +237,7 @@ export function declareRights(pkg: string, assetId: string, declaration: RightsD
       assetId,
       sha256: record.sha256,
       ...fields,
-      prev: lastLine === null ? GENESIS : lineHash(lastLine),
+      prev: lastLine === null ? GENESIS : sha256Hex(lastLine),
     });
     fs.appendFileSync(rightsLogPath(pkg), `${JSON.stringify(entry)}\n`, { flag: "a" });
     return { entry, changed: true, record: writeRecordCopy(pkg, assetId, entry) };

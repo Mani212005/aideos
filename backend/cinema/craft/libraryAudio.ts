@@ -25,7 +25,7 @@ export interface CinemaSoundAssets {
   effects: CinemaEffectEvent[];
   /** One line for every planned sound (music or effect) the audio cache could not supply. */
   warnings: string[];
-  /** The library music decoded from its source offset through the film's end (null for the synth score). */
+  /** The library music decoded from its source offset through the film's end (null when no cached library track fits). */
   musicClip: StereoTrack | null;
   /** Decoded heads of the effect items the plan uses, keyed by library item id, at the timeline sample rate. */
   clips: Map<string, StereoTrack>;
@@ -116,7 +116,7 @@ export function resolveCinemaSoundPlan(timeline: ResolvedCinemaTimeline, library
   });
   const plan = planCinemaEffects(timeline, library.items.filter((item) => item.kind === "sfx" && isCached(item)));
   const effects = plan.events;
-  const warnings = [...(music.source === "synth" ? [`Cinema music falls back to the synth score: ${music.reason}.`] : []), ...plan.warnings];
+  const warnings = [...(music.source === "none" ? [`Cinema music is silent: ${music.reason}.`] : []), ...plan.warnings];
   return { music, effects, warnings };
 }
 

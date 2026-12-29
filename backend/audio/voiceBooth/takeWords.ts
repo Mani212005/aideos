@@ -3,13 +3,13 @@
  * Inputs and outputs: a take folder with master.wav -> words.json in that folder (the words and the SHA-256 of the master they were heard in), or the reason they could not be made.
  * Used by: backend/preview/voiceBoothRoutes.ts.
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TranscribedWord } from "../../transcribe";
 import { cliChild, probeAudioDurationSecAsync, runAsync, type BoothChild } from "./childRun";
 import { localWhisperStatus } from "./localWhisper";
+import { sha256File } from "../../sha256";
 
 /** The words of one take, bound to the exact master they were heard in. */
 export interface TakeWords {
@@ -35,11 +35,6 @@ const RECOGNITION_TIMEOUT_MS = 12 * 60_000;
 const waiting: Recognition[] = [];
 let running: Recognition | null = null;
 let recording = false;
-
-/** SHA-256 of a file's bytes. */
-export function sha256File(file: string): string {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-}
 
 // The words kept with a take, when they were heard in the master it has now.
 function storedWords(takeDir: string): TakeWords | undefined {
@@ -119,11 +114,11 @@ function recognitionOf(takeDir: string, child?: BoothChild): Recognition | undef
   return job;
 }
 
-/** Starts hearing a cleaned take in the background. Never throws: an attach tries again and reports what is wrong. */
-export function recogniseInBackground(takeDir: string, child?: BoothChild): void {
+/** Starts hearing a cleaned take in the background, and tells when its words are there. Never throws: an attach tries again and reports what is wrong. */
+export function recogniseInBackground(takeDir: string, child?: BoothChild, heard: () => void = () => {}): void {
   recording = false;
   try {
-    recognitionOf(takeDir, child);
+    recognitionOf(takeDir, child)?.done.then(heard, () => {});
   } catch {
     // For example an unreadable AIDEOS_WHISPER_MODEL.
   }

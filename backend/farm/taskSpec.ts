@@ -4,9 +4,10 @@
  * Used by: backend/farm/queue.ts, backend/farm/sqliteQueue.ts, backend/farm/submit.ts, backend/farm/worker.ts, backend/farm/contentStore.ts, backend/farm/loadTest.ts, scripts/farm.ts.
  */
 
-import { createHash } from "node:crypto";
+import { canonicalJson } from "../canonicalJson";
 import type { RenderProfile } from "../renderJob";
 import type { ProductionFormat } from "../pipeline/types";
+import { sha256Hex } from "../sha256";
 
 /** A lowercase hex SHA-256 digest. */
 export type Digest = string;
@@ -51,20 +52,6 @@ export function isDigest(value: unknown): value is Digest {
   return typeof value === "string" && DIGEST.test(value);
 }
 
-/** Serializes any JSON value with object keys sorted, so equal content gives equal text. */
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner) => {
-    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-      return Object.fromEntries(
-        Object.keys(inner)
-          .sort()
-          .map((key) => [key, (inner as Record<string, unknown>)[key]]),
-      );
-    }
-    return inner;
-  });
-}
-
 /** True for a package-relative path that stays inside the package. */
 function safeRelativePath(p: string): boolean {
   return p.length > 0 && !p.startsWith("/") && !p.includes("\\") && !/^[A-Za-z]:/.test(p) && !p.split("/").some((part) => part === ".." || part === "" || part === ".");
@@ -105,7 +92,7 @@ export function canonicalSpec(spec: TaskSpec): string {
 
 /** The id of a task: SHA-256 of the canonical spec. */
 export function taskIdOf(spec: TaskSpec): Digest {
-  return createHash("sha256").update(canonicalSpec(spec)).digest("hex");
+  return sha256Hex(canonicalSpec(spec));
 }
 
 /** Validates a payload received from the queue store. */

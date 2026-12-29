@@ -14,7 +14,7 @@ import test, { after, before } from "node:test";
 import { frameTiming, probeFrameTimes, probeMedia } from "../media/probe";
 import { storeUploadedMedia, versionedName } from "../media/uploadStore";
 import { bodyLimitFor } from "../studioRequest";
-import { expectedQuadrants, INTAKE_FORMS, makeAudioOnlyMp4, makeClip, makeJpegWithOrientation, makeTransparentPng, quadrantColors, makeIntakeForm } from "../testSupport/assetFixtures";
+import { expectedQuadrants, INTAKE_FORMS, makeAudioOnlyMp4, makeClip, makeJpegWithOrientation, makeTransparentPng, quadrantColors, makeIntakeForm, refusedWith } from "../testSupport/assetFixtures";
 import { forAll, pick, randFloat, randInt } from "../testSupport/propertyTest";
 import { ASSET_UPLOAD_BODY_LIMIT_BYTES, ASSET_LIMITS, AssetRefusal, type AssetLimits } from "./limits";
 import { evenRound, imageMasterSize, masterSize, planVideoMaster } from "./master";
@@ -71,17 +71,6 @@ async function intake(pkg: string, file: string): Promise<{ record: AssetRecord;
   return { record, folder: path.join(pkg, assetFiles(record.id, record.extension, record.kind).folder) };
 }
 
-// Awaits a refusal and returns it, failing when the call succeeds or throws something else.
-async function refusal(promise: Promise<unknown>): Promise<AssetRefusal> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof AssetRefusal, `expected an AssetRefusal, got ${error instanceof Error ? error.stack : String(error)}`);
-    return error;
-  }
-  throw new Error("expected a refusal, but the call succeeded");
-}
-
 /**
  * The rules the native footage loader enforces at load (native/aideos-render/src/footage.rs `Footage::open`) and the intake's own,
  * read with an independent probe of the master and checked against the original.
@@ -132,7 +121,7 @@ function assertAssetFolder(folder: string, record: AssetRecord, source: string, 
 }
 
 // Captain's decision, user-assets slice 1: the master is what the native footage loader draws. The source forms are INTAKE_FORMS (shared with the loader journey); these are the extra checks of each.
-const EXTRA_CHECKS: Record<string, (record: AssetRecord, source: string) => void> = {
+const EXTRA_CHECKS: Record<string, (record: AssetRecord) => void> = {
   "an HDR (PQ, BT.2020, 10-bit) clip": (r) => assert.equal(r.source.hdr, true),
   "an HLG clip": (r) => assert.equal(r.source.hdr, true),
   "a variable frame rate clip": (r) => assert.equal(r.source.variableFrameRate, true),
@@ -155,7 +144,7 @@ for (const form of INTAKE_FORMS) {
     assert.equal(record.source.hdr, before.video?.hdr);
     if (form.rotate) assert.deepEqual(quadrantColors(path.join(folder, "master.mp4")), expectedQuadrants(form.rotate), "the rotation is baked in the right way up");
     if (form.spec.quadrants && !form.rotate) assert.deepEqual(quadrantColors(path.join(folder, "master.mp4")), expectedQuadrants(0));
-    EXTRA_CHECKS[form.name]?.(record, source);
+    EXTRA_CHECKS[form.name]?.(record);
   });
 }
 
@@ -242,7 +231,7 @@ test("retiring an asset only sets retired in its record: every file stays, and i
   assert.deepEqual(listAssets(pkg).assets.map((a) => a.id), [keep.record.id]);
   assert.deepEqual(listAssets(pkg, { includeRetired: true }).assets.map((a) => a.id).sort(), [record.id, keep.record.id].sort());
   assert.deepEqual(retireAsset(pkg, record.id), retired, "retiring twice changes nothing");
-  assert.equal((await refusal(Promise.resolve().then(() => retireAsset(pkg, "a-000000000000")))).code, "unknown-asset");
+  assert.equal((await refusedWith(AssetRefusal, Promise.resolve().then(() => retireAsset(pkg, "a-000000000000")))).code, "unknown-asset");
 });
 
 // Captain's decision, user-assets slice 1: every refusal reason, and a refusal leaves nothing behind.
@@ -283,7 +272,7 @@ test("every refusal names its reason and leaves the package and the source untou
     ["bad-package", () => addAsset(path.join(work, "no-such-package"), good), /does not exist/],
   ];
   for (const [code, run, message] of cases) {
-    const refused = await refusal(run());
+    const refused = await refusedWith(AssetRefusal, run());
     assert.equal(refused.code, code, refused.message);
     assert.match(refused.message, message);
   }
@@ -292,7 +281,7 @@ test("every refusal names its reason and leaves the package and the source untou
   const odd = path.join(pkg, "assets", assetIdFor(sha256(good)));
   fs.mkdirSync(odd, { recursive: true });
   fs.writeFileSync(path.join(odd, "mystery.txt"), "owner's file");
-  assert.equal((await refusal(addAsset(pkg, good))).code, "conflict", "a folder with no record is never overwritten");
+  assert.equal((await refusedWith(AssetRefusal, addAsset(pkg, good))).code, "conflict", "a folder with no record is never overwritten");
   assert.equal(fs.readFileSync(path.join(odd, "mystery.txt"), "utf8"), "owner's file");
 });
 
@@ -389,16 +378,16 @@ test("a streamed upload is refused before its bytes are read when the name or th
       pulled += 1;
       yield Buffer.alloc(10);
     })();
-  assert.equal((await refusal(receiveAssetUpload(watched(), { pkg, filename: "notes.txt" }))).code, "unsupported-type");
-  assert.equal((await refusal(receiveAssetUpload(watched(), { pkg, filename: "big.mp4", declaredBytes: ASSET_LIMITS.maxFileBytes + 1 }))).code, "too-large");
-  assert.equal((await refusal(receiveAssetUpload(watched(), { pkg, filename: "x.mp4", declaredBytes: 10, freeBytes: () => 0 }))).code, "disk-full");
+  assert.equal((await refusedWith(AssetRefusal, receiveAssetUpload(watched(), { pkg, filename: "notes.txt" }))).code, "unsupported-type");
+  assert.equal((await refusedWith(AssetRefusal, receiveAssetUpload(watched(), { pkg, filename: "big.mp4", declaredBytes: ASSET_LIMITS.maxFileBytes + 1 }))).code, "too-large");
+  assert.equal((await refusedWith(AssetRefusal, receiveAssetUpload(watched(), { pkg, filename: "x.mp4", declaredBytes: 10, freeBytes: () => 0 }))).code, "disk-full");
   assert.equal(pulled, 0, "the body was never read");
   const endless = (async function* () {
     for (;;) yield Buffer.alloc(1024);
   })();
-  const refused = await refusal(receiveAssetUpload(endless, { pkg, filename: "endless.mp4", limits: { ...ASSET_LIMITS, maxFileBytes: 64 * 1024 } }));
+  const refused = await refusedWith(AssetRefusal, receiveAssetUpload(endless, { pkg, filename: "endless.mp4", limits: { ...ASSET_LIMITS, maxFileBytes: 64 * 1024 } }));
   assert.equal(refused.code, "too-large");
-  assert.equal((await refusal(receiveAssetUpload(Readable.from([]), { pkg, filename: "nothing.mp4" }))).code, "empty");
+  assert.equal((await refusedWith(AssetRefusal, receiveAssetUpload(Readable.from([]), { pkg, filename: "nothing.mp4" }))).code, "empty");
   assert.deepEqual(tree(path.join(pkg, "assets")), [], "every temporary file is gone");
   assert.equal(bodyLimitFor("/api/assets/upload?film=demo"), ASSET_UPLOAD_BODY_LIMIT_BYTES);
   assert.ok(ASSET_UPLOAD_BODY_LIMIT_BYTES >= ASSET_LIMITS.maxFileBytes, "a file at the limit is not refused by the body cap");
