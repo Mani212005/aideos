@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { DARKROOM_PRESET_IDS } from "./darkroom/presets";
+import { DARKROOM_MANIFEST_VALUES } from "./darkroom/presets";
 
 /** Supported schema identifier for Cinema shot manifests. */
 export const CINEMA_SCHEMA_VERSION = "aideos.cinema/1" as const;
@@ -221,9 +221,9 @@ export const cinemaManifestSchema = z.object({
   claims: z.array(cinemaClaimSchema).default([]),
   music: cinemaMusicSchema.optional(),
   darkroom: z
-    .enum(DARKROOM_PRESET_IDS)
+    .enum(DARKROOM_MANIFEST_VALUES)
     .optional()
-    .describe("Darkroom finishing preset applied in preview and export (clean, 35mm-warm, watercolor-paper, noir-grain, chalk-board)."),
+    .describe("Darkroom finishing preset applied in preview and export (clean, 35mm-warm, watercolor-paper, noir-grain, chalk-board), or \"none\" to turn off a channel default."),
   score: cinemaScoreSchema.prefault({}),
 });
 

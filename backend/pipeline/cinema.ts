@@ -23,7 +23,7 @@ import { cinemaInputs } from "../reelCut/store";
 import { gateCinemaDraft } from "../exportGate";
 import { cinemaSwitchedOff } from "../exportGate/facts";
 import { cinemaManifestSchema } from "../cinema/schema";
-import type { DarkroomPresetId } from "../cinema/darkroom/presets";
+import { resolveDarkroomFinish, type DarkroomPresetId } from "../cinema/darkroom/presets";
 import { schemaText } from "../schemaText";
 import { shortToolList } from "../toolbox/catalog";
 import { filmGuide } from "../filmGuide";
@@ -112,7 +112,7 @@ function gateSection(controls: ProductionControls | undefined): string {
 // Tells the author the channel's default Darkroom finish, or nothing without one.
 function darkroomSection(channelDarkroom: DarkroomPresetId | undefined): string {
   if (!channelDarkroom) return "";
-  return `\nThis channel's default Darkroom finish is \`${channelDarkroom}\`. Set \`"darkroom"\` in \`cinema/manifest.json\` to override it.\n`;
+  return `\nThis channel's default Darkroom finish is \`${channelDarkroom}\`. Set \`"darkroom"\` in \`cinema/manifest.json\` to choose another finish, or \`"none"\` to turn it off.\n`;
 }
 
 // Writes cinema/BRIEF.md. It shows no sample manifest, because agents copy the look of a sample, and names no file a confined agent cannot read.
@@ -213,7 +213,7 @@ export async function planCinema(
     timeline = resolveCinemaTimeline(loadCinemaManifest(manifestPath), words);
   }
   if (format === "reel" && timeline.durationSec > DELIVERY_CONFIG.reel.maxSec) throw new Error("Cinema reel exceeds the reel duration cap");
-  const darkroom = timeline.manifest.darkroom ?? channelDarkroom;
+  const darkroom = resolveDarkroomFinish(timeline.manifest.darkroom, channelDarkroom).preset ?? undefined;
   const draftGate = gateCinemaDraft(timeline, words, format, controls);
   // The mix is made by code and the cache-verified library, so its version and sound plan are part of what an earlier render was made from.
   // A cadence, pauses or darkroom join the list only when the film has them, so a film without them keeps the identity it always had.

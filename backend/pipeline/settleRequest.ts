@@ -19,6 +19,7 @@ import {
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { wantsBeatCuts } from "../beatTiming/record";
 import { resolveChannelDefaults } from "../channels/store";
+import type { DarkroomPresetId } from "../cinema/darkroom/presets";
 import type { DesignFilmOptions } from "../designSpec/designer";
 import { environment } from "../env";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
@@ -59,6 +60,8 @@ export interface SettledProductionRequest {
   previousOutputs: RenderedOutput[];
   channelSlug?: string;
   channelDefaults?: ReturnType<typeof resolveChannelDefaults>;
+  /** Channel Darkroom finish captured in this film's approval.json; absent on older films so they stay unchanged. */
+  channelDarkroom?: DarkroomPresetId;
   cinemaPreset?: CinemaLookPreset;
   recipeTheme?: { background: string; accent: string };
   musicFile?: string;
@@ -121,6 +124,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   const previousOutputs = resume && !forced.has("render") ? state.outputs : [];
   const channelSlug = approved?.record.channel ?? request.channel;
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
+  const channelDarkroom = approved?.record.darkroom;
   warnings.push(...(channelDefaults?.notices ?? []));
   const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
   const canvasRecipe = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
@@ -189,7 +193,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
 
   return {
     title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery, wantsBroll,
-    runId, owner, state, previousOutputs, channelSlug, channelDefaults, cinemaPreset,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
     recipeTheme, musicFile, intakeScript: settings.script, cinema, formats, exportCinema,
     independent, production, stageControls, authoredTiming, effectiveTtsBackend,
     effectiveVoice, warnings,

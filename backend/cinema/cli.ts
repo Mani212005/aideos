@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { callerWorkingDirectory } from "../paths";
 import type { CinemaRenderBackend } from "./craft/metalStage";
-import { DARKROOM_PRESET_IDS, getDarkroomPreset, type DarkroomPresetId } from "./darkroom/presets";
+import { DARKROOM_MANIFEST_VALUES, getDarkroomPreset, type DarkroomManifestChoice } from "./darkroom/presets";
 
 // Resolves a caller-supplied path against the caller working directory.
 function resolveInputPath(p: string): string {
@@ -31,9 +31,10 @@ function parseFramesOption(raw: string): number[] {
   });
 }
 
-// Parses an optional --darkroom preset flag cleanly.
-function parseDarkroomOption(raw: string | undefined): DarkroomPresetId | undefined {
-  return raw ? getDarkroomPreset(raw).id : undefined;
+// Parses an optional --darkroom preset flag cleanly ("none" turns off a manifest finish).
+function parseDarkroomOption(raw: string | undefined): DarkroomManifestChoice | undefined {
+  if (!raw) return undefined;
+  return raw === "none" ? "none" : getDarkroomPreset(raw).id;
 }
 
 // Registers the `cinema` subcommand tree on the root Aideos CLI program.
@@ -53,7 +54,7 @@ export function registerCinemaCommands(program: Command): void {
     .option("--backend <mode>", "renderer backend: auto, metal, or software", "auto")
     .option("--width <px>", "override output width")
     .option("--height <px>", "override output height")
-    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_PRESET_IDS.join("|")})`)
+    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_MANIFEST_VALUES.join("|")})`)
     .option("--no-sheets", "skip generating contact-sheet.jpg and hud-sheet.jpg")
     .option("--json", "print machine-readable JSON output")
     .action(
@@ -135,7 +136,7 @@ export function registerCinemaCommands(program: Command): void {
     .option("--backend <mode>", "renderer backend: auto, metal, or software", "auto")
     .option("--width <px>", "override output width")
     .option("--height <px>", "override output height")
-    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_PRESET_IDS.join("|")})`)
+    .option("--darkroom <preset>", `apply a Darkroom finishing preset (${DARKROOM_MANIFEST_VALUES.join("|")})`)
     .option("--json", "print machine-readable JSON output")
     .action(
       async (

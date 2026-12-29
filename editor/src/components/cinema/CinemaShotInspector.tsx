@@ -10,7 +10,7 @@ import type { Film } from "../../../../src/dl/schema";
 import { rgbTupleToCss, withCinemaManifest } from "../../../../src/dl/cinemaPresets";
 import type { Format } from "../../formats";
 import type { CinemaManifest, CueRef } from "../../../../backend/cinema/schema";
-import { DARKROOM_PRESETS, type DarkroomPresetId } from "../../../../backend/cinema/darkroom/presets";
+import { DARKROOM_PRESETS, resolveDarkroomFinish, type DarkroomManifestChoice } from "../../../../backend/cinema/darkroom/presets";
 import type { CinemaProjectSnapshot } from "../../../../backend/preview/cinemaPreview";
 import { Badge, Button, PanelBody, PanelHeader, cn } from "../ui";
 import { cinemaProject, cinemaShotRender } from "../../state/panelRequests";
@@ -109,6 +109,7 @@ export function CinemaShotInspector({
 
   const manifest = snapshot?.manifest ?? null;
   const timeline = snapshot?.timeline ?? null;
+  const effectiveDarkroom = snapshot?.darkroom ?? (manifest ? resolveDarkroomFinish(manifest.darkroom) : null);
 
   const selectedResolvedShot = timeline?.shots.find((s) => s.id === selectedShotId) ?? timeline?.shots[0] ?? null;
 
@@ -138,13 +139,16 @@ export function CinemaShotInspector({
     onCommit({ ...film, direction: "cinema", cinema: withCinemaManifest(film, format, next) }, label);
   };
 
-  // Sets or clears the film's Darkroom finishing pass (applied in preview and export) as one Studio undo step.
-  const updateDarkroomFinish = (preset: DarkroomPresetId | undefined) => {
-    if (!manifest || manifest.darkroom === preset) return;
-    const label = preset ? `Set Darkroom finish to ${DARKROOM_PRESETS[preset].name}` : "Remove Darkroom finish";
+  // Sets the film's Darkroom finish (explicit "none" overrides any channel finish) as one Studio undo step.
+  const updateDarkroomFinish = (choice: DarkroomManifestChoice) => {
+    if (!manifest || !effectiveDarkroom) return;
+    const nextPreset = choice === "none" ? null : choice;
+    if (effectiveDarkroom.preset === nextPreset && (manifest.darkroom === choice || (choice === "none" && !effectiveDarkroom.channelDefault))) {
+      return;
+    }
+    const label = choice === "none" ? "Turn off Darkroom finish" : `Set Darkroom finish to ${DARKROOM_PRESETS[choice].name}`;
     mutateManifest(label, (draft) => {
-      if (preset) draft.darkroom = preset;
-      else delete draft.darkroom;
+      draft.darkroom = choice;
       return draft;
     });
   };
@@ -312,8 +316,10 @@ export function CinemaShotInspector({
                 <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-soft">
                   Darkroom Finish
                 </span>
-                <span className="font-mono text-[11px] text-ink">
-                  {manifest.darkroom ? DARKROOM_PRESETS[manifest.darkroom].name : "None"}
+                <span data-testid="darkroom-active-label" className="font-mono text-[11px] text-ink">
+                  {effectiveDarkroom?.preset
+                    ? `${DARKROOM_PRESETS[effectiveDarkroom.preset].name}${effectiveDarkroom.source === "channel" ? " (from channel)" : ""}`
+                    : "None"}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -321,10 +327,10 @@ export function CinemaShotInspector({
                   type="button"
                   disabled={readOnly}
                   data-darkroom-pick="none"
-                  onClick={() => updateDarkroomFinish(undefined)}
+                  onClick={() => updateDarkroomFinish("none")}
                   className={cn(
                     "rounded border px-2 py-1 font-mono text-[11px] transition-colors",
-                    !manifest.darkroom
+                    !effectiveDarkroom?.preset
                       ? "border-select bg-select-tint font-semibold text-ink"
                       : "border-line bg-paper text-ink-soft hover:text-ink",
                   )}
@@ -332,7 +338,7 @@ export function CinemaShotInspector({
                   None
                 </button>
                 {Object.values(DARKROOM_PRESETS).map((preset) => {
-                  const active = manifest.darkroom === preset.id;
+                  const active = effectiveDarkroom?.preset === preset.id;
                   return (
                     <button
                       key={preset.id}
@@ -353,9 +359,9 @@ export function CinemaShotInspector({
                   );
                 })}
               </div>
-              {manifest.darkroom ? (
+              {effectiveDarkroom?.preset ? (
                 <p className="font-sans text-[11px] leading-snug text-ink-soft">
-                  {DARKROOM_PRESETS[manifest.darkroom].description}
+                  {DARKROOM_PRESETS[effectiveDarkroom.preset].description}
                 </p>
               ) : null}
             </div>

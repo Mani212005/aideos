@@ -39,7 +39,7 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "light/darkroom", name: "Darkroom finishes",
     does: "Finishes the whole picture with grain, warmth, paper or chalk.",
     goodFor: "one mood over a whole film", notFor: "hiding a weak picture",
-    use: "darkroom in cinema/manifest.json, aideos channel init --darkroom <preset>, or the Darkroom Finish picker in Studio Cinema Shots",
+    use: 'darkroom in cinema/manifest.json ("none" turns off a channel default), aideos channel init --darkroom <preset>, or the Darkroom Finish picker in Studio Cinema Shots',
     options: Object.keys(DARKROOM_PRESETS), reach: "film", direction: "cinema",
   },
   {
