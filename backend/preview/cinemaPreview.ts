@@ -40,6 +40,7 @@ import { keyOf, type FrameEncoding, type PreviewFrame, type PreviewSessionInfo }
 const MAX_CINEMA_SESSIONS = 6;
 const MAX_WARM_WORKERS = 3;
 const MAX_SHOT_CLIPS = 8;
+const MAX_SHOT_STILLS = 64;
 
 // Downscales an RGBA buffer cleanly using fast nearest-box sampling for scaled preview thumbnails.
 function scaleRgba(src: Buffer, srcW: number, srcH: number, dstW: number, dstH: number): Buffer {
@@ -217,8 +218,6 @@ export interface CinemaProjectSnapshot {
       id: string;
       index: number;
       ground: string;
-      cameraIntent: string;
-      subject: string;
       flashOnCut: boolean;
       startSec: number;
       endSec: number;
@@ -263,11 +262,14 @@ function resolveManifestAndWords(
   sampleRate: number;
 } | null {
   const inputs = cinemaInputs(slug, format);
+  const hasDiskManifest = fs.existsSync(inputs.manifestPath);
   const embedded =
     manifestOverride ??
-    (format === "reel" ? film?.cinema?.reelManifest ?? film?.cinema?.manifest : film?.cinema?.manifest);
+    (format === "reel"
+      ? film?.cinema?.reelManifest ?? (hasDiskManifest ? undefined : film?.cinema?.manifest)
+      : film?.cinema?.manifest);
 
-  if (!embedded && !fs.existsSync(inputs.manifestPath)) {
+  if (!embedded && !hasDiskManifest) {
     return null;
   }
 
@@ -294,12 +296,26 @@ export function applyLookPresetToManifest(manifest: CinemaManifest, preset: Cine
   return parseCinemaManifest(applyLookPreset(manifest, preset));
 }
 
+/** Metadata returned after rendering or hitting the cached PNG still for one Cinema shot. */
+export interface CinemaShotStillResult {
+  key: string;
+  url: string;
+  shotId: string;
+  frameIndex: number;
+  width: number;
+  height: number;
+  cached: boolean;
+  backend: "metal" | "software" | "cache";
+}
+
 /** Internal caches and warm workers owned by one Cinema preview engine instance. */
 interface CinemaPreviewState {
   rootDir: string;
   sessions: Map<string, CinemaSession>;
   audioFiles: Map<string, string>;
   shotClips: Map<string, string>;
+  shotStills: Map<string, Buffer>;
+  pendingStills: Map<string, Promise<{ bytes: Buffer; backend: "metal" | "software" }>>;
   workers: Map<string, WarmMetalStageWorker>;
   atlases: Map<string, BuiltAtlas>;
   softwareAtlases: Map<string, SoftwareAtlas>;
@@ -586,8 +602,6 @@ function buildTimelineSnapshot(
       id: s.id,
       index: s.index,
       ground: s.manifest.ground,
-      cameraIntent: s.manifest.cameraIntent,
-      subject: s.manifest.subject,
       flashOnCut: s.manifest.flashOnCut,
       startSec: Number(s.startSec.toFixed(3)),
       endSec: Number(s.endSec.toFixed(3)),
@@ -834,6 +848,125 @@ async function generateCinemaLookTests(
   };
 }
 
+// Reads a cached shot still PNG and refreshes its LRU recency.
+function getCachedShotStill(state: CinemaPreviewState, key: string): Buffer | null {
+  const bytes = state.shotStills.get(key);
+  if (!bytes) return null;
+  state.shotStills.delete(key);
+  state.shotStills.set(key, bytes);
+  return bytes;
+}
+
+// Stores a rendered shot still PNG under a bounded LRU cap.
+function putCachedShotStill(state: CinemaPreviewState, key: string, bytes: Buffer, maxEntries: number): void {
+  state.shotStills.delete(key);
+  state.shotStills.set(key, bytes);
+  while (state.shotStills.size > maxEntries) {
+    const oldest = state.shotStills.keys().next().value;
+    if (!oldest) break;
+    state.shotStills.delete(oldest);
+  }
+}
+
+// Renders or returns a cached real PNG still for one shot of a Cinema film.
+async function renderCinemaShotStill(
+  state: CinemaPreviewState,
+  slug: string,
+  format: NativeFormat,
+  shotId: string,
+  manifestOverride?: unknown,
+  options?: { width?: number; hideCaptions?: boolean; maxCacheEntries?: number },
+): Promise<CinemaShotStillResult> {
+  const resolved = resolveManifestAndWords(slug, format, undefined, manifestOverride);
+  if (!resolved) {
+    throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
+  }
+  const { manifest, manifestPath, words } = resolved;
+  const { scene, sceneHash, timeline, atlas, atlasKey } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
+  const targetShot = timeline.shots.find((s) => s.id === shotId);
+  if (!targetShot) {
+    throw new Error(`Shot "${shotId}" not found in Cinema manifest "${manifest.id}".`);
+  }
+
+  const hideCaptions = options?.hideCaptions !== false;
+  const isWide = manifest.width >= manifest.height;
+  const requestedW = typeof options?.width === "number" && Number.isFinite(options.width)
+    ? Math.max(160, Math.min(960, Math.round(options.width)))
+    : (isWide ? 480 : 270);
+  const stillW = requestedW - (requestedW % 2);
+  const rawH = Math.round((stillW * manifest.height) / manifest.width);
+  const stillH = Math.max(90, rawH - (rawH % 2));
+  const frameIndex = Math.min(
+    targetShot.endFrame - 1,
+    Math.max(targetShot.startFrame, targetShot.startFrame + Math.floor(targetShot.frameCount * 0.45)),
+  );
+
+  const stillKey = keyOf({
+    kind: "cinema-shot-still",
+    slug,
+    format,
+    shotId: targetShot.id,
+    sceneHash,
+    atlasKey,
+    width: stillW,
+    height: stillH,
+    frameIndex,
+    hideCaptions,
+    palette: manifest.palette,
+    shot: targetShot.manifest,
+    shotRange: [targetShot.startFrame, targetShot.endFrame],
+    ...(hideCaptions
+      ? {}
+      : {
+          captions: timeline.captions.filter(
+            (c) => c.endFrame > targetShot.startFrame && c.startFrame < targetShot.endFrame,
+          ),
+        }),
+  });
+
+  if (getCachedShotStill(state, stillKey)) {
+    return {
+      key: stillKey,
+      url: `/api/cinema/shot-still?key=${stillKey}`,
+      shotId: targetShot.id,
+      frameIndex,
+      width: stillW,
+      height: stillH,
+      cached: true,
+      backend: "cache",
+    };
+  }
+
+  let inflight = state.pendingStills.get(stillKey);
+  if (!inflight) {
+    const stillTimeline = hideCaptions ? { ...timeline, captions: [] } : timeline;
+    inflight = (async () => {
+      const packed = buildPackedFrames(stillTimeline, scene, atlas, [frameIndex]).frames[0];
+      const rendered = await renderOneRgba(state, packed, atlas, atlasKey, stillW, stillH);
+      const png = encodeRawPng(stillW, stillH, rendered.rgba, 4, 1);
+      return { bytes: png, backend: rendered.backend };
+    })();
+    state.pendingStills.set(stillKey, inflight);
+  }
+
+  try {
+    const { bytes, backend } = await inflight;
+    putCachedShotStill(state, stillKey, bytes, options?.maxCacheEntries ?? MAX_SHOT_STILLS);
+    return {
+      key: stillKey,
+      url: `/api/cinema/shot-still?key=${stillKey}`,
+      shotId: targetShot.id,
+      frameIndex,
+      width: stillW,
+      height: stillH,
+      cached: false,
+      backend,
+    };
+  } finally {
+    state.pendingStills.delete(stillKey);
+  }
+}
+
 // Stops all warm Metal worker processes and cleans up temporary preview artifacts.
 function closeCinemaPreviewState(state: CinemaPreviewState): void {
   for (const worker of state.workers.values()) {
@@ -841,16 +974,20 @@ function closeCinemaPreviewState(state: CinemaPreviewState): void {
   }
   state.workers.clear();
   state.sessions.clear();
+  state.shotStills.clear();
+  state.pendingStills.clear();
   fs.rmSync(state.rootDir, { recursive: true, force: true });
 }
 
-// Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, and shot clips.
+// Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, shot stills, and shot clips.
 export function createCinemaPreviewEngine() {
   const state: CinemaPreviewState = {
     rootDir: fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-preview-")),
     sessions: new Map<string, CinemaSession>(),
     audioFiles: new Map<string, string>(),
     shotClips: new Map<string, string>(),
+    shotStills: new Map<string, Buffer>(),
+    pendingStills: new Map<string, Promise<{ bytes: Buffer; backend: "metal" | "software" }>>(),
     workers: new Map<string, WarmMetalStageWorker>(),
     atlases: new Map<string, BuiltAtlas>(),
     softwareAtlases: new Map<string, SoftwareAtlas>(),
@@ -868,6 +1005,14 @@ export function createCinemaPreviewEngine() {
     saveManifest: saveCinemaManifest,
     renderShotPreview: (slug: string, format: NativeFormat, shotId: string, manifestOverride?: unknown) =>
       renderCinemaShotPreview(state, slug, format, shotId, manifestOverride),
+    renderShotStill: (
+      slug: string,
+      format: NativeFormat,
+      shotId: string,
+      manifestOverride?: unknown,
+      options?: { width?: number; hideCaptions?: boolean; maxCacheEntries?: number },
+    ) => renderCinemaShotStill(state, slug, format, shotId, manifestOverride, options),
+    shotStill: (key: string) => getCachedShotStill(state, key),
     generateLookTests: (slug: string, format: NativeFormat, manifestOverride?: unknown) =>
       generateCinemaLookTests(state, slug, format, manifestOverride),
     shotClip: (key: string) => existingFilePath(state.shotClips, key),

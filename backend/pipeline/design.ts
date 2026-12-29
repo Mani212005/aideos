@@ -50,26 +50,7 @@ export interface NarrationBeat {
   narration: string;
   visual?: string;
   onscreen: string[];
-  /** True when the section's directions ask for generated footage. */
-  wantsFootage: boolean;
 }
-
-/**
- * Slack between a shot and the clip that covers it.
- *
- * Generators quantise clip length - Wan2.1 snaps to 4k+1 frames at 16fps - so asking for exactly
- * the shot's duration reliably returns something a fraction of a second shorter, and the tail of
- * the shot renders black. Asking for a second more absorbs the quantisation with room to spare.
- */
-const FOOTAGE_HEADROOM_SEC = 1;
-
-/** The b-roll request of one shot: its prompt and a length of the shot plus headroom, within the budget. The design stage and the resume path build it the same way, or the clip comes back different and assembly drops it. */
-export function footageRequestFor(shotId: string, prompt: string, dur: number, budgetSec: number): FootageRequest {
-  return { shotId, prompt, seconds: Math.min(budgetSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)) };
-}
-
-/** Marker a screenplay uses to request GPU B-roll for a beat. */
-const FOOTAGE_MARKER = /\b(b-?roll|footage|live action|generated video|cinematic plate)\b/i;
 
 /**
  * Flattens a screenplay into narration beats in document order.
@@ -90,21 +71,15 @@ export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): 
         narration: "",
         visual: segment.beats.filter((beat) => beat.type === "visual").map((beat) => beat.text).join("\n"),
         onscreen: segment.beats.filter((beat) => beat.type === "onscreen").map((beat) => beat.text),
-        wantsFootage: false,
       });
       return;
     }
     let pendingVisual: string | undefined;
-    // A visual direction applies to the beat it introduces, not to every beat after it.
-    // Without this the footage marker leaks down the section and flags shots the writer
-    // never asked to cover, which is how B-roll ends up on the wrong words.
-    let visualIsFresh = false;
     let pendingOnscreen: string[] = [];
 
     for (const beat of segment.beats) {
       if (beat.type === "visual") {
         pendingVisual = beat.text;
-        visualIsFresh = true;
       } else if (beat.type === "onscreen") {
         pendingOnscreen.push(beat.text);
       } else {
@@ -116,10 +91,8 @@ export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): 
           narration: stripSpokenMarkup(beat.text),
           visual: pendingVisual,
           onscreen: pendingOnscreen,
-          wantsFootage: visualIsFresh && Boolean(pendingVisual && FOOTAGE_MARKER.test(pendingVisual)),
         });
         pendingOnscreen = [];
-        visualIsFresh = false;
       }
     }
   });
@@ -179,10 +152,6 @@ export interface DesignOptions {
   title: string;
   slug?: string;
   fps?: 24 | 30 | 60;
-  /** Longest a generated B-roll clip may run, which bounds which beats can carry footage. */
-  maxFootageSec?: number;
-  /** Upper bound on how many beats get flagged for footage. */
-  maxFootageShots?: number;
   music?: { src: string; volume?: number; duckUnderVoiceover?: boolean };
   production?: ProductionControls;
   /** Writes chart contents from the narration. Without one, only a StatCounter can be drawn. */
@@ -195,60 +164,12 @@ export interface DesignOptions {
   textOnly?: boolean;
 }
 
-/** Beats flagged for footage, in the order the B-roll stage should render them. */
-export interface FootageRequest {
-  shotId: string;
-  prompt: string;
-  seconds: number;
-}
-
-/** What the design compile produces: the film, its footage jobs, and each visual choice. */
+/** What the design compile produces: the film and each visual choice. */
 export interface DesignResult {
   film: Film;
-  footage: FootageRequest[];
   shotVisuals: Map<string, ShotVisualResult>;
   /** For every beat given a chart, whether its data was authored or why it was refused. */
   deviceReports: Map<string, DeviceReport>;
-}
-
-/**
- * Chooses which beats carry generated footage.
- *
- * A beat qualifies only if its narration fits inside one clip - a clip shorter than its shot
- * leaves the frame black for the remainder, which is worse than no B-roll at all. Beats the
- * screenplay explicitly asked for come first; the rest of the budget goes to the longest
- * remaining beats that still fit, spread across the film rather than bunched together.
- */
-function chooseFootageBeats(
-  beats: NarrationBeat[],
-  durations: number[],
-  maxFootageSec: number,
-  maxFootageShots: number,
-): number[] {
-  const eligible = beats
-    .map((beat, i) => ({ beat, i, dur: durations[i] }))
-    .filter(({ dur }) => dur > 2 && dur + FOOTAGE_HEADROOM_SEC <= maxFootageSec);
-
-  const requested = eligible.filter(({ beat }) => beat.wantsFootage).map(({ i }) => i);
-  const filteredRequested: number[] = [];
-  for (const i of requested) {
-    if (filteredRequested.length === 0 || i - filteredRequested[filteredRequested.length - 1] > 1) {
-      filteredRequested.push(i);
-    }
-  }
-
-  if (filteredRequested.length >= maxFootageShots) return filteredRequested.slice(0, maxFootageShots).sort((a, b) => a - b);
-
-  const chosen = new Set(filteredRequested);
-  const spacing = Math.max(2, Math.floor(beats.length / Math.max(1, maxFootageShots)));
-  for (const { i } of eligible) {
-    if (chosen.size >= maxFootageShots) break;
-    if (chosen.has(i)) continue;
-    // Keep footage beats apart so the film does not turn into back-to-back video clips or back-to-back AnalogyInsets.
-    if ([...chosen].some((other) => Math.abs(other - i) < spacing)) continue;
-    chosen.add(i);
-  }
-  return [...chosen].sort((a, b) => a - b);
 }
 
 /**
@@ -393,8 +314,6 @@ export async function compileFilmFromScreenplayAsync(
 
   const slug = options.slug ?? slugify(options.title);
   const fps = options.fps ?? DEFAULT_FPS;
-  const maxFootageSec = options.maxFootageSec ?? 8;
-  const maxFootageShots = options.maxFootageShots ?? 4;
 
   const MAX_NODES = 24;
 
@@ -450,11 +369,9 @@ export async function compileFilmFromScreenplayAsync(
   const { nodes, edges } = layoutCanvas(concepts);
   const nodeIds = nodes.map((n) => n.id);
 
-  const footageIndices = new Set(options.lookPlan || options.textOnly ? [] : chooseFootageBeats(beats, shotDurations, maxFootageSec, maxFootageShots));
   const plannedShots = new Map<string, LookShot>(options.lookPlan?.shots.map((s): [string, LookShot] => [s.id, s]));
 
   const shots: Shot[] = [];
-  const footage: FootageRequest[] = [];
   const shotVisuals = new Map<string, ShotVisualResult>();
   let sinceTextBeat = 0;
   let sinceCanvas = 0;
@@ -474,7 +391,7 @@ export async function compileFilmFromScreenplayAsync(
       const planned = plannedShots.get(`beat-${String(i + 1).padStart(2, "0")}`);
       if (planned?.treatment !== "device") return;
     }
-    if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
+    if (!options.lookPlan && (buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
     candidates.add(i);
   });
   const candidateOrder = [...candidates];
@@ -508,7 +425,6 @@ export async function compileFilmFromScreenplayAsync(
     const nodeIndex = Math.max(0, nodeIds.indexOf(nodeId));
 
     const textBlocks = buildTextBlocks(beat.onscreen);
-    const wantsFootage = footageIndices.has(i);
     const shotId = beatShotId(i);
 
     // Runsheet timing boundaries: 70s threshold leaves room before the 90s schema limit.
@@ -568,15 +484,6 @@ export async function compileFilmFromScreenplayAsync(
         }
       }
       if (!blocks.length) stage = "none";
-    } else if (wantsFootage) {
-      stage = "frame";
-      blocks = [
-        {
-          c: "AnalogyInset",
-          caption: fitText(beat.onscreen[0] || beat.sectionTitle, 80) || "B-roll",
-          fullScreenHero: true,
-        },
-      ];
     } else if (deviceBlocks) {
       stage = "anchor";
       blocks = deviceBlocks;
@@ -614,13 +521,8 @@ export async function compileFilmFromScreenplayAsync(
       zoom,
       scriptText: beat.narration,
       ...(beat.visual ? { visualDirection: beat.visual } : {}),
-      ...(wantsFootage ? { needsFootage: true } : {}),
       blocks,
     });
-
-    if (wantsFootage) {
-      footage.push(footageRequestFor(shotId, beat.visual || beat.narration, dur, maxFootageSec));
-    }
 
     sinceTextBeat = stage === "frame" ? 0 : sinceTextBeat + dur;
     sinceCanvas = stage === "none" ? 0 : sinceCanvas + dur;
@@ -644,7 +546,7 @@ export async function compileFilmFromScreenplayAsync(
     title: options.title,
     fps,
     accent,
-    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, fontFamily: "geist", accent, ...(options.theme ? { accentChosen: true } : {}) },
+    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, accent, ...(options.theme ? { accentChosen: true } : {}) },
     chapters: uniqueChapters,
     canvas: { nodes, edges },
     ...(scene ? { scene } : {}),
@@ -656,5 +558,5 @@ export async function compileFilmFromScreenplayAsync(
     ...(options.music ? { music: options.music } : {}),
   });
 
-  return { film, footage, shotVisuals, deviceReports };
+  return { film, shotVisuals, deviceReports };
 }

@@ -25,7 +25,7 @@ const SUBMITTED_CHECKS: Partial<RenderServices> = {
   checkDeliverable: () => {},
   // The rights gate ran at submission (submitFilmTask); the worker has no film package to read the rights log from.
   checkRights: () => null,
-  checkBroll: () => {},
+  checkFootage: () => {},
   retimeAudio: () => {},
   // The export gate ran at submission too (scripts/farm.ts); a stored package has no word times to read.
   checkFinished: () => null,

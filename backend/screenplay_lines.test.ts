@@ -174,7 +174,6 @@ test("the shared synthesis boundary rejects a leaked title before any voice is s
           slug,
           ttsBackend: "vcd",
           design: "templates",
-          broll: false,
           resume: false,
         },
         (event) => messages.push(`${event.stage}:${event.status}`),

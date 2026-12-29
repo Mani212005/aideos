@@ -1,5 +1,5 @@
 /**
- * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a one pixel box with no content, which a centred column shrinks to nothing, so it draws nothing and only takes its height and margins; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (tabs expanded to two spaces and trailing newlines trimmed); a Card is a bordered surface with an optional mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
+ * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a horizontal rule centred in the column that draws itself from left to right; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (tabs expanded to two spaces and trailing newlines trimmed); a Card is a bordered surface with an optional mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
  * Inputs and outputs: a block, the frame context and the room the column gives it -> the block's size (or the reason it does not fit) and its entering group.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards); its `line` text node also by emitDistribution.ts, emitMath.ts and emitMatrixGrid.ts, and its `entering` group by emitDistribution.ts and emitMatrixGrid.ts; `chromeMonoAdvanceSize` also by emitCard.ts (wrapCaption) and emitLayerStack.ts.
  */
@@ -85,13 +85,13 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   if (block.c === "CodeBlock") texts.push(["CodeBlock code", normalizedCode], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
   if (block.c === "Card") texts.push(["Card title", block.title], ["Card body", block.body], ["Card tag", block.tag]);
   for (const [what, text] of texts) {
-    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored fonts are the latin subsets and font fallback is off)`;
+    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not supported (the vendored fonts are latin subsets without font fallback)`;
   }
   for (const [what, text] of texts) {
-    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which Chrome lays out as an empty box that is not measured against it`;
+    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which is not supported`;
   }
-  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not measured against Chrome";
-  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not measured against Chrome";
+  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not supported";
+  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not supported";
   return undefined;
 }
 
@@ -223,6 +223,9 @@ function cardLayout(ctx: CardsCtx, block: CardBlock) {
   return { g, tag, hasTag, tagSize, tagN, tagW, chipW, chipH, type, title, titleFont, titleLineH, titleW, cap, body, bodyLineH, bodyW, padX, padY, gap, contentW, width, height };
 }
 
+/** Widest horizontal rule a Divider draws inside its column, in reference pixels. */
+const DIVIDER_MAX_WIDTH = 560;
+
 /**
  * A block's size in the stage's centred column. A block-level flex item shrinks to its max-content width (centred in the column)
  * and has its natural height; `tooWide` is set when that width exceeds `availableW`, where Chrome would wrap or clip its text
@@ -233,14 +236,16 @@ export function simpleBlockLayout(ctx: CardsCtx, block: SimpleBlock, availableW:
   let width = 0;
   let height = 0;
   if (block.c === "Kicker" || block.c === "IconLabel") ({ width, height } = rowLayout(ctx, block));
-  else if (block.c === "Divider") height = 1 + 2 * g;
-  else if (block.c === "ProgressBar") {
+  else if (block.c === "Divider") {
+    width = Math.min(availableW, ctx.layout.px(DIVIDER_MAX_WIDTH));
+    height = 1 + 2 * g;
+  } else if (block.c === "ProgressBar") {
     const L = progressLayout(ctx, block);
     width = L.widthAt(100);
     height = L.height;
   } else if (block.c === "CodeBlock") ({ width, height } = codeLayout(ctx, block));
   else ({ width, height } = cardLayout(ctx, block));
-  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column, so Chrome wraps or clips its text, which is not measured against Chrome` } : { width, height };
+  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column` } : { width, height };
 }
 
 /** The SVG of a Card's CSS box shadows (the list's last first, as CSS paints it) around its border box, in its own units with the box at (`m`, `m`). */
@@ -409,12 +414,35 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
   return groups;
 }
 
+/** A Divider's rule: a horizontal line centred in the column, drawn from left to right as it enters. */
+function dividerNode(ctx: CardsCtx, id: string, timing: Pick<SimpleTiming, "start" | "index">, rect: { x: number; w: number }, top: number): Node | undefined {
+  const w = Math.min(rect.w, ctx.layout.px(DIVIDER_MAX_WIDTH));
+  const h = Math.max(2, ctx.layout.px(ctx.format === "reel" ? 3 : 2.5));
+  const x0 = rect.x + (rect.w - w) / 2;
+  const box = snapBox(x0, top + ctx.layout.grid - (h - 1) / 2, w, h);
+  if (box.w <= 0) return undefined;
+  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
+  const enterFrames = frames(MS.enter, ctx.fps);
+  const draw = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
+  return {
+    kind: "rect",
+    id: `${id}-rule`,
+    fill: cssColor(ctx.tokens.inkAt(0.65)),
+    radius: h / 2,
+    tracks: [
+      motionTrack("opacity", draw, from, from + enterFrames),
+      motionTrack("scaleX", draw, from, from + enterFrames),
+      motionTrack("x", (f) => ((draw(f) - 1) * box.w) / 2, from, from + enterFrames),
+    ],
+    placement: { [ctx.format]: box },
+  };
+}
+
 /**
  * A block's entering group with its top at `top` in a column whose content box is `rect` (it is centred in it by its own width).
- * A Divider has no width in a centred column and draws nothing: the result is undefined.
  */
 export function simpleBlockNode(ctx: CardsCtx, id: string, block: SimpleBlock, timing: SimpleTiming, rect: { x: number; w: number }, top: number): Node | undefined {
-  if (block.c === "Divider") return undefined;
+  if (block.c === "Divider") return dividerNode(ctx, id, timing, rect, top);
   if (block.c === "ProgressBar") return entering(ctx, id, timing, progressNodes(ctx, id, block, timing, rect, top));
   const { width } = simpleBlockLayout(ctx, block, Number.POSITIVE_INFINITY);
   const x0 = rect.x + (rect.w - width) / 2;

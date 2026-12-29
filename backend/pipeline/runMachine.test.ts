@@ -22,7 +22,7 @@ const OWNER = { pid: process.pid, runId: "run-a" };
 
 // A run state with no stages yet.
 function emptyState(slug = "zz-run-machine"): RunState {
-  return { slug, title: "t", updatedAt: "2026-01-01T00:00:00.000Z", stages: [], brollClips: [], outputs: [] };
+  return { slug, title: "t", updatedAt: "2026-01-01T00:00:00.000Z", stages: [], outputs: [] };
 }
 
 // A throwaway package folder under the test videos dir, removed afterwards.

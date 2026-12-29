@@ -1,4 +1,4 @@
-# File Description: Container for the hosted studio API and renderer, with ffmpeg, the native renderer (`aideos-render`), which draws the Studio preview and the exports, and Chromium for the headless-Chrome stills (`backend/scene/renderStill.ts`, found at /usr/bin/chromium).
+# File Description: Container for the hosted studio API and renderer, with ffmpeg, the native renderer (`aideos-render`), which draws the Studio preview and the exports, and Chromium for headless-Chrome browser tooling (found at /usr/bin/chromium).
 # Inputs and outputs: repository source -> image that serves the editor and its API on port 8080.
 # Used by: render.yaml (Render web service).
 

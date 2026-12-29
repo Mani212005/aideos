@@ -1,7 +1,7 @@
 /**
  * File Description: Closed Zod Schema and TypeScript Types for Video Edit Operations (Phases 2-3).
  * Defines the complete, closed editing operation vocabulary (EditOp) for the AI editor:
- * text overlays, lower-thirds, slides, caption tracks, filler-word removal, dead-air removal,
+ * text overlays, lower-thirds, caption tracks, filler-word removal, dead-air removal,
  * range trimming, splitting, moving clips, clip speed, volume, lane mute/hide, accent, theme,
  * and segment reordering.
  * Inputs and outputs: raw edit operation JSON -> Zod validated EditOp and EditProgram objects.
@@ -36,19 +36,8 @@ const addLowerThirdOpSchema = z.object({
   label: z.string().optional().describe("Human-readable label for this edit operation"),
 });
 
-const addSlideOpSchema = z.object({
-  op: z.literal("add_slide"),
-  visualDirection: z.string().optional().describe("Direction or prompt describing the slide visual"),
-  sceneSpec: z.record(z.string(), z.unknown()).optional().describe("Declarative scene specification"),
-  startSec: z.number().min(0).describe("Timeline start second for the slide"),
-  endSec: z.number().min(0).describe("Timeline end second for the slide"),
-  style: z.string().optional().describe("Visual styling preset"),
-  label: z.string().optional().describe("Human-readable label for this edit operation"),
-});
-
-const addCaptionTrackOpSchema = z.object({
+const addCaptionTrackOpSchema = z.strictObject({
   op: z.literal("add_caption_track"),
-  style: z.enum(["kinetic", "standard"]).optional().describe("Caption rendering style"),
   fromSec: z.number().min(0).optional().describe("Start second for captions"),
   toSec: z.number().min(0).optional().describe("End second for captions"),
   label: z.string().optional().describe("Human-readable label for this edit operation"),
@@ -183,7 +172,6 @@ const reorderSegmentsOpSchema = z.object({
 export const editOpSchema = z.discriminatedUnion("op", [
   addTextOverlayOpSchema,
   addLowerThirdOpSchema,
-  addSlideOpSchema,
   addCaptionTrackOpSchema,
   removeFillersOpSchema,
   removeDeadAirOpSchema,

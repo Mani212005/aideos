@@ -142,9 +142,9 @@ export function handleDesignRoute(req: IncomingMessage, res: ServerResponse, url
     void readBody(req).then(async (body: unknown) => {
       const request = studioSoundtrackRequestSchema.safeParse(body);
       if (!request.success) throw new Error(request.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n'));
-      const { film, edit } = request.data;
+      const { film, edit, format } = request.data;
       if (film.id !== soundtrackRoute[1]) throw new Error('Soundtrack film does not match the open project.');
-      const rebuilt = await rebuildStudioSoundtrack(film, edit, 'long');
+      const rebuilt = await rebuildStudioSoundtrack(film, edit, format ?? 'long');
       sendJson(res, 200, { film: rebuilt });
     }).catch((error: unknown) => sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) }));
     return true;

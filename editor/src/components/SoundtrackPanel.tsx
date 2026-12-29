@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import { z } from "zod";
 import library from "../../../src/dl/audio/library.json";
+import { filmDirection } from "../../../src/dl/productionControls";
 import { filmSchema, type Film } from "../../../src/dl/schema";
 import type { SoundtrackEdit } from "../../../backend/designSpec/soundtrackStudio";
 import { Button, Range, cn } from "./ui";
@@ -16,6 +17,7 @@ import { formatTimecode } from "../utils/time";
 
 interface SoundtrackPanelProps {
   film: Film;
+  format?: "long" | "reel";
   selectedSection: { index: number } | null;
   onCommit: (film: Film, label: string) => void;
   onClose: () => void;
@@ -49,7 +51,7 @@ function beatNote(film: Film): string {
 }
 
 // Shows the soundtrack and applies one checked rebuild per owner gesture.
-export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPreview }: SoundtrackPanelProps) {
+export function SoundtrackPanel({ film, format = "long", selectedSection, onCommit, onClose, onPreview }: SoundtrackPanelProps) {
   const [swapping, setSwapping] = useState<number | null>(selectedSection?.index ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -65,6 +67,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
   const soundtrack = film.soundtrack;
   const sections = soundtrack?.sections ?? [];
   const effects = soundtrack?.sfx ?? [];
+  const isCinema = filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);
   const music = channelLevel(sections);
   const beatOn = film.production?.cutOnBeat === "on";
   const sfx = channelLevel(effects);
@@ -84,7 +87,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
     setError("");
     const base = film;
     try {
-      const payload = await changeSoundtrack(film.id, { film, edit });
+      const payload = await changeSoundtrack(film.id, isCinema ? { film, edit, format } : { film, edit });
       const next = z.object({ film: filmSchema }).parse(payload).film;
       if (!mounted.current) return;
       if (currentFilm.current !== base) throw new Error("The film changed during the rebuild. Try this edit again.");
@@ -163,7 +166,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
         })}
         <section aria-label="Music sections" className="space-y-2">
           <h3 className="text-xs font-semibold">Music</h3>
-          {sections.length ? <div className="border border-line bg-paper-2 p-2">
+          {sections.length || isCinema ? <div className="border border-line bg-paper-2 p-2">
             <div className="flex items-center justify-between gap-2 text-xs font-semibold">
               <span id="cut-on-beat-label">Cut on the beat</span>
               <button type="button" role="switch" aria-checked={beatOn} aria-labelledby="cut-on-beat-label" disabled={busy} onClick={() => void apply({ kind: "beat", on: !beatOn })}
@@ -173,7 +176,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
             </div>
             <p className="mt-1 text-xs leading-relaxed text-ink-mute">{beatNote(film)}</p>
           </div> : null}
-          {!sections.length ? <p className="text-xs text-ink-mute">No music sections. Ask your agent to add a soundtrack.</p> : sections.map((section, index) => {
+          {!sections.length ? <p className="text-xs text-ink-mute">{isCinema ? "Cinema music comes from the film's manifest and audio library." : "No music sections. Ask your agent to add a soundtrack."}</p> : sections.map((section, index) => {
             const title = library.items.find((item) => item.id === section.item)?.title ?? section.item;
             const musicItems = library.items.filter((item) => item.kind === "music" && item.licence.attribution === null);
             const fitting = musicItems.filter((item) => item.roles.includes(section.role));

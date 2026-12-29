@@ -108,7 +108,7 @@ export interface RenderServices {
   checkDeliverable: (request: RenderRequest) => void;
   /** Refuses a film that uses a user asset marked as blocked, or one whose file cannot be used; returns the rights manifest to write beside the output, or null when the film uses no user asset. */
   checkRights?: (film: Film) => RightsManifest | null;
-  checkBroll: (film: Film) => void;
+  checkFootage: (film: Film) => void;
   retimeAudio: (film: Film) => void;
   /** The export gate (docs/EXPORT_GATE.md): refuses a final export of a film that is not finished, before a frame is drawn. Returns its report, or null when the check ran elsewhere. */
   checkFinished: (request: RenderRequest, onLog?: (message: string) => void) => Promise<GateReport | null> | GateReport | null;
@@ -123,18 +123,18 @@ export interface RenderServices {
 }
 
 /** Refuses missing requested footage before invoking any renderer. */
-export function assertBrollReady(film: Film): void {
+export function assertFootageReady(film: Film): void {
   const pending = shotsAwaitingFootage(film);
   if (pending.length)
     throw new Error(
-      `Cannot render video: GPU B-Roll footage is still pending for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Please complete B-roll generation first.`,
+      `Cannot render video: clip footage is still missing for ${pending.length} shot(s) (${pending.map((shot) => shot.id).join(", ")}). Add and pin a clip with aideos clips add / aideos clips pin, or clear needsFootage on those shots.`,
     );
 }
 
 const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
   checkRights: (film) => buildRightsManifest(film.id, assertFilmRights(film)),
-  checkBroll: assertBrollReady,
+  checkFootage: assertFootageReady,
   retimeAudio: ensureRetimedAudio,
   checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),
   master: masterAudio,
@@ -307,7 +307,7 @@ export function createRenderJob(
       checkCancelled();
       services.checkDeliverable(request);
       const rightsManifest = services.checkRights?.(request.film) ?? null;
-      services.checkBroll(request.film);
+      services.checkFootage(request.film);
       services.retimeAudio(request.film);
       // A frame window or a draft is not an export of the film, so only a complete final render is held to the gate.
       const gate = request.profile === "final" && !request.frames ? await services.checkFinished(request, options.onLog) : null;

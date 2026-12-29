@@ -27,7 +27,7 @@ const FIXTURES: Array<{ slug: string; frames: Record<NativeFormat, number[]> }> 
     slug: `node-graph-${angle}`,
     frames: { long: [45, 90, 150, 240, 255, 270, 345, 435, 485, 525, 700], reel: [45, 90, 150, 240, 255, 270, 345, 435, 525, 640] },
   })),
-  // `top-down` draws as flat (no perspective): the sweep's lowest frame (270) with a midpoint each side of it and the payoff.
+  // Legacy `top-down` fixture normalizes to `flat` on parse and keeps identical frames.
   { slug: "node-graph-top-down", frames: { long: [150, 255, 270, 345, 525], reel: [150, 255, 270, 345, 525] } },
 ];
 

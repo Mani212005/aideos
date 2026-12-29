@@ -86,7 +86,7 @@ export const BLOCK_CARDS = {
   TextReveal: blockCard("type", "TextReveal", "Headline", "Big words that arrive one by one, one of them underlined in the accent.", "a claim, a title, a punchline", "text the narrator already says and the captions already show", { limits: "Up to 180 characters." }),
   Body: blockCard("type", "Body", "Body text", "A short paragraph.", "a quote or a definition worth reading slowly", "anything the picture could show instead", { limits: "Up to 340 characters, in plain English letters and signs." }),
   Math: blockCard("type", "Math", "Formula", "A formula in italic serif, with one part in the accent.", "maths the narrator walks through", "decoration", { limits: "Up to 90 characters." }),
-  Divider: blockCard("type", "Divider", "Divider", "Leaves a gap between two lines of text; the line itself is not drawn yet.", "breathing room between lines", "a visible rule", { reach: "none" }),
+  Divider: blockCard("type", "Divider", "Divider", "A horizontal rule that draws itself from left to right between lines of text.", "separating a headline from a detail or code block", "empty decoration on a bare frame"),
   IconLabel: blockCard("type", "IconLabel", "Icon label", "A short line with a small marker.", "naming one thing in view", "lists", { limits: "Up to 60 characters." }),
   StatCounter: blockCard("imagery", "StatCounter", "Counter", "One number that counts up and lands on its spoken word.", "a figure the story turns on", "numbers the narrator never says", { ...FIGURE, limits: "Needs a number that is spoken." }),
   ProgressBar: blockCard("imagery", "ProgressBar", "Progress bar", "A bar that fills to one percentage.", "how much is done or left", "comparing several things", { ...FIGURE, limits: "Needs a percentage that is spoken." }),
@@ -98,10 +98,9 @@ export const BLOCK_CARDS = {
   VectorSpace: blockCard("imagery", "VectorSpace", "Point cloud", "Points in a plane, with one labelled arrow.", "likeness, clusters, moving from one idea to another", "exact data", { ...FIGURE, limits: "3 to 14 points." }),
   LayerStack: blockCard("imagery", "LayerStack", "Layer stack", "Stacked slabs a signal passes through.", "networks, geology, software layers", "a flat list", FIGURE),
   ScaleBar: blockCard("imagery", "ScaleBar", "Scale bar", "A ruler of huge steps, with a marker on it.", "making a size felt: millions against trillions", "small differences", { ...FIGURE, limits: "2 to 6 ticks." }),
-  AnalogyInset: blockCard("imagery", "AnalogyInset", "Picture inset", "A picture or clip in a frame, with a caption.", "a real example beside the drawn idea", "any film today", { reach: "none", limits: "The export refuses it unless it is a full-frame clip (imagery/own-clip). For a still picture use imagery/exhibit." }),
   Card: blockCard("imagery", "Card", "Card", "A titled box that can switch on.", "naming a part of a system", "filling space where a drawing belongs", { limits: "Title up to 30 characters." }),
   CodeBlock: blockCard("imagery", "CodeBlock", "Code", "Code that types itself, line by line.", "showing the real lines being discussed", "invented code", { limits: "Up to 300 characters; the narrator must quote code." }),
-} satisfies Record<Block["c"], ToolCard>;
+} satisfies Record<Exclude<Block["c"], "AnalogyInset">, ToolCard>; // AnalogyInset is documented under imagery/own-clip in backend/imagery.cards.ts.
 
 /** The remaining choices of the film schema that are one tool with options. */
 export const SCHEMA_CARDS: readonly ToolCard[] = [
@@ -177,6 +176,6 @@ export const SCHEMA_CARDS: readonly ToolCard[] = [
     id: "captions/off", name: "No captions",
     does: "Leaves the speech unwritten.",
     goodFor: "visual, musical or title-led films", notFor: "short videos watched without sound",
-    use: `captions "off" in the production controls and film.captions.position "off" in look.json, both; in Cinema leave captions out of cinema/manifest.json`, reach: "film",
+    use: `production.captions "off" in film.json (or captions "off" / subtitles false); in Cinema leave captions out of cinema/manifest.json`, reach: "film",
   },
 ];

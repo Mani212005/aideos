@@ -4,7 +4,7 @@
  * approve it; the approved recipe then owns the film's direction, music and look; and a channel's default lens is
  * never the always-throwing miniature-set stub (audit finding F8). The owner's fix decisions of 2026-12-25 add: an
  * approved custom track, the legacy channel default for a channel that allows no tested recipe, a default recipe that
- * follows the channel's direction, `aideos produce` binding the approved theme and music, and a new proposal replacing
+ * follows the channel's direction, and a new proposal replacing
  * a record that fails to read.
  * Inputs and outputs: temporary AIDEOS_CHANNELS_DIR profiles and fixture film packages -> assertions on the intake
  * gate, the record, the MCP tools, the approve command and channel lens defaults.
@@ -22,11 +22,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import "../testSupport/fixtureVideosDir";
 import { answerFixtureVision } from "../testSupport/fixtureProduction";
 import { environment } from "../env";
-import { encodeWav } from "../pcm";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
 import { createMcpServer } from "../mcp/server";
-import { buildFilmFromAudioResult } from "../filmFromAudio";
 import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
 import { cinemaPresetIssues } from "../pipeline/cinema";
@@ -34,9 +32,8 @@ import { ProductionError } from "../pipeline/types";
 import { CINEMA_LOOK_PRESETS, applyLookPreset } from "../../src/dl/cinemaPresets";
 import { STYLE_RECIPES, recipeCinemaPreset } from "../../src/styleRecipes";
 import { CINEMA_PRESET_CARDS } from "../cinema/cinema.cards";
-import { projectThemeById } from "../../src/projectTheme";
 import {
-  applyApprovedCanvasChoices, approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
+  approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
 } from "./record";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -71,7 +68,7 @@ async function withFilm<T>(fn: (slug: string) => Promise<T> | T): Promise<T> {
 test("owner rule 2026-12-24: authoring refuses to start with no approval record and names what is missing", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, channel, ttsBackend: "vcd", skipAgent: true, broll: false }),
+      runProduction({ script: SCRIPT, slug, channel, ttsBackend: "vcd", skipAgent: true }),
       (error: unknown) => {
         assert.ok(error instanceof ProductionError);
         assert.equal(error.stage, "intake");
@@ -91,7 +88,7 @@ test("owner rule 2026-12-24: a proposed record without the owner's approval stil
     assert.equal(proposed.approval, undefined);
     assert.equal(fs.existsSync(approvalPath(slug)), true, "the record is saved with the film");
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, broll: false }),
+      runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true }),
       /missing the owner's approval of channel "approval-lab", style "swiss-poster" and music "engine-score"/,
     );
   }));
@@ -119,7 +116,7 @@ test("owner rule 2026-12-24: an agent can propose through MCP but no tool can ap
       assert.equal(readFilmApproval(slug)?.recipe, "canvas-smooth-dark");
       assert.equal(readFilmApproval(slug)?.approval, undefined, "a proposal through MCP is never approved");
 
-      await client.callTool({ name: "aideos_produce_film", arguments: { script: SCRIPT, slug, ttsBackend: "vcd", broll: false } });
+      await client.callTool({ name: "aideos_produce_film", arguments: { script: SCRIPT, slug, ttsBackend: "vcd" } });
       assert.ok(production, "the produce tool started the pipeline");
       await assert.rejects(production, /missing the owner's approval/);
     } finally {
@@ -150,7 +147,7 @@ test("owner rule 2026-12-24: once approved, authoring starts and the recipe owns
     const approved = stampOwnerApproval(slug, proposed.revision, "owner");
     assert.equal(approved.approval?.by, "owner");
 
-    const result = await runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, broll: false, stopAfter: "intake" });
+    const result = await runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, stopAfter: "intake" });
     assert.equal(result.stoppedAfter, "intake");
     const state = JSON.parse(fs.readFileSync(path.join(packageDir(slug), "run-state.json"), "utf8"));
     assert.equal(state.production.direction, "canvas");
@@ -158,7 +155,7 @@ test("owner rule 2026-12-24: once approved, authoring starts and the recipe owns
 
     // A request that contradicts the approved choices is refused, not silently applied.
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, direction: "cinema", ttsBackend: "vcd", skipAgent: true, broll: false, stopAfter: "intake" }),
+      runProduction({ script: SCRIPT, slug, direction: "cinema", ttsBackend: "vcd", skipAgent: true, stopAfter: "intake" }),
       /uses "canvas" direction/,
     );
     // Changing the choices replaces the approval, so the owner must confirm again.
@@ -204,17 +201,21 @@ function writeLegacyLabProfile(channelsDir: string): void {
   fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
 }
 
-test("audit F8: a channel's default lens is never the always-throwing miniature-set stub", async () => {
-  assert.notEqual(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "miniature-set");
-  assert.throws(() => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: "miniature-set" }), /stub that always throws/);
+test("removed lenses are refused on new channels and older saved profiles open as live-stage", async () => {
+  assert.equal(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "live-stage");
+  for (const removed of ["miniature-set", "painters-desk", "expressive-2d", "darkroom"]) {
+    assert.throws(
+      () => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: removed as never }),
+      /Unsupported lens/,
+    );
+  }
 
-  // A profile saved before the fix (like mani-jos) resolves to the live stage and canvas, with a notice.
+  // A profile saved before the removal (like mani-jos) still opens and resolves to live-stage and canvas.
   await withChannel((_channel, channelsDir) => {
     writeLegacyLabProfile(channelsDir);
     const defaults = resolveChannelDefaults("legacy-lab");
     assert.equal(defaults.lens, "live-stage");
-    assert.equal(defaults.direction, undefined, "no Cinema direction from a stub lens");
-    assert.match(defaults.notices.join("\n"), /stub that always throws/);
+    assert.equal(defaults.direction, undefined, "no Cinema direction from a legacy lens");
   });
 });
 
@@ -239,21 +240,19 @@ test("owner decision 2026-12-25: an approved custom track is the only music file
   }));
 });
 
-test("owner decision 2026-12-25: a channel that allows no tested recipe gets an owner-approved legacy channel default", async () => {
+test("watercolor-horror uses live-stage with obsidian-blueprint as its default Cinema recipe", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     initChannelProfile("horror-lab", "watercolor-horror");
     const proposed = proposeFilmApproval(slug, "horror-lab");
-    assert.equal(proposed.recipe, null);
+    assert.equal(proposed.recipe, "obsidian-blueprint");
     assert.equal(proposed.approval, undefined);
-    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "legacy channel default"/);
-    assert.throws(() => proposeFilmApproval(slug, "horror-lab", "swiss-poster"), /does not allow recipe "swiss-poster"/);
+    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "obsidian-blueprint"/);
 
     stampOwnerApproval(slug, proposed.revision, "owner");
     const approved = requireFilmApproval(slug, {});
-    assert.equal(approved.recipe, null);
-    assert.equal(approved.direction, "cinema", "the channel's own painters-desk lens keeps Cinema direction");
+    assert.equal(approved.recipe?.id, "obsidian-blueprint");
+    assert.equal(approved.direction, "cinema");
 
-    // A channel that allows a tested recipe must still pick one.
     assert.equal(proposeFilmApproval(slug, channel).recipe, "swiss-poster");
   }));
 });
@@ -262,35 +261,6 @@ test("owner decision 2026-12-25: a no-recipe proposal on a mani-jos style legacy
   await withChannel((_channel, channelsDir) => withFilm((slug) => {
     writeLegacyLabProfile(channelsDir);
     assert.equal(proposeFilmApproval(slug, "legacy-lab").recipe, "canvas-smooth-dark");
-  }));
-});
-
-test("owner decision 2026-12-25: aideos produce binds an approved canvas-smooth-dark theme and its engine-score soundtrack", async () => {
-  await withChannel(async (channel) => withFilm(async (slug) => {
-    const proposed = proposeFilmApproval(slug, channel, "canvas-smooth-dark", "engine-score");
-    stampOwnerApproval(slug, proposed.revision, "owner");
-    const voiceover = path.join(packageDir(slug), "voiceover.wav");
-    fs.writeFileSync(voiceover, encodeWav(new Float32Array(Math.round(10.9 * 8000)), 8000));
-    const built = buildFilmFromAudioResult("Approval Test", {
-      segments: [
-        { text: "A cache keeps useful data close.", duration: 3.0, startOffset: 0, words: [] },
-        { text: "It sits next to the processor.", duration: 4.0, startOffset: 3.2, words: [] },
-        { text: "Try it on your own laptop today.", duration: 3.5, startOffset: 7.4, words: [] },
-      ],
-      shotDurations: [3.2, 4.2, 3.5],
-      totalAudioDuration: 10.9,
-    });
-
-    const film = await applyApprovedCanvasChoices(
-      { ...built, voiceover: { ...built.voiceover!, src: voiceover } }, requireFilmApproval(slug, {}), "long",
-    );
-    const theme = projectThemeById("smooth-dark");
-    assert.equal(film.theme?.background, "smooth-dark");
-    assert.equal(film.theme?.accent, theme.accent);
-    assert.equal(film.theme?.accentChosen, true);
-    assert.equal(film.accent, theme.accent);
-    assert.equal(film.soundtrack?.defaultScore?.format, "long");
-    assert.ok((film.soundtrack?.sections.length ?? 0) > 0, "the default soundtrack scored the film");
   }));
 });
 

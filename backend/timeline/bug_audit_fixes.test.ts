@@ -52,7 +52,6 @@ function createTestShot(s: Partial<Shot> & { id: string }): Shot {
     startSec: s.startSec ?? s.position ?? 0,
     blocks: s.blocks ?? [],
     scriptText: s.scriptText,
-    metaphor: s.metaphor,
   };
 }
 

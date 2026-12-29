@@ -232,7 +232,7 @@ test("a film with faults that show without drawing it is not drawn", async (t) =
 function exportsOf(folder: string, filmId: string) {
   let finish = (): void => {};
   const renderer = () => ({ checkDiskBudget: async () => {}, render: () => new Promise<void>((_, fail) => { finish = () => fail(new Error("over")); }) });
-  const jobs = createExportJobs({ renderer, services: { checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {}, checkFinished: () => null } });
+  const jobs = createExportJobs({ renderer, services: { checkDeliverable: () => {}, checkFootage: () => {}, retimeAudio: () => {}, checkFinished: () => null } });
   return () => {
     const { id } = jobs.start({ film: readStoredFilm(filmId)!.film, filmId, format: "long", filmTitle: "x", fps: 30, durationInFrames: 1, filename: "x.mp4", outPath: path.join(folder, "x.mp4") }).job;
     return async () => {

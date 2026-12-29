@@ -144,7 +144,7 @@ test("owner decision 2026-11-28 (D1): a plain ground declared with a written rea
   const renderer: Renderer = { prepare: () => {}, checkDiskBudget: async () => {}, render: async (request) => fs.writeFileSync(request.outPath, "encoded") };
   await createRenderJob({ film, format: "long", outPath, profile: "final" }, renderer, {
     services: {
-      checkBroll: () => {},
+      checkFootage: () => {},
       retimeAudio: () => {},
       checkFinished: () => null,
       master: () => ({ status: "skipped", reason: "synthetic audio" }),

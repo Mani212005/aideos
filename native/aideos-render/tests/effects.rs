@@ -250,3 +250,44 @@ fn malformed_hand_built_shutter_is_refused() {
         .expect_err("zero samples must fail");
     assert!(error.to_string().contains("2 to 16 samples"), "{error}");
 }
+
+/// Checks that a hard cut between visibility spans stays hard under shutter sampling (no 50/50 ghost across the cut frame).
+#[test]
+fn shutter_keeps_hard_cut_visibility_hard() {
+    let mut ir = fixture();
+    ir.overlay = vec![
+        serde_json::from_value(serde_json::json!({
+            "kind": "rect", "id": "outgoing", "fill": "#FF0000", "radius": 0,
+            "visible": { "fromFrame": 0, "toFrame": 10 },
+            "tracks": [],
+            "placement": {
+                "long": { "x": 100, "y": 100, "w": 200, "h": 200 },
+                "reel": { "x": 100, "y": 100, "w": 200, "h": 200 }
+            }
+        }))
+        .expect("outgoing rect"),
+        serde_json::from_value(serde_json::json!({
+            "kind": "rect", "id": "incoming", "fill": "#0000FF", "radius": 0,
+            "visible": { "fromFrame": 10, "toFrame": 20 },
+            "tracks": [],
+            "placement": {
+                "long": { "x": 100, "y": 100, "w": 200, "h": 200 },
+                "reel": { "x": 100, "y": 100, "w": 200, "h": 200 }
+            }
+        }))
+        .expect("incoming rect"),
+    ];
+    let r = renderer(ir);
+    let before = r.render_frame(Format::Long, 9).unwrap();
+    let after = r.render_frame(Format::Long, 10).unwrap();
+    assert_eq!(
+        common::pixel(&before, 200, 200),
+        [255, 0, 0, 255],
+        "frame 9 must stay purely outgoing"
+    );
+    assert_eq!(
+        common::pixel(&after, 200, 200),
+        [0, 0, 255, 255],
+        "frame 10 must stay purely incoming"
+    );
+}

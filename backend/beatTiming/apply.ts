@@ -9,7 +9,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
 import { isLibrarySource, mixSections } from "../../src/dl/audio/sectionMixer";
-import { filmDirection } from "../../src/dl/productionControls";
+import { filmCaptionsOff, filmDirection } from "../../src/dl/productionControls";
 import { isVoiceoverClip, type BeatTiming, type Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
 import { loadAudioLibrary } from "../audioLibrary/library";
@@ -22,6 +22,7 @@ import { beatHeard, maxMoveFrames, mapFrames, ON_BEAT_SEC, planBeats, type BeatP
 import { holderOf, withoutBeatTiming } from "./record";
 import { sha256Hex } from "../sha256";
 import { readTimedWords } from "../timedWords";
+import { applyBeatTimingToCinemaFilm, cinemaFilmBeatDistances } from "./cinema";
 
 // Reads the measured words that lie beside a narration file.
 function measuredWords(file: string): TimedWord[] {
@@ -40,7 +41,7 @@ function playsWholeNarration(film: Film): boolean {
  * measured words do not match the caption text, the time they had.
  */
 function captionsOnVoice(plain: Film): string | null {
-  if (plain.subtitles === false || plain.captions === "off" || plain.captions?.includes("-->")) return null;
+  if (filmCaptionsOff(plain) || plain.captions?.includes("-->")) return null;
   const words = generateWordsFromFilm(plain);
   if (words.length === 0) return null;
   const src = plain.voiceover?.src;
@@ -241,6 +242,7 @@ function designErrors(film: Film, format: DeliveryFormat): Set<string> {
 
 /** How far each cut of a film is from the nearest beat of its music as the mixer will play it, in milliseconds (null where the music plays no steady beat). */
 export async function beatDistances(film: Film, format: DeliveryFormat): Promise<Array<{ shot: string; frame: number; offMs: number | null }>> {
+  if (filmDirection(film) === "cinema") return cinemaFilmBeatDistances(film, format);
   const beats = await sectionBeats(film);
   const music = beats.length ? musicSpans(film, format, beats) : [];
   return buildTimeline(film, film.voiceover?.durationSec).slice(1).map(({ shot, from }) => {
@@ -268,8 +270,7 @@ async function sectionBeats(film: Film): Promise<Beat[]> {
 export async function applyBeatTiming(film: Film, format: DeliveryFormat, onNote: (message: string) => void = () => {}): Promise<Film> {
   const plain = withoutBeatTiming(film);
   if (filmDirection(plain) === "cinema") {
-    onNote("Cut on the beat does not work for Cinema films yet; the cuts stay where they are.");
-    return plain;
+    return applyBeatTimingToCinemaFilm(plain, format, onNote);
   }
   if (!plain.soundtrack?.sections.length) {
     onNote("Cut on the beat needs music from the audio library; the cuts stay where they are.");

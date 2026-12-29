@@ -1,17 +1,16 @@
 /**
  * File Description: The Studio server's own film writes and the watcher that tells the Studio about outside edits. A save goes through the film store and is remembered by its revision, so the watcher never replays a Studio save as an outside edit.
- * Inputs and outputs: film ids, films and finished B-roll clips -> films written through backend/pipeline/filmStore.ts; outside film edits in the videos folder -> film updates on the trace bus.
- * Used by: backend/server/studioServer.ts, backend/server/routes/broll.ts, backend/server/studioVoice.ts, backend/server/routes/projects.ts.
+ * Inputs and outputs: film ids and films -> films written through backend/pipeline/filmStore.ts; outside film edits in the videos folder -> film updates on the trace bus.
+ * Used by: backend/server/studioServer.ts, backend/server/studioVoice.ts, backend/server/routes/projects.ts.
  */
 
 import fs from "node:fs";
 import { filmSchema, type Film } from "../../src/dl/schema";
-import { withFootage } from "../../src/dl/footageWiring";
 import { traceBus } from "../agentBridge/index";
 import { shortAfterSave } from "../beatTiming/reel";
 import { persistStudioSoundtrack } from "../designSpec/soundtrackStudio";
 import { filmRevision, revisionOfFilm } from "../filmRevision";
-import { FILM_ID, isFilmFileName, readStoredFilm, writeFilm as writeStoredFilm, writtenFilmFilePath, type WriteFilmOptions } from "../pipeline/filmStore";
+import { FILM_ID, isFilmFileName, writeFilm as writeStoredFilm, writtenFilmFilePath, type WriteFilmOptions } from "../pipeline/filmStore";
 import { getVideosDir } from "../videoPackageLoader";
 
 // Revisions this server wrote, so the external-file watcher cannot replay a studio save (or one undone since) as an outside edit.
@@ -26,16 +25,6 @@ export function writeFilm(filmId: string, incoming: Film, options: Omit<WriteFil
   const rev = revisionOfFilm(film);
   studioFilmWrites.set(filmId, rev);
   return { film, rev };
-}
-
-// Wires a finished B-roll clip into its shot by the shared footage rule (src/dl/footageWiring.ts), captioned the way the Look lens captions it, and persists the film.
-export function wireStudioFootage(filmId: string, shotId: string, relPath: string, promptText: string): void {
-  const stored = readStoredFilm(filmId);
-  if (!stored) throw new Error(`no film found for "${filmId}"`);
-  const { film, rev: baseRev } = stored;
-  const shot = film.shots.find((s) => s.id === shotId);
-  writeFilm(filmId, withFootage(film, shotId, relPath, shot?.visualDirection || promptText || 'GPU B-Roll'), { owner: false, baseRev });
-  console.log(`[broll] Successfully wired ${relPath} into shot ${shotId} of ${filmId}`);
 }
 
 // Optional voice metadata can disappear during a rebuild. Other failures need a diagnostic.

@@ -60,7 +60,6 @@ test("MCP produce resumes inline after a checked fixture look and reports needs_
         slug: filmId,
         ttsBackend: "vcd",
         design: "inline",
-        broll: false,
         stopAfter: "design",
       } });
       const { runId } = JSON.parse(toolText(started));

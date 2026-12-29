@@ -18,7 +18,7 @@ import {
   normalizeNarrationLoudness,
   NARRATION_LOUDNESS_TARGET,
 } from "./audio";
-import { buildFilmFromAudioResult } from "./filmFromAudio";
+import { buildFilmFromAudioResult } from "./testSupport/filmFromAudio";
 import { retimeAudioSync, ensureRetimedAudio, resolveAudioSourcePath } from "./audioRetime";
 import { probeDuration } from "./media/probe";
 import { measureLoudness } from "./review/media";

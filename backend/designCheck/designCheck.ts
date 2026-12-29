@@ -27,6 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { converter } from "culori";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { filmCaptionsOff, filmDirection, flatGroundAllowed, requiresExplainerPace, singleAccentPalette } from "../../src/dl/productionControls";
 import { boundTheme, DEFAULT_SYSTEM_ACCENT, inFilmAccent, sameColour } from "../../src/projectTheme";
 import type { EnvironmentAsset, Scene } from "../../src/dl/scene/types";
 import type { SvgAnimationClip } from "../../src/dl/scene/svgAnimation";
@@ -51,7 +52,6 @@ import { resolveCue } from "../designSpec/cues";
 import { checkSoundtrack } from "./soundtrack";
 import { SERIF, TYPEFACES } from "../../src/dl/tokens";
 import { checkGround, checkPictures } from "./pictures";
-import { filmDirection, flatGroundAllowed, requiresExplainerPace } from "../../src/dl/productionControls";
 import { styleValue } from "./svgBounds";
 import { checkPictureComposition } from "./pictureComposition";
 import { chosenVoiceFinding, otherVoiceOverrideActive, voiceOfChoiceFinding } from "../voiceOfChoice";
@@ -167,15 +167,18 @@ function checkAsset(asset: EnvironmentAsset, film: Film, chosenAccent: string | 
   if (embeddedRaster) {
     findings.push({ rule: "static-art", severity: "error", where, message: "embeds a raster image; a picture is allowed only as a declared picture asset (design.json `pictures`), never inside SVG artwork, so its pixels are checked and pinned." });
   }
-  const foreign = chosenAccent ? foreignAccentColours(text, chosenAccent) : [];
+  const lockedPalette = singleAccentPalette(film);
+  const foreign = chosenAccent && lockedPalette ? foreignAccentColours(text, chosenAccent) : [];
   if (foreign.length) {
     findings.push({ rule: "accent", severity: "error", where, message: `draws with ${foreign.join(", ")}, the design system's default purple, but the user chose ${chosenAccent} for this project; recolour it to ${chosenAccent}.` });
   }
-  const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
-    !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
-  );
-  if (off.length) {
-    findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+  if (lockedPalette) {
+    const off = offPaletteColours(text, accent, chosenAccent).filter((colour) =>
+      !foreign.some((foreignColour) => colour === foreignColour || colorChannels(colour)?.join(",") === colorChannels(foreignColour)?.join(",")),
+    );
+    if (off.length) {
+      findings.push({ rule: "palette", severity: "error", where, message: `uses colours outside the palette and the film accent: ${off.slice(0, 6).join(", ")}${off.length > 6 ? ", ..." : ""}.` });
+    }
   }
 }
 
@@ -507,7 +510,7 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
     }
     const compiled = result.errors.length === 0 ? compileScene(scene, { clockMs: 0 }) : undefined;
     const stageTimes = compiled ? formats.map((format) => ({ format, timeline: stageTimeline(film, format, { compiled }) })) : [];
-    const hasCaptions = film.captions !== "off" && film.subtitles !== false;
+    const hasCaptions = !filmCaptionsOff(film);
     const defaultCaptionFormats = formats.filter((format) =>
       hasCaptions && film.shots.some((shot) => resolveCaptionPlacement(film, format, shot.id).source === "default"));
     const projections = context.collapsedClips?.length && result.errors.length === 0 ? formats.map((format) => {

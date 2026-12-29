@@ -9,7 +9,7 @@ import path from "node:path";
 import { decodeWav, type TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "./cues";
 import { buildCinemaAtlas, type BuiltAtlas } from "./craft/atlas";
-import { renderCinemaSoundtrack, synthesizeCadenceNarration, type AudioMasterMetrics } from "./craft/audioSynth";
+import { renderCinemaSoundtrack, type AudioMasterMetrics } from "./craft/audioSynth";
 import { loadCinemaSoundAssets } from "./craft/libraryAudio";
 import {
   evaluateHudSafety,
@@ -183,7 +183,8 @@ export function prepareNarration(
   } else {
     sampleRate = manifest.sampleRate;
     const estEnd = wordsInput.length > 0 ? Math.max(...wordsInput.map((w) => w.end)) + manifest.tailPadSec + 1.0 : 5;
-    mono = synthesizeCadenceNarration(wordsInput, estEnd, sampleRate);
+    mono = new Float32Array(Math.max(1, Math.round(estEnd * sampleRate)));
+    console.warn("No narration WAV file provided; the voice stem is silent.");
   }
 
   const rests = pauses && pauses !== "as-spoken" ? PAUSE_RESTS[pauses] : undefined;

@@ -22,40 +22,30 @@
       "id": "ticket-in",
       "startCue": { "kind": "time", "sec": 0 },
       "ground": "cobalt",
-      "cameraIntent": "macro-thermal-receipt",
-      "subject": "support-ticket",
       "flashOnCut": false
     },
     {
       "id": "billing-dock",
       "startCue": { "kind": "word", "word": "plug", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
       "ground": "cream",
-      "cameraIntent": "dock-seat-macro",
-      "subject": "billing-cartridge",
       "flashOnCut": false
     },
     {
       "id": "billing-output",
       "startCue": { "kind": "word", "word": "outputs", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
       "ground": "ink",
-      "cameraIntent": "keybed-stamp-macro",
-      "subject": "billing-tag",
       "flashOnCut": true
     },
     {
       "id": "cartridge-swap",
       "startCue": { "kind": "word", "word": "swap", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
       "ground": "orange",
-      "cameraIntent": "dual-cartridge-exchange",
-      "subject": "summary-cartridge",
       "flashOnCut": true
     },
     {
       "id": "summary-output",
       "startCue": { "kind": "word", "word": "same", "occurrence": 1, "anchor": "start", "offsetSec": 0 },
       "ground": "cobalt",
-      "cameraIntent": "ticket-and-summary-payoff",
-      "subject": "summary-response",
       "flashOnCut": true
     }
   ],
@@ -192,12 +182,8 @@
   ],
   "score": {
     "bpm": 128,
-    "seed": 576,
-    "dropBars": [1, 2, 3, 4, 5],
-    "thinBars": [0],
     "targetLufs": -16,
     "maxTruePeakDbtp": -1.0,
-    "autoCutSwish": true,
     "quantizePauses": false,
     "pauseGridSubdivision": 2
   }

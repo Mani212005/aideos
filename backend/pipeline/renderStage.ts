@@ -19,14 +19,13 @@ import { reelForRender } from "../reelCut/store";
 import { createRenderJob } from "../renderJob";
 import type { CinemaPlan } from "./cinema";
 import { renderCinemaOutput } from "./render";
-import type { BrollClip, ProductionFormat, RenderedOutput } from "./types";
+import type { ProductionFormat, RenderedOutput } from "./types";
 
 /** Inputs that decide whether a previous render can be reused. */
 export interface RenderFingerprintInput {
   assembled: Film;
   reelFilm: Film | false;
   formats: ProductionFormat[];
-  brollClips: BrollClip[];
   reelPlan?: CinemaPlan;
   outDir: string;
   deliver: boolean;
@@ -87,7 +86,7 @@ export function renderFingerprintParts(input: RenderFingerprintInput): unknown[]
     input.assembled,
     input.reelFilm,
     input.formats,
-    input.brollClips.map((c) => c.staticPath),
+    [],
     "master-audio-v1",
     ...(input.reelPlan ? ["independent-cinema"] : []),
     // Keep the existing CPU identity and distinguish explicit Vulkan renders on resume.
