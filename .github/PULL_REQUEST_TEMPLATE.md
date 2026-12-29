@@ -11,7 +11,7 @@
 
 - [ ] PR title follows Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`, ...)
 - [ ] No personal films under `videos/` or secrets included
-- [ ] `CHANGELOG.md` was not edited by hand
+- [ ] `docs/CHANGELOG.md` was not edited by hand
 
 ## Test changes
 

@@ -1,4 +1,4 @@
-# File Description: Checks that every pull request title follows the repository's Conventional Commit format (feat, fix, perf, ...) used to build CHANGELOG.md.
+# File Description: Checks that every pull request title follows the repository's Conventional Commit format (feat, fix, perf, ...) used to build docs/CHANGELOG.md.
 # Inputs and outputs: pull_request title on opened, edited, synchronize or reopened -> pass or fail check status.
 # Used by: GitHub Actions on every pull request.
 name: PR title
