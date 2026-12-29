@@ -16,6 +16,8 @@ import fs from "node:fs";
 import { getAudioItemCachePath, loadAudioLibrary } from "../audioLibrary/library";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { withFootage } from "../../src/dl/footageWiring";
+import { activeClipPins } from "../clips/clips";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, filmDisplayPath, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
@@ -300,8 +302,26 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       return fail([`look/design check: ${err instanceof Error ? err.message : String(err)}`]);
     }
   }
-  // Scenes that were split in the Studio come back with the other edits (withEdits below).
-  const builtFilm = compiled.film;
+  // Re-apply active clip pins (`clips/<shot>/pin.json`) on shots whose blocks design.json does not override,
+  // so `aideos design build` preserves takes pinned via `aideos clips pin` / `aideos_pin_take`.
+  const clipPins = activeClipPins(pkg, filmId);
+  const pinNotes: string[] = [];
+  let builtFilm = compiled.film;
+  for (const pin of clipPins.active) {
+    if (!builtFilm.shots.some((s) => s.id === pin.shot)) continue;
+    if (spec.shots?.[pin.shot]?.blocks !== undefined) continue;
+    builtFilm = withFootage(builtFilm, pin.shot, pin.master, "");
+  }
+  for (const skipped of clipPins.skipped) {
+    if (!builtFilm.shots.some((s) => s.id === skipped.shot)) continue;
+    if (spec.shots?.[skipped.shot]?.blocks !== undefined) continue;
+    pinNotes.push(`skipped pinned take ${skipped.take} on shot "${skipped.shot}": ${skipped.reason}`);
+  }
+  try {
+    builtFilm = parseFilm(builtFilm);
+  } catch (error) {
+    return fail([`pinned clip take: ${error instanceof Error ? error.message : String(error)}`]);
+  }
 
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
@@ -375,7 +395,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     ], report.findings);
     return note({ ...status, clashes: remade.clashes.map(({ part, replaceable }) => ({ part, ...(replaceable ? { replaceable } : {}) })) });
   }
-  const notes = [...unsureNotes(filmId, remade), ...missingSounds(spec)];
+  const notes = [...unsureNotes(filmId, remade), ...pinNotes, ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
     const faults = (film: Film) => checkFilmDesign(film, { ...checkContext, captionPlacementSource: captionPlacementSourceFor(film) }).findings.filter((finding) => finding.severity === "error");

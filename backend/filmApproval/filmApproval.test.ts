@@ -31,7 +31,9 @@ import { packageDir } from "../pipeline/filmStore";
 import { runProduction } from "../pipeline/run";
 import { cinemaPresetIssues } from "../pipeline/cinema";
 import { ProductionError } from "../pipeline/types";
-import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
+import { CINEMA_LOOK_PRESETS, applyLookPreset } from "../../src/dl/cinemaPresets";
+import { STYLE_RECIPES, recipeCinemaPreset } from "../../src/styleRecipes";
+import { CINEMA_PRESET_CARDS } from "../cinema/cinema.cards";
 import { projectThemeById } from "../../src/projectTheme";
 import {
   applyApprovedCanvasChoices, approvalPath, proposeFilmApproval, readFilmApproval, requireFilmApproval, stampOwnerApproval,
@@ -169,8 +171,28 @@ test("owner rule 2026-12-24: a Cinema manifest that leaves the approved style's 
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
   const swiss = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "swiss-industrial")!;
   const obsidian = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "obsidian-blueprint")!;
+  const ivory = CINEMA_LOOK_PRESETS.find((preset) => preset.id === "editorial-ivory")!;
   assert.deepEqual(cinemaPresetIssues(manifest, swiss), []);
   assert.ok(cinemaPresetIssues(manifest, obsidian).length > 0);
+  assert.ok(cinemaPresetIssues(manifest, ivory).length > 0);
+  assert.deepEqual(cinemaPresetIssues(applyLookPreset(manifest, ivory), ivory), []);
+});
+
+test("every Cinema look preset including editorial-ivory is offered as an approvable style recipe", async () => {
+  for (const preset of CINEMA_LOOK_PRESETS) {
+    assert.ok(STYLE_RECIPES.some((recipe) => recipe.cinemaPreset === preset.id), `${preset.id} has a style recipe`);
+    const card = CINEMA_PRESET_CARDS.find((item) => item.id === `ground/${preset.id}`);
+    assert.equal(card?.reach, "film", `toolbox card ground/${preset.id} reaches film`);
+  }
+  await withChannel(async (channel) => withFilm(async (slug) => {
+    const proposed = proposeFilmApproval(slug, channel, "editorial-ivory", "engine-score");
+    assert.equal(proposed.recipe, "editorial-ivory");
+    assert.equal(proposed.dials?.color, "editorial-ivory");
+    stampOwnerApproval(slug, proposed.revision, "owner");
+    const approved = requireFilmApproval(slug, {});
+    assert.equal(approved.direction, "cinema");
+    assert.equal(recipeCinemaPreset(approved.recipe!)?.id, "editorial-ivory");
+  }));
 });
 
 // Writes a pre-fix mani-jos style channel profile (miniature-set lens, no defaultRecipe).
@@ -182,17 +204,21 @@ function writeLegacyLabProfile(channelsDir: string): void {
   fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
 }
 
-test("audit F8: a channel's default lens is never the always-throwing miniature-set stub", async () => {
-  assert.notEqual(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "miniature-set");
-  assert.throws(() => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: "miniature-set" }), /stub that always throws/);
+test("removed lenses are refused on new channels and older saved profiles open as live-stage", async () => {
+  assert.equal(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "live-stage");
+  for (const removed of ["miniature-set", "painters-desk", "expressive-2d", "darkroom"]) {
+    assert.throws(
+      () => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: removed as never }),
+      /Unsupported lens/,
+    );
+  }
 
-  // A profile saved before the fix (like mani-jos) resolves to the live stage and canvas, with a notice.
+  // A profile saved before the removal (like mani-jos) still opens and resolves to live-stage and canvas.
   await withChannel((_channel, channelsDir) => {
     writeLegacyLabProfile(channelsDir);
     const defaults = resolveChannelDefaults("legacy-lab");
     assert.equal(defaults.lens, "live-stage");
-    assert.equal(defaults.direction, undefined, "no Cinema direction from a stub lens");
-    assert.match(defaults.notices.join("\n"), /stub that always throws/);
+    assert.equal(defaults.direction, undefined, "no Cinema direction from a legacy lens");
   });
 });
 
@@ -217,21 +243,19 @@ test("owner decision 2026-12-25: an approved custom track is the only music file
   }));
 });
 
-test("owner decision 2026-12-25: a channel that allows no tested recipe gets an owner-approved legacy channel default", async () => {
+test("watercolor-horror uses live-stage with obsidian-blueprint as its default Cinema recipe", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     initChannelProfile("horror-lab", "watercolor-horror");
     const proposed = proposeFilmApproval(slug, "horror-lab");
-    assert.equal(proposed.recipe, null);
+    assert.equal(proposed.recipe, "obsidian-blueprint");
     assert.equal(proposed.approval, undefined);
-    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "legacy channel default"/);
-    assert.throws(() => proposeFilmApproval(slug, "horror-lab", "swiss-poster"), /does not allow recipe "swiss-poster"/);
+    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "obsidian-blueprint"/);
 
     stampOwnerApproval(slug, proposed.revision, "owner");
     const approved = requireFilmApproval(slug, {});
-    assert.equal(approved.recipe, null);
-    assert.equal(approved.direction, "cinema", "the channel's own painters-desk lens keeps Cinema direction");
+    assert.equal(approved.recipe?.id, "obsidian-blueprint");
+    assert.equal(approved.direction, "cinema");
 
-    // A channel that allows a tested recipe must still pick one.
     assert.equal(proposeFilmApproval(slug, channel).recipe, "swiss-poster");
   }));
 });

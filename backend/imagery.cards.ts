@@ -47,8 +47,8 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     id: "imagery/own-clip", name: "Video clip you make",
     does: "A moving shot from your own video tool or camera.",
     goodFor: "living faces, water, crowds, weather", notFor: "exact diagrams",
-    use: `aideos_add_clip, then in design.json give the shot "stage": "frame" and one block { "c": "AnalogyInset", "caption": "...", "src": "<the take's file>", "fullScreenHero": true }`, reach: "by-hand", direction: "canvas",
-    limits: "Aideos makes no video itself. Do not rely on aideos_pin_take: the next design build drops the pin. No film has gone through this route end to end yet.",
+    use: "aideos_add_clip (or aideos clips add) and aideos_pin_take (or aideos clips pin); aideos design build keeps active pins unless design.json overrides that shot's blocks", reach: "film", direction: "canvas",
+    limits: "Aideos makes no video itself. Adjacent shots cannot both play a full-screen clip.",
   },
   {
     id: "imagery/gpu-clip", name: "GPU clip",
