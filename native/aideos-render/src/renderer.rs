@@ -532,14 +532,9 @@ impl Renderer {
         Ok(StageRaster::open(backend)?.attach(self))
     }
 
-    /// Refuses a Three-stage backend that cannot draw this film's stage: the lit look (`/13`) draws only on the Vulkan stage.
-    pub fn check_stage_backend(&self, backend: StageBackend) -> Result<(), RenderError> {
-        match &self.loaded.stage3d {
-            Some(scene) if scene.is_lit() && backend == StageBackend::Cpu => Err(
-                RenderError::Stage3d(crate::raster::stage3d::LIT_NEEDS_VULKAN.into()),
-            ),
-            _ => Ok(()),
-        }
+    /// Checks whether the requested Three-stage backend can draw this film's stage. Both CPU and Vulkan draw cel, dots and lit stages.
+    pub fn check_stage_backend(&self, _backend: StageBackend) -> Result<(), RenderError> {
+        Ok(())
     }
 
     /// Selects wgpu for the Three stage of this renderer.

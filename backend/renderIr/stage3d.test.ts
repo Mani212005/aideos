@@ -8,7 +8,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BoxGeometry, DoubleSide, Group, type Light, Mesh, MeshBasicMaterial, MeshToonMaterial, Vector3 } from "three";
 import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
-import { emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
+import { emitStage3d, emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
+import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
+import type { Scene } from "../../src/dl/scene/types";
 import { decodeMesh } from "./mesh";
 import { stageIr } from "../testSupport/stageIr";
 import { poseStage3d, worldVertices } from "./stage3d";
@@ -166,6 +168,61 @@ test("a 3D prop stage with the opt-in lit look emits a valid aideos.render/13 do
   } finally {
     fixture.dispose();
   }
+});
+
+test("emitStage3d builds all five primitive shapes with motion in cel, dots and lit looks", () => {
+  const baseScene: Scene = {
+    schemaVersion: "1.0.0",
+    sceneId: "shapes-3d",
+    fps: 30,
+    durationFrames: 30,
+    audioSource: "none",
+    audioDurationMs: 1000,
+    sceneSize: { w: 1920, h: 1920 },
+    renderer: "three",
+    treatment: "cel-v1",
+    background: { assetId: "bg", svgSource: "bg.svg", position: { x: 960, y: 960 }, scale: 1, rotation: 0, opacity: 1 },
+    props: [],
+    actors: [],
+    stageObjects: [
+      { id: "cube", shape: "box", size: [200, 160, 140], color: "#4A78B8", position: { x: 760, y: 860, z: 0 }, rotation: { x: 15, y: 20, z: 0 }, motion: [{ property: "rotateY", from: 0, to: 90, startFrame: 0, durationFrames: 10, easing: "linear" }] },
+      { id: "orb", shape: "sphere", size: [180, 180, 180], color: "#D96B43", position: { x: 960, y: 860, z: 20 }, rotation: { x: 0, y: 0, z: 0 }, motion: [{ property: "scale", from: 0.8, to: 1.1, startFrame: 0, durationFrames: 10 }] },
+      { id: "pillar", shape: "cylinder", size: [120, 220, 120], color: "#3E966C", position: { x: 1160, y: 860, z: -10 }, rotation: { x: 10, y: 0, z: 0 } },
+      { id: "spire", shape: "cone", size: [130, 200, 130], color: "#C99A2E", position: { x: 860, y: 1060, z: 0 }, rotation: { x: 0, y: 0, z: 12 } },
+      { id: "ring", shape: "torus", size: [170, 48, 48], color: "#635BFF", position: { x: 1060, y: 1060, z: 10 }, rotation: { x: 25, y: 15, z: 0 }, motion: [{ property: "translateY", from: 0, to: -40, startFrame: 2, durationFrames: 8 }] },
+    ],
+  };
+
+  assert.deepEqual(stage3dCarryReasons(baseScene), []);
+  const cel = emitStage3d(baseScene, 12);
+  const celDoc = stageIr(cel.node, cel.mesh, 12);
+  assert.ok(parseRenderIr(JSON.stringify(celDoc)).ok);
+  assert.equal(cel.node.treatment, "cel-v1");
+  assert.equal(cel.node.drawables.length, 10, "five shapes each have body + smooth ink outline");
+  assert.ok(cel.node.channels.length >= 3, "animated objects emit transform channels");
+  const celAgain = emitStage3d(baseScene, 12);
+  assert.equal(JSON.stringify(celAgain.node), JSON.stringify(cel.node));
+  assert.deepEqual(celAgain.meshBytes, cel.meshBytes);
+
+  const dotsScene: Scene = { ...baseScene, treatment: "dots-v1", treatmentResourceHash: DOT_RESOURCE_HASH };
+  assert.deepEqual(stage3dCarryReasons(dotsScene), []);
+  const dots = emitStage3d(dotsScene, 4);
+  const dotsDoc = stageIr(dots.node, dots.mesh, 4);
+  assert.ok(parseRenderIr(JSON.stringify(dotsDoc)).ok);
+  assert.equal(dots.node.treatment, "dots-v1");
+  assert.ok(dots.node.drawables.some((d) => d.dots?.samples), "dots-v1 emits Poisson sample fields");
+  assert.ok(dots.node.drawables.some((d) => d.dots?.edges), "dots-v1 emits prop edge lines");
+
+  const litScene: Scene = { ...baseScene, lit: { backdropDepth: 240, softness: 16, shadowStrength: 0.45, exposure: 1 } };
+  assert.deepEqual(stage3dCarryReasons(litScene), []);
+  const lit = emitStage3d(litScene, 4);
+  const litDoc = stageIr(lit.node, lit.mesh, 4, true);
+  assert.ok(parseRenderIr(JSON.stringify(litDoc)).ok);
+  assert.deepEqual(lit.node.lit, {
+    shadow: { catcherZ: -240, softness: 16, strength: 0.45 },
+    toneMapping: "aces-filmic",
+    exposure: 1,
+  });
 });
 
 test("a scene carrying removed character fields is refused clearly saying characters were removed", () => {

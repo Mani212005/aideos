@@ -4,6 +4,7 @@
 
 mod dots;
 pub mod light;
+mod lit_cpu;
 pub mod pose;
 mod setup;
 mod tiles;
@@ -131,12 +132,9 @@ pub struct Stage3dScene {
     graph: Vec<GraphNode>,
     pub(crate) parts: Vec<Part>,
     pub(crate) drawables: Vec<Drawable>,
-    /// The opt-in lit look (`/13`), drawn only by the Vulkan stage.
+    /// The opt-in lit look (`/13`), drawn on CPU (`lit_cpu`) and Vulkan (`lit`).
     pub(crate) lit: Option<Lit>,
 }
-
-/// Why the CPU stage refuses a lit stage.
-pub const LIT_NEEDS_VULKAN: &str = "the lit look draws only on the Vulkan stage: render with --stage-backend vulkan or lavapipe (AIDEOS_STAGE_BACKEND) from a build with --features wgpu-stage";
 
 /// Three's sRGB transfer, encoding one linear channel (`LinearTosRGB`), as the fragment shader's output stage does.
 pub(crate) fn linear_to_srgb(c: f32) -> f32 {
@@ -483,7 +481,8 @@ impl Stage3dScene {
                     .iter()
                     .map(|d| match &d.material {
                         StageMaterial::Toon(m) => rgb32(m.color),
-                        _ => [0.0; 3],
+                        StageMaterial::Basic(m) => rgb32(m.color),
+                        StageMaterial::Ink(m) => rgb32(m.color),
                     })
                     .collect();
                 Some(
@@ -569,10 +568,10 @@ impl Stage3dScene {
         width: u32,
         height: u32,
     ) -> Result<Option<Layer>, String> {
-        if self.is_lit() {
-            return Err(LIT_NEEDS_VULKAN.into());
-        }
         let prepared = self.prepare_frame(frame, camera, scene_size, width, height);
+        if let Some(lit) = &self.lit {
+            return Ok(lit_cpu::draw(self, lit, &prepared, width, height));
+        }
         Ok(tiles::draw(self, &prepared, width, height))
     }
 

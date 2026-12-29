@@ -133,7 +133,6 @@ impl ShadowLight {
 }
 
 /// The loaded lit look of one stage.
-#[cfg_attr(not(feature = "wgpu-stage"), allow(dead_code))]
 pub(crate) struct Lit {
     pub light: ShadowLight,
     /// World z of the backdrop the shadows fall on.

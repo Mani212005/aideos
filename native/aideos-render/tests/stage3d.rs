@@ -558,37 +558,60 @@ fn a_stage_with_a_bad_mesh_file_names_the_asset() {
     }
 }
 
-/// The lit look draws only on the Vulkan stage: the CPU stage refuses it by name at the backend check and at the frame, rather than drawing the cel look in its place.
+/// The lit look (`/13`) renders natively on the CPU stage too (so Apple Silicon Macs and headless hosts preview and export lit stages without Vulkan): it darkens the ground behind the object with soft shadows, tone maps the geometry with ACES filmic and renders deterministically across threads.
 #[test]
-fn a_lit_stage_is_refused_by_name_on_the_cpu_stage() {
-    let mut scene = Scene::new();
-    scene.parts.push(triangle("t", BIG, 0.0, [0.0, 0.0, 1.0]));
-    scene.drawables.push(toon("t", "t", "front"));
-    scene.lit = Some(
-        json!({"shadow": {"catcherZ": -40, "softness": 6, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1}),
-    );
-    let renderer = scene.renderer("lit-cpu");
-    let names_vulkan = |err: RenderError| match err {
-        RenderError::Stage3d(m) => assert!(
-            m.contains("the lit look draws only on the Vulkan stage"),
-            "{m}"
-        ),
-        other => panic!("expected a stage3d refusal, got {other}"),
+fn a_lit_stage_renders_soft_shadows_and_tone_mapping_on_cpu() {
+    let svg_node = |id: &str, asset: &str| json!({"kind": "svg", "id": id, "asset": asset, "x": 960, "y": 960, "scale": 1, "rotation": 0, "layer": 0, "tracks": [], "elementTracks": []});
+    let build = |lit: bool, name: &str| {
+        let mut scene = Scene::new();
+        scene.assets.push(
+            json!({"kind": "svg", "id": "ground", "path": "visuals/ground.svg", "elementIds": []}),
+        );
+        scene.before.push(svg_node("ground-plane", "ground"));
+        scene.parts.push(cube("box", 180.0));
+        scene.drawables.push(toon("box", "box", "front"));
+        if lit {
+            scene.lit = Some(
+                json!({"shadow": {"catcherZ": -40, "softness": 12, "strength": 0.55}, "toneMapping": "aces-filmic", "exposure": 1}),
+            );
+        }
+        let (ir, dir) = scene.write(name);
+        std::fs::create_dir_all(dir.join("visuals")).unwrap();
+        std::fs::write(dir.join("visuals/ground.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-960 -960 1920 1920"><rect x="-960" y="-960" width="1920" height="1920" fill="#F5F3EC"/></svg>"##).unwrap();
+        (ir, dir)
     };
-    names_vulkan(
-        renderer
-            .check_stage_backend(StageBackend::Cpu)
-            .expect_err("the CPU stage is refused"),
-    );
-    names_vulkan(
-        renderer
-            .render_frame(Format::Long, 0)
-            .expect_err("the CPU frame is refused"),
-    );
+    let (cel_ir, cel_dir) = build(false, "lit-cpu-cel");
+    let (lit_ir, lit_dir) = build(true, "lit-cpu-lit");
+    let cel_renderer = Renderer::open(&cel_ir, Some(&cel_dir)).expect("cel opens");
+    let lit_renderer = Renderer::open(&lit_ir, Some(&lit_dir)).expect("lit opens");
+    assert!(lit_renderer.check_stage_backend(StageBackend::Cpu).is_ok());
+
+    let cel = cel_renderer.render_frame(Format::Long, 0).expect("cel renders");
+    let lit = lit_renderer.render_frame(Format::Long, 0).expect("lit renders");
+    let ground_rgb = [245u8, 243, 236];
+    let mut shadowed = 0usize;
+    for (c, l) in cel.rgba.chunks_exact(4).zip(lit.rgba.chunks_exact(4)) {
+        if c[..3] != ground_rgb {
+            continue;
+        }
+        assert!(
+            (0..3).all(|k| l[k] <= ground_rgb[k]),
+            "lit brightened a ground pixel: {ground_rgb:?} -> {l:?}"
+        );
+        if (0..3).any(|k| ground_rgb[k] - l[k] >= 16) {
+            shadowed += 1;
+        }
+    }
     assert!(
-        renderer.check_stage_backend(StageBackend::Lavapipe).is_ok(),
-        "a Vulkan backend may draw it"
+        shadowed > 200,
+        "expected a real soft shadow on the ground, only {shadowed} pixels darkened"
     );
+    assert_ne!(
+        at(&cel, 0.0, 0.0),
+        at(&lit, 0.0, 0.0),
+        "ACES filmic tone mapping should alter the lit cube face"
+    );
+    common::assert_deterministic(&lit_ir, &lit_dir);
 }
 
 /// A lit stage whose backdrop lies behind the camera's far plane would cast no visible shadow: it is refused when the stage loads.
