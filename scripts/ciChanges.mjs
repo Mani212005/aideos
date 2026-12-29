@@ -17,7 +17,7 @@ export function isJourneysSkippable(file) {
 
   // Runtime-read docs and test assets that must never be skipped
   if (file === "docs/DIRECTOR_GUIDE.md") return false;
-  if (file.startsWith("test_fixtures/")) return false;
+  if (file.startsWith("backend/testSupport/fixtures/")) return false;
   if (file.startsWith("examples/")) return false;
   if (file.startsWith("backend/journeys/")) return false;
 
@@ -47,7 +47,7 @@ function isRenderFile(file) {
 export function isStageFile(file) {
   if (file === "src/dl/scene" || file.startsWith("src/dl/scene/")) return true;
   if (file.startsWith("src/dl/Scene")) return true;
-  if (file === "test_fixtures/stillTalking" || file.startsWith("test_fixtures/stillTalking/")) return true;
+  if (file === "backend/testSupport/fixtures/stillTalking" || file.startsWith("backend/testSupport/fixtures/stillTalking/")) return true;
   return false;
 }
 

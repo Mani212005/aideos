@@ -222,7 +222,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     {
       name: "design:check fixtures",
       cmd: cmd(["npm", "run", "design:check", "--silent", "--", "--all"], ["bun", "backend/cli.ts", "design-check", "--all"]),
-      env: { AIDEOS_VIDEOS_DIR: "test_fixtures/packages" },
+      env: { AIDEOS_VIDEOS_DIR: "backend/testSupport/fixtures/packages" },
     },
     {
       name: "eval:look (every committed look plan parses)",
@@ -241,11 +241,11 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
         { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]), parallelGroup: "static-checks" },
         { name: "every test file is wired", cmd: cmd(["npx", "tsx", "scripts/check_tests_wired.ts"], ["bun", "scripts/check_tests_wired.ts"]), parallelGroup: "static-checks" },
         {
-          name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",
+          name: "eslint (src, backend, scripts, editor)",
           cmd: [
             ...cmd(["npx", "eslint"], ["bun", "x", "--bun", "--no-install", "eslint"]),
             "--config", "config/eslint.config.mjs",
-            "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts", "test_fixtures/stillTalking",
+            "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts",
           ],
           parallelGroup: "static-checks",
         },

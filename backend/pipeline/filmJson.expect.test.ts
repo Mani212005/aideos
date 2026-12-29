@@ -1,6 +1,6 @@
 /**
- * File Description: Expect test of the film store's on-disk film JSON: a fixture film written through the real writeFilm (validation, soundtrack preparation, caption carry-over) is compared byte for byte with the reviewed film.json in test_fixtures/expect/film-json/, and readFilm must read back the same film. A schema default, field order or soundtrack change that alters what lands on disk shows up as a diff line.
- * Inputs and outputs: test_fixtures/films/fixture-canvas-a.json and a throwaway package in the fixture videos dir -> equality of the written film.json with test_fixtures/expect/film-json/fixture-canvas-a.film.json.
+ * File Description: Expect test of the film store's on-disk film JSON: a fixture film written through the real writeFilm (validation, soundtrack preparation, caption carry-over) is compared byte for byte with the reviewed film.json in backend/testSupport/fixtures/expect/film-json/, and readFilm must read back the same film. A schema default, field order or soundtrack change that alters what lands on disk shows up as a diff line.
+ * Inputs and outputs: backend/testSupport/fixtures/films/fixture-canvas-a.json and a throwaway package in the fixture videos dir -> equality of the written film.json with backend/testSupport/fixtures/expect/film-json/fixture-canvas-a.film.json.
  * Used by: npm test (found by glob), the CI unit job.
  */
 

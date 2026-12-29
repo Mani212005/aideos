@@ -27,7 +27,7 @@ test("isJourneysSkippable checks specific file types", () => {
   assert.equal(isJourneysSkippable("src/dl/Film.tsx"), false);
 
   assert.equal(isStageFile("src/dl/scene/compile.ts"), true);
-  assert.equal(isStageFile("test_fixtures/stillTalking/scene.ts"), true);
+  assert.equal(isStageFile("backend/testSupport/fixtures/stillTalking/scene.ts"), true);
   assert.equal(isStageFile("src/dl/Film.tsx"), false);
 
   assert.equal(isWorkflowFile(".github/dependabot.yml"), true);
@@ -65,7 +65,7 @@ test("a runtime doc runs journeys", () => {
 
   const fixtureResult = classify({
     event: "pull_request",
-    files: ["test_fixtures/packages/still-talking/README.md"],
+    files: ["backend/testSupport/fixtures/packages/still-talking/README.md"],
   });
   assert.equal(fixtureResult.journeys, "true");
 });
@@ -241,7 +241,7 @@ test("computeRisk rates High for render, stage, golden, workflows, dependencies,
   assert.equal(computeRisk({ event: "pull_request", files: ["native/aideos-render/src/main.rs"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/ThreeStage.tsx"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["src/dl/scene/compile.ts"] }).risk, "High");
-  assert.equal(computeRisk({ event: "pull_request", files: ["test_fixtures/stillTalking/scene.ts"] }).risk, "High");
+  assert.equal(computeRisk({ event: "pull_request", files: ["backend/testSupport/fixtures/stillTalking/scene.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: ["backend/journeys/nativeGoldens.ts"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/workflows/ci.yml"] }).risk, "High");
   assert.equal(computeRisk({ event: "pull_request", files: [".github/dependabot.yml"] }).risk, "High");

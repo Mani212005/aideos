@@ -21,7 +21,7 @@ import { encodeRawPng } from "../pictures/png";
 import { handleCinemaRoute } from "./cinemaRoutes";
 import { handlePreviewRoute } from "./previewRoutes";
 
-const FIXTURE_DIR = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
 
 // Seeds a clean offline Cinema package inside the isolated test videos directory.
 function seedCinemaPackage(slug: string) {

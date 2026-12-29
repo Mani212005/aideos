@@ -1,5 +1,5 @@
 /**
- * File Description: Makes sure test_fixtures/test_audio.wav exists (2 s of a 440 Hz tone at 48 kHz), since *.wav files are not committed.
+ * File Description: Makes sure backend/testSupport/fixtures/test_audio.wav exists (2 s of a 440 Hz tone at 48 kHz), since *.wav files are not committed.
  * Inputs and outputs: nothing -> the path of the file, written when it is missing.
  * Used by: backend/audio.test.ts, backend/studioSaveAssets.test.ts.
  */
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { encodeWav } from "../pcm";
 
-const FIXTURE_AUDIO = path.resolve(process.cwd(), "test_fixtures", "test_audio.wav");
+const FIXTURE_AUDIO = path.resolve(process.cwd(), "backend/testSupport/fixtures", "test_audio.wav");
 
 /** Writes the fixture tone when the file is missing and returns its path. */
 export function ensureFixtureAudio(): string {

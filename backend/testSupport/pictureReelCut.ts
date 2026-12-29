@@ -17,8 +17,8 @@ import type { ReelCut } from "../reelCut/schema";
 import { FAKE_OWNER_BACKEND_NAME, FAKE_OWNER_VOICE_ID } from "./fakeVcd";
 import { loadFixtureFilm } from "./fixtureFilms";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
-const SPLICE_SOURCE = path.resolve(__dirname, "../../test_fixtures/packages/speculative-decoding-designed");
+const FIXTURE = path.resolve(__dirname, "./fixtures/packages/pictures-stage");
+const SPLICE_SOURCE = path.resolve(__dirname, "./fixtures/packages/speculative-decoding-designed");
 /** How many times the fixture's 10 s story is stretched, so its reel (story plus end card) is over the 179 s cap and must be cut. */
 const STRETCH = 20;
 /** The reel's narration per shot: tighter than the long's, still speaking every phrase the design's clips are cued to. */

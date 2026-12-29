@@ -13,6 +13,7 @@ on:
       - "backend/**"
       - "!backend/**/*.test.ts"
       - "!backend/journeys/**"
+      - "!backend/testSupport/fixtures/**"
       - "audio/library.json"
       - "aideos.config.json"
       - "examples/**"

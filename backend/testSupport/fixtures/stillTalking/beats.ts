@@ -5,10 +5,10 @@
  * single source of truth the voiceover producer and the film builder both read, so the narration
  * that is spoken and the narration recorded in the manifest can never drift apart.
  * Inputs and outputs: none -> beat sheet defining spoken narration and shot cards for Still Talking.
- * Used by: test_fixtures/stillTalking/buildFilm.ts, test_fixtures/stillTalking/produceVoiceover.ts.
+ * Used by: backend/testSupport/fixtures/stillTalking/buildFilm.ts, backend/testSupport/fixtures/stillTalking/produceVoiceover.ts.
  */
 
-import type { Block } from "../../src/dl/schema";
+import type { Block } from "../../../../src/dl/schema";
 
 /** One shot of the film: what is said, what is drawn over it, and where it sits in the arc. */
 export interface Beat {

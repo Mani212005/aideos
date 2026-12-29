@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Scene } from "../../src/dl/scene/types";
 import { stagedEntryClips, type SvgAnimationTimeline } from "../../src/dl/scene/svgAnimation";
 
-export const DIAGRAM_SVG = path.resolve("test_fixtures/svg/pipeline_diagram.svg");
+export const DIAGRAM_SVG = path.resolve("backend/testSupport/fixtures/svg/pipeline_diagram.svg");
 
 /** Builds the demo timeline: nodes stage in, edges draw on, a token travels, a caption lands. */
 export function makeDemoTimeline(): SvgAnimationTimeline {

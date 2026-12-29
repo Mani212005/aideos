@@ -20,7 +20,7 @@ import { keepEdits, withUncutArtwork } from "./filmEdits";
 import { rippleDeleteLayerClip, rippleTrimLayerClipEdge, splitLayerClipAtTime, trimLayerClipEdge } from "./timeline/layer_engine";
 import { forAll, randInt } from "./testSupport/propertyTest";
 
-const DESIGNED = parseFilm(JSON.parse(fs.readFileSync(path.join(__dirname, "../test_fixtures/packages/speculative-decoding-designed/film.json"), "utf8")));
+const DESIGNED = parseFilm(JSON.parse(fs.readFileSync(path.join(__dirname, "testSupport/fixtures/packages/speculative-decoding-designed/film.json"), "utf8")));
 type Scene = NonNullable<Film["scene"]>;
 
 // Does one step on the timeline and folds it back into the film, as the Studio does.

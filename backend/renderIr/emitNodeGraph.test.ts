@@ -1,6 +1,6 @@
 /**
  * File Description: Behavioural tests of the node-graph canvas emitter (native renderer Phase 2, P2.2b) through the public emitter: a flat node-graph film is drawn natively (P2.2c), and since P2.3 one seen through a 3D camera angle too; the flat fixture film emits a valid `aideos.render/5` document whose camera puts every card where `camera.ts`'s `projectBox` puts it on every story frame; a card is ghosted before its node arrives, lit (accent border, lit background, 2% lift) once its shot has held on it, and resting again after; overlapping cards are drawn under every camera angle (P2.8e and P2.8f), except a later card lit alone over its resting earlier card, which is refused with both cards and the shot named (cards that only come close are drawn), a card over more than one earlier card, and a chain of three under a perspective angle; and a label too wide for its card wraps onto a second line with its tag chip on whole units.
- * Inputs and outputs: test_fixtures/packages/node-graph-flat and the fake measurer -> asserted IR values and canvas SVG.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/node-graph-flat and the fake measurer -> asserted IR values and canvas SVG.
  * Used by: npm test (Node test runner).
  */
 
@@ -19,7 +19,7 @@ import type { ColorKeyframe, Keyframe, Node } from "./schema";
 import { validateRenderIr } from "./validate";
 import { fakeMeasurer } from "../testSupport/nativeSceneFilm";
 
-const FIXTURE = path.resolve(__dirname, "../../test_fixtures/packages/node-graph-flat/film.json");
+const FIXTURE = path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-flat/film.json");
 
 /** The synthetic flat node-graph film. */
 function film(): Film {
@@ -124,7 +124,7 @@ test("a label too wide for its card wraps onto a second line, and the tag chip s
 // lit alone over its resting earlier card (0.9945 to 0.9949 against Remotion), a card over more than one earlier card, and a
 // chain of three under a perspective angle.
 test("overlapping node-graph cards are drawn, except a later card lit alone over its resting earlier card and unmeasured clusters", () => {
-  const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-cases/film.json"), "utf8")) as Film;
+  const cases = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-cases/film.json"), "utf8")) as Film;
   assert.deepEqual(nativeSupport(cases, "long"), []);
   const overlapped = { ...cases, canvas: { ...cases.canvas, nodes: cases.canvas.nodes.map((nd) => (nd.id === "front" ? { ...nd, y: 80 } : nd)) } } as Film;
   for (const format of ["long", "reel"] as const) {
@@ -132,7 +132,7 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
     assert.deepEqual(reasons, ['the node-graph card "front" is lit alone over the overlapped card "back" in shot "front-lit": on a flat camera its backdrop blur over that card measured 0.9945 to 0.9949 SSIM against Remotion, below the 0.995 bar (no other camera angle is measured), so it is not drawn natively']);
   }
   // Without a shot that lights the later card alone, the overlapping cards are drawn.
-  const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
+  const drawn = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap/film.json"), "utf8")) as Film;
   for (const format of ["long", "reel"] as const) assert.deepEqual(nativeSupport(drawn, format), []);
   // Overlapping cards under every other camera angle are drawn too (slice 5d measures them), set on the theme or on a shot.
   for (const angle of ["isometric", "orbit", "cinematic-tilt", "low-angle"]) {
@@ -147,7 +147,7 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
     assert.deepEqual(reasons, ['the node-graph card "top" lies over more than one earlier card ("back", "front"), a case that is not measured against Remotion, so it is not drawn natively']);
   }
   // A chain of three is drawn on a flat camera and refused under a perspective angle (measured on a flat camera only).
-  const chain = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../test_fixtures/packages/node-graph-overlap-chain/film.json"), "utf8")) as Film;
+  const chain = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../testSupport/fixtures/packages/node-graph-overlap-chain/film.json"), "utf8")) as Film;
   const chainOrbit = { ...chain, shots: chain.shots.map((s) => (s.id === "chain" ? { ...s, cameraAngle: "orbit" } : s)) } as Film;
   for (const format of ["long", "reel"] as const) {
     assert.deepEqual(nativeSupport(chain, format), []);

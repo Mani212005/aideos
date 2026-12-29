@@ -8,14 +8,14 @@
  * Used by: backend/still_talking_film.test.ts.
  */
 
-import { parseFilm, type Film, type Shot } from "../../src/dl/schema";
-import { readStoredFilm, setActiveFilm, writeFilm } from "../../backend/pipeline/filmStore";
-import type { Scene } from "../../src/dl/scene/types";
-import { validateSceneWithNodeAssets } from "../../backend/scene/validateSceneNode";
-import { compileScene } from "../../src/dl/scene/compile";
-import { loadSceneAssets } from "../../backend/scene/loadSceneAssets";
-import { buildSvgSources } from "../../backend/scene/buildSvgSources";
-import { FPS, shotFrames } from "../../backend/sceneKit";
+import { parseFilm, type Film, type Shot } from "../../../../src/dl/schema";
+import { readStoredFilm, setActiveFilm, writeFilm } from "../../../pipeline/filmStore";
+import type { Scene } from "../../../../src/dl/scene/types";
+import { validateSceneWithNodeAssets } from "../../../scene/validateSceneNode";
+import { compileScene } from "../../../../src/dl/scene/compile";
+import { loadSceneAssets } from "../../../scene/loadSceneAssets";
+import { buildSvgSources } from "../../../scene/buildSvgSources";
+import { FPS, shotFrames } from "../../../sceneKit";
 import { BEATS, CHAPTERS } from "./beats";
 import { buildScene } from "./scene";
 import { SLUG, readVoiceoverTiming } from "./produceVoiceover";

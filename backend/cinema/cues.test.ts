@@ -14,7 +14,7 @@ import { quantizeNarrationPauses } from "./rhythm";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
 import { parseCinemaManifest } from "./schema";
 
-const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 
 // Loads the committed cartridge-swap fixture manifest and word timings.
 function loadCartridgeFixture() {

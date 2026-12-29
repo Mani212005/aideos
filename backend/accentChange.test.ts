@@ -114,7 +114,7 @@ test("drawings follow however often the colour is changed, and a colour is only 
 });
 
 test("the edit steps change the title of the film and the accent of a film whose colour was chosen", () => {
-  const film = JSON.parse(fs.readFileSync(path.join(__dirname, "../test_fixtures/packages/speculative-decoding-designed/film.json"), "utf8"));
+  const film = JSON.parse(fs.readFileSync(path.join(__dirname, "testSupport/fixtures/packages/speculative-decoding-designed/film.json"), "utf8"));
   film.theme = { ...film.theme, accent: "#FF6B00", accentChosen: true };
   const { film: layered, rejected } = applyEditProgram(convertFilmToLayeredFilm(film), editProgramSchema.parse([{ op: "set_title", title: "Why it waits" }, { op: "set_accent", hex: "#2A9D8F" }]));
   const next = convertLayeredFilmToFilm(layered, film);

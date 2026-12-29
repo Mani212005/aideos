@@ -1,6 +1,6 @@
 /**
  * File Description: Regression tests for the "Still Talking" video package.
- * Checks the committed fixture package (test_fixtures/packages/still-talking) rather than the builder
+ * Checks the committed fixture package (backend/testSupport/fixtures/packages/still-talking) rather than the builder
  * that made it: that the manifest parses,
  * that its scene passes the scene engine's node-side validation against the fixture's SVG assets,
  * that the film renders identically twice, that the narration
@@ -21,7 +21,7 @@ import { compileScene } from "../src/dl/scene/compile";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { renderFrameSvgMarkup } from "./scene/renderStill";
 import { resolveRenderTarget } from "./renderArgs";
-import { BEATS } from "../test_fixtures/stillTalking/beats";
+import { BEATS } from "./testSupport/fixtures/stillTalking/beats";
 import { getVideosDir } from "./videoPackageLoader";
 
 const PACKAGE_DIR = path.join(getVideosDir(), "still-talking");
