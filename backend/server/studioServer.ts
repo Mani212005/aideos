@@ -22,7 +22,6 @@ import { handleYoutubeRoute } from "../youtube/routes";
 import { readBody, sendJson, serveFileWithRange } from "./http";
 import { handleAgentRoute, handleTraceRoute } from "./routes/agent";
 import { handleAssetsRoute } from "./routes/assets";
-import { handleBrollRoute } from "./routes/broll";
 import { handleCaptionCheckRoute, handleDesignRoute, handleReelRoute } from "./routes/design";
 import { handleExportRoute } from "./routes/export";
 import { handleMediaRoute } from "./routes/media";
@@ -124,9 +123,6 @@ export function setupApiMiddlewares(server: StudioServer): void {
 
         // Export jobs with their stop signals, the Check lens acceptance view and downloads (backend/server/routes/export.ts).
         if (handleExportRoute(req, res, url)) return;
-
-        // B-roll jobs on the GPU host and their state (backend/server/routes/broll.ts).
-        if (handleBrollRoute(req, res, url)) return;
 
         // Narration, scripts, scene parsing and the edit log (backend/server/routes/scripts.ts). An unanswered /api/scripts/ request goes on.
         if (handleScriptsRoute(req, res, url)) return;

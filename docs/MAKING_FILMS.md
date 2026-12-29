@@ -33,8 +33,7 @@ aideos film --script-file script.md --title "My film" --slug my-film --final-exp
 | look | plans how the film looks | `design/look.json` |
 | design | builds the scenes and checks them | `design/design.json`, `film.json` |
 | reel | makes the vertical cut | `reel/film.json` |
-| broll | makes GPU footage, only when asked | `footage/` |
-| assemble | puts footage into its shots | `film.json` |
+| assemble | finalizes long and reel films | `film.json` |
 | render | draws and masters each format | the finished videos |
 | verify | probes the result and writes contact sheets | `review/` |
 

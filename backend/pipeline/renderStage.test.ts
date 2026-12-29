@@ -53,7 +53,6 @@ test("runProduction: a failed render reports stage render, records failure on di
           ttsBackend: "vcd",
           design: "templates",
           formats: ["long"],
-          broll: false,
           stopAfter: "render",
           resume: false,
         },
@@ -88,7 +87,6 @@ test("runProduction: stopAfter render returns rendered outputs and skips verify"
       ttsBackend: "vcd" as const,
       design: "templates" as const,
       formats: ["long"] as Array<"long" | "reel">,
-      broll: false,
       stopAfter: "render" as const,
       resume: true,
     };

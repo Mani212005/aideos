@@ -146,7 +146,7 @@ export interface RunMachine {
   adopt(stage: ProductionStage, fingerprint: string): void;
   /** Ends every stage this run still has running (an unexpected exit), as failed. */
   release(runId: string, reason: string): void;
-  /** Saves the state, for non-stage data (b-roll clips, outputs) changed by the run. */
+  /** Saves the state, for non-stage data (outputs) changed by the run. */
   save(): void;
 }
 

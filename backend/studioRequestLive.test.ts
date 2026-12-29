@@ -41,16 +41,8 @@ test("Live Studio server refuses unsafe ids and oversized bodies before touching
     fetch(new URL(route, server.url), { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(body) });
 
   try {
-    // A film id that climbs out of the videos folder must not list or reach a footage folder elsewhere.
+    // A film id that climbs out of the videos folder must not reach folders outside videos.
     const climb = `../${path.basename(outside)}`;
-    const status = await fetch(new URL(`/api/broll/status?filmId=${encodeURIComponent(climb)}`, server.url));
-    assert.equal(status.status, 400);
-    assert.equal(JSON.stringify(await status.json()).includes("leaked"), false);
-    assert.equal((await fetch(new URL("/api/broll/status?filmId=a-film", server.url))).status, 200);
-    assert.equal((await fetch(new URL("/api/broll/status", server.url))).status, 400);
-
-    assert.equal((await post("/api/broll/generate", { filmId: climb, shotId: "beat-01" })).status, 400);
-    assert.equal((await post("/api/broll/generate", { filmId: "a-film", shotId: "../beat" })).status, 400);
     assert.equal((await post(`/api/chat/${encodeURIComponent(climb)}`, { id: "m-12345678", text: "trim", pictures: [] })).status, 400);
     assert.equal((await post("/api/media/upload", { filename: "..", base64Data: "aGk=" })).status, 400);
 
