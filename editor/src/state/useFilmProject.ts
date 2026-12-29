@@ -29,6 +29,7 @@ import {
   type Transition,
 } from "./filmSyncMachine";
 import { FilmReadError, fetchFilm, persistFilm, saveBody } from "./filmRequests";
+import { useToasts } from "./useToasts";
 
 /** How many past states the editor keeps. Deep enough for a long session, bounded for memory. */
 const HISTORY_LIMIT = 80;
@@ -191,8 +192,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   ]);
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const toastSeq = useRef(1);
+  const { toasts, notify, updateToast, dismissToast } = useToasts();
 
   // The sync machine is the one owner of loading / clean / dirty / saving / conflict. The ref is
   // read and written synchronously by `dispatchSync`, so two events in one tick never see a stale state.
@@ -208,26 +208,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const film = history[history.length - 1].film;
   const filmRef = useRef(film);
   filmRef.current = film;
-
-  /** Queue a non-blocking status message and return its id so it can be updated later. */
-  const notify = useCallback(
-    (tone: NoteTone, text: string, options?: { sticky?: boolean }) => {
-      const id = toastSeq.current++;
-      setToasts((prev) => [...prev.slice(-3), { id, tone, text, ...options }]);
-      return id;
-    },
-    [],
-  );
-
-  /** Update a queued message in place, used to drive long-running job progress. */
-  const updateToast = useCallback((id: number, patch: Partial<Omit<ToastMessage, "id">>) => {
-    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-  }, []);
-
-  /** Remove a queued message. */
-  const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
 
   /** Replace the whole history, whose last step is the open film, keeping the refs in step with the rendered state. */
   const writeHistory = useCallback((entries: HistoryEntry[]) => {
