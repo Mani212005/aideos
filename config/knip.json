@@ -11,6 +11,7 @@
   ],
   "workspaces": {
     ".": {
+      "eslint": { "config": ["config/eslint.config.mjs"] },
       "ignoreDependencies": ["git-cliff"],
       "entry": [
         "backend/cli.ts",
@@ -34,7 +35,7 @@
         "backend/live/**/*.live.ts",
         "scripts/**/*.{ts,mjs,cjs}",
         "cloudflare/worker.ts",
-        "eslint.config.mjs",
+        "config/eslint.config.mjs",
         "test_fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
       ],
       "project": [

@@ -1,7 +1,7 @@
 /**
  * File Description: ESLint flat configuration. Every linted file gets the ESLint recommended rules, the typescript-eslint recommended rules and the React Hooks rules (the base the Remotion preset supplied until Remotion was removed, without its Remotion-only rules); backend, scripts, bin, root *.mjs/*.config.*, editor/src, editor/front, the editor Vite configs and test_fixtures/stillTalking add Node or browser globals. `npm run lint` runs the CI static job, so it checks exactly what CI checks.
  * Inputs and outputs: @eslint/js, typescript-eslint and eslint-plugin-react-hooks configs -> exported ESLint configuration array for passed repository paths.
- * Used by: ESLint, which loads it by name for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, editor/front, the editor Vite configs and test_fixtures/stillTalking).
+ * Used by: ESLint, which receives --config config/eslint.config.mjs for npm run lint and npm run ci (static job: src, backend, scripts, editor/src, editor/front, the editor Vite configs and test_fixtures/stillTalking).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import tseslint from "typescript-eslint";
 
 /** The shared base: ESLint's and typescript-eslint's recommended rules, and the two React Hooks rules. */
 const base = [
-  { ignores: ["**/build/**", "**/dist/**", "**/out/**", "eslint.config.mjs"] },
+  { ignores: ["**/build/**", "**/dist/**", "**/out/**", "config/eslint.config.mjs"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -96,7 +96,8 @@ const LEGACY_FILM_PATHS = [
   "scripts/release.ts",
   "scripts/smoke_studio.ts",
 ];
-const settled = LEGACY_FILM_PATHS.filter((file) => !existsSync(new URL(file, import.meta.url)) || !readFileSync(new URL(file, import.meta.url), "utf8").includes("film.json"));
+const repoRoot = new URL("../", import.meta.url);
+const settled = LEGACY_FILM_PATHS.filter((file) => !existsSync(new URL(file, repoRoot)) || !readFileSync(new URL(file, repoRoot), "utf8").includes("film.json"));
 if (settled.length > 0) throw new Error(`eslint.config.mjs: remove from LEGACY_FILM_PATHS, they no longer name film.json: ${settled.join(", ")}`);
 
 /** Test code: it controls process state and package files directly. */

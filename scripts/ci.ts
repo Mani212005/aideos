@@ -109,7 +109,7 @@ function defaultProbe(cmd: string[]): boolean {
 function ruffStep(name: string, args: string[]): CiStep {
   return {
     name,
-    cmd: ["ruff", ...args],
+    cmd: ["ruff", ...args, "--config", "config/ruff.toml"],
     resolve: (cmd) => {
       const prefix = resolveRuff();
       return prefix ? [...prefix, ...cmd.slice(1)] : cmd;
@@ -244,6 +244,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
           name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",
           cmd: [
             ...cmd(["npx", "eslint"], ["bun", "x", "--bun", "--no-install", "eslint"]),
+            "--config", "config/eslint.config.mjs",
             "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts", "test_fixtures/stillTalking",
           ],
           parallelGroup: "static-checks",

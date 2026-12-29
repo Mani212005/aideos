@@ -3,7 +3,7 @@
  * in scripts/knip-baseline.json. Fails CI only when NEW unused files, exports or dependencies appear; resolved baseline
  * items pass so open cleanup PRs can delete unused code without breaking CI. The baseline stores only the entries; totals
  * are counted from them on each run, so two clean-up PRs never conflict over a stored number.
- * Inputs and outputs: knip.json, scripts/knip-baseline.json, optional --update-baseline or --dump-json flag -> exit code 0 when no new findings exist, 1 otherwise.
+ * Inputs and outputs: config/knip.json, scripts/knip-baseline.json, optional --update-baseline or --dump-json flag -> exit code 0 when no new findings exist, 1 otherwise.
  * Used by: scripts/ci.ts (static job), scripts/check_knip.test.ts.
  */
 
@@ -142,7 +142,7 @@ export function runKnip(root: string = REPO_ROOT): KnipJsonReport {
   if (!fs.existsSync(bin)) {
     throw new Error(`knip binary not found at ${bin}; install dependencies first (bun install or npm ci)`);
   }
-  const result = spawnSyncBounded(bin, ["--reporter", "json", "--no-progress"], {
+  const result = spawnSyncBounded(bin, ["--config", "config/knip.json", "--reporter", "json", "--no-progress"], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -180,7 +180,7 @@ export function formatKnipReport(current: readonly string[], diff: KnipDiff): st
   if (diff.added.length > 0) {
     lines.push(`[knip] FAIL: ${diff.added.length} new unused finding(s) not in scripts/knip-baseline.json:`);
     for (const item of diff.added) lines.push(`  + ${item}`);
-    lines.push("[knip] Remove the unused code/dependency, or add a real entry point to knip.json if it is loaded dynamically.");
+    lines.push("[knip] Remove the unused code/dependency, or add a real entry point to config/knip.json if it is loaded dynamically.");
   } else if (diff.resolved.length > 0) {
     lines.push(`[knip] PASS (${diff.resolved.length} baseline item(s) resolved; run \`bun scripts/check_knip.ts --update-baseline\` to shrink the baseline).`);
   } else {
