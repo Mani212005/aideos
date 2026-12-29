@@ -5,6 +5,7 @@
  */
 
 import type { Block, Film, Shot } from "./schema";
+import { filmCaptionsOff } from "./productionControls";
 import { camAt, lookBox, projectBox, type TimedShot } from "./camera";
 import { easeExpo, frames, MS } from "./motion";
 import { getInsetRegion, getStageCardRect, type Format } from "./fullScreenHeroLayout";
@@ -89,7 +90,7 @@ export function stagePanelAt(film: Film, timeline: TimedShot[], t: TimedShot, fr
 
   // A shot containing a full-screen hero plate has no panel to speak of: the plate is the station, so it runs to the frame edge.
   const hasHero = shotHasHero(shot);
-  const captions = film.subtitles !== false && film.captions !== "off";
+  const captions = !filmCaptionsOff(film);
   const target = hasHero ? { x: 0, y: 0, w: width, h: height } : getStageCardRect(size.format, width, height, size.margin, captions);
   // An inset device lives in the format's fixed region and shares the stage: the scene around it is neither dimmed nor covered.
   let rect: PanelRect = shot.stage === "inset" ? getInsetRegion(size.format, width, height) : target;
