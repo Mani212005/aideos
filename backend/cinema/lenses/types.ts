@@ -1,32 +1,17 @@
 /**
- * File Description: Style-agnostic LensAdapter contract, plate provider interface, and shared types for the AIDeos v2 5-Lens Engine.
- * Inputs and outputs: Lens render requests and plate provider options -> typed LensRenderResult and LensAvailability records.
- * Used by: backend/cinema/lenses/registry.ts, all lens runners, and backend/cinema/lenses/lenses.test.ts.
+ * File Description: Style-agnostic LensAdapter contract and shared types for Cinema lenses.
+ * Inputs and outputs: Lens render requests -> typed LensRenderResult and LensAvailability records.
+ * Used by: backend/cinema/lenses/registry.ts, lens runners, and backend/cinema/lenses/lenses.test.ts.
  */
 
 import type { ToolCard } from "../../../src/toolbox/card";
 import type { DarkroomPresetId } from "../darkroom/presets";
 
-/** Held-frame animation cadence used by hand-drawn and illustrated lenses while keeping camera motion smooth. */
-export type HeldFrameCadence = "smooth" | "on-2s" | "on-3s";
-
-/** Runtime availability report for a Lens (used by optional tool-backed lenses like miniature-set). */
+/** Runtime availability report for a Lens. */
 export interface LensAvailability {
   available: boolean;
   reason: string;
   toolsChecked?: Record<string, boolean>;
-}
-
-/** Optional opt-in plate provider hook for Lenses that consume illustrated plates (D5: agent-handover is default, zero mandatory API keys). */
-export interface LensPlateProvider {
-  id: string;
-  resolvePlate: (request: {
-    plateId: string;
-    prompt?: string;
-    width: number;
-    height: number;
-    workDir: string;
-  }) => Promise<string>;
 }
 
 /** Style-agnostic render request accepted by any registered LensAdapter. */
@@ -41,10 +26,6 @@ export interface LensRenderRequest<TSpec = unknown> {
   audioPath?: string;
   /** Optional darkroom finishing preset applied after lens rendering. */
   darkroomPreset?: DarkroomPresetId;
-  /** Optional opt-in plate provider (defaults to agent-handover local plates). */
-  plateProvider?: LensPlateProvider;
-  /** Optional base directory for resolving relative plate asset paths. */
-  assetBaseDir?: string;
 }
 
 /** Standardized render output returned by every LensAdapter. */

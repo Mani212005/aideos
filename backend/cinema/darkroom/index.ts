@@ -1,7 +1,7 @@
 /**
  * File Description: Composable FFmpeg Darkroom post-processing pass applying unified grade, grain, and vignette across mixed-lens MP4 shots.
  * Inputs and outputs: Input MP4 path + DarkroomPresetId -> finished H.264 MP4 preserving audio stream + DarkroomPassResult metadata; a lens's raw MP4 and its request -> the path of the finished MP4.
- * Used by: backend/cinema/lenses/live-stage/runner.ts, painters-desk/runner.ts, expressive-2d/runner.ts, and lenses.test.ts.
+ * Used by: backend/cinema/lenses/live-stage/runner.ts and backend/cinema/lenses/lenses.test.ts.
  */
 
 import fs from "node:fs";
