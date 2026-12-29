@@ -1,5 +1,5 @@
-# File Description: Configuration for git-cliff to generate CHANGELOG.md from Conventional Commit titles starting at v0.5.0.
-# Inputs and outputs: git commit history and release tags -> formatted Markdown CHANGELOG.md.
+# File Description: Configuration for git-cliff to generate docs/CHANGELOG.md from Conventional Commit titles starting at v0.5.0.
+# Inputs and outputs: git commit history and release tags -> formatted Markdown docs/CHANGELOG.md.
 # Used by: scripts/releaseChangelog.ts, scripts/release.ts (prepare and changelog subcommands).
 
 [changelog]

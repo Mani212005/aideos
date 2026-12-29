@@ -1,6 +1,6 @@
 # Contributing to Aideos
 
-Thanks for helping make Aideos better. Before editing code, read `AGENTS.md` for repository rules and conventions.
+Thanks for helping make Aideos better. Before editing code, read [`AGENTS.md`](../AGENTS.md) for repository rules and conventions.
 
 ## Prerequisites
 
@@ -69,7 +69,7 @@ bun run ci -- --list
 
 1. Create a short-lived branch from `main` and keep each pull request focused on one change.
 2. Start every new code file with the three-line header (`File Description:`, `Inputs and outputs:`, `Used by:`).
-3. Use a Conventional Commit PR title (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`, `style`, `build`, `revert`), for example `fix(studio): keep caption drag inside the safe zone`. `CHANGELOG.md` is generated from PR titles by `git-cliff`; never edit `CHANGELOG.md` by hand.
+3. Use a Conventional Commit PR title (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`, `style`, `build`, `revert`), for example `fix(studio): keep caption drag inside the safe zone`. [`docs/CHANGELOG.md`](CHANGELOG.md) is generated from PR titles by `git-cliff`; never edit `docs/CHANGELOG.md` by hand.
 4. Use plain ASCII hyphens (`-`) rather than em dashes in prose, comments and commit messages.
 5. Never commit personal films under `videos/` or touch `videos/` from tests (use `test_fixtures/`).
 6. Run `bun run lint` and relevant tests locally before pushing, and make sure the `all-green` CI check passes.
