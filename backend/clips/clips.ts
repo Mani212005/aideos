@@ -143,7 +143,7 @@ export interface ShotTakes {
 }
 
 /** One active pinned clip take ready to wire into a film during a design build. */
-export interface ActiveClipPin {
+interface ActiveClipPin {
   shot: string;
   take: number;
   assetId: string;
@@ -153,7 +153,7 @@ export interface ActiveClipPin {
 }
 
 /** Active pinned clip takes of a package and any pins skipped because their take or asset is no longer usable. */
-export interface PackageClipPins {
+interface PackageClipPins {
   active: ActiveClipPin[];
   skipped: Array<{ shot: string; take: number; reason: string }>;
 }
