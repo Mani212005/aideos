@@ -79,10 +79,19 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const overlay: Node[] = [];
   const { shutter, particles, transition, titles } = film.effects ?? {};
 
+  // Real archival paper grain on scene films for paper-white, parchment and charcoal themes: placed at the base of the overlay
+  // so it textures the scene stage and sits under uploaded clips, cards, captions and chrome.
+  const scenePaper = scene && theme.gridType === "paper-fibers" ? themeTexture(theme, width, height, holdScale, last) : null;
+  if (scenePaper) {
+    overlay.push(scenePaper.node);
+    ctx.extras.assets.push(scenePaper.asset);
+    ctx.extras.files.push(scenePaper.file);
+  }
+
   if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
 
-  // Imported video clips on a scene film sit above the stage and under shot cards, titles, overlays and chrome, inside 2D
-  // motion blur and shot cuts, following the scene's frame scale and camera roll.
+  // Imported video clips on a scene film sit above the stage (and scene paper grain) and under shot cards, titles, overlays
+  // and chrome, inside 2D motion blur and shot cuts, following the scene's frame scale and camera roll.
   const videoClips = scene && film.videoClips?.length
     ? videoClipLayer({
       film, format, width, height, fps, storyFrames, totalFrames: total, frameScale, rotationAt: stagePart.rotationAt,
@@ -206,9 +215,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
   });
 
-  // The theme texture under a node-graph canvas (Film.tsx draws it under the stage, pushed with it by the end card but not
-  // drifted), in the `/7` underlay. A 2D scene and a Three stage cover it with their ground plane's opaque theme canvas, so
-  // neither draws it.
+  // The theme texture under a node-graph canvas (pushed with it by the end card but not drifted), in the `/7` underlay.
+  // Scene films on paper-fibers themes carry their paper grain at the base of the overlay (`scenePaper` above) so it is not hidden
+  // behind the scene's opaque ground; blueprint and dot-grid stay node-graph-only.
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
   const audio = resolveAudio(film, delivery, input.probeFootage);
@@ -216,8 +225,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
   const footage = ctx.extras.assets.some((a) => a.kind === "video");
   const overlaySvg = ctx.extras.assets.length > 0;
-  // An image overlay puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
-  const overlayImage = overlayClips !== null;
+  // An image overlay (overlay clip or scene paper grain) puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
+  const overlayImage = overlayClips !== null || scenePaper !== null;
   // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
   const clipped = hasGroupClip(overlay);
   // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).

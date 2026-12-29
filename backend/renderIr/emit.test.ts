@@ -774,3 +774,25 @@ test("Divider emits a visible horizontal rule that draws from left to right in b
     assert.ok(rule.tracks.some((t) => t.property === "opacity"), "Divider fades in via opacity");
   }
 });
+
+test("paper-white, parchment and charcoal emit deterministic PNG paper grain on both scene and node-graph films", () => {
+  const baseScene = nativeSceneFilm();
+  const baseGraph: Film = { ...baseScene, scene: undefined, shots: baseScene.shots.map((s) => ({ ...s, stage: "none" as const, blocks: [] })) };
+  for (const bg of ["paper-white", "parchment", "charcoal"] as const) {
+    const sceneRes = emitRenderIr({ film: { ...baseScene, theme: { ...baseScene.theme, background: bg } }, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => p });
+    assert.equal(sceneRes.ir.schema, "aideos.render/11");
+    assert.equal(sceneRes.ir.overlay[0]?.id, "theme-texture-hold", `scene film on ${bg} places paper grain at base of overlay`);
+    const sceneGrainAsset = sceneRes.ir.assets.find((a) => a.id === "img-theme-texture");
+    assert.ok(sceneGrainAsset && sceneGrainAsset.kind === "image");
+    const sceneGrainFile = sceneRes.files.find((f) => f.path === sceneGrainAsset.path);
+    assert.ok(sceneGrainFile && "bytes" in sceneGrainFile && sceneGrainFile.bytes.length > 1000);
+
+    const graphRes = emitRenderIr({ film: { ...baseGraph, theme: { ...baseGraph.theme, background: bg } }, format: "long", svgSources: {}, measure: fakeMeasurer(), resolvePath: (p) => p });
+    assert.equal(graphRes.ir.underlay?.[0]?.id, "theme-texture-hold", `node-graph film on ${bg} places paper grain in underlay`);
+    const graphGrainAsset = graphRes.ir.assets.find((a) => a.id === "img-theme-texture");
+    assert.ok(graphGrainAsset && graphGrainAsset.kind === "image");
+    assert.equal(graphGrainAsset.sha256, sceneGrainAsset.sha256, "same deterministic grain PNG on scene and node-graph films");
+  }
+  const darkScene = emit(nativeSceneFilm({ theme: { background: "smooth-dark", accent: "#635BFF" } }));
+  assert.equal(nodes(darkScene.overlay).some((n) => n.id === "theme-texture"), false, "smooth-dark emits no paper grain");
+});

@@ -19,8 +19,6 @@ function themeUse(theme: BackgroundPreset): Pick<ToolCard, "use" | "reach" | "di
   };
 }
 
-const PAPER_LIMIT = "Its paper texture draws as a flat tone today.";
-
 /** One card per film.theme.background preset. */
 export const GROUND_CARDS = {
   "smooth-dark": {
@@ -33,15 +31,15 @@ export const GROUND_CARDS = {
   },
   "paper-white": {
     id: "ground/paper-white", name: "Paper white",
-    does: "Bright warm-white paper with dark ink.",
+    does: "Bright warm-white paper with dark ink and fine archival paper grain.",
     goodFor: "daylight explainers, maths, essays, charts, anything that should feel open and calm",
-    notFor: "glowing or night scenes", ...themeUse("paper-white"), limits: PAPER_LIMIT,
+    notFor: "glowing or night scenes", ...themeUse("paper-white"),
   },
   parchment: {
     id: "ground/parchment", name: "Parchment",
-    does: "Aged cream paper with brown-black ink.",
+    does: "Aged cream paper with brown-black ink and warm woven paper grain.",
     goodFor: "history, letters, books, philosophy, old maps, folk tales",
-    notFor: "modern product or developer stories", ...themeUse("parchment"), limits: PAPER_LIMIT,
+    notFor: "modern product or developer stories", ...themeUse("parchment"),
   },
   blueprint: {
     id: "ground/blueprint", name: "Blueprint",
@@ -52,9 +50,9 @@ export const GROUND_CARDS = {
   },
   charcoal: {
     id: "ground/charcoal", name: "Charcoal",
-    does: "Soft dark slate paper with silver ink.",
+    does: "Soft dark slate paper with silver ink and fine matte paper grain.",
     goodFor: "serious or quiet stories that need dark without pure black",
-    notFor: "bright, playful or children's films", ...themeUse("charcoal"), limits: PAPER_LIMIT,
+    notFor: "bright, playful or children's films", ...themeUse("charcoal"),
   },
   "dot-grid": {
     id: "ground/dot-grid", name: "Dot grid",
