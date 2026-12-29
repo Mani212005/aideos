@@ -48,7 +48,7 @@ export function registerCinemaCommands(program: Command): void {
     .description("Render a complete Cinema manifest into an H.264/AAC MP4, stems, contact sheets, and cinema-evidence.json")
     .argument("<manifest>", "path to aideos.cinema/1 manifest JSON")
     .option("--words <file>", "word timings JSON (defaults to words.json beside manifest)")
-    .option("--narration <wav>", "optional narration WAV file (synthesizes cadence narration if omitted)")
+    .option("--narration <wav>", "optional narration WAV file (voice stem is silent if omitted)")
     .option("--out <dir>", "output directory", "out/cinema")
     .option("--name <file>", "output MP4 filename (defaults to <manifest.id>.mp4)")
     .option("--backend <mode>", "renderer backend: auto, metal, or software", "auto")

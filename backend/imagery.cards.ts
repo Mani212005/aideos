@@ -28,7 +28,7 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     does: "Your own artwork, where every part can move.",
     goodFor: "metaphors, mechanisms, maps, simple figures", notFor: "photographic detail",
     use: "visuals/*.svg, placed by assets in design.json", reach: "film", direction: "canvas",
-    limits: "Greys and the one accent colour only.",
+    limits: "Any colour by default; a channel rule, bound theme or production.palette \"single-accent\" limits SVGs to greys and one accent.",
   },
   {
     id: "imagery/exhibit", name: "Real document",

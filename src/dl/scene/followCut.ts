@@ -38,7 +38,7 @@ export function clockOf(film: Film): Clock {
   const starts = computeShotStartTimes(film.shots);
   const scenes = film.shots.map((shot, i): Piece => ({
     // The halves of a split scene keep their place inside the scene they were split from.
-    line: "scene", key: splitOrigin(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: shot.speed ?? 1,
+    line: "scene", key: splitOrigin(shot.id), at: starts[i], length: getShotDuration(shot), from: shot.start ?? 0, speed: 1,
   }));
   if (film.production?.voice === "off") return scenes;
   const clips = (film.audioClips ?? []).filter(isVoiceoverClip);

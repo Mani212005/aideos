@@ -6,8 +6,6 @@
   "accent": "#635BFF",
   "theme": {
     "background": "dot-grid",
-    "fontFamily": "geist",
-    "storyStyle": "script-metaphor",
     "cameraAngle": "isometric",
     "accent": "#635BFF"
   },
@@ -108,7 +106,6 @@
       "drift": false,
       "zoom": 1,
       "visualDirection": "Tech Architect explains GPU memory starvation at the memory wall",
-      "speed": 1,
       "blocks": [
         {
           "c": "TextReveal",
@@ -127,7 +124,6 @@
       "drift": false,
       "zoom": 1,
       "visualDirection": "Matrix comparison showing HBM memory bandwidth vs Tensor Core compute",
-      "speed": 1,
       "blocks": [
         {
           "c": "TextReveal",
@@ -178,7 +174,6 @@
       "drift": false,
       "zoom": 1,
       "visualDirection": "AI Researcher explains Hopper asynchronous Tensor Memory Accelerators",
-      "speed": 1,
       "blocks": [
         {
           "c": "TextReveal",
@@ -197,7 +192,6 @@
       "drift": false,
       "zoom": 1,
       "visualDirection": "Hardware pipeline diagram showing memory loads overlapping FP8 matrix multiplies",
-      "speed": 1,
       "blocks": [
         {
           "c": "TextReveal",

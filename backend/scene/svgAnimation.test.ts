@@ -1,9 +1,9 @@
 /**
- * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17; A-2, the serializer round trip, went with the unused serializer; A-16, the Remotion entry point, went with Remotion).
+ * File Description: Test suite for the declarative custom SVG animation engine (A-1 through A-17; A-2, the serializer round trip, went with the unused serializer; A-9, the React SVG transform string builder, went with SceneView; A-16, the Remotion entry point, went with Remotion).
  * Covers the SVG document parser, timeline validation and compilation, hold-and-evolve continuity,
- * staggered staged entry, draw-on reveals, render-time element identity and id namespacing,
- * byte-for-byte render determinism and compiled
- * opacity winning over an authored opacity attribute. The opt-in frame strip lives in
+ * staggered staged entry, draw-on reveals, native Render IR emission with per-instance stage nodes,
+ * byte-for-byte emission determinism and compiled
+ * opacity winning over an authored opacity attribute. The opt-in native frame strip lives in
  * backend/live/svgAnimation.live.ts.
  * Inputs and outputs: SVG animation clips and easing curves -> test assertions.
  * Used by: npm test.
@@ -16,30 +16,22 @@ import type { SvgAnimationTimeline } from "../../src/dl/scene/svgAnimation";
 import {
   applySvgEasing,
   compileSvgTimeline,
-  identitySvgElementState,
-  svgElementStateToTransform,
   validateSvgTimeline,
 } from "../../src/dl/scene/svgAnimation";
 import {
   collectSvgElementIds,
   parseSvgDocument,
 } from "../../src/dl/scene/svgDocument";
+import { elementOpacity } from "../../src/dl/scene/visibility";
 import { compileScene } from "../../src/dl/scene/compile";
+import { emitRenderIr } from "../renderIr/emit";
+import { sampleTrack } from "../renderIr/emitTracks";
+import type { Keyframe, Node } from "../renderIr/schema";
+import { fakeMeasurer } from "../testSupport/nativeSceneFilm";
 import { validateSceneWithNodeAssets } from "./validateSceneNode";
 import { loadSceneAssets } from "./loadSceneAssets";
-import { renderFrameSvgMarkup } from "./renderStill";
-import { renderSvgNodes } from "../../src/dl/scene/svgReact";
-import React from "react";
-import ReactDOMServer from "react-dom/server";
-import { SceneView } from "../../src/dl/scene/SceneView";
 
-import { DIAGRAM_SVG, makeDemoScene, makeDemoTimeline } from "../testSupport/svgAnimation";
-
-test("a scene paints its canvas fill under the artwork", () => {
-  const scene = makeDemoScene(), frame = compileScene(scene, { clockMs: 0 }).frames[0];
-  const doc = parseSvgDocument(ReactDOMServer.renderToStaticMarkup(React.createElement(SceneView, { frame })));
-  assert.equal(doc.children.filter((node) => node.tag === "rect" && node.attrs.width === "100%" && node.attrs.height === "100%").length, 1);
-});
+import { DIAGRAM_SVG, makeDemoFilm, makeDemoScene, makeDemoTimeline } from "../testSupport/svgAnimation";
 
 // A-1: The parser turns real SVG into an addressable tree and rejects malformed markup.
 test("A-1: parseSvgDocument builds an addressable tree and rejects malformed markup", () => {
@@ -208,20 +200,6 @@ test("A-8: validateSvgTimeline rejects dangling targets, bad spans and ambiguous
   );
 });
 
-// A-9: The transform serializer emits the identity as nothing and honours the transform origin.
-test("A-9: svgElementStateToTransform emits an origin-anchored transform", () => {
-  assert.equal(svgElementStateToTransform(identitySvgElementState()), null);
-
-  const moved = { ...identitySvgElementState(), translateX: 12.5, translateY: -3 };
-  assert.equal(svgElementStateToTransform(moved), "translate(12.5, -3)");
-
-  const spun = { ...identitySvgElementState({ x: 40, y: 20 }), rotate: 90, scaleX: 2, scaleY: 2 };
-  assert.equal(
-    svgElementStateToTransform(spun),
-    "translate(40, 20) rotate(90) scale(2, 2) translate(-40, -20)",
-  );
-});
-
 // A-10: A scene carrying a timeline compiles into per-frame element state on its entity.
 test("A-10: compileScene threads custom animation onto the compiled entity", () => {
   const scene = makeDemoScene();
@@ -262,36 +240,39 @@ test("A-11: validateSceneWithNodeAssets rejects animation targets missing from t
   assert.ok(result.errors.some((e) => e.rule === 20 && /ghost-element/.test(e.message)));
 });
 
-// A-12: The renderer draws the asset's own artwork, keeps element identity, and namespaces ids.
-test("A-12: SceneView renders real asset artwork with stable, namespaced element identity", () => {
+// A-12: The native emitter preserves real asset artwork, separate per-instance nodes and draw-on tracks.
+test("A-12: emitRenderIr emits real asset artwork with distinct per-instance nodes and draw-on tracks", () => {
   const scene = makeDemoScene();
   const assets = loadSceneAssets(scene);
-  const compiled = compileScene(scene, { assetElementIds: assets.elementIdsByAssetId, clockMs: 0 });
-
-  const markup = renderFrameSvgMarkup(compiled.frames[70], { svgSources: assets.svgSources });
+  const emitted = emitRenderIr({
+    film: makeDemoFilm(scene),
+    format: "long",
+    svgSources: assets.svgSources,
+    measure: fakeMeasurer(),
+    resolvePath: (p) => p,
+  });
 
   // The artwork itself, not a placeholder.
-  assert.ok(markup.includes("one token, three stages"), "Asset text content must reach the frame");
-  assert.ok(markup.includes('id="node-model--diagram"'), "Element ids must be namespaced per instance");
-  assert.ok(markup.includes('id="node-model--bg"'), "Each instance must namespace independently");
+  const svgFile = emitted.files.find((f) => f.path.endsWith(".svg") && "text" in f);
+  assert.ok(svgFile && "text" in svgFile && svgFile.text.includes("one token, three stages"), "Asset text content must reach the render package");
 
-  // Zero duplicate ids across the two instances of the same asset.
-  const ids = Array.from(markup.matchAll(/\bid="([^"]+)"/g)).map((m) => m[1]);
-  assert.equal(ids.length, new Set(ids).size, "Rendered document must have zero duplicate ids");
+  // Both instances of the same SVG asset are distinct stage nodes with unique ids.
+  const svgNodes = emitted.ir.stage.filter((n): n is Extract<Node, { kind: "svg" }> => n.kind === "svg");
+  assert.deepEqual(svgNodes.map((n) => n.id), ["asset-bg", "asset-diagram"]);
+  assert.equal(svgNodes.length, new Set(svgNodes.map((n) => n.id)).size, "Stage nodes must have unique ids");
 
-  // Element identity is stable frame to frame: the same ids appear at every frame.
-  const later = renderFrameSvgMarkup(compiled.frames[100], { svgSources: assets.svgSources });
-  const laterIds = Array.from(later.matchAll(/\bid="([^"]+)"/g)).map((m) => m[1]);
-  assert.deepEqual(laterIds, ids, "The same elements must persist across frames, not be recreated");
-
-  // A draw-on reveal reaches the strokeable geometry, not just the group wrapping it.
-  const midDraw = renderFrameSvgMarkup(compiled.frames[32], { svgSources: assets.svgSources });
-  assert.match(midDraw, /<path[^>]*stroke-dashoffset="[^"]*[1-9]/, "Partly drawn edges must carry a dash offset");
-  assert.ok(!markup.includes('<g id="edge-in-model--diagram" pathLength'), "pathLength must not land on a container");
+  // A draw-on reveal reaches the native element tracks and animates between 0 and 1 mid-clip.
+  const diagramNode = svgNodes.find((n) => n.id === "asset-diagram")!;
+  const drawTrack = diagramNode.elementTracks.find((t) => t.target === "edge-in-model" && t.property === "drawOn");
+  assert.ok(drawTrack, "edge-in-model must emit a drawOn track");
+  assert.equal(sampleTrack(drawTrack.keyframes as Keyframe[], 0), 0);
+  const midDraw = sampleTrack(drawTrack.keyframes as Keyframe[], 32);
+  assert.ok(midDraw > 0 && midDraw < 1, `Partly drawn edge must be between 0 and 1 at frame 32, got ${midDraw}`);
+  assert.equal(sampleTrack(drawTrack.keyframes as Keyframe[], 70), 1);
 });
 
-// A-13: Rendering the same scene twice produces byte-identical output.
-test("A-13: rendering is frame-driven and reproducible byte for byte", () => {
+// A-13: Compiling and emitting the same scene twice produces byte-identical output.
+test("A-13: compilation and native Render IR emission are frame-driven and reproducible byte for byte", () => {
   const assets = loadSceneAssets(makeDemoScene());
 
   const first = compileScene(makeDemoScene(), { assetElementIds: assets.elementIdsByAssetId, clockMs: 0 });
@@ -303,19 +284,22 @@ test("A-13: rendering is frame-driven and reproducible byte for byte", () => {
     "A pinned-clock compile must be byte-identical across runs",
   );
 
-  for (const f of [0, 33, 67, 119]) {
-    assert.equal(
-      renderFrameSvgMarkup(first.frames[f], { svgSources: assets.svgSources }),
-      renderFrameSvgMarkup(second.frames[f], { svgSources: assets.svgSources }),
-      `Frame ${f} must render identically on a second pass`,
-    );
-  }
+  const emitOnce = () =>
+    emitRenderIr({
+      film: makeDemoFilm(makeDemoScene()),
+      format: "long",
+      svgSources: assets.svgSources,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => p,
+    });
+  assert.equal(
+    JSON.stringify(emitOnce()),
+    JSON.stringify(emitOnce()),
+    "Native Render IR emission must be byte-identical across runs",
+  );
 
   // Different frames must actually differ, or "identical" would be meaningless.
-  assert.notEqual(
-    renderFrameSvgMarkup(first.frames[0], { svgSources: assets.svgSources }),
-    renderFrameSvgMarkup(first.frames[70], { svgSources: assets.svgSources }),
-  );
+  assert.notDeepEqual(first.frames[0], first.frames[70]);
 });
 
 // A-17: An authored opacity attribute and a clip that drives opacity must not fight each other.
@@ -327,6 +311,7 @@ test("A-17: only a clip that drives opacity may overwrite an authored opacity at
     '  <circle id="plain-dot" cx="20" cy="50" r="10" fill="#F5F5F5" />',
     "</svg>",
   ].join("\n");
+  const svgPath = "videos/opacity-test/visuals/test.svg";
   const doc = parseSvgDocument(source);
 
   // One timeline: the hidden dot is faded all the way in, the faint sheen is only translated.
@@ -337,25 +322,51 @@ test("A-17: only a clip that drives opacity may overwrite an authored opacity at
       { clipId: "sweep", targets: ["faint-sheen"], property: "translateX", from: 0, to: 40, startFrame: 0, durationFrames: 10 },
     ],
   };
-  const compiled = compileSvgTimeline(timeline, { durationFrames: 12 });
+  const compiled = compileSvgTimeline(timeline, { durationFrames: 12, availableElementIds: collectSvgElementIds(doc) });
 
-  const markupAt = (frame: number) =>
-    ReactDOMServer.renderToStaticMarkup(
-      React.createElement(
-        "svg",
-        null,
-        renderSvgNodes(doc.children, { instanceId: "asset", elementStates: compiled.frames[frame] }),
-      ),
-    );
+  // Midway through the fade, hidden-dot has an animated opacity strictly between 0 and 1.
+  const midOpacity = elementOpacity(compiled.frames[5]["hidden-dot"], 0);
+  assert.ok(midOpacity > 0 && midOpacity < 1, `A mid-fade value must reach the element, got ${midOpacity}`);
 
-  const midway = markupAt(5);
-  assert.ok(/id="hidden-dot--asset"[^>]*opacity="0\.\d+"/.test(midway), "A mid-fade value must reach the element");
+  // Once faded to 1, opacityDriven keeps the animated value (1) instead of falling back to authored 0.
+  assert.equal(compiled.frames[11]["hidden-dot"].opacityDriven, true);
+  assert.equal(elementOpacity(compiled.frames[11]["hidden-dot"], 0), 1, "A fully faded-in element must stay visible");
 
-  const finished = markupAt(11);
-  // The dot was faded to exactly 1, so the authored opacity="0" must not win back.
-  assert.ok(/id="hidden-dot--asset"[^>]*opacity="1"/.test(finished), "A fully faded-in element must stay visible");
   // The sheen's opacity is not driven at all, so its authored value survives being translated.
-  assert.ok(/id="faint-sheen--asset"[^>]*opacity="0\.07"/.test(finished), "An undriven authored opacity must survive");
-  // An element no clip touches still emits no opacity attribute of its own.
-  assert.ok(!/id="plain-dot--asset"[^>]*opacity=/.test(finished), "An untouched element needs no opacity attribute");
+  assert.equal(compiled.frames[11]["faint-sheen"].opacityDriven, false);
+  assert.equal(elementOpacity(compiled.frames[11]["faint-sheen"], 0.07), 0.07, "An undriven authored opacity must survive");
+
+  // Native Render IR emits an opacity track only for the opacity-driven element, leaving faint-sheen and plain-dot untouched.
+  const scene = makeDemoScene();
+  scene.durationFrames = 12;
+  scene.audioDurationMs = 400;
+  scene.background = {
+    assetId: "bg",
+    svgSource: svgPath,
+    layer: 0,
+    position: { x: 0, y: 0 },
+    scale: 1,
+    rotation: 0,
+    opacity: 0,
+  };
+  scene.props = [{
+    assetId: "asset",
+    svgSource: svgPath,
+    layer: 1,
+    position: { x: 0, y: 0 },
+    scale: 1,
+    rotation: 0,
+    opacity: 1,
+    animation: timeline,
+  }];
+  const emitted = emitRenderIr({
+    film: makeDemoFilm(scene),
+    format: "long",
+    svgSources: { [svgPath]: source },
+    measure: fakeMeasurer(),
+    resolvePath: (p) => p,
+  });
+  const svgNode = emitted.ir.stage.find((n): n is Extract<Node, { kind: "svg" }> => n.kind === "svg" && n.id === "asset-asset")!;
+  const opacityTargets = svgNode.elementTracks.filter((t) => t.property === "opacity").map((t) => t.target);
+  assert.deepEqual(opacityTargets, ["hidden-dot"], "Only elements with an opacity clip emit an opacity track");
 });

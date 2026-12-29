@@ -165,7 +165,7 @@ test("owner rules 2026-12-22: a canvas final export is refused before a frame is
     { film: loadFixtureFilm("fixture-canvas-a"), format: "long", outPath: path.join(dir, "long.mp4"), profile: "final" },
     { checkDiskBudget: async () => {}, render: async () => { drawn++; } },
     // The gate under test is the real one; the checks before it have their own tests.
-    { services: { checkDeliverable: () => {}, checkRights: () => null, checkBroll: () => {}, retimeAudio: () => {} } },
+    { services: { checkDeliverable: () => {}, checkRights: () => null, checkFootage: () => {}, retimeAudio: () => {} } },
   );
   await assert.rejects(job.run(), (error: unknown) => error instanceof ExportGateError && /NOT FINISHED/.test(error.message));
   assert.equal(drawn, 0);
@@ -322,7 +322,7 @@ test("gate verifies a finished canvas MP4 rendered without film.production, both
   const services = {
     checkDeliverable: () => {},
     checkRights: () => null,
-    checkBroll: () => {},
+    checkFootage: () => {},
     retimeAudio: () => {},
     checkFinished: () => null,
     master: async () => ({ status: "skipped" as const, reason: "test" }),

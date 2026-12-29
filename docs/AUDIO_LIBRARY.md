@@ -46,7 +46,7 @@ An option, off by default. With it on, scene cuts and picture changes move to th
 
 **Undo.** `film.beatTiming` records every changed value. Switching off, a design rebuild, a track swap and a level change all start again from the film's own timing.
 
-**Limits.** Pauses inside a chapter are short, about 0.2 s, so not every cut can reach a beat, and some tracks have no steady beat. Cinema films are left as they are; they have `score.quantizePauses`.
+**Limits.** Pauses inside a chapter are short, about 0.2 s, so not every cut can reach a beat, and some tracks have no steady beat. On Cinema films, cuts move through each shot's `startCue` offset and the library track's `music.offsetSec` inside speech silences, and can be reversed at any time.
 
 ## The Voice Booth: where your voice goes
 

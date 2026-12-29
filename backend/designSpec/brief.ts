@@ -25,7 +25,7 @@ import {
 } from "../../src/dl/fullScreenHeroLayout";
 import { tempoSection } from "../lookPlan/brief";
 import { schemaText } from "../schemaText";
-import { flatGroundAllowed, productionCaptionsOff } from "../../src/dl/productionControls";
+import { flatGroundAllowed, productionCaptionsOff, singleAccentPalette } from "../../src/dl/productionControls";
 import { designSpecSchema } from "./spec";
 import { filmToPlan } from "./startingFilm";
 import { withFilmContext } from "../filmContext";
@@ -47,6 +47,11 @@ function insetRegionNote(): string {
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
   const greys = LOCKED_PALETTE.filter((hex) => hex !== "#635BFF").join(", ");
+  if (!singleAccentPalette(film)) {
+    return chosen
+      ? `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use the chosen \`${chosen.accent}\` accent on "${boundThemeName(chosen.background)}"). Pictures may have any colour.`
+      : `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use \`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
+  }
   if (!chosen) return `- Colours in SVG and cards: ${greys}, any other grey, and one accent (\`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
   return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Only the owner changes it, in the Look lens of the editor. Pictures may have any colour.`;
 }

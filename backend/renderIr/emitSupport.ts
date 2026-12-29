@@ -71,7 +71,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const emptyChapters = chaptersWithoutScenes(film);
   if (emptyChapters) reasons.push(emptyChapters);
-  // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
+  // Imported video clips draw natively on scene films (emitClipLanes.ts); node-graph films are refused there.
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
   reasons.push(...overlayClipReasons(film));
@@ -92,9 +92,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // refused. A shot marked `needsFootage` with no clip wired in yet draws as any other shot (Film.tsx never reads the flag).
     reasons.push(...analogyInsetReasons(film, shotTimeline, t, format, frameLayout.label(14), frameLayout.margin.left, frameSize));
     if (shot.stage === "none") {
-      // P2.5e: Film.tsx's `Stage` draws nothing for a `none` stage, so its blocks never reach the frame (the screenplay
-      // compiler leaves primitive blocks on such shots). The one exception, a full-screen AnalogyInset hero played from a
-      // frames directory (Film.tsx overlays it on any stage), is refused above.
+      // A `none` stage draws no shot panel, so its blocks never reach the frame (the screenplay compiler leaves primitive blocks on such shots).
       continue;
     }
     if (heroBlockOf(shot)) continue;

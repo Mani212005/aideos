@@ -29,7 +29,7 @@ export function nativeSceneFilm(overrides: Record<string, unknown> = {}): Film {
     title: "Native Probe",
     fps: 30,
     accent: "#635BFF",
-    theme: { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF" },
+    theme: { background: "smooth-dark", accent: "#635BFF" },
     chapters: ["Arrival", "Count"],
     canvas: { nodes: [{ id: "a", label: "a", x: 0, y: 0, w: 100, h: 60 }, { id: "b", label: "b", x: 200, y: 0, w: 100, h: 60 }], edges: [{ from: "a", to: "b" }] },
     captions: "off",

@@ -9,12 +9,11 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { deliveryTimeline, endCardSeconds, parseDeliveryConfig } from "../src/dl/delivery";
-import type { Film } from "../src/dl/schema";
+import { dropLegacyFilmBlocks, parseFilm, soundtrackMixDefault, type Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import { defaultEffects, hasExplicitEffects, hasExplicitMusic } from "./defaultSoundtrack";
 import { assertDeliverable, deliveryFixItems, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
 import { checkSoundtrack } from "./designCheck/soundtrack";
-import { soundtrackMixDefault } from "../src/dl/schema";
 import { silentFilm } from "./testSupport/fixtureFilms";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -53,8 +52,11 @@ test("captain's rule: owner music and owner effects satisfy the gate in both for
   assert.ok(hasExplicitMusic(film) && hasExplicitEffects(film));
 });
 
-test("captain's rule: the end card is compulsory, so a per-film off switch no longer removes it", () => {
-  const film: Film = { ...scoredFilm(), endCard: { enabled: false } };
+test("legacy film.endCard is stripped on parse and read while delivery keeps the end card", () => {
+  const legacyRaw = { ...scoredFilm(), endCard: { enabled: false } };
+  const film = parseFilm(legacyRaw);
+  assert.equal("endCard" in film, false, "parseFilm strips legacy endCard");
+  assert.equal("endCard" in dropLegacyFilmBlocks(legacyRaw), false, "dropLegacyFilmBlocks strips legacy endCard");
   for (const [format, sec] of [["long", 6], ["reel", 3]] as const) {
     assert.equal(endCardSeconds(film, format), sec);
     assert.ok(deliveryTimeline(film, format).card, `${format} keeps its card`);
@@ -88,10 +90,10 @@ test("captain's rule: default effects sit on real visual events, end with the en
   }
 });
 
-test("captain's rule: aideos end-card <film> off is retired with a message saying the end card is compulsory", () => {
+test("the retired aideos end-card CLI command is removed", () => {
   const result = spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "end-card", "fixture-canvas-a", "off"], { cwd: ROOT, encoding: "utf8" });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /The end card is compulsory/);
+  assert.match(result.stderr, /unknown command 'end-card'/);
 });
 
 test("Check lens delivery items show voice, captions, format and timing gaps as blocking items with their own messages", () => {

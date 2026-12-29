@@ -25,8 +25,8 @@ export function setBeatCuts(film: Film, on: boolean): Film {
 export type Bag = Record<string, unknown>;
 
 /** Follows a recorded address to the object that holds the value; list entries are found by their own id, so an edit elsewhere in the list does not mislead it. */
-export function holderOf(film: Film, address: string[]): Bag | null {
-  let at: unknown = film;
+export function holderOf(target: unknown, address: string[]): Bag | null {
+  let at: unknown = target;
   for (const step of address.slice(0, -1)) {
     if (Array.isArray(at)) at = step.startsWith("#") ? at.find((entry: Bag) => [entry.id, entry.assetId, entry.clipId].includes(step.slice(1))) : at[Number(step)];
     else at = (at as Bag | null | undefined)?.[step];
@@ -46,6 +46,12 @@ export function withoutBeatTiming(film: Film): Film {
     if (!holder || !same(holder[key], now)) continue;
     if (was === null) delete holder[key];
     else holder[key] = was;
+  }
+  for (const slot of ["manifest", "reelManifest"] as const) {
+    const embedded = rest.cinema?.[slot];
+    if (embedded && typeof embedded === "object" && "beatTiming" in embedded) {
+      delete (embedded as Bag).beatTiming;
+    }
   }
   const captions = film.beatTiming.captions;
   if (captions && rest.captions !== undefined && sha256Hex(rest.captions) === captions.wrote) {

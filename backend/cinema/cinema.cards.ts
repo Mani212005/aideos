@@ -10,7 +10,7 @@ import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
 import { CADENCE_SPECS, PAUSE_RESTS } from "../../src/dl/productionControls";
 import type { ToolCard } from "../../src/toolbox/card";
 import { DARKROOM_PRESETS } from "./darkroom/presets";
-import { cinemaAudioCueSchema, cinemaCameraMoveSchema } from "./schema";
+import { cinemaCameraMoveSchema } from "./schema";
 
 /** One card per Style Scout look: a palette and the grounds its shots stand on. */
 export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map((preset) => ({
@@ -103,21 +103,6 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     does: "Short phrases that rise into place under the shot.",
     goodFor: "every spoken Cinema film", notFor: "films meant to be read by picture alone",
     use: "captions in cinema/manifest.json", reach: "film", direction: "cinema", limits: "No word-by-word highlight.",
-  },
-  {
-    id: "music/pulse-score", name: "Made-to-measure pulse",
-    does: "An electronic score built in code at your tempo and chords.",
-    goodFor: "cuts and pauses that lock to a beat", notFor: "acoustic, orchestral or tender moods",
-    use: "score { bpm, seed, chords, dropBars, thinBars } in cinema/manifest.json", reach: "film", direction: "cinema",
-    limits: "One electronic sound. Plays only when no library track is cached.",
-  },
-  {
-    id: "effects/synth-cues", name: "Synth cues",
-    does: "Clean electronic hits and shimmers made in code.",
-    goodFor: "machines, interfaces, science fiction", notFor: "paper, nature, human stories",
-    use: "audioCues with a kind in cinema/manifest.json",
-    options: cinemaAudioCueSchema.shape.kind.options.filter((kind) => kind !== "foley"), reach: "film", direction: "cinema",
-    limits: "The owner asked for recorded sounds only (2026-12-24). Use these only when the owner says so.",
   },
   {
     id: "silence/beat-grid", name: "Pauses on the beat",

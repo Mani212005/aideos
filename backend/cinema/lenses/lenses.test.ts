@@ -25,7 +25,7 @@ import { CINEMA_CARDS, DARKROOM_CARDS } from "../cinema.cards";
 import { applyDarkroomToRgba, applyDarkroomToRgbaBatch, darkroomPassTimeoutMs } from "../darkroom";
 import { resolveDarkroomFinish } from "../darkroom/presets";
 import { loadCinemaManifest, loadTimedWords, renderCinemaFilm, renderCinemaShot } from "../runner";
-import { synthesizeCadenceNarration } from "../craft/audioSynth";
+import { synthesizeCadenceNarration } from "../../testSupport/cadenceVoice";
 import {
   applyDarkroomPass,
   buildDarkroomFiltergraph,
@@ -198,6 +198,13 @@ test("Darkroom finishes reach real Cinema export, single-shot clip, Studio previ
     const channelPreviewRgba = decodeFirstFrameRgba(channelPreviewPng, 270, 152);
     assert.ok(meanChroma(channelPreviewRgba) < 40, `channel-inherited preview must apply noir-grain (chroma=${meanChroma(channelPreviewRgba).toFixed(1)})`);
 
+    // Shot still also inherits channel darkroom finish and updates its cache key and pixels.
+    const channelStill = await engine.renderShotStill(slug, "long", "ticket-in", undefined, { width: 320 });
+    const channelStillPng = path.join(tmp, "still-channel.png");
+    fs.writeFileSync(channelStillPng, engine.shotStill(channelStill.key)!);
+    const channelStillRgba = decodeFirstFrameRgba(channelStillPng, 320, 180);
+    assert.ok(meanChroma(channelStillRgba) < 40, `channel-inherited shot still must apply noir-grain (chroma=${meanChroma(channelStillRgba).toFixed(1)})`);
+
     // Explicit "darkroom": "none" wins over the channel finish in Studio inspect, Studio preview, planCinema, and export.
     const noneManifest = { ...baseManifest, id: slug, width: 1920, height: 1080, darkroom: "none" as const };
     fs.writeFileSync(path.join(pkg, "cinema/manifest.json"), JSON.stringify(noneManifest, null, 2));
@@ -214,6 +221,13 @@ test("Darkroom finishes reach real Cinema export, single-shot clip, Studio previ
     fs.writeFileSync(nonePreviewPng, (await engine.frame(noneSession.session, 0, { encoding: "png" })).bytes);
     const nonePreviewRgba = decodeFirstFrameRgba(nonePreviewPng, 270, 152);
     assert.ok(meanChroma(nonePreviewRgba) > 100, `explicit "none" preview must stay vivid raw (chroma=${meanChroma(nonePreviewRgba).toFixed(1)})`);
+
+    const noneStill = await engine.renderShotStill(slug, "long", "ticket-in", noneManifest, { width: 320 });
+    assert.notEqual(noneStill.key, channelStill.key, 'explicit "none" must change shot still cache key');
+    const noneStillPng = path.join(tmp, "still-none.png");
+    fs.writeFileSync(noneStillPng, engine.shotStill(noneStill.key)!);
+    const noneStillRgba = decodeFirstFrameRgba(noneStillPng, 320, 180);
+    assert.ok(meanChroma(noneStillRgba) > 100, `explicit "none" shot still must stay vivid raw (chroma=${meanChroma(noneStillRgba).toFixed(1)})`);
 
     // Legacy saved film (pre-Darkroom approval.json without darkroom field) on the SAME noir-lab channel stays untouched.
     const legacyApproval = {
