@@ -10,6 +10,7 @@
  * Used by: backend/designSpec/designer.ts, backend/designSpec/designSpec.test.ts.
  */
 
+import { canvasEffectProblem } from "../../src/dl/filmEffects";
 import { DEVICE_BLOCKS, type Film } from "../../src/dl/schema";
 import type { CameraTrack, EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
@@ -68,15 +69,15 @@ function compileCamera(inputPoses: SpecCamera[], cues: Cues, errors: string[], s
       if (pose.easing) errors.push(`camera "${id}": the first pose has no move to arrive by, so remove its easing`);
     } else {
       // Dropping a shot can merge two identical holds without creating a camera jump.
-      if (cues.collapsed?.size && frame === prev.frame && pose.center[0] === prev.pose.center[0] && pose.center[1] === prev.pose.center[1] && pose.zoom === prev.pose.zoom) return;
+      if (cues.collapsed?.size && frame === prev.frame && pose.center[0] === prev.pose.center[0] && pose.center[1] === prev.pose.center[1] && pose.zoom === prev.pose.zoom && (pose.rotation ?? 0) === (prev.pose.rotation ?? 0)) return;
       if (frame <= prev.frame) {
         errors.push(`camera "${id}": cue "${pose.at}" is frame ${frame}, not after "${prev.id}" at frame ${prev.frame}; list poses in time order, each at least one frame apart`);
       } else {
         try {
           timeline.camera({
             id,
-            from: { center: { x: prev.pose.center[0], y: prev.pose.center[1] }, zoom: prev.pose.zoom },
-            to: { center: { x: pose.center[0], y: pose.center[1] }, zoom: pose.zoom },
+            from: { center: { x: prev.pose.center[0], y: prev.pose.center[1] }, zoom: prev.pose.zoom, rotation: prev.pose.rotation },
+            to: { center: { x: pose.center[0], y: pose.center[1] }, zoom: pose.zoom, rotation: pose.rotation },
             start: prev.frame,
             end: frame,
             ...(pose.easing ? { easing: pose.easing } : {}),
@@ -125,6 +126,8 @@ export function compileDesign(
   options: { collapsed?: ReadonlyMap<string, number>; format?: "long" | "reel"; splice?: SpliceOptions; pictures?: Readonly<Record<string, RasterSource>> } = {},
 ): { film?: Film; errors: string[]; collapsedClips?: Array<{ asset: string; clipId: string; shotId: string; frame: number }> } {
   const errors: string[] = [];
+  const problem = canvasEffectProblem({ ...film, direction: spec.direction ?? film.direction }, spec.effects ?? film.effects, !!spec.camera?.some(p => p.rotation));
+  if (problem) return { errors: [problem] };
   const collapsedClips: Array<{ asset: string; clipId: string; shotId: string; frame: number }> = [];
   const fps = film.fps ?? FPS;
   const cues = createCues(narrationTimingForFilm(film, words), fps, options);
@@ -340,6 +343,7 @@ export function compileDesign(
       ...film,
       ...(spec.accent ? { accent: spec.accent } : {}),
       ...(spec.stageProfile ? { stageProfile: spec.stageProfile } : {}),
+      ...(spec.effects ? { effects: spec.effects } : {}),
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),
       scene,

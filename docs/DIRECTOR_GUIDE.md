@@ -21,3 +21,7 @@
 **Decide the last image first.** Let it bring back something from the opening that now means more. End there, without a recap. If the film asks the viewer for something, make the request follow from this story, in words that no other film could end with.
 
 **Judge it like a stranger.** Go through the whole film before you reread your plan. Note what you felt and where you lost interest. Then follow only the pictures: is there still a story? Read only the words: do you still want to know? Compare it with your recent films. If it could be one of them, change it, unless the owner asked for that. Ask what false conclusion someone could reasonably draw, and fix the picture, comparison or gap that put it there. Rebuild the weakest moment first. Tell the owner what does not work yet, where and why, and what you could not see or hear yourself.
+
+### Camera roll and stage effects
+
+Use a roll to turn the viewer's sense of direction and blur to carry the eye through fast movement. Move individual letters when the word itself is the subject.

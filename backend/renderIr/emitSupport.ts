@@ -41,6 +41,7 @@ const IR_ID = new RegExp(ID_PATTERN);
 export function nativeSupport(film: Film, format: NativeFormat): string[] {
   const reasons: string[] = [];
   const scene = film.scene;
+  if (scene?.renderer === "three" && film.effects?.shutter) reasons.push("the 2D shutter cannot sample a Three stage");
   // A node-graph film (no scene): the canvas emitter (P2.2b) draws the flat camera, natively since P2.2c (its parity
   // journey, backend/journeys/node_graph_native.journey.ts, holds every measured frame at the stage bar).
   if (!scene) reasons.push(...nodeGraphCanvasReasons(film));

@@ -5,6 +5,8 @@
  */
 
 import { z } from "zod";
+import { color, frame, keyframeSchema, glyphTrackSchema, filmEffectsSchema, MAX_FRAME } from "../../src/dl/filmEffects";
+export { glyphTrackSchema, keyframeSchema, MAX_FRAME } from "../../src/dl/filmEffects";
 
 /** The first version: SVG scene films (Phase 1). */
 export const RENDER_IR_VERSION = "aideos.render/1";
@@ -32,34 +34,16 @@ export const RENDER_IR_VERSION_11 = "aideos.render/11";
 export const RENDER_IR_VERSION_12 = "aideos.render/12";
 /** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
 export const RENDER_IR_VERSION_13 = "aideos.render/13";
-/** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
-export const MAX_FRAME = 26_000_000;
 /** Largest pixel dimension of a scene or a format. */
 export const MAX_DIMENSION = 16_384;
 
 /** Element and node ids: letters, digits, dot, underscore and hyphen, starting with a letter or digit. */
 export const ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
-/** Colours are `#RRGGBB` or `#RRGGBBAA`, never named or functional notation. */
-export const COLOR_PATTERN = "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$";
-
-const frame = z.number().int().min(0).max(MAX_FRAME);
 const count = z.number().int().min(1).max(MAX_FRAME);
 const dimension = z.number().int().min(1).max(MAX_DIMENSION);
 const unit = z.number().min(0).max(1);
 const id = z.string().regex(new RegExp(ID_PATTERN));
-const color = z.string().regex(new RegExp(COLOR_PATTERN));
 const text = z.string().min(1);
-
-/** Easing applied to the segment that starts at a keyframe; `spline` is the monotone cubic through neighbouring keyframes. */
-export const EASES = ["linear", "hold", "expoIn", "expoOut", "expoInOut", "spline"] as const;
-export const easeSchema = z.enum(EASES);
-
-/** One keyframe: the value at a frame, plus the easing of the segment that follows it. */
-export const keyframeSchema = z.strictObject({
-  frame,
-  value: z.number(),
-  ease: easeSchema.optional(),
-});
 
 /** Properties a node-level track may drive (scene units on the stage, render pixels in the overlay); `scaleX` and `scaleY` multiply `scale` on one axis. */
 export const NODE_PROPERTIES = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "opacity"] as const;
@@ -138,13 +122,6 @@ export const textNodeSchema = z.strictObject({
   letterSpacing: z.number(),
   tracks: z.array(nodeTrackSchema),
   placement: perFormat(z.strictObject({ x: z.number(), y: z.number(), w: z.number().min(0), h: z.number().min(0), fontSize: z.number().gt(0) })),
-});
-
-/** A shaped glyph, indexed in the renderer's laid-out paint order, with its own tracks. */
-export const glyphTrackSchema = z.strictObject({
-  glyph: frame,
-  property: z.enum(["x", "y", "scale", "rotation", "opacity"]),
-  keyframes: z.array(keyframeSchema).min(1),
 });
 
 /** Text with optional glyph tracks, exclusive to /4. */
@@ -583,7 +560,7 @@ const renderIrSchemaV4 = renderIrSchemaV3.extend({
   schema: z.literal(RENDER_IR_VERSION_4),
   stage: z.array(nodeSchemaV4),
   overlay: z.array(nodeSchemaV4),
-  shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
+  shutter: filmEffectsSchema.shape.shutter,
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -652,18 +629,8 @@ const renderIrSchemaV5 = renderIrSchemaV4.extend({
 /** Optional native-only effects. A transition reveals or covers the scene with a solid colour. */
 export const renderIrSchemaEffects = renderIrSchemaV5.extend({
   schema: z.literal(RENDER_IR_VERSION_EFFECTS),
-  transition: z.strictObject({
-    kind: z.enum(["fade", "wipe"]), direction: z.enum(["in", "out"]),
-    startFrame: frame, durationFrames: z.number().int().min(1).max(MAX_FRAME), color,
-  }).optional(),
-  particles: z.array(z.strictObject({
-    seed: z.number().int().min(0).max(4294967295), count: z.number().int().min(1).max(1000),
-    startFrame: frame, lifetimeFrames: z.number().int().min(1).max(MAX_FRAME),
-    x: z.number().min(-1000000).max(1000000), y: z.number().min(-1000000).max(1000000),
-    velocityX: z.number().min(-10000).max(10000), velocityY: z.number().min(-10000).max(10000),
-    spread: z.number().min(0).max(10000), gravity: z.number().min(-10000).max(10000),
-    radius: z.number().gt(0).max(1000), color,
-  })).max(16).optional(),
+  transition: filmEffectsSchema.shape.transition,
+  particles: filmEffectsSchema.shape.particles,
 });
 
 /**

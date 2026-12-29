@@ -10,7 +10,7 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor } from "../../src/dl/tokens";
 import { DRIFT } from "../../src/dl/motion";
-import { RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, type Node, type RenderIr, type Asset } from "./schema";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { SERIF_FONT_ID } from "./emitSerifFlow";
@@ -105,6 +105,19 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     ctx.extras.files.push(...overlayClips.files);
   }
 
+  const { shutter, particles, transition, titles } = film.effects ?? {};
+  for (const [i, title] of (titles ?? []).entries()) {
+    const { text, fromFrame, toFrame, glyphTracks, color } = title;
+    const fontSize = title.size * Math.min(width, height);
+    const h = fontSize * 1.2;
+    overlay.push({
+      kind: "text", id: `effect-title-${i}`, text, color, font: sansId(600), align: "center",
+      lineHeight: 1.2, letterSpacing: 0, tracks: [], visible: { fromFrame, toFrame }, glyphTracks,
+      placement: { [format]: { x: (title.x - 0.5) * width, y: title.y * height - h / 2, w: width, h, fontSize } },
+    });
+  }
+  const chromeStart = overlay.length;
+
   // The chapter rail (Film.tsx `Rail`), until the end card; left out, like Film.tsx leaves it out, when `showRail` is false.
   if (input.showRail ?? film.production?.chapterRail !== "off") {
     const railSize = 16 * (format === "long" ? 1.4 : 1) * layout.k * 0.75;
@@ -159,7 +172,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   if (captions) overlay.push(captions);
 
   // The hairline at the very edge of the frame (Film.tsx's inset 1px box shadow).
-  overlay.push({
+  // Shutter samples must end before the first sharp overlay. Keep the historical paint order otherwise.
+  overlay.splice(shutter ? chromeStart : overlay.length, 0, {
     kind: "rect", id: "edge-hairline", radius: 0, tracks: [],
     stroke: { color: cssColor(theme.hairline), width: 1 },
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
@@ -186,7 +200,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const clipped = hasGroupClip(overlay);
   // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
   const lit = stagePart.stage.some((n) => n.kind === "stage3d" && n.lit !== undefined);
-  const schema = lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : stagePart.schema;
+  const schema = lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : film.effects ? RENDER_IR_VERSION_EFFECTS : stagePart.schema;
   const ir: RenderIr = {
     schema,
     film: { id: film.id, fps, durationFrames: total },
@@ -195,6 +209,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     background: ctx.tokens.canvas,
     assets: [...stagePart.assets, ...(texture ? [texture.asset] : []), ...ctx.extras.assets, ...audio.assets],
     camera: stagePart.camera,
+    ...(shutter ? { shutter } : {}),
+    ...(particles ? { particles } : {}),
+    ...(transition ? { transition } : {}),
     // Every document from `/7` on carries the underlay list (empty when there is no texture).
     ...(Number(schema.split("/")[1]) >= 7 ? { underlay: texture ? [texture.node] : [] } : {}),
     stage: stagePart.stage,
