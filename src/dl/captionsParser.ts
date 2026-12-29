@@ -7,6 +7,7 @@
 import { DEFAULT_FPS } from "./defaults";
 
 import type { Film } from "./schema";
+import { filmCaptionsOff } from "./productionControls";
 import type { CaptionWord } from "./captionPhrases";
 
 // Parses timestamp format "00:01:23.456" or "01:23.456" into total fractional seconds.
@@ -138,7 +139,7 @@ export function generateWordsFromFilm(film: CaptionSourceFilm): CaptionWord[] {
 
 // Returns the shared enabled caption track for preview and export.
 export function captionWordsForFilm(film: Film): CaptionWord[] {
-  return film.subtitles === false || film.captions === "off" ? [] : generateWordsFromFilm(film);
+  return filmCaptionsOff(film) ? [] : generateWordsFromFilm(film);
 }
 
 // Formats numeric seconds into standard HH:MM:SS.mmm WebVTT timecode string.

@@ -201,17 +201,21 @@ function writeLegacyLabProfile(channelsDir: string): void {
   fs.writeFileSync(path.join(channelsDir, "legacy-lab", "channel.json"), JSON.stringify(saved, null, 2));
 }
 
-test("audit F8: a channel's default lens is never the always-throwing miniature-set stub", async () => {
-  assert.notEqual(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "miniature-set");
-  assert.throws(() => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: "miniature-set" }), /stub that always throws/);
+test("removed lenses are refused on new channels and older saved profiles open as live-stage", async () => {
+  assert.equal(createProfileFromTemplate("lab", "multi-style-lab").visual.defaultLens, "live-stage");
+  for (const removed of ["miniature-set", "painters-desk", "expressive-2d", "darkroom"]) {
+    assert.throws(
+      () => createProfileFromTemplate("lab", "multi-style-lab", { defaultLens: removed as never }),
+      /Unsupported lens/,
+    );
+  }
 
-  // A profile saved before the fix (like mani-jos) resolves to the live stage and canvas, with a notice.
+  // A profile saved before the removal (like mani-jos) still opens and resolves to live-stage and canvas.
   await withChannel((_channel, channelsDir) => {
     writeLegacyLabProfile(channelsDir);
     const defaults = resolveChannelDefaults("legacy-lab");
     assert.equal(defaults.lens, "live-stage");
-    assert.equal(defaults.direction, undefined, "no Cinema direction from a stub lens");
-    assert.match(defaults.notices.join("\n"), /stub that always throws/);
+    assert.equal(defaults.direction, undefined, "no Cinema direction from a legacy lens");
   });
 });
 
@@ -236,21 +240,19 @@ test("owner decision 2026-12-25: an approved custom track is the only music file
   }));
 });
 
-test("owner decision 2026-12-25: a channel that allows no tested recipe gets an owner-approved legacy channel default", async () => {
+test("watercolor-horror uses live-stage with obsidian-blueprint as its default Cinema recipe", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     initChannelProfile("horror-lab", "watercolor-horror");
     const proposed = proposeFilmApproval(slug, "horror-lab");
-    assert.equal(proposed.recipe, null);
+    assert.equal(proposed.recipe, "obsidian-blueprint");
     assert.equal(proposed.approval, undefined);
-    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "legacy channel default"/);
-    assert.throws(() => proposeFilmApproval(slug, "horror-lab", "swiss-poster"), /does not allow recipe "swiss-poster"/);
+    assert.throws(() => requireFilmApproval(slug, {}), /missing the owner's approval of channel "horror-lab", style "obsidian-blueprint"/);
 
     stampOwnerApproval(slug, proposed.revision, "owner");
     const approved = requireFilmApproval(slug, {});
-    assert.equal(approved.recipe, null);
-    assert.equal(approved.direction, "cinema", "the channel's own painters-desk lens keeps Cinema direction");
+    assert.equal(approved.recipe?.id, "obsidian-blueprint");
+    assert.equal(approved.direction, "cinema");
 
-    // A channel that allows a tested recipe must still pick one.
     assert.equal(proposeFilmApproval(slug, channel).recipe, "swiss-poster");
   }));
 });

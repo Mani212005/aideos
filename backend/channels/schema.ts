@@ -18,16 +18,10 @@ export const CHANNEL_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const CHANNEL_IDENTITY_MODES = ["multi-style-lab", "signature-world", "series"] as const;
 
 /** Supported visual lenses selectable per channel. */
-export const CHANNEL_LENSES = ["live-stage", "expressive-2d", "miniature-set", "painters-desk", "darkroom"] as const;
+export const CHANNEL_LENSES = ["live-stage"] as const;
 
-/**
- * Lenses whose adapter is a stub that always throws (backend/cinema/lenses/miniature-set/runner.ts). A channel may list
- * one as allowed, but it can never be the default: a new profile refuses it and a saved one falls back to live-stage.
- */
-export const CHANNEL_STUB_LENSES: readonly ChannelLens[] = ["miniature-set"];
-
-/** The lens a channel uses when its saved default is a stub: the built-in code-first stage, always available. */
-export const CHANNEL_FALLBACK_LENS: ChannelLens = "live-stage";
+/** Removed lens names still accepted on read from older channel.json files and normalized to live-stage. */
+const LEGACY_CHANNEL_LENSES = new Set(["expressive-2d", "miniature-set", "painters-desk", "darkroom"]);
 
 /** Supported animation/film frame cadences. */
 export const CHANNEL_CADENCES = ["smooth-60", "cinema-30", "on-2s", "on-3s"] as const;
@@ -146,9 +140,29 @@ export const channelProfileSchema = z
 
 export type ChannelProfile = z.infer<typeof channelProfileSchema>;
 
+// Normalizes removed legacy lens names in older channel.json files to live-stage while leaving unknown values invalid.
+function normalizeLegacyLenses(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.visual || typeof obj.visual !== "object" || Array.isArray(obj.visual)) return raw;
+  const visual = obj.visual as Record<string, unknown>;
+  let changed = false;
+  const nextVisual: Record<string, unknown> = { ...visual };
+  if (typeof visual.defaultLens === "string" && LEGACY_CHANNEL_LENSES.has(visual.defaultLens)) {
+    nextVisual.defaultLens = "live-stage";
+    changed = true;
+  }
+  if (Array.isArray(visual.allowedLenses) && visual.allowedLenses.some((l) => typeof l === "string" && LEGACY_CHANNEL_LENSES.has(l))) {
+    const mapped = visual.allowedLenses.map((l) => (typeof l === "string" && LEGACY_CHANNEL_LENSES.has(l) ? "live-stage" : l));
+    nextVisual.allowedLenses = [...new Set(mapped)];
+    changed = true;
+  }
+  return changed ? { ...obj, visual: nextVisual } : raw;
+}
+
 // Parses and validates a raw channel profile object, throwing a readable field-level error when invalid.
 export function parseChannelProfile(raw: unknown): ChannelProfile {
-  const result = channelProfileSchema.safeParse(raw);
+  const result = channelProfileSchema.safeParse(normalizeLegacyLenses(raw));
   if (!result.success) {
     const lines = result.error.issues.map(
       (issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`,

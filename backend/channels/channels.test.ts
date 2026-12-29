@@ -129,10 +129,20 @@ test("channels schema validates built-in templates and enforces invariants", () 
     () =>
       parseChannelProfile({
         ...badLens,
-        visual: { ...badLens.visual, defaultLens: "painters-desk", allowedLenses: ["live-stage"] },
+        visual: { ...badLens.visual, defaultLens: "unknown-lens" },
       }),
-    /allowedLenses must include defaultLens/,
+    /Invalid channel profile/,
   );
+
+  // Legacy saved channel files referencing removed lenses still open and resolve to live-stage.
+  for (const legacyLens of ["expressive-2d", "miniature-set", "painters-desk", "darkroom"]) {
+    const parsed = parseChannelProfile({
+      ...badLens,
+      visual: { ...badLens.visual, defaultLens: legacyLens, allowedLenses: [legacyLens, "darkroom"] },
+    });
+    assert.equal(parsed.visual.defaultLens, "live-stage");
+    assert.deepEqual(parsed.visual.allowedLenses, ["live-stage"]);
+  }
 
   const badApi = createProfileFromTemplate("bad-api", "tech-explainer");
   assert.throws(
@@ -167,7 +177,7 @@ test("channels store initializes, lists, loads, and resolves defaults in AIDEOS_
     );
 
     const horror = initChannelProfile("sample-horror", "watercolor-horror");
-    assert.equal(horror.profile.visual.defaultLens, "painters-desk");
+    assert.equal(horror.profile.visual.defaultLens, "live-stage");
     assert.equal(horror.profile.visual.cadence, "on-2s");
     assert.equal(horror.profile.audio.pacingMode, "atmospheric-silence");
     assert.equal(horror.profile.audio.allowSilencePauses, true);
@@ -236,7 +246,7 @@ test("CLI channel init, list, and show work end to end against AIDEOS_CHANNELS_D
       };
     };
     assert.equal(parsedShow.profile.slug, "midnight-ink");
-    assert.equal(parsedShow.profile.visual.defaultLens, "painters-desk");
+    assert.equal(parsedShow.profile.visual.defaultLens, "live-stage");
     assert.equal(parsedShow.profile.visual.cadence, "on-2s");
     assert.equal(parsedShow.profile.audio.pacingMode, "atmospheric-silence");
     assert.equal(parsedShow.profile.audio.allowSilencePauses, true);
