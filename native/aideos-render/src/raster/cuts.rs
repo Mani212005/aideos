@@ -48,6 +48,7 @@ fn parameters(movement: CutMove, incoming: bool) -> (f32, [f32; 2]) {
         }
         CutMove::WhipPan { direction } => (3., axis(direction)),
         CutMove::FlyThrough { target } => (4., target),
+        CutMove::PullOut { target, .. } => (9., target),
         CutMove::ObjectWipe { direction } => (
             5.,
             [
@@ -151,12 +152,19 @@ impl<'a> Sides<'a> {
             param[1],
             mode,
             t,
+            match self.cut.movement {
+                CutMove::PullOut { zoom, .. } => zoom,
+                _ => 1.,
+            },
         ];
         let bytes: Vec<_> = values.into_iter().flat_map(f32::to_ne_bytes).collect();
-        let children = [
-            ChildPtr::Shader(self.side(false, time)?),
-            ChildPtr::Shader(self.side(true, time)?),
-        ];
+        let incoming = self.side(true, time)?;
+        let outgoing = if self.cut.lead_frames() == 0 {
+            incoming.clone()
+        } else {
+            self.side(false, time)?
+        };
+        let children = [ChildPtr::Shader(outgoing), ChildPtr::Shader(incoming)];
         PATH.with(|effect| {
             let shader = effect
                 .as_ref()

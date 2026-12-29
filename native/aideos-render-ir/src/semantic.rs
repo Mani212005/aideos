@@ -1004,7 +1004,7 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
     let mut end = 0;
     for cut in ir.cuts.iter().flatten() {
         let radius = cut.radius_frames.0;
-        if cut.at.0 < end + radius || cut.at.0 + radius > c.duration {
+        if cut.at.0 < end + cut.lead_frames() || cut.at.0 + radius > c.duration {
             c.add(
                 "cut_window",
                 "/cuts".into(),

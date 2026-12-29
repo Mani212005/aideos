@@ -74,6 +74,17 @@ pub struct CameraCut {
     pub movement: CutMove,
 }
 
+impl CameraCut {
+    /// A pull-out starts on its cue. A two-sided move begins before it.
+    pub fn lead_frames(&self) -> u32 {
+        if matches!(self.movement, CutMove::PullOut { .. }) {
+            0
+        } else {
+            self.radius_frames.0
+        }
+    }
+}
+
 /// Paths have only the parameters that affect their picture.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -82,6 +93,7 @@ pub enum CutMove {
     Flip { axis: Axis, direction: Spin },
     WhipPan { direction: Direction },
     FlyThrough { target: [f32; 2] },
+    PullOut { target: [f32; 2], zoom: f32 },
     ObjectWipe { direction: Horizontal },
     MatchCut { from: [f32; 2], to: [f32; 2] },
     LightLeak { direction: Direction },

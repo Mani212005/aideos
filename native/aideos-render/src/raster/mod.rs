@@ -143,7 +143,7 @@ pub fn draw_frame(
         l.ir.cuts
             .iter()
             .flatten()
-            .find(|c| frame >= c.at.0 - c.radius_frames.0 && frame < c.at.0 + c.radius_frames.0);
+            .find(|c| frame >= c.at.0 - c.lead_frames() && frame < c.at.0 + c.radius_frames.0);
     let Some(shutter) =
         l.ir.shutter
             .as_ref()

@@ -915,6 +915,44 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "pull-out"
+                  },
+                  "target": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 1
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "zoom": {
+                    "type": "number",
+                    "exclusiveMinimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "kind",
+                  "target",
+                  "zoom"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "object-wipe"
                   },
                   "direction": {

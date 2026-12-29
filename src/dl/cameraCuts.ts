@@ -17,6 +17,7 @@ export const cutSchema = z.strictObject({
     z.strictObject({ kind: z.literal("flip"), axis: z.enum(["x", "y"]), direction: spin }),
     z.strictObject({ kind: z.literal("whip-pan"), direction: across }),
     z.strictObject({ kind: z.literal("fly-through"), target: point }),
+    z.strictObject({ kind: z.literal("pull-out"), target: point, zoom: z.number().gt(1).max(100) }),
     z.strictObject({ kind: z.literal("object-wipe"), direction: z.enum(["left", "right"]) }),
     z.strictObject({ kind: z.literal("match-cut"), from: point, to: point }),
     z.strictObject({ kind: z.literal("light-leak"), direction: across }),
@@ -30,7 +31,8 @@ export const cutsSchema = z.array(cutSchema).min(1).max(1500);
 export function cutProblem(cuts: z.infer<typeof cutsSchema>, duration: number): string | undefined {
   let end = 0;
   for (const [i, cut] of cuts.entries()) {
-    if (cut.at - cut.radiusFrames < end || cut.at + cut.radiusFrames > duration) {
+    const start = cut.move.kind === "pull-out" ? cut.at : cut.at - cut.radiusFrames;
+    if (start < end || cut.at + cut.radiusFrames > duration) {
       return `cuts[${i}] must fit inside the film and follow the previous cut without overlap`;
     }
     end = cut.at + cut.radiusFrames;

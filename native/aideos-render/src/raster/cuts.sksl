@@ -7,6 +7,7 @@ uniform float2 size;
 uniform float2 param;
 uniform float mode;
 uniform float t;
+uniform float zoom;
 
 half4 side(float2 uv) {
     if (t < 0.0) return outgoing.eval(uv * size);
@@ -68,6 +69,14 @@ half4 main(float2 xy) {
         float crop = 2.0*max(abs(offset.x), abs(offset.y));
         float ease = smoothstep(0.0,1.0,k);
         return side(0.5 + p*(1.0 - crop*ease) + offset*ease);
+    }
+    if (mode == 9.0) {
+        // Track the detail from the centre to its final position as magnification falls to 1x.
+        float u = max(t, 0.0);
+        float extent = exp2(-log2(zoom)*(1.0-u)*(1.0-u));
+        float inset = (extent - 1.0/zoom)/(1.0 - 1.0/zoom);
+        float2 centre = clamp(mix(param, float2(0.5), inset), float2(0.5*extent), float2(1.0-0.5*extent));
+        return incoming.eval((centre + p*extent)*size);
     }
     if (mode == 8.0) {
         // Ease down to a covered lens, then let the new image bloom from its focus point.
