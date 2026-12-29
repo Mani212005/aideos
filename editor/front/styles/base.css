@@ -28,7 +28,7 @@ html::-webkit-scrollbar {
 body {
   margin: 0;
   background: var(--bg);
-  color: var(--ink);
+  color: var(--porcelain);
   font:
     500 17px/1.35 F,
     system-ui,
@@ -74,18 +74,15 @@ header a {
   visibility: hidden;
 }
 .logo {
-  color: inherit;
   text-decoration: none;
-  line-height: 44px;
-  padding-right: 12px;
 }
 .open {
   height: 46px;
   line-height: 46px;
   padding: 0 21px;
   border-radius: 99px;
-  background: var(--btn);
-  color: var(--btnink);
+  background: var(--terracotta);
+  color: var(--porcelain);
   font-weight: 650;
   font-size: 15.5px;
   text-decoration: none;
@@ -130,7 +127,7 @@ h2 {
 form.ask {
   display: flex;
   align-items: center;
-  color: var(--boxink);
+  color: var(--porcelain);
   transition:
     box-shadow 0.3s,
     transform 0.5s cubic-bezier(0.2, 1.5, 0.3, 1);
@@ -151,8 +148,8 @@ form.ask {
   flex: none;
   border: 0;
   border-radius: 50%;
-  background: var(--go);
-  color: var(--goink);
+  background: var(--terracotta);
+  color: var(--porcelain);
   cursor: pointer;
   display: grid;
   place-items: center;

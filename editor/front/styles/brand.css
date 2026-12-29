@@ -1,0 +1,36 @@
+/*
+  File Description: The aideos colours and wordmark shared by the front page and Studio.
+  Inputs and outputs: the surface behind the name -> lettering and dot colours.
+  Used by: opening.css and editor/src/styles/tokens.css.
+*/
+:root {
+  --terracotta: #a63d2f;
+  --porcelain: #fbf7f0;
+  --brand-ink: #1d1917;
+  --terracotta-light: #ffb69f;
+  --soft-ink: #5e534d;
+  --soft-paper: #e8dfd5;
+  --success-ink: #186044;
+}
+
+.wordmark {
+  color: var(--porcelain);
+  line-height: 1;
+}
+
+.wordmark span {
+  color: var(--terracotta-light);
+  font-size: 1.3em;
+  line-height: 0;
+  margin-left: 0.055em;
+}
+
+:root[data-theme="light"] .wordmark,
+html:not(.night) .morn .wordmark {
+  color: var(--brand-ink);
+}
+
+:root[data-theme="light"] .wordmark span,
+html:not(.night) .morn .wordmark span {
+  color: var(--terracotta);
+}
