@@ -54,16 +54,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ciChanges.mjs
-      - name: Install the video inspector
-        if: github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'github.com/user-attachments/assets/')
-        uses: ./.github/actions/setup-apt
-        with:
-          packages: ffmpeg
-      - name: Verify PR proof
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/proof/pr.mjs ci
 
   static:
     name: static
@@ -71,6 +61,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -110,6 +102,17 @@ jobs:
           install -m 0755 "$tmp/actionlint" "$TOOL_DIR/actionlint"
       - name: Add static tools to PATH
         run: echo "/home/runner/.local/aideos-static-tools" >> "$GITHUB_PATH"
+      - name: Install the video inspector
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.body, 'github.com/user-attachments/assets/')
+        timeout-minutes: 10
+        uses: ./.github/actions/setup-apt
+        with:
+          packages: ffmpeg
+      - name: Verify PR proof
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/proof/pr.mjs ci
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
       - name: Static checks

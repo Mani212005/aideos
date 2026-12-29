@@ -1,5 +1,5 @@
 /**
- * File Description: Apply the same evidence rule before opening a PR and inside the required changes job.
+ * File Description: Apply the same evidence rule before opening a PR and inside the required static job.
  * Inputs and outputs: Base, head, author and Markdown -> a checked claim or a playable, commit-bound video.
  * Used by: ci.yml, record-proof.yml and contributors.
  */

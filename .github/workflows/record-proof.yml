@@ -11,7 +11,7 @@ on:
         required: true
   push:
     branches-ignore: [main]
-    paths: [scripts/proof/**, .github/workflows/record-proof.yml]
+    paths: [scripts/proof/pr.mjs, scripts/proof/record.sh, scripts/proof/demo.sh, .github/workflows/record-proof.yml]
 
 permissions:
   contents: read
@@ -29,9 +29,11 @@ jobs:
         with:
           node-version: 22
       - uses: ./.github/actions/setup-apt
+        timeout-minutes: 10
         with:
           packages: ffmpeg xvfb xauth xterm xdotool fonts-dejavu-core
       - uses: ./.github/actions/install-dependencies
+        if: github.event_name == 'workflow_dispatch'
       - uses: ./.github/actions/build-native
         if: github.event_name == 'workflow_dispatch'
       - name: Capture the demo
