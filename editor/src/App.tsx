@@ -21,7 +21,7 @@ import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
 import { FilmChat } from "./components/chat/FilmChat";
-import { describeSelection, messageName, sceneAt, sceneStart } from "./components/chat/filmWords";
+import { describeSelection, sceneAt, sceneStart } from "./components/chat/filmWords";
 import { formatTimecode } from "./utils/time";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { ScriptStage } from "./screens/ScriptStage";
@@ -29,13 +29,8 @@ import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
-import { useAgentStatus } from "./state/useAgentStatus";
-import { useConnections } from "./state/useConnections";
 import { useFilmComments } from "./state/useFilmComments";
-import { useFilmChat } from "./state/useFilmChat";
-import { useFilmTeam } from "./state/useFilmTeam";
-import { useMakerAndWish } from "./state/useMakerAndWish";
-import { needsReading } from "./components/team/TeamCard";
+import { useStudioMakers } from "./state/useStudioMakers";
 import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
@@ -52,10 +47,6 @@ const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
 /** What the script page puts into the chat once the scenes are built. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
-/** Remembers whether the owner hid the chat panel. */
-const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
-/** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
-const CHAT_EDIT_TAIL_MS = 3000;
 
 /** What the surface shows: one page of the film, or the start page with the films. */
 type View = Stage | "films";
@@ -208,27 +199,22 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     return () => offs.forEach((off) => off());
   }, [preview]);
 
-  const [agentSheetOpen, setAgentSheetOpen] = useState(false);
-  const agent = useAgentStatus(agentSheetOpen, updateAccess);
-  const [connecting, setConnecting] = useState(false);
-  const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
-  // A new owner meets the makers once, on the page where films begin; later says no without choosing.
-  const [later, setLater] = useState(false);
-  const firstStart = makers.first && !later && stage === "films" && !readOnly;
-  const [chatHidden, setChatHidden] = useState(() => localStorage.getItem(CHAT_HIDDEN_KEY) === "1");
-  /** Shows or hides the chat panel, and keeps it so. */
-  const showChat = useCallback((shown: boolean) => {
-    setChatHidden(!shown);
-    localStorage.setItem(CHAT_HIDDEN_KEY, shown ? "0" : "1");
-  }, []);
-  // The temporary film shown before one is loaded has no chat.
-  const chatFilmId = readOnly || project.isLoading || film === PLACEHOLDER_FILM ? null : film.id;
-  const chat = useFilmChat(chatFilmId);
-  const [choosingTeam, setChoosingTeam] = useState(false);
-  const team = useFilmTeam(stage === "films" ? null : chatFilmId, !readOnly, (makers.connections ?? []).map(({ id, enabled }) => `${id} ${enabled}`).join());
-  const maker = useMakerAndWish({ agent: agent.status, makers, chat, wish: team.open, readOnly });
-  const { name, seat, trouble, wish, wishWork, editing, teamEdits } = maker;
-  const waitingScript = wish?.lead && needsReading(wish.lead) ? wish.lead.script : undefined;
+  const studioMakers = useStudioMakers({
+    film,
+    stage,
+    readOnly,
+    isLoading: project.isLoading,
+    placeholderFilm: PLACEHOLDER_FILM,
+    updateAccess,
+    setChatEdit: project.setChatEdit,
+  });
+  const {
+    agent, makers, chat, team, maker, chatFilmId, chatHidden, showChat,
+    waitingScript, atWork, pictureVersion, changed, readyWords, setReadyWords,
+    agentSheetOpen, setAgentSheetOpen, connecting, setConnecting, setLater, firstStart,
+    choosingTeam, setChoosingTeam,
+  } = studioMakers;
+  const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
   const { ask: askUndo } = undo;
 
@@ -278,8 +264,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [project, stage, setStage, readOnly, boothFilm, film.id, askUndo]);
 
-  // Words another page of the Studio puts into the chat's field; the owner still sends them.
-  const [readyWords, setReadyWords] = useState<string | null>(null);
   /** Puts a moment of the film on screen, standing still. */
   const lookAt = useCallback((second?: number) => {
     preview.pause();
@@ -297,24 +281,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     goTo: (second, shown) => { setChoice({ id: film.id, format: shown }); lookAt(second); },
     onSend: () => showChat(true),
   });
-
-  // Everything the agent writes for one message, or the team for one wish, is one step in Undo, and so is the new line it speaks when the owner says so.
-  const { setChatEdit } = project;
-  const workingId = editing?.id ?? teamEdits?.id;
-  const workingName = editing ? messageName(editing) : teamEdits && messageName({ text: teamEdits.what });
-  useEffect(() => {
-    if (!workingId || !workingName) return;
-    setChatEdit({ messageId: workingId, label: workingName });
-    return () => {
-      window.setTimeout(() => setChatEdit(null), CHAT_EDIT_TAIL_MS);
-    };
-  }, [workingId, workingName, setChatEdit]);
-  // A changed drawing is not in film.json, so every settled change of the agent or the team asks for the picture again. The preview takes only a short key.
-  const settled = JSON.stringify([...chat.messages, ...team.wishes.flatMap(({ lead, jobs }) => [lead, ...jobs])].flatMap(({ id, change }) => (change ? [id, change] : [])));
-  const pictureVersion = String([...settled].reduce((sum, sign) => (sum * 31 + sign.charCodeAt(0)) | 0, 0));
-  // What the newest answer changed, lit up on the timeline as soon as it is there.
-  const newest = chat.messages[chat.messages.length - 1];
-  const changed = useMemo(() => (newest?.change && !newest.change.undone && chat.filmId === film.id ? { id: newest.id, fromSec: newest.change.fromSec, toSec: newest.change.toSec } : null), [newest, chat.filmId, film.id]);
 
   const scene = useMemo(() => sceneAt(film, currentFrame), [film, currentFrame]);
   const selection = useMemo(() => describeSelection(film, timelineApi.layered.clips, selectedClipIds), [film, timelineApi.layered.clips, selectedClipIds]);
@@ -467,7 +433,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onGoTo={setStage}
                         onRecord={openBooth}
                         changed={changed}
-                        atWork={wishWork.flatMap(({ state, sceneId, job }) => (state === "working" && sceneId ? [{ sceneId, job }] : []))}
+                        atWork={atWork}
                         teamMakes={wish !== null}
                         pictureVersion={pictureVersion}
                         comments={chatFilmId ? comments : null}
