@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
-import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
+import { filmDirectionSchema, productionControlsSchema, requiresExplainerPace } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
@@ -1012,8 +1012,10 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
         });
     });
 
-    // ---- §08 Runsheet. These are the rules that make it a rhythm rather than
-    // a look, so they are enforced rather than written down and forgotten.
+    // ---- §08 Runsheet. Structural shot rules always hold; style-specific explainer
+    // pace caps apply only when `requiresExplainerPace(film.production)` is true
+    // (explainer channels with `tempo: "quick"` and legacy films without own settings).
+    const explainerPace = requiresExplainerPace(film.production);
     let clock = 0;
     let lastDevice: string | null = null;
     let sinceBeat = 0;
@@ -1034,31 +1036,32 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
       const isSpine = shot.stage === "none";
 
       if (device) {
-        // No device holds the frame past 25 seconds: attention decays after
-        // roughly twenty on the same visual device.
-        if (shot.dur > 25)
-          ctx.addIssue({
-            code: "custom",
-            path: [...at, "dur"],
-            message: `${device.c} holds for ${shot.dur}s; no device may hold past 25s`,
-          });
-        // Never the same device twice in a row.
-        if (device.c === lastDevice)
-          ctx.addIssue({
-            code: "custom",
-            path: [...at, "blocks"],
-            message: `${device.c} follows itself; put the canvas or another device between them`,
-          });
+        if (explainerPace) {
+          // No device holds the frame past 25 seconds: attention decays after
+          // roughly twenty on the same visual device.
+          if (shot.dur > 25)
+            ctx.addIssue({
+              code: "custom",
+              path: [...at, "dur"],
+              message: `${device.c} holds for ${shot.dur}s; no device may hold past 25s`,
+            });
+          // Never the same device twice in a row.
+          if (device.c === lastDevice)
+            ctx.addIssue({
+              code: "custom",
+              path: [...at, "blocks"],
+              message: `${device.c} follows itself; put the canvas or another device between them`,
+            });
+        }
         lastDevice = device.c;
       } else if (isSpine || isBeat) {
         // Returning to the spine or to a beat resets the device rotation.
         lastDevice = null;
       }
 
-      // At most three accents per frame. A fourth means the frame is doing too
-      // much, which is a scripting problem rather than a design one.
+      // At most three accents per frame on explainer pace.
       const accents = shot.blocks.reduce((sum, b) => sum + accentCost(b), 0);
-      if (accents > 3)
+      if (explainerPace && accents > 3)
         ctx.addIssue({
           code: "custom",
           path: [...at, "blocks"],
@@ -1107,13 +1110,13 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
       sinceCanvas = isSpine ? 0 : sinceCanvas + shot.dur;
 
       // A persistent scene carries the beat through motion without requiring a text card.
-      if (!film.scene && sinceBeat > 90)
+      if (explainerPace && !film.scene && sinceBeat > 90)
         ctx.addIssue({
           code: "custom",
           path: [...at, "dur"],
           message: `${Math.round(sinceBeat)}s without a text beat; the viewer needs a breather every 60-90s`,
         });
-      if (sinceCanvas > 90)
+      if (explainerPace && sinceCanvas > 90)
         ctx.addIssue({
           code: "custom",
           path: [...at, "look"],
@@ -1130,7 +1133,7 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
         message: 'the first shot has nothing to move from: use move: "cut"',
       });
 
-    if (clock < minFilmSec)
+    if (explainerPace && clock < minFilmSec)
       ctx.addIssue({ code: "custom", path: ["shots"], message: filmUnderFloorMessage(minFilmSec) });
   };
 
