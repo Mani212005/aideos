@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      journeys: ${{ steps.classify.outputs.journeys }}
+      docs_only: ${{ steps.classify.outputs.journeys == 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,8 +109,12 @@ jobs:
             bun scripts/ci.ts static
           fi
 
+  # Only a successful classification of a docs-only PR can skip the expensive jobs.
+  # A failed changes job or missing output still runs them and all-green checks changes itself.
   rust:
     name: rust
+    needs: changes
+    if: &run_tests ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -145,6 +149,8 @@ jobs:
   # Like the journeys below, each leg runs a disjoint, deterministic share of the test files and checks (scripts/ciJourneyShards.ts).
   unit:
     name: unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -192,6 +198,8 @@ jobs:
 
   lavapipe:
     name: lavapipe
+    needs: changes
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -241,10 +249,8 @@ jobs:
   # so a failing shard never cancels the others and every shard keeps its own evidence.
   journeys:
     name: journeys (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    # Skipped only when scripts/ciChanges.mjs proves every changed file is outside the journeys (docs, skills, license). Pushes to
-    # main, manual runs and any doubt classify as true. If `changes` fails this job is skipped too and all-green fails.
     needs: changes
-    if: needs.changes.outputs.journeys == 'true'
+    if: *run_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -295,9 +301,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One name for branch protection to require: it runs on every pull request and push, and fails if any job above failed or
-  # was cancelled. static, unit, lavapipe and changes must always succeed. journeys (the aggregate of every shard) must succeed too,
-  # unless `changes` classified it as not needed (output "false"): only then is "skipped" accepted.
+  # Branch protection always gets a result. Only the four jobs above may skip for docs.
   all-green:
     name: all-green
     if: always()
@@ -313,19 +317,18 @@ jobs:
           UNIT: ${{ needs.unit.result }}
           LAVAPIPE: ${{ needs.lavapipe.result }}
           JOURNEYS: ${{ needs.journeys.result }}
-          RUN_JOURNEYS: ${{ needs.changes.outputs.journeys }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
-          echo "changes=${CHANGES} static=${STATIC} rust=${RUST} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} (needed: ${RUN_JOURNEYS})"
+          echo "changes=${CHANGES} static=${STATIC} rust=${RUST} unit=${UNIT} lavapipe=${LAVAPIPE} journeys=${JOURNEYS} docs_only=${DOCS_ONLY}"
           failed=0
-          for pair in "changes:${CHANGES}" "static:${STATIC}" "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}"; do
+          for pair in "changes:${CHANGES}" "static:${STATIC}"; do
             [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
           done
-          if [ "${JOURNEYS}" = success ]; then
-            :
-          elif [ "${JOURNEYS}" = skipped ] && [ "${RUN_JOURNEYS}" = false ] && [ "${CHANGES}" = success ]; then
-            echo "journeys skipped: the changes job found nothing it covers"
-          else
-            echo "::error::journeys is ${JOURNEYS}, not success"
-            failed=1
-          fi
+          for pair in "rust:${RUST}" "unit:${UNIT}" "lavapipe:${LAVAPIPE}" "journeys:${JOURNEYS}"; do
+            if [ "${pair#*:}" = skipped ] && [ "${DOCS_ONLY}" = true ] && [ "${CHANGES}" = success ]; then
+              echo "${pair%%:*} skipped for documentation only"
+              continue
+            fi
+            [ "${pair#*:}" = success ] || { echo "::error::${pair%%:*} is ${pair#*:}, not success"; failed=1; }
+          done
           exit "${failed}"
