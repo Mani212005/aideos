@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { useBoothMicrophone } from "./useBoothMicrophone";
+import { useBoothVoiceFollowing, type TrackingMode } from "./useBoothVoiceFollowing";
 import { CleaningSteps } from "./CleaningSteps";
 import { SaidLines } from "./team/TakeRecording";
 import { takeRecording } from "../state/narration";
@@ -31,8 +31,6 @@ import {
   type TeleprompterLine,
   type VoiceBoothDecks,
 } from "../../../backend/audio/voiceBooth/teleprompterDecks";
-import { followVoiceOnDevice, getReadyToFollow, readFollowStatus, type FollowStatus } from "../utils/followVoice";
-import { advanceWordCursor, tokenizeDeck, type TeleprompterToken } from "../utils/teleprompterTracker";
 
 /** Measured cleanliness of one file (noise floor, breath level, cut discontinuity) as the server reports it. */
 interface MeasuredAudio {
@@ -73,23 +71,7 @@ interface ProcessedTake {
   };
 }
 
-/** Minimal browser Web Speech API interface for hands-free live voice tracking. */
-interface BrowserSpeechRecognition {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 type BoothStep = "setup" | "record-long" | "preview-long" | "record-short" | "preview-short" | "done";
-/** How the teleprompter moves: on-device listening, the browser's cloud speech service, or a fixed speed. */
-type TrackingMode = "device" | "browser" | "cadence";
-
 /** The choices as the page names them, each with a plain statement of where the voice goes. */
 const TRACKING_CHOICES: Array<{ mode: TrackingMode; label: string; privacy: string }> = [
   { mode: "device", label: "Follow on this computer", privacy: "Follows your voice on this computer. For this, your voice is not sent to the internet." },
@@ -109,16 +91,6 @@ export interface VoiceBoothModalProps {
   teamWaits: boolean;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
-}
-
-// Returns the browser SpeechRecognition constructor when supported (Chrome/Edge/Safari).
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
 // Converts a browser Blob or File into a raw base64 string for POST /api/voice-booth/process.
@@ -184,18 +156,6 @@ export function VoiceBoothModal({
   /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
-  const speechSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
-  // Scrolls at a set speed until the Studio says whether it can listen on this computer, so no audio leaves by default meanwhile.
-  const [trackingMode, setTrackingMode] = useState<TrackingMode>("cadence");
-  const [followStatus, setFollowStatus] = useState<FollowStatus | null>(null);
-  const [followError, setFollowError] = useState<string | null>(null);
-  const trackingChosenRef = useRef(false);
-  const stopFollowRef = useRef<(() => void) | null>(null);
-  const [cadenceWpm, setCadenceWpm] = useState(165);
-  const [cadencePaused, setCadencePaused] = useState(false);
-  const [voiceTrackActive, setVoiceTrackActive] = useState(false);
-  const [activeWordIndex, setActiveWordIndex] = useState(0);
-
   const [processing, setProcessing] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
   const [longTake, setLongTake] = useState<ProcessedTake | null>(null);
@@ -206,10 +166,7 @@ export function VoiceBoothModal({
   const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
   const [attachingTakeId, setAttachingTakeId] = useState<string | null>(null);
 
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const lastScrolledLineRef = useRef<number>(-1);
 
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
@@ -222,46 +179,21 @@ export function VoiceBoothModal({
     () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
     [activeTakeKind, decks],
   );
-  const tokens: TeleprompterToken[] = useMemo(() => tokenizeDeck(activeDeck), [activeDeck]);
-  const tokensByLine = useMemo(() => {
-    const grouped: TeleprompterToken[][] = activeDeck.map(() => []);
-    for (const tok of tokens) {
-      if (grouped[tok.lineIndex]) grouped[tok.lineIndex].push(tok);
-    }
-    return grouped;
-  }, [activeDeck, tokens]);
-  const activeLineIndex = tokens[activeWordIndex]?.lineIndex ?? 0;
-
-  // Stops whichever live voice tracking is running.
-  const stopVoiceTracking = useCallback(() => {
-    stopFollowRef.current?.();
-    stopFollowRef.current = null;
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      rec.onend = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      try {
-        rec.stop();
-      } catch {
-        // Ignore already-stopped recognition instances.
-      }
-    }
-    setVoiceTrackActive(false);
-  }, []);
-
   const {
-    isRecording, isRecordingRef, mediaStreamRef, recordElapsedSec, micLevel,
-    roomNoiseMode, setRoomNoiseMode, micError, setMicError, startCapture, stopRecording,
-  } = useBoothMicrophone(open, stopVoiceTracking);
+    microphone, speechSupported, trackingMode, followStatus, followError, voiceTrackActive,
+    chooseTracking, startVoiceTracking, cadenceWpm, setCadenceWpm, cadencePaused, setCadencePaused,
+    activeWordIndex, setActiveWordIndex, activeLineIndex, tokensByLine, lineRefs, resetPosition,
+  } = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
+  const {
+    isRecording, recordElapsedSec, micLevel, roomNoiseMode, setRoomNoiseMode,
+    micError, setMicError, startCapture, stopRecording,
+  } = microphone;
 
   // Sync script text when opening the modal for a film.
   useEffect(() => {
     if (!open) return;
     setStep("setup");
-    setActiveWordIndex(0);
-    lastScrolledLineRef.current = -1;
+    resetPosition();
     setMicError(null);
     setCompareMode("master");
     setCadencePaused(false);
@@ -286,125 +218,7 @@ export function VoiceBoothModal({
       setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId, setMicError]);
-
-  // Smoothly keeps the currently spoken line centered in the teleprompter viewport with zero clicks.
-  useEffect(() => {
-    if (step !== "record-long" && step !== "record-short") return;
-    if (lastScrolledLineRef.current === activeLineIndex) return;
-    lastScrolledLineRef.current = activeLineIndex;
-    const node = lineRefs.current[activeLineIndex];
-    if (node && typeof node.scrollIntoView === "function") {
-      node.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [step, activeLineIndex]);
-
-  // Picks the default once per opening: follow on this computer when it can, else scroll at a set speed. The browser service sends audio away, so only the reader turns it on.
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    void readFollowStatus().then((status) => {
-      if (!current) return;
-      setFollowStatus(status);
-      if (trackingChosenRef.current || isRecordingRef.current) return;
-      setTrackingMode(status.available ? "device" : "cadence");
-    });
-    return () => {
-      current = false;
-    };
-  }, [open, isRecordingRef]);
-
-  // Loads the on-device recognizer as soon as the recording step opens; a failure is reported when the take starts.
-  useEffect(() => {
-    if (!open || trackingMode !== "device" || (step !== "record-long" && step !== "record-short")) return;
-    const abort = new AbortController();
-    void getReadyToFollow(abort.signal).catch(() => {});
-    return () => abort.abort();
-  }, [open, step, trackingMode]);
-
-  // Starts following the voice the chosen way, matched forward-only against the teleprompter script tokens. A failure never switches to a service the reader did not choose.
-  const startVoiceTracking = useCallback((mode: TrackingMode) => {
-    stopVoiceTracking();
-    setFollowError(null);
-    if (mode === "cadence") return;
-    if (mode === "device") {
-      const stream = mediaStreamRef.current;
-      if (!stream) return;
-      try {
-        stopFollowRef.current = followVoiceOnDevice(
-          stream,
-          () => setVoiceTrackActive(true),
-          (words) => setActiveWordIndex((prev) => advanceWordCursor(tokens, prev, words)),
-          (reason) => {
-            stopFollowRef.current = null;
-            setVoiceTrackActive(false);
-            setTrackingMode("cadence");
-            setFollowError(`Following on this computer stopped (${reason}). The script now scrolls at a set speed. Your recording continues.`);
-          },
-        );
-      } catch (err) {
-        setTrackingMode("cadence");
-        setFollowError(`Following on this computer could not start (${err instanceof Error ? err.message : String(err)}). The script scrolls at a set speed.`);
-      }
-      return;
-    }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setTrackingMode("cadence");
-      return;
-    }
-    try {
-      const rec = new Ctor();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = "en-US";
-      rec.onresult = (ev) => {
-        let combined = "";
-        for (let i = Math.max(0, ev.results.length - 3); i < ev.results.length; i++) {
-          const part = ev.results[i]?.[0]?.transcript;
-          if (part) combined += ` ${part}`;
-        }
-        const trimmed = combined.trim();
-        if (!trimmed) return;
-        setActiveWordIndex((prev) => advanceWordCursor(tokens, prev, trimmed));
-      };
-      rec.onerror = (ev) => {
-        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-          setTrackingMode("cadence");
-          setVoiceTrackActive(false);
-        }
-      };
-      rec.onend = () => {
-        // Auto-restart seamlessly if the browser pauses recognition mid-take.
-        if (isRecordingRef.current && recognitionRef.current === rec) {
-          try {
-            rec.start();
-          } catch {
-            setVoiceTrackActive(false);
-          }
-        } else {
-          setVoiceTrackActive(false);
-        }
-      };
-      recognitionRef.current = rec;
-      rec.start();
-      setVoiceTrackActive(true);
-    } catch {
-      setTrackingMode("cadence");
-      setVoiceTrackActive(false);
-    }
-  }, [stopVoiceTracking, tokens, mediaStreamRef, isRecordingRef]);
-
-  // Runs smooth WPM cadence auto-scroll when in fallback cadence mode while recording.
-  useEffect(() => {
-    if ((step !== "record-long" && step !== "record-short") || !isRecording) return;
-    if (trackingMode !== "cadence" || cadencePaused || tokens.length === 0) return;
-    const msPerWord = Math.max(180, Math.round(60_000 / Math.max(80, cadenceWpm)));
-    const id = window.setInterval(() => {
-      setActiveWordIndex((prev) => Math.min(tokens.length - 1, prev + 1));
-    }, msPerWord);
-    return () => window.clearInterval(id);
-  }, [step, isRecording, trackingMode, cadencePaused, cadenceWpm, tokens.length]);
+  }, [open, filmId, resetPosition, setMicError, setCadencePaused]);
 
   // Shows a processed take of its kind in the preview step.
   const showTake = useCallback((take: ProcessedTake, takeKind: "long" | "short") => {
@@ -419,10 +233,9 @@ export function VoiceBoothModal({
 
   // Starts reading a deck from its first word on the teleprompter.
   const beginReading = useCallback((target: "record-long" | "record-short") => {
-    lastScrolledLineRef.current = -1;
-    setActiveWordIndex(0);
+    resetPosition();
     setStep(target);
-  }, []);
+  }, [resetPosition]);
 
   // Sends a recorded or uploaded audio blob to POST /api/voice-booth/process for auto-clean + Studio Polish.
   const uploadAndProcessTake = useCallback(
@@ -537,7 +350,7 @@ export function VoiceBoothModal({
     if (isRecording || processing) return;
     setCadencePaused(false);
     return startCapture(() => startVoiceTracking(trackingMode), (blob) => void uploadAndProcessTake(blob, activeTakeKind));
-  }, [isRecording, processing, startCapture, startVoiceTracking, trackingMode, uploadAndProcessTake, activeTakeKind]);
+  }, [isRecording, processing, startCapture, startVoiceTracking, trackingMode, uploadAndProcessTake, activeTakeKind, setCadencePaused]);
 
   // Handles keyboard shortcuts (R = record/stop, Space = pause/resume cadence scroll, Escape = close).
   useEffect(() => {
@@ -563,7 +376,7 @@ export function VoiceBoothModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, step, isRecording, processing, trackingMode, startRecording, stopRecording, onClose]);
+  }, [open, step, isRecording, processing, trackingMode, startRecording, stopRecording, onClose, setCadencePaused]);
 
   if (!open || firstTime === null) return null;
 
@@ -807,11 +620,7 @@ export function VoiceBoothModal({
                         tone={trackingMode === choice.mode ? "select" : "ghost"}
                         aria-pressed={trackingMode === choice.mode}
                         disabled={unavailable}
-                        onClick={() => {
-                          trackingChosenRef.current = true;
-                          setTrackingMode(choice.mode);
-                          if (isRecording) startVoiceTracking(choice.mode);
-                        }}
+                        onClick={() => chooseTracking(choice.mode)}
                       >
                         <span>{choice.label}</span>
                       </Button>
@@ -932,10 +741,7 @@ export function VoiceBoothModal({
                   size="sm"
                   tone="ghost"
                   disabled={activeWordIndex === 0}
-                  onClick={() => {
-                    lastScrolledLineRef.current = -1;
-                    setActiveWordIndex(0);
-                  }}
+                  onClick={resetPosition}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Reset to Top</span>

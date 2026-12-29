@@ -1,6 +1,6 @@
 /**
  * File Description: Loads the script and existing voiceover, then follows narration revisions without replacing unsaved edits.
- * Inputs and outputs: Film, voice selection and player controls -> editable story, recording status and reload actions.
+ * Inputs and outputs: Film and player controls -> editable story, selected voice, recording status and reload actions.
  * Used by: editor/src/components/ScriptEditor.tsx.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -23,17 +23,16 @@ interface NarrationState {
 }
 
 interface ScriptControls {
-  selectedVoice: string;
-  setSelectedVoice: (voice: string) => void;
-  userPickedVoiceRef: RefObject<boolean>;
   audioRef: RefObject<HTMLAudioElement | null>;
   setAudioUrl: (url: string) => void;
 }
 
 export function useScriptLoading(
   film: Film,
-  { selectedVoice, setSelectedVoice, userPickedVoiceRef, audioRef, setAudioUrl }: ScriptControls,
+  { audioRef, setAudioUrl }: ScriptControls,
 ) {
+  const [selectedVoice, setSelectedVoice] = useState<string>(voiceOf(film));
+  const userPickedVoiceRef = useRef<boolean>(false);
   // The story is the editable model; the tagged script is derived from it only when saving or recording,
   // so typing never round-trips through the parser (which would trim a trailing space as it is typed).
   const [story, setStory] = useState<StorySection[]>([]);
@@ -202,6 +201,7 @@ export function useScriptLoading(
   };
 
   return {
+    selectedVoice, setSelectedVoice, userPickedVoiceRef,
     story, setStory, dirty, setDirty, narration, diskChanged, setDiskChanged,
     loadError, loading, statusMsg, setStatusMsg, refreshNarration, reloadFromDisk,
   };
