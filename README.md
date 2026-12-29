@@ -8,10 +8,6 @@ Ideas in. Films out.
 
 You type an idea, a team of AI agents writes, draws, voices and edits the film, and you finish it in one page.
 
-[![Silent preview of the aideos intro film showing the wordmark, a scan, a shop scene, and camera moves](docs/media/aideos-intro-preview.gif)](docs/media/aideos-intro.mp4)
-
-[Watch the film, 56 seconds, with sound](docs/media/aideos-intro.mp4)
-
 </div>
 
 ## Watch what happens
@@ -70,7 +66,7 @@ aideos is early software before version 1.0. It is used to make real films, and 
 - [Making films](docs/MAKING_FILMS.md)
 - [Film guide](docs/DIRECTOR_GUIDE.md)
 - [Developing](docs/DEVELOPING.md)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](docs/CONTRIBUTING.md)
 
 ## License
 
