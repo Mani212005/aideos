@@ -95,8 +95,10 @@ test("config: a missing, malformed or incomplete file is an error, not a default
   assert.throws(() => loadAideosConfig(file), /cannot read/);
   fs.writeFileSync(file, "{ nope");
   assert.throws(() => loadAideosConfig(file), /cannot read/);
-  fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "codex", model: "x" } } }));
-  assert.throws(() => loadAideosConfig(file), /generation must be/);
+  for (const agent of ["codex", "agy"]) {
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent, model: "x" } } }));
+    assert.throws(() => loadAideosConfig(file), /generation must be/);
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
