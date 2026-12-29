@@ -185,7 +185,9 @@ export const blockSchema = z.discriminatedUnion("c", [
       )
       .optional(),
     /** Full-screen video hero plate; non-hero picture insets are retired. */
-    fullScreenHero: z.literal(true),
+    fullScreenHero: z.literal(true, {
+      error: "AnalogyInset only supports fullScreenHero: true video clips; for a still picture use imagery/exhibit",
+    }),
   }),
   z.object({
     c: z.literal("Card"),
@@ -218,6 +220,17 @@ export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 /** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
 const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
 
+// True for retired saved `AnalogyInset` forms (missing/false `fullScreenHero`, or a still-image / non-video `src`).
+// Older films could carry these before non-hero and still-image modes were retired, so parsing drops them like other retired blocks.
+function isRetiredAnalogyInset(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const record = block as { c?: unknown; fullScreenHero?: unknown; src?: unknown };
+  if (record.c !== "AnalogyInset") return false;
+  if (record.fullScreenHero !== true) return true;
+  if (typeof record.src === "string" && !FOOTAGE_VIDEO_SRC_RE.test(record.src)) return true;
+  return false;
+}
+
 // Strips dead legacy fields from a raw `AnalogyInset` block, returning the input untouched when none are present.
 function stripLegacyAnalogyInsetFields(block: unknown): unknown {
   if (!block || typeof block !== "object" || (block as { c?: unknown }).c !== "AnalogyInset") return block;
@@ -228,8 +241,9 @@ function stripLegacyAnalogyInsetFields(block: unknown): unknown {
   return cleaned;
 }
 
-// Removes retired block kinds and dead legacy fields from a raw shot (or a timeline animation payload, same fields) before it
-// is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
+// Removes retired block kinds, retired AnalogyInset forms (non-hero or still-image src) and dead legacy fields from a raw shot
+// (or a timeline animation payload, same fields) before it is validated. A shot that held nothing else shows the bare canvas
+// (stage "none"), not an empty panel.
 export function dropLegacyBlocks(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
   const shot = raw as { blocks?: unknown };
@@ -238,7 +252,7 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   const blocks: unknown[] = [];
   for (const block of shot.blocks) {
     const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    if ((LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind)) {
+    if ((LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind) || isRetiredAnalogyInset(block)) {
       changed = true;
       continue;
     }

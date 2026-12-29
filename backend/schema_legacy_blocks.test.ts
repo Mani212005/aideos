@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { blockSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { designSpecSchema } from "./designSpec/spec";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 import { getVideosDir } from "./videoPackageLoader";
@@ -123,13 +124,31 @@ test("AnalogyInset: strips dead legacy fields on parse, requires fullScreenHero:
     fullScreenHero: true,
   }]);
 
-  assert.equal(blockSchema.safeParse({ c: "AnalogyInset", caption: "No hero flag", src: "videos/demo/clip.mp4" }).success, false);
+  const noHeroResult = blockSchema.safeParse({ c: "AnalogyInset", caption: "No hero flag", src: "videos/demo/clip.mp4" });
+  assert.equal(noHeroResult.success, false);
+  if (!noHeroResult.success) {
+    assert.match(noHeroResult.error.issues[0]?.message ?? "", /imagery\/exhibit/);
+  }
   assert.equal(blockSchema.safeParse({ c: "AnalogyInset", caption: "Hero false", src: "videos/demo/clip.mp4", fullScreenHero: false }).success, false);
 
   const stillResult = blockSchema.safeParse({ c: "AnalogyInset", caption: "Still image", src: "videos/demo/photo.png", fullScreenHero: true });
   assert.equal(stillResult.success, false);
   if (!stillResult.success) {
     assert.match(stillResult.error.issues[0]?.message ?? "", /imagery\/exhibit/);
+  }
+
+  // Design briefs validate blocks directly via blockSchema and refuse both retired AnalogyInset forms for new work.
+  for (const retired of [
+    { c: "AnalogyInset", caption: "No hero flag" },
+    { c: "AnalogyInset", caption: "Still image", src: "videos/demo/photo.png", fullScreenHero: true },
+  ]) {
+    const brief = designSpecSchema.safeParse({
+      brief: "Test design brief",
+      assets: [],
+      clips: [],
+      shots: { "s-1": { blocks: [retired] } },
+    });
+    assert.equal(brief.success, false, "designSpecSchema must refuse retired AnalogyInset forms");
   }
 
   for (const ext of ["mp4", "webm", "mov"]) {
@@ -149,4 +168,68 @@ test("AnalogyInset: strips dead legacy fields on parse, requires fullScreenHero:
     ],
   });
   assert.equal(insetAttempt.success, false, "AnalogyInset cannot sit in stage inset");
+});
+
+test("AnalogyInset: a whole saved film with non-hero and still-image AnalogyInsets opens through parseFilm and the layered-film path", () => {
+  const base = parseFilm(loadFixtureFilm("fixture-canvas-a"));
+  const rawLegacyFilm = {
+    ...base,
+    shots: [
+      // Retired form 1: no src, no fullScreenHero (sole block -> shot becomes bare canvas stage "none").
+      { ...base.shots[0], stage: "frame", blocks: [{ c: "AnalogyInset", caption: "Legacy placeholder inset" }] },
+      // Retired form 2: fullScreenHero: true with a still-image src alongside a headline (retired block drops, headline & stage stay).
+      {
+        ...base.shots[1],
+        stage: "frame",
+        blocks: [
+          { c: "AnalogyInset", caption: "Legacy still picture", src: "videos/demo/still.png", fullScreenHero: true },
+          { c: "TextReveal", text: "Headline stays", size: "headline" },
+        ],
+      },
+      // Valid full-screen video hero with dead legacy fields -> survives with dead fields stripped.
+      {
+        ...base.shots[2],
+        stage: "frame",
+        blocks: [{
+          c: "AnalogyInset",
+          caption: "Valid video hero",
+          src: "videos/demo/clip.mp4",
+          fullScreenHero: true,
+          framesDir: "videos/demo/frames",
+          totalFrames: 90,
+          delayFrames: 5,
+        }],
+      },
+      ...base.shots.slice(3),
+    ],
+  };
+
+  // 1. Direct parseFilm and filmSchema paths.
+  const parsed = parseFilm(rawLegacyFilm);
+  assert.equal(parsed.shots[0].stage, "none");
+  assert.deepEqual(parsed.shots[0].blocks, []);
+  assert.equal(parsed.shots[1].stage, "frame");
+  assert.deepEqual(blockKinds({ shots: [parsed.shots[1]] }), [["TextReveal"]]);
+  assert.deepEqual(parsed.shots[2].blocks, [{
+    c: "AnalogyInset",
+    caption: "Valid video hero",
+    src: "videos/demo/clip.mp4",
+    fullScreenHero: true,
+  }]);
+  assert.equal(filmSchema.safeParse(rawLegacyFilm).success, true);
+
+  // 2. Layered-film path (unparsed raw film as Studio serves it to the timeline).
+  const layered = convertFilmToLayeredFilm(rawLegacyFilm as unknown as typeof base);
+  const validated = validateLayeredFilm(layered);
+  const animClips = validated.clips.filter((c) => c.kind === "animation").sort((a, b) => a.position - b.position);
+  assert.equal(animClips[0].payload.stage, "none");
+  assert.deepEqual(animClips[0].payload.blocks, []);
+  assert.equal(animClips[1].payload.stage, "frame");
+  assert.deepEqual(animClips[1].payload.blocks.map((b) => b.c), ["TextReveal"]);
+  assert.deepEqual(animClips[2].payload.blocks, [{
+    c: "AnalogyInset",
+    caption: "Valid video hero",
+    src: "videos/demo/clip.mp4",
+    fullScreenHero: true,
+  }]);
 });
