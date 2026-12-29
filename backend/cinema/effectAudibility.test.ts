@@ -84,7 +84,7 @@ async function mixOne(item: string): Promise<{ heard: boolean; warnings: string[
     targetDb: -10, hook: false, layers: [{ source: "library", item, align: "onset", gainDb: 0, pan: 0 }],
   };
   const assets: CinemaSoundAssets = {
-    music: { source: "synth", reason: "test" }, effects: [event], warnings: [], musicClip: null, clips: new Map([[item, CLIPS[item]]]),
+    music: { source: "none", reason: "test" }, effects: [event], warnings: [], musicClip: null, clips: new Map([[item, CLIPS[item]]]),
   };
   const dir = path.join(scratch, item);
   const metrics = renderCinemaSoundtrack(timeline, loudWordVoice(timeline.durationSec + 1), SAMPLE_RATE, dir, assets);

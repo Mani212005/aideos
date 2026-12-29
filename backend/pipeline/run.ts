@@ -76,7 +76,7 @@ export async function runProduction(
   const startedAt = Date.now();
   const {
     title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
-    runId, owner, state, previousOutputs, channelSlug, channelDefaults, cinemaPreset,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
     recipeTheme, musicFile, intakeScript, cinema, formats, exportCinema, independent,
     production, stageControls, authoredTiming, effectiveTtsBackend, effectiveVoice,
     warnings,
@@ -319,7 +319,7 @@ export async function runProduction(
     if (cinema || (independent && formats.length === 1)) {
       return await runCinemaBranch({
         slug, pkgDir, outDir, customOutDir: Boolean(request.outDir), script, formats,
-        cinemaPreset, production, exportCinema, previousOutputs,
+        cinemaPreset, channelDarkroom, production, exportCinema, previousOutputs,
         shouldStop, runStage, runPlainStage,
         onProgress: (stage, message) => emit(stage, "running", message),
         onPrimaryPlan: (plan) => { primaryPlan = plan; },
@@ -405,7 +405,7 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production) : undefined;
+    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production, channelDarkroom) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     const reelTarget = { slug, includesReel: formats.includes("reel"), hasCinemaReelPlan: Boolean(reelPlan) };
     // Cinema edits affect the render, never the Canvas long assembly or its audio.

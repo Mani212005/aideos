@@ -11,7 +11,6 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -933,60 +932,6 @@ test("runProduction: server failures return needs input; agent mode fails instea
   } finally { removeFilmPackage(slug); }
 });
 
-test("CLI: produce leaves a package that already has a film or a recording byte for byte as it was", () => {
-  const root = path.resolve(__dirname, "../..");
-  const slug = `probe-produce-${Date.now().toString(36)}`;
-  try {
-    approveFixtureFilm(slug);
-    const film = path.join(VIDEOS_DIR, slug, "film.json");
-    const recording = path.join(VIDEOS_DIR, slug, "voiceover.wav");
-    fs.writeFileSync(film, '{"owner":"edit"}');
-    fs.writeFileSync(recording, "the owner's own recording");
-    const hashes = () => [film, recording].map((file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
-    const before = hashes();
-    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
-    const run = () => spawnSync(process.execPath, ["--import", "tsx", "backend/cli.ts", "produce", "--script", "One line of narration.", "--slug", slug, "--format", "none"], { cwd: root, env, encoding: "utf8" });
-    const withBoth = run();
-    assert.equal(withBoth.status, 1, withBoth.stdout + withBoth.stderr);
-    assert.match(withBoth.stderr, /already has a film or a recording, so produce changes nothing/);
-    assert.deepEqual(hashes(), before);
-    fs.rmSync(film);
-    const recordingOnly = run();
-    assert.equal(recordingOnly.status, 1, recordingOnly.stdout + recordingOnly.stderr);
-    assert.equal(crypto.createHash("sha256").update(fs.readFileSync(recording)).digest("hex"), before[1]);
-    assert.equal(fs.existsSync(film), false, "a refused produce writes no film");
-  } finally { removeFilmPackage(slug); }
-});
-
-test("CLI: produce recreates a removed film and selects the new package", () => {
-  const root = path.resolve(__dirname, "../..");
-  const slug = `probe-produce-deleted-${Date.now().toString(36)}`;
-  const activeBefore = readActiveFilmSource();
-  try {
-    approveFixtureFilm(slug);
-    const filmFile = path.join(VIDEOS_DIR, slug, "film.json");
-    writeFilm(slug, { ...readFilm("hello-scene")!, id: slug, title: "Earlier deleted film" });
-    fs.rmSync(filmFile);
-    assert.equal(readFilm(slug), null);
-    const env = voiceOfChoiceChildEnv({ ...process.env, NODE_TEST_CONTEXT: "child-v8" });
-    const script = "Water falls in silence and every ripple carries the rhythm forward across the still surface of the pond.\n\n" +
-      "A second drop follows close behind and widens the rings until they meet the dark edge of the frame.";
-    const run = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "backend/cli.ts", "produce", "--script", script, "--slug", slug, "--tts", "vcd", "--format", "none"],
-      { cwd: root, env, encoding: "utf8" },
-    );
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    assert.equal(readActiveFilmSource(), slug);
-    assert.deepEqual(readFilm(slug), JSON.parse(fs.readFileSync(filmFile, "utf8")));
-    assert.notEqual(readFilm(slug)?.title, "Earlier deleted film");
-    assert.equal(readFilm(slug)?.id, slug);
-  } finally {
-    removeFilmPackage(slug);
-    restoreActiveFilmSource(activeBefore);
-  }
-});
-
 test("CLI: the direct executable and launcher preserve exit 3 and continuation instructions", () => {
   const root = path.resolve(__dirname, "../..");
   for (const executable of ["tsx", "launcher"]) {
@@ -1103,10 +1048,10 @@ test("generationCaller: server text uses the configured Claude model and propaga
     assert.ok(calls[0].args.includes("system") && calls[0].args.includes("prompt"));
     const failing = generationCaller(file, async () => { throw new Error("CLI unavailable"); });
     await assert.rejects(() => failing("prompt", "system"), /CLI unavailable/);
-    for (const generation of [{ agent: "agy", model: "gemini-test" }, { agent: "claude", model: "gemini-test" }]) {
-      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation } }));
-      assert.throws(() => generationCaller(file), /allowed Claude generation model/);
-    }
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "agy", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /videoModels\.generation must be \{ "agent": "claude"/);
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "claude", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /allowed Claude generation model/);
   } finally { fs.rmSync(file, { force: true }); }
 });
 

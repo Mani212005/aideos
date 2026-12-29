@@ -5,7 +5,6 @@
  */
 
 import path from "node:path";
-import { finishLensMp4, rawLensMp4Name } from "../../darkroom";
 import { renderCinemaFilm, type CinemaRenderOptions } from "../../runner";
 import type { LensAdapter, LensAvailability, LensRenderRequest, LensRenderResult } from "../types";
 
@@ -43,25 +42,24 @@ async function renderLiveStage(request: LensRenderRequest<LiveStageSpec>): Promi
     wordsPath: spec.wordsPath,
     narrationWavPath: request.audioPath ?? spec.narrationWavPath,
     outDir: request.outDir,
-    mp4Name: rawLensMp4Name(request, "live-stage.mp4"),
+    mp4Name: request.mp4Name ?? "live-stage.mp4",
     backend: spec.backend ?? "auto",
     width: spec.width,
     height: spec.height,
     preferSoftwareAtlas: spec.preferSoftwareAtlas,
     generateSheets: spec.generateSheets ?? false,
+    darkroom: request.darkroomPreset,
   });
-
-  const finalMp4 = await finishLensMp4(request, result.mp4Path, "live-stage.mp4");
 
   return {
     lensId: "live-stage",
-    mp4Path: finalMp4,
+    mp4Path: result.mp4Path,
     width: result.timeline.manifest.width,
     height: result.timeline.manifest.height,
     fps: result.timeline.manifest.fps,
     frameCount: result.timeline.frameCount,
     durationSec: result.timeline.durationSec,
-    darkroomPreset: request.darkroomPreset ?? null,
+    darkroomPreset: result.evidence.darkroom ?? null,
     metrics: {
       backend: result.renderMetrics.backend,
       hudPassed: result.hudCheck.passed,

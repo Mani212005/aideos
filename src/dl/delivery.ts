@@ -98,7 +98,7 @@ export function formatForSize(width: number, height: number): DeliveryFormat {
   return width < height ? "reel" : "long";
 }
 
-// Resolves the CTA switch. The legacy endCard field has no effect on delivery.
+// Resolves the CTA / end-card switch from production controls (falling back to delivery config).
 export function endCardEnabledFor(film: Film, config: DeliveryConfig = DELIVERY_CONFIG): boolean {
   const choice = film.production?.cta;
   return choice === undefined ? config.endCard.enabled : choice === "on";

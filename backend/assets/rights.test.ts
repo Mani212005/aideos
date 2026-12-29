@@ -129,7 +129,7 @@ function stubs(): { calls: string[]; renderer: Renderer; services: Partial<Rende
     },
     services: {
       checkDeliverable: () => {},
-      checkBroll: () => {},
+      checkFootage: () => {},
       retimeAudio: () => {},
       master: () => ({ status: "skipped", reason: "synthetic audio" }),
       probe: (format, file) => ({ format, path: file, width: 16, height: 16, fps: 30, durationSec: 0.1, sizeBytes: fs.statSync(file).size }),

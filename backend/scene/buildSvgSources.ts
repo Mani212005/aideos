@@ -1,6 +1,6 @@
 /**
  * File Description: Generates the browser-side SVG source map for scene films.
- * SceneView is pure and has no filesystem access, so the source text of every committed asset under
+ * Browser callers have no filesystem access, so the source text of every committed asset under
  * videos/<slug>/visuals/ and examples/<slug>/visuals/ is written into a generated, gitignored module the Remotion bundle imports directly.
  * Inlining rather than fetching keeps the render synchronous and reproducible: a frame can never be
  * drawn before its artwork has arrived, because the artwork is part of the bundle.

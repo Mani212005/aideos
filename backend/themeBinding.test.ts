@@ -210,7 +210,7 @@ test("themeBinding: a design build binds the accent in the current film.json, no
   fs.cpSync(path.join(getVideosDir(), "speculative-decoding-designed"), dir, { recursive: true });
   try {
     fs.rmSync(path.join(dir, "design/look.json"), { force: true });
-    const purple = { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF", accentChosen: true };
+    const purple = { background: "smooth-dark", accent: "#635BFF", accentChosen: true };
     const active = { ...JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8")), id: slug, accent: "#635BFF", theme: purple };
     fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify(active));
     const base = { ...active, accent: ORANGE, theme: { ...purple, accent: ORANGE } };

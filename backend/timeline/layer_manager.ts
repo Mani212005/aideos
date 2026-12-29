@@ -2,8 +2,8 @@
  * File Description: Layer Management & Dynamic Z-Ordering Engine (Phase L-6).
  * Implements user-controlled layer operations (U-2 & U-3):
  * - Adding, deleting, renaming, and reordering layers with unique, in-range z-order numbers.
- * - Layer state controls: lock (refuses edits), hide, mute, and lane height. The editor applies hide
- *   and mute when it builds the film to render (editor/src/state/useLayeredTimeline.ts renderFilm).
+ * - Layer state controls: lock (refuses edits), hide, mute, and lane height. The Render IR emitter
+ *   applies hide and mute in both Studio preview and export.
  * Inputs and outputs: LayeredFilm and layer CRUD actions -> updated LayeredFilm with re-keyed z-orders.
  * Used by: backend/timeline/layer_engine.ts, backend/editPlanner/interpreter.ts, editor/src/state/useLayeredTimeline.ts.
  */

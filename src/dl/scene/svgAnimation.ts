@@ -389,28 +389,6 @@ export function compileSvgTimeline(
 }
 
 /**
- * Builds the SVG transform attribute for an element state.
- * Returns null when the state is the identity, so untouched elements emit no extra attribute.
- */
-export function svgElementStateToTransform(state: SvgElementState): string | null {
-  const moved = state.translateX !== 0 || state.translateY !== 0;
-  const scaled = state.scaleX !== 1 || state.scaleY !== 1;
-  const rotated = state.rotate !== 0;
-  if (!moved && !scaled && !rotated) return null;
-
-  const parts: string[] = [];
-  if (moved) parts.push(`translate(${state.translateX}, ${state.translateY})`);
-  if (scaled || rotated) {
-    const needsOrigin = state.originX !== 0 || state.originY !== 0;
-    if (needsOrigin) parts.push(`translate(${state.originX}, ${state.originY})`);
-    if (rotated) parts.push(`rotate(${state.rotate})`);
-    if (scaled) parts.push(`scale(${state.scaleX}, ${state.scaleY})`);
-    if (needsOrigin) parts.push(`translate(${-state.originX}, ${-state.originY})`);
-  }
-  return parts.join(" ");
-}
-
-/**
  * Convenience builder for a staged entry: a set of elements fading and lifting into place in
  * order, on the project's single easing curve and its authored rise distance.
  */

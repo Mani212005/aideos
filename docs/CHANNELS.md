@@ -119,7 +119,6 @@ Pass `--channel <slug>` to flow channel defaults into a run:
 ```bash
 aideos direct "A lantern flickers in a flooded hallway" --channel nocturnal-tales
 aideos film --script-file story.md --channel nocturnal-tales --final-export
-aideos produce --script "Opening line." --channel nocturnal-tales
 aideos render --channel nocturnal-tales
 aideos review my-film --channel nocturnal-tales
 ```

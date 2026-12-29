@@ -33,7 +33,7 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     does: "One continuous drawn world in SVG, where objects change instead of cutting away.",
     goodFor: "how things work, journeys, maps, clean illustrated stories", notFor: "texture-rich, painted or photographic worlds",
     use: 'direction "canvas": look.json, then design.json and visuals/*.svg, then aideos design build', reach: "film", direction: "canvas",
-    limits: "You draw every part, in greys and the one accent colour. One stage for the whole film.",
+    limits: "You draw every part. Any colour by default; a channel rule, bound theme or production.palette \"single-accent\" limits SVGs to greys and one accent. One stage for the whole film.",
   },
   {
     id: "light/lit-stage", name: "Lit 3D stage",
@@ -53,7 +53,7 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     does: "Your own backdrop in SVG: stone, sky, floorboards, a map.",
     goodFor: "giving the film its own place", notFor: "photographic detail",
     use: 'background { "file": "visuals/<name>.svg" } in design.json', reach: "film", direction: "canvas",
-    limits: "Greys and the accent only today. Without texture it wants one line in `why`, unless the owner asked for a plain ground. The strip under the picture keeps the colour of film.theme.background, so pick a light theme for a light ground.",
+    limits: "Any colour unless the channel, bound theme or film sets palette \"single-accent\". Without texture it wants one line in `why`, unless the owner asked for a plain ground. The strip under the picture keeps the colour of film.theme.background, so pick a light theme for a light ground.",
   },
   {
     id: "ground/plain", name: "Plain ground on purpose",
@@ -72,9 +72,9 @@ export const SCENE_CARDS: readonly ToolCard[] = [
   {
     id: "motion/still", name: "Stillness",
     does: "Holds the picture while only the voice moves.",
-    goodFor: "a hard fact, grief, fear, a joke that needs a beat", notFor: "more than a few seconds at a time",
-    use: "leave a gap between clips; the export gate names holds that run too long", reach: "film",
-    limits: "The checks refuse a picture that holds unchanged for more than about 2.5 seconds.",
+    goodFor: "a hard fact, grief, fear, a joke that needs a beat", notFor: "quick-tempo explainers",
+    use: "leave a gap between clips (any length on tempo \"free\"; up to 2.5 seconds on tempo \"quick\")", reach: "film",
+    limits: "A channel or film set to tempo \"quick\" refuses a picture that holds unchanged for more than 2.5 seconds.",
   },
   {
     id: "camera/scene-camera", name: "Travelling camera",
@@ -94,8 +94,8 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     id: "camera/fixed", name: "Fixed camera",
     does: "The frame never moves; everything happens inside it.",
     goodFor: "theatre, comedy, one object changing, unease", notFor: "large worlds",
-    use: "two camera poses in design.json with the same center and almost the same zoom (1 to 1.01)", reach: "film", direction: "canvas",
-    limits: "The checks refuse a camera that is missing on a drawn scene, or that never moves at all.",
+    use: "omit camera in design.json for a centred fixed frame, or give two identical camera poses for a custom fixed framing", reach: "film", direction: "canvas",
+    limits: "Allowed on films with tempo \"free\"; a channel or film set to tempo \"quick\" still requires camera motion.",
   },
   {
     id: "transitions/carry-over", name: "Carry an object over",

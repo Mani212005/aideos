@@ -182,9 +182,6 @@
   ],
   "score": {
     "bpm": 128,
-    "seed": 576,
-    "dropBars": [1, 2, 3, 4, 5],
-    "thinBars": [0],
     "targetLufs": -16,
     "maxTruePeakDbtp": -1.0,
     "quantizePauses": false,

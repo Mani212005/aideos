@@ -27,6 +27,7 @@ const NOT_ASKED: Partial<Record<keyof RuleSettings, string>> = {
   cta: "a closing request or an end card",
   tempo: "a change every few seconds, or a hit in the first three",
   narrationRate: "faster speech",
+  palette: "a single-accent colour limit",
 };
 
 // Lists what no rule asks of the film, so a general guide does not bring it back.
