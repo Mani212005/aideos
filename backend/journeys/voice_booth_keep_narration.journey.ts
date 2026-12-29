@@ -138,6 +138,28 @@ journey("Voice Booth microphone records the selected deck and releases the strea
     assert.equal(take.takeKind, "long");
     assert.ok(take.audioBase64.length > 0);
     assert.deepEqual(take.expectedLines, ["A short line to read aloud.", "And one more line to finish."]);
+
+    // Close the Booth while the browser is asking for permission on another take.
+    await page.eval(`(() => {
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      window.lateTrack = stream.getAudioTracks()[0];
+      navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => {
+        window.allowMicrophone = () => resolve(stream);
+      });
+      const start = MediaRecorder.prototype.start;
+      window.lateStarts = 0;
+      MediaRecorder.prototype.start = function (...args) {
+        window.lateStarts++;
+        return start.apply(this, args);
+      };
+    })()`);
+    await page.clickButton("Start Recording");
+    await page.waitFor('typeof window.allowMicrophone === "function"', "the pending microphone request");
+    await page.clickButton("Close Voice Booth");
+    await page.waitFor(`!document.querySelector('[aria-label="Guided Voice Booth"]')`, "the closed Booth");
+    await page.eval("window.allowMicrophone()");
+    assert.deepEqual(await page.eval("[window.lateStarts, window.lateTrack.readyState]"), [0, "ended"]);
+    assert.equal(sent.length, 1, "a late permission grant cannot create a second take");
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();

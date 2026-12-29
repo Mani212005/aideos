@@ -4,7 +4,7 @@
  * Used by: editor/src/components/VoiceBoothModal.tsx.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** Owns the microphone from the permission request until the take ends or the Booth closes. */
 export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void) {
@@ -14,6 +14,7 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
   const [roomNoiseMode, setRoomNoiseMode] = useState<"quiet" | "busy">("quiet");
   const [micError, setMicError] = useState<string | null>(null);
 
+  const requestIdRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -24,6 +25,8 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
 
   // Tears down active microphone stream, analyser RAF loop, speech recognition, and recording timer.
   const stopAudioHardware = useCallback(() => {
+    // The browser can still grant permission after the Booth closes or reopens.
+    requestIdRef.current++;
     isRecordingRef.current = false;
     stopVoiceTracking();
     if (rafRef.current !== null) {
@@ -46,13 +49,14 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
   }, [stopVoiceTracking]);
 
   // Clean up mic hardware whenever modal closes or unmounts.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) stopAudioHardware();
     return () => stopAudioHardware();
   }, [open, stopAudioHardware]);
 
   // Starts full-bandwidth 48 kHz studio mic capture with VU meter, room-noise check, and live voice tracking.
   const startCapture = useCallback(async (onStart: () => void, onTake: (blob: Blob) => void) => {
+    const requestId = ++requestIdRef.current;
     setMicError(null);
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -67,6 +71,10 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
           autoGainControl: false,
         },
       });
+      if (requestId !== requestIdRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       mediaStreamRef.current = stream;
 
       const audioCtx = new AudioContext();
@@ -117,6 +125,7 @@ export function useBoothMicrophone(open: boolean, stopVoiceTracking: () => void)
         setRecordElapsedSec((prev) => prev + 1);
       }, 1000);
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       stopAudioHardware();
       setIsRecording(false);
       setMicError(err instanceof Error ? err.message : "Microphone permission denied. Use Upload Audio below.");
