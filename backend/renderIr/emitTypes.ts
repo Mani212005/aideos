@@ -86,11 +86,11 @@ export interface EmitResult {
   files: PackageFile[];
 }
 
-/** Raised when a film uses something the native renderer does not draw yet; `reasons` names each one. */
+/** Raised when a film uses something the renderer does not support; `reasons` names each one. */
 export class NativeUnsupportedError extends Error {
   readonly reasons: string[];
   constructor(reasons: string[]) {
-    super(`The native renderer cannot draw this film yet: ${reasons.join("; ")}`);
+    super(`The renderer cannot draw this film: ${reasons.join("; ")}`);
     this.name = "NativeUnsupportedError";
     this.reasons = reasons;
   }

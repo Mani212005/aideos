@@ -52,8 +52,8 @@ export function isFootageHeroShot(shot: Shot): boolean {
 /** Why a full-screen AnalogyInset block cannot be drawn natively (empty when it is a valid video hero). */
 function footageHeroBlockReasons(b: AnalogyInsetBlock): string[] {
   const reasons: string[] = [];
-  if (!b.src) reasons.push("a full-screen AnalogyInset has no video source");
-  else if (!FOOTAGE_VIDEO_SRC_RE.test(b.src)) reasons.push("a full-screen AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit");
+  if (!b.src) reasons.push("a full-screen AnalogyInset with no source is not supported");
+  else if (!FOOTAGE_VIDEO_SRC_RE.test(b.src)) reasons.push("a full-screen AnalogyInset showing a still image is not supported");
   return reasons;
 }
 
@@ -69,19 +69,19 @@ export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedS
   if (insets.length === 0) return [];
   if (shot.stage === "none") return [];
   const hero = heroBlockOf(shot);
-  if (!hero) return [`shot ${shot.id}: an AnalogyInset must set fullScreenHero: true`];
+  if (!hero) return [`shot ${shot.id}: an AnalogyInset that is not full-screen is not supported`];
   if (insets.length > 1) return [`shot ${shot.id}: more than one AnalogyInset in a shot is not supported`];
   const reasons = footageHeroBlockReasons(hero).map((r) => `shot ${shot.id}: ${r}`);
-  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not a valid film (the film schema keeps the inset region for one device or counter, never a full-screen hero)`);
+  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not valid (the inset region holds one device or counter, never a full-screen hero)`);
   else if (!HERO_STAGES.has(shot.stage)) reasons.push(`shot ${shot.id}: a footage hero on a stage "${shot.stage}" panel is not supported`);
   if (reasons.length > 0 && !HERO_STAGES.has(shot.stage)) return reasons;
   // The caption is one uppercase JetBrains Mono line (0.6 em advance plus 0.14 em letter spacing per glyph) set from the
-  // panel's left margin; one that would wrap at the panel's edge in any frame of the shot is not measured.
+  // panel's left margin; one that would wrap at the panel's edge in any frame of the shot is not supported.
   const captionWidth = hero.caption.length * (0.6 + 0.14) * labelFontSize;
   let panelWidth = Infinity;
   for (let f = t.from; f < t.to; f++) panelWidth = Math.min(panelWidth, heroPanelAt(film, timeline, t, f, size).rect.w);
-  if (captionWidth > panelWidth - marginLeft) reasons.push(`shot ${shot.id}: a footage hero caption about ${Math.round(captionWidth)} px wide would wrap in its ${Math.round(panelWidth)} px panel, which is not measured against Remotion yet`);
-  if (heroCaptionSide(film, format, shot.id) === undefined) reasons.push(`shot ${shot.id}: a footage hero caption that moves between the top and bottom margins is not measured against Remotion yet`);
+  if (captionWidth > panelWidth - marginLeft) reasons.push(`shot ${shot.id}: a footage hero caption about ${Math.round(captionWidth)} px wide does not fit on one line in its ${Math.round(panelWidth)} px panel`);
+  if (heroCaptionSide(film, format, shot.id) === undefined) reasons.push(`shot ${shot.id}: a footage hero caption that changes between top and bottom margins across adjacent shots is not supported`);
   return reasons;
 }
 

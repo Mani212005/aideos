@@ -115,7 +115,7 @@ function panelBlocks(ctx: LayoutCtx, t: TimedShot, id: string, panel: { x: numbe
   const shot = t.shot;
   const content: Node[] = [];
   const column = blockColumn(ctx, shot.blocks, panel);
-  if (column.overflow && !clipped) throw new NativeUnsupportedError([`shot ${shot.id}: the ${shot.blocks.length} blocks of this shot are taller than the ${Math.round(panel.h)} px panel (Chrome overflows the column both ways, which is not drawn natively)`]);
+  if (column.overflow && !clipped) throw new NativeUnsupportedError([`shot ${shot.id}: the ${shot.blocks.length} blocks of this shot are taller than the ${Math.round(panel.h)} px panel`]);
   shot.blocks.forEach((block, i) => {
     const top = column.tops[i];
     const slot = { x: panel.x, y: top, w: panel.w, h: column.heights[i] };
@@ -134,14 +134,14 @@ function panelBlocks(ctx: LayoutCtx, t: TimedShot, id: string, panel: { x: numbe
     } else if (block.c === "MatrixGrid") {
       // A MatrixGrid is one flex row (the "A", the grid, its labels) of its natural size.
       const L = matrixGridLayout(ctx, block);
-      if (L.width > panel.w || L.height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(panel.w)} x ${Math.round(panel.h)} px panel (Chrome shrinks or clips it, which is not drawn natively)`]);
+      if (L.width > panel.w || L.height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a MatrixGrid ${Math.round(L.width)} x ${Math.round(L.height)} px does not fit the ${Math.round(panel.w)} x ${Math.round(panel.h)} px panel`]);
       content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
     } else if (block.c === "Distribution") {
       // A Distribution is a block-level column of its natural height.
       const noteRefusal = distributionNoteRefusal(ctx, block, panel.w);
       if (noteRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${noteRefusal}`]);
       const height = distributionHeight(ctx, block, panel.w);
-      if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel (Chrome clips it, which is not drawn natively)`]);
+      if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel`]);
       content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
     } else if (block.c === "Math") content.push(mathNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel));
     else if (block.c === "TokenStrip") content.push(tokenStripNodes(ctx, `${id}-b${i}`, block, contentStart, i, top, panel, t.to - t.from, span));
