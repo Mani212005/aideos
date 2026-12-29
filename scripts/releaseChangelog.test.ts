@@ -1,6 +1,6 @@
 /**
  * File Description: Unit tests for scripts/releaseChangelog.ts verifying git-cliff arguments, package.json/package-lock.json version sync, and release metadata checks.
- * Inputs and outputs: temporary directories with package.json, package-lock.json and CHANGELOG.md -> assertions on version sync and validation.
+ * Inputs and outputs: temporary directories with package.json, package-lock.json and docs/CHANGELOG.md -> assertions on version sync and validation.
  * Used by: bun run test, npm test, CI unit job.
  */
 
@@ -19,13 +19,13 @@ import {
   setPackageVersion,
 } from "./releaseChangelog";
 
-test("gitCliffArgs pins cliff.toml, CHANGELOG.md, optional tag and v0.5.0..HEAD range", () => {
+test("gitCliffArgs pins cliff.toml, docs/CHANGELOG.md, optional tag and v0.5.0..HEAD range", () => {
   const args = gitCliffArgs({ root: "/repo", tag: "v0.6.0" });
   assert.deepEqual(args, [
     "--config",
     "/repo/cliff.toml",
     "--output",
-    "/repo/CHANGELOG.md",
+    "/repo/docs/CHANGELOG.md",
     "--tag",
     "v0.6.0",
     `${CHANGELOG_START_TAG}..HEAD`,
@@ -39,12 +39,12 @@ test("package.json pins the exact git-cliff version declared in releaseChangelog
   assert.equal(pkg.devDependencies?.["git-cliff"], GIT_CLIFF_VERSION);
 });
 
-test("committed CHANGELOG.md carries the auto-generated header and no em dashes", () => {
-  const changelogPath = path.join(REPO_ROOT, "CHANGELOG.md");
-  assert.ok(fs.existsSync(changelogPath), "CHANGELOG.md must exist");
+test("committed docs/CHANGELOG.md carries the auto-generated header and no em dashes", () => {
+  const changelogPath = path.join(REPO_ROOT, "docs/CHANGELOG.md");
+  assert.ok(fs.existsSync(changelogPath), "docs/CHANGELOG.md must exist");
   const text = fs.readFileSync(changelogPath, "utf8");
-  assert.ok(text.startsWith(CHANGELOG_AUTOGEN_HEADER), "CHANGELOG.md must begin with the auto-generated marker");
-  assert.doesNotMatch(text, /\u2014/, "CHANGELOG.md must not contain em dashes");
+  assert.ok(text.startsWith(CHANGELOG_AUTOGEN_HEADER), "docs/CHANGELOG.md must begin with the auto-generated marker");
+  assert.doesNotMatch(text, /\u2014/, "docs/CHANGELOG.md must not contain em dashes");
 });
 
 test("setPackageVersion syncs package.json and package-lock.json and releaseMetadataProblems validates them", () => {
@@ -57,7 +57,7 @@ test("setPackageVersion syncs package.json and package-lock.json and releaseMeta
     );
 
     assert.ok(releaseMetadataProblems("0.6.0", dir).some((p) => p.includes("package.json version is 0.5.0, expected 0.6.0")));
-    assert.ok(releaseMetadataProblems("0.6.0", dir).some((p) => p.includes("CHANGELOG.md is missing")));
+    assert.ok(releaseMetadataProblems("0.6.0", dir).some((p) => p.includes("docs/CHANGELOG.md is missing")));
 
     setPackageVersion("0.6.0", dir);
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { version: string };
@@ -69,7 +69,8 @@ test("setPackageVersion syncs package.json and package-lock.json and releaseMeta
     assert.equal(lock.version, "0.6.0");
     assert.equal(lock.packages[""].version, "0.6.0");
 
-    fs.writeFileSync(path.join(dir, "CHANGELOG.md"), `${CHANGELOG_AUTOGEN_HEADER}\n\n# Changelog\n\n## [0.6.0] - 2026-12-26\n`);
+    fs.mkdirSync(path.join(dir, "docs"));
+    fs.writeFileSync(path.join(dir, "docs/CHANGELOG.md"), `${CHANGELOG_AUTOGEN_HEADER}\n\n# Changelog\n\n## [0.6.0] - 2026-12-26\n`);
     assert.deepEqual(releaseMetadataProblems("0.6.0", dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

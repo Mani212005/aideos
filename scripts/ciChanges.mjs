@@ -1,6 +1,6 @@
 /**
- * File Description: Classifies changed files in CI to decide whether the journeys job must run (ci.yml skips it when the answer is false) and computes a rule-based PR risk rating in shadow mode.
- * Inputs and outputs: git diff or PR file list -> the journeys run decision, risk rating, reasons, and Markdown summary.
+ * File Description: Identifies documentation-only pull requests that can skip rust, unit, lavapipe and journeys. PR risk is reported separately in shadow mode.
+ * Inputs and outputs: git diff or PR file list -> the shared test decision, risk rating, reasons, and Markdown summary.
  * Used by: .github/workflows/ci.yml (changes job) and scripts/ciChanges.test.ts.
  */
 
@@ -12,21 +12,37 @@ import path from "node:path";
 // Maximum number of changed files before PR risk is classified as High (top quartile of last 37 PRs).
 export const MAX_FILES_THRESHOLD = 25;
 
-// Determines whether a changed file can safely skip the journeys test suite.
+// Only these notes inside source and asset directories are known to be unused by the suites.
+// In particular, lens PLAYBOOK.md files, examples and test fixtures must run the tests.
+const STANDALONE_NOTES = new Set([
+  "backend/review/fonts/README.md",
+  "editor/front/README.md",
+  "native/fonts/README.md",
+  "src/dl/scene/rigs/NOTICE.md",
+  "videos/README.md",
+]);
+
+// The journeys decision is shared by all four expensive jobs. Unknown paths require a full run.
 export function isJourneysSkippable(file) {
-
-  // Runtime-read docs and test assets that must never be skipped
-  if (file === "docs/DIRECTOR_GUIDE.md") return false;
-  if (file.startsWith("test_fixtures/")) return false;
-  if (file.startsWith("examples/")) return false;
-  if (file.startsWith("backend/journeys/")) return false;
-
-  // Safe documentation and skills allowlist
-  if (file.endsWith(".md")) return true;
-  if (file === "LICENSE") return true;
-  if (file.startsWith(".agents/skills/")) return true;
-
-  // backend/allCheck/ is NOT skippable.
+  // backend/filmGuide.ts reads the guide and scripts/releaseChangelog.test.ts reads the changelog.
+  if (file === "docs/DIRECTOR_GUIDE.md" || file === "CHANGELOG.md") return false;
+  if (file === "LICENSE" || STANDALONE_NOTES.has(file)) return true;
+  if (file.endsWith(".md")) {
+    return (
+      !file.includes("/") ||
+      file.startsWith("docs/") ||
+      file.startsWith(".agents/skills/") ||
+      file === ".github/PULL_REQUEST_TEMPLATE.md" ||
+      file.startsWith(".github/PULL_REQUEST_TEMPLATE/") ||
+      file.startsWith(".github/ISSUE_TEMPLATE/")
+    );
+  }
+  if (/^\.github\/ISSUE_TEMPLATE\/[^/]+\.ya?ml$/.test(file)) return true;
+  const media = file.startsWith("docs/media/");
+  if (media || file.startsWith("docs/evidence/")) {
+    if (/\.(png|jpe?g|gif|webp|avif|svg)$/i.test(file)) return true;
+    return media && /\.(mp4|webm|mov|mp3|wav|ogg|m4a)$/i.test(file);
+  }
   return false;
 }
 
@@ -104,6 +120,11 @@ export function isDocFile(file) {
   return false;
 }
 
+// A partial or malformed list cannot establish that every change is documentation.
+function hasFileList(files) {
+  return Array.isArray(files) && files.length > 0 && files.every((file) => typeof file === "string" && file.length > 0);
+}
+
 // Computes a rule-based PR risk label (High, Medium, Low) and reasons in shadow mode.
 export function computeRisk({ event, files, error }) {
   if (error) {
@@ -121,10 +142,10 @@ export function computeRisk({ event, files, error }) {
     };
   }
 
-  if (!files || !Array.isArray(files) || files.length === 0) {
+  if (!hasFileList(files)) {
     return {
       risk: "High",
-      reasons: ["empty or missing changed files list"],
+      reasons: ["empty or missing changed files list or invalid path"],
     };
   }
 
@@ -188,7 +209,7 @@ export function computeRisk({ event, files, error }) {
 // Pure classifier that determines whether the journeys suite would run or skip, and computes risk rating.
 export function classify({ event, files, error }) {
   // Fail-safe 1-3: git diff error, non-pull_request event, or empty/invalid file list.
-  if (error || event !== "pull_request" || !files || !Array.isArray(files) || files.length === 0) {
+  if (error || event !== "pull_request" || !hasFileList(files)) {
     const { risk, reasons } = computeRisk({ event, files, error });
     return {
       journeys: "true",
@@ -217,7 +238,7 @@ export function classify({ event, files, error }) {
     const sample = journeysTriggers.slice(0, 3).join(", ");
     reasons.push(`journeys: triggered by ${journeysTriggers.length} file(s) (${sample}${journeysTriggers.length > 3 ? ", ..." : ""})`);
   } else {
-    reasons.push("journeys: all changed files are documentation or outside journeys closure");
+    reasons.push("journeys: documentation only");
   }
 
   const risk = computeRisk({ event, files, error });
@@ -294,21 +315,23 @@ export function formatJobSummary({ files, classification, event, error }) {
   lines.push("| Job | Decision | Reason |");
   lines.push("| --- | --- | --- |");
 
-  const journeysDecision = classification.journeys === "false" ? "skip" : "run";
+  const decision = classification.journeys === "false" ? "skip" : "run";
 
-  const journeysReason = classification.reasons.find((r) => r.startsWith("journeys:")) ||
+  const reason = classification.reasons.find((r) => r.startsWith("journeys:")) ||
     classification.reasons[0] || "classifier decision";
 
-  lines.push(`| journeys | ${journeysDecision} | ${journeysReason.replace(/^journeys:\s*/, "")} |`);
+  for (const job of ["rust", "unit", "lavapipe", "journeys"]) {
+    lines.push(`| ${job} | ${decision} | ${reason.replace(/^journeys:\s*/, "")} |`);
+  }
   lines.push("");
-  lines.push("*Note: ci.yml skips the journeys job when it is marked skip. static and unit always run, and all-green reports on every run.*");
+  lines.push("*Note: static always runs and all-green reports on every run.*");
 
   return lines.join("\n");
 }
 
 // Main entry point that reads git changes, executes classification, and writes CI outputs.
 export async function run() {
-  const event = process.env.EVENT_NAME || process.env.GITHUB_EVENT_NAME || "pull_request";
+  const event = process.env.EVENT_NAME || process.env.GITHUB_EVENT_NAME;
   const baseSha = process.env.BASE_SHA;
   const headSha = process.env.HEAD_SHA;
 
@@ -320,11 +343,12 @@ export async function run() {
       error = "Missing BASE_SHA or HEAD_SHA environment variable for pull_request diff";
     } else {
       try {
-        const stdout = execFileSync("git", ["diff", "--name-only", "--no-renames", `${baseSha}...${headSha}`], {
+        const stdout = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${baseSha}...${headSha}`], {
           encoding: "utf8",
           maxBuffer: 10 * 1024 * 1024,
         });
-        files = stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+        // Preserve both sides of renames and exact names, including trailing whitespace.
+        files = stdout.split("\0").filter(Boolean);
       } catch (err) {
         error = err;
       }
