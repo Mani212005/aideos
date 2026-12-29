@@ -302,14 +302,11 @@ test("a film the native renderer cannot draw is refused with every reason", () =
       captions: "auto",
       subtitles: true,
       voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
-      // A lower-third overlay card stays refused (P2.7b); imported footage sound and legacy music played this role until native mixed them.
-      overlayClips: [{ id: "clip-lower-third", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "A name", subtitle: "A role", size: "kicker", lowerThird: true } }],
     }),
     // Even when an unparsed film bypasses filmSchema with a source-less AnalogyInset on an inset stage, nativeSupport refuses both.
     shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture", fullScreenHero: true }] }, ...base.shots.slice(1)],
   };
   const reasons = nativeSupport(unsupported, "long");
-  assert.ok(reasons.some((r) => r.includes("lower-third")), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes('stage "inset"')), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes("AnalogyInset")), reasons.join("\n"));
   assert.throws(
@@ -959,4 +956,161 @@ test("node-graph films emit film.videoClips above the canvas while keeping their
     assert.ok(topIds.indexOf("story-overlay") < topIds.indexOf("rail"));
     assert.ok(ir.audio.some((a) => a.id === "footage-clip-0"), `${format} mixes clip audio`);
   }
+});
+
+test("lower-third, kicker and body text overlay clips emit valid native IR in both formats", () => {
+  const film = nativeSceneFilm({
+    overlayClips: [
+      { id: "clip-lt", kind: "text", position: 0, start: 0, end: 3, opacity: 1, payload: { text: "Ada Lovelace", subtitle: "Chief Systems Architect", size: "kicker", position: "bottom", lowerThird: true, accentWord: "Lovelace" } },
+      { id: "clip-kicker", kind: "text", position: 3, start: 0, end: 2.5, opacity: 1, payload: { text: "Chapter 01", size: "kicker", x: 0.5, y: 0.15 } },
+      { id: "clip-body", kind: "text", position: 5.5, start: 0, end: 3, opacity: 1, payload: { text: "Small text overlays now render natively in preview and export.", size: "body", position: "center", accentWord: "natively" } },
+    ],
+  });
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(nativeSupport(film, format), []);
+    const { ir } = emitRenderIr({
+      film,
+      format,
+      svgSources: NATIVE_SVG_SOURCES,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => p,
+      probeImage: () => ({ sha256: "0".repeat(64), facts: { ok: false, reason: "unused" } }),
+    });
+    const all = nodes(ir.overlay);
+    // Lower-third card has backdrop, left accent bar, accented title word (56px at 1080p) and subtitle (33.6px at 1080p)
+    const ltBg = all.find((n) => n.id === "overlay-clip-0-bg");
+    assert.ok(ltBg && ltBg.kind === "rect");
+    assert.ok(all.some((n) => n.id === "overlay-clip-0-bar" && n.kind === "rect"));
+    // Lower-third card must sit strictly above the chapter rail's bottom scrim in both formats.
+    const rail = all.find((n) => n.id === "rail");
+    assert.ok(rail && rail.kind === "rail");
+    const bgBox = ltBg.placement[format]!;
+    const railBox = rail.placement[format]!;
+    const frameH = format === "long" ? 1080 : 1920;
+    assert.ok(bgBox.y + bgBox.h <= frameH - railBox.scrimHeight, `${format}: lower-third bottom (${bgBox.y + bgBox.h}) must clear rail scrim (${frameH - railBox.scrimHeight})`);
+    const ltTitle = all.find((n) => n.id === "overlay-clip-0-title-w1-core");
+    assert.ok(ltTitle && ltTitle.kind === "text" && ltTitle.color === "#635BFF");
+    const ltSub = all.find((n) => n.id === "overlay-clip-0-sub-w0");
+    assert.ok(ltSub && ltSub.kind === "text");
+    // Kicker has accent mark and uppercase mono text (33.6px at 1080p)
+    assert.ok(all.some((n) => n.id === "overlay-clip-1-mark" && n.kind === "rect"));
+    const kickerWord = all.find((n) => n.id === "overlay-clip-1-kicker-w0");
+    assert.ok(kickerWord && kickerWord.kind === "text" && kickerWord.text === "CHAPTER");
+    // Body has body-scale text with accent word (38.64px at 1080p)
+    const bodyWord = all.find((n) => n.id === "overlay-clip-2-body-w5-core");
+    assert.ok(bodyWord && bodyWord.kind === "text" && bodyWord.color === "#635BFF");
+    if (format === "long") {
+      assert.equal(ltTitle.placement.long?.fontSize, 56);
+      assert.ok(Math.abs((ltSub.placement.long?.fontSize ?? 0) - 33.6) < 0.01);
+      assert.ok(Math.abs((kickerWord.placement.long?.fontSize ?? 0) - 33.6) < 0.01);
+      assert.ok(Math.abs((bodyWord.placement.long?.fontSize ?? 0) - 38.64) < 0.01);
+    }
+  }
+});
+
+test("hidden and muted lanes work with node-graph video clips, paper grain, lower-third/kicker/body overlays and Divider", () => {
+  const probe1620 = {
+    sha256: "c".repeat(64),
+    width: 1620,
+    height: 1080,
+    pts: Array.from({ length: 180 }, (_, i) => i * 512),
+    timeBase: [1, 30 * 512] as [number, number],
+    color: { matrix: "bt709" as const, range: "limited" as const },
+    sound: true,
+  };
+  const fakeImg = () => ({ sha256: "0".repeat(64), facts: { ok: false as const, reason: "unused" } });
+
+  // 1. Node-graph film on paper-white with uploaded video clip: grain sits in underlay, hidden video lane hides clip, muted video lane mutes clip audio.
+  const baseScene = nativeSceneFilm();
+  const nodeGraphFilm: Film = {
+    ...baseScene,
+    scene: undefined,
+    theme: { ...baseScene.theme, background: "paper-white" },
+    videoClips: [
+      { id: "ng-clip", src: "videos/demo/footage/clip.mp4", position: 0, start: 0, end: 2, opacity: 1, volume: 0.9 },
+    ],
+  };
+  const ngVisible = emitRenderIr({ film: nodeGraphFilm, format: "long", svgSources: {}, measure: fakeMeasurer(), resolvePath: (p) => p, probeFootage: () => probe1620 }).ir;
+  assert.equal(ngVisible.underlay?.[0]?.id, "theme-texture-hold");
+  assert.ok(ngVisible.overlay.some((n) => n.id === "video-clips"));
+  assert.ok(ngVisible.audio.some((a) => a.id === "footage-clip-0"));
+
+  const ngHiddenVideo = emitRenderIr({
+    film: { ...nodeGraphFilm, layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, hidden: true } : l)) },
+    format: "long",
+    svgSources: {},
+    measure: fakeMeasurer(),
+    resolvePath: (p) => p,
+    probeFootage: () => probe1620,
+  }).ir;
+  assert.equal(ngHiddenVideo.underlay?.[0]?.id, "theme-texture-hold", "paper grain stays in underlay when video lane is hidden");
+  assert.equal(ngHiddenVideo.overlay.some((n) => n.id === "video-clips"), false, "hidden video lane hides clip on node-graph film");
+  assert.ok(ngHiddenVideo.audio.some((a) => a.id === "footage-clip-0"), "hiding video lane keeps clip audio until muted");
+
+  const ngMutedVideo = emitRenderIr({
+    film: { ...nodeGraphFilm, layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, muted: true } : l)) },
+    format: "long",
+    svgSources: {},
+    measure: fakeMeasurer(),
+    resolvePath: (p) => p,
+    probeFootage: () => probe1620,
+  }).ir;
+  assert.ok(ngMutedVideo.overlay.some((n) => n.id === "video-clips"), "muting video lane keeps picture");
+  assert.equal(ngMutedVideo.audio.some((a) => a.id === "footage-clip-0"), false, "muted video lane mutes clip audio");
+
+  // 2. Scene film on paper-white combining paper grain, uploaded clip, Divider card, and lower-third/kicker/body overlays.
+  const combined: Film = {
+    ...baseScene,
+    theme: { ...baseScene.theme, background: "paper-white" },
+    shots: [
+      {
+        ...baseScene.shots[0],
+        stage: "frame",
+        blocks: [
+          { c: "TextReveal", text: "Combined scene", size: "headline" },
+          { c: "Divider" },
+          { c: "IconLabel", text: "Under rule" },
+        ],
+      },
+      ...baseScene.shots.slice(1),
+    ],
+    videoClips: [
+      { id: "sc-clip", src: "videos/demo/footage/clip.mp4", position: 0, start: 0, end: 2, opacity: 1, volume: 0.8 },
+    ],
+    overlayClips: [
+      { id: "lt-1", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "Grace Hopper", subtitle: "Rear Admiral", size: "kicker", position: "bottom", lowerThird: true } },
+      { id: "k-1", kind: "text", position: 2, start: 0, end: 1.5, opacity: 1, payload: { text: "Part 1", size: "kicker", position: "top" } },
+      { id: "b-1", kind: "text", position: 3.5, start: 0, end: 1.5, opacity: 1, payload: { text: "Body overlay line", size: "body", position: "center" } },
+    ],
+  };
+  const combinedIr = emitRenderIr({ film: combined, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => p, probeFootage: () => probe1620, probeImage: fakeImg }).ir;
+  const topIds = combinedIr.overlay.map((n) => n.id);
+  assert.equal(topIds[0], "theme-texture-hold", "paper grain sits at overlay[0], under clips and cards");
+  assert.ok(topIds.indexOf("theme-texture-hold") < topIds.indexOf("video-clips"));
+  assert.ok(topIds.indexOf("video-clips") < topIds.indexOf("story-overlay"));
+  assert.ok(topIds.indexOf("story-overlay") < topIds.indexOf("overlay-clips"));
+  assert.ok(topIds.indexOf("overlay-clips") < topIds.indexOf("rail"));
+  assert.ok(nodes(combinedIr.overlay).some((n) => n.id === "card-0-b1-rule"), "Divider rule stays intact");
+  assert.ok(nodes(combinedIr.overlay).some((n) => n.id === "overlay-clip-0-bg"), "lower-third emits");
+
+  // 3. Hiding the Text Overlays lane hides lower-third, kicker and body overlays while keeping paper grain, video clip and Divider.
+  const hiddenTextIr = emitRenderIr({
+    film: {
+      ...combined,
+      layers: [
+        ...defaultTimelineLayers(),
+        { id: CONVERTED_LAYER_IDS.text, number: 9, label: "Text Overlays", locked: false, hidden: true, muted: false, height: 56 },
+      ],
+    },
+    format: "long",
+    svgSources: NATIVE_SVG_SOURCES,
+    measure: fakeMeasurer(),
+    resolvePath: (p) => p,
+    probeFootage: () => probe1620,
+    probeImage: fakeImg,
+  }).ir;
+  assert.equal(hiddenTextIr.overlay[0]?.id, "theme-texture-hold");
+  assert.ok(hiddenTextIr.overlay.some((n) => n.id === "video-clips"));
+  assert.ok(nodes(hiddenTextIr.overlay).some((n) => n.id === "card-0-b1-rule"));
+  assert.equal(hiddenTextIr.overlay.some((n) => n.id === "overlay-clips"), false, "hidden text lane hides lower-third, kicker and body overlays");
 });

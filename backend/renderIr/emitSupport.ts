@@ -22,7 +22,6 @@ import { isSimpleBlock, simpleBlockProblem, SIMPLE_BLOCK_KINDS } from "./emitCar
 import { stage3dCarryReasons } from "./emitStage3d";
 import { nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { analogyInsetReasons, heroBlockOf } from "./emitFootage";
-import { overlayClipReasons } from "./emitOverlayClips";
 import { audioReasons } from "./emitAudio";
 import { bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
 import { tokenStripTooWide } from "./emitTokenStrip";
@@ -71,8 +70,6 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const emptyChapters = chaptersWithoutScenes(film);
   if (emptyChapters) reasons.push(emptyChapters);
-  // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
-  reasons.push(...overlayClipReasons(film));
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage
   // (P2.4d) Film.tsx draws the texture too, but the scene's ground plane paints the opaque theme canvas over the whole frame,
