@@ -269,20 +269,21 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return next ?? raw;
 }
 
-// Applies legacy shot and theme normalizations to a raw film, for the paths that serve film.json unparsed.
+// Applies legacy shot, theme, and film-level normalizations to a raw film, for the paths that serve film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const film = raw as { shots?: unknown; theme?: unknown };
+  const film = raw as Record<string, unknown>;
+  const hasLegacyEndCard = "endCard" in film;
   const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
   const themeChanged = nextTheme !== film.theme;
   const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
   const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
-  if (!themeChanged && !shotsChanged) return raw;
-  return {
-    ...film,
-    ...(themeChanged ? { theme: nextTheme } : {}),
-    ...(shotsChanged ? { shots } : {}),
-  } as T;
+  if (!hasLegacyEndCard && !themeChanged && !shotsChanged) return raw;
+  const next: Record<string, unknown> = { ...film };
+  if (hasLegacyEndCard) delete next.endCard;
+  if (themeChanged) next.theme = nextTheme;
+  if (shotsChanged) next.shots = shots;
+  return next as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -1031,8 +1032,6 @@ export const filmBaseSchema = z.object({
    * mix loudness targets, and description credits (Decision D6 and Report Section 4.9).
    */
   soundtrack: soundtrackSchema.optional(),
-  /** Legacy per-film switch, kept so old films still parse. Ignored: the end card is compulsory (src/dl/delivery.ts). */
-  endCard: z.object({ enabled: z.boolean() }).strict().optional(),
   /**
    * The end card's spoken line, synthesized once in this film's own narration voice. Derived data:
    * the narrate stage and `ensureEndCardVoice` (backend/endCard/voice.ts) write it, nobody authors

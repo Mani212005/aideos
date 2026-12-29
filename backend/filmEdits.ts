@@ -52,7 +52,7 @@ const TIMING_FIELDS = new Set(["dur", "start", "end", "position", "startSec"]);
 const FIELD_WORDS: Record<string, string> = {
   title: "the title", accent: "the accent colour", scene: "the artwork and its motion", captions: "the captions", soundtrack: "the music and effects",
   music: "the music", voiceover: "the narration", audioClips: "the audio clips", videoClips: "the video clips", overlayClips: "the overlays",
-  endCard: "the end card", production: "the film's settings", chapters: "the chapters", canvas: "the diagram", theme: "the theme",
+  production: "the film's settings", chapters: "the chapters", canvas: "the diagram", theme: "the theme",
 };
 const SHOT_WORDS: Record<string, string> = { blocks: "what it shows", scriptText: "its line", stage: "its layout", look: "its look", move: "its camera move", ch: "its chapter" };
 const TIMING_WORDS = "the timing of the scenes";
@@ -503,7 +503,7 @@ export function uneditedAfterOwnWork(unedited: Film, before: Film, written: Film
 }
 
 /** What a Short takes over from an edited long film. Times, spoken lines, captions, music and artwork are the Short's own. */
-const SHARED_FIELDS = ["title", "accent", "theme", "endCard"] as const;
+const SHARED_FIELDS = ["title", "accent", "theme"] as const;
 
 /** Puts what was edited in the long film into the Short made from the same script and design. */
 export function withLongEdits(unedited: Film, long: Film, short: Film): Film {
