@@ -8,7 +8,9 @@ Ideas in. Films out.
 
 You type an idea, a team of AI agents writes, draws, voices and edits the film, and you finish it in one page.
 
-[![Watch the aideos intro video](docs/media/aideos-intro-poster.png)](#)
+[![Silent preview of the aideos intro film showing the wordmark, a scan, a shop scene, and camera moves](docs/media/aideos-intro-preview.gif)](docs/media/aideos-intro.mp4)
+
+[Watch the film, 56 seconds, with sound](docs/media/aideos-intro.mp4)
 
 </div>
 
