@@ -122,5 +122,13 @@ export function designInputHash(filmId: string): string {
   for (const file of Object.keys(DOT_RESOURCES).sort()) {
     hash.update(`resource:${file}:${fileDigest(resolveRepoAssetPath(file)) ?? "-"}\n`);
   }
+  const clipsDir = path.join(pkg, "clips");
+  if (fs.existsSync(clipsDir)) {
+    const shots = fs.readdirSync(clipsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    for (const shot of shots) {
+      const digest = fileDigest(path.join(clipsDir, shot, "pin.json"));
+      if (digest) hash.update(`clip-pin:${shot}:${digest}\n`);
+    }
+  }
   return hash.digest("hex").slice(0, 16);
 }
