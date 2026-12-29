@@ -616,15 +616,25 @@ test("lower-third, kicker and body text overlay clips emit valid native IR in bo
       probeImage: () => ({ sha256: "0".repeat(64), facts: { ok: false, reason: "unused" } }),
     });
     const all = nodes(ir.overlay);
-    // Lower-third card has backdrop, left accent bar, accented title word and subtitle
+    // Lower-third card has backdrop, left accent bar, accented title word (56px at 1080p) and subtitle (33.6px at 1080p)
     assert.ok(all.some((n) => n.id === "overlay-clip-0-bg" && n.kind === "rect"));
     assert.ok(all.some((n) => n.id === "overlay-clip-0-bar" && n.kind === "rect"));
-    assert.ok(all.some((n) => n.id === "overlay-clip-0-title-w1-core" && n.kind === "text" && n.color === "#635BFF"));
-    assert.ok(all.some((n) => n.id === "overlay-clip-0-sub-w0" && n.kind === "text"));
-    // Kicker has accent mark and uppercase mono text
+    const ltTitle = all.find((n) => n.id === "overlay-clip-0-title-w1-core");
+    assert.ok(ltTitle && ltTitle.kind === "text" && ltTitle.color === "#635BFF");
+    const ltSub = all.find((n) => n.id === "overlay-clip-0-sub-w0");
+    assert.ok(ltSub && ltSub.kind === "text");
+    // Kicker has accent mark and uppercase mono text (33.6px at 1080p)
     assert.ok(all.some((n) => n.id === "overlay-clip-1-mark" && n.kind === "rect"));
-    assert.ok(all.some((n) => n.id === "overlay-clip-1-kicker-w0" && n.kind === "text" && n.text === "CHAPTER"));
-    // Body has body-scale text with accent word
-    assert.ok(all.some((n) => n.id === "overlay-clip-2-body-w5-core" && n.kind === "text" && n.color === "#635BFF"));
+    const kickerWord = all.find((n) => n.id === "overlay-clip-1-kicker-w0");
+    assert.ok(kickerWord && kickerWord.kind === "text" && kickerWord.text === "CHAPTER");
+    // Body has body-scale text with accent word (38.64px at 1080p)
+    const bodyWord = all.find((n) => n.id === "overlay-clip-2-body-w5-core");
+    assert.ok(bodyWord && bodyWord.kind === "text" && bodyWord.color === "#635BFF");
+    if (format === "long") {
+      assert.equal(ltTitle.placement.long?.fontSize, 56);
+      assert.ok(Math.abs((ltSub.placement.long?.fontSize ?? 0) - 33.6) < 0.01);
+      assert.ok(Math.abs((kickerWord.placement.long?.fontSize ?? 0) - 33.6) < 0.01);
+      assert.ok(Math.abs((bodyWord.placement.long?.fontSize ?? 0) - 38.64) < 0.01);
+    }
   }
 });

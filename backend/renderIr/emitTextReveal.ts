@@ -204,25 +204,27 @@ function lowerThirdOverlayNodes(
 ): Node[] {
   const g = ctx.layout.grid;
   const px = ctx.layout.px;
-  const padX = g * 3;
-  const padY = g * 2;
-  const barW = px(4);
-  const barGap = g * 2;
-  const subGap = g * 0.75;
-  const maxCardW = Math.min(px(780), ctx.width - ctx.layout.margin.left - ctx.layout.margin.right);
-  const maxTextW = Math.max(px(120), maxCardW - padX * 2 - barW - barGap);
+  const padX = g * 3.5;
+  const padY = g * 2.5;
+  const barW = px(6);
+  const barGap = g * 2.5;
+  const subGap = g;
+  const maxCardW = Math.min(px(920), ctx.width - ctx.layout.margin.left - ctx.layout.margin.right);
+  const maxTextW = Math.max(px(160), maxCardW - padX * 2 - barW - barGap);
 
+  // 56 px at 1080p (40 px on 9:16 reel), readable on a phone screen.
   const titleFont = sansId(600);
-  const titleFs = ctx.layout.type("subhead").fontSize * 0.78;
+  const titleFs = ctx.layout.type("subhead").fontSize;
   const titleEm = -0.015;
-  const titleLineH = 1.2 * titleFs;
+  const titleLineH = 1.18 * titleFs;
   const titleRowGap = 0.08 * titleFs;
   const titleWrapped = wrapOverlayWords(ctx, clip.payload.text.trim(), titleFont, titleFs, titleEm, maxTextW, clip.payload.accentWord);
   const titleH = titleWrapped.rows.length * titleLineH + Math.max(0, titleWrapped.rows.length - 1) * titleRowGap;
 
+  // 33.6 px at 1080p (24 px on 9:16 reel), readable on a phone screen.
   const subText = clip.payload.subtitle?.trim() ?? "";
   const subFont = sansId(400);
-  const subFs = ctx.layout.type("body").fontSize * 0.85;
+  const subFs = ctx.layout.type("body").fontSize;
   const subLineH = 1.35 * subFs;
   const subRowGap = 0.06 * subFs;
   const subWrapped = subText ? wrapOverlayWords(ctx, subText, subFont, subFs, 0, maxTextW) : null;
@@ -278,17 +280,18 @@ function kickerOverlayNodes(
   span: { from: number; to: number },
   storyFrames: number,
 ): Node[] {
-  const font = monoId(500);
-  const fs = ctx.layout.label();
-  const em = 0.14;
+  // 33.6 px at 1080p (24 px on 9:16 reel), readable on a phone screen.
+  const font = monoId(700);
+  const fs = ctx.layout.type("body").fontSize;
+  const em = 0.12;
   const lineH = blinkNormalLineHeight(ctx.metrics(font, fs));
   const rowGap = 0.15 * fs;
-  const mark = ctx.layout.px(9);
-  const markGap = ctx.layout.grid;
+  const mark = ctx.layout.px(14);
+  const markGap = ctx.layout.grid * 1.5;
   const maxTextW = Math.max(fs * 2, box.w - mark - markGap);
   const upper = clip.payload.text.trim().toUpperCase();
   const upperAccent = clip.payload.accentWord?.toUpperCase();
-  const wrapped = wrapOverlayWords(ctx, upper, font, fs, em, maxTextW, upperAccent, 0.55);
+  const wrapped = wrapOverlayWords(ctx, upper, font, fs, em, maxTextW, upperAccent, 0.5);
   const textH = wrapped.rows.length * lineH + Math.max(0, wrapped.rows.length - 1) * rowGap;
   const totalW = mark + markGap + wrapped.maxRowW;
   const totalH = Math.max(mark, textH);
@@ -300,7 +303,7 @@ function kickerOverlayNodes(
       kind: "rect",
       id: `${id}-mark`,
       fill: ctx.accent,
-      radius: ctx.layout.px(2),
+      radius: ctx.layout.px(3),
       tracks: [],
       placement: { [ctx.format]: { x: startX, y: markY, w: mark, h: mark } },
     },
@@ -318,13 +321,14 @@ function bodyOverlayNodes(
   span: { from: number; to: number },
   storyFrames: number,
 ): Node[] {
+  // 38.6 px at 1080p (27.6 px on 9:16 reel), readable on a phone screen.
   const type = ctx.layout.type("body");
-  const fs = type.fontSize;
+  const fs = type.fontSize * 1.15;
   const em = parseFloat(type.letterSpacing) || 0;
   const font = sansId(type.fontWeight);
   const lineH = type.lineHeight * fs;
   const rowGap = 0.06 * fs;
-  const maxW = Math.min(box.w, ctx.format === "long" ? ctx.layout.px(960) : box.w);
+  const maxW = Math.min(box.w, ctx.format === "long" ? ctx.layout.px(1100) : box.w);
   const wrapped = wrapOverlayWords(ctx, clip.payload.text.trim(), font, fs, em, maxW, clip.payload.accentWord);
   const totalH = wrapped.rows.length * lineH + Math.max(0, wrapped.rows.length - 1) * rowGap;
   const top = box.centred ? box.anchorY - totalH / 2 : box.anchorY - totalH;

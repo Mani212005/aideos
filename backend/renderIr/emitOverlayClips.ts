@@ -8,8 +8,8 @@
  * lower-third card, or a standalone subtitle cue; the emitter lays its text out (`text`, given by the caller).
  * Pure functions; each image's bytes are read by the caller.
  * Inputs and outputs: a film, a format, its delivery numbers and an image prober -> the overlay group, its image assets and package
- * files, and the reasons a film's overlay clips are not drawn natively yet.
- * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextReveal.ts (the text overlay's box), backend/renderIr/emitTypes.ts (the prober type).
+ * files.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitTextReveal.ts (the text overlay's box), backend/renderIr/emitTypes.ts (the prober type).
  */
 
 import type { Film, OverlayClip } from "../../src/dl/schema";
@@ -30,11 +30,6 @@ export type ImageProber = (repoRelative: string) => ImageProbe;
 
 /** Raised when an overlay image cannot be drawn natively (the render is refused with the reason). */
 export type OverlayRefusal = (reasons: string[]) => Error;
-
-/** Why the film's overlay clips are not drawn natively (empty when every one is), from the film alone. */
-export function overlayClipReasons(_film: Film): string[] {
-  return [];
-}
 
 /**
  * The box a text overlay's content is laid out in (Film.tsx `OverlayLayer`'s flex row, `padding: 0 6%`): with an `x` it is
