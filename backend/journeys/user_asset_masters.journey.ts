@@ -1,6 +1,6 @@
 /**
  * File Description: Journey for slice 1 of the user-assets feature: the master that asset intake makes of every source form (turned, HDR, variable frame rate, with sound, odd size, non-square pixels, late start, full range, SD, oversize, interlaced) is accepted by the native renderer's own footage loader (`aideos-render check`, Render IR /9 to /11 `Footage::open`) in both formats when it is wired in as a full-screen footage hero of the footage-hero fixture film, and a frame of it is drawn. As a control, the untouched original of an HDR clip and of a clip with non-square pixels is refused by the same loader with the rule named, so the check is shown to bite. A second journey pins an owner's clip to a scene of a designed film and starts its export (decision of 2026-12-25): it gets as far as drawing, and is refused before that when the clip is gone. Media is synthetic ffmpeg lavfi material only.
- * Inputs and outputs: generated fixtures, test_fixtures/packages/footage-hero, the release binary and ffmpeg -> pass, or a failure naming the form and format the loader refused and its reason.
+ * Inputs and outputs: generated fixtures, backend/testSupport/fixtures/packages/footage-hero, the release binary and ffmpeg -> pass, or a failure naming the form and format the loader refused and its reason.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 

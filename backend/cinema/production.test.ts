@@ -17,7 +17,7 @@ import { loadCinemaManifest, loadTimedWords } from "./runner";
 import { sha256File } from "../sha256";
 import type { CinemaManifest } from "./schema";
 
-const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+const fixture = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
 
 const DURATION_SEC = 13.6;
 

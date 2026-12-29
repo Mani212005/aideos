@@ -1,6 +1,6 @@
 /**
  * File Description: Captures the stable help output shown by the Aideos CLI entry point and its review command.
- * Inputs and outputs: real backend/cli.ts help invocations -> reviewed text under test_fixtures/expect/cli/.
+ * Inputs and outputs: real backend/cli.ts help invocations -> reviewed text under backend/testSupport/fixtures/expect/cli/.
  * Used by: npm test (found by glob), the CI unit job.
  */
 

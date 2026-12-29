@@ -1,6 +1,6 @@
 /**
- * File Description: Expect test of the Render IR emitter: the full document emitted for the synthetic scene film, long and reel, is compared with the committed output in test_fixtures/expect/render-ir/. The files were captured from the real emitter and are reviewed by diff when the IR changes on purpose. This catches any change to a track, keyframe, node, asset or font the field-level tests in emit.test.ts do not name. Each committed file must also still pass the IR validator, and emitting twice must give the same bytes.
- * Inputs and outputs: backend/testSupport/nativeSceneFilm.ts with the fake measurer -> equality with test_fixtures/expect/render-ir/native-probe.{long,reel}.json.
+ * File Description: Expect test of the Render IR emitter: the full document emitted for the synthetic scene film, long and reel, is compared with the committed output in backend/testSupport/fixtures/expect/render-ir/. The files were captured from the real emitter and are reviewed by diff when the IR changes on purpose. This catches any change to a track, keyframe, node, asset or font the field-level tests in emit.test.ts do not name. Each committed file must also still pass the IR validator, and emitting twice must give the same bytes.
+ * Inputs and outputs: backend/testSupport/nativeSceneFilm.ts with the fake measurer -> equality with backend/testSupport/fixtures/expect/render-ir/native-probe.{long,reel}.json.
  * Used by: npm test (found by glob), the CI unit job.
  */
 

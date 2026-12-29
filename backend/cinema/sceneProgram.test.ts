@@ -15,7 +15,7 @@ import { reviewVideo } from "../review/review";
 import { loadCinemaManifest, renderCinemaFilm } from "./runner";
 import { getCinemaScene, loadCinemaScene } from "./sceneProgram";
 
-const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+const fixture = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
 
 // Produce a small scene with a visible change controlled entirely by the module.
 function sceneSource(tint: number, typed = false) {

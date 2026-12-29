@@ -92,7 +92,7 @@ test("LookEval: opt-in threshold passes by default on partial agreement and fail
 test("LookEval: run as a script it scores the cases, and a bad plan path fails", () => {
   const runner = process.versions.bun ? [] : ["--import", "tsx"];
   const run = (plans: string) => spawnSyncBounded(process.execPath, [...runner, path.join(__dirname, "lookEval.ts"), "--plans", plans, "--min", "0"], { encoding: "utf8", timeout: 60_000 });
-  const scored = run("test_fixtures/packages");
+  const scored = run("backend/testSupport/fixtures/packages");
   assert.equal(scored.status, 0, String(scored.stderr));
   assert.match(String(scored.stdout), /overall agreement:/);
   assert.equal(run("no/such/folder").status, 1);

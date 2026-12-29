@@ -149,7 +149,7 @@ test("owner decision 2026-11-28: a picture names the tool that really made it, r
 });
 
 test("owner decision 2026-11-28: records stored before per-picture tools still load and verify against their pins", () => {
-  const fixture = path.resolve(__dirname, "../../test_fixtures/packages/pictures-stage");
+  const fixture = path.resolve(__dirname, "../testSupport/fixtures/packages/pictures-stage");
   const design = JSON.parse(fs.readFileSync(path.join(fixture, "design", "design.json"), "utf8")) as { pictures: DeclaredPictures };
   assert.ok(design.pictures.items.every((item) => item.tool === undefined), "the committed fixture predates per-picture tools");
   const resolved = resolvePinnedPictures(fixture, design.pictures, "videos/pictures-stage");

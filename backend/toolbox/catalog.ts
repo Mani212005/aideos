@@ -1,7 +1,7 @@
 /**
  * File Description: The one list of every creative tool in aideos, gathered from the cards the tools carry where they are
  * defined, and the text an agent reads: the short list, one area, one tool, or the tools that match a search.
- * Inputs and outputs: the card tables, the lens registry and audio/library.json -> tool cards and text.
+ * Inputs and outputs: the card tables, the lens registry and src/dl/audio/library.json -> tool cards and text.
  * Used by: backend/toolbox/cli.ts, backend/mcp/toolboxTools.ts.
  */
 

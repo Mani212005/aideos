@@ -151,7 +151,7 @@ export function registerAudioCommands(program: Command): void {
     .command("profile")
     .description("Measure how much each cached music bed competes with narration (speech-band share and swells) and where its music ends, and where each recorded effect starts to sound")
     .option("--item <id>", "profile a single music item or recorded effect by id")
-    .option("--write", "store the measurements on the manifest (audio/library.json)")
+    .option("--write", "store the measurements on the manifest (src/dl/audio/library.json)")
     .action(async (options: { item?: string; write?: boolean }) => {
       const { loadAudioLibrary, verifyAudioItem, getAudioItemCachePath, getDefaultLibraryPath } = await loadLibrary();
       const { measureMusicProfile, measureEffectOnset } = await import("./musicProfile");

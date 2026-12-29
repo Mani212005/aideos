@@ -25,7 +25,7 @@ const STANDALONE_NOTES = new Set([
 // The journeys decision is shared by all four expensive jobs. Unknown paths require a full run.
 export function isJourneysSkippable(file) {
   // backend/filmGuide.ts reads the guide and scripts/releaseChangelog.test.ts reads the changelog.
-  if (file === "docs/DIRECTOR_GUIDE.md" || file === "CHANGELOG.md") return false;
+  if (file === "docs/DIRECTOR_GUIDE.md" || file === "docs/CHANGELOG.md") return false;
   if (file === "LICENSE" || STANDALONE_NOTES.has(file)) return true;
   if (file.endsWith(".md")) {
     return (
@@ -63,7 +63,7 @@ function isRenderFile(file) {
 export function isStageFile(file) {
   if (file === "src/dl/scene" || file.startsWith("src/dl/scene/")) return true;
   if (file.startsWith("src/dl/Scene")) return true;
-  if (file === "test_fixtures/stillTalking" || file.startsWith("test_fixtures/stillTalking/")) return true;
+  if (file === "backend/testSupport/fixtures/stillTalking" || file.startsWith("backend/testSupport/fixtures/stillTalking/")) return true;
   return false;
 }
 

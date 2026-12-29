@@ -38,7 +38,7 @@ after(() => {
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 const WORDS = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
 
 test("owner decision 2026-12-27: a channel sets the cadence only through a rule; a profile's visual.cadence imposes nothing", () => {

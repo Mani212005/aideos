@@ -1029,7 +1029,7 @@ test("design check names invalid placement and colliding inset", async () => {
   );
   const insetBase = parseFilm(
     JSON.parse(
-      fs.readFileSync("test_fixtures/packages/inset-stage/film.json", "utf8"),
+      fs.readFileSync("backend/testSupport/fixtures/packages/inset-stage/film.json", "utf8"),
     ),
   );
   const inset = checkFilmDesign({

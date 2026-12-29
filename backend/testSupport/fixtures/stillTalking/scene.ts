@@ -7,13 +7,13 @@
  * cannot: a clip must start from the value the previous clip on that property left behind, and one
  * element may only ever be scaled or rotated about a single origin.
  * Inputs and outputs: narration timing cues -> composite Scene definition and custom animation clips for Still Talking.
- * Used by: test_fixtures/stillTalking/buildFilm.ts.
+ * Used by: backend/testSupport/fixtures/stillTalking/buildFilm.ts.
  */
 
-import type { Scene, EnvironmentAsset } from "../../src/dl/scene/types";
-import type { SvgEasing } from "../../src/dl/scene/svgAnimation";
-import type { VoiceoverTiming } from "../../backend/sceneKit/voiceover";
-import { FPS, SCENE_SIZE, Timeline, createCues, type Cues } from "../../backend/sceneKit";
+import type { Scene, EnvironmentAsset } from "../../../../src/dl/scene/types";
+import type { SvgEasing } from "../../../../src/dl/scene/svgAnimation";
+import type { VoiceoverTiming } from "../../../sceneKit/voiceover";
+import { FPS, SCENE_SIZE, Timeline, createCues, type Cues } from "../../../sceneKit";
 
 /**
  * Where each asset sits in scene space. The film is composed in two bands: inserts (the planets,

@@ -13,7 +13,7 @@ import { designSpecSchema } from "./designSpec/spec";
 import { lookPlanSchema } from "./lookPlan/schema";
 // Reads a small committed authoring fixture; no personal package or generated file is used.
 function fixture(file: string): Record<string, any> {
-  return JSON.parse(fs.readFileSync(path.resolve(__dirname, "../test_fixtures/packages/speculative-decoding-designed/design", file), "utf8"));
+  return JSON.parse(fs.readFileSync(path.resolve(__dirname, "testSupport/fixtures/packages/speculative-decoding-designed/design", file), "utf8"));
 }
 
 // Formats the actual schema failure without allowing a successful parse to masquerade as a diagnostic test.

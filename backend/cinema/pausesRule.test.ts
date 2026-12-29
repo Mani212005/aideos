@@ -31,7 +31,7 @@ after(() => {
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-const RAW_MANIFEST = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
+const RAW_MANIFEST = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json"), "utf8"));
 const manifest = (quantizePauses: boolean) => parseCinemaManifest({ ...RAW_MANIFEST, score: { ...RAW_MANIFEST.score, quantizePauses } });
 
 // Three spoken clauses: a pause of 0.4 s after "twice", then a sentence end after "order." and 0.5 s of silence.

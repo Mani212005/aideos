@@ -70,4 +70,4 @@ aideos is early software before version 1.0. It is used to make real films, and 
 
 ## License
 
-[MIT](LICENSE). Bundled fonts, music, and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and [audio/library.json](audio/library.json).
+[MIT](LICENSE). Bundled fonts, music, and sound effects have their own licences: see [native/fonts](native/fonts/README.md) and [src/dl/audio/library.json](src/dl/audio/library.json).
