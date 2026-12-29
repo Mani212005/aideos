@@ -1,5 +1,5 @@
 /**
- * File Description: The three tested style recipes a film can be approved with, each one value on the 5 style dials
+ * File Description: The tested style recipes a film can be approved with, each one value on the 5 style dials
  * (medium and craft, color and tonal treatment, lighting and atmosphere, film and optical texture, camera and
  * composition), plus the music choices a film can be approved with. Every dial value names the engine field that reads
  * it; a dial the engine cannot vary yet carries the one fixed behaviour the renderer really draws, so no recipe names a
@@ -37,8 +37,8 @@ export interface StyleDialSetting {
   fixed: boolean;
 }
 
-/** The ids of the three tested recipes. */
-export const STYLE_RECIPE_IDS = ["swiss-poster", "obsidian-blueprint", "canvas-smooth-dark"] as const;
+/** The ids of the tested recipes. */
+export const STYLE_RECIPE_IDS = ["swiss-poster", "obsidian-blueprint", "editorial-ivory", "canvas-smooth-dark"] as const;
 export type StyleRecipeId = (typeof STYLE_RECIPE_IDS)[number];
 
 /** One tested style recipe. */
@@ -105,7 +105,7 @@ function canvasColor(themeId: ProjectThemeOption["id"]): StyleDialSetting {
   };
 }
 
-/** The three tested recipes, and the only ones a film can be approved with. */
+/** The tested recipes, and the only ones a film can be approved with. */
 export const STYLE_RECIPES: readonly StyleRecipe[] = [
   {
     id: "swiss-poster",
@@ -124,6 +124,15 @@ export const STYLE_RECIPES: readonly StyleRecipe[] = [
     channelLens: "live-stage",
     cinemaPreset: "obsidian-blueprint",
     dials: { medium: CINEMA_MEDIUM, color: cinemaColor("obsidian-blueprint"), lighting: CINEMA_LIGHTING, texture: CINEMA_TEXTURE, camera: CINEMA_CAMERA },
+  },
+  {
+    id: "editorial-ivory",
+    name: "Editorial Ivory",
+    summary: "Quiet print-magazine daylight studio on the 3D stage: archival parchment, vermilion stamp and charcoal.",
+    direction: "cinema",
+    channelLens: "live-stage",
+    cinemaPreset: "editorial-ivory",
+    dials: { medium: CINEMA_MEDIUM, color: cinemaColor("editorial-ivory"), lighting: CINEMA_LIGHTING, texture: CINEMA_TEXTURE, camera: CINEMA_CAMERA },
   },
   {
     id: "canvas-smooth-dark",
