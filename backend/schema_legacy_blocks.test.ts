@@ -11,7 +11,7 @@ import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { blockSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { blockSchema, dropLegacyFilmBlocks, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 import { getVideosDir } from "./videoPackageLoader";
@@ -97,4 +97,18 @@ test("legacy blocks: new content cannot name a retired block", () => {
   for (const kind of LEGACY_BLOCK_KINDS) {
     assert.equal(blockSchema.safeParse({ c: kind }).success, false, `${kind} is no longer a block`);
   }
+});
+
+test("legacy theme fields: fontFamily, videoType and storyStyle are stripped on parse and read", () => {
+  const raw = loadFixtureFilm("fixture-canvas-a");
+  const withLegacyTheme = {
+    ...raw,
+    theme: { ...raw.theme, fontFamily: "inter", videoType: "explainer", storyStyle: "script-metaphor" },
+  };
+  const parsed = parseFilm(withLegacyTheme);
+  for (const key of ["fontFamily", "videoType", "storyStyle"]) {
+    assert.equal(key in (parsed.theme ?? {}), false, `parseFilm strips ${key}`);
+    assert.equal(key in ((dropLegacyFilmBlocks(withLegacyTheme).theme ?? {}) as Record<string, unknown>), false, `dropLegacyFilmBlocks strips ${key}`);
+  }
+  assert.equal(parsed.theme?.background, raw.theme?.background);
 });

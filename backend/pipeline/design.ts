@@ -644,7 +644,7 @@ export async function compileFilmFromScreenplayAsync(
     title: options.title,
     fps,
     accent,
-    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, fontFamily: "geist", accent, ...(options.theme ? { accentChosen: true } : {}) },
+    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, accent, ...(options.theme ? { accentChosen: true } : {}) },
     chapters: uniqueChapters,
     canvas: { nodes, edges },
     ...(scene ? { scene } : {}),

@@ -222,13 +222,32 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
+
+// Strips removed theme fields from a raw theme object so unparsed readers match parseFilm.
+function stripLegacyThemeFields(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const theme = raw as Record<string, unknown>;
+  if (!LEGACY_THEME_FIELDS.some((key) => key in theme)) return raw;
+  const next = { ...theme };
+  for (const key of LEGACY_THEME_FIELDS) delete next[key];
+  return next;
+}
+
+// Applies dropLegacyBlocks to every shot and strips removed theme fields, for the paths that serve film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as { shots?: unknown; theme?: unknown };
+  const nextTheme = film.theme !== undefined ? stripLegacyThemeFields(film.theme) : film.theme;
+  const themeChanged = nextTheme !== film.theme;
+  const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
+  const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
+  if (!themeChanged && !shotsChanged) return raw;
+  return {
+    ...film,
+    ...(themeChanged ? { theme: nextTheme } : {}),
+    ...(shotsChanged ? { shots } : {}),
+  } as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -280,26 +299,6 @@ export const backgroundPresetSchema = z.enum([
   "smooth-dark",
 ]);
 
-export const fontPresetSchema = z.enum([
-  "geist",
-  "mono",
-  "serif",
-  "space-grotesk",
-  "inter",
-]);
-
-export const videoTypeSchema = z.enum([
-  "educational",
-  "fact",
-  "case-study",
-  "tutorial",
-]);
-
-export const storyStyleSchema = z.enum([
-  "spatial-map",
-  "script-metaphor",
-]);
-
 export const cameraAngleSchema = z.enum([
   "flat",
   "isometric",
@@ -311,9 +310,6 @@ export const cameraAngleSchema = z.enum([
 
 export const themeSchema = z.object({
   background: backgroundPresetSchema.optional(),
-  fontFamily: fontPresetSchema.optional(),
-  videoType: videoTypeSchema.optional(),
-  storyStyle: storyStyleSchema.optional(),
   cameraAngle: cameraAngleSchema.optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
@@ -402,9 +398,6 @@ export type CanvasNode = z.infer<typeof nodeSchema>;
 export type CanvasEdge = z.infer<typeof edgeSchema>;
 export type Shot = z.infer<typeof shotSchema>;
 export type BackgroundPreset = z.infer<typeof backgroundPresetSchema>;
-export type FontPreset = z.infer<typeof fontPresetSchema>;
-export type VideoType = z.infer<typeof videoTypeSchema>;
-export type StoryStyle = z.infer<typeof storyStyleSchema>;
 export type CameraAngle = z.infer<typeof cameraAngleSchema>;
 export type ThemeConfig = z.infer<typeof themeSchema>;
 

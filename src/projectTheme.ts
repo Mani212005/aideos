@@ -83,8 +83,6 @@ export function newProjectFilmTheme(themeId: string | undefined, accent: string 
   const resolved = resolveProjectTheme(themeId, accent);
   return {
     background: resolved.background as BackgroundPreset,
-    fontFamily: "geist",
-    storyStyle: "script-metaphor",
     cameraAngle: "isometric",
     accent: resolved.accent,
     ...(themeId || accent ? { accentChosen: true } : {}),

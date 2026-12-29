@@ -328,7 +328,7 @@ test("brief: renderLookBrief produces complete briefing markdown", () => {
     title: "Fake Film",
     fps: 30,
     accent: "#635BFF",
-    theme: { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF" },
+    theme: { background: "smooth-dark", accent: "#635BFF" },
     chapters: ["Intro"],
     canvas: { nodes: [{ id: "n1", label: "node 1", sub: "", x: 0, y: 0, w: 100, h: 50 }, { id: "n2", label: "node 2", sub: "", x: 100, y: 0, w: 100, h: 50 }], edges: [] },
     shots: [
@@ -451,7 +451,7 @@ test("checkLookPlanById: reports auxiliary film, design, and SVG parse errors ag
     title: "Aux Test",
     fps: 30,
     accent: "#635BFF",
-    theme: { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF" },
+    theme: { background: "smooth-dark", accent: "#635BFF" },
     chapters: ["Intro"],
     canvas: { nodes: [], edges: [] },
     shots: [
