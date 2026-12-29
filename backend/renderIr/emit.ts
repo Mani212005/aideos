@@ -120,9 +120,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     || timeline.some((t) => isFootageHeroShot(t.shot) && (!lanes.isHidden(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation) || !lanes.isMuted(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation)));
   if (needsFootageProbe && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
 
-  // Imported video clips on a scene film sit above the stage (and scene paper grain) and under shot cards, titles, overlays
-  // and chrome, inside 2D motion blur and shot cuts, following the scene's frame scale and camera roll.
-  const videoClips = scene && film.videoClips?.length
+  // Imported video clips sit above the stage (scene or node-graph canvas, and scene paper grain) and under shot cards, titles,
+  // overlays and chrome, inside 2D motion blur and shot cuts, following the film's frame scale and camera roll.
+  const videoClips = film.videoClips?.length
     ? videoClipLayer({
       film, format, width, height, fps, storyFrames, totalFrames: total, frameScale, rotationAt: stagePart.rotationAt,
       probe: input.probeFootage!, resolvePath: input.resolvePath,
@@ -246,10 +246,10 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
   });
 
-  // The theme texture under a node-graph canvas (pushed with it by the end card but not drifted), in the `/7` underlay.
-  // Scene films on paper-fibers themes carry their paper grain at the base of the overlay (`scenePaper` above) so it is not hidden
-  // behind the scene's opaque ground; blueprint and dot-grid stay node-graph-only.
-  const rawTexture = allShotsHidden || film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
+  // The theme texture under a node-graph canvas (drawn in the `/7` underlay, pushed with the stage by the end card but not
+  // drifted). Scene films on paper-fibers themes carry their paper grain at the base of the overlay (`scenePaper` above) so
+  // it is not hidden behind the scene's opaque ground; blueprint and dot-grid stay node-graph-only.
+  const rawTexture = allShotsHidden || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
   const texture = rawTexture && stageOpacityTrack
     ? {
         ...rawTexture,

@@ -1,14 +1,14 @@
 /**
  * File Description: Imported video clips (`film.videoClips`) and footage sound in the Render IR emitter.
- * On a scene film each visible video clip is drawn in frame space above the stage and under shot cards, titles, overlays and
- * chrome, clipped to its destination box with aspect-preserving cover/contain framing and optional source crop, stepping
- * through source frames by its trim and playback speed and following the scene's frame scale and camera roll (so 2D motion
- * blur and shot cuts compose cleanly across the clip and the drawn scenes). Its unmuted sound track and each full-screen
- * footage hero's sound become IR audio clips in lockstep with the picture. Under a node-graph canvas, card backdrop-filter
- * blur over live footage is refused. Pure functions; each clip's probe comes from the caller.
+ * On both scene and node-graph films, each visible video clip is drawn in frame space above the stage and under shot cards,
+ * titles, overlays and chrome, clipped to its destination box with aspect-preserving cover/contain framing and optional
+ * source crop, stepping through source frames by its trim and playback speed and following the film's frame scale and
+ * camera roll (so 2D motion blur and shot cuts compose cleanly across the clip and the stage). Its unmuted sound track and
+ * each full-screen footage hero's sound become IR audio clips in lockstep with the picture. Pure functions; each clip's
+ * probe comes from the caller.
  * Inputs and outputs: a film, its timeline, the delivery numbers, camera scale/roll callbacks and a footage prober -> the
- * `video-clips` overlay group, its video assets and package files, the footage sound clips, and any refusal reasons.
- * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitAudio.ts (resolveAudio).
+ * `video-clips` overlay group, its video assets and package files, and the footage sound clips.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitAudio.ts (resolveAudio).
  */
 
 import type { Film, VideoClip } from "../../src/dl/schema";
@@ -196,16 +196,6 @@ export function videoClipLayer(input: {
     assets,
     files,
   };
-}
-
-/**
- * Why the film's imported video clips cannot be drawn natively, or none. Scene films draw `film.videoClips` natively above
- * their stage; node-graph films use CSS backdrop-filter over their canvas backdrop and are refused.
- */
-export function videoClipReasons(film: Film): string[] {
-  if (!film.videoClips?.length) return [];
-  if (!film.scene) return ["imported video clips under a node-graph canvas require backdrop blur over live footage; use a scene film to place video clips"];
-  return [];
 }
 
 /** One footage sound clip for the IR audio list: its id, source file and placement, with a constant gain. */
