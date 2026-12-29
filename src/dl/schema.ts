@@ -723,6 +723,16 @@ export const audioClipSchema = z.object({
   linkedClipId: z.string().optional(),
 });
 
+/** Normalized `[0, 1]` rectangle inside a source video or output frame. */
+export const normalizedBoxSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().gt(0).max(1),
+  h: z.number().gt(0).max(1),
+}).refine((b) => b.x + b.w <= 1 + 1e-6 && b.y + b.h <= 1 + 1e-6, {
+  message: "box must stay inside [0, 1] on both axes",
+});
+
 /**
  * An imported footage picture clip. Mirrors `audioClipSchema`: the layer model is the authority
  * for video clips once any exist, and this array is how the picture survives the round trip back
@@ -738,6 +748,12 @@ export const videoClipSchema = z.object({
   sourceDuration: z.number().positive().optional(),
   width: z.number().positive().optional(),
   height: z.number().positive().optional(),
+  /** How the clip fills its destination box (`cover` crops overflow, `contain` fits inside). */
+  fit: z.enum(["cover", "contain"]).optional(),
+  /** Normalized `[0, 1]` crop rectangle inside the source picture (default: full source). */
+  crop: normalizedBoxSchema.optional(),
+  /** Normalized `[0, 1]` destination rectangle on the output frame (default: full frame). */
+  frame: normalizedBoxSchema.optional(),
   opacity: z.number().min(0).max(1).default(1),
   volume: z.number().min(0).max(2).default(1),
   speed: z.number().min(0.25).max(4).default(1).optional(),

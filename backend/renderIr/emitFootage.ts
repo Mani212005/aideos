@@ -175,14 +175,11 @@ export function heroMediaRect(containerW: number, containerH: number, imageW: nu
 }
 
 /**
- * The source frame `<OffthreadVideo>` shows `relativeFrame` frames into its Sequence (playback rate 1, no trim): its time is
- * the frame over the film's fps (Remotion's `getExpectedMediaFrameUncorrected`), and the compositor picks the frame whose
- * presentation time is nearest that time in the stream's time base (truncated), the later one on a tie, the last frame past
- * the end. Measured against the compositor at 12.5, 15, 16, 24 and 29.97 fps.
+ * The source frame whose presentation time is nearest `seconds` in the stream's time base (truncated), the later one on a tie,
+ * and the last frame past the end.
  */
-export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: number): number {
-  const seconds = Math.max(0, relativeFrame / fps);
-  const position = Math.trunc((seconds * probe.timeBase[1]) / probe.timeBase[0]);
+export function sourceFrameAtSeconds(probe: FootageProbe, seconds: number): number {
+  const position = Math.trunc((Math.max(0, seconds) * probe.timeBase[1]) / probe.timeBase[0]);
   const pts = probe.pts;
   // The first frame at or after the position, then the nearer of it and the one before (ties to the later).
   let lo = 0, hi = pts.length;
@@ -194,6 +191,16 @@ export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: n
   if (lo >= pts.length) return pts.length - 1;
   if (lo === 0) return 0;
   return position - pts[lo - 1] < pts[lo] - position ? lo - 1 : lo;
+}
+
+/**
+ * The source frame `<OffthreadVideo>` shows `relativeFrame` frames into its Sequence (playback rate 1, no trim): its time is
+ * the frame over the film's fps (Remotion's `getExpectedMediaFrameUncorrected`), and the compositor picks the frame whose
+ * presentation time is nearest that time in the stream's time base (truncated), the later one on a tie, the last frame past
+ * the end. Measured against the compositor at 12.5, 15, 16, 24 and 29.97 fps.
+ */
+export function sourceFrameAt(probe: FootageProbe, relativeFrame: number, fps: number): number {
+  return sourceFrameAtSeconds(probe, relativeFrame / fps);
 }
 
 /** Where a clip is staged inside the render package: by its pinned sha256 (and its extension), so a clip used twice is staged once. */

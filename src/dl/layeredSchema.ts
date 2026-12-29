@@ -12,6 +12,7 @@ import { z } from "zod";
 import {
   captionPlacementByFormatSchema,
   captionSizeSchema,
+  normalizedBoxSchema,
   nodeSchema,
   edgeSchema,
   themeSchema,
@@ -60,6 +61,9 @@ export const videoPayloadSchema = z.object({
   src: z.string().min(1),
   width: z.number().positive().optional(),
   height: z.number().positive().optional(),
+  fit: z.enum(["cover", "contain"]).optional(),
+  crop: normalizedBoxSchema.optional(),
+  frame: normalizedBoxSchema.optional(),
   fps: z.number().positive().optional(),
   speed: z.number().min(0.25).max(4).default(1).optional(),
 });
