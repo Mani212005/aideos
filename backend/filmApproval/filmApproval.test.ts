@@ -4,7 +4,7 @@
  * approve it; the approved recipe then owns the film's direction, music and look; and a channel's default lens is
  * never the always-throwing miniature-set stub (audit finding F8). The owner's fix decisions of 2026-12-25 add: an
  * approved custom track, the legacy channel default for a channel that allows no tested recipe, a default recipe that
- * follows the channel's direction, `aideos produce` binding the approved theme and music, and a new proposal replacing
+ * follows the channel's direction, and a new proposal replacing
  * a record that fails to read.
  * Inputs and outputs: temporary AIDEOS_CHANNELS_DIR profiles and fixture film packages -> assertions on the intake
  * gate, the record, the MCP tools, the approve command and channel lens defaults.
