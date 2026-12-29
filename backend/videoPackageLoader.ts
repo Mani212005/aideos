@@ -12,7 +12,7 @@ import { callerWorkingDirectory } from "./paths";
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Film } from "../src/dl/schema";
+import { dropLegacyFilmBlocks, type Film } from "../src/dl/schema";
 
 export interface VideoPackage {
   slug: string;
@@ -135,7 +135,7 @@ export function loadVideoPackage(slug: string): VideoPackage | null {
 
   try {
     const raw = fs.readFileSync(filmJsonPath, "utf8");
-    const film = JSON.parse(raw) as Film;
+    const film = dropLegacyFilmBlocks(JSON.parse(raw) as Film);
     return { slug, film };
   } catch (err) {
     console.error(`Failed to load video package "${slug}":`, err);

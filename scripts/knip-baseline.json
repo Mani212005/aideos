@@ -415,7 +415,6 @@
     "export:src/dl/scene/schema.ts:stageLitLookSchema",
     "export:src/dl/scene/schema.ts:svgEasingSchema",
     "export:src/dl/scene/svgAnimation.ts:SVG_EASINGS",
-    "export:src/dl/scene/svgReact.tsx:renderSvgNode",
     "export:src/dl/scene/validateScene.ts:SUPPORTED_SCHEMA_VERSION",
     "export:src/dl/schema.ts:audioClipSchema",
     "export:src/dl/schema.ts:beatTimingSchema",

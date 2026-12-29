@@ -49,7 +49,6 @@ export function isJourneysSkippable(file) {
 // Checks if a changed file is considered render code.
 function isRenderFile(file) {
   if (file.startsWith("backend/pipeline/render")) return true;
-  if (file.startsWith("backend/scene/renderStill")) return true;
   if (file.startsWith("backend/lookPlan/render")) return true;
   if (file.startsWith("backend/allCheck/render")) return true;
   if (file === "scripts/render_active.ts") return true;

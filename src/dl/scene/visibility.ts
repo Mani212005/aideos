@@ -9,7 +9,7 @@ import type { SvgElementState } from "./svgAnimation";
 export const VISIBLE_OPACITY_MIN = 0.05;
 
 // Returns an opacity override only when animation owns the rendered attribute.
-export function animatedElementOpacity(state?: Pick<SvgElementState, "opacity" | "opacityDriven">): number | undefined {
+function animatedElementOpacity(state?: Pick<SvgElementState, "opacity" | "opacityDriven">): number | undefined {
   return state && (state.opacityDriven || state.opacity !== 1) ? state.opacity : undefined;
 }
 
