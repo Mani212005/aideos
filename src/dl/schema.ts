@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { filmEffectsSchema } from "./filmEffects";
+import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
@@ -982,6 +982,8 @@ export const filmBaseSchema = z.object({
 
 // The film-level rules, with the shortest film allowed (seconds) as the one pace-dependent input.
 const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>, ctx: z.core.$RefinementCtx): void => {
+    const problem = canvasEffectProblem(film, film.effects, !!film.scene?.camera?.keyframes.some(p => p.rotation));
+    if (problem) ctx.addIssue({ code: "custom", path: [film.effects ? "effects" : "scene"], message: problem });
     const ids = new Set(film.canvas.nodes.map((n) => n.id));
 
     const dupes = film.canvas.nodes

@@ -10,6 +10,7 @@
  * Used by: backend/designSpec/designer.ts, backend/designSpec/designSpec.test.ts.
  */
 
+import { canvasEffectProblem } from "../../src/dl/filmEffects";
 import { DEVICE_BLOCKS, type Film } from "../../src/dl/schema";
 import type { CameraTrack, EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
@@ -125,6 +126,8 @@ export function compileDesign(
   options: { collapsed?: ReadonlyMap<string, number>; format?: "long" | "reel"; splice?: SpliceOptions; pictures?: Readonly<Record<string, RasterSource>> } = {},
 ): { film?: Film; errors: string[]; collapsedClips?: Array<{ asset: string; clipId: string; shotId: string; frame: number }> } {
   const errors: string[] = [];
+  const problem = canvasEffectProblem({ ...film, direction: spec.direction ?? film.direction }, spec.effects ?? film.effects, !!spec.camera?.some(p => p.rotation));
+  if (problem) return { errors: [problem] };
   const collapsedClips: Array<{ asset: string; clipId: string; shotId: string; frame: number }> = [];
   const fps = film.fps ?? FPS;
   const cues = createCues(narrationTimingForFilm(film, words), fps, options);
