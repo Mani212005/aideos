@@ -7,7 +7,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { NoteTone, ToastMessage } from "../components/ui";
 
-type NotifyFn = (tone: NoteTone, text: string, options?: { sticky?: boolean }) => number;
+export type NotifyFn = (tone: NoteTone, text: string, options?: { sticky?: boolean }) => number;
 
 /** Manages the editor's non-blocking toast message queue. */
 export function useToasts() {
