@@ -294,502 +294,584 @@ export function applyLookPresetToManifest(manifest: CinemaManifest, preset: Cine
   return parseCinemaManifest(applyLookPreset(manifest, preset));
 }
 
-// Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, and shot clips.
-export function createCinemaPreviewEngine() {
-  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-preview-"));
-  const sessions = new Map<string, CinemaSession>();
-  const audioFiles = new Map<string, string>();
-  const shotClips = new Map<string, string>();
-  const workers = new Map<string, WarmMetalStageWorker>();
-  const atlases = new Map<string, BuiltAtlas>();
-  const softwareAtlases = new Map<string, SoftwareAtlas>();
+/** Internal caches and warm workers owned by one Cinema preview engine instance. */
+interface CinemaPreviewState {
+  rootDir: string;
+  sessions: Map<string, CinemaSession>;
+  audioFiles: Map<string, string>;
+  shotClips: Map<string, string>;
+  workers: Map<string, WarmMetalStageWorker>;
+  atlases: Map<string, BuiltAtlas>;
+  softwareAtlases: Map<string, SoftwareAtlas>;
+}
 
-  // Loads the scene program, resolves the timeline and returns the texture atlas cached by the content hash of its spec.
-  const loadScene = async (manifestPath: string, manifest: CinemaManifest, words: TimedWord[]) => {
-    const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
-    const timeline = resolveCinemaTimeline(manifest, words);
-    const atlasSpec = scene.buildAtlasSpec(timeline);
-    const atlasKey = keyOf({ atlasSpec, sceneHash });
-    let atlas = atlases.get(atlasKey);
-    if (!atlas || !fs.existsSync(atlas.rawPath) || !fs.existsSync(atlas.metaPath)) {
-      atlas = buildCinemaAtlas(atlasSpec, path.join(rootDir, "atlas", atlasKey));
-      atlases.set(atlasKey, atlas);
-    }
-    return { scene, sceneHash, timeline, atlas, atlasKey };
+/** One beat slot sampled for each preset in the 3-Way Look Test Style Scout. */
+interface LookTestSlot {
+  slot: number;
+  label: string;
+  sec: number;
+}
+
+// Computes interactive preview dimensions at crisp half-res (e.g. 540x960 or 960x540) so Metal seeks land in ~3-15 ms.
+function previewDimensions(manifest: CinemaManifest): { width: number; height: number } {
+  return {
+    width: manifest.width >= 1080 ? Math.round(manifest.width / 2) : manifest.width,
+    height: manifest.height >= 1080 ? Math.round(manifest.height / 2) : manifest.height,
   };
+}
 
-  // Renders a single packed frame through a persistent warm Metal worker or software fallback.
-  const renderOneRgba = async (
-    packed: PackedFrame,
-    atlas: BuiltAtlas,
-    atlasKey: string,
-    width: number,
-    height: number,
-  ): Promise<{ rgba: Buffer; backend: "metal" | "software" }> => {
-    const backend = resolveStageBackend();
-    if (backend === "software") {
-      let swAtlas = softwareAtlases.get(atlasKey);
-      if (!swAtlas) {
-        const raw = fs.readFileSync(atlas.rawPath);
-        swAtlas = {
-          width: atlas.meta.width,
-          height: atlas.meta.height,
-          rgba: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-        };
-        softwareAtlases.set(atlasKey, swAtlas);
-      }
-      const rgba = renderFrameSoftware(packed, swAtlas, width, height);
-      return { rgba, backend: "software" };
-    }
+// Returns the local path stored under key when it is cached and still present on disk.
+function existingFilePath(files: Map<string, string>, key: string): string | null {
+  const found = files.get(key);
+  return found && fs.existsSync(found) ? found : null;
+}
 
-    const workerKey = `${atlasKey}:${width}x${height}`;
-    let worker = workers.get(workerKey);
-    if (!worker || !worker.isAlive()) {
-      const bin = ensureMetalBinary();
-      worker = new WarmMetalStageWorker({ bin, atlas, width, height });
-      workers.set(workerKey, worker);
-      while (workers.size > MAX_WARM_WORKERS) {
-        const oldestKey = workers.keys().next().value as string;
-        workers.get(oldestKey)?.close();
-        workers.delete(oldestKey);
-      }
-    }
+// Loads the scene program, resolves the timeline and returns the texture atlas cached by the content hash of its spec.
+async function loadCinemaSceneAtlas(
+  state: CinemaPreviewState,
+  manifestPath: string,
+  manifest: CinemaManifest,
+  words: TimedWord[],
+) {
+  const { program: scene, hash: sceneHash } = await loadCinemaScene(manifestPath, manifest.scene);
+  const timeline = resolveCinemaTimeline(manifest, words);
+  const atlasSpec = scene.buildAtlasSpec(timeline);
+  const atlasKey = keyOf({ atlasSpec, sceneHash });
+  let atlas = state.atlases.get(atlasKey);
+  if (!atlas || !fs.existsSync(atlas.rawPath) || !fs.existsSync(atlas.metaPath)) {
+    atlas = buildCinemaAtlas(atlasSpec, path.join(state.rootDir, "atlas", atlasKey));
+    state.atlases.set(atlasKey, atlas);
+  }
+  return { scene, sceneHash, timeline, atlas, atlasKey };
+}
 
-    const rgba = await worker.render(packed);
-    return { rgba, backend: "metal" };
-  };
-
-  // Returns true when a film should be previewed through the Cinema optical engine instead of the legacy canvas worker.
-  const isCinemaFilm = (film: Film, format: NativeFormat): boolean => {
-    if (film.cinema?.manifest || (format === "reel" && film.cinema?.reelManifest)) return true;
-    return fs.existsSync(cinemaInputs(film.id, format).manifestPath);
-  };
-
-  // Opens or reuses a Cinema preview session compatible with Studio's FilmPreviewCanvas contract.
-  const openSession = async (
-    film: Film,
-    format: NativeFormat,
-    opts?: { refresh?: string },
-  ): Promise<PreviewSessionInfo> => {
-    const resolved = resolveManifestAndWords(film.id, format, film);
-    if (!resolved) {
-      return {
-        supported: false,
-        kind: "unsupported",
-        reasons: [`No Cinema manifest found for "${film.id}" (${format}).`],
+// Renders a single packed frame through a persistent warm Metal worker or software fallback.
+async function renderOneRgba(
+  state: CinemaPreviewState,
+  packed: PackedFrame,
+  atlas: BuiltAtlas,
+  atlasKey: string,
+  width: number,
+  height: number,
+): Promise<{ rgba: Buffer; backend: "metal" | "software" }> {
+  const backend = resolveStageBackend();
+  if (backend === "software") {
+    let swAtlas = state.softwareAtlases.get(atlasKey);
+    if (!swAtlas) {
+      const raw = fs.readFileSync(atlas.rawPath);
+      swAtlas = {
+        width: atlas.meta.width,
+        height: atlas.meta.height,
+        rgba: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
       };
+      state.softwareAtlases.set(atlasKey, swAtlas);
     }
+    const rgba = renderFrameSoftware(packed, swAtlas, width, height);
+    return { rgba, backend: "software" };
+  }
 
-    const { manifest, manifestPath, words, narrationMono, sampleRate } = resolved;
-    const { scene, sceneHash, timeline, atlas, atlasKey } = await loadScene(manifestPath, manifest, words);
-
-    // Render interactive preview at crisp half-res (e.g. 540x960 or 960x540) so Metal seeks land in ~3-15 ms.
-    const previewWidth = manifest.width >= 1080 ? Math.round(manifest.width / 2) : manifest.width;
-    const previewHeight = manifest.height >= 1080 ? Math.round(manifest.height / 2) : manifest.height;
-
-    const holdFrames = filmHoldFrames(film.id);
-    const sessionId = keyOf({
-      v: "cinema-preview-1",
-      slug: film.id,
-      format,
-      sceneHash,
-      manifest,
-      words,
-      refresh: opts?.refresh ?? null,
-      ...(holdFrames > 1 ? { holdFrames } : {}),
-    });
-
-    const existing = sessions.get(sessionId);
-    if (existing) {
-      sessions.delete(sessionId);
-      sessions.set(sessionId, existing);
-      return existing.info;
+  const workerKey = `${atlasKey}:${width}x${height}`;
+  let worker = state.workers.get(workerKey);
+  if (!worker || !worker.isAlive()) {
+    const bin = ensureMetalBinary();
+    worker = new WarmMetalStageWorker({ bin, atlas, width, height });
+    state.workers.set(workerKey, worker);
+    while (state.workers.size > MAX_WARM_WORKERS) {
+      const oldestKey = state.workers.keys().next().value as string;
+      state.workers.get(oldestKey)?.close();
+      state.workers.delete(oldestKey);
     }
+  }
 
-    // Synthesize audio once per unique audio content key (music choice and effect plan included).
-    const soundAssets = loadCinemaSoundAssets(timeline);
-    const audioKey = keyOf({
-      v: "cinema-audio-2",
-      music: soundAssets.music.source === "library" ? { ...soundAssets.music.choice, sha256: soundAssets.music.item.sha256 } : soundAssets.music,
-      effects: soundAssets.effects,
-      score: manifest.score,
-      audioCues: timeline.audioCues,
-      edits: timeline.edits,
-      words,
-      durationSec: timeline.durationSec,
-    });
-    let audioPath = audioFiles.get(audioKey) ?? null;
-    if (!audioPath || !fs.existsSync(audioPath)) {
-      const stemsDir = path.join(rootDir, "audio", audioKey);
-      const audioMetrics = renderCinemaSoundtrack(timeline, narrationMono, sampleRate, stemsDir, soundAssets);
-      audioPath = audioMetrics.stems.masterPath;
-      audioFiles.set(audioKey, audioPath);
-    }
+  const rgba = await worker.render(packed);
+  return { rgba, backend: "metal" };
+}
 
-    const info: Extract<PreviewSessionInfo, { supported: true }> = {
-      supported: true,
-      session: sessionId,
-      film: film.id,
-      format,
-      width: manifest.width,
-      height: manifest.height,
-      fps: timeline.fps,
-      durationFrames: timeline.frameCount,
-      audio: audioKey,
-    };
+// Returns true when a film should be previewed through the Cinema optical engine instead of the legacy canvas worker.
+function isCinemaFilm(film: Film, format: NativeFormat): boolean {
+  if (film.cinema?.manifest || (format === "reel" && film.cinema?.reelManifest)) return true;
+  return fs.existsSync(cinemaInputs(film.id, format).manifestPath);
+}
 
-    const session: CinemaSession = {
-      manifest,
-      timeline,
-      scene,
-      atlas,
-      atlasKey,
-      previewWidth,
-      previewHeight,
-      holdFrames,
-      info,
-    };
-    sessions.set(sessionId, session);
-    while (sessions.size > MAX_CINEMA_SESSIONS) {
-      const oldest = sessions.keys().next().value as string;
-      sessions.delete(oldest);
-    }
+// Synthesizes and caches audio once per unique audio content key (music choice and effect plan included).
+function ensureSessionAudio(
+  state: CinemaPreviewState,
+  manifest: CinemaManifest,
+  timeline: ResolvedCinemaTimeline,
+  words: TimedWord[],
+  narrationMono: Float32Array,
+  sampleRate: number,
+): string {
+  const soundAssets = loadCinemaSoundAssets(timeline);
+  const audioKey = keyOf({
+    v: "cinema-audio-2",
+    music: soundAssets.music.source === "library" ? { ...soundAssets.music.choice, sha256: soundAssets.music.item.sha256 } : soundAssets.music,
+    effects: soundAssets.effects,
+    score: manifest.score,
+    audioCues: timeline.audioCues,
+    edits: timeline.edits,
+    words,
+    durationSec: timeline.durationSec,
+  });
+  let audioPath = state.audioFiles.get(audioKey) ?? null;
+  if (!audioPath || !fs.existsSync(audioPath)) {
+    const stemsDir = path.join(state.rootDir, "audio", audioKey);
+    const audioMetrics = renderCinemaSoundtrack(timeline, narrationMono, sampleRate, stemsDir, soundAssets);
+    audioPath = audioMetrics.stems.masterPath;
+    state.audioFiles.set(audioKey, audioPath);
+  }
+  return audioKey;
+}
 
-    return info;
-  };
-
-  // Renders one frame of an open Cinema preview session as PNG (even when playback asks for scaled width).
-  const frame = async (sessionId: string, frameIndex: number, encoding: FrameEncoding): Promise<PreviewFrame> => {
-    const session = sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Cinema preview session "${sessionId}" expired.`);
-    }
-    const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
-    const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
-    const packed = buildPackedFrames(session.timeline, session.scene, session.atlas, [clamped], session.holdFrames).frames[0];
-
-    const { rgba } = await renderOneRgba(
-      packed,
-      session.atlas,
-      session.atlasKey,
-      session.previewWidth,
-      session.previewHeight,
-    );
-
-    const outW =
-      encoding.width && encoding.width < session.previewWidth
-        ? Math.max(64, Math.round(encoding.width))
-        : session.previewWidth;
-    const outH =
-      outW === session.previewWidth
-        ? session.previewHeight
-        : Math.max(64, Math.round((outW * session.previewHeight) / session.previewWidth));
-    const scaled = scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH);
-    const pngBytes = encodeRawPng(outW, outH, scaled, 4, 1);
-
-    const captions =
-      ctx.activeCaption && packed.captionRect
-        ? [
-            {
-              left: packed.captionRect.x,
-              top: packed.captionRect.y,
-              right: packed.captionRect.x + packed.captionRect.width,
-              bottom: packed.captionRect.y + packed.captionRect.height,
-              phraseStartFrame: ctx.activeCaption.startFrame,
-              phraseEndFrame: ctx.activeCaption.endFrame,
-              text: ctx.activeCaption.text,
-              opacity: 1,
-              words: [],
-            },
-          ]
-        : [];
-
+// Opens or reuses a Cinema preview session compatible with Studio's FilmPreviewCanvas contract.
+async function openCinemaSession(
+  state: CinemaPreviewState,
+  film: Film,
+  format: NativeFormat,
+  opts?: { refresh?: string },
+): Promise<PreviewSessionInfo> {
+  const resolved = resolveManifestAndWords(film.id, format, film);
+  if (!resolved) {
     return {
-      bytes: pngBytes,
-      contentType: "image/png",
-      frame: clamped,
-      width: outW,
-      height: outH,
-      captions,
+      supported: false,
+      kind: "unsupported",
+      reasons: [`No Cinema manifest found for "${film.id}" (${format}).`],
     };
+  }
+
+  const { manifest, manifestPath, words, narrationMono, sampleRate } = resolved;
+  const { scene, sceneHash, timeline, atlas, atlasKey } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
+  const { width: previewWidth, height: previewHeight } = previewDimensions(manifest);
+
+  const holdFrames = filmHoldFrames(film.id);
+  const sessionId = keyOf({
+    v: "cinema-preview-1",
+    slug: film.id,
+    format,
+    sceneHash,
+    manifest,
+    words,
+    refresh: opts?.refresh ?? null,
+    ...(holdFrames > 1 ? { holdFrames } : {}),
+  });
+
+  const existing = state.sessions.get(sessionId);
+  if (existing) {
+    state.sessions.delete(sessionId);
+    state.sessions.set(sessionId, existing);
+    return existing.info;
+  }
+
+  const audioKey = ensureSessionAudio(state, manifest, timeline, words, narrationMono, sampleRate);
+  const info: Extract<PreviewSessionInfo, { supported: true }> = {
+    supported: true,
+    session: sessionId,
+    film: film.id,
+    format,
+    width: manifest.width,
+    height: manifest.height,
+    fps: timeline.fps,
+    durationFrames: timeline.frameCount,
+    audio: audioKey,
   };
 
-  // Renders a contiguous playback batch of Cinema frames using the warm worker.
-  const frames = async (
-    sessionId: string,
-    indices: number[],
-    encoding: FrameEncoding,
-  ): Promise<PreviewFrame[]> => {
-    const out: PreviewFrame[] = [];
-    for (const idx of indices) {
-      out.push(await frame(sessionId, idx, encoding));
-    }
-    return out;
+  const session: CinemaSession = {
+    manifest,
+    timeline,
+    scene,
+    atlas,
+    atlasKey,
+    previewWidth,
+    previewHeight,
+    holdFrames,
+    info,
   };
+  state.sessions.set(sessionId, session);
+  while (state.sessions.size > MAX_CINEMA_SESSIONS) {
+    const oldest = state.sessions.keys().next().value as string;
+    state.sessions.delete(oldest);
+  }
 
-  // Returns the local WAV path for a Cinema preview session audio key.
-  const audio = (key: string): string | null => {
-    const found = audioFiles.get(key);
-    return found && fs.existsSync(found) ? found : null;
+  return info;
+}
+
+// Renders one frame of an open Cinema preview session as PNG (even when playback asks for scaled width).
+async function renderSessionFrame(
+  state: CinemaPreviewState,
+  sessionId: string,
+  frameIndex: number,
+  encoding: FrameEncoding,
+): Promise<PreviewFrame> {
+  const session = state.sessions.get(sessionId);
+  if (!session) {
+    throw new Error(`Cinema preview session "${sessionId}" expired.`);
+  }
+  const clamped = Math.max(0, Math.min(session.timeline.frameCount - 1, Math.round(frameIndex)));
+  const ctx = heldFrameContext(session.timeline, clamped, session.holdFrames);
+  const packed = buildPackedFrames(session.timeline, session.scene, session.atlas, [clamped], session.holdFrames).frames[0];
+
+  const { rgba } = await renderOneRgba(
+    state,
+    packed,
+    session.atlas,
+    session.atlasKey,
+    session.previewWidth,
+    session.previewHeight,
+  );
+
+  const outW =
+    encoding.width && encoding.width < session.previewWidth
+      ? Math.max(64, Math.round(encoding.width))
+      : session.previewWidth;
+  const outH =
+    outW === session.previewWidth
+      ? session.previewHeight
+      : Math.max(64, Math.round((outW * session.previewHeight) / session.previewWidth));
+  const scaled = scaleRgba(rgba, session.previewWidth, session.previewHeight, outW, outH);
+  const pngBytes = encodeRawPng(outW, outH, scaled, 4, 1);
+
+  const captions =
+    ctx.activeCaption && packed.captionRect
+      ? [
+          {
+            left: packed.captionRect.x,
+            top: packed.captionRect.y,
+            right: packed.captionRect.x + packed.captionRect.width,
+            bottom: packed.captionRect.y + packed.captionRect.height,
+            phraseStartFrame: ctx.activeCaption.startFrame,
+            phraseEndFrame: ctx.activeCaption.endFrame,
+            text: ctx.activeCaption.text,
+            opacity: 1,
+            words: [],
+          },
+        ]
+      : [];
+
+  return {
+    bytes: pngBytes,
+    contentType: "image/png",
+    frame: clamped,
+    width: outW,
+    height: outH,
+    captions,
   };
+}
 
-  // Returns the full Cinema project snapshot for Studio's Shot Inspector and Style Scout.
-  const inspectProject = async (
-    slug: string,
-    format: NativeFormat,
-    film?: Film,
-    manifestOverride?: unknown,
-  ): Promise<CinemaProjectSnapshot> => {
-    const resolved = resolveManifestAndWords(slug, format, film, manifestOverride);
-    if (!resolved) {
-      return {
-        available: false,
-        slug,
-        format,
-        manifest: null,
-        lookPreset: film?.cinema?.lookPreset ?? null,
-        timeline: null,
-        hudCheck: null,
-      };
-    }
+// Renders a contiguous playback batch of Cinema frames using the warm worker.
+async function renderSessionFrames(
+  state: CinemaPreviewState,
+  sessionId: string,
+  indices: number[],
+  encoding: FrameEncoding,
+): Promise<PreviewFrame[]> {
+  const out: PreviewFrame[] = [];
+  for (const idx of indices) {
+    out.push(await renderSessionFrame(state, sessionId, idx, encoding));
+  }
+  return out;
+}
 
-    const { manifestPath, manifest, words } = resolved;
-    const { scene, timeline, atlas } = await loadScene(manifestPath, manifest, words);
-    const { captionRects, focalRects } = buildPackedFrames(
-      timeline,
-      scene,
-      atlas,
-      Array.from({ length: timeline.frameCount }, (_, i) => i),
-    );
-    const hudCheck = checkHud(manifest, captionRects, focalRects);
+// Formats a resolved Cinema timeline into the inspection snapshot consumed by Studio's Shot Inspector.
+function buildTimelineSnapshot(
+  manifest: CinemaManifest,
+  timeline: ResolvedCinemaTimeline,
+): NonNullable<CinemaProjectSnapshot["timeline"]> {
+  return {
+    fps: timeline.fps,
+    width: manifest.width,
+    height: manifest.height,
+    frameCount: timeline.frameCount,
+    durationSec: timeline.durationSec,
+    shots: timeline.shots.map((s) => ({
+      id: s.id,
+      index: s.index,
+      ground: s.manifest.ground,
+      cameraIntent: s.manifest.cameraIntent,
+      subject: s.manifest.subject,
+      flashOnCut: s.manifest.flashOnCut,
+      startSec: Number(s.startSec.toFixed(3)),
+      endSec: Number(s.endSec.toFixed(3)),
+      durationSec: Number(s.durationSec.toFixed(3)),
+      startFrame: s.startFrame,
+      endFrame: s.endFrame,
+      startCue: s.manifest.startCue,
+    })),
+    captions: timeline.captions.map((c) => ({
+      id: c.id,
+      text: c.text,
+      startSec: Number(c.startSec.toFixed(3)),
+      endSec: Number(c.endSec.toFixed(3)),
+      startFrame: c.startFrame,
+      endFrame: c.endFrame,
+    })),
+    audioCues: timeline.audioCues.map((a) => ({
+      id: a.id,
+      kind: a.kind,
+      timeSec: Number(a.timeSec.toFixed(3)),
+      frame: a.frame,
+      gain: a.gain,
+      pan: a.pan,
+    })),
+  };
+}
 
+// Returns the full Cinema project snapshot for Studio's Shot Inspector and Style Scout.
+async function inspectCinemaProject(
+  state: CinemaPreviewState,
+  slug: string,
+  format: NativeFormat,
+  film?: Film,
+  manifestOverride?: unknown,
+): Promise<CinemaProjectSnapshot> {
+  const resolved = resolveManifestAndWords(slug, format, film, manifestOverride);
+  if (!resolved) {
     return {
-      available: true,
+      available: false,
       slug,
       format,
-      manifest,
+      manifest: null,
       lookPreset: film?.cinema?.lookPreset ?? null,
-      timeline: {
-        fps: timeline.fps,
-        width: manifest.width,
-        height: manifest.height,
-        frameCount: timeline.frameCount,
-        durationSec: timeline.durationSec,
-        shots: timeline.shots.map((s) => ({
-          id: s.id,
-          index: s.index,
-          ground: s.manifest.ground,
-          cameraIntent: s.manifest.cameraIntent,
-          subject: s.manifest.subject,
-          flashOnCut: s.manifest.flashOnCut,
-          startSec: Number(s.startSec.toFixed(3)),
-          endSec: Number(s.endSec.toFixed(3)),
-          durationSec: Number(s.durationSec.toFixed(3)),
-          startFrame: s.startFrame,
-          endFrame: s.endFrame,
-          startCue: s.manifest.startCue,
-        })),
-        captions: timeline.captions.map((c) => ({
-          id: c.id,
-          text: c.text,
-          startSec: Number(c.startSec.toFixed(3)),
-          endSec: Number(c.endSec.toFixed(3)),
-          startFrame: c.startFrame,
-          endFrame: c.endFrame,
-        })),
-        audioCues: timeline.audioCues.map((a) => ({
-          id: a.id,
-          kind: a.kind,
-          timeSec: Number(a.timeSec.toFixed(3)),
-          frame: a.frame,
-          gain: a.gain,
-          pan: a.pan,
-        })),
-      },
-      hudCheck,
+      timeline: null,
+      hudCheck: null,
     };
-  };
+  }
 
-  // Persists a validated Cinema manifest to its package location (cinema/manifest.json or reel/cinema/manifest.json).
-  const saveManifest = (slug: string, format: NativeFormat, rawManifest: unknown): { manifestPath: string; manifest: CinemaManifest } => {
-    const manifest = parseCinemaManifest(rawManifest);
-    const inputs = cinemaInputs(slug, format);
-    fs.mkdirSync(path.dirname(inputs.manifestPath), { recursive: true });
-    fs.writeFileSync(inputs.manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-    return { manifestPath: inputs.manifestPath, manifest };
-  };
+  const { manifestPath, manifest, words } = resolved;
+  const { scene, timeline, atlas } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
+  const { captionRects, focalRects } = buildPackedFrames(
+    timeline,
+    scene,
+    atlas,
+    Array.from({ length: timeline.frameCount }, (_, i) => i),
+  );
+  const hudCheck = checkHud(manifest, captionRects, focalRects);
 
-  // Re-renders one named shot cleanly to a fast preview MP4 clip and returns its served key and timing metrics.
-  const renderShotPreview = async (
-    slug: string,
-    format: NativeFormat,
-    shotId: string,
-    manifestOverride?: unknown,
-  ): Promise<{
-    key: string;
-    url: string;
-    shotId: string;
-    startFrame: number;
-    endFrame: number;
-    frameCount: number;
-    renderMs: number;
-    backend: "metal" | "software";
-  }> => {
-    const resolved = resolveManifestAndWords(slug, format, undefined, manifestOverride);
-    if (!resolved) {
-      throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
+  return {
+    available: true,
+    slug,
+    format,
+    manifest,
+    lookPreset: film?.cinema?.lookPreset ?? null,
+    timeline: buildTimelineSnapshot(manifest, timeline),
+    hudCheck,
+  };
+}
+
+// Persists a validated Cinema manifest to its package location (cinema/manifest.json or reel/cinema/manifest.json).
+function saveCinemaManifest(
+  slug: string,
+  format: NativeFormat,
+  rawManifest: unknown,
+): { manifestPath: string; manifest: CinemaManifest } {
+  const manifest = parseCinemaManifest(rawManifest);
+  const inputs = cinemaInputs(slug, format);
+  fs.mkdirSync(path.dirname(inputs.manifestPath), { recursive: true });
+  fs.writeFileSync(inputs.manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  return { manifestPath: inputs.manifestPath, manifest };
+}
+
+// Re-renders one named shot cleanly to a fast preview MP4 clip and returns its served key and timing metrics.
+async function renderCinemaShotPreview(
+  state: CinemaPreviewState,
+  slug: string,
+  format: NativeFormat,
+  shotId: string,
+  manifestOverride?: unknown,
+): Promise<{
+  key: string;
+  url: string;
+  shotId: string;
+  startFrame: number;
+  endFrame: number;
+  frameCount: number;
+  renderMs: number;
+  backend: "metal" | "software";
+}> {
+  const resolved = resolveManifestAndWords(slug, format, undefined, manifestOverride);
+  if (!resolved) {
+    throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
+  }
+  const { program: sceneProgram, hash: sceneHash } = await loadCinemaScene(
+    resolved.manifestPath,
+    resolved.manifest.scene,
+  );
+  const holdFrames = filmHoldFrames(slug);
+  const pauses = savedProductionControls(slug)?.pauses;
+  const key = keyOf({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
+  const outDir = path.join(state.rootDir, "shots", key);
+  fs.mkdirSync(outDir, { recursive: true });
+  const tmpManifestPath = path.join(outDir, "manifest.json");
+  const tmpWordsPath = path.join(outDir, "words.json");
+  fs.writeFileSync(tmpManifestPath, JSON.stringify(resolved.manifest, null, 2), "utf8");
+  // The clip re-times the source words and the recording together, as the film does; re-timed words with the raw recording drift apart.
+  fs.writeFileSync(tmpWordsPath, JSON.stringify({ words: resolved.sourceWords }, null, 2), "utf8");
+
+  const inputs = cinemaInputs(slug, format);
+  const { width, height } = previewDimensions(resolved.manifest);
+  const res = await renderCinemaShot({
+    sceneProgram,
+    manifestPath: tmpManifestPath,
+    shotId,
+    wordsPath: tmpWordsPath,
+    narrationWavPath: fs.existsSync(inputs.narrationWavPath) ? inputs.narrationWavPath : undefined,
+    outDir,
+    width,
+    height,
+    holdFrames,
+    ...(pauses ? { pauses } : {}),
+  });
+  state.shotClips.set(key, res.mp4Path);
+  while (state.shotClips.size > MAX_SHOT_CLIPS) {
+    const oldest = state.shotClips.keys().next().value as string;
+    state.shotClips.delete(oldest);
+  }
+  return {
+    key,
+    url: `/api/cinema/shot-clip?key=${key}`,
+    shotId: res.shotId,
+    startFrame: res.startFrame,
+    endFrame: res.endFrame,
+    frameCount: res.frameCount,
+    renderMs: res.renderMetrics.totalRenderMs,
+    backend: res.renderMetrics.backend,
+  };
+}
+
+// Renders one preset's three Style Scout thumbnail frames and checks HUD safety for that variant.
+async function renderLookTestCard(
+  state: CinemaPreviewState,
+  manifest: CinemaManifest,
+  words: TimedWord[],
+  scene: CinemaSceneProgram,
+  atlas: BuiltAtlas,
+  atlasKey: string,
+  preset: CinemaLookPreset,
+  slotDefs: LookTestSlot[],
+  thumbW: number,
+  thumbH: number,
+): Promise<{ card: CinemaLookTestCard; backend: "metal" | "software" }> {
+  const variant = applyLookPresetToManifest(manifest, preset);
+  const variantTl = resolveCinemaTimeline(variant, words);
+  const sampleFrames: CinemaLookTestCard["frames"] = [];
+  const captionRects: Array<{ id: string; rect: ScreenRect }> = [];
+  const focalRects: Array<{ id: string; rect: ScreenRect }> = [];
+  let backend: "metal" | "software" = "software";
+
+  for (const slotDef of slotDefs) {
+    const frameIdx = Math.max(0, Math.min(variantTl.frameCount - 1, Math.round(slotDef.sec * variantTl.fps)));
+    const ctx = resolveFrameContext(variantTl, frameIdx);
+    const packed = buildPackedFrames(variantTl, scene, atlas, [frameIdx]).frames[0];
+    if (ctx.activeCaption && packed.captionRect) {
+      captionRects.push({ id: ctx.activeCaption.id, rect: packed.captionRect });
     }
-    const { program: sceneProgram, hash: sceneHash } = await loadCinemaScene(
-      resolved.manifestPath,
-      resolved.manifest.scene,
-    );
-    const holdFrames = filmHoldFrames(slug);
-    const pauses = savedProductionControls(slug)?.pauses;
-    const key = keyOf({ slug, format, shotId, sceneHash, manifest: resolved.manifest, ...(holdFrames > 1 ? { holdFrames } : {}), ...(pauses ? { pauses } : {}) });
-    const outDir = path.join(rootDir, "shots", key);
-    fs.mkdirSync(outDir, { recursive: true });
-    const tmpManifestPath = path.join(outDir, "manifest.json");
-    const tmpWordsPath = path.join(outDir, "words.json");
-    fs.writeFileSync(tmpManifestPath, JSON.stringify(resolved.manifest, null, 2), "utf8");
-    // The clip re-times the source words and the recording together, as the film does; re-timed words with the raw recording drift apart.
-    fs.writeFileSync(tmpWordsPath, JSON.stringify({ words: resolved.sourceWords }, null, 2), "utf8");
+    if (packed.focalRect) {
+      focalRects.push({ id: ctx.shot.id, rect: packed.focalRect });
+    }
 
-    const inputs = cinemaInputs(slug, format);
-    const width = resolved.manifest.width >= 1080 ? Math.round(resolved.manifest.width / 2) : resolved.manifest.width;
-    const height = resolved.manifest.height >= 1080 ? Math.round(resolved.manifest.height / 2) : resolved.manifest.height;
-    const res = await renderCinemaShot({
-      sceneProgram,
-      manifestPath: tmpManifestPath,
-      shotId,
-      wordsPath: tmpWordsPath,
-      narrationWavPath: fs.existsSync(inputs.narrationWavPath) ? inputs.narrationWavPath : undefined,
-      outDir,
-      width,
-      height,
-      holdFrames,
-      ...(pauses ? { pauses } : {}),
+    const rendered = await renderOneRgba(state, packed, atlas, atlasKey, thumbW, thumbH);
+    backend = rendered.backend;
+    const png = encodeRawPng(thumbW, thumbH, rendered.rgba, 4, 1);
+    sampleFrames.push({
+      slot: slotDef.slot,
+      label: slotDef.label,
+      timeSec: Number((frameIdx / variantTl.fps).toFixed(2)),
+      frame: frameIdx,
+      dataUrl: `data:image/png;base64,${png.toString("base64")}`,
     });
-    shotClips.set(key, res.mp4Path);
-    while (shotClips.size > MAX_SHOT_CLIPS) {
-      const oldest = shotClips.keys().next().value as string;
-      shotClips.delete(oldest);
-    }
-    return {
-      key,
-      url: `/api/cinema/shot-clip?key=${key}`,
-      shotId: res.shotId,
-      startFrame: res.startFrame,
-      endFrame: res.endFrame,
-      frameCount: res.frameCount,
-      renderMs: res.renderMetrics.totalRenderMs,
-      backend: res.renderMetrics.backend,
-    };
+  }
+
+  const hud = evaluateHudSafety(variant.width, variant.height, captionRects, focalRects);
+  return {
+    card: {
+      preset,
+      hudPassed: hud.passed,
+      captionCollisions: hud.captionCollisions,
+      frames: sampleFrames,
+    },
+    backend,
   };
+}
 
-  // Generates 3 side-by-side 5-second Style Scout look tests with real Metal frames for comparison and selection.
-  const generateLookTests = async (
-    slug: string,
-    format: NativeFormat,
-    manifestOverride?: unknown,
-  ): Promise<{ cards: CinemaLookTestCard[]; totalMs: number; backend: "metal" | "software" }> => {
-    const t0 = performance.now();
-    const resolved = resolveManifestAndWords(slug, format, undefined, manifestOverride);
-    if (!resolved) {
-      throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
-    }
-    const { manifest, manifestPath, words } = resolved;
-    const { scene, timeline: baseTimeline, atlas, atlasKey } = await loadScene(manifestPath, manifest, words);
+// Generates 3 side-by-side 5-second Style Scout look tests with real Metal frames for comparison and selection.
+async function generateCinemaLookTests(
+  state: CinemaPreviewState,
+  slug: string,
+  format: NativeFormat,
+  manifestOverride?: unknown,
+): Promise<{ cards: CinemaLookTestCard[]; totalMs: number; backend: "metal" | "software" }> {
+  const t0 = performance.now();
+  const resolved = resolveManifestAndWords(slug, format, undefined, manifestOverride);
+  if (!resolved) {
+    throw new Error(`No Cinema manifest available for "${slug}" (${format}).`);
+  }
+  const { manifest, manifestPath, words } = resolved;
+  const { scene, timeline: baseTimeline, atlas, atlasKey } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
 
-    const isWide = manifest.width > manifest.height;
-    const thumbW = isWide ? 480 : 270;
-    const thumbH = isWide ? 270 : 480;
+  const isWide = manifest.width > manifest.height;
+  const thumbW = isWide ? 480 : 270;
+  const thumbH = isWide ? 270 : 480;
 
-    // Pick 3 representative beats spanning the opening 5 seconds (opening, mid-action, 5s payoff).
-    const maxSec = Math.min(baseTimeline.durationSec - 0.1, 5.0);
-    const slotDefs = [
-      { slot: 0, label: "0.9s Opening", sec: Math.min(maxSec, 0.9) },
-      { slot: 1, label: "2.8s Mechanism", sec: Math.min(maxSec, 2.8) },
-      { slot: 2, label: "4.6s Payoff", sec: Math.min(maxSec, Math.max(0.2, baseTimeline.shots.length >= 4 ? baseTimeline.shots[3].startSec + 0.72 : 4.6)) },
-    ];
+  // Pick 3 representative beats spanning the opening 5 seconds (opening, mid-action, 5s payoff).
+  const maxSec = Math.min(baseTimeline.durationSec - 0.1, 5.0);
+  const slotDefs: LookTestSlot[] = [
+    { slot: 0, label: "0.9s Opening", sec: Math.min(maxSec, 0.9) },
+    { slot: 1, label: "2.8s Mechanism", sec: Math.min(maxSec, 2.8) },
+    { slot: 2, label: "4.6s Payoff", sec: Math.min(maxSec, Math.max(0.2, baseTimeline.shots.length >= 4 ? baseTimeline.shots[3].startSec + 0.72 : 4.6)) },
+  ];
 
-    let usedBackend: "metal" | "software" = "software";
-    const cards: CinemaLookTestCard[] = [];
+  let usedBackend: "metal" | "software" = "software";
+  const cards: CinemaLookTestCard[] = [];
+  for (const preset of CINEMA_LOOK_PRESETS) {
+    const rendered = await renderLookTestCard(state, manifest, words, scene, atlas, atlasKey, preset, slotDefs, thumbW, thumbH);
+    usedBackend = rendered.backend;
+    cards.push(rendered.card);
+  }
 
-    for (const preset of CINEMA_LOOK_PRESETS) {
-      const variant = applyLookPresetToManifest(manifest, preset);
-      const variantTl = resolveCinemaTimeline(variant, words);
-      const sampleFrames: CinemaLookTestCard["frames"] = [];
-      const captionRects: Array<{ id: string; rect: ScreenRect }> = [];
-      const focalRects: Array<{ id: string; rect: ScreenRect }> = [];
-
-      for (const slotDef of slotDefs) {
-        const frameIdx = Math.max(0, Math.min(variantTl.frameCount - 1, Math.round(slotDef.sec * variantTl.fps)));
-        const ctx = resolveFrameContext(variantTl, frameIdx);
-        const packed = buildPackedFrames(variantTl, scene, atlas, [frameIdx]).frames[0];
-        if (ctx.activeCaption && packed.captionRect) {
-          captionRects.push({ id: ctx.activeCaption.id, rect: packed.captionRect });
-        }
-        if (packed.focalRect) {
-          focalRects.push({ id: ctx.shot.id, rect: packed.focalRect });
-        }
-
-        const rendered = await renderOneRgba(packed, atlas, atlasKey, thumbW, thumbH);
-        usedBackend = rendered.backend;
-        const png = encodeRawPng(thumbW, thumbH, rendered.rgba, 4, 1);
-        sampleFrames.push({
-          slot: slotDef.slot,
-          label: slotDef.label,
-          timeSec: Number((frameIdx / variantTl.fps).toFixed(2)),
-          frame: frameIdx,
-          dataUrl: `data:image/png;base64,${png.toString("base64")}`,
-        });
-      }
-
-      const hud = evaluateHudSafety(variant.width, variant.height, captionRects, focalRects);
-      cards.push({
-        preset,
-        hudPassed: hud.passed,
-        captionCollisions: hud.captionCollisions,
-        frames: sampleFrames,
-      });
-    }
-
-    return {
-      cards,
-      totalMs: Number((performance.now() - t0).toFixed(1)),
-      backend: usedBackend,
-    };
+  return {
+    cards,
+    totalMs: Number((performance.now() - t0).toFixed(1)),
+    backend: usedBackend,
   };
+}
 
-  // Returns the local MP4 file path for a rendered single-shot preview clip key.
-  const shotClip = (key: string): string | null => {
-    const found = shotClips.get(key);
-    return found && fs.existsSync(found) ? found : null;
-  };
+// Stops all warm Metal worker processes and cleans up temporary preview artifacts.
+function closeCinemaPreviewState(state: CinemaPreviewState): void {
+  for (const worker of state.workers.values()) {
+    worker.close();
+  }
+  state.workers.clear();
+  state.sessions.clear();
+  fs.rmSync(state.rootDir, { recursive: true, force: true });
+}
 
-  // Stops all warm Metal worker processes and cleans up temporary preview artifacts.
-  const close = (): void => {
-    for (const worker of workers.values()) {
-      worker.close();
-    }
-    workers.clear();
-    sessions.clear();
-    fs.rmSync(rootDir, { recursive: true, force: true });
+// Creates a reusable Cinema preview engine managing warm Metal workers, sessions, audio stems, and shot clips.
+export function createCinemaPreviewEngine() {
+  const state: CinemaPreviewState = {
+    rootDir: fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-preview-")),
+    sessions: new Map<string, CinemaSession>(),
+    audioFiles: new Map<string, string>(),
+    shotClips: new Map<string, string>(),
+    workers: new Map<string, WarmMetalStageWorker>(),
+    atlases: new Map<string, BuiltAtlas>(),
+    softwareAtlases: new Map<string, SoftwareAtlas>(),
   };
 
   return {
     isCinemaFilm,
-    hasSession: (id: string) => sessions.has(id),
-    openSession,
-    frame,
-    frames,
-    audio,
-    inspectProject,
-    saveManifest,
-    renderShotPreview,
-    generateLookTests,
-    shotClip,
-    close,
+    hasSession: (id: string) => state.sessions.has(id),
+    openSession: (film: Film, format: NativeFormat, opts?: { refresh?: string }) => openCinemaSession(state, film, format, opts),
+    frame: (sessionId: string, frameIndex: number, encoding: FrameEncoding) => renderSessionFrame(state, sessionId, frameIndex, encoding),
+    frames: (sessionId: string, indices: number[], encoding: FrameEncoding) => renderSessionFrames(state, sessionId, indices, encoding),
+    audio: (key: string) => existingFilePath(state.audioFiles, key),
+    inspectProject: (slug: string, format: NativeFormat, film?: Film, manifestOverride?: unknown) =>
+      inspectCinemaProject(state, slug, format, film, manifestOverride),
+    saveManifest: saveCinemaManifest,
+    renderShotPreview: (slug: string, format: NativeFormat, shotId: string, manifestOverride?: unknown) =>
+      renderCinemaShotPreview(state, slug, format, shotId, manifestOverride),
+    generateLookTests: (slug: string, format: NativeFormat, manifestOverride?: unknown) =>
+      generateCinemaLookTests(state, slug, format, manifestOverride),
+    shotClip: (key: string) => existingFilePath(state.shotClips, key),
+    close: () => closeCinemaPreviewState(state),
   };
 }
 
