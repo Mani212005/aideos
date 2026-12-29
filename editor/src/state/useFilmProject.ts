@@ -18,7 +18,6 @@ import { buildTimeline, totalFrames } from "../../../src/dl/camera";
 import { validateFilmAudioAndAssets } from "../../../src/dl/validateFilm";
 import type { NoteTone, ToastMessage } from "../components/ui";
 import {
-  baseRevision,
   hasUnsavedEdits,
   initialSyncState,
   transition,
@@ -27,27 +26,17 @@ import {
   type SyncState,
   type Transition,
 } from "./filmSyncMachine";
-import { FilmReadError, fetchFilm, persistFilm, saveBody } from "./filmRequests";
+import { FilmReadError, fetchFilm } from "./filmRequests";
 import { sameFilmContent, useFilmHistory, type ChatEdit, type HistoryEntry } from "./useFilmHistory";
+import { useFilmSaving, type SaveFilmOptions, type SaveOutcome } from "./useFilmSaving";
 import { useFilmStream } from "./useFilmStream";
 import { useToasts } from "./useToasts";
 
-export type { HistoryEntry };
-
-/** Quiet period after the last edit before the film is autosaved. */
-const AUTOSAVE_DELAY_MS = 900;
+export type { HistoryEntry, SaveFilmOptions, SaveOutcome };
 
 export interface ProjectValidation {
   ok: boolean;
   message: string;
-}
-
-/** The result of asking the project to save a film: saved, or why not. */
-export type SaveOutcome = { ok: true } | { ok: false; reason: string };
-
-/** How saveFilm treats a film: `savedAs` names the revision a server route already wrote it at. */
-export interface SaveFilmOptions {
-  savedAs?: { rev: string; order: number };
 }
 
 /** A film that changed on disk while the studio held edits of its own, kept beside the studio's version. */
@@ -101,9 +90,6 @@ export interface FilmProject {
   dismissToast: (id: number) => void;
 }
 
-/** The most a browser sends for a page that is already closing (64 KiB for all such requests together). */
-const CLOSING_SAVE_MAX_BYTES = 60_000;
-
 /** The film a link names (`?film=<id>`), or null. */
 function linkedFilm(): string | null {
   return new URLSearchParams(window.location.search).get("film");
@@ -140,7 +126,6 @@ async function rememberActiveFilm(id: string, readOnly: boolean): Promise<void> 
 /** Project-wide editor state: the open film, its history, persistence and status messages. */
 export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
-  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const { toasts, notify, updateToast, dismissToast } = useToasts();
   const { history, historyRef, film, filmRef, undoing, writeHistory, pushHistory, applyRemoteFilm, setChatEdit } = useFilmHistory(initialFilm, notify);
 
@@ -149,8 +134,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const syncRef = useRef<SyncState<Film>>(initialSyncState<Film>());
   const [sync, setSync] = useState<SyncState<Film>>(syncRef.current);
   const loadSeq = useRef(0);
-  const saveSeq = useRef(0);
-  const inFlightSave = useRef<Promise<SaveOutcome> | null>(null);
 
   /** Run what a transition asks for: update the open film, or tell the user about a conflict. */
   const runEffects = useCallback(
@@ -209,81 +192,16 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     [dispatchSync, writeHistory],
   );
 
-  /** Send one film through the sync machine: one request in flight at a time, based on the revision it started from. */
-  const runSave = useCallback(
-    (announce: boolean, closing = false): Promise<SaveOutcome> => {
-      const target = filmRef.current;
-      const base = baseRevision(syncRef.current);
-      const seq = ++saveSeq.current;
-      const started = dispatchSync({ type: "save_started", seq });
-      if (started.rejected) return Promise.resolve({ ok: false, reason: started.rejected });
-      const run = (async (): Promise<SaveOutcome> => {
-        const res = await persistFilm(target, base, closing);
-        if (res.kind === "saved") {
-          dispatchSync({ type: "save_succeeded", seq, rev: res.rev, order: res.order });
-          setLastSavedAt(Date.now());
-          if (announce) notify("success", `Saved ${target.id}`);
-          return { ok: true };
-        }
-        if (res.kind === "conflict") {
-          const remote = { ...res.remote, sameAsLocal: sameFilmContent(filmRef.current, res.remote.film) };
-          dispatchSync({ type: "save_conflicted", seq, remote });
-          return { ok: false, reason: "The film was changed somewhere else; choose Keep mine or Use theirs." };
-        }
-        dispatchSync({ type: "save_failed", seq });
-        notify("danger", announce ? res.error : `Autosave failed: ${res.error}`);
-        return { ok: false, reason: res.error };
-      })();
-      inFlightSave.current = run;
-      void run.finally(() => {
-        if (inFlightSave.current === run) inFlightSave.current = null;
-      });
-      return run;
-    },
-    [dispatchSync, filmRef, notify],
-  );
-
-  /** Save the film the machine is ready to save, after any request in flight has settled. */
-  const saveWhenReady = useCallback(
-    async (announce: boolean): Promise<SaveOutcome> => {
-      if (readOnly) return { ok: false, reason: "This Studio is read-only." };
-      if (inFlightSave.current) await inFlightSave.current;
-      const phase = syncRef.current.phase;
-      if (phase === "conflict") {
-        const reason = "The film was changed somewhere else; choose Keep mine or Use theirs before saving.";
-        notify("danger", reason);
-        return { ok: false, reason };
-      }
-      if (phase === "loading") return { ok: false, reason: "The film is still loading." };
-      return runSave(announce);
-    },
-    [notify, readOnly, runSave],
-  );
-
-  /** Write the current film to disk through the dev server. */
-  const save = useCallback(async () => {
-    await saveWhenReady(true);
-  }, [saveWhenReady]);
-
-  /** Save edits whose last save failed, once the server can be reached again; a save refused for a conflict still needs the user's choice. */
-  const retryFailedSave = useCallback(() => {
-    if (syncRef.current.phase === "dirty" && syncRef.current.failed) void saveWhenReady(false);
-  }, [saveWhenReady]);
-
-  /** Commit a film (unless it is already the open one) and save exactly that film, or follow the revision a server route wrote it at. */
-  const saveFilm = useCallback(
-    async (next: Film, label: string, options: SaveFilmOptions = {}): Promise<SaveOutcome> => {
-      if (syncRef.current.phase === "loading") return { ok: false, reason: "The film is still loading." };
-      if (next !== filmRef.current && JSON.stringify(next) !== JSON.stringify(filmRef.current)) commit(next, label);
-      if (options.savedAs) {
-        dispatchSync({ type: "server_wrote", rev: options.savedAs.rev, order: options.savedAs.order });
-        setLastSavedAt(Date.now());
-        return { ok: true };
-      }
-      return saveWhenReady(false);
-    },
-    [commit, dispatchSync, filmRef, saveWhenReady],
-  );
+  const { lastSavedAt, save, retryFailedSave, saveFilm, settle, settleBeforeLeaving } = useFilmSaving({
+    film,
+    filmRef,
+    sync,
+    syncRef,
+    readOnly,
+    dispatchSync,
+    commit,
+    notify,
+  });
 
   /** Take the film from disk after the studio and another writer both changed it. */
   const takeTheirs = useCallback(() => {
@@ -294,14 +212,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
   const keepMine = useCallback(() => {
     dispatchSync({ type: "keep_mine" });
   }, [dispatchSync]);
-
-  /** Get every edit onto the disk; answers with why it is not there. */
-  const settle = useCallback(async (): Promise<string | null> => {
-    if (inFlightSave.current) await inFlightSave.current;
-    if (!hasUnsavedEdits(syncRef.current)) return null;
-    const saved = await saveWhenReady(false);
-    return saved.ok ? null : saved.reason;
-  }, [saveWhenReady]);
 
   const undoStep = useCallback<FilmProject["undoStep"]>(
     async (step) => {
@@ -362,20 +272,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     },
     [dispatchSync, notify, openFilmState],
   );
-
-  /** Get the open film into a state it can be left in: finish any save, save pending edits, and say why if it cannot. */
-  const settleBeforeLeaving = useCallback(async (): Promise<boolean> => {
-    if (inFlightSave.current) await inFlightSave.current;
-    if (syncRef.current.phase === "dirty") await saveWhenReady(false);
-    if (!hasUnsavedEdits(syncRef.current)) return true;
-    notify(
-      "danger",
-      syncRef.current.phase === "conflict"
-        ? "This film changed somewhere else: choose Keep mine or Use theirs before switching project."
-        : "Your latest edits are not saved yet: fix the save problem before switching project.",
-    );
-    return false;
-  }, [notify, saveWhenReady]);
 
   /** Load another project, replacing the open film and its history; unsaved edits are saved first, never dropped. */
   const selectFilm = useCallback(
@@ -466,36 +362,6 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
       live = false;
     };
   }, [dispatchSync, notify, openFilmState]);
-
-  // Autosave shortly after the film settles, so edits survive a reload without a manual save. A save
-  // that failed is not retried on a timer: the next edit, a manual save or the connection's return retries it.
-  useEffect(() => {
-    if (sync.phase !== "dirty" || sync.failed) return;
-    const timer = window.setTimeout(() => {
-      void saveWhenReady(false);
-    }, AUTOSAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [sync, film, saveWhenReady]);
-
-  // Edits not on disk yet exist only on this page. When it closes or reloads (Vite reloads it by itself when the Studio server
-  // comes back) a fresh edit is saved on the way out, and the browser asks first when that is not certain to work: the last
-  // save failed, one is still running, the film is in conflict or too large.
-  useEffect(() => {
-    if (readOnly) return;
-    const saveBeforeLeaving = (event: BeforeUnloadEvent) => {
-      const state = syncRef.current;
-      if (state.phase === "clean" || state.phase === "loading") return;
-      const fresh = state.phase === "dirty" && !state.failed;
-      if (fresh && new Blob([saveBody(filmRef.current, baseRevision(state))]).size <= CLOSING_SAVE_MAX_BYTES) void runSave(false, true);
-      else event.preventDefault();
-    };
-    window.addEventListener("online", retryFailedSave);
-    window.addEventListener("beforeunload", saveBeforeLeaving);
-    return () => {
-      window.removeEventListener("online", retryFailedSave);
-      window.removeEventListener("beforeunload", saveBeforeLeaving);
-    };
-  }, [filmRef, readOnly, retryFailedSave, runSave]);
 
   useFilmStream({
     filmId: film.id,
