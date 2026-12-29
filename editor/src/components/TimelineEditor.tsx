@@ -79,18 +79,10 @@ import {
 import { ClipBody, type ClipPointerMode } from "./timeline/ClipBody";
 import { LaneHeader } from "./timeline/LaneHeader";
 import { TimelineRuler } from "./timeline/TimelineRuler";
+import { useTimelineZoom } from "./timeline/useTimelineZoom";
 import { peaksUrl } from "./timeline/useAudioPeaks";
 import type { FilmComment } from "../../../backend/studioChat/types";
 import { formatFrameTimecode } from "../utils/time";
-
-/** Zoom bounds in pixels per second. */
-const MIN_PX_PER_SEC = 2;
-const MAX_PX_PER_SEC = 300;
-
-/** Bounds the zoom and rounds it to two decimal places. */
-function clampZoom(pxPerSec: number): number {
-  return Number(Math.max(MIN_PX_PER_SEC, Math.min(MAX_PX_PER_SEC, pxPerSec)).toFixed(2));
-}
 
 /** Snap threshold in screen pixels, so snapping feels identical at every zoom level. */
 const SNAP_TOLERANCE_PX = 10;
@@ -203,7 +195,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const dragRef = useRef<DragState>(IDLE_DRAG);
   const autoScrollRef = useRef<number | null>(null);
 
-  const [pxPerSec, setPxPerSec] = useState(28);
   const [tool, setTool] = useState<TimelineTool>("select");
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [rippleEnabled, setRippleEnabled] = useState(false);
@@ -216,6 +207,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   const playheadSec = currentFrame / fps;
   const timelineSec = Math.max(durationSec, api.contentEndSec, endCard?.endSec ?? 0) + RUNWAY_SEC;
+  const { pxPerSec, zoomBy, zoomToFit } = useTimelineZoom(scrollRef, timelineSec);
   const contentWidth = Math.max(viewport.width, timelineSec * pxPerSec);
 
   const selection = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
@@ -651,31 +643,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   ]);
 
   useEffect(() => stopAutoScroll, [stopAutoScroll]);
-
-  /** Zoom so the whole film fits the current viewport width. */
-  const zoomToFit = useCallback(() => {
-    const width = scrollRef.current?.clientWidth ?? 1200;
-    setPxPerSec(clampZoom((width - 24) / Math.max(1, timelineSec)));
-  }, [timelineSec]);
-
-  /** Zoom by a multiplicative step, keeping the playhead roughly under the cursor. */
-  const zoomBy = useCallback((factor: number) => {
-    setPxPerSec((prev) => clampZoom(prev * factor));
-  }, []);
-
-  // Ctrl or Cmd plus wheel zooms rather than scrolling, which is the NLE convention.
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    /** Intercept modifier-wheel to zoom the time axis instead of scrolling it. */
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12);
-    };
-    node.addEventListener("wheel", onWheel, { passive: false });
-    return () => node.removeEventListener("wheel", onWheel);
-  }, [zoomBy]);
 
   /**
    * Split the selected clip at the playhead. With nothing selected, split the topmost clip the
