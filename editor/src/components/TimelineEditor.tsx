@@ -60,10 +60,8 @@ import {
   type SnapTarget,
 } from "../../../backend/timeline/snap";
 import {
-  MIN_CLIP_DURATION,
   clipDuration,
   clipEndSec,
-  minClipDuration,
 } from "../../../backend/timeline/layer_engine";
 import type { LayeredTimelineApi } from "../state/useLayeredTimeline";
 import { sceneName } from "../utils/sceneName";
@@ -78,6 +76,7 @@ import {
 } from "./ui";
 import { ClipBody, type ClipPointerMode } from "./timeline/ClipBody";
 import { useTimelineKeys } from "./timeline/useTimelineKeys";
+import { useTimelineDrawing } from "./timeline/useTimelineDrawing";
 import { LaneHeader } from "./timeline/LaneHeader";
 import { useTimelineDrop } from "./timeline/useTimelineDrop";
 import { TimelineRuler } from "./timeline/TimelineRuler";
@@ -198,14 +197,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [rippleEnabled, setRippleEnabled] = useState(false);
   const [drag, setDrag] = useState<DragState>(IDLE_DRAG);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewport, setViewport] = useState({ left: 0, width: 1200 });
   const [selectedLaneId, setSelectedLaneId] = useState<string | null>(null);
   const playheadSec = currentFrame / fps;
   const timelineSec = Math.max(durationSec, api.contentEndSec, endCard?.endSec ?? 0) + RUNWAY_SEC;
   const { pxPerSec, zoomBy, zoomToFit } = useTimelineZoom(scrollRef, timelineSec);
-  const contentWidth = Math.max(viewport.width, timelineSec * pxPerSec);
-
   const selection = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
 
   const clipById = useMemo(() => {
@@ -218,24 +213,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     selectedClipIds.length > 0 ? clipById.get(selectedClipIds[0]) : undefined;
   const selectedMusicSection = primarySelected ? /^clip-music-section-(\d+)/.exec(primarySelected.id) : null;
 
-  // Track the horizontal viewport so only clips in view are rendered.
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    /** Cache the scroll offsets and viewport width used for virtualisation and auto-scroll. */
-    const sync = () => {
-      setScrollTop(node.scrollTop);
-      setViewport({ left: node.scrollLeft, width: node.clientWidth });
-    };
-    sync();
-    node.addEventListener("scroll", sync, { passive: true });
-    const observer = new ResizeObserver(sync);
-    observer.observe(node);
-    return () => {
-      node.removeEventListener("scroll", sync);
-      observer.disconnect();
-    };
-  }, []);
+  const { scrollTop, contentWidth, visibleFromSec, visibleToSec, dragGhost, trimPreview, dropLaneId } =
+    useTimelineDrawing({ scrollRef, timelineSec, pxPerSec, drag, clipById });
 
   /** Convert a client X coordinate into a timeline time in seconds. */
   const timeFromClientX = useCallback(
@@ -694,50 +673,6 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 
   const { dropHintSec, dropHintLaneId, handleDragOver, clearDropHint, handleDrop } =
     useTimelineDrop({ api, laneFromClientY, timeFromClientX, onReject });
-
-  const visibleFromSec = viewport.left / pxPerSec - 2;
-  const visibleToSec = (viewport.left + viewport.width) / pxPerSec + 2;
-
-  const dragGhost = useMemo(() => {
-    if (drag.mode !== "move" || !drag.hasMoved || !drag.primaryClipId)
-      return null;
-    const clip = clipById.get(drag.primaryClipId);
-    if (!clip) return null;
-    return {
-      clip,
-      laneId: drag.targetLayerId ?? clip.layerId,
-      positionSec: drag.candidateSec,
-    };
-  }, [clipById, drag]);
-
-  const trimPreview = useMemo(() => {
-    if (
-      (drag.mode !== "trim-start" && drag.mode !== "trim-end") ||
-      !drag.hasMoved ||
-      !drag.primaryClipId
-    )
-      return null;
-    const origin = drag.originById[drag.primaryClipId];
-    if (!origin) return null;
-    const clip = clipById.get(drag.primaryClipId);
-    const minDur = clip ? minClipDuration(clip) : MIN_CLIP_DURATION;
-    const originDur = origin.end - origin.start;
-    if (drag.mode === "trim-start") {
-      const start = Math.min(
-        drag.candidateSec,
-        origin.position + originDur - minDur,
-      );
-      return {
-        laneId: origin.layerId,
-        startSec: Math.max(0, start),
-        endSec: origin.position + originDur,
-      };
-    }
-    const end = Math.max(drag.candidateSec, origin.position + minDur);
-    return { laneId: origin.layerId, startSec: origin.position, endSec: end };
-  }, [clipById, drag]);
-
-  const dropLaneId = drag.mode === "move" && drag.hasMoved ? drag.targetLayerId : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sunken">
