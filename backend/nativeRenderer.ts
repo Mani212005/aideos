@@ -104,11 +104,15 @@ export function binaryMeasurerAsync(binary = nativeRendererBinary()) {
   };
 }
 
-/** Resolves a repo-relative path: `videos/<slug>/...` through the package loader, anything else against the repo root. */
+/** Resolves a repo-relative path: `videos/<slug>/...` through the package loader, then against the repo root and `public/` (where Studio uploads `media/...`). */
 export function resolveRepoPath(repoRelative: string): string {
   if (path.isAbsolute(repoRelative)) return repoRelative;
   if (repoRelative.startsWith("videos/")) return resolveRepoAssetPath(repoRelative);
-  return path.join(REPO_ROOT, repoRelative);
+  const direct = path.join(REPO_ROOT, repoRelative);
+  if (fs.existsSync(direct)) return direct;
+  const inPublic = path.join(REPO_ROOT, "public", repoRelative);
+  if (fs.existsSync(inPublic)) return inPublic;
+  return direct;
 }
 
 /** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole. */
