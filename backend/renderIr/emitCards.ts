@@ -417,9 +417,9 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
 /** A Divider's rule: a horizontal line centred in the column, drawn from left to right as it enters. */
 function dividerNode(ctx: CardsCtx, id: string, timing: Pick<SimpleTiming, "start" | "index">, rect: { x: number; w: number }, top: number): Node | undefined {
   const w = Math.min(rect.w, ctx.layout.px(DIVIDER_MAX_WIDTH));
-  const h = Math.max(1, ctx.layout.px(2));
+  const h = Math.max(2, ctx.layout.px(ctx.format === "reel" ? 3 : 2.5));
   const x0 = rect.x + (rect.w - w) / 2;
-  const box = snapBox(x0, top + ctx.layout.grid, w, h);
+  const box = snapBox(x0, top + ctx.layout.grid - (h - 1) / 2, w, h);
   if (box.w <= 0) return undefined;
   const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
   const enterFrames = frames(MS.enter, ctx.fps);
@@ -427,7 +427,7 @@ function dividerNode(ctx: CardsCtx, id: string, timing: Pick<SimpleTiming, "star
   return {
     kind: "rect",
     id: `${id}-rule`,
-    fill: cssColor(ctx.tokens.rule(2.5)),
+    fill: cssColor(ctx.tokens.inkAt(0.65)),
     radius: h / 2,
     tracks: [
       motionTrack("opacity", draw, from, from + enterFrames),
