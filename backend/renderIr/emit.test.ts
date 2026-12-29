@@ -581,6 +581,146 @@ test("film caption size fits two lines in either format and usual preserves the 
   }
 });
 
+test("scene films emit film.videoClips with crop, trim, speed, opacity, synced sound, and PR 1030 effects", () => {
+  const probe1620 = {
+    sha256: "a".repeat(64),
+    width: 1620,
+    height: 1080,
+    pts: Array.from({ length: 300 }, (_, i) => i * 512),
+    timeBase: [1, 30 * 512] as [number, number],
+    color: { matrix: "bt709" as const, range: "limited" as const },
+    sound: true,
+  };
+  const base = nativeSceneFilm({ captions: "auto", subtitles: true });
+  const film: Film = {
+    ...base,
+    scene: {
+      ...base.scene!,
+      camera: {
+        keyframes: [
+          { frame: 0, center: { x: 960, y: 960 }, zoom: 1, rotation: 0 },
+          { frame: 60, center: { x: 960, y: 960 }, zoom: 1, rotation: 12, easing: "linear" },
+          { frame: 120, center: { x: 960, y: 960 }, zoom: 1, rotation: 0, easing: "linear" },
+        ],
+      },
+    },
+    effects: {
+      shutter: { samples: 4, angle: 180 },
+      transition: { kind: "fade", direction: "in", startFrame: 0, durationFrames: 15, color: "#000000" },
+      titles: [{
+        text: "INTRO",
+        fromFrame: 0,
+        toFrame: 60,
+        x: 0.5,
+        y: 0.25,
+        size: 0.08,
+        color: "#FFFFFF",
+        glyphTracks: [{ glyph: 0, property: "opacity", keyframes: [{ frame: 0, value: 0, ease: "linear" }, { frame: 15, value: 1 }] }],
+      }],
+    },
+    videoClips: [
+      {
+        id: "intro-speaker",
+        src: "videos/demo/footage/speaker.mp4",
+        position: 0,
+        start: 1,
+        end: 3,
+        speed: 1.5,
+        opacity: 1,
+        volume: 0.9,
+      },
+      {
+        id: "pip-mid",
+        src: "videos/demo/footage/speaker.mp4",
+        position: 4,
+        start: 0,
+        end: 2,
+        opacity: 0.65,
+        volume: 0,
+        muted: true,
+        fit: "contain",
+        crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+        frame: { x: 0.6, y: 0.1, w: 0.35, h: 0.35 },
+      },
+      {
+        id: "hidden-clip",
+        src: "videos/demo/footage/speaker.mp4",
+        position: 1,
+        start: 0,
+        end: 1,
+        opacity: 0,
+        volume: 0,
+      },
+    ],
+  };
+
+  for (const format of ["long", "reel"] as const) {
+    const res = emitRenderIr({
+      film,
+      format,
+      svgSources: NATIVE_SVG_SOURCES,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => `/repo/${p}`,
+      probeFootage: () => probe1620,
+    });
+    const ir = res.ir;
+    assert.equal(validateRenderIr(ir).ok, true, `${format} IR must validate`);
+    assert.equal(ir.schema, "aideos.render/12", `${format} clipped video clips emit /12`);
+    assert.equal(ir.transition, undefined, "stage transition is lifted over video clips to avoid double-blending");
+
+    // Paint order: video-clips -> effect-transition -> story-overlay -> effect-title-0 -> chrome (rail, end-card, captions).
+    const topIds = ir.overlay.map((n) => n.id);
+    assert.ok(topIds.indexOf("video-clips") < topIds.indexOf("effect-transition"));
+    assert.ok(topIds.indexOf("effect-transition") < topIds.indexOf("story-overlay"));
+    assert.ok(topIds.indexOf("story-overlay") < topIds.indexOf("effect-title-0"));
+    assert.ok(topIds.indexOf("effect-title-0") < topIds.indexOf("rail"));
+    assert.ok(topIds.indexOf("rail") < topIds.indexOf("captions"));
+
+    // Camera roll from PR 1030 rotates the video-clips group about frame centre.
+    const group = byId(ir, "video-clips");
+    assert.equal(group.kind, "group");
+    assert.ok(Math.abs(trackAt(group, "rotation", 60, 0) - 12) < 1e-4);
+
+    // Clip 0: 1620x1080 cover crop without stretching, trim start=1s speed=1.5x over [0, 60).
+    const c0 = byId(ir, "video-clip-0");
+    assert.equal(c0.kind, "group");
+    assert.deepEqual(c0.visible, { fromFrame: 0, toFrame: 60 });
+    if (c0.kind === "group") {
+      assert.deepEqual(c0.clip?.[format], format === "long" ? { x: 0, y: 0, w: 1920, h: 1080 } : { x: 0, y: 0, w: 1080, h: 1920 });
+    }
+    const v0 = byId(ir, "video-clip-0-video");
+    assert.equal(v0.kind, "video");
+    if (v0.kind === "video") {
+      assert.deepEqual(
+        v0.placement[format],
+        format === "long" ? { x: 0, y: -100, w: 1920, h: 1280 } : { x: -900, y: 0, w: 2880, h: 1920 },
+      );
+      assert.equal(sampleTrack(v0.frames as Keyframe[], 0), 30, "start=1s at 30fps begins at source frame 30");
+      assert.equal(sampleTrack(v0.frames as Keyframe[], 20), 60, "20 film frames at 1.5x advances 30 source frames");
+    }
+
+    // Clip 1: PiP frame box + crop + contain + opacity, positioned at 4s ([120, 180)).
+    const c1 = byId(ir, "video-clip-1");
+    assert.equal(c1.kind, "group");
+    assert.deepEqual(c1.visible, { fromFrame: 120, toFrame: 180 });
+    assert.equal(c1.opacity, 0.65);
+
+    // Clip 2: opacity 0 is skipped visually.
+    assert.equal(nodes(ir.overlay).some((n) => n.id === "video-clip-2"), false);
+
+    // Video asset deduplicated across clips.
+    assert.equal(ir.assets.filter((a) => a.kind === "video").length, 1);
+
+    // Audio is in step with clip 0 (startFrame 0, 60 frames, retimed sourceStartMs = 1000 / 1.5, gain 0.9) and muted clip 1 is silent.
+    const a0 = ir.audio.find((a) => a.id === "footage-clip-0");
+    assert.ok(a0);
+    assert.equal(a0.startFrame, 0);
+    assert.equal(a0.durationFrames, 60);
+    assert.ok(Math.abs(a0.sourceStartMs - 1000 / 1.5) < 1e-4);
+    assert.equal(ir.audio.find((a) => a.id === "footage-clip-1"), undefined);
+  }
+});
+
 test("Card without tag omits the tag chip and CodeBlock normalizes tabs, CRLF and trailing newlines", () => {
   const base = nativeSceneFilm();
   const film: Film = {

@@ -71,7 +71,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   }
   const emptyChapters = chaptersWithoutScenes(film);
   if (emptyChapters) reasons.push(emptyChapters);
-  // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
+  // Imported video clips draw natively on scene films (emitClipLanes.ts); node-graph films are refused there.
   reasons.push(...videoClipReasons(film));
   // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
   reasons.push(...overlayClipReasons(film));

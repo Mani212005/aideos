@@ -446,17 +446,18 @@ fn draw_stage_node(
                 canvas,
                 l,
                 n,
+                frame,
                 time,
                 (view.width, view.height),
             )
         }
-        Node::Svg(n) => draw_svg_node(canvas, l, n, time),
-        Node::Image(n) => draw_image_node(canvas, l, n, time),
+        Node::Svg(n) => draw_svg_node(canvas, l, n, frame, time),
+        Node::Image(n) => draw_image_node(canvas, l, n, frame, time),
         // A video node is drawn in frame pixels; the loader allows it only in the underlay (and the overlay), never the stage.
-        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, time),
+        Node::Video(n) => return draw_video_node(canvas, l, n, view.format, frame, time),
         Node::Stage3d(n) => return draw_stage3d_node(canvas, l, n, frame, view),
         Node::Group(g) => {
-            if !eval::is_visible_at(g.visible.as_ref(), time) {
+            if !eval::is_visible(g.visible.as_ref(), frame) {
                 return Ok(());
             }
             let t = group_transform(g, time, dur);
@@ -489,7 +490,7 @@ fn draw_underlay_layer(
     frame: u32,
     view: &StageView,
 ) -> Result<(), RenderError> {
-    if !eval::is_visible_at(g.visible.as_ref(), time) {
+    if !eval::is_visible(g.visible.as_ref(), frame) {
         return Ok(());
     }
     let t = group_transform(g, time, l.ir.film.duration_frames.0);
@@ -608,8 +609,8 @@ fn group_transform(g: &GroupNode, time: f64, dur: u32) -> NodeTransform {
 }
 
 /// Draws an SVG asset placed on the stage with its element states for the frame.
-pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, time: f64) {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+pub(crate) fn draw_svg_node(canvas: &Canvas, l: &Loaded, n: &SvgNode, frame: u32, time: f64) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return;
     }
     let Some(doc) = l.svgs.get(&n.asset) else {
@@ -659,8 +660,8 @@ fn image_sampling(device_scale: f64) -> SamplingOptions {
 /// Draws a picture placed on the stage: the node placement, then its element state about its origin, then the image
 /// stretched over the `width` x `height` box centred there, with straight alpha blended over what is below (SceneView's
 /// `<image preserveAspectRatio="none">`). Opacity is the node's (a layer, like an svg node) times the element's own.
-fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, time: f64) {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+fn draw_image_node(canvas: &Canvas, l: &Loaded, n: &ImageNode, frame: u32, time: f64) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return;
     }
     let Some(image) = l.images.get(&n.asset) else {
@@ -743,7 +744,7 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
     let time = ctx.time;
     match node {
         Node::Group(g) => {
-            if !eval::is_visible_at(g.visible.as_ref(), time) {
+            if !eval::is_visible(g.visible.as_ref(), ctx.frame) {
                 return Ok(());
             }
             let t = group_transform(g, time, ctx.dur());
@@ -772,11 +773,11 @@ fn draw_overlay_node(canvas: &Canvas, ctx: &OverlayCtx, node: &Node) -> Result<(
         Node::Captions(c) => chrome::draw_captions(canvas, ctx, c),
         Node::EndCard(e) => chrome::draw_end_card(canvas, ctx, e),
         // From `/8` an svg node may sit in the overlay (a device drawn in a card), in frame pixels.
-        Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, time),
+        Node::Svg(n) => draw_svg_node(canvas, ctx.l, n, ctx.frame, time),
         // From `/9` a video node (footage) may sit in the overlay, in frame pixels.
-        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, time),
+        Node::Video(n) => return draw_video_node(canvas, ctx.l, n, ctx.format, ctx.frame, time),
         // From `/11` an image node (an image overlay clip) may sit in the overlay, in frame pixels.
-        Node::Image(n) => draw_image_node(canvas, ctx.l, n, time),
+        Node::Image(n) => draw_image_node(canvas, ctx.l, n, ctx.frame, time),
         // The loader refuses stage3d nodes in the overlay.
         Node::Stage3d(_) => {}
     }
@@ -792,9 +793,10 @@ fn draw_video_node(
     l: &Loaded,
     n: &VideoNode,
     format: Format,
+    frame: u32,
     time: f64,
 ) -> Result<(), RenderError> {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return Ok(());
     }
     let Some(b) = format.pick(&n.placement) else {
@@ -855,7 +857,7 @@ fn apply_boxed(canvas: &Canvas, t: &NodeTransform, x: f64, y: f64, w: f64, h: f6
 
 /// Draws a rounded rectangle node with its fill and centred stroke.
 fn draw_rect_node(canvas: &Canvas, ctx: &OverlayCtx, r: &RectNode) {
-    if !eval::is_visible_at(r.visible.as_ref(), ctx.time) {
+    if !eval::is_visible(r.visible.as_ref(), ctx.frame) {
         return;
     }
     let Some(b) = ctx.format.pick(&r.placement) else {
@@ -945,7 +947,7 @@ pub(crate) fn text_spec(t: &TextNode, font_size: f64) -> TextSpec<'_> {
 
 /// Draws a text node wrapped to its box width, top-aligned in the box. Letter spacing is in ems.
 fn draw_text_node(canvas: &Canvas, ctx: &OverlayCtx, t: &TextNode) {
-    if !eval::is_visible_at(t.visible.as_ref(), ctx.time) {
+    if !eval::is_visible(t.visible.as_ref(), ctx.frame) {
         return;
     }
     let Some(b) = ctx.format.pick(&t.placement) else {

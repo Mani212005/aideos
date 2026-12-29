@@ -317,10 +317,11 @@ pub fn draw_projected_svg_node(
     canvas: &Canvas,
     l: &Loaded,
     n: &SvgNode,
+    frame: u32,
     time: f64,
     size: (u32, u32),
 ) -> Result<(), RenderError> {
-    if !eval::is_visible_at(n.visible.as_ref(), time) {
+    if !eval::is_visible(n.visible.as_ref(), frame) {
         return Ok(());
     }
     let (Some(doc), Some(projection)) = (l.svgs.get(&n.asset), n.projection.as_ref()) else {
@@ -332,7 +333,7 @@ pub fn draw_projected_svg_node(
     // With no perspective and no 3D transform (a `flat` or `top-down` shot of a film seen through an angle elsewhere) nothing
     // is composited in 3D, so the node is drawn exactly as a flat one.
     if pose.perspective <= 0.0 && pose.matrix == IDENTITY {
-        super::draw_svg_node(canvas, l, n, time);
+        super::draw_svg_node(canvas, l, n, frame, time);
         return Ok(());
     }
     let dur = l.ir.film.duration_frames.0;

@@ -100,6 +100,8 @@ interface StagePart {
   sceneSize: { width: number; height: number };
   assets: Asset[];
   camera: NonNullable<RenderIr["camera"]>;
+  /** Clockwise camera roll in degrees at film frame `f` (zero when the camera does not roll). */
+  rotationAt: (frame: number) => number;
   stage: Node[];
   files: PackageFile[];
 }
@@ -149,6 +151,7 @@ export function sceneStagePart(input: EmitInput, scene: Scene, frozen: (f: numbe
     sceneSize: { width: scene.sceneSize.w, height: scene.sceneSize.h },
     assets: [...assets, ...fonts, ...(stage3d ? [stage3d.mesh] : [])],
     camera,
+    rotationAt: (f) => camAt(f).rotation,
     stage: stage3d ? threeStageNodes(scene, svgIds, sceneLast, stage3d) : stageNodes(scene, svgIds, sceneLast),
     files,
   };
@@ -164,6 +167,7 @@ export function nodeGraphStagePart(input: Parameters<typeof emitNodeGraphCanvas>
     sceneSize: { width: input.width, height: input.height },
     assets: [{ kind: "svg", id: "svg-canvas", path: "visuals/canvas.svg", elementIds: canvas.elementIds }, ...input.fonts],
     camera: canvas.camera,
+    rotationAt: () => 0,
     stage: [{
       kind: "svg", id: "canvas", asset: "svg-canvas", x: 0, y: 0, scale: 1, rotation: 0, layer: 0,
       tracks: [{ property: "opacity", keyframes: canvas.opacity }],

@@ -17,6 +17,7 @@ import { SERIF_FONT_ID } from "./emitSerifFlow";
 import { emitStage3d, STAGE_MESH_PATH, type EmittedStage3d } from "./emitStage3d";
 import { canvasBehindGraph, themeTexture } from "./emitThemeTexture";
 import { isFootageHeroShot } from "./emitFootage";
+import { videoClipLayer } from "./emitClipLanes";
 import { overlayClipLayer } from "./emitOverlayClips";
 import { resolveAudio } from "./emitAudio";
 import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
@@ -76,6 +77,33 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       measure: width_, metrics, fontId: (family, weight) => (family === "sans" ? sansId(weight) : monoId(weight)) });
 
   const overlay: Node[] = [];
+  const { shutter, particles, transition, titles } = film.effects ?? {};
+
+  if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
+
+  // Imported video clips on a scene film sit above the stage and under shot cards, titles, overlays and chrome, inside 2D
+  // motion blur and shot cuts, following the scene's frame scale and camera roll.
+  const videoClips = scene && film.videoClips?.length
+    ? videoClipLayer({
+      film, format, width, height, fps, storyFrames, totalFrames: total, frameScale, rotationAt: stagePart.rotationAt,
+      probe: input.probeFootage!, resolvePath: input.resolvePath,
+    })
+    : null;
+  if (videoClips) {
+    overlay.push(videoClips.node);
+    for (const asset of videoClips.assets) {
+      if (!ctx.extras.assets.some((a) => a.id === asset.id)) ctx.extras.assets.push(asset);
+    }
+    for (const file of videoClips.files) {
+      if (!ctx.extras.files.some((f) => f.path === file.path)) ctx.extras.files.push(file);
+    }
+  }
+
+  // When video clips sit over the stage, lift a stage fade or wipe right above them so it covers both stage and footage while
+  // keeping cards, titles and chrome on top. Without video clips, emit the stage transition directly as before.
+  const liftedTransition = videoClips && transition ? overlayTransitionNode(transition, format, width, height, total) : null;
+  if (liftedTransition) overlay.push(liftedTransition);
+
   const cards = textCards(ctx, timeline, storyFrames, total);
   if (cards.length) {
     const s = frameScale;
@@ -105,7 +133,6 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     ctx.extras.files.push(...overlayClips.files);
   }
 
-  const { shutter, particles, transition, titles } = film.effects ?? {};
   for (const [i, title] of (titles ?? []).entries()) {
     const { text, fromFrame, toFrame, glyphTracks, color } = title;
     const fontSize = title.size * Math.min(width, height);
@@ -184,11 +211,6 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // neither draws it.
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
-  // P2.7b: imported video clips (Film.tsx `ImportedVideoLayer`) lie under the stage, and a 2D scene's SceneView paints its
-  // opaque canvas over the whole frame, so their pictures never show (nativeSupport refuses them under any other stage); their
-  // sound plays all the same and is mixed below.
-  if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
-
   const audio = resolveAudio(film, delivery, input.probeFootage);
   // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`);
   // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
@@ -211,7 +233,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     camera: stagePart.camera,
     ...(shutter ? { shutter } : {}),
     ...(particles ? { particles } : {}),
-    ...(transition ? { transition } : {}),
+    ...(transition && !videoClips ? { transition } : {}),
     // Every document from `/7` on carries the underlay list (empty when there is no texture).
     ...(Number(schema.split("/")[1]) >= 7 ? { underlay: texture ? [texture.node] : [] } : {}),
     stage: stagePart.stage,
@@ -224,6 +246,53 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
 /** Whether any group in a node tree clips its children (a `/12` group clip). */
 function hasGroupClip(nodes: Node[]): boolean {
   return nodes.some((n) => n.kind === "group" && (n.clip !== undefined || hasGroupClip(n.children)));
+}
+
+/**
+ * Emits a fade or wipe transition as a full-frame overlay rectangle right above `video-clips` so stage transitions cover
+ * imported footage as well as the drawn stage while staying under shot cards, titles and chrome (and inside 2D shutter).
+ */
+function overlayTransitionNode(
+  transition: NonNullable<NonNullable<Film["effects"]>["transition"]>,
+  format: NativeFormat,
+  width: number,
+  height: number,
+  total: number,
+): Node | null {
+  const { kind, direction, startFrame, durationFrames, color } = transition;
+  const end = startFrame + durationFrames;
+  const base = { kind: "rect" as const, id: "effect-transition", fill: color, radius: 0, placement: { [format]: { x: 0, y: 0, w: width, h: height } } };
+  if (direction === "in") {
+    const toFrame = Math.min(total, end);
+    if (toFrame <= 0) return null;
+    if (startFrame >= total) return { ...base, visible: { fromFrame: 0, toFrame: total }, tracks: [] };
+    const ratio = (toFrame - startFrame) / durationFrames;
+    if (kind === "fade") {
+      const keyframes = startFrame > 0
+        ? [{ frame: 0, value: 1, ease: "hold" as const }, { frame: startFrame, value: 1, ease: "linear" as const }, { frame: toFrame, value: 1 - ratio }]
+        : [{ frame: 0, value: 1, ease: "linear" as const }, { frame: toFrame, value: 1 - ratio }];
+      return { ...base, visible: { fromFrame: 0, toFrame }, tracks: [{ property: "opacity", keyframes }] };
+    }
+    const keyframes = startFrame > 0
+      ? [{ frame: 0, value: 0, ease: "hold" as const }, { frame: startFrame, value: 0, ease: "linear" as const }, { frame: toFrame, value: width * ratio }]
+      : [{ frame: 0, value: 0, ease: "linear" as const }, { frame: toFrame, value: width * ratio }];
+    return { ...base, visible: { fromFrame: 0, toFrame }, tracks: [{ property: "x", keyframes }] };
+  }
+  if (startFrame >= total) return null;
+  const toFrame = Math.min(total, end);
+  const ratio = (toFrame - startFrame) / durationFrames;
+  if (kind === "fade") {
+    return {
+      ...base,
+      visible: { fromFrame: startFrame, toFrame: total },
+      tracks: [{ property: "opacity", keyframes: [{ frame: startFrame, value: 0, ease: "linear" }, { frame: toFrame, value: ratio }] }],
+    };
+  }
+  return {
+    ...base,
+    visible: { fromFrame: startFrame, toFrame: total },
+    tracks: [{ property: "x", keyframes: [{ frame: startFrame, value: -width, ease: "linear" }, { frame: toFrame, value: -width + width * ratio }] }],
+  };
 }
 
 /** One build of a document, with the generated package files its stage needs (a node-graph film's canvas artwork) and the sound files its mix plays. */
