@@ -151,6 +151,6 @@ test("overlapping node-graph cards are drawn, except a later card lit alone over
   const chainOrbit = { ...chain, shots: chain.shots.map((s) => (s.id === "chain" ? { ...s, cameraAngle: "orbit" } : s)) } as Film;
   for (const format of ["long", "reel"] as const) {
     assert.deepEqual(nativeSupport(chain, format), []);
-    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is measured against Remotion on a flat or top-down camera only, so it is not drawn natively']);
+    assert.deepEqual(nativeSupport(chainOrbit, format), ['the node-graph card "third" ends a chain of three overlapping cards seen through the "orbit" camera: a chain of three is measured against Remotion on a flat camera only, so it is not drawn natively']);
   }
 });

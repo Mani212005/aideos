@@ -293,7 +293,6 @@ export const cameraAngleView = (
         perspective: 1400,
         steps: [{ fn: "rotateX", deg: 16 + Math.sin(frame * 0.02) * 6 }, { fn: "rotateY", deg: Math.cos(frame * 0.02) * 10 }],
       };
-    case "top-down":
     case "flat":
     default:
       return { perspective: null, steps: [] };
