@@ -739,3 +739,53 @@ test("Card without tag omits the tag chip and CodeBlock normalizes tabs, CRLF an
   const codeLines = all.filter((n) => n.kind === "text" && /^card-0-b1-l\d+$/.test(n.id)).map((n) => (n.kind === "text" ? n.text : ""));
   assert.deepEqual(codeLines, ["fn main() {", "  println!(\"hi\");", "}"]);
 });
+
+test("node-graph films emit film.videoClips above the canvas while keeping their underlay texture", () => {
+  const probe1620 = {
+    sha256: "b".repeat(64),
+    width: 1620,
+    height: 1080,
+    pts: Array.from({ length: 180 }, (_, i) => i * 512),
+    timeBase: [1, 30 * 512] as [number, number],
+    color: { matrix: "bt709" as const, range: "limited" as const },
+    sound: true,
+  };
+  const base = nativeSceneFilm({ captions: "auto", subtitles: true });
+  const nodeGraphBase: Film = { ...base, theme: { ...base.theme, background: "blueprint" } };
+  delete (nodeGraphBase as { scene?: unknown }).scene;
+  const film: Film = {
+    ...nodeGraphBase,
+    videoClips: [
+      {
+        id: "ng-intro",
+        src: "videos/demo/footage/speaker.mp4",
+        position: 0,
+        start: 0,
+        end: 2.5,
+        opacity: 1,
+        volume: 0.85,
+      },
+    ],
+  };
+
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(nativeSupport(film, format), [], `${format} node-graph film with videoClips must be supported`);
+    const res = emitRenderIr({
+      film,
+      format,
+      svgSources: NATIVE_SVG_SOURCES,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => `/repo/${p}`,
+      probeFootage: () => probe1620,
+    });
+    const ir = res.ir;
+    assert.equal(validateRenderIr(ir).ok, true, `${format} IR must validate`);
+    assert.equal(ir.schema, "aideos.render/12");
+    assert.ok((ir.underlay?.length ?? 0) > 0, `${format} node-graph blueprint texture stays in underlay`);
+    const topIds = ir.overlay.map((n) => n.id);
+    assert.ok(topIds.includes("video-clips"), `${format} emits video-clips group`);
+    assert.ok(topIds.indexOf("video-clips") < topIds.indexOf("story-overlay"));
+    assert.ok(topIds.indexOf("story-overlay") < topIds.indexOf("rail"));
+    assert.ok(ir.audio.some((a) => a.id === "footage-clip-0"), `${format} mixes clip audio`);
+  }
+});
