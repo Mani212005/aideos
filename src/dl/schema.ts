@@ -58,6 +58,9 @@ export const edgeSchema = z.object({
  * no colour. A block that could specify its own colour would be a block that
  * could break §01.
  */
+/** Video file endings accepted by a full-screen `AnalogyInset` clip block. */
+export const FOOTAGE_VIDEO_SRC_RE = /\.(mp4|webm|mov)$/i;
+
 export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("Kicker"),
@@ -173,12 +176,16 @@ export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("AnalogyInset"),
     caption: z.string().min(1).max(80),
-    /** Optional still in `public/`. Falls back to a drawn placeholder. */
-    src: z.string().optional(),
-    framesDir: z.string().optional(),
-    totalFrames: z.number().optional(),
-    delayFrames: z.number().optional(),
-    fullScreenHero: z.boolean().optional(),
+    /** Video clip path (`.mp4`, `.webm`, `.mov`). For a still picture, use `imagery/exhibit`. */
+    src: z
+      .string()
+      .regex(
+        FOOTAGE_VIDEO_SRC_RE,
+        "AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
+      )
+      .optional(),
+    /** Full-screen video hero plate; non-hero picture insets are retired. */
+    fullScreenHero: z.literal(true),
   }),
   z.object({
     c: z.literal("Card"),
@@ -208,17 +215,38 @@ export type Block = z.infer<typeof blockSchema>;
  */
 export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
-// Removes retired block kinds from a raw shot (or a timeline animation payload, same fields) before it
+/** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
+const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
+
+// Strips dead legacy fields from a raw `AnalogyInset` block, returning the input untouched when none are present.
+function stripLegacyAnalogyInsetFields(block: unknown): unknown {
+  if (!block || typeof block !== "object" || (block as { c?: unknown }).c !== "AnalogyInset") return block;
+  const record = block as Record<string, unknown>;
+  if (!LEGACY_ANALOGY_INSET_FIELDS.some((key) => key in record)) return block;
+  const cleaned: Record<string, unknown> = { ...record };
+  for (const key of LEGACY_ANALOGY_INSET_FIELDS) delete cleaned[key];
+  return cleaned;
+}
+
+// Removes retired block kinds and dead legacy fields from a raw shot (or a timeline animation payload, same fields) before it
 // is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
 export function dropLegacyBlocks(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
   const shot = raw as { blocks?: unknown };
   if (!Array.isArray(shot.blocks)) return raw;
-  const blocks = shot.blocks.filter((block) => {
+  let changed = false;
+  const blocks: unknown[] = [];
+  for (const block of shot.blocks) {
     const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
-  });
-  if (blocks.length === shot.blocks.length) return raw;
+    if ((LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind)) {
+      changed = true;
+      continue;
+    }
+    const cleaned = stripLegacyAnalogyInsetFields(block);
+    if (cleaned !== block) changed = true;
+    blocks.push(cleaned);
+  }
+  if (!changed) return raw;
   return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
 }
 
@@ -247,8 +275,18 @@ export const DEVICE_BLOCKS = [
 const isDevice = (b: Block) =>
   (DEVICE_BLOCKS as readonly string[]).includes(b.c);
 
-/** Blocks an inset shot may carry: the device library plus the counter (a precise number the narrator says). */
-export const INSET_BLOCKS = [...DEVICE_BLOCKS, "StatCounter"] as const;
+/** Blocks an inset shot may carry: every non-hero device plus the counter (a precise number the narrator says). */
+export const INSET_BLOCKS = [
+  "MatrixGrid",
+  "Distribution",
+  "TokenStrip",
+  "AttentionArcs",
+  "VectorSpace",
+  "LayerStack",
+  "ScaleBar",
+  "Plot",
+  "StatCounter",
+] as const;
 
 /** Blocks that spend one of the frame's three accents. */
 const accentCost = (b: Block): number => {
@@ -1079,9 +1117,7 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
             path: [...at, "stage"],
             message: 'stage "inset" shares a scene stage, so only a scene film can use it',
           });
-        const bad = shot.blocks.find(
-          (b) => !(INSET_BLOCKS as readonly string[]).includes(b.c) || (b.c === "AnalogyInset" && b.fullScreenHero),
-        );
+        const bad = shot.blocks.find((b) => !(INSET_BLOCKS as readonly string[]).includes(b.c));
         if (bad)
           ctx.addIssue({
             code: "custom",

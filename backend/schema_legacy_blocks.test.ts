@@ -98,3 +98,55 @@ test("legacy blocks: new content cannot name a retired block", () => {
     assert.equal(blockSchema.safeParse({ c: kind }).success, false, `${kind} is no longer a block`);
   }
 });
+
+test("AnalogyInset: strips dead legacy fields on parse, requires fullScreenHero: true and video src, and rejects inset stage", () => {
+  const legacyShot = shotSchema.parse({
+    id: "s-hero",
+    dur: 4,
+    stage: "frame",
+    look: "n1",
+    move: "cut",
+    blocks: [{
+      c: "AnalogyInset",
+      caption: "Legacy hero clip",
+      src: "videos/demo/footage/clip.mp4",
+      fullScreenHero: true,
+      framesDir: "videos/demo/frames",
+      totalFrames: 120,
+      delayFrames: 15,
+    }],
+  });
+  assert.deepEqual(legacyShot.blocks, [{
+    c: "AnalogyInset",
+    caption: "Legacy hero clip",
+    src: "videos/demo/footage/clip.mp4",
+    fullScreenHero: true,
+  }]);
+
+  assert.equal(blockSchema.safeParse({ c: "AnalogyInset", caption: "No hero flag", src: "videos/demo/clip.mp4" }).success, false);
+  assert.equal(blockSchema.safeParse({ c: "AnalogyInset", caption: "Hero false", src: "videos/demo/clip.mp4", fullScreenHero: false }).success, false);
+
+  const stillResult = blockSchema.safeParse({ c: "AnalogyInset", caption: "Still image", src: "videos/demo/photo.png", fullScreenHero: true });
+  assert.equal(stillResult.success, false);
+  if (!stillResult.success) {
+    assert.match(stillResult.error.issues[0]?.message ?? "", /imagery\/exhibit/);
+  }
+
+  for (const ext of ["mp4", "webm", "mov"]) {
+    assert.equal(
+      blockSchema.safeParse({ c: "AnalogyInset", caption: "Clip", src: `videos/demo/clip.${ext}`, fullScreenHero: true }).success,
+      true,
+      `${ext} clip must parse`,
+    );
+  }
+
+  const base = parseFilm(loadFixtureFilm("fixture-canvas-a"));
+  const insetAttempt = filmSchema.safeParse({
+    ...base,
+    shots: [
+      { ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "Hero clip", src: "videos/demo/clip.mp4", fullScreenHero: true }] },
+      ...base.shots.slice(1),
+    ],
+  });
+  assert.equal(insetAttempt.success, false, "AnalogyInset cannot sit in stage inset");
+});

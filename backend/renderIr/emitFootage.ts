@@ -4,7 +4,7 @@
  * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextCards.ts (the text cards), backend/renderIr/emitClipLanes.ts (footage sound), backend/renderIr/emitTypes.ts and backend/renderIr/emitCard.ts (the prober type), backend/nativeRenderer.ts (the probe's shape), backend/renderIr/emitFootage.test.ts.
  */
 
-import type { Block, Film, Shot } from "../../src/dl/schema";
+import { FOOTAGE_VIDEO_SRC_RE, type Block, type Film, type Shot } from "../../src/dl/schema";
 import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
 import type { TimedShot } from "../../src/dl/camera";
 import type { Format } from "../../src/dl/fullScreenHeroLayout";
@@ -34,9 +34,6 @@ export interface FootageProbe {
 /** Reads a clip's probe by its repo-relative path; throws when the clip cannot be drawn natively (the caller's refusal). */
 export type FootageProber = (repoRelative: string) => FootageProbe;
 
-/** Remotion's test for a video source (`devices.tsx` AnalogyInset `isVideo`). */
-const VIDEO_SRC = /\.(mp4|webm|mov)$/i;
-
 /** The full-screen AnalogyInset of a shot (Film.tsx `hasHero`), if any. */
 export function heroBlockOf(shot: Shot): AnalogyInsetBlock | undefined {
   return shot.blocks.find((b): b is AnalogyInsetBlock => b.c === "AnalogyInset" && Boolean(b.fullScreenHero));
@@ -51,36 +48,31 @@ export function isFootageHeroShot(shot: Shot): boolean {
   return HERO_STAGES.has(shot.stage) && hero !== undefined && footageHeroBlockReasons(hero).length === 0 && shot.blocks.filter((b) => b.c === "AnalogyInset").length === 1;
 }
 
-/** Why a full-screen AnalogyInset block is not a footage hero drawn natively (empty when it is one). */
+/** Why a full-screen AnalogyInset block cannot be drawn natively (empty when it is a valid video hero). */
 function footageHeroBlockReasons(b: AnalogyInsetBlock): string[] {
   const reasons: string[] = [];
-  if (b.framesDir) reasons.push("a full-screen AnalogyInset played from a frames directory is not drawn natively yet");
-  else if (!b.src) reasons.push("a full-screen AnalogyInset with no source is not drawn natively yet");
-  else if (!VIDEO_SRC.test(b.src)) reasons.push("a full-screen AnalogyInset showing a still image is not drawn natively yet");
-  if (b.delayFrames) reasons.push("a full-screen AnalogyInset that starts after its shot does is not measured against Remotion yet");
+  if (!b.src) reasons.push("a full-screen AnalogyInset has no video source");
+  else if (!FOOTAGE_VIDEO_SRC_RE.test(b.src)) reasons.push("a full-screen AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit");
   return reasons;
 }
 
 /**
- * Why a shot's AnalogyInset blocks keep the film off the native renderer, or none. Film.tsx draws a full-screen AnalogyInset
- * that plays a video over its whole panel: the frame on a `frame` stage (P2.7) and the anchored panel on an `anchor` stage
- * (P2.7c); nothing of a `none` stage is drawn (P2.5e) except the frames-directory hero, which `Dynamic3DHeroOverlay` draws on any
- * stage. A hero on an `inset` stage is not a valid film (the film schema keeps the inset region for one device or counter, so
- * Remotion refused the film too) and stays refused. Every other AnalogyInset form is refused. The hero's caption is set
- * in the panel from its left margin, so one that would wrap in the narrowest panel the shot shows is not measured.
+ * Why a shot's AnalogyInset blocks cannot be drawn natively, or none. A full-screen AnalogyInset playing a video fills its
+ * panel on a `frame` or `anchor` stage; nothing of a `none` stage is drawn. A hero on an `inset` stage is not a valid film
+ * (the film schema keeps the inset region for one non-hero device or counter) and stays refused. The hero's caption is set
+ * in the panel from its left margin, so one that would wrap in the narrowest panel the shot shows is refused.
  */
 export function analogyInsetReasons(film: Film, timeline: TimedShot[], t: TimedShot, format: Format, labelFontSize: number, marginLeft: number, size: { width: number; height: number }): string[] {
   const shot = t.shot;
   const insets = shot.blocks.filter((b): b is AnalogyInsetBlock => b.c === "AnalogyInset");
   if (insets.length === 0) return [];
-  if (insets.some((b) => b.fullScreenHero && b.framesDir && !b.src)) return [`shot ${shot.id}: a full-screen AnalogyInset played from a frames directory is not drawn natively yet`];
   if (shot.stage === "none") return [];
   const hero = heroBlockOf(shot);
-  if (!hero) return [`shot ${shot.id}: an AnalogyInset that is not full-screen is not drawn natively yet`];
-  if (insets.length > 1) return [`shot ${shot.id}: more than one AnalogyInset in a shot is not drawn natively yet`];
+  if (!hero) return [`shot ${shot.id}: an AnalogyInset must set fullScreenHero: true`];
+  if (insets.length > 1) return [`shot ${shot.id}: more than one AnalogyInset in a shot is not supported`];
   const reasons = footageHeroBlockReasons(hero).map((r) => `shot ${shot.id}: ${r}`);
-  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not a valid film (the film schema keeps the inset region for one device or counter, never a full-screen hero), so Remotion cannot render it either`);
-  else if (!HERO_STAGES.has(shot.stage)) reasons.push(`shot ${shot.id}: a footage hero on a stage "${shot.stage}" panel is not drawn natively yet`);
+  if (shot.stage === "inset") reasons.push(`shot ${shot.id}: a footage hero on a stage "inset" panel is not a valid film (the film schema keeps the inset region for one device or counter, never a full-screen hero)`);
+  else if (!HERO_STAGES.has(shot.stage)) reasons.push(`shot ${shot.id}: a footage hero on a stage "${shot.stage}" panel is not supported`);
   if (reasons.length > 0 && !HERO_STAGES.has(shot.stage)) return reasons;
   // The caption is one uppercase JetBrains Mono line (0.6 em advance plus 0.14 em letter spacing per glyph) set from the
   // panel's left margin; one that would wrap at the panel's edge in any frame of the shot is not measured.
