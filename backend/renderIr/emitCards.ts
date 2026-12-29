@@ -1,5 +1,5 @@
 /**
- * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a one pixel box with no content, which a centred column shrinks to nothing, so it draws nothing and only takes its height and margins; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (Remotion paints the code in the ink colour alone, so there are no token colours to draw); a Card is a bordered surface with a mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
+ * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a one pixel box with no content, which a centred column shrinks to nothing, so it draws nothing and only takes its height and margins; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (tabs expanded to two spaces and trailing newlines trimmed); a Card is a bordered surface with an optional mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
  * Inputs and outputs: a block, the frame context and the room the column gives it -> the block's size (or the reason it does not fit) and its entering group.
  * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards); its `line` text node also by emitDistribution.ts, emitMath.ts and emitMatrixGrid.ts, and its `entering` group by emitDistribution.ts and emitMatrixGrid.ts; `chromeMonoAdvanceSize` also by emitCard.ts (wrapCaption) and emitLayerStack.ts.
  */
@@ -68,17 +68,21 @@ function isAscii(text: string): boolean {
   return /^[\x20-\x7e]*$/.test(text);
 }
 
+/** Normalizes CodeBlock text for rendering: converts CRLF/CR to LF, expands tabs to two spaces, and trims trailing newlines. */
+function normalizeCodeBlockText(code: string): string {
+  return code.replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(/\n+$/, "");
+}
+
 /**
- * Why a block cannot be drawn natively, or undefined when it can: text outside printable ASCII (Chrome would fall back to another
- * face for it), a Card with no tag (its default tag opens with a symbol glyph, not in the vendored fonts) and a CodeBlock with a
- * tab or a trailing newline (neither measured against Chrome).
+ * Why a block cannot be drawn natively, or undefined when it can: text outside printable ASCII, whitespace-only labels,
+ * blank code, or a ProgressBar with more than 12 chapters.
  */
 export function simpleBlockProblem(block: SimpleBlock): string | undefined {
-  if (block.c === "CodeBlock" && /[\t\r]/.test(block.code)) return "a CodeBlock with a tab or a carriage return in its code is not measured against Chrome";
+  const normalizedCode = block.c === "CodeBlock" ? normalizeCodeBlockText(block.code) : undefined;
   const texts: Array<[string, string | undefined]> = [];
   if (block.c === "Kicker" || block.c === "IconLabel") texts.push([`${block.c} text`, block.text]);
   if (block.c === "ProgressBar") texts.push(["ProgressBar label", block.label]);
-  if (block.c === "CodeBlock") texts.push(["CodeBlock code", block.code], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
+  if (block.c === "CodeBlock") texts.push(["CodeBlock code", normalizedCode], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
   if (block.c === "Card") texts.push(["Card title", block.title], ["Card body", block.body], ["Card tag", block.tag]);
   for (const [what, text] of texts) {
     if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored fonts are the latin subsets and font fallback is off)`;
@@ -86,11 +90,7 @@ export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   for (const [what, text] of texts) {
     if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which Chrome lays out as an empty box that is not measured against it`;
   }
-  if (block.c === "Card" && !block.tag) return "a Card with no tag shows the default tag, which opens with a symbol glyph that Chrome takes from a fallback font the native renderer does not carry";
-  if (block.c === "CodeBlock") {
-    if (block.code.endsWith("\n")) return "a CodeBlock whose code ends with a newline is not measured against Chrome";
-    if (block.code.trim() === "") return "a CodeBlock with blank code is not measured against Chrome";
-  }
+  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not measured against Chrome";
   if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not measured against Chrome";
   return undefined;
 }
@@ -178,7 +178,7 @@ function codeLayout(ctx: CardsCtx, block: CodeBlockBlock) {
   const g = ctx.layout.grid;
   const size = ctx.layout.type("caption").fontSize;
   const lineN = blinkNormalLineHeight(ctx.metrics(MONO, size));
-  const lines = block.code.split("\n");
+  const lines = normalizeCodeBlockText(block.code).split("\n");
   const codeW = Math.max(...lines.map((l) => (l ? ctx.width_({ text: l, font: MONO, size, letterSpacing: 0 }) : 0)));
   const captionText = block.caption ? collapse(block.caption) : "";
   const caption = captionText ? { text: captionText, width: ctx.width_({ text: captionText, font: MONO, size, letterSpacing: 0 }), lineN } : undefined;
@@ -195,15 +195,16 @@ function codeLayout(ctx: CardsCtx, block: CodeBlockBlock) {
   return { g, size, lineN, lines, caption, language, headerH, padX, padY, contentW, width, height };
 }
 
-/** A Card's metrics: the tag chip, the title, the optional body and the box around them. */
+/** A Card's metrics: the optional tag chip, the title, the optional body and the box around them. */
 function cardLayout(ctx: CardsCtx, block: CardBlock) {
   const g = ctx.layout.grid;
   const tagSize = 9;
-  const tagN = blinkNormalLineHeight(ctx.metrics(MONO_BOLD, tagSize));
   const tag = collapse(block.tag ?? "").toUpperCase();
-  const tagW = ctx.width_({ text: tag, font: MONO_BOLD, size: tagSize, letterSpacing: 0.12 * tagSize });
-  const chipW = tagW + 2 * 8 + 2;
-  const chipH = tagN + 2 * 2 + 2;
+  const hasTag = tag.length > 0;
+  const tagN = hasTag ? blinkNormalLineHeight(ctx.metrics(MONO_BOLD, tagSize)) : 0;
+  const tagW = hasTag ? ctx.width_({ text: tag, font: MONO_BOLD, size: tagSize, letterSpacing: 0.12 * tagSize }) : 0;
+  const chipW = hasTag ? tagW + 2 * 8 + 2 : 0;
+  const chipH = hasTag ? tagN + 2 * 2 + 2 : 0;
   const type = ctx.layout.type("body");
   const title = collapse(block.title);
   const titleFont = "geist-600";
@@ -218,8 +219,8 @@ function cardLayout(ctx: CardsCtx, block: CardBlock) {
   const gap = g * 1.2;
   const contentW = Math.max(chipW, titleW, bodyW);
   const width = contentW + 2 * padX + 2;
-  const height = 2 + 2 * padY + chipH + gap + titleLineH + (body ? gap + bodyLineH : 0);
-  return { g, tag, tagSize, tagN, tagW, chipW, chipH, type, title, titleFont, titleLineH, titleW, cap, body, bodyLineH, bodyW, padX, padY, gap, contentW, width, height };
+  const height = 2 + 2 * padY + (hasTag ? chipH + gap : 0) + titleLineH + (body ? gap + bodyLineH : 0);
+  return { g, tag, hasTag, tagSize, tagN, tagW, chipW, chipH, type, title, titleFont, titleLineH, titleW, cap, body, bodyLineH, bodyW, padX, padY, gap, contentW, width, height };
 }
 
 /**
@@ -275,14 +276,16 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
     { kind: "rect", id: `${id}-border`, radius: radius - 0.5, tracks: [], stroke: { color: active ? accent : cssColor(ctx.tokens.rule(1.5)), width: 1 }, placement: { [fmt]: { x: box.x + 0.5, y: box.y + 0.5, w: box.w - 1, h: box.h - 1 } } },
   ];
   const innerX = x0 + 1 + L.padX;
-  const chipY = top + 1 + L.padY;
-  const chip = snapBox(innerX, chipY, L.chipW, L.chipH);
-  nodes.push(
-    { kind: "rect", id: `${id}-chip-fill`, fill: active ? hexAlpha(accent, 0.16) : cssColor(ctx.tokens.sunken), radius: 6, tracks: [], placement: { [fmt]: chip } },
-    { kind: "rect", id: `${id}-chip-border`, radius: 5.5, tracks: [], stroke: { color: active ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [fmt]: { x: chip.x + 0.5, y: chip.y + 0.5, w: chip.w - 1, h: chip.h - 1 } } },
-    line(ctx, `${id}-chip-text`, L.tag, MONO_BOLD, L.tagSize, active ? accent : ctx.tokens.muted, innerX + 1 + 8, chipY + 1 + 2, L.tagN, L.tagW, 0.12),
-  );
-  const titleY = chipY + L.chipH + L.gap;
+  let titleY = top + 1 + L.padY;
+  if (L.hasTag) {
+    const chip = snapBox(innerX, titleY, L.chipW, L.chipH);
+    nodes.push(
+      { kind: "rect", id: `${id}-chip-fill`, fill: active ? hexAlpha(accent, 0.16) : cssColor(ctx.tokens.sunken), radius: 6, tracks: [], placement: { [fmt]: chip } },
+      { kind: "rect", id: `${id}-chip-border`, radius: 5.5, tracks: [], stroke: { color: active ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [fmt]: { x: chip.x + 0.5, y: chip.y + 0.5, w: chip.w - 1, h: chip.h - 1 } } },
+      line(ctx, `${id}-chip-text`, L.tag, MONO_BOLD, L.tagSize, active ? accent : ctx.tokens.muted, innerX + 1 + 8, titleY + 1 + 2, L.tagN, L.tagW, 0.12),
+    );
+    titleY += L.chipH + L.gap;
+  }
   nodes.push(line(ctx, `${id}-title`, L.title, L.titleFont, L.type.fontSize, ctx.tokens.ink, innerX, titleY, L.titleLineH, L.titleW));
   if (L.body) nodes.push(line(ctx, `${id}-body`, L.body, "geist-400", L.cap.fontSize, ctx.tokens.muted, innerX, titleY + L.titleLineH + L.gap, L.bodyLineH, L.bodyW));
   return nodes;
