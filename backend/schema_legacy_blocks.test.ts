@@ -11,7 +11,7 @@ import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { blockSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { blockSchema, cameraAngleSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 import { getVideosDir } from "./videoPackageLoader";
@@ -97,4 +97,14 @@ test("legacy blocks: new content cannot name a retired block", () => {
   for (const kind of LEGACY_BLOCK_KINDS) {
     assert.equal(blockSchema.safeParse({ c: kind }).success, false, `${kind} is no longer a block`);
   }
+});
+
+test("legacy cameraAngle: top-down is removed from active options while older films open as flat", () => {
+  assert.equal(cameraAngleSchema.safeParse("top-down").success, false);
+  assert.equal((cameraAngleSchema.options as readonly string[]).includes("top-down"), false);
+  const legacyFilm = readFilm("node-graph-top-down");
+  assert.ok(legacyFilm, "the legacy node-graph-top-down fixture must still open");
+  assert.equal(legacyFilm.theme?.cameraAngle, "flat");
+  const legacyShot = shotSchema.parse({ id: "s1", dur: 4, stage: "none", look: "n1", move: "cut", cameraAngle: "top-down" });
+  assert.equal(legacyShot.cameraAngle, "flat");
 });

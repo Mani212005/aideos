@@ -210,25 +210,40 @@ export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
 // Removes retired block kinds from a raw shot (or a timeline animation payload, same fields) before it
 // is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
+// Normalizes removed legacy shot/clip fields (retired blocks and the "top-down" cameraAngle alias) on read.
 export function dropLegacyBlocks(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw;
-  const shot = raw as { blocks?: unknown };
-  if (!Array.isArray(shot.blocks)) return raw;
-  const blocks = shot.blocks.filter((block) => {
-    const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
-  });
-  if (blocks.length === shot.blocks.length) return raw;
-  return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const shot = raw as Record<string, unknown>;
+  let next: Record<string, unknown> | null = null;
+  if (shot.cameraAngle === "top-down") {
+    next = { ...shot, cameraAngle: "flat" };
+  }
+  if (Array.isArray(shot.blocks)) {
+    const blocks = shot.blocks.filter((block) => {
+      const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
+      return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
+    });
+    if (blocks.length !== shot.blocks.length) {
+      next = { ...(next ?? shot), blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+    }
+  }
+  return next ?? raw;
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+// Applies legacy shot and theme normalizations to a raw film, for the paths that serve film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as { shots?: unknown; theme?: unknown };
+  const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
+  const themeChanged = nextTheme !== film.theme;
+  const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
+  const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
+  if (!themeChanged && !shotsChanged) return raw;
+  return {
+    ...film,
+    ...(themeChanged ? { theme: nextTheme } : {}),
+    ...(shotsChanged ? { shots } : {}),
+  } as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -306,10 +321,16 @@ export const cameraAngleSchema = z.enum([
   "cinematic-tilt",
   "low-angle",
   "orbit",
-  "top-down",
 ]);
 
-export const themeSchema = z.object({
+// Maps the removed "top-down" alias (which drew identically to "flat") to "flat" so older saved films still open.
+function normalizeLegacyTheme(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  return obj.cameraAngle === "top-down" ? { ...obj, cameraAngle: "flat" } : raw;
+}
+
+export const themeSchema = z.preprocess(normalizeLegacyTheme, z.object({
   background: backgroundPresetSchema.optional(),
   fontFamily: fontPresetSchema.optional(),
   videoType: videoTypeSchema.optional(),
@@ -320,7 +341,7 @@ export const themeSchema = z.object({
   accentChosen: z.boolean().optional(),
   /** The accents the design was made with, once the owner picked another: the film then draws these colours in the new accent (src/projectTheme.ts). A colour that was only tried is not here. */
   drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
-});
+}));
 
 /** Caption size for the whole film in both formats. An absent size means usual. */
 export const captionSizeSchema = z.enum(["small", "usual", "large"]);
