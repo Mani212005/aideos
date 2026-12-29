@@ -22,7 +22,6 @@ import {
   hasUnsavedEdits,
   initialSyncState,
   transition,
-  type RemoteFilm,
   type SyncEffect,
   type SyncEvent,
   type SyncState,
@@ -30,15 +29,13 @@ import {
 } from "./filmSyncMachine";
 import { FilmReadError, fetchFilm, persistFilm, saveBody } from "./filmRequests";
 import { sameFilmContent, useFilmHistory, type ChatEdit, type HistoryEntry } from "./useFilmHistory";
+import { useFilmStream } from "./useFilmStream";
 import { useToasts } from "./useToasts";
 
 export type { HistoryEntry };
 
 /** Quiet period after the last edit before the film is autosaved. */
 const AUTOSAVE_DELAY_MS = 900;
-
-/** Wait before the live-update stream reconnects after it drops. */
-const RECONNECT_DELAY_MS = 4000;
 
 export interface ProjectValidation {
   ok: boolean;
@@ -500,78 +497,13 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     };
   }, [filmRef, readOnly, retryFailedSave, runSave]);
 
-  // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
-  // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
-  useEffect(() => {
-    const activeId = film.id;
-
-    let eventSource: EventSource | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let isMounted = true;
-
-    /** Hand a film written by anyone to the sync machine, which decides whether it is ours, new, or a conflict. */
-    const deliver = (rev: string | null, order: number, incoming: Film) => {
-      if (!isMounted) return;
-      const remote: RemoteFilm<Film> = {
-        rev,
-        order,
-        film: incoming,
-        sameAsLocal: sameFilmContent(filmRef.current, incoming),
-      };
-      dispatchSync({ type: "external_update", remote });
-    };
-
-    /** Connect to the SSE endpoint to stream live film updates. */
-    const connect = () => {
-      if (!isMounted) return;
-      try {
-        const es = new EventSource(`/api/agent/trace?filmId=${encodeURIComponent(activeId)}`);
-        eventSource = es;
-
-        es.addEventListener("connected", () => {
-          // On entry the temporary film has no package to refresh. Real films can also be named "untitled".
-          if (filmRef.current === initialFilm) return;
-          void fetchFilm(activeId)
-            .then((remote) => {
-              if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
-              if (isMounted) retryFailedSave();
-            })
-            .catch((error) => {
-              if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
-            });
-        });
-
-        es.addEventListener("film_updated", (event) => {
-          if (!isMounted) return;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.filmId === activeId && data.film) {
-              deliver(typeof data.rev === "string" ? data.rev : null, typeof data.order === "number" ? data.order : 0, parseFilm(data.film));
-            }
-          } catch (err) {
-            console.warn("[useFilmProject] Error parsing live film update:", err);
-          }
-        });
-
-        es.onerror = () => {
-          if (!isMounted) return;
-          es.close();
-          reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
-        };
-      } catch (error) {
-        console.warn("[Studio] Could not open the live film stream", error);
-        reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
-      }
-    };
-
-    connect();
-
-    return () => {
-      isMounted = false;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (eventSource) eventSource.close();
-    };
-  }, [dispatchSync, film.id, filmRef, initialFilm, retryFailedSave]);
+  useFilmStream({
+    filmId: film.id,
+    initialFilm,
+    filmRef,
+    dispatchSync,
+    retryFailedSave,
+  });
 
   const timeline = useMemo(() => {
     try {
