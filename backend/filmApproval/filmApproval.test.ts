@@ -69,7 +69,7 @@ async function withFilm<T>(fn: (slug: string) => Promise<T> | T): Promise<T> {
 test("owner rule 2026-12-24: authoring refuses to start with no approval record and names what is missing", async () => {
   await withChannel(async (channel) => withFilm(async (slug) => {
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, channel, ttsBackend: "vcd", skipAgent: true, broll: false }),
+      runProduction({ script: SCRIPT, slug, channel, ttsBackend: "vcd", skipAgent: true }),
       (error: unknown) => {
         assert.ok(error instanceof ProductionError);
         assert.equal(error.stage, "intake");
@@ -89,7 +89,7 @@ test("owner rule 2026-12-24: a proposed record without the owner's approval stil
     assert.equal(proposed.approval, undefined);
     assert.equal(fs.existsSync(approvalPath(slug)), true, "the record is saved with the film");
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, broll: false }),
+      runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true }),
       /missing the owner's approval of channel "approval-lab", style "swiss-poster" and music "engine-score"/,
     );
   }));
@@ -117,7 +117,7 @@ test("owner rule 2026-12-24: an agent can propose through MCP but no tool can ap
       assert.equal(readFilmApproval(slug)?.recipe, "canvas-smooth-dark");
       assert.equal(readFilmApproval(slug)?.approval, undefined, "a proposal through MCP is never approved");
 
-      await client.callTool({ name: "aideos_produce_film", arguments: { script: SCRIPT, slug, ttsBackend: "vcd", broll: false } });
+      await client.callTool({ name: "aideos_produce_film", arguments: { script: SCRIPT, slug, ttsBackend: "vcd" } });
       assert.ok(production, "the produce tool started the pipeline");
       await assert.rejects(production, /missing the owner's approval/);
     } finally {
@@ -148,7 +148,7 @@ test("owner rule 2026-12-24: once approved, authoring starts and the recipe owns
     const approved = stampOwnerApproval(slug, proposed.revision, "owner");
     assert.equal(approved.approval?.by, "owner");
 
-    const result = await runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, broll: false, stopAfter: "intake" });
+    const result = await runProduction({ script: SCRIPT, slug, ttsBackend: "vcd", skipAgent: true, stopAfter: "intake" });
     assert.equal(result.stoppedAfter, "intake");
     const state = JSON.parse(fs.readFileSync(path.join(packageDir(slug), "run-state.json"), "utf8"));
     assert.equal(state.production.direction, "canvas");
@@ -156,7 +156,7 @@ test("owner rule 2026-12-24: once approved, authoring starts and the recipe owns
 
     // A request that contradicts the approved choices is refused, not silently applied.
     await assert.rejects(
-      runProduction({ script: SCRIPT, slug, direction: "cinema", ttsBackend: "vcd", skipAgent: true, broll: false, stopAfter: "intake" }),
+      runProduction({ script: SCRIPT, slug, direction: "cinema", ttsBackend: "vcd", skipAgent: true, stopAfter: "intake" }),
       /uses "canvas" direction/,
     );
     // Changing the choices replaces the approval, so the owner must confirm again.

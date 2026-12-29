@@ -2,12 +2,12 @@
  * File Description: Core types for the Aideos GPU video engine abstraction.
  * Defines VideoJobSpec, VideoJobHandle and the swappable VideoEngine interface
  * that decouples Aideos from any specific generation backend (report section 3.3).
- * Inputs and outputs: TypeScript definitions -> VideoEngine, VideoJobSpec, and VideoJobHandle interfaces.
- * Used by: backend/engine/index.ts, backend/engine/nullEngine.ts, backend/engine/sshWanGPEngine.ts, backend/server/routes/broll.ts.
+ * Inputs and outputs: TypeScript definitions -> VideoEngine, VideoJobHandle, and VideoJobStatus interfaces.
+ * Used by: backend/engine/index.ts, backend/engine/nullEngine.ts.
  */
 
 /** What Aideos wants rendered. Engine-agnostic by design. */
-export interface VideoJobSpec {
+interface VideoJobSpec {
   /** Self-contained text-to-video prompt for the diffusion model. */
   prompt: string;
   negativePrompt?: string;

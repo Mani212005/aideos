@@ -52,7 +52,7 @@ export function productionInputs(sourcePackage: string, env: GateEnvironment): {
   return {
     film: hashTree(sourcePackage, (name) => SOURCE_EXCLUDED.includes(name)),
     config: {
-      gate: "production", formats: ["long", "reel"], resume: true, force: ["render", "verify"], broll: false, skipAgent: true, design: "inline",
+      gate: "production", formats: ["long", "reel"], resume: true, force: ["render", "verify"], skipAgent: true, design: "inline",
       ttsBackend: env.ttsBackend, browser: env.browser, platform: env.platform, aideosConfig: env.aideosConfig,
     },
   };

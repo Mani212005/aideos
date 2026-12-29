@@ -64,9 +64,6 @@ It is not part of `all-green`, so it never blocks a merge.
 | `AIDEOS_ALLOWED_HOSTS` | No | `.onrender.com` | Comma-separated extra hostnames allowed by Vite in hosted deployments |
 | `AIDEOS_ALLOWED_ORIGINS` | No | - | Comma-separated explicit origins (for example `https://aideos.example.workers.dev`; not needed for a site that passes `/api` through, as the Worker does) granted CORS by the Studio API; see [Studio API access](#studio-api-access) |
 | `NODE_ENV` | No | `production` | Node environment |
-| `WAN_GPU_HOST` | No | - | Remote GPU host for Wan2.1 video diffusion B-roll |
-| `WAN_GPU_USER` | No | - | Remote GPU SSH user |
-| `WAN_GPU_PASSWORD` | No | - | Remote GPU SSH password |
 
 ## Studio API access
 

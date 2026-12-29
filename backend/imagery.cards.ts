@@ -51,13 +51,6 @@ export const IMAGERY_CARDS: readonly ToolCard[] = [
     limits: "Aideos makes no video itself. Do not rely on aideos_pin_take: the next design build drops the pin. No film has gone through this route end to end yet.",
   },
   {
-    id: "imagery/gpu-clip", name: "GPU clip",
-    does: "A short photographic clip made on the owner's GPU computer.",
-    goodFor: "a few cinematic seconds without another tool", notFor: "any film today",
-    use: "broll: true on aideos_produce_film, which only a template film (design: templates) reads", reach: "none", direction: "canvas",
-    limits: "A film with a look plan never asks for one, and its prompt always asks for near-black and violet light.",
-  },
-  {
     id: "imagery/owner-footage", name: "The owner's own footage",
     does: "Cuts and layers video the owner filmed or recorded on screen.",
     goodFor: "talking to camera, demos, travel", notFor: "a shot nobody filmed",
