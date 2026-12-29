@@ -1,7 +1,7 @@
 /**
  * File Description: Captures one Voice Booth microphone take, measures its level and room noise, and releases the recorder's audio resources.
  * Inputs and outputs: Booth visibility, tracking callbacks and a take callback -> recording controls, elapsed time, meter, room setting and recorded Blob.
- * Used by: editor/src/components/VoiceBoothModal.tsx.
+ * Used by: editor/src/components/useBoothVoiceFollowing.ts.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
