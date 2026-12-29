@@ -1035,8 +1035,12 @@ test("hidden and muted lanes work with node-graph video clips, paper grain, lowe
   assert.ok(ngVisible.overlay.some((n) => n.id === "video-clips"));
   assert.ok(ngVisible.audio.some((a) => a.id === "footage-clip-0"));
 
+  const ngLayered = convertFilmToLayeredFilm(nodeGraphFilm);
   const ngHiddenVideo = emitRenderIr({
-    film: { ...nodeGraphFilm, layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, hidden: true } : l)) },
+    film: convertLayeredFilmToFilm(
+      { ...ngLayered, layers: ngLayered.layers.map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, hidden: true } : l)) },
+      nodeGraphFilm,
+    ),
     format: "long",
     svgSources: {},
     measure: fakeMeasurer(),
@@ -1048,7 +1052,10 @@ test("hidden and muted lanes work with node-graph video clips, paper grain, lowe
   assert.ok(ngHiddenVideo.audio.some((a) => a.id === "footage-clip-0"), "hiding video lane keeps clip audio until muted");
 
   const ngMutedVideo = emitRenderIr({
-    film: { ...nodeGraphFilm, layers: defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, muted: true } : l)) },
+    film: convertLayeredFilmToFilm(
+      { ...ngLayered, layers: ngLayered.layers.map((l) => (l.id === CONVERTED_LAYER_IDS.video ? { ...l, muted: true } : l)) },
+      nodeGraphFilm,
+    ),
     format: "long",
     svgSources: {},
     measure: fakeMeasurer(),
