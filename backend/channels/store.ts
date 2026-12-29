@@ -14,9 +14,7 @@ import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
 import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
-  CHANNEL_FALLBACK_LENS,
   CHANNEL_TEMPLATE_IDS,
-  CHANNEL_STUB_LENSES,
   assertValidChannelSlug,
   parseChannelProfile,
   type ChannelLens,
@@ -153,16 +151,9 @@ export function initChannelProfile(
   return { profile, channelDir, profilePath, visualBibleDir };
 }
 
-// Returns the lens a channel really uses: a saved stub default (an older multi-style-lab profile) falls back to live-stage.
+// Returns the lens a channel uses (always live-stage after removed lenses are normalized on read).
 export function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
-  const saved = profile.visual.defaultLens;
-  if (!CHANNEL_STUB_LENSES.includes(saved)) return { lens: saved };
-  return {
-    lens: CHANNEL_FALLBACK_LENS,
-    notice:
-      `channel "${profile.slug}" names "${saved}" as its default lens, a stub that always throws; using "${CHANNEL_FALLBACK_LENS}" instead. ` +
-      `Fix the profile with: aideos channel init ${profile.slug} --template <template> --lens ${CHANNEL_FALLBACK_LENS} --force`,
-  };
+  return { lens: profile.visual.defaultLens };
 }
 
 // Lists the tested recipes a channel allows: those whose lens is in the channel's allowed lenses.
