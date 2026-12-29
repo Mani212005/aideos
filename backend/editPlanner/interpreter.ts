@@ -283,42 +283,6 @@ function applySingleOp(
       break;
     }
 
-    case "add_slide": {
-      const dur = round3(op.endSec - op.startSec);
-      if (dur <= 0) throw new Error(`Invalid slide duration: start=${op.startSec}, end=${op.endSec}`);
-      const layerId = "layer-slide-overlay";
-      working = ensureLayerExists(working, layerId, "Slide Overlays", 12);
-
-      const clipId = `clip-slide-${Date.now().toString(36)}-${shortId()}`;
-      const newClip: Clip = {
-        id: clipId,
-        layerId,
-        position: round3(op.startSec),
-        start: 0,
-        end: dur,
-        kind: "animation",
-        payload: {
-          shotId: `shot-slide-${shortId()}`,
-          stage: "anchor",
-          look: "n1",
-          move: "cut",
-          drift: false,
-          zoom: 1,
-          visualDirection: op.visualDirection || "Slide graphic",
-          blocks: [],
-          ...(op.sceneSpec ? { sceneSpec: op.sceneSpec } : {}),
-        } as any,
-        opacity: 1,
-        volume: 1,
-      };
-
-      working = {
-        ...working,
-        clips: [...working.clips, newClip],
-      };
-      break;
-    }
-
     case "add_caption_track": {
       const layerId = CONVERTED_LAYER_IDS.subtitles;
       working = ensureLayerExists(working, layerId, "Subtitles", 20);

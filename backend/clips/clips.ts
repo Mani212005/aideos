@@ -142,6 +142,22 @@ export interface ShotTakes {
   takes: ListedTake[];
 }
 
+/** One active pinned clip take ready to wire into a film during a design build. */
+interface ActiveClipPin {
+  shot: string;
+  take: number;
+  assetId: string;
+  sha256: string;
+  /** Repo-relative path to the pinned take's master video (`videos/<film>/assets/<id>/master.mp4`). */
+  master: string;
+}
+
+/** Active pinned clip takes of a package and any pins skipped because their take or asset is no longer usable. */
+interface PackageClipPins {
+  active: ActiveClipPin[];
+  skipped: Array<{ shot: string; take: number; reason: string }>;
+}
+
 // The take-record path of a shot and take, relative to the package.
 function takeFile(shot: string, take: number): string {
   return `${CLIPS_DIR}/${shot}/take-${take}.json`;
@@ -256,6 +272,39 @@ export function listClipTakes(pkg: string, onlyShot?: string): ShotTakes[] {
     if (takes.length > 0 || onlyShot !== undefined) lists.push({ shot, pinnedTake: takes.find((t) => t.pinned)?.take ?? null, takes });
   }
   return lists;
+}
+
+/** Reads every active `clips/<shot>/pin.json` whose take record and asset are still usable, plus any skipped pins with why. */
+export function activeClipPins(pkg: string, film: string): PackageClipPins {
+  const root = path.join(pkg, CLIPS_DIR);
+  if (!fs.existsSync(root)) return { active: [], skipped: [] };
+  const shots = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && SHOT_ID.test(e.name)).map((e) => e.name).sort();
+  const active: ActiveClipPin[] = [];
+  const skipped: PackageClipPins["skipped"] = [];
+  for (const shot of shots) {
+    const pin = readPin(pkg, shot);
+    if (!pin) continue;
+    let record: ClipTake | null;
+    try {
+      record = readTake(pkg, shot, pin.take);
+    } catch {
+      skipped.push({ shot, take: pin.take, reason: "take record is invalid" });
+      continue;
+    }
+    if (!record || record.sha256 !== pin.sha256) {
+      skipped.push({ shot, take: pin.take, reason: "pinned take no longer matches its record" });
+      continue;
+    }
+    const state = assetState(pkg, record);
+    if (state !== "ok") {
+      skipped.push({ shot, take: pin.take, reason: state });
+      continue;
+    }
+    const asset = readAsset(pkg, record.assetId) as AssetRecord;
+    const master = `videos/${film}/${assetFiles(asset.id, asset.extension, asset.kind).master}`;
+    active.push({ shot, take: pin.take, assetId: record.assetId, sha256: record.sha256, master });
+  }
+  return { active, skipped };
 }
 
 // The rights class an asset has now: the head of the rights log when it was declared for these bytes, else unknown.

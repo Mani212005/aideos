@@ -159,13 +159,6 @@ export function validateEditProgram(
         break;
       }
 
-      case "add_slide": {
-        if (op.startSec >= op.endSec) {
-          errors.push(`${opPrefix} startSec (${op.startSec}) must be strictly less than endSec (${op.endSec})`);
-        }
-        break;
-      }
-
       case "add_caption_track": {
         if (op.fromSec !== undefined && op.toSec !== undefined && op.fromSec >= op.toSec) {
           errors.push(`${opPrefix} fromSec (${op.fromSec}) must be strictly less than toSec (${op.toSec})`);
