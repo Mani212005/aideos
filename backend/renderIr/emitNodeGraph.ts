@@ -5,13 +5,17 @@
  */
 
 import { camAt, cameraAngleView, edgePath, nodeArrivals, shotAt, type CameraAngleStep, type TimedShot } from "../../src/dl/camera";
+import { contrastRatio, relativeLuminance } from "../../src/dl/endCardLayout";
 import { easeExpo, frames, MS } from "../../src/dl/motion";
 import { stageCenterY } from "../../src/dl/fullScreenHeroLayout";
 import type { Film, Shot } from "../../src/dl/schema";
-import { accentAt } from "../../src/dl/tokens";
+import { accentAt, type BackgroundTheme } from "../../src/dl/tokens";
 import { cssColor, linearKeyframes, snapBox } from "./irValues";
 import type { ColorKeyframe, ColorTrack, Keyframe, Projection, ProjectionKeyframe } from "./schema";
 import type { LineMetrics, MeasureRun } from "./emitTypes";
+
+/** The theme tokens a node-graph canvas reads for light-theme cards and edges. */
+type NodeGraphTheme = Pick<BackgroundTheme, "canvas" | "surface" | "ink" | "muted" | "hairline">;
 
 /** What the canvas lowering needs from the emitter. */
 export interface NodeGraphInput {
@@ -26,6 +30,8 @@ export interface NodeGraphInput {
   muted: string;
   /** The colour behind the graph, `#RRGGBB`: the theme's canvas colour under its texture when the texture is uniform (`canvasBehindGraph`), so behind a card's backdrop. */
   canvasColor: string;
+  /** The active background theme, used to tell light themes from dark ones and derive readable light-theme colours. */
+  theme: NodeGraphTheme;
   /** The story frame a film frame shows (the end card holds the story's last frame). */
   frozen: (f: number) => number;
   /** The whole picture's scale about the frame centre (a held shot's drift, the end card's slow push). */
@@ -119,6 +125,310 @@ function mixColors(t: number, a: string, b: string): string {
   const k = Math.max(0, Math.min(1, t));
   const c = x.map((v, i) => v + (y[i] - v) * k);
   return `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${Number(c[3].toFixed(3))})`;
+}
+
+/** Formats 0 to 255 RGB channels as `#RRGGBB`. */
+function rgbToHex(r: number, g: number, b: number): string {
+  const h = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0").toUpperCase();
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+/** Formats an opaque `#RRGGBB` at an alpha as CSS `rgba(...)`. */
+function withAlpha(color: string, alpha: number): string {
+  const [r, g, b] = parseColor(color);
+  return `rgba(${r}, ${g}, ${b}, ${Number(alpha.toFixed(3))})`;
+}
+
+/** Mixes two opaque colours into an opaque `#RRGGBB`. */
+function mixRgbHex(t: number, a: string, b: string): string {
+  const [x, y] = [parseColor(a), parseColor(b)];
+  const k = Math.max(0, Math.min(1, t));
+  return rgbToHex(x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k);
+}
+
+/** Porter-Duff source-over of a CSS colour onto an opaque CSS background, returning opaque `#RRGGBB`. */
+function compositeOver(fg: string, bg: string): string {
+  const [fr, fgC, fb, fa] = parseColor(fg);
+  const [br, bgC, bb] = parseColor(bg);
+  return rgbToHex(fr * fa + br * (1 - fa), fgC * fa + bgC * (1 - fa), fb * fa + bb * (1 - fa));
+}
+
+/** Whether a theme's canvas is light (relative luminance above 0.5). Dark themes stay untouched and pixel-identical. */
+function isLightCanvas(canvas: string): boolean {
+  const [r, g, b] = parseColor(canvas);
+  return relativeLuminance(r, g, b) > 0.5;
+}
+
+/** Minimum contrast ratio of `fg` across every opaque background in `bgs`. */
+function minContrast(fg: string, bgs: string[]): number {
+  return bgs.reduce((lo, bg) => Math.min(lo, contrastRatio(fg, bg)), Infinity);
+}
+
+/**
+ * Nudges an opaque foreground colour minimally toward `anchor` (the theme's ink) until its WCAG contrast against every
+ * background in `bgs` clears `minRatio`. Preserves the foreground hue when it already clears the bar.
+ */
+function ensureContrast(fg: string, bgs: string[], anchor: string, minRatio: number): string {
+  const start = rgbToHex(...(parseColor(fg).slice(0, 3) as [number, number, number]));
+  const end = rgbToHex(...(parseColor(anchor).slice(0, 3) as [number, number, number]));
+  if (minContrast(start, bgs) >= minRatio) return start;
+  if (minContrast(end, bgs) < minRatio) return end;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (minContrast(mixRgbHex(mid, start, end), bgs) >= minRatio) hi = mid;
+    else lo = mid;
+  }
+  return mixRgbHex(hi, start, end);
+}
+
+/** The theme-derived palette for light-theme node graphs: every card text clears WCAG 4.5:1 in dimmed, idle and lit states. */
+interface LightGraphPalette {
+  edgeBaseRgb: string;
+  edgeAccent: string;
+  packetLive: string;
+  accentBorder: string;
+  shadowRest: string;
+  shadowLive: string;
+  bgDimFrom: string;
+  bgDimTo: string;
+  bgIdleFrom: string;
+  bgIdleTo: string;
+  bgLitFrom: string;
+  bgLitTo: string;
+  borderDim: string;
+  borderIdle: string;
+  chipFillDim: string;
+  chipFillIdle: string;
+  chipFillLit: string;
+  chipBorderDim: string;
+  chipBorderIdle: string;
+  chipBorderLit: string;
+  chipTextDim: string;
+  chipTextIdle: string;
+  chipTextLit: string;
+  dotDim: string;
+  dotIdle: string;
+  labelDim: string;
+  labelIdle: string;
+  labelLit: string;
+  subDim: string;
+  subIdle: string;
+  subLit: string;
+}
+
+/** Resolves a readable, theme-derived light-theme palette with WCAG >= 4.5:1 text contrast across dimmed, idle and lit states. */
+function lightGraphPalette(theme: NodeGraphTheme, accent: string, canvasColor: string): LightGraphPalette {
+  const [ir, ig, ib] = parseColor(theme.ink);
+  const edgeBaseRgb = `rgb(${ir}, ${ig}, ${ib})`;
+  const canvasBgs = [canvasColor, theme.canvas];
+  // Card fills stay near-opaque on paper so dimmed, idle and lit cards read cleanly both over paper grain and over pure canvas.
+  const bgDimFrom = withAlpha(mixRgbHex(0.04, theme.canvas, theme.ink), 0.94);
+  const bgDimTo = withAlpha(mixRgbHex(0.07, theme.canvas, theme.ink), 0.96);
+  const bgIdleFrom = withAlpha(theme.surface, 0.98);
+  const bgIdleTo = withAlpha(mixRgbHex(0.03, theme.surface, theme.ink), 0.98);
+  const bgLitFrom = withAlpha(mixRgbHex(0.11, theme.surface, accent), 0.98);
+  const bgLitTo = withAlpha(mixRgbHex(0.04, theme.surface, accent), 0.98);
+
+  const dimBgs = canvasBgs.flatMap((bg) => [compositeOver(bgDimFrom, bg), compositeOver(bgDimTo, bg)]);
+  const idleBgs = canvasBgs.flatMap((bg) => [compositeOver(bgIdleFrom, bg), compositeOver(bgIdleTo, bg)]);
+  const litBgs = canvasBgs.flatMap((bg) => [compositeOver(bgLitFrom, bg), compositeOver(bgLitTo, bg)]);
+
+  const accentBorder = ensureContrast(accent, [...canvasBgs, theme.surface], theme.ink, 3.0);
+  const edgeAccent = ensureContrast(accent, canvasBgs, theme.ink, 3.2);
+  // Active link dashes: deep accent-tinted ink so they stand out clearly against pale paper and the active edge line.
+  const packetLive = ensureContrast(mixRgbHex(0.45, accent, theme.ink), canvasBgs, theme.ink, 7.0);
+
+  const chipFillDim = withAlpha(theme.ink, 0.05);
+  const chipFillIdle = withAlpha(theme.ink, 0.06);
+  const chipFillLit = accentAt(accent, 0.14);
+  const chipDimBgs = dimBgs.map((bg) => compositeOver(chipFillDim, bg));
+  const chipIdleBgs = idleBgs.map((bg) => compositeOver(chipFillIdle, bg));
+  const chipLitBgs = litBgs.map((bg) => compositeOver(chipFillLit, bg));
+
+  return {
+    edgeBaseRgb,
+    edgeAccent,
+    packetLive,
+    accentBorder,
+    shadowRest: withAlpha(theme.ink, 0.10),
+    shadowLive: withAlpha(theme.ink, 0.16),
+    bgDimFrom,
+    bgDimTo,
+    bgIdleFrom,
+    bgIdleTo,
+    bgLitFrom,
+    bgLitTo,
+    borderDim: withAlpha(theme.ink, 0.16),
+    borderIdle: withAlpha(theme.ink, 0.28),
+    chipFillDim,
+    chipFillIdle,
+    chipFillLit,
+    chipBorderDim: withAlpha(theme.ink, 0.12),
+    chipBorderIdle: withAlpha(theme.ink, 0.16),
+    chipBorderLit: accentAt(accentBorder, 0.36),
+    chipTextDim: ensureContrast(theme.muted, chipDimBgs, theme.ink, 4.7),
+    chipTextIdle: ensureContrast(theme.muted, chipIdleBgs, theme.ink, 5.0),
+    chipTextLit: ensureContrast(accent, chipLitBgs, theme.ink, 5.0),
+    dotDim: withAlpha(theme.ink, 0.22),
+    dotIdle: withAlpha(theme.ink, 0.34),
+    labelDim: ensureContrast(theme.muted, dimBgs, theme.ink, 5.0),
+    labelIdle: ensureContrast(theme.ink, idleBgs, theme.ink, 4.7),
+    labelLit: ensureContrast(theme.ink, litBgs, theme.ink, 4.7),
+    subDim: ensureContrast(theme.muted, dimBgs, theme.ink, 4.7),
+    subIdle: ensureContrast(theme.muted, idleBgs, theme.ink, 5.2),
+    subLit: ensureContrast(mixRgbHex(0.28, theme.muted, theme.ink), litBgs, theme.ink, 5.6),
+  };
+}
+
+/** Pre-measured word widths of a text block at its base font size, so scaled wrapping needs no extra measurer queries. */
+interface MeasuredWords {
+  words: string[];
+  widths: number[];
+  space: number;
+}
+
+/** Measures each word and the space once at base size, matching `wrap`'s exact measurer queries. */
+function measureWords(text: string, measure: (s: string) => number): MeasuredWords {
+  const words = text.split(/\s+/).filter(Boolean);
+  const space = words.length > 1 ? measure(" ") : 0;
+  return { words, widths: words.map((w) => measure(w)), space };
+}
+
+/** Wraps pre-measured words into lines no wider than `width` at `scale`, returning lines and widest line width. */
+function wrapScaled(m: MeasuredWords, width: number, scale: number): { lines: string[]; maxWidth: number } {
+  const lines: string[] = [];
+  let line = "";
+  let lineW = 0;
+  let maxWidth = 0;
+  const space = m.space * scale;
+  m.words.forEach((w, i) => {
+    const ww = m.widths[i] * scale;
+    if (line && lineW + space + ww > width) {
+      lines.push(line);
+      maxWidth = Math.max(maxWidth, lineW);
+      line = w;
+      lineW = ww;
+    } else {
+      lineW = line ? lineW + space + ww : ww;
+      line = line ? `${line} ${w}` : w;
+    }
+  });
+  if (line) {
+    lines.push(line);
+    maxWidth = Math.max(maxWidth, lineW);
+  }
+  return { lines, maxWidth };
+}
+
+/** Scales line metrics linearly with font scale. */
+function scaleMetrics(m: LineMetrics, scale: number): LineMetrics {
+  return { baseline: m.baseline * scale, height: m.height * scale, ascent: m.ascent * scale, descent: m.descent * scale };
+}
+
+/** Fitted card typography and layout for light-theme cards so title, subtitle and chip stay inside the card box. */
+interface FittedCardLayout {
+  contentX: number;
+  contentW: number;
+  tops: number[];
+  rowH: number;
+  chipSize: number;
+  chipPadX: number;
+  chipPadY: number;
+  chipW: number;
+  chipH: number;
+  chipM: LineMetrics;
+  beaconSize: number;
+  labelSize: number;
+  labelLine: number;
+  labelM: LineMetrics;
+  labelLines: string[];
+  subSize: number;
+  subLine: number;
+  subM: LineMetrics;
+  subLines: string[];
+}
+
+/** Fits chip, label and optional subtitle inside `padBox` by scaling down proportionally only when natural sizes overflow. */
+function fitLightCardLayout(
+  padBox: { x: number; y: number; w: number; h: number },
+  chipBaseW: number,
+  chipBaseM: LineMetrics,
+  labelWords: MeasuredWords,
+  labelBaseM: LineMetrics,
+  subWords: MeasuredWords | null,
+  subBaseM: LineMetrics | null,
+): FittedCardLayout {
+  const layoutAt = (scale: number): { layout: FittedCardLayout; fits: boolean } => {
+    const padX = scale >= 0.99 ? PAD_X : Math.max(8, Math.round(PAD_X * (0.62 + 0.38 * scale)));
+    const padY = scale >= 0.99 ? PAD_Y : Math.max(4, Math.min(PAD_Y, Math.round(padBox.h * 0.10)));
+    const contentX = padBox.x + padX;
+    const contentY = padBox.y + padY;
+    const contentW = Math.max(1, padBox.w - 2 * padX);
+    const contentH = Math.max(1, padBox.h - 2 * padY);
+
+    const chipSize = Math.max(6, Number((CHIP.size * scale).toFixed(2)));
+    const chipScale = chipSize / CHIP.size;
+    const chipPadX = Math.max(4, Number((8 * chipScale).toFixed(2)));
+    const chipPadY = Math.max(1, Number((2 * chipScale).toFixed(2)));
+    const chipM = scaleMetrics(chipBaseM, chipScale);
+    const chipH = chipM.height + 2 * chipPadY + 2 * 1;
+    const chipW = chipBaseW * chipScale + 2 * chipPadX + 2 * 1;
+    const beaconSize = Math.max(6, Math.round(10 * Math.min(1, scale + 0.12)));
+    const rowH = Math.max(chipH, beaconSize);
+
+    const labelSize = Number((LABEL.size * scale).toFixed(2));
+    const labelScale = labelSize / LABEL.size;
+    const labelM = scaleMetrics(labelBaseM, labelScale);
+    const labelLine = LABEL.lineHeight * labelSize;
+    const wrappedLabel = wrapScaled(labelWords, contentW, labelScale);
+
+    const subSize = Number((SUB.size * scale).toFixed(2));
+    const subScale = subSize / SUB.size;
+    const subM = subBaseM ? scaleMetrics(subBaseM, subScale) : { baseline: 0, height: 0, ascent: 0, descent: 0 };
+    const subLine = subBaseM ? Math.max(subM.height, subSize * 1.25) : 0;
+    const wrappedSub = subWords ? wrapScaled(subWords, contentW, subScale) : { lines: [], maxWidth: 0 };
+
+    const items = [rowH, wrappedLabel.lines.length * labelLine, ...(wrappedSub.lines.length ? [wrappedSub.lines.length * subLine] : [])];
+    const itemsH = items.reduce((s, h) => s + h, 0);
+    const minGap = items.length > 1 ? Math.max(2, 3 * scale) : 0;
+    const free = contentH - itemsH;
+    const gap = free > 0 && items.length > 1 ? free / (items.length - 1) : 0;
+    const tops: number[] = [];
+    items.reduce((y, h) => (tops.push(y), y + h + gap), contentY);
+
+    // Check both line-box height and the last line's actual glyph descent so text stays comfortably inside the border.
+    const lastIsSub = wrappedSub.lines.length > 0;
+    const lastTop = lastIsSub ? tops[2] : tops[1];
+    const lastLines = lastIsSub ? wrappedSub.lines.length : wrappedLabel.lines.length;
+    const lastLineH = lastIsSub ? subLine : labelLine;
+    const lastM = lastIsSub ? subM : labelM;
+    const lastBase = Math.round(lastTop + (lastLines - 1) * lastLineH + baselineIn(lastM, lastLineH));
+    const lastBottom = lastBase + Math.ceil(lastM.descent);
+    const maxBottom = padBox.y + padBox.h - Math.max(3, Math.floor(padY * 0.6));
+
+    const fitsW = chipW + beaconSize + 6 <= contentW && wrappedLabel.maxWidth <= contentW + 0.5 && wrappedSub.maxWidth <= contentW + 0.5;
+    const fitsH = itemsH + minGap * (items.length - 1) <= contentH && lastBottom <= maxBottom;
+
+    return {
+      fits: fitsW && fitsH,
+      layout: {
+        contentX, contentW, tops, rowH,
+        chipSize, chipPadX, chipPadY, chipW, chipH, chipM, beaconSize,
+        labelSize, labelLine, labelM, labelLines: wrappedLabel.lines,
+        subSize, subLine, subM, subLines: wrappedSub.lines,
+      },
+    };
+  };
+
+  let best = layoutAt(0.36).layout;
+  for (let step = 100; step >= 36; step -= 2) {
+    const attempt = layoutAt(step / 100);
+    if (attempt.fits) return attempt.layout;
+    best = attempt.layout;
+  }
+  return best;
 }
 
 /** Whether a shot looks at a node (CanvasGraph's `looksAt`). */
@@ -221,6 +531,8 @@ function stop(offset: number, css: string): string {
 /** Lowers the node-graph canvas of a flat-camera film into an SVG asset and its tracks. */
 export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
   const { film, timeline, fps, accent, frozen, last } = input;
+  const isLight = isLightCanvas(input.theme.canvas);
+  const light = isLight ? lightGraphPalette(input.theme, accent, input.canvasColor) : null;
   const nodes = film.canvas.nodes;
   const arrivals = nodeArrivals(film, timeline);
   const holdFrames = frames(HOLD_MS, fps);
@@ -265,7 +577,9 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
 
   // Edges (CanvasGraph's `Edges`): drawn first, under every card.
   defs.push(`<filter id="neonGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4" result="blur1"/><feGaussianBlur stdDeviation="8" result="blur2"/><feMerge><feMergeNode in="blur2"/><feMergeNode in="blur1"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`);
-  defs.push(`<linearGradient id="activeEdgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">${stop(0, accent)}${stop(1, accentAt(accent, 0.45))}</linearGradient>`);
+  const activeEdgeStart = light ? light.edgeAccent : accent;
+  const activeEdgeEnd = light ? accentAt(light.edgeAccent, 0.65) : accentAt(accent, 0.45);
+  defs.push(`<linearGradient id="activeEdgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">${stop(0, activeEdgeStart)}${stop(1, activeEdgeEnd)}</linearGradient>`);
   const byId = new Map(nodes.map((nd) => [nd.id, nd]));
   // One edge's paths, with their tracks, under an id prefix: drawn once on the canvas and again inside the backdrop of
   // every card it passes behind.
@@ -284,20 +598,36 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     const draw = (prefix: string): string => {
       const e = `${prefix}edge-${i}`;
       const out: string[] = [];
-      out.push(`<path id="${id(`${e}-base`)}" d="${d}" fill="none" stroke="rgb(255, 255, 255)" stroke-opacity="0.09" stroke-width="2"${dash}/>`);
-      opacityTrack(`${e}-base`, (f) => (seen(f) ? 1 : 0.15));
-      out.push(`<path id="${id(`${e}-glow`)}" d="${d}" fill="none" stroke="${accent}" stroke-width="5" filter="url(#neonGlow)"${dash}/>`);
-      opacityTrack(`${e}-glow`, (f) => (isLive(f) ? 0.45 : 0));
-      // The crisp path: its pathLength and dash offset draw nothing without a dash array, so a solid edge is always whole.
-      out.push(`<path id="${id(`${e}-off`)}" d="${d}" fill="none" stroke="rgb(255, 255, 255)" stroke-opacity="0.22" stroke-width="1.5"${dash}/>`);
-      opacityTrack(`${e}-off`, (f) => (isLive(f) ? 0 : seen(f) ? 1 : 0.18));
-      out.push(`<path id="${id(`${e}-live`)}" d="${d}" fill="none" stroke="url(#activeEdgeGrad)" stroke-width="2.5"${dash}/>`);
-      opacityTrack(`${e}-live`, (f) => (isLive(f) ? (seen(f) ? 1 : 0.18) : 0));
-      // The travelling packets, once the edge is seen.
-      for (const [suffix, stroke, width, alpha, on] of [["pk-off", accent, 2, 0.4, false], ["pk-live", "#FFFFFF", 3, 0.95, true]] as const) {
-        out.push(`<path id="${id(`${e}-${suffix}`)}" d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-dasharray="6 28"/>`);
-        opacityTrack(`${e}-${suffix}`, (f) => (seen(f) && isLive(f) === on ? alpha : 0));
-        elementTracks.push({ target: `${e}-${suffix}`, property: "dashOffset", keyframes: linearKeyframes((f) => -frozen(f) * 3.5, 0, last) });
+      if (light) {
+        out.push(`<path id="${id(`${e}-base`)}" d="${d}" fill="none" stroke="${light.edgeBaseRgb}" stroke-opacity="0.14" stroke-width="2"${dash}/>`);
+        opacityTrack(`${e}-base`, (f) => (seen(f) ? 1 : 0.35));
+        out.push(`<path id="${id(`${e}-glow`)}" d="${d}" fill="none" stroke="${light.edgeAccent}" stroke-width="5" filter="url(#neonGlow)"${dash}/>`);
+        opacityTrack(`${e}-glow`, (f) => (isLive(f) ? 0.22 : 0));
+        out.push(`<path id="${id(`${e}-off`)}" d="${d}" fill="none" stroke="${light.edgeBaseRgb}" stroke-opacity="0.34" stroke-width="1.5"${dash}/>`);
+        opacityTrack(`${e}-off`, (f) => (isLive(f) ? 0 : seen(f) ? 1 : 0.35));
+        out.push(`<path id="${id(`${e}-live`)}" d="${d}" fill="none" stroke="url(#activeEdgeGrad)" stroke-width="2.5"${dash}/>`);
+        opacityTrack(`${e}-live`, (f) => (isLive(f) ? (seen(f) ? 1 : 0.35) : 0));
+        for (const [suffix, stroke, width, alpha, on] of [["pk-off", light.edgeAccent, 2, 0.55, false], ["pk-live", light.packetLive, 3, 0.95, true]] as const) {
+          out.push(`<path id="${id(`${e}-${suffix}`)}" d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-dasharray="6 28"/>`);
+          opacityTrack(`${e}-${suffix}`, (f) => (seen(f) && isLive(f) === on ? alpha : 0));
+          elementTracks.push({ target: `${e}-${suffix}`, property: "dashOffset", keyframes: linearKeyframes((f) => -frozen(f) * 3.5, 0, last) });
+        }
+      } else {
+        out.push(`<path id="${id(`${e}-base`)}" d="${d}" fill="none" stroke="rgb(255, 255, 255)" stroke-opacity="0.09" stroke-width="2"${dash}/>`);
+        opacityTrack(`${e}-base`, (f) => (seen(f) ? 1 : 0.15));
+        out.push(`<path id="${id(`${e}-glow`)}" d="${d}" fill="none" stroke="${accent}" stroke-width="5" filter="url(#neonGlow)"${dash}/>`);
+        opacityTrack(`${e}-glow`, (f) => (isLive(f) ? 0.45 : 0));
+        // The crisp path: its pathLength and dash offset draw nothing without a dash array, so a solid edge is always whole.
+        out.push(`<path id="${id(`${e}-off`)}" d="${d}" fill="none" stroke="rgb(255, 255, 255)" stroke-opacity="0.22" stroke-width="1.5"${dash}/>`);
+        opacityTrack(`${e}-off`, (f) => (isLive(f) ? 0 : seen(f) ? 1 : 0.18));
+        out.push(`<path id="${id(`${e}-live`)}" d="${d}" fill="none" stroke="url(#activeEdgeGrad)" stroke-width="2.5"${dash}/>`);
+        opacityTrack(`${e}-live`, (f) => (isLive(f) ? (seen(f) ? 1 : 0.18) : 0));
+        // The travelling packets, once the edge is seen.
+        for (const [suffix, stroke, width, alpha, on] of [["pk-off", accent, 2, 0.4, false], ["pk-live", "#FFFFFF", 3, 0.95, true]] as const) {
+          out.push(`<path id="${id(`${e}-${suffix}`)}" d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-dasharray="6 28"/>`);
+          opacityTrack(`${e}-${suffix}`, (f) => (seen(f) && isLive(f) === on ? alpha : 0));
+          elementTracks.push({ target: `${e}-${suffix}`, property: "dashOffset", keyframes: linearKeyframes((f) => -frozen(f) * 3.5, 0, last) });
+        }
       }
       return out.join("");
     };
@@ -328,15 +658,27 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
     const parts: string[] = [];
 
     // Shadows, the bottom of the list first: the live glow under the live drop shadow; the resting drop shadow.
-    if (own) defs.push(outerShadowFilter(`${k}-glow-f`, box, 0, 0, 28, accent));
-    parts.push(`<rect id="${id(`${p}-glow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-glow-f)" opacity="0.35"/>`);
-    opacityTrack(`${p}-glow`, (f) => (live(node.id, f) ? 0.35 * (0.5 + 0.5 * Math.sin((f / fps) * 3.0)) : 0));
-    if (own) defs.push(outerShadowFilter(`${k}-shadow-live-f`, box, 0, 16, 40, "rgba(0, 0, 0, 0.6)"));
-    parts.push(`<rect id="${id(`${p}-shadow-live`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-live-f)"/>`);
-    opacityTrack(`${p}-shadow-live`, (f) => (live(node.id, f) ? 1 : 0));
-    if (own) defs.push(outerShadowFilter(`${k}-shadow-f`, box, 0, 8, 24, "rgba(0, 0, 0, 0.4)"));
-    parts.push(`<rect id="${id(`${p}-shadow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-f)"/>`);
-    opacityTrack(`${p}-shadow`, (f) => (live(node.id, f) ? 0 : 1));
+    if (light) {
+      if (own) defs.push(outerShadowFilter(`${k}-glow-f`, box, 0, 0, 22, light.accentBorder));
+      parts.push(`<rect id="${id(`${p}-glow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-glow-f)" opacity="0.24"/>`);
+      opacityTrack(`${p}-glow`, (f) => (live(node.id, f) ? 0.24 * (0.5 + 0.5 * Math.sin((f / fps) * 3.0)) : 0));
+      if (own) defs.push(outerShadowFilter(`${k}-shadow-live-f`, box, 0, 12, 28, light.shadowLive));
+      parts.push(`<rect id="${id(`${p}-shadow-live`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-live-f)"/>`);
+      opacityTrack(`${p}-shadow-live`, (f) => (live(node.id, f) ? 1 : 0));
+      if (own) defs.push(outerShadowFilter(`${k}-shadow-f`, box, 0, 6, 18, light.shadowRest));
+      parts.push(`<rect id="${id(`${p}-shadow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-f)"/>`);
+      opacityTrack(`${p}-shadow`, (f) => (live(node.id, f) ? 0 : 0.3 + 0.7 * Math.max(0, Math.min(1, arrivedAt(node.id, f)))));
+    } else {
+      if (own) defs.push(outerShadowFilter(`${k}-glow-f`, box, 0, 0, 28, accent));
+      parts.push(`<rect id="${id(`${p}-glow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-glow-f)" opacity="0.35"/>`);
+      opacityTrack(`${p}-glow`, (f) => (live(node.id, f) ? 0.35 * (0.5 + 0.5 * Math.sin((f / fps) * 3.0)) : 0));
+      if (own) defs.push(outerShadowFilter(`${k}-shadow-live-f`, box, 0, 16, 40, "rgba(0, 0, 0, 0.6)"));
+      parts.push(`<rect id="${id(`${p}-shadow-live`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-live-f)"/>`);
+      opacityTrack(`${p}-shadow-live`, (f) => (live(node.id, f) ? 1 : 0));
+      if (own) defs.push(outerShadowFilter(`${k}-shadow-f`, box, 0, 8, 24, "rgba(0, 0, 0, 0.4)"));
+      parts.push(`<rect id="${id(`${p}-shadow`)}" ${rect(box, RADIUS)} fill="#000000" filter="url(#${k}-shadow-f)"/>`);
+      opacityTrack(`${p}-shadow`, (f) => (live(node.id, f) ? 0 : 1));
+    }
 
     // The backdrop (`backdrop-filter: blur(12px)`): what lies behind the card, blurred and cut to its box. Chrome blurs only
     // what is inside the card's border box, with mirrored edges (light just outside the box never reaches it, and the box's
@@ -382,9 +724,90 @@ export function emitNodeGraphCanvas(input: NodeGraphInput): NodeGraphCanvas {
       parts.push(`<g clip-path="url(#${k}-clip)"><g filter="url(#${k}-backdrop-f)">${copies.join("")}</g></g>`);
     }
 
-    // The background, its 145 degree gradient: resting and lit.
+    // The background, its 145 degree gradient: resting (and dimmed on light themes) and lit.
     const line = cssGradientLine(box, 145);
     const grad = (gid: string, from: string, to: string) => `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${n(line.x1)}" y1="${n(line.y1)}" x2="${n(line.x2)}" y2="${n(line.y2)}">${stop(0, from)}${stop(1, to)}</linearGradient>`;
+    if (light) {
+      if (own) defs.push(grad(`${k}-bg-dim-g`, light.bgDimFrom, light.bgDimTo));
+      if (own) defs.push(grad(`${k}-bg-g`, light.bgIdleFrom, light.bgIdleTo));
+      if (own) defs.push(grad(`${k}-bg-live-g`, light.bgLitFrom, light.bgLitTo));
+      parts.push(`<rect id="${id(`${p}-bg-dim`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-dim-g)"/>`);
+      opacityTrack(`${p}-bg-dim`, (f) => (live(node.id, f) ? 0 : 1 - Math.max(0, Math.min(1, arrivedAt(node.id, f)))));
+      parts.push(`<rect id="${id(`${p}-bg`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-g)"/>`);
+      opacityTrack(`${p}-bg`, (f) => (live(node.id, f) ? 0 : Math.max(0, Math.min(1, arrivedAt(node.id, f)))));
+      parts.push(`<rect id="${id(`${p}-bg-live`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-live-g)"/>`);
+      opacityTrack(`${p}-bg-live`, (f) => (live(node.id, f) ? 1 : 0));
+
+      // The inset top highlight, inside the padding box: resting and lit.
+      for (const [suffix, color, on] of [["inset", "rgba(255, 255, 255, 0.7)", false], ["inset-live", "rgba(255, 255, 255, 0.9)", true]] as const) {
+        if (own) defs.push(insetShadowFilter(`${k}-${suffix}-f`, padBox, 0, 1, 1, color));
+        parts.push(`<rect id="${id(`${p}-${suffix}`)}" ${rect(padBox, RADIUS - BORDER)} fill="#000000" filter="url(#${k}-${suffix}-f)"/>`);
+        opacityTrack(`${p}-${suffix}`, (f) => (live(node.id, f) === on ? 1 : 0));
+      }
+
+      // The border, centred on its own band so its outer and inner corners are CSS's.
+      const borderBox = { x: box.x + BORDER / 2, y: box.y + BORDER / 2, w: box.w - BORDER, h: box.h - BORDER };
+      parts.push(`<rect id="${id(`${p}-border`)}" ${rect(borderBox, RADIUS - BORDER / 2)} fill="none" stroke="${light.accentBorder}" stroke-width="${BORDER}"/>`);
+      colorTrack(`${p}-border`, "stroke", (f) => mixColors(activeness(node.id, f), mixColors(arrivedAt(node.id, f), light.borderDim, light.borderIdle), light.accentBorder));
+
+      // Measure at base sizes (matching Pass 1 queries), then fit the chip, label and subtitle inside `padBox`.
+      const font = (t: { family: "sans" | "mono"; weight: number }) => input.fontId(t.family, t.weight);
+      const measure = (t: typeof CHIP | typeof SUB | typeof LABEL, text: string) => input.measure({ text, font: font(t), size: t.size, letterSpacing: t.spacingEm * t.size });
+      const chipMBase = input.metrics(font(CHIP), CHIP.size);
+      const chipText = `${String(index + 1).padStart(2, "0")} / ${String(nodes.length).padStart(2, "0")}`.toUpperCase();
+      const chipBaseW = measure(CHIP, chipText);
+      const labelMBase = input.metrics(font(LABEL), LABEL.size);
+      const labelWords = measureWords(node.label, (s) => measure(LABEL, s));
+      const subMBase = input.metrics(font(SUB), SUB.size);
+      const subText = node.sub ? node.sub.toUpperCase() : "";
+      const subWords = node.sub ? measureWords(subText, (s) => measure(SUB, s)) : null;
+      const fit = fitLightCardLayout(padBox, chipBaseW, chipMBase, labelWords, labelMBase, subWords, node.sub ? subMBase : null);
+
+      if (own) defs.push(`<clipPath id="${k}-pad-clip"><rect ${rect(padBox, Math.max(0, RADIUS - BORDER))}/></clipPath>`);
+      const contentParts: string[] = [];
+
+      // The tag chip and the beacon, centred in the tag row.
+      const chipBox = snapBox(fit.contentX, fit.tops[0] + (fit.rowH - fit.chipH) / 2, fit.chipW, fit.chipH);
+      contentParts.push(`<rect id="${id(`${p}-chip`)}" ${rect(chipBox, Math.min(6, fit.chipH / 2))} fill="${light.chipFillIdle}" fill-opacity="1"/>`);
+      colorTrack(`${p}-chip`, "fill", (f) => (live(node.id, f) ? light.chipFillLit : mixColors(arrivedAt(node.id, f), light.chipFillDim, light.chipFillIdle)));
+      const chipBorder = { x: chipBox.x + 0.5, y: chipBox.y + 0.5, w: chipBox.w - 1, h: chipBox.h - 1 };
+      contentParts.push(`<rect id="${id(`${p}-chip-border`)}" ${rect(chipBorder, Math.min(5.5, (fit.chipH - 1) / 2))} fill="none" stroke="${light.chipBorderIdle}" stroke-width="1"/>`);
+      colorTrack(`${p}-chip-border`, "stroke", (f) => (live(node.id, f) ? light.chipBorderLit : mixColors(arrivedAt(node.id, f), light.chipBorderDim, light.chipBorderIdle)));
+      contentParts.push(`<text id="${id(`${p}-chip-text`)}" x="${n(chipBox.x + 1 + fit.chipPadX)}" y="${n(Math.round(chipBox.y + 1 + fit.chipPadY + baselineIn(fit.chipM, fit.chipM.height)))}" font-family="${familyName(CHIP.family)}" font-size="${n(fit.chipSize)}" font-weight="${CHIP.weight}" letter-spacing="${n(CHIP.spacingEm * fit.chipSize)}" fill="${light.chipTextIdle}">${xml(chipText)}</text>`);
+      colorTrack(`${p}-chip-text`, "fill", (f) => (live(node.id, f) ? light.chipTextLit : mixColors(arrivedAt(node.id, f), light.chipTextDim, light.chipTextIdle)));
+      const beaconR = fit.beaconSize / 2;
+      const dotR = Math.max(2, Number((3 * (fit.beaconSize / 10)).toFixed(2)));
+      const beacon = { x: fit.contentX + fit.contentW - fit.beaconSize, y: fit.tops[0] + (fit.rowH - fit.beaconSize) / 2 };
+      const bc = { x: beacon.x + beaconR, y: beacon.y + beaconR };
+      const ring = cssBorder(1.5);
+      contentParts.push(`<circle id="${id(`${p}-pulse`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="${n(beaconR - ring / 2)}" fill="none" stroke="${light.accentBorder}" stroke-width="${ring}"/>`);
+      opacityTrack(`${p}-pulse`, (f) => (live(node.id, f) ? Math.max(0, 1 - (f % 30) / 30) : 0));
+      elementTracks.push({ target: `${p}-pulse`, property: "scale", origin: bc, keyframes: linearKeyframes((f) => 1 + 0.8 * ((frozen(f) % 30) / 30), 0, last) });
+      if (own) defs.push(outerShadowFilter(`${k}-dot-glow-f`, { x: bc.x - dotR, y: bc.y - dotR, w: dotR * 2, h: dotR * 2 }, 0, 0, 8, light.accentBorder));
+      contentParts.push(`<circle id="${id(`${p}-dot-glow`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="${n(dotR)}" fill="#000000" filter="url(#${k}-dot-glow-f)"/>`);
+      opacityTrack(`${p}-dot-glow`, (f) => (live(node.id, f) ? 0.75 : 0));
+      contentParts.push(`<circle id="${id(`${p}-dot`)}" cx="${n(bc.x)}" cy="${n(bc.y)}" r="${n(dotR)}" fill="${light.dotIdle}"/>`);
+      colorTrack(`${p}-dot`, "fill", (f) => (live(node.id, f) ? light.accentBorder : mixColors(arrivedAt(node.id, f), light.dotDim, light.dotIdle)));
+
+      // The label and subtitle: theme-derived inks with WCAG >= 4.5:1 contrast in dimmed, idle and lit states.
+      const labelBase = baselineIn(fit.labelM, fit.labelLine);
+      const labelTexts = fit.labelLines.map((t, i) => `<text x="${n(fit.contentX)}" y="${n(Math.round(fit.tops[1] + i * fit.labelLine + labelBase))}">${xml(t)}</text>`).join("");
+      contentParts.push(`<g id="${id(`${p}-label`)}" font-family="${familyName(LABEL.family)}" font-size="${n(fit.labelSize)}" font-weight="${LABEL.weight}" letter-spacing="${n(LABEL.spacingEm * fit.labelSize)}" fill="${light.labelIdle}">${labelTexts}</g>`);
+      colorTrack(`${p}-label`, "fill", (f) => (live(node.id, f) ? light.labelLit : mixColors(arrivedAt(node.id, f), light.labelDim, light.labelIdle)));
+      if (node.sub) {
+        const subBase = baselineIn(fit.subM, fit.subLine);
+        const subTexts = fit.subLines.map((t, i) => `<text x="${n(fit.contentX)}" y="${n(Math.round(fit.tops[2] + i * fit.subLine + subBase))}">${xml(t)}</text>`).join("");
+        contentParts.push(`<g id="${id(`${p}-sub`)}" font-family="${familyName(SUB.family)}" font-size="${n(fit.subSize)}" font-weight="${SUB.weight}" letter-spacing="${n(SUB.spacingEm * fit.subSize)}" fill="${light.subIdle}">${subTexts}</g>`);
+        colorTrack(`${p}-sub`, "fill", (f) => (live(node.id, f) ? light.subLit : mixColors(arrivedAt(node.id, f), light.subDim, light.subIdle)));
+      }
+      parts.push(`<g clip-path="url(#${k}-pad-clip)">${contentParts.join("")}</g>`);
+
+      // Light-theme cards stay opaque as a group (dimming is carried by surface, border, shadow and ink contrast) so dimmed text keeps >= 4.5:1 contrast.
+      opacityTrack(p, () => 1);
+      elementTracks.push({ target: p, property: "scale", origin: centre, keyframes: linearKeyframes((f) => (live(node.id, frozen(f)) ? 1.02 : 1), 0, last) });
+      return `<g id="${id(p)}">${parts.join("")}</g>`;
+    }
+
     if (own) defs.push(grad(`${k}-bg-g`, "rgba(22, 26, 36, 0.88)", "rgba(12, 14, 20, 0.96)"));
     if (own) defs.push(grad(`${k}-bg-live-g`, accentAt(accent, 0.18), accentAt(accent, 0.06)));
     parts.push(`<rect id="${id(`${p}-bg`)}" ${rect(box, RADIUS)} fill="url(#${k}-bg-g)"/>`);

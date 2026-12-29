@@ -74,7 +74,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   ];
   const stagePart = scene
     ? sceneStagePart(input, scene, frozen, storyLast, last, frameScale, fonts, stage3d)
-    : nodeGraphStagePart({ film, timeline, width, height, fps, accent, muted: ctx.tokens.muted, canvasColor: canvasBehindGraph(theme, ctx.tokens.canvas), frozen, frameScale, last, fonts,
+    : nodeGraphStagePart({ film, timeline, width, height, fps, accent, muted: ctx.tokens.muted, canvasColor: canvasBehindGraph(theme, ctx.tokens.canvas), theme, frozen, frameScale, last, fonts,
       measure: width_, metrics, fontId: (family, weight) => (family === "sans" ? sansId(weight) : monoId(weight)) });
 
   const overlay: Node[] = [];
