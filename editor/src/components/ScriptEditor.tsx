@@ -34,7 +34,8 @@ import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useFilmSave } from "../state/FilmSaveContext";
 import { useScriptLoading } from "../state/useScriptLoading";
-import { buildScenes, speakScript, storeScript, voiceOf } from "../state/narration";
+import { useScriptSaving } from "../state/useScriptSaving";
+import { buildScenes, speakScript, voiceOf } from "../state/narration";
 import { isDesigned, REBUILD_QUESTION } from "../../../backend/scriptToFilm";
 import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
@@ -286,7 +287,6 @@ export function ScriptEditor({
   const readOnly = useStudioReadOnly();
   const saveFilm = useFilmSave();
   const [pasteText, setPasteText] = useState<string>("");
-  const [saving, setSaving] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
   const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
   const [selectedVoice, setSelectedVoice] = useState<string>(voiceOf(film));
@@ -306,11 +306,13 @@ export function ScriptEditor({
   const voiceSec = duration || film.voiceover?.durationSec || 0;
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
 
+  const scriptState = useScriptLoading(film, { selectedVoice, setSelectedVoice, userPickedVoiceRef, audioRef, setAudioUrl });
   const {
-    story, setStory, dirty, setDirty, narration, diskChanged, setDiskChanged,
+    story, setStory, dirty, setDirty, narration, diskChanged,
     loadError, loading, statusMsg, setStatusMsg, refreshNarration, reloadFromDisk,
-  } = useScriptLoading(film, { selectedVoice, setSelectedVoice, userPickedVoiceRef, audioRef, setAudioUrl });
+  } = scriptState;
   const script = useMemo(() => storyToScript(story), [story]);
+  const { saving, saveStory, handleSaveScript } = useScriptSaving(film.id, script, scriptState);
 
   // Narration lines, in order: exactly what the voiceover will speak.
   const spokenBlocks = narrationLines(script);
@@ -376,31 +378,6 @@ export function ScriptEditor({
     setStory((current) => [...current, ...pasted]);
     setPasteText("");
     setDirty(true);
-  };
-
-  /** Writes the text on the page into script.md. */
-  const saveStory = async () => {
-    await storeScript(film.id, script);
-    setDirty(false);
-  };
-
-  /**
-   * Saves the current script text to disk as videos/<projectId>/script.md.
-   */
-  const handleSaveScript = async () => {
-    setSaving(true);
-    setStatusMsg({ type: "info", text: "Saving the script..." });
-    try {
-      await saveStory();
-      setDiskChanged(false);
-      await refreshNarration(true);
-      setStatusMsg({ type: "success", text: "Script saved." });
-      setTimeout(() => setStatusMsg(null), 3500);
-    } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Error: ${err.message}` });
-    } finally {
-      setSaving(false);
-    }
   };
 
   /**
