@@ -15,7 +15,7 @@ import { useLayeredTimeline } from "./state/useLayeredTimeline";
 import { Button, Panel, SkeletonRows, ToastStack } from "./components/ui";
 import { StudioHeader } from "./components/shell/StudioHeader";
 import { UndoWindow } from "./components/shell/UndoWindow";
-import { StudioPath, type Stage } from "./components/shell/StudioPath";
+import { StudioPath } from "./components/shell/StudioPath";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { Connect } from "./components/team/Connect";
@@ -29,6 +29,7 @@ import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { useFilmComments } from "./state/useFilmComments";
 import { useStudioMakers } from "./state/useStudioMakers";
+import { openFrontPage, STAGES, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
@@ -45,52 +46,9 @@ const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 /** What the script page puts into the chat once the scenes are built. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
 
-/** What the surface shows: one page of the film, or the start page with the films. */
-type View = Stage | "films";
-
-/** The pages of a film in the order of the keys 1 to 4. */
-const STAGES: Stage[] = ["cut", "script", "look", "review"];
-
-/** Old links that now open the page that took over their work. */
-const LEGACY_STAGE_HASH: Record<string, Stage> = { motion: "look", captions: "cut", edit: "cut" };
-
-// Read current and legacy deep links. The bare address has no view: editor/index.html sends it to the front page.
-function readView(): View | null {
-  const hash = window.location.hash.slice(1);
-  if (!hash) return new URLSearchParams(window.location.search).has("film") ? "films" : null;
-  if (hash === "films") return hash;
-  return STAGES.find((stage) => stage === (LEGACY_STAGE_HASH[hash] ?? hash)) ?? "script";
-}
-
-function linkedBoothFilm(): string | null {
-  return window.location.hash === "#voice-booth" ? new URLSearchParams(window.location.search).get("film") : null;
-}
-
-// Opens the front page: the bare address leads there.
-function openFrontPage(): void {
-  window.location.assign(window.location.pathname);
-}
-
 // Follow the view in the address and keep Studio mounted from view to view.
 export default function App() {
-  const [stage, setView] = useState(readView);
-
-  // A reload after an agent build must reopen the same page.
-  const setStage = useCallback((next: View) => {
-    setView(next);
-    window.history.replaceState(null, "", `#${next}`);
-  }, []);
-
-  useEffect(() => {
-    // Follow same-document links without rewriting the incoming hash.
-    const followLink = () => {
-      const next = readView();
-      if (next) setView(next);
-      else openFrontPage();
-    };
-    window.addEventListener("hashchange", followLink);
-    return () => window.removeEventListener("hashchange", followLink);
-  }, []);
+  const { stage, setStage } = useStudioView();
 
   return stage && <Studio stage={stage} setStage={setStage} />;
 }
@@ -106,19 +64,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
   const { film, commit, notify } = project;
 
-  const [boothFilm, setBoothFilm] = useState(linkedBoothFilm);
-  useEffect(() => {
-    const followBooth = () => setBoothFilm(linkedBoothFilm());
-    window.addEventListener("hashchange", followBooth);
-    return () => window.removeEventListener("hashchange", followBooth);
-  }, []);
-  const openBooth = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("film", film.id);
-    url.hash = "voice-booth";
-    window.history.replaceState(null, "", url);
-    setBoothFilm(film.id);
-  };
+  const { boothFilm, setBoothFilm, openBooth } = useBoothLink(film.id);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
