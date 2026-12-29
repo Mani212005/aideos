@@ -23,8 +23,8 @@ import { portraitCaptionPlacement, portraitLayoutBands } from "./portraitLayout"
 import { buildPackedFrames, loadCinemaManifest, loadTimedWords } from "./runner";
 import { getCinemaScene } from "./sceneProgram";
 
-const MANIFEST_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/manifest.json");
-const WORDS_PATH = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap/words.json");
+const MANIFEST_PATH = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/manifest.json");
+const WORDS_PATH = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap/words.json");
 /** Share of the bottom chrome band (y 62-100%) that scene art must cover on every portrait shot. */
 const MIN_BOTTOM_BAND_COVERAGE = 0.6;
 /** A pixel counts as covered when scene art moves any channel more than this (of 255) off the bare ground; the ink keybed shot is

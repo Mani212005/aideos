@@ -215,7 +215,7 @@ journey("Two writers: a second writer cannot step in between a film and the reco
 });
 
 /** A film with a finished design, and the scene whose heading that design writes. */
-const DESIGNED = "test_fixtures/packages/speculative-decoding-designed";
+const DESIGNED = "backend/testSupport/fixtures/packages/speculative-decoding-designed";
 const DESIGNED_SCENE = "beat-13";
 
 // Changes one scene of a film.

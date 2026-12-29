@@ -392,7 +392,7 @@ test("picture animation support agrees with the emitted IR validator for every s
   const film = nativeSceneFilm();
   const asset = film.scene!.props[0];
   delete asset.svgSource;
-  asset.raster = { src: "test_fixtures/picture.png", width: 100, height: 100, sha256: "a".repeat(64) };
+  asset.raster = { src: "backend/testSupport/fixtures/picture.png", width: 100, height: 100, sha256: "a".repeat(64) };
   asset.animation = { timelineId: "picture-motion", clips: [{ clipId: "motion", targets: [asset.assetId], property: "translateX", from: 1, to: 1, startFrame: 0, durationFrames: 20 }] };
   for (const format of ["long", "reel"] as const) {
     const baseline = emit(film, format);
@@ -454,7 +454,7 @@ test("a picture clip targeting a different element is refused before emission", 
   const film = nativeSceneFilm();
   const asset = film.scene!.props[0];
   delete asset.svgSource;
-  asset.raster = { src: "test_fixtures/picture.png", width: 100, height: 100, sha256: "a".repeat(64) };
+  asset.raster = { src: "backend/testSupport/fixtures/picture.png", width: 100, height: 100, sha256: "a".repeat(64) };
   asset.animation = { timelineId: "picture-motion", clips: [{ clipId: "bad-target", targets: ["missing"], property: "opacity", from: 0, to: 1, startFrame: 0, durationFrames: 20 }] };
   const reasons = nativeSupport(film, "reel");
   assert.ok(reasons.some((reason) => reason.includes("bad-target") && reason.includes('Target element id "missing"')), reasons.join("; "));

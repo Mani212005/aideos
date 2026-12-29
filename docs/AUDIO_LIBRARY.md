@@ -2,7 +2,7 @@
 
 # Music and sound
 
-Music and sound effects come from `audio/library.json`, a list with the source, licence and hash of each item. The sound files are not in git: `aideos audio fetch` downloads them into `.audio-library/` inside your videos folder and checks every hash. No music in the list needs a credit.
+Music and sound effects come from `src/dl/audio/library.json`, a list with the source, licence and hash of each item. The sound files are not in git: `aideos audio fetch` downloads them into `.audio-library/` inside your videos folder and checks every hash. No music in the list needs a credit.
 
 ## Commands
 
@@ -13,7 +13,7 @@ aideos audio profile --write            # measure new music and effects and stor
 aideos audio import <id> /path/file.mp3 # add a file you downloaded by hand
 ```
 
-To add your own track to the list, write its entry in `audio/library.json` first (`url: null`, hash, size, licence, length, loudness, roles, moods, energy), then import the file. The import is refused when the hash differs.
+To add your own track to the list, write its entry in `src/dl/audio/library.json` first (`url: null`, hash, size, licence, length, loudness, roles, moods, energy), then import the file. The import is refused when the hash differs.
 
 ## What a film gets
 
@@ -25,7 +25,7 @@ To choose yourself, write a `soundtrack` block in `design/design.json`: music `s
 
 The mixer lowers music while someone speaks and lets it rise in gaps of 0.6 s or more. Changes of track fade across a chapter cut, and the last track ends with the film. The delivered file is mastered to -16 LUFS with a true peak of at most -1 dB.
 
-An effect you make 6 dB quieter is heard 6 dB quieter, and it plays from where its recording becomes audible. Films scored before 25 December 2026 counted this in another way. They keep the sound they were finished with: the way is recorded in `soundtrack.mix` of the film file (`effectCutsFrom` and `effectStart`), and for a film scored before that, the version of `audio/library.json` it names tells it.
+An effect you make 6 dB quieter is heard 6 dB quieter, and it plays from where its recording becomes audible. Films scored before 25 December 2026 counted this in another way. They keep the sound they were finished with: the way is recorded in `soundtrack.mix` of the film file (`effectCutsFrom` and `effectStart`), and for a film scored before that, the version of `src/dl/audio/library.json` it names tells it.
 
 Two labels need proof, not a guess. `foley: true` is for recordings of real objects and air; only these are placed automatically. `instrumental` is set from the source's own statement or by listening: measurements cannot tell a voice from a synthesizer.
 

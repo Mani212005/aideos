@@ -170,7 +170,7 @@ test("owner rules 2026-12-22: a canvas final export is refused before a frame is
   await assert.rejects(job.run(), (error: unknown) => error instanceof ExportGateError && /NOT FINISHED/.test(error.message));
   assert.equal(drawn, 0);
 
-  const fixture = path.resolve(__dirname, "../../test_fixtures/cinema/cartridge-swap");
+  const fixture = path.resolve(__dirname, "../testSupport/fixtures/cinema/cartridge-swap");
   const words = loadTimedWords(path.join(fixture, "words.json"));
   const draft = gateCinemaDraft(resolveCinemaTimeline(loadCinemaManifest(path.join(fixture, "manifest.json")), words), words, "reel");
   assert.equal(check(draft, "spoken-cta").status, "fail");

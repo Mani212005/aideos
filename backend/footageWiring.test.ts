@@ -14,7 +14,7 @@ import { FOOTAGE_CAPTION_MAX, withFootage, withShotFootage } from "../src/dl/foo
 import { parseFilm, type Film } from "../src/dl/schema";
 import { wireFootageIntoFilm } from "./pipeline/filmStore";
 
-const FIXTURE_FILM = path.resolve(__dirname, "../test_fixtures/packages/sample-explainer/film.json");
+const FIXTURE_FILM = path.resolve(__dirname, "testSupport/fixtures/packages/sample-explainer/film.json");
 
 // Loads the sample-explainer fixture film with its AnalogyInsets removed, so each test starts without one.
 function loadFilmWithoutInsets(): Film {

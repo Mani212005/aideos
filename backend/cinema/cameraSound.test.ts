@@ -24,7 +24,7 @@ import { buildPackedFrames } from "./runner";
 import { getCinemaScene } from "./sceneProgram";
 import { parseCinemaManifest } from "./schema";
 
-const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 const WORDS = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
 let atlas: BuiltAtlas | undefined;
 

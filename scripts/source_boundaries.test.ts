@@ -9,7 +9,7 @@ import test from "node:test";
 import { ESLint } from "eslint";
 import { REPO_ROOT } from "../backend/paths";
 
-const linter = new ESLint({ cwd: REPO_ROOT });
+const linter = new ESLint({ cwd: REPO_ROOT, overrideConfigFile: "config/eslint.config.mjs" });
 
 /** Counts the import violations reported by the real repository configuration. */
 async function importViolations(filePath: string, statement: string): Promise<number> {

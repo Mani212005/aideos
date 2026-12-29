@@ -14,7 +14,7 @@ import { resolveCinemaTimeline } from "./cues";
 import { renderCinemaSoundtrack, synthesizeCadenceNarration } from "./craft/audioSynth";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
 
-const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 
 test("pure TS synth renders 4 stems within -18..-14 LUFS and <= -1.0 dBTP", () => {
   const manifest = loadCinemaManifest(path.join(FIXTURE_DIR, "manifest.json"));

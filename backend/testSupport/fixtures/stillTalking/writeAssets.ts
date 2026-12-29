@@ -4,13 +4,13 @@
  * with the scene engine's own SVG parser before it lands, so a malformed document is caught here
  * rather than as a missing prop halfway through a render.
  * Inputs and outputs: target visuals directory -> written SVG asset files for Still Talking.
- * Used by: test_fixtures/stillTalking/buildFilm.ts.
+ * Used by: backend/testSupport/fixtures/stillTalking/buildFilm.ts.
  */
 
 import * as path from "path";
-import { writeSvgAssets } from "../../backend/sceneKit";
+import { writeSvgAssets } from "../../../sceneKit";
 import { buildAllArtwork } from "./artwork";
-import { getVideosDir } from "../../backend/videoPackageLoader";
+import { getVideosDir } from "../../../videoPackageLoader";
 
 /** Writes every asset and returns the element ids each document declares, keyed by file name. */
 export function writeAssets(): Record<string, string[]> {

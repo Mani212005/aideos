@@ -12,7 +12,7 @@ import path from "path";
 import type { Scene } from "../../src/dl/scene/types";
 import { compileScene } from "../../src/dl/scene/compile";
 
-const TEST_SVG = path.resolve("test_fixtures/svg/test_prop.svg");
+const TEST_SVG = path.resolve("backend/testSupport/fixtures/svg/test_prop.svg");
 
 function makeValidScene(): Scene {
   return {

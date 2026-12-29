@@ -1,5 +1,5 @@
 /**
- * File Description: Expect-test helper: renders a structured value as stable, diff-friendly JSON (small objects and arrays stay on one line, so a changed keyframe is one changed line) and compares it with a committed expected file under test_fixtures/expect/. The expected files are captured from the real code, never typed. After an intended change, run the test with AIDEOS_UPDATE_EXPECT=1 to rewrite them, then review the git diff line by line before committing.
+ * File Description: Expect-test helper: renders a structured value as stable, diff-friendly JSON (small objects and arrays stay on one line, so a changed keyframe is one changed line) and compares it with a committed expected file under backend/testSupport/fixtures/expect/. The expected files are captured from the real code, never typed. After an intended change, run the test with AIDEOS_UPDATE_EXPECT=1 to rewrite them, then review the git diff line by line before committing.
  * Inputs and outputs: a value or text and an expected-file path -> returns when equal, throws with the first differing line and the update command when not (or when the file is missing).
  * Used by: backend/renderIr/emit.expect.test.ts, backend/timelineResults.expect.test.ts, backend/pipeline/filmJson.expect.test.ts, backend/modelReply.expect.test.ts, backend/media/probe.expect.test.ts, backend/review/review.test.ts, backend/cli.expect.test.ts.
  */
@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Root folder of the committed expected outputs. */
-export const EXPECT_DIR = path.resolve(__dirname, "../../test_fixtures/expect");
+export const EXPECT_DIR = path.resolve(__dirname, "./fixtures/expect");
 
 /** Line width the committed expected files are wrapped at; another width would rewrite all of them. */
 const REVIEW_WIDTH = 130;
@@ -44,14 +44,14 @@ function firstDifference(expected: string, actual: string): string {
 // Compares `actual` with the committed expected file; AIDEOS_UPDATE_EXPECT=1 rewrites the file instead.
 export function expectFile(actual: string, relativePath: string): void {
   const target = path.join(EXPECT_DIR, relativePath);
-  if (!path.resolve(target).startsWith(`${EXPECT_DIR}${path.sep}`)) throw new Error(`expected file ${relativePath} is outside test_fixtures/expect`);
+  if (!path.resolve(target).startsWith(`${EXPECT_DIR}${path.sep}`)) throw new Error(`expected file ${relativePath} is outside backend/testSupport/fixtures/expect`);
   if (process.env.AIDEOS_UPDATE_EXPECT === "1") {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, actual, "utf8");
     return;
   }
   const hint = `Review the change, then update with: AIDEOS_UPDATE_EXPECT=1 node --import tsx --import ./backend/testSupport/fixtureVideosDir.ts --test <test file>`;
-  assert.ok(fs.existsSync(target), `missing expected file test_fixtures/expect/${relativePath}. ${hint}`);
+  assert.ok(fs.existsSync(target), `missing expected file backend/testSupport/fixtures/expect/${relativePath}. ${hint}`);
   const expected = fs.readFileSync(target, "utf8");
-  assert.ok(expected === actual, `test_fixtures/expect/${relativePath} no longer matches: ${firstDifference(expected, actual)}\n${hint}`);
+  assert.ok(expected === actual, `backend/testSupport/fixtures/expect/${relativePath} no longer matches: ${firstDifference(expected, actual)}\n${hint}`);
 }
