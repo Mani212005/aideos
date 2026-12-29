@@ -98,10 +98,9 @@ export const BLOCK_CARDS = {
   VectorSpace: blockCard("imagery", "VectorSpace", "Point cloud", "Points in a plane, with one labelled arrow.", "likeness, clusters, moving from one idea to another", "exact data", { ...FIGURE, limits: "3 to 14 points." }),
   LayerStack: blockCard("imagery", "LayerStack", "Layer stack", "Stacked slabs a signal passes through.", "networks, geology, software layers", "a flat list", FIGURE),
   ScaleBar: blockCard("imagery", "ScaleBar", "Scale bar", "A ruler of huge steps, with a marker on it.", "making a size felt: millions against trillions", "small differences", { ...FIGURE, limits: "2 to 6 ticks." }),
-  AnalogyInset: blockCard("imagery", "AnalogyInset", "Picture inset", "A picture or clip in a frame, with a caption.", "a real example beside the drawn idea", "any film today", { reach: "none", limits: "The export refuses it unless it is a full-frame clip (imagery/own-clip). For a still picture use imagery/exhibit." }),
   Card: blockCard("imagery", "Card", "Card", "A titled box that can switch on.", "naming a part of a system", "filling space where a drawing belongs", { limits: "Title up to 30 characters." }),
   CodeBlock: blockCard("imagery", "CodeBlock", "Code", "Code that types itself, line by line.", "showing the real lines being discussed", "invented code", { limits: "Up to 300 characters; the narrator must quote code." }),
-} satisfies Record<Block["c"], ToolCard>;
+} satisfies Record<Exclude<Block["c"], "AnalogyInset">, ToolCard>; // AnalogyInset is documented under imagery/own-clip in backend/imagery.cards.ts.
 
 /** The remaining choices of the film schema that are one tool with options. */
 export const SCHEMA_CARDS: readonly ToolCard[] = [

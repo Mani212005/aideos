@@ -14,7 +14,7 @@ import { writeJsonAtomic } from "../fsAtomic";
 import { DOT_RESOURCES } from "../../src/dl/scene/rigs/registry";
 import { withoutGenerated } from "../filmEdits";
 import { filmFilePath } from "../pipeline/filmStore";
-import type { Film } from "../../src/dl/schema";
+import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import { exhibitIdSchema } from "../../src/dl/scene/schema";
 import { exhibitFiles } from "../pictures/exhibits";
 import { EXHIBIT_SVG_NAME } from "./exhibits";
@@ -98,8 +98,8 @@ export function designInputHash(filmId: string): string {
     endCardVoice?: unknown;
     shots?: Array<{ id?: unknown; captionPlacement?: unknown }>;
   };
-  const active = readJson(activeFilm) as FilmInputs | null;
-  const base = (readJson(baseFilm) ?? active) as FilmInputs | null;
+  const active = dropLegacyFilmBlocks(readJson(activeFilm)) as FilmInputs | null;
+  const base = dropLegacyFilmBlocks(readJson(baseFilm) ?? active) as FilmInputs | null;
   const authored = (film: FilmInputs | null): Film["soundtrack"] => film?.soundtrack ? withoutGenerated({ soundtrack: film.soundtrack } as Film).soundtrack : undefined;
   hash.update(`active-build-inputs:${JSON.stringify(active ? {
     theme: active.theme,

@@ -342,7 +342,6 @@ export function compileDesign(
     film: {
       ...film,
       ...(spec.accent ? { accent: spec.accent } : {}),
-      ...(spec.stageProfile ? { stageProfile: spec.stageProfile } : {}),
       ...(spec.effects ? { effects: spec.effects } : {}),
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),

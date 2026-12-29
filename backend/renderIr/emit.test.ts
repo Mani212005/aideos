@@ -296,19 +296,21 @@ test("the measurer is asked once, for exactly the vendored fonts", () => {
 test("a film the native renderer cannot draw is refused with every reason", () => {
   const base = nativeSceneFilm();
   assert.deepEqual(nativeSupport(base, "long"), []);
-  const unsupported = nativeSceneFilm({
-    captions: "auto",
-    subtitles: true,
-    voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
-    // A lower-third overlay card stays refused (P2.7b); imported footage sound and legacy music played this role until native mixed them.
-    overlayClips: [{ id: "clip-lower-third", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "A name", subtitle: "A role", size: "kicker", lowerThird: true } }],
-    // AnalogyInset stays refused; Plot is drawn since P2.8a and MatrixGrid since the serif slice (the italic serif is vendored).
-    shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture" }] }, ...base.shots.slice(1)],
-  });
+  const unsupported: Film = {
+    ...nativeSceneFilm({
+      captions: "auto",
+      subtitles: true,
+      voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
+      // A lower-third overlay card stays refused (P2.7b); imported footage sound and legacy music played this role until native mixed them.
+      overlayClips: [{ id: "clip-lower-third", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "A name", subtitle: "A role", size: "kicker", lowerThird: true } }],
+    }),
+    // Even when an unparsed film bypasses filmSchema with a source-less AnalogyInset on an inset stage, nativeSupport refuses both.
+    shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture", fullScreenHero: true }] }, ...base.shots.slice(1)],
+  };
   const reasons = nativeSupport(unsupported, "long");
   assert.ok(reasons.some((r) => r.includes("lower-third")), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes('stage "inset"')), reasons.join("\n"));
-  assert.ok(reasons.some((r) => r.includes("AnalogyInset blocks")), reasons.join("\n"));
+  assert.ok(reasons.some((r) => r.includes("AnalogyInset")), reasons.join("\n"));
   assert.throws(
     () => emitRenderIr({ film: unsupported, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => p }),
     (e: unknown) => e instanceof NativeUnsupportedError && e.reasons.length === reasons.length,

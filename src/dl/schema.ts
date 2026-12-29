@@ -58,6 +58,9 @@ export const edgeSchema = z.object({
  * no colour. A block that could specify its own colour would be a block that
  * could break §01.
  */
+/** Video file endings accepted by a full-screen `AnalogyInset` clip block. */
+export const FOOTAGE_VIDEO_SRC_RE = /\.(mp4|webm|mov)$/i;
+
 export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("Kicker"),
@@ -173,12 +176,18 @@ export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("AnalogyInset"),
     caption: z.string().min(1).max(80),
-    /** Optional still in `public/`. Falls back to a drawn placeholder. */
-    src: z.string().optional(),
-    framesDir: z.string().optional(),
-    totalFrames: z.number().optional(),
-    delayFrames: z.number().optional(),
-    fullScreenHero: z.boolean().optional(),
+    /** Video clip path (`.mp4`, `.webm`, `.mov`). For a still picture, use `imagery/exhibit`. */
+    src: z
+      .string()
+      .regex(
+        FOOTAGE_VIDEO_SRC_RE,
+        "AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
+      )
+      .optional(),
+    /** Full-screen video hero plate; non-hero picture insets are retired. */
+    fullScreenHero: z.literal(true, {
+      error: "AnalogyInset only supports fullScreenHero: true video clips; for a still picture use imagery/exhibit",
+    }),
   }),
   z.object({
     c: z.literal("Card"),
@@ -208,27 +217,95 @@ export type Block = z.infer<typeof blockSchema>;
  */
 export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
-// Removes retired block kinds from a raw shot (or a timeline animation payload, same fields) before it
-// is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
-export function dropLegacyBlocks(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw;
-  const shot = raw as { blocks?: unknown };
-  if (!Array.isArray(shot.blocks)) return raw;
-  const blocks = shot.blocks.filter((block) => {
-    const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
-  });
-  if (blocks.length === shot.blocks.length) return raw;
-  return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+/** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
+const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
+/** Removed shot-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed"] as const;
+/** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
+/** Removed film-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
+const LEGACY_FILM_FIELDS = ["endCard", "stageProfile"] as const;
+
+// Returns `obj` untouched when none of `keys` are present; otherwise returns a shallow copy with those keys deleted.
+function omitKeys(obj: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  if (!keys.some((key) => key in obj)) return obj;
+  const next: Record<string, unknown> = { ...obj };
+  for (const key of keys) delete next[key];
+  return next;
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+// True for retired saved `AnalogyInset` forms (missing/false `fullScreenHero`, or a still-image / non-video `src`).
+// Older films could carry these before non-hero and still-image modes were retired, so parsing drops them like other retired blocks.
+function isRetiredAnalogyInset(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const record = block as { c?: unknown; fullScreenHero?: unknown; src?: unknown };
+  if (record.c !== "AnalogyInset") return false;
+  if (record.fullScreenHero !== true) return true;
+  if (typeof record.src === "string" && !FOOTAGE_VIDEO_SRC_RE.test(record.src)) return true;
+  return false;
+}
+
+// Strips dead legacy fields from a raw `AnalogyInset` block, returning the input untouched when none are present.
+function stripLegacyAnalogyInsetFields(block: unknown): unknown {
+  if (!block || typeof block !== "object" || (block as { c?: unknown }).c !== "AnalogyInset") return block;
+  return omitKeys(block as Record<string, unknown>, LEGACY_ANALOGY_INSET_FIELDS);
+}
+
+// Normalizes a raw theme object: maps the removed "top-down" alias to "flat" and strips retired theme keys.
+function normalizeLegacyTheme(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const stripped = omitKeys(obj, LEGACY_THEME_FIELDS);
+  if (stripped.cameraAngle !== "top-down") return stripped === obj ? raw : stripped;
+  return { ...stripped, cameraAngle: "flat" };
+}
+
+// Normalizes a raw shot (or layered animation clip payload): drops retired block kinds and retired AnalogyInset forms,
+// strips dead AnalogyInset and shot fields, and maps the removed "top-down" cameraAngle alias to "flat". A shot whose
+// only blocks were dropped shows the bare canvas (stage "none"), not an empty panel.
+export function dropLegacyBlocks(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const shot = raw as Record<string, unknown>;
+  let next = omitKeys(shot, LEGACY_SHOT_FIELDS);
+  if (next.cameraAngle === "top-down") {
+    next = next === shot ? { ...shot, cameraAngle: "flat" } : { ...next, cameraAngle: "flat" };
+  }
+  if (Array.isArray(shot.blocks)) {
+    let blocksChanged = false;
+    const blocks: unknown[] = [];
+    for (const block of shot.blocks) {
+      const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
+      if ((LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind) || isRetiredAnalogyInset(block)) {
+        blocksChanged = true;
+        continue;
+      }
+      const cleaned = stripLegacyAnalogyInsetFields(block);
+      if (cleaned !== block) blocksChanged = true;
+      blocks.push(cleaned);
+    }
+    if (blocksChanged) {
+      next = { ...next, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+    }
+  }
+  return next === shot ? raw : next;
+}
+
+// Applies the single legacy film normalizer (film-level fields, theme, and every shot) for paths that read film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as Record<string, unknown>;
+  let next = omitKeys(film, LEGACY_FILM_FIELDS);
+  const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
+  if (nextTheme !== film.theme) {
+    next = next === film ? { ...film, theme: nextTheme } : { ...next, theme: nextTheme };
+  }
+  if (Array.isArray(film.shots)) {
+    const shots = film.shots.map(dropLegacyBlocks);
+    if (!shots.every((shot, i) => shot === (film.shots as unknown[])[i])) {
+      next = next === film ? { ...film, shots } : { ...next, shots };
+    }
+  }
+  return (next === film ? raw : next) as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -247,8 +324,18 @@ export const DEVICE_BLOCKS = [
 const isDevice = (b: Block) =>
   (DEVICE_BLOCKS as readonly string[]).includes(b.c);
 
-/** Blocks an inset shot may carry: the device library plus the counter (a precise number the narrator says). */
-export const INSET_BLOCKS = [...DEVICE_BLOCKS, "StatCounter"] as const;
+/** Blocks an inset shot may carry: every non-hero device plus the counter (a precise number the narrator says). */
+export const INSET_BLOCKS = [
+  "MatrixGrid",
+  "Distribution",
+  "TokenStrip",
+  "AttentionArcs",
+  "VectorSpace",
+  "LayerStack",
+  "ScaleBar",
+  "Plot",
+  "StatCounter",
+] as const;
 
 /** Blocks that spend one of the frame's three accents. */
 const accentCost = (b: Block): number => {
@@ -280,47 +367,23 @@ export const backgroundPresetSchema = z.enum([
   "smooth-dark",
 ]);
 
-export const fontPresetSchema = z.enum([
-  "geist",
-  "mono",
-  "serif",
-  "space-grotesk",
-  "inter",
-]);
-
-export const videoTypeSchema = z.enum([
-  "educational",
-  "fact",
-  "case-study",
-  "tutorial",
-]);
-
-export const storyStyleSchema = z.enum([
-  "spatial-map",
-  "script-metaphor",
-]);
-
 export const cameraAngleSchema = z.enum([
   "flat",
   "isometric",
   "cinematic-tilt",
   "low-angle",
   "orbit",
-  "top-down",
 ]);
 
-export const themeSchema = z.object({
+export const themeSchema = z.preprocess(normalizeLegacyTheme, z.object({
   background: backgroundPresetSchema.optional(),
-  fontFamily: fontPresetSchema.optional(),
-  videoType: videoTypeSchema.optional(),
-  storyStyle: storyStyleSchema.optional(),
   cameraAngle: cameraAngleSchema.optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** True only when the user chose this theme and accent when creating the project; only then is the accent binding (src/projectTheme.ts). */
   accentChosen: z.boolean().optional(),
   /** The accents the design was made with, once the owner picked another: the film then draws these colours in the new accent (src/projectTheme.ts). A colour that was only tried is not here. */
   drawnWith: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
-});
+}));
 
 /** Caption size for the whole film in both formats. An absent size means usual. */
 export const captionSizeSchema = z.enum(["small", "usual", "large"]);
@@ -339,9 +402,6 @@ export const captionPlacementByFormatSchema = z.object({
 }).strict();
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
 export type CaptionPlacementByFormat = z.infer<typeof captionPlacementByFormatSchema>;
-
-/** The semantic metaphor cue a shot may carry, shared by the film shot and the layered shot payload. */
-export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-scale", "clock-gears", "rocket-launch", "character-throw", "glowing-cluster", "typing-cursor-quote", "custom"]);
 
 /** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
 export const MIN_SCENE_DURATION_SEC = 0.5;
@@ -363,8 +423,6 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   /** Legacy alias for position */
   startSec: z.number().min(0).optional(),
   dur: z.number().min(MIN_SCENE_DURATION_SEC).max(90),
-  /** Legacy alias for start */
-  inSec: z.number().min(0).optional(),
   /** Legacy alias for layer */
   track: z.number().int().min(0).max(10).optional(),
   stage: stageSchema,
@@ -384,17 +442,8 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
-  /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
-  ground: z.object({
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    label: z.string().min(1).max(80).optional(),
-  }).optional(),
-  /** Optional semantic metaphor cue for script-driven visual depictions. */
-  metaphor: metaphorSchema.optional(),
   /** Flag for visual pipeline B-roll generation */
   needsFootage: z.boolean().optional(),
-  /** Narration / speech playback speed multiplier (e.g. 1.0x, 1.25x, 1.5x) */
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 
@@ -402,9 +451,6 @@ export type CanvasNode = z.infer<typeof nodeSchema>;
 export type CanvasEdge = z.infer<typeof edgeSchema>;
 export type Shot = z.infer<typeof shotSchema>;
 export type BackgroundPreset = z.infer<typeof backgroundPresetSchema>;
-export type FontPreset = z.infer<typeof fontPresetSchema>;
-export type VideoType = z.infer<typeof videoTypeSchema>;
-export type StoryStyle = z.infer<typeof storyStyleSchema>;
 export type CameraAngle = z.infer<typeof cameraAngleSchema>;
 export type ThemeConfig = z.infer<typeof themeSchema>;
 
@@ -870,10 +916,6 @@ export const filmBaseSchema = z.object({
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
   /**
-   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
-   */
-  stageProfile: z.enum(["kinetic-launch"]).optional(),
-  /**
    * Opt-in creative direction mode. Default "canvas" keeps the continuous persistent-stage explainer contract.
    * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.
    */
@@ -966,8 +1008,6 @@ export const filmBaseSchema = z.object({
    * mix loudness targets, and description credits (Decision D6 and Report Section 4.9).
    */
   soundtrack: soundtrackSchema.optional(),
-  /** Legacy per-film switch, kept so old films still parse. Ignored: the end card is compulsory (src/dl/delivery.ts). */
-  endCard: z.object({ enabled: z.boolean() }).strict().optional(),
   /**
    * The end card's spoken line, synthesized once in this film's own narration voice. Derived data:
    * the narrate stage and `ensureEndCardVoice` (backend/endCard/voice.ts) write it, nobody authors
@@ -1084,9 +1124,7 @@ const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>
             path: [...at, "stage"],
             message: 'stage "inset" shares a scene stage, so only a scene film can use it',
           });
-        const bad = shot.blocks.find(
-          (b) => !(INSET_BLOCKS as readonly string[]).includes(b.c) || (b.c === "AnalogyInset" && b.fullScreenHero),
-        );
+        const bad = shot.blocks.find((b) => !(INSET_BLOCKS as readonly string[]).includes(b.c));
         if (bad)
           ctx.addIssue({
             code: "custom",
