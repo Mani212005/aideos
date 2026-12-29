@@ -573,3 +573,29 @@ test("film caption size fits two lines in either format and usual preserves the 
     }
   }
 });
+
+test("Card without tag omits the tag chip and CodeBlock normalizes tabs, CRLF and trailing newlines", () => {
+  const base = nativeSceneFilm();
+  const film: Film = {
+    ...base,
+    shots: [
+      {
+        ...base.shots[0],
+        stage: "frame",
+        blocks: [
+          { c: "Card", title: "Worker E", body: "Tag is optional", state: "active" },
+          { c: "CodeBlock", code: "fn main() {\r\n\tprintln!(\"hi\");\n}\n\n", language: "rust", caption: "main.rs" },
+        ],
+      },
+      ...base.shots.slice(1),
+    ],
+  };
+  assert.deepEqual(nativeSupport(film, "long"), []);
+  const ir = emit(film, "long");
+  const all = nodes(ir.overlay);
+  assert.equal(all.some((n) => n.id.includes("chip")), false, "tagless Card omits chip nodes");
+  const titleNode = all.find((n) => n.id === "card-0-b0-title");
+  assert.ok(titleNode && titleNode.kind === "text" && titleNode.text === "Worker E");
+  const codeLines = all.filter((n) => n.kind === "text" && /^card-0-b1-l\d+$/.test(n.id)).map((n) => (n.kind === "text" ? n.text : ""));
+  assert.deepEqual(codeLines, ["fn main() {", "  println!(\"hi\");", "}"]);
+});
