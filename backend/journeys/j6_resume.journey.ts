@@ -1,5 +1,5 @@
 /**
- * File Description: Journey J6: resume reopens exactly the right stages on a real scene film. Running the same request again reuses every production stage (verify re-probes the outputs) and keeps the rendered reel byte for byte; editing the SVG artwork reuses intake, narration and look, and reruns design, reel, broll, assembly, render and verify into a reel whose pixels show the new art.
+ * File Description: Journey J6: resume reopens exactly the right stages on a real scene film. Running the same request again reuses every production stage (verify re-probes the outputs) and keeps the rendered reel byte for byte; editing the SVG artwork reuses intake, narration and look, and reruns design, reel, assembly, render and verify into a reel whose pixels show the new art.
  * Inputs and outputs: the scene film through runProduction three times (cue-window reel renders, owner-voice narration via fake voice service) -> assertions on stages reused and run, the rendered files and the decoded frame.
  * Used by: npm run test:journeys (the CI journeys job).
  */

@@ -160,7 +160,7 @@ test("preflight: missing package and missing voiceover", () => {
   try {
     const problems = runPreflight({ slug, agent: "agy" }, fakePreflight());
     assert.deepEqual(problems.map((p) => p.check), ["voiceover"]);
-    assert.match(problems[0].fix, /aideos produce/);
+    assert.match(problems[0].fix, /aideos film/);
   } finally {
     dropPackage(slug);
   }

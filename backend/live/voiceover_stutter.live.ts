@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { produceAudioPipeline } from "../audio";
-import { buildFilmFromAudioResult } from "../filmFromAudio";
+import { buildFilmFromAudioResult } from "../testSupport/filmFromAudio";
 import { decodeWav, longestSilenceSec } from "../pcm";
 import { buildTimeline } from "../../src/dl/camera";
 
