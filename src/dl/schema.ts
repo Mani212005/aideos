@@ -210,25 +210,40 @@ export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 
 // Removes retired block kinds from a raw shot (or a timeline animation payload, same fields) before it
 // is validated. A shot that held nothing else shows the bare canvas (stage "none"), not an empty panel.
+const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed"] as const;
+
 export function dropLegacyBlocks(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object") return raw;
-  const shot = raw as { blocks?: unknown };
-  if (!Array.isArray(shot.blocks)) return raw;
-  const blocks = shot.blocks.filter((block) => {
-    const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
-    return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
-  });
-  if (blocks.length === shot.blocks.length) return raw;
-  return { ...shot, blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const shot = raw as Record<string, unknown>;
+  let next: Record<string, unknown> | null = null;
+  if (LEGACY_SHOT_FIELDS.some((key) => key in shot)) {
+    next = { ...shot };
+    for (const key of LEGACY_SHOT_FIELDS) delete next[key];
+  }
+  if (Array.isArray(shot.blocks)) {
+    const blocks = shot.blocks.filter((block) => {
+      const kind = block && typeof block === "object" ? (block as { c?: unknown }).c : undefined;
+      return !(LEGACY_BLOCK_KINDS as readonly unknown[]).includes(kind);
+    });
+    if (blocks.length !== shot.blocks.length) {
+      next = { ...(next ?? shot), blocks, ...(blocks.length === 0 ? { stage: "none" } : {}) };
+    }
+  }
+  return next ?? raw;
 }
 
-// Applies dropLegacyBlocks to every shot of a raw film, for the paths that serve film.json unparsed.
+// Applies dropLegacyBlocks to every shot and strips removed film-level legacy fields, for the paths that serve film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
-  if (!raw || typeof raw !== "object") return raw;
-  const film = raw as { shots?: unknown };
-  if (!Array.isArray(film.shots)) return raw;
-  const shots = film.shots.map(dropLegacyBlocks);
-  return shots.every((shot, i) => shot === (film.shots as unknown[])[i]) ? raw : ({ ...film, shots } as T);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const film = raw as Record<string, unknown>;
+  const hasStageProfile = "stageProfile" in film;
+  const shots = Array.isArray(film.shots) ? film.shots.map(dropLegacyBlocks) : null;
+  const shotsChanged = shots !== null && !shots.every((shot, i) => shot === (film.shots as unknown[])[i]);
+  if (!hasStageProfile && !shotsChanged) return raw;
+  const next: Record<string, unknown> = { ...film };
+  if (hasStageProfile) delete next.stageProfile;
+  if (shotsChanged) next.shots = shots;
+  return next as T;
 }
 
 /** Blocks that can hold the frame on their own. §07's device library. */
@@ -340,9 +355,6 @@ export const captionPlacementByFormatSchema = z.object({
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
 export type CaptionPlacementByFormat = z.infer<typeof captionPlacementByFormatSchema>;
 
-/** The semantic metaphor cue a shot may carry, shared by the film shot and the layered shot payload. */
-export const metaphorSchema = z.enum(["spider-web", "liquid-bucket", "balance-scale", "clock-gears", "rocket-launch", "character-throw", "glowing-cluster", "typing-cursor-quote", "custom"]);
-
 /** Shortest duration a scene may have, in seconds. Shared with the timeline engine and narration cuts so edits never produce an unreadable scene. */
 export const MIN_SCENE_DURATION_SEC = 0.5;
 
@@ -363,8 +375,6 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   /** Legacy alias for position */
   startSec: z.number().min(0).optional(),
   dur: z.number().min(MIN_SCENE_DURATION_SEC).max(90),
-  /** Legacy alias for start */
-  inSec: z.number().min(0).optional(),
   /** Legacy alias for layer */
   track: z.number().int().min(0).max(10).optional(),
   stage: stageSchema,
@@ -384,17 +394,8 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   visualDirection: z.string().optional(),
   /** Per-shot transition to use when entering this shot. */
   transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
-  /** Optional per-shot ground declaration for multi-ground color-blocking in cinema direction. */
-  ground: z.object({
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    label: z.string().min(1).max(80).optional(),
-  }).optional(),
-  /** Optional semantic metaphor cue for script-driven visual depictions. */
-  metaphor: metaphorSchema.optional(),
   /** Flag for visual pipeline B-roll generation */
   needsFootage: z.boolean().optional(),
-  /** Narration / speech playback speed multiplier (e.g. 1.0x, 1.25x, 1.5x) */
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 
@@ -869,10 +870,6 @@ export const filmBaseSchema = z.object({
    * this is present with a non-empty reason, and records the reason beside the render.
    */
   plainGround: z.object({ reason: z.string().trim().min(1).max(200) }).optional(),
-  /**
-   * Kept to read films saved before 2026-12-25. `aideos review` no longer judges how much of the stage stays from beat to beat.
-   */
-  stageProfile: z.enum(["kinetic-launch"]).optional(),
   /**
    * Opt-in creative direction mode. Default "canvas" keeps the continuous persistent-stage explainer contract.
    * "cinema" enables shot-directed multi-ground editing, declared transitions and closely timed authored SFX clusters.

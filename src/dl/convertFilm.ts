@@ -359,10 +359,8 @@ export function convertFilmToLayeredFilm(film: Film): LayeredFilm {
         cameraAngle: shot.cameraAngle,
         drift: shot.drift ?? false,
         zoom: shot.zoom ?? 1,
-        speed: shot.speed,
         scriptText: shot.scriptText,
         visualDirection: shot.visualDirection,
-        metaphor: shot.metaphor,
         blocks: shot.blocks || [],
       },
       opacity: 1,
@@ -514,10 +512,8 @@ export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film):
       cameraAngle: p.cameraAngle,
       drift: p.drift,
       zoom: p.zoom,
-      speed: p.speed,
       scriptText: p.scriptText,
       visualDirection: p.visualDirection,
-      metaphor: p.metaphor,
       blocks: p.blocks,
     };
   });

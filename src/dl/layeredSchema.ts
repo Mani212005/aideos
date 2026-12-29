@@ -24,7 +24,6 @@ import {
   textPayloadSchema,
   imagePayloadSchema,
   subtitlePayloadSchema,
-  metaphorSchema,
   timelineLayerSchema,
 } from "./schema";
 import type { ImagePayload, SubtitlePayload } from "./schema";
@@ -48,10 +47,8 @@ export const animationPayloadSchema = z.preprocess(dropLegacyBlocks, z.object({
   cameraAngle: cameraAngleSchema.optional(),
   drift: z.boolean().default(false),
   zoom: z.number().min(0.4).max(2.5).default(1),
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   scriptText: z.string().optional(),
   visualDirection: z.string().optional(),
-  metaphor: metaphorSchema.optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 

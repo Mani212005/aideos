@@ -198,13 +198,17 @@ function titleSpot({ x, y, position }: Extract<EditOp, { op: "add_text_overlay" 
   return { x: Math.min(0.7, Math.max(0.15, x ?? 0.5)), y: Math.min(0.9, Math.max(0.1, height ?? 0.5)) };
 }
 
-/** Adjusts the clip's source range and records its playback speed. */
+/** Adjusts the clip's source range and records playback speed for video/audio clips. */
 function retimeClip(clip: Clip, factor: number): Clip {
-  return {
-    ...clip,
-    end: round3(clip.start + (clip.end - clip.start) / factor),
-    payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
-  };
+  const end = round3(clip.start + (clip.end - clip.start) / factor);
+  if (clip.kind === "video" || clip.kind === "audio") {
+    return {
+      ...clip,
+      end,
+      payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
+    };
+  }
+  return { ...clip, end };
 }
 
 /**

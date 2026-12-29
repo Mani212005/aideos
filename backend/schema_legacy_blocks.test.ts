@@ -11,7 +11,9 @@ import "./testSupport/fixtureVideosDir";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { blockSchema, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { blockSchema, dropLegacyFilmBlocks, filmSchema, LEGACY_BLOCK_KINDS, parseFilm, shotSchema } from "../src/dl/schema";
+import { validateFilmAudioAndAssets } from "../src/dl/validateFilm";
+import { designSpecSchema } from "./designSpec/spec";
 import { convertFilmToLayeredFilm } from "../src/dl/convertFilm";
 import { validateLayeredFilm } from "../src/dl/validateLayeredFilm";
 import { getVideosDir } from "./videoPackageLoader";
@@ -97,4 +99,38 @@ test("legacy blocks: new content cannot name a retired block", () => {
   for (const kind of LEGACY_BLOCK_KINDS) {
     assert.equal(blockSchema.safeParse({ c: kind }).success, false, `${kind} is no longer a block`);
   }
+});
+
+test("legacy shot and stageProfile fields are stripped on parse/read and no longer fail validation", () => {
+  const raw = loadFixtureFilm("fixture-canvas-a");
+  const legacyFilm = {
+    ...raw,
+    stageProfile: "kinetic-launch",
+    shots: raw.shots.map((shot, i) => ({
+      ...shot,
+      inSec: i * 4,
+      ground: { color: "#111111", label: "dark" },
+      metaphor: "clock-gears",
+      speed: 1.25,
+    })),
+  };
+  const parsed = validateFilmAudioAndAssets(legacyFilm);
+  assert.equal("stageProfile" in parsed, false, "parseFilm strips stageProfile");
+  for (const key of ["inSec", "ground", "metaphor", "speed"]) {
+    assert.equal(key in parsed.shots[0], false, `parseFilm strips shot.${key}`);
+  }
+  const unparsed = dropLegacyFilmBlocks(legacyFilm) as Record<string, unknown>;
+  assert.equal("stageProfile" in unparsed, false, "dropLegacyFilmBlocks strips stageProfile");
+  const unparsedShot = (unparsed.shots as Array<Record<string, unknown>>)[0];
+  for (const key of ["inSec", "ground", "metaphor", "speed"]) {
+    assert.equal(key in unparsedShot, false, `dropLegacyFilmBlocks strips shot.${key}`);
+  }
+
+  const parsedDesign = designSpecSchema.parse({
+    brief: { concept: "Legacy design with stageProfile" },
+    stageProfile: "kinetic-launch",
+    assets: [],
+    clips: [],
+  });
+  assert.equal("stageProfile" in parsedDesign, false, "designSpecSchema strips legacy stageProfile");
 });
