@@ -25,7 +25,7 @@ export interface MountedSpan {
 }
 
 /** A pixel rectangle in render space. */
-export interface PixelBox {
+interface PixelBox {
   x: number;
   y: number;
   w: number;
@@ -43,7 +43,7 @@ export interface ClipLaneTiming {
  * The frames an imported clip's picture shows on: from its timeline position for its trimmed length, holding its last story
  * frame under the end card when the clip reaches the end of the story. Null when it starts past the story.
  */
-export function videoClipSpan(clip: VideoClip, timing: ClipLaneTiming): MountedSpan | null {
+function videoClipSpan(clip: VideoClip, timing: ClipLaneTiming): MountedSpan | null {
   const from = Math.round(clip.position * timing.fps);
   const end = from + Math.max(1, Math.round((clip.end - clip.start) * timing.fps));
   const storyLast = Math.max(0, timing.storyFrames - 1);
@@ -66,7 +66,7 @@ export function videoClipSoundSpan(clip: VideoClip, timing: ClipLaneTiming): Mou
  * Preserves aspect ratio under `fit` (`cover` by default, `contain` optional), applies any normalized source `crop` and
  * optional normalized `frame` destination box, and returns `clipBox` whenever the video must be clipped to its box.
  */
-export function videoClipRects(
+function videoClipRects(
   clip: VideoClip,
   width: number,
   height: number,
