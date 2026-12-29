@@ -4,10 +4,9 @@
  * its own Sequence, at its opacity, inside the end card's freeze and push: an image overlay is an `<img>` fitted inside 60% of the
  * frame on each axis (`object-fit: contain`, its natural aspect), scaled by its payload's `scale` about its centre, centred on its
  * fractional `x`, `y` point or, without one, centred across the frame with its bottom at 90% of the height. An image overlay
- * becomes an `/11` image node in the overlay, over its pinned file. A text overlay sits in the same box: a headline (TextReveal) or a
- * caption-size label, and a standalone subtitle cue as that label; the emitter lays its text out (`text`, given by the caller).
- * Lower-third cards and kicker- and body-size text are listed as not drawn natively yet. Pure functions; each image's bytes are
- * read by the caller.
+ * A text overlay sits in the same box: a headline (TextReveal), a kicker eyebrow, body copy, a caption-size label, a
+ * lower-third card, or a standalone subtitle cue; the emitter lays its text out (`text`, given by the caller).
+ * Pure functions; each image's bytes are read by the caller.
  * Inputs and outputs: a film, a format, its delivery numbers and an image prober -> the overlay group, its image assets and package
  * files, and the reasons a film's overlay clips are not drawn natively yet.
  * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitSupport.ts (nativeSupport), backend/renderIr/emitTextReveal.ts (the text overlay's box), backend/renderIr/emitTypes.ts (the prober type).
@@ -33,27 +32,24 @@ export type ImageProber = (repoRelative: string) => ImageProbe;
 export type OverlayRefusal = (reasons: string[]) => Error;
 
 /** Why the film's overlay clips are not drawn natively (empty when every one is), from the film alone. */
-export function overlayClipReasons(film: Film): string[] {
-  const reasons: string[] = [];
-  for (const clip of film.overlayClips ?? []) {
-    if (clip.kind !== "text") continue;
-    if (clip.payload.lowerThird || clip.payload.subtitle) reasons.push(`overlay clip ${clip.id}: a lower-third overlay card is not drawn natively yet`);
-    else if (clip.payload.size === "kicker" || clip.payload.size === "body") reasons.push(`overlay clip ${clip.id}: a ${clip.payload.size}-size text overlay is not drawn natively yet`);
-  }
-  return reasons;
+export function overlayClipReasons(_film: Film): string[] {
+  return [];
 }
 
 /**
  * The box a text overlay's content is laid out in (Film.tsx `OverlayLayer`'s flex row, `padding: 0 6%`): with an `x` it is
  * centred on the point and as wide as the absolutely placed box can shrink to (from the point to the frame's right edge, less the
- * padding); without one it spans the frame inside the padding. `anchorY` is the content's centre (with a point) or its bottom.
+ * padding); without one it spans the frame inside the padding, placed at `position` (`top` 15%, `center` 50%, or bottom 90%).
+ * `anchorY` is the content's centre (with a point or top/center position) or its bottom.
  */
 export function overlayTextBox(clip: OverlayClip, width: number, height: number): { x: number; w: number; anchorY: number; centred: boolean } {
-  const payload = clip.payload as { x?: number; y?: number };
+  const payload = clip.payload as { x?: number; y?: number; position?: "top" | "center" | "bottom" };
   if (payload.x !== undefined) {
     const w = width - payload.x * width - 0.12 * width;
     return { x: payload.x * width - w / 2, w, anchorY: (payload.y ?? 0.5) * height, centred: true };
   }
+  if (payload.position === "top") return { x: 0.06 * width, w: 0.88 * width, anchorY: 0.15 * height, centred: true };
+  if (payload.position === "center") return { x: 0.06 * width, w: 0.88 * width, anchorY: 0.5 * height, centred: true };
   return { x: 0.06 * width, w: 0.88 * width, anchorY: 0.9 * height, centred: false };
 }
 

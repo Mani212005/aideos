@@ -300,13 +300,10 @@ test("a film the native renderer cannot draw is refused with every reason", () =
     captions: "auto",
     subtitles: true,
     voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
-    // A lower-third overlay card stays refused (P2.7b); imported footage sound and legacy music played this role until native mixed them.
-    overlayClips: [{ id: "clip-lower-third", kind: "text", position: 0, start: 0, end: 2, opacity: 1, payload: { text: "A name", subtitle: "A role", size: "kicker", lowerThird: true } }],
     // AnalogyInset stays refused; Plot is drawn since P2.8a and MatrixGrid since the serif slice (the italic serif is vendored).
     shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture" }] }, ...base.shots.slice(1)],
   });
   const reasons = nativeSupport(unsupported, "long");
-  assert.ok(reasons.some((r) => r.includes("lower-third")), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes('stage "inset"')), reasons.join("\n"));
   assert.ok(reasons.some((r) => r.includes("AnalogyInset blocks")), reasons.join("\n"));
   assert.throws(
@@ -571,5 +568,37 @@ test("film caption size fits two lines in either format and usual preserves the 
       const bottom = format === "reel" ? 1920 * 0.6 : 1080 - 96;
       assert.ok(placement.spans[0].y * (format === "reel" ? 1920 : 1080) + 26 + 2 * (size * 1.35 + 8) <= bottom);
     }
+  }
+});
+
+test("lower-third, kicker and body text overlay clips emit valid native IR in both formats", () => {
+  const film = nativeSceneFilm({
+    overlayClips: [
+      { id: "clip-lt", kind: "text", position: 0, start: 0, end: 3, opacity: 1, payload: { text: "Ada Lovelace", subtitle: "Chief Systems Architect", size: "kicker", position: "bottom", lowerThird: true, accentWord: "Lovelace" } },
+      { id: "clip-kicker", kind: "text", position: 3, start: 0, end: 2.5, opacity: 1, payload: { text: "Chapter 01", size: "kicker", x: 0.5, y: 0.15 } },
+      { id: "clip-body", kind: "text", position: 5.5, start: 0, end: 3, opacity: 1, payload: { text: "Small text overlays now render natively in preview and export.", size: "body", position: "center", accentWord: "natively" } },
+    ],
+  });
+  for (const format of ["long", "reel"] as const) {
+    assert.deepEqual(nativeSupport(film, format), []);
+    const { ir } = emitRenderIr({
+      film,
+      format,
+      svgSources: NATIVE_SVG_SOURCES,
+      measure: fakeMeasurer(),
+      resolvePath: (p) => p,
+      probeImage: () => ({ sha256: "0".repeat(64), facts: { ok: false, reason: "unused" } }),
+    });
+    const all = nodes(ir.overlay);
+    // Lower-third card has backdrop, left accent bar, accented title word and subtitle
+    assert.ok(all.some((n) => n.id === "overlay-clip-0-bg" && n.kind === "rect"));
+    assert.ok(all.some((n) => n.id === "overlay-clip-0-bar" && n.kind === "rect"));
+    assert.ok(all.some((n) => n.id === "overlay-clip-0-title-w1-core" && n.kind === "text" && n.color === "#635BFF"));
+    assert.ok(all.some((n) => n.id === "overlay-clip-0-sub-w0" && n.kind === "text"));
+    // Kicker has accent mark and uppercase mono text
+    assert.ok(all.some((n) => n.id === "overlay-clip-1-mark" && n.kind === "rect"));
+    assert.ok(all.some((n) => n.id === "overlay-clip-1-kicker-w0" && n.kind === "text" && n.text === "CHAPTER"));
+    // Body has body-scale text with accent word
+    assert.ok(all.some((n) => n.id === "overlay-clip-2-body-w5-core" && n.kind === "text" && n.color === "#635BFF"));
   }
 });

@@ -72,7 +72,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
   if (emptyChapters) reasons.push(emptyChapters);
   // P2.7b: imported video clips (the editor's base plate) are hidden under a 2D scene's canvas; their sound is mixed as Remotion mixes it (emitClipLanes.ts).
   reasons.push(...videoClipReasons(film));
-  // P2.7b: image, headline, caption-size and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts); lower-third cards and kicker- and body-size text are not yet.
+  // P2.7b: image, text (headline, kicker, body, caption, lower-third) and subtitle overlay clips are drawn above the stage (emitOverlayClips.ts).
   reasons.push(...overlayClipReasons(film));
   // Every theme texture (the blueprint grid and the dot matrix since P2.4a, the paper grain since P2.4b) is lowered into the
   // `/7` underlay of a node-graph film, under the stage as Film.tsx draws it. Over a vector scene and over a Three stage

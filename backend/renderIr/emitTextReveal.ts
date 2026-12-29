@@ -8,8 +8,9 @@ import type { Film } from "../../src/dl/schema";
 import { parseHeadline } from "../../src/dl/headline";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
-import { hexAlpha, motionTrack } from "./irValues";
+import { cssColor, hexAlpha, motionTrack } from "./irValues";
 import { blinkPixelSnap, monoId, progressAt, sansId, type LayoutCtx } from "./emitCard";
+import { enteringGroup } from "./emitCards";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { overlayTextBox } from "./emitOverlayClips";
 import { NativeUnsupportedError } from "./emitTypes";
@@ -109,14 +110,250 @@ export function textRevealNodes(ctx: LayoutCtx, id: string, block: { text: strin
   return nodes;
 }
 
+type WrappedWord = { word: string; core: string; tail: string; accent: boolean; width: number; coreWidth: number };
+type WrappedRow = { items: WrappedWord[]; width: number };
+
+/** Greedily wraps `text` into rows that fit `maxW`, measuring each word with the native measurer. */
+function wrapOverlayWords(
+  ctx: LayoutCtx,
+  text: string,
+  font: string,
+  fs: number,
+  em: number,
+  maxW: number,
+  accentWord?: string,
+  colGapRatio = 0.28,
+): { rows: WrappedRow[]; colGap: number; maxRowW: number } {
+  const colGap = colGapRatio * fs;
+  const measure = (s: string) => ctx.width_({ text: s, font, size: fs, letterSpacing: em * fs });
+  const words: WrappedWord[] = parseHeadline(text, accentWord).map((t) => {
+    const [, core, tail] = t.accent ? (/^(.*?)([^\p{L}\p{N}]*)$/u.exec(t.word) ?? ["", t.word, ""]) : ["", t.word, ""];
+    return { ...t, core, tail, width: measure(t.word), coreWidth: t.accent ? measure(core) : 0 };
+  });
+  const rows: WrappedRow[] = [];
+  for (const w of words) {
+    const row = rows[rows.length - 1];
+    if (row && row.width + colGap + w.width <= maxW) {
+      row.items.push(w);
+      row.width += colGap + w.width;
+    } else rows.push({ items: [w], width: w.width });
+  }
+  const maxRowW = rows.reduce((best, r) => Math.max(best, r.width), 0);
+  return { rows, colGap, maxRowW };
+}
+
+/** Emits word text nodes for wrapped rows, highlighting any accent word in `ctx.accent`. */
+function wrappedRowNodes(
+  ctx: LayoutCtx,
+  idPrefix: string,
+  rows: WrappedRow[],
+  colGap: number,
+  font: string,
+  fs: number,
+  em: number,
+  lineH: number,
+  rowGap: number,
+  baseColor: string,
+  rowX: (row: WrappedRow) => number,
+  top: number,
+): Node[] {
+  const out: Node[] = [];
+  let wordIndex = 0;
+  rows.forEach((row, r) => {
+    let x = rowX(row);
+    const y = top + r * (lineH + rowGap);
+    for (const w of row.items) {
+      const i = wordIndex++;
+      const make = (suffix: string, s: string, dx: number, color: string): Node => ({
+        kind: "text",
+        id: `${idPrefix}-w${i}${suffix}`,
+        text: s,
+        font,
+        color,
+        align: "left",
+        lineHeight: lineH / fs,
+        letterSpacing: em,
+        tracks: [],
+        placement: { [ctx.format]: { x: x + dx, y, w: ctx.width_({ text: s, font, size: fs, letterSpacing: em * fs }) + fs, h: lineH, fontSize: fs } },
+      });
+      if (!w.accent) out.push(make("", w.word, 0, baseColor));
+      else {
+        if (w.core) out.push(make("-core", w.core, 0, ctx.accent));
+        if (w.tail) out.push(make("-tail", w.tail, w.coreWidth, baseColor));
+      }
+      x += w.width + colGap;
+    }
+  });
+  return out;
+}
+
+/** Wraps overlay nodes in a rise-and-fade entrance when it finishes before the end-card freeze. */
+function maybeEnteringOverlay(ctx: LayoutCtx, id: string, span: { from: number; to: number }, storyFrames: number, children: Node[]): Node[] {
+  const enterFrames = frames(MS.enter, ctx.fps);
+  if (span.to > storyFrames && span.from + enterFrames > storyFrames - 1) return children;
+  return [enteringGroup(ctx, `${id}-enter`, span.from, children)];
+}
+
+/** Emits a broadcast lower-third card (surface fill, hairline border, left accent bar, title and optional subtitle). */
+function lowerThirdOverlayNodes(
+  ctx: LayoutCtx,
+  clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" }>,
+  id: string,
+  span: { from: number; to: number },
+  storyFrames: number,
+): Node[] {
+  const g = ctx.layout.grid;
+  const px = ctx.layout.px;
+  const padX = g * 3;
+  const padY = g * 2;
+  const barW = px(4);
+  const barGap = g * 2;
+  const subGap = g * 0.75;
+  const maxCardW = Math.min(px(780), ctx.width - ctx.layout.margin.left - ctx.layout.margin.right);
+  const maxTextW = Math.max(px(120), maxCardW - padX * 2 - barW - barGap);
+
+  const titleFont = sansId(600);
+  const titleFs = ctx.layout.type("subhead").fontSize * 0.78;
+  const titleEm = -0.015;
+  const titleLineH = 1.2 * titleFs;
+  const titleRowGap = 0.08 * titleFs;
+  const titleWrapped = wrapOverlayWords(ctx, clip.payload.text.trim(), titleFont, titleFs, titleEm, maxTextW, clip.payload.accentWord);
+  const titleH = titleWrapped.rows.length * titleLineH + Math.max(0, titleWrapped.rows.length - 1) * titleRowGap;
+
+  const subText = clip.payload.subtitle?.trim() ?? "";
+  const subFont = sansId(400);
+  const subFs = ctx.layout.type("body").fontSize * 0.85;
+  const subLineH = 1.35 * subFs;
+  const subRowGap = 0.06 * subFs;
+  const subWrapped = subText ? wrapOverlayWords(ctx, subText, subFont, subFs, 0, maxTextW) : null;
+  const subH = subWrapped ? subWrapped.rows.length * subLineH + Math.max(0, subWrapped.rows.length - 1) * subRowGap : 0;
+
+  const contentW = Math.max(titleWrapped.maxRowW, subWrapped?.maxRowW ?? 0);
+  const contentH = titleH + (subWrapped ? subGap + subH : 0);
+  const cardW = contentW + padX * 2 + barW + barGap;
+  const cardH = contentH + padY * 2;
+
+  const minX = ctx.layout.margin.left;
+  const maxX = Math.max(minX, ctx.width - ctx.layout.margin.right - cardW);
+  const minY = ctx.layout.margin.top;
+  const maxY = Math.max(minY, ctx.height - ctx.layout.margin.bottom - cardH);
+  const cardX = clip.payload.x !== undefined
+    ? Math.max(minX, Math.min(maxX, clip.payload.x * ctx.width - cardW / 2))
+    : minX;
+  const cardY = clip.payload.y !== undefined
+    ? Math.max(minY, Math.min(maxY, clip.payload.y * ctx.height - cardH / 2))
+    : Math.max(minY, ctx.height - ctx.layout.margin.bottom - g * 2 - cardH);
+
+  const textX = cardX + padX + barW + barGap;
+  const children: Node[] = [
+    {
+      kind: "rect",
+      id: `${id}-bg`,
+      fill: hexAlpha(ctx.tokens.surface, 0.94),
+      stroke: { color: cssColor(ctx.tokens.hairline), width: 1 },
+      radius: ctx.layout.radius.inner,
+      tracks: [],
+      placement: { [ctx.format]: { x: cardX, y: cardY, w: cardW, h: cardH } },
+    },
+    {
+      kind: "rect",
+      id: `${id}-bar`,
+      fill: ctx.accent,
+      radius: px(2),
+      tracks: [],
+      placement: { [ctx.format]: { x: cardX + padX, y: cardY + padY, w: barW, h: contentH } },
+    },
+    ...wrappedRowNodes(ctx, `${id}-title`, titleWrapped.rows, titleWrapped.colGap, titleFont, titleFs, titleEm, titleLineH, titleRowGap, ctx.tokens.ink, () => textX, cardY + padY),
+    ...(subWrapped ? wrappedRowNodes(ctx, `${id}-sub`, subWrapped.rows, subWrapped.colGap, subFont, subFs, 0, subLineH, subRowGap, ctx.tokens.muted, () => textX, cardY + padY + titleH + subGap) : []),
+  ];
+  return maybeEnteringOverlay(ctx, id, span, storyFrames, children);
+}
+
+/** Emits a kicker-size uppercase mono eyebrow overlay with the design language's accent square mark. */
+function kickerOverlayNodes(
+  ctx: LayoutCtx,
+  clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" }>,
+  id: string,
+  box: { x: number; w: number; anchorY: number; centred: boolean },
+  span: { from: number; to: number },
+  storyFrames: number,
+): Node[] {
+  const font = monoId(500);
+  const fs = ctx.layout.label();
+  const em = 0.14;
+  const lineH = blinkNormalLineHeight(ctx.metrics(font, fs));
+  const rowGap = 0.15 * fs;
+  const mark = ctx.layout.px(9);
+  const markGap = ctx.layout.grid;
+  const maxTextW = Math.max(fs * 2, box.w - mark - markGap);
+  const upper = clip.payload.text.trim().toUpperCase();
+  const upperAccent = clip.payload.accentWord?.toUpperCase();
+  const wrapped = wrapOverlayWords(ctx, upper, font, fs, em, maxTextW, upperAccent, 0.55);
+  const textH = wrapped.rows.length * lineH + Math.max(0, wrapped.rows.length - 1) * rowGap;
+  const totalW = mark + markGap + wrapped.maxRowW;
+  const totalH = Math.max(mark, textH);
+  const startX = box.x + (box.w - totalW) / 2;
+  const top = box.centred ? box.anchorY - totalH / 2 : box.anchorY - totalH;
+  const markY = top + (lineH - mark) / 2;
+  const children: Node[] = [
+    {
+      kind: "rect",
+      id: `${id}-mark`,
+      fill: ctx.accent,
+      radius: ctx.layout.px(2),
+      tracks: [],
+      placement: { [ctx.format]: { x: startX, y: markY, w: mark, h: mark } },
+    },
+    ...wrappedRowNodes(ctx, `${id}-kicker`, wrapped.rows, wrapped.colGap, font, fs, em, lineH, rowGap, ctx.tokens.ink, () => startX + mark + markGap, top),
+  ];
+  return maybeEnteringOverlay(ctx, id, span, storyFrames, children);
+}
+
+/** Emits a body-size readable text overlay, wrapped cleanly and centred inside its box. */
+function bodyOverlayNodes(
+  ctx: LayoutCtx,
+  clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" }>,
+  id: string,
+  box: { x: number; w: number; anchorY: number; centred: boolean },
+  span: { from: number; to: number },
+  storyFrames: number,
+): Node[] {
+  const type = ctx.layout.type("body");
+  const fs = type.fontSize;
+  const em = parseFloat(type.letterSpacing) || 0;
+  const font = sansId(type.fontWeight);
+  const lineH = type.lineHeight * fs;
+  const rowGap = 0.06 * fs;
+  const maxW = Math.min(box.w, ctx.format === "long" ? ctx.layout.px(960) : box.w);
+  const wrapped = wrapOverlayWords(ctx, clip.payload.text.trim(), font, fs, em, maxW, clip.payload.accentWord);
+  const totalH = wrapped.rows.length * lineH + Math.max(0, wrapped.rows.length - 1) * rowGap;
+  const top = box.centred ? box.anchorY - totalH / 2 : box.anchorY - totalH;
+  const children = wrappedRowNodes(
+    ctx,
+    `${id}-body`,
+    wrapped.rows,
+    wrapped.colGap,
+    font,
+    fs,
+    em,
+    lineH,
+    rowGap,
+    ctx.tokens.ink,
+    (row) => box.x + (box.w - row.width) / 2,
+    top,
+  );
+  return maybeEnteringOverlay(ctx, id, span, storyFrames, children);
+}
+
 /**
- * A text overlay's content (Film.tsx `OverlayText`, in the overlay's flex box): a headline TextReveal entering from the overlay's
+ * A text overlay's content: a lower-third card, a kicker eyebrow, body copy, a headline TextReveal entering from the overlay's
  * first frame, or a caption-size label (`layout.label()` in `inkAt(0.8)`; a standalone subtitle cue is drawn as one), centred in
- * the box, centred on the overlay's point or sitting on the box's bottom at 90% of the height. A layout that was not measured
- * against Remotion (a caption that would wrap, a headline word wider than its box, a headline still entering when the end card
- * freezes the story) is refused.
+ * the box, centred on the overlay's point or sitting on the box's bottom at 90% of the height.
  */
 export function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film["overlayClips"]>[number], { kind: "text" | "subtitle" }>, id: string, span: { from: number; to: number }, storyFrames: number): Node[] {
+  if (clip.kind === "text" && (clip.payload.lowerThird || clip.payload.subtitle)) {
+    return lowerThirdOverlayNodes(ctx, clip, id, span, storyFrames);
+  }
   const box = overlayTextBox(clip, ctx.width, ctx.height);
   const refuse = (why: string) => new NativeUnsupportedError([`overlay clip ${clip.id}: ${why}`]);
   if (!(box.w > 0)) throw refuse("its point leaves no room for its text inside the frame");
@@ -133,6 +370,8 @@ export function overlayTextNodes(ctx: LayoutCtx, clip: Extract<NonNullable<Film[
       placement: { [ctx.format]: { x: box.x + box.w / 2 - w / 2, y, w: w + size, h: lineH, fontSize: size } },
     }];
   }
+  if (clip.payload.size === "kicker") return kickerOverlayNodes(ctx, clip, id, box, span, storyFrames);
+  if (clip.payload.size === "body") return bodyOverlayNodes(ctx, clip, id, box, span, storyFrames);
   const block = { text: clip.payload.text, size: "headline" as const, accentWord: clip.payload.accentWord };
   const laid = textRevealLayout(ctx, block, { x: box.x, y: 0, w: box.w, h: 0 });
   if (laid.words.some((w) => w.width > box.w)) throw refuse("a headline word wider than its overlay box is not measured against Remotion yet");
