@@ -184,8 +184,8 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   // neither draws it.
   const texture = film.videoClips?.length || film.scene ? null : themeTexture(theme, width, height, holdScale, last);
 
-  // P2.7b: imported video clips (Film.tsx `ImportedVideoLayer`) lie under the stage, and a 2D scene's SceneView paints its
-  // opaque canvas over the whole frame, so their pictures never show (nativeSupport refuses them under any other stage); their
+  // P2.7b: imported video clips lie under the stage, and a 2D scene paints its opaque theme canvas
+  // over the whole frame, so their pictures never show (nativeSupport refuses them under any other stage); their
   // sound plays all the same and is mixed below.
   if ((film.videoClips?.length || timeline.some((t) => isFootageHeroShot(t.shot))) && !input.probeFootage) throw new Error("the film plays footage, and the emitter was given no way to read it");
 

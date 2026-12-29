@@ -32,6 +32,7 @@ import { loadCinemaScene, type CinemaSceneProgram } from "../cinema/sceneProgram
 import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
+import { readFilm } from "../pipeline/filmStore";
 import { savedProductionControls } from "../pipeline/runState";
 import { encodeRawPng } from "../pictures/png";
 import type { NativeFormat } from "../renderIr/emit";
@@ -180,9 +181,9 @@ interface CinemaSession {
   info: Extract<PreviewSessionInfo, { supported: true }>;
 }
 
-// Frames each drawn picture of a film is held: its cadence's hold (saved with its run), or 1 without a cadence.
-function filmHoldFrames(slug: string): number {
-  const cadence = savedProductionControls(slug)?.cadence;
+// Frames each drawn picture of a film is held: its cadence's hold (saved with its run or film), or 1 without a cadence.
+function filmHoldFrames(slug: string, film?: Pick<Film, "production">): number {
+  const cadence = savedProductionControls(slug)?.cadence ?? film?.production?.cadence ?? readFilm(slug)?.production?.cadence;
   return cadence ? CADENCE_SPECS[cadence].holdFrames : 1;
 }
 
@@ -441,7 +442,7 @@ async function openCinemaSession(
   const { scene, sceneHash, timeline, atlas, atlasKey } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
   const { width: previewWidth, height: previewHeight } = previewDimensions(manifest);
 
-  const holdFrames = filmHoldFrames(film.id);
+  const holdFrames = filmHoldFrames(film.id, film);
   const sessionId = keyOf({
     v: "cinema-preview-1",
     slug: film.id,

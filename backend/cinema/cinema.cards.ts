@@ -44,9 +44,9 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "motion/cadence", name: "Frame cadence",
     does: "Sets the frame rate and holds each drawn picture for 2 or 3 frames, like animation on twos.",
     goodFor: "a hand-made, stepped feel across a whole channel", notFor: "fast camera moves that should glide",
-    use: "--production {\"cadence\": \"on-2s\"} for one film, or a channel rule in motion for all its films (aideos channel rule <slug> motion \"...\" --set cadence=on-2s); cinema/manifest.json then needs that fps",
+    use: "--production {\"cadence\": \"on-2s\"} for one film, channel visual.cadence (aideos channel init --cadence on-2s) as the default, or a channel rule in motion (aideos channel rule <slug> motion \"...\" --set cadence=on-2s) to lock all its films; cinema/manifest.json then needs that fps",
     options: Object.keys(CADENCE_SPECS), reach: "film", direction: "cinema",
-    limits: "A channel rule wins over what a run asks. smooth-60 renders twice as many frames.",
+    limits: "A channel rule wins over what a run asks; visual.cadence is the fallback when neither a rule nor the run sets cadence. smooth-60 renders twice as many frames.",
   },
   {
     id: "silence/pauses", name: "Narration pauses",

@@ -141,9 +141,13 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
       formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
     });
   const answers = settlingAnswers(slug, vision, !resume);
+  const exemptCadence = !answers && request.exemptFromOwnerApproval === true && askedControls?.cadence === undefined
+    ? channelDefaults?.cadence
+    : undefined;
+  const settledInput = exemptCadence ? { ...askedControls, cadence: exemptCadence } : askedControls;
   // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
   const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
-    ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
+    ? productionControlsSchema.parse({ ...settledInput, narrationRate: request.speed }) : settledInput);
   warnings.push(...ruleNotes);
   if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
     throw new ProductionError("intake", `the narrator is the owner's answer, not a setting. Save it with: aideos vision ${slug} --voice <answer>.`);

@@ -17,11 +17,12 @@ import {
   CHANNEL_TEMPLATE_IDS,
   assertValidChannelSlug,
   parseChannelProfile,
+  type ChannelCadence,
   type ChannelLens,
   type ChannelProfile,
   type ChannelTemplateId,
 } from "./schema";
-import { channelRules, rulesText, type ChannelRules } from "./rules";
+import { channelRules, ruleSettings, rulesText, type ChannelRules } from "./rules";
 import { createProfileFromTemplate, type ChannelInitOverrides } from "./templates/index";
 
 /** Pipeline, render, and review defaults derived from a ChannelProfile. */
@@ -33,6 +34,8 @@ export interface ResolvedChannelDefaults {
   voice: string;
   formats: ProductionFormat[];
   direction?: FilmDirection;
+  /** Default Cinema frame cadence: a channel motion rule when present, else visual.cadence. */
+  cadence: ChannelCadence;
   allowSilencePauses: boolean;
   silenceToleranceSec: number;
   /** The lens the channel really uses: its saved default, or live-stage when the saved default is a stub. */
@@ -191,6 +194,9 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     ? savedRecipe.direction === "cinema" ? "cinema" : undefined
     : lensDirection(lens) === "cinema" ? "cinema" : undefined;
 
+  const { settings } = ruleSettings(channelRules(profile));
+  const cadence: ChannelCadence = settings.cadence ?? profile.visual.cadence;
+
   return {
     profile,
     channelDir,
@@ -199,6 +205,7 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     voice: profile.audio.voiceId,
     formats: [defaultFormat],
     direction,
+    cadence,
     allowSilencePauses: profile.audio.allowSilencePauses,
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
     lens,
@@ -215,20 +222,14 @@ export function buildChannelDirectorNote(profile: ChannelProfile): string {
   return [
     `Channel profile: ${profile.displayName} (${profile.slug}, mode: ${profile.identityMode}).`,
     `Visual defaults: lens=${effectiveChannelLens(profile).lens}, cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}.`,
-    `Audio defaults: pacing=${profile.audio.pacingMode}, mood=${profile.audio.musicMood}. ${pauseNote}`,
-    `Target format: ${profile.format.defaultAspect}, ~${profile.format.targetDurationSec}s. Art sourcing: ${profile.artSourcing.mode}.`,
+    `Audio defaults: ${pauseNote}`,
+    `Target format: ${profile.format.defaultAspect}.`,
   ].join("\n");
 }
 
 // Formats a human-readable detail view for `aideos channel show <slug>`.
 export function formatChannelDetail(profile: ChannelProfile, profilePath: string): string {
-  const pub = [
-    profile.publishing.youtubeHandle ? `handle=${profile.publishing.youtubeHandle}` : null,
-    profile.publishing.youtubeChannelId ? `channelId=${profile.publishing.youtubeChannelId}` : null,
-    profile.publishing.accountLabel ? `account=${profile.publishing.accountLabel}` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const pub = profile.publishing.youtubeHandle ? `handle=${profile.publishing.youtubeHandle}` : "";
 
   return [
     `${profile.displayName} (${profile.slug})`,
@@ -239,11 +240,10 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
     `  style recipes: default=${channelDefaultRecipe(profile)?.id ?? "legacy channel default"} (allowed: ${channelAllowedRecipes(profile).map((r) => r.id).join(", ") || "none of the tested recipes"})`,
     "  rules every film follows:",
     rulesText(channelRules(profile)).replace(/^(?=.)/gm, "    ") || "    none",
-    `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, pacing=${profile.audio.pacingMode}, allowSilencePauses=${profile.audio.allowSilencePauses}, mood=${profile.audio.musicMood}`,
-    `  art sourcing: ${profile.artSourcing.mode}${profile.artSourcing.optionalApiProvider ? ` (${profile.artSourcing.optionalApiProvider})` : ""}`,
-    `  format: ${profile.format.defaultAspect}, target=${profile.format.targetDurationSec}s`,
+    `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, allowSilencePauses=${profile.audio.allowSilencePauses}`,
+    `  format: ${profile.format.defaultAspect}`,
     `  publishing: ${pub || "unconfigured"}`,
-    `  quality rubric: minSilenceToleranceSec=${profile.qualityRubric.minSilenceToleranceSec}s, requireVisualBible=${profile.qualityRubric.requireVisualBible}`,
+    `  quality rubric: minSilenceToleranceSec=${profile.qualityRubric.minSilenceToleranceSec}s`,
   ].join("\n");
 }
 
@@ -256,7 +256,7 @@ export function formatChannelList(profiles: readonly ChannelProfile[], channelsD
   for (const p of profiles) {
     const handle = p.publishing.youtubeHandle ? ` (${p.publishing.youtubeHandle})` : "";
     lines.push(
-      `  - ${p.slug}${handle} | ${p.identityMode} | lens=${p.visual.defaultLens} | cadence=${p.visual.cadence} | pacing=${p.audio.pacingMode} | aspect=${p.format.defaultAspect}`,
+      `  - ${p.slug}${handle} | ${p.identityMode} | lens=${p.visual.defaultLens} | cadence=${p.visual.cadence} | aspect=${p.format.defaultAspect}`,
     );
   }
   return lines.join("\n");
