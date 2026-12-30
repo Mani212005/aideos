@@ -15,7 +15,7 @@ import { compileSvgTimeline } from "./svgAnimation";
 import { compileCameraTrack } from "./cameraTrack";
 import type { StageCameraPose } from "./projection";
 import { validateScene } from "./validateScene";
-import { evaluateCatmullRomSpline, paddedKnots } from "../motion/spline";
+import { evaluateCatmullRomSpline, evaluateMonotoneSpline, paddedKnots } from "../motion/spline";
 import { rasterElementIds } from "./raster";
 
 export interface CompiledEntityTransform {
@@ -111,6 +111,24 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
       const tr = asset.tracks?.find((t) => t.trackId === trackId);
       if (!tr || !tr.keyframes || tr.keyframes.length === 0) {
         return new Array(totalFrames).fill(defaultVal);
+      }
+      // Bounded properties (scale > 0, opacity in [0, 1]) hold flat outside their authored span and use
+      // the monotone spline inside it so they never overshoot below 0 or past 1 between or after keys.
+      if (trackId === "scale" || trackId === "opacity") {
+        const sorted = [...tr.keyframes].sort((a, b) => a.frame - b.frame);
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const knots = sorted.map((k) => ({ t: totalFrames > 1 ? k.frame / (totalFrames - 1) : 0, val: k.value }));
+        const res = new Array<number>(totalFrames);
+        for (let f = 0; f < totalFrames; f++) {
+          if (f <= first.frame) res[f] = first.value;
+          else if (f >= last.frame) res[f] = last.value;
+          else {
+            const normT = totalFrames > 1 ? f / (totalFrames - 1) : 0;
+            res[f] = evaluateMonotoneSpline(knots, normT);
+          }
+        }
+        return res;
       }
       const splineKnots = paddedKnots(tr.keyframes, totalFrames, (k) => k.value);
       const res = new Array<number>(totalFrames);

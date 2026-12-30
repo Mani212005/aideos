@@ -331,6 +331,66 @@ test("scene tracks drop unknown trackId and continuity on read, compile identica
   });
 });
 
+test("prop scale and opacity tracks hold after the final key, emit valid Render IR, and refuse out-of-range keys on new writes", async () => {
+  await withTempSceneFilm(async (slug, _dir, base) => {
+    for (const trackId of ["scale", "opacity"] as const) {
+      const current = await studioFilmRequest("GET", slug);
+      assert.equal(current.status, 200);
+      const validFilm = {
+        ...parseFilm(current.json.film),
+        scene: {
+          ...base.scene!,
+          props: [
+            { ...base.scene!.props[0], tracks: [{ trackId, keyframes: [{ frame: 0, value: 1 }, { frame: 64, value: 0.1 }] }] },
+            ...base.scene!.props.slice(1),
+          ],
+        },
+      };
+      const saved = await studioFilmRequest("POST", slug, { film: validFilm, baseRev: current.json.rev });
+      assert.equal(saved.status, 200);
+      const reloaded = readFilm(slug)!;
+      const { ir } = emitRenderIr({
+        film: reloaded,
+        format: "long",
+        svgSources: NATIVE_SVG_SOURCES,
+        measure: fakeMeasurer(),
+        resolvePath: (p) => `/repo/${p}`,
+      });
+      const propNode = ir.stage.find((n) => n.id === `asset-${base.scene!.props[0].assetId}`);
+      assert.ok(propNode && "tracks" in propNode);
+      const emittedTrack = propNode.tracks.find((t) => t.property === trackId);
+      assert.ok(emittedTrack);
+      for (const kf of emittedTrack.keyframes) {
+        assert.ok(kf.value >= 0.1 && kf.value <= 1, `${trackId} emitted keyframe at ${kf.frame} out of [0.1, 1]: ${kf.value}`);
+        if (kf.frame >= 64) assert.equal(kf.value, 0.1);
+      }
+    }
+
+    const latest = await studioFilmRequest("GET", slug);
+    const badScale = {
+      ...parseFilm(latest.json.film),
+      scene: {
+        ...base.scene!,
+        props: [{ ...base.scene!.props[0], tracks: [{ trackId: "scale", keyframes: [{ frame: 0, value: 0 }] }] }],
+      },
+    };
+    const refusedScale = await studioFilmRequest("POST", slug, { film: badScale, baseRev: latest.json.rev });
+    assert.equal(refusedScale.status, 400);
+    assert.match(String(refusedScale.json.error ?? ""), /scale track keyframe 0/);
+
+    const badOpacity = {
+      ...parseFilm(latest.json.film),
+      scene: {
+        ...base.scene!,
+        props: [{ ...base.scene!.props[0], tracks: [{ trackId: "opacity", keyframes: [{ frame: 0, value: 1.2 }] }] }],
+      },
+    };
+    const refusedOpacity = await studioFilmRequest("POST", slug, { film: badOpacity, baseRev: latest.json.rev });
+    assert.equal(refusedOpacity.status, 400);
+    assert.match(String(refusedOpacity.json.error ?? ""), /opacity track keyframe 0/);
+  });
+});
+
 test("raster image assets refuse newly written drawOn and line endpoints via Studio save, while an old film stays savable when editing another shot", async () => {
   await withTempSceneFilm(async (slug, dir, base) => {
     const rasterAsset = {

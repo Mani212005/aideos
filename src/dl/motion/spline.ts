@@ -117,10 +117,13 @@ export function evaluateMonotoneSpline(knots: KnotPoint[], t: number): number {
   const u2 = u * u;
   const u3 = u2 * u;
 
-  return (
+  const raw =
     (2 * u3 - 3 * u2 + 1) * k1.val +
     (u3 - 2 * u2 + u) * dt * tangent(idx) +
     (-2 * u3 + 3 * u2) * k2.val +
-    (u3 - u2) * dt * tangent(idx + 1)
-  );
+    (u3 - u2) * dt * tangent(idx + 1);
+  // PCHIP is monotone on [k1, k2]; clamp floating-point rounding past either endpoint.
+  const lo = Math.min(k1.val, k2.val);
+  const hi = Math.max(k1.val, k2.val);
+  return Math.max(lo, Math.min(hi, raw));
 }
