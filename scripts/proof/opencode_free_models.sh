@@ -4,7 +4,6 @@
 # Used by: record-proof.yml when recording proof for the OpenCode free models PR.
 set -euo pipefail
 
-# Drive the visible Chrome window on the runner's Xvfb display through a small self-contained script.
 bun -e '
 import fs from "node:fs";
 import os from "node:os";
@@ -30,9 +29,11 @@ const chrome = findChromeBinary();
 if (!chrome) throw new Error("Chrome binary not found");
 const debugPort = await freePort();
 const profile = path.join(tmp, "chrome-profile");
+const headlessArgs = process.env.PROOF_HEADLESS === "1" ? ["--headless=new", "--disable-gpu"] : [];
 const browser = spawn(
   chrome,
   [
+    ...headlessArgs,
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--no-first-run",
@@ -58,15 +59,19 @@ const send = (method: string, params: Record<string, unknown> = {}) =>
   });
 const evalJs = async <T = any>(expression: string): Promise<T> => {
   const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r?.exceptionDetails) {
+    throw new Error(`JS error: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+  }
   return r?.result?.value as T;
 };
-const waitFor = async (expr: string, label: string, timeoutMs = 20000) => {
+const waitFor = async (expr: string, label: string, timeoutMs = 25000) => {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await evalJs<boolean>(`Boolean(${expr})`)) return;
     await sleep(150);
   }
-  throw new Error(`Timed out waiting for ${label}`);
+  const body = await evalJs<string>(`(document.body?.innerText ?? "").replace(/\\s+/g, " ").slice(0, 260)`);
+  throw new Error(`Timed out waiting for ${label}; page: ${body}`);
 };
 const clickBtn = async (container: string, label: string) => {
   const expr = `[...document.querySelectorAll(${JSON.stringify(`${container} button`)})].find((b) => b.innerText.trim() === ${JSON.stringify(label)} || b.ariaLabel?.startsWith(${JSON.stringify(label)}))`;
@@ -90,32 +95,34 @@ try {
   await send("Runtime.enable");
   await send("Page.enable");
 
-  const dialog = `document.querySelector("[data-testid=\\"fish-tank\\"] [role=\\"dialog\\"]")`;
-  const chat = `[data-testid="film-chat"]`;
+  const dialog = `document.querySelector(\x27[data-testid="fish-tank"] [role="dialog"]\x27)`;
+  const chatSel = `[data-testid="film-chat"]`;
 
   await send("Page.navigate", { url: `${server.url}#films` });
-  await sleep(1200);
+  await waitFor(`document.readyState === "complete"`, "films page loaded");
+  await sleep(1000);
   await evalJs(`localStorage.setItem("aideos_active_film_id", "hello-scene")`);
   await send("Page.navigate", { url: `${server.url}#cut` });
+  await sleep(600);
   await send("Page.reload");
-  await waitFor(`document.querySelector("${chat} [data-testid=\\"team-button\\"]")`, "chat maker button");
+  await waitFor(`document.querySelector(${JSON.stringify(`${chatSel} [data-testid="team-button"]`)})`, "chat maker button");
   await sleep(1500);
 
   // 1. Open Fish Tank -> All jobs -> OpenCode tab to show Free badges and honest privacy link.
-  await evalJs(`document.querySelector("${chat} [data-testid=\\"team-button\\"]").click()`);
-  await waitFor(`${dialog}?.querySelector("[data-fish-job=\\"orchestrator\\"]")`, "Fish Tank");
+  await evalJs(`document.querySelector(${JSON.stringify(`${chatSel} [data-testid="team-button"]`)}).click()`);
+  await waitFor(`${dialog}?.querySelector(\x27[data-fish-job="orchestrator"]\x27)`, "Fish Tank");
   await sleep(1000);
-  await evalJs(`${dialog}.querySelector("[data-fish-job=\\"orchestrator\\"]").click()`);
-  await waitFor(`[...${dialog}.querySelectorAll("[role=\\"tab\\"]")].some((t) => t.innerText.startsWith("OpenCode"))`, "OpenCode tab");
-  await evalJs(`[...${dialog}.querySelectorAll("[role=\\"tab\\"]")].find((t) => t.innerText.startsWith("OpenCode")).click()`);
-  await waitFor(`${dialog}?.querySelector("[data-testid=\\"opencode-privacy-note\\"]")`, "privacy note");
+  await evalJs(`${dialog}.querySelector(\x27[data-fish-job="orchestrator"]\x27).click()`);
+  await waitFor(`[...${dialog}.querySelectorAll(\x27[role="tab"]\x27)].some((t) => t.innerText.startsWith("OpenCode"))`, "OpenCode tab");
+  await evalJs(`[...${dialog}.querySelectorAll(\x27[role="tab"]\x27)].find((t) => t.innerText.startsWith("OpenCode")).click()`);
+  await waitFor(`${dialog}?.querySelector(\x27[data-testid="opencode-privacy-note"]\x27)`, "privacy note");
   await sleep(2500);
 
   // 2. Open All models and pick the paid DeepSeek model to reproduce the no-money failure.
   await clickBtn(`[role="dialog"]`, "All 4 models");
   await waitFor(`${dialog}?.querySelector(".ft-all-grid")`, "all models grid");
   await sleep(1500);
-  await evalJs(`${dialog}.querySelector("[role=\\"option\\"][title*=\\"DeepSeek V4.1 Flash 1214\\"]:not([title*=\\"Free\\"])").click()`);
+  await evalJs(`${dialog}.querySelector(\x27[role="option"][title*="DeepSeek V4.1 Flash 1214"]:not([title*="Free"])\x27).click()`);
   await sleep(1000);
   await clickBtn(`[role="dialog"]`, "Done");
   await clickBtn(`[role="dialog"]`, "Done");
@@ -123,18 +130,19 @@ try {
   await sleep(1000);
 
   // 3. Send a message on the paid model -> see plain message and "Use a free model" + "Use Claude instead".
-  await evalJs(`document.querySelector("[data-testid=\\"chat-field\\"]").focus()`);
+  await evalJs(`document.querySelector(\x27[data-testid="chat-field"]\x27).focus()`);
   await send("Input.insertText", { text: "broke, make it orange" });
-  await waitFor(`document.querySelector("[aria-label=\\"Send\\"]")?.disabled === false`, "Send enabled");
+  await waitFor(`document.querySelector(\x27[aria-label="Send"]\x27)?.disabled === false`, "Send enabled");
   await sleep(800);
-  await evalJs(`document.querySelector("[aria-label=\\"Send\\"]").click()`);
-  await waitFor(`document.querySelector("${chat}").innerText.includes("This model costs money")`, "paid balance error");
+  await evalJs(`document.querySelector(\x27[aria-label="Send"]\x27).click()`);
+  await waitFor(`document.querySelector(${JSON.stringify(chatSel)}).innerText.includes("This model costs money")`, "paid balance error");
   await sleep(2500);
 
   // 4. Click "Use a free model" -> resends the same message on DeepSeek V4.1 Flash Free and edits the film.
-  await clickBtn(`${chat} [data-chat-state="failed"]`, "Use a free model");
-  await waitFor(`document.querySelector("${chat}").innerText.includes("The colour is orange now.")`, "free model completed edit");
-  await sleep(3500);
+  await clickBtn(`${chatSel} [data-chat-state="failed"]`, "Use a free model");
+  await waitFor(`document.querySelector(${JSON.stringify(chatSel)}).innerText.includes("The colour is orange now.")`, "free model completed edit");
+  await sleep(3000);
+  console.log("Proof demo completed cleanly.");
 } finally {
   ws?.close();
   try { process.kill(-browser.pid!, "SIGKILL"); } catch { browser.kill("SIGKILL"); }
