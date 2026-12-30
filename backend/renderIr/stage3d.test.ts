@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import sharp from "sharp";
+import { decodePng } from "../pictures/png";
 import { BoxGeometry, DoubleSide, Group, type Light, Mesh, MeshBasicMaterial, MeshToonMaterial, Vector3 } from "three";
 import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
 import { buildTimeline } from "../../src/dl/camera";
@@ -281,8 +281,14 @@ test("hiding a shot lane hides 3D objects in both Studio preview and native expo
     { id: hiddenLane, number: 12, label: "Hidden Shot", locked: false, hidden: true, muted: false, height: 56 },
   ];
 
+  const fixtureBgRel = "backend/testSupport/fixtures/packages/attention-arcs/visuals/canvas.svg";
+  const fixtureSvgSources = {
+    ...NATIVE_SVG_SOURCES,
+    [fixtureBgRel]: fs.readFileSync(resolveRepoPath(fixtureBgRel), "utf8"),
+  };
+
   const emitForTest = (film: Film, format: "long" | "reel") =>
-    emitRenderIr({ film, format, svgSources: NATIVE_SVG_SOURCES, measure, resolvePath: resolveRepoPath, showRail: false });
+    emitRenderIr({ film, format, svgSources: fixtureSvgSources, measure, resolvePath: resolveRepoPath, showRail: false });
 
   const exportFramePng = (film: Film, frame: number): Buffer => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-3d-hidden-"));
@@ -306,7 +312,7 @@ test("hiding a shot lane hides 3D objects in both Studio preview and native expo
       treatment: look === "dots" ? "dots-v1" : "cel-v1",
       ...(look === "dots" ? { treatmentResourceHash: DOT_RESOURCE_HASH } : {}),
       ...(look === "lit" ? { lit: { backdropDepth: 160, softness: 14, shadowStrength: 0.45, exposure: 1 } } : {}),
-      background: undefined,
+      background: { assetId: "bg-canvas", svgSource: fixtureBgRel, layer: 0, position: { x: 960, y: 960 }, scale: 1, rotation: 0, opacity: 1 },
       props: [],
       stageObjects: [
         { id: "hero-cube", shape: "box", size: [340, 340, 340], color: "#4A78B8", position: { x: 960, y: 960, z: 0 }, rotation: { x: 20, y: 30, z: 0 } },
@@ -314,12 +320,12 @@ test("hiding a shot lane hides 3D objects in both Studio preview and native expo
     },
   });
 
-  const decodeRgba = (png: Buffer): Promise<Buffer> => sharp(png).ensureAlpha().raw().toBuffer();
+  const decodeRgba = (png: Buffer): Buffer => Buffer.from(decodePng(png).rgba);
 
   const engine = createPreviewEngine({ binary, emit: emitForTest });
   try {
     // Baseline frame with the entire stage hidden (flat theme background only).
-    const emptyBaseline = await decodeRgba(exportFramePng(makeFilm("cel", allHiddenLayers), hiddenFrame));
+    const emptyBaseline = decodeRgba(exportFramePng(makeFilm("cel", allHiddenLayers), hiddenFrame));
 
     for (const look of ["cel", "dots", "lit"] as const) {
       const film = makeFilm(look, partialHiddenLayers);
@@ -327,13 +333,13 @@ test("hiding a shot lane hides 3D objects in both Studio preview and native expo
       assert.equal(session.supported, true, `${look}: preview session failed: ${JSON.stringify(session)}`);
       if (!session.supported) continue;
 
-      const previewVisible = await decodeRgba((await engine.frame(session.session, visibleFrame, { encoding: "png" })).bytes);
-      const previewHidden = await decodeRgba((await engine.frame(session.session, hiddenFrame, { encoding: "png" })).bytes);
-      const previewVisibleAgain = await decodeRgba((await engine.frame(session.session, visibleAgainFrame, { encoding: "png" })).bytes);
+      const previewVisible = decodeRgba((await engine.frame(session.session, visibleFrame, { encoding: "png" })).bytes);
+      const previewHidden = decodeRgba((await engine.frame(session.session, hiddenFrame, { encoding: "png" })).bytes);
+      const previewVisibleAgain = decodeRgba((await engine.frame(session.session, visibleAgainFrame, { encoding: "png" })).bytes);
 
-      const exportVisible = await decodeRgba(exportFramePng(film, visibleFrame));
-      const exportHidden = await decodeRgba(exportFramePng(film, hiddenFrame));
-      const exportVisibleAgain = await decodeRgba(exportFramePng(film, visibleAgainFrame));
+      const exportVisible = decodeRgba(exportFramePng(film, visibleFrame));
+      const exportHidden = decodeRgba(exportFramePng(film, hiddenFrame));
+      const exportVisibleAgain = decodeRgba(exportFramePng(film, visibleAgainFrame));
 
       assert.ok(previewVisible.equals(exportVisible), `${look}: visible shot 0 preview must match export pixel-for-pixel`);
       assert.ok(previewHidden.equals(exportHidden), `${look}: hidden shot 1 preview must match export pixel-for-pixel`);
@@ -352,10 +358,10 @@ test("hiding a shot lane hides 3D objects in both Studio preview and native expo
     const leadSession = await engine.openSession(leadHiddenFilm, "long");
     assert.equal(leadSession.supported, true, `contiguous hidden shot preview failed: ${JSON.stringify(leadSession)}`);
     if (leadSession.supported) {
-      const previewShot0 = await decodeRgba((await engine.frame(leadSession.session, visibleFrame, { encoding: "png" })).bytes);
-      const exportShot0 = await decodeRgba(exportFramePng(leadHiddenFilm, visibleFrame));
-      const previewShot1 = await decodeRgba((await engine.frame(leadSession.session, hiddenFrame, { encoding: "png" })).bytes);
-      const exportShot1 = await decodeRgba(exportFramePng(leadHiddenFilm, hiddenFrame));
+      const previewShot0 = decodeRgba((await engine.frame(leadSession.session, visibleFrame, { encoding: "png" })).bytes);
+      const exportShot0 = decodeRgba(exportFramePng(leadHiddenFilm, visibleFrame));
+      const previewShot1 = decodeRgba((await engine.frame(leadSession.session, hiddenFrame, { encoding: "png" })).bytes);
+      const exportShot1 = decodeRgba(exportFramePng(leadHiddenFilm, hiddenFrame));
       assert.ok(previewShot0.equals(exportShot0), "contiguous hidden shot 0 preview must match export");
       assert.ok(previewShot0.equals(emptyBaseline), "contiguous hidden shot 0 must hide 3D objects and shadows");
       assert.ok(previewShot1.equals(exportShot1), "contiguous visible shot 1 preview must match export");
