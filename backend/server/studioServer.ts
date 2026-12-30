@@ -24,6 +24,7 @@ import { handleAgentRoute, handleTraceRoute } from "./routes/agent";
 import { handleAssetsRoute } from "./routes/assets";
 import { handleCaptionCheckRoute, handleDesignRoute, handleReelRoute } from "./routes/design";
 import { handleExportRoute } from "./routes/export";
+import { handleTestSwimRoute } from "./routes/testSwim";
 import { handleMediaRoute } from "./routes/media";
 import { handleFilmsRoute, handleProjectsRoute } from "./routes/projects";
 import { handleScriptsRoute } from "./routes/scripts";
@@ -121,8 +122,11 @@ export function setupApiMiddlewares(server: StudioServer): void {
         // Example artwork, package files, retimed audio, waveform peaks, public/media and library previews (backend/server/routes/media.ts).
         if (handleMediaRoute(req, res, url)) return;
 
-        // Export jobs with their stop signals, the Check lens acceptance view and downloads (backend/server/routes/export.ts).
+        // Export jobs with their stop signals, the acceptance view and downloads (backend/server/routes/export.ts).
         if (handleExportRoute(req, res, url)) return;
+
+        // Studio Test Swim start, stop, live SSE stream, and evidence stills (backend/server/routes/testSwim.ts).
+        if (handleTestSwimRoute(req, res, url)) return;
 
         // Narration, scripts, scene parsing and the edit log (backend/server/routes/scripts.ts). An unanswered /api/scripts/ request goes on.
         if (handleScriptsRoute(req, res, url)) return;
