@@ -102,7 +102,10 @@ export function useTestSwim(
     const offSnapshot = subscribeLiveEvent("test_swim", (raw) => {
       try {
         const data = JSON.parse(raw) as TestSwimSnapshot;
-        if (matchesCurrent(data, subFilm, subFormat)) setSnapshot(data);
+        if (matchesCurrent(data, subFilm, subFormat)) {
+          seqRef.current += 1;
+          setSnapshot(data);
+        }
       } catch {
         // Ignore malformed frame.
       }

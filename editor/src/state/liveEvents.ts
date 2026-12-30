@@ -23,7 +23,8 @@ export interface SubscribeLiveEventOptions {
 }
 
 interface WorkerMessage {
-  type: "ready" | "ping" | "event";
+  type: "ready" | "ping" | "alive" | "event";
+  id?: number;
   event?: LiveEventName;
   data?: string;
 }
@@ -31,6 +32,9 @@ interface WorkerMessage {
 const STREAM_URL = "/api/events";
 const INITIAL_RECONNECT_MS = 500;
 const MAX_RECONNECT_MS = 4000;
+const ALIVE_CHECK_TIMEOUT_MS = 500;
+const MIN_PING_INTERVAL_MS = 50;
+const MAX_PING_INTERVAL_MS = 60_000;
 const MAX_RECENT_STEPS = 40;
 const FALLBACK_SERVER_EVENTS: readonly Exclude<LiveEventName, "reconnected">[] = [
   "connected",
@@ -47,15 +51,18 @@ const recentSteps: Array<{ id: string | null; data: string }> = [];
 let port: MessagePort | null = null;
 let workerReady = false;
 let workerSubscribed = false;
-let unloadWired = false;
+let lifecycleWired = false;
+let aliveCheckTimer: number | null = null;
+let aliveCheckSeq = 0;
+let pendingAliveCheckId: number | null = null;
 
 let fallbackSource: EventSource | null = null;
 let fallbackTimer: number | null = null;
 let fallbackDelayMs = INITIAL_RECONNECT_MS;
-let fallbackHasConnected = false;
 let useFallback = false;
 
 let isConnected = false;
+let hasConnectedOnce = false;
 let lastConnectedData = JSON.stringify({ ok: true });
 
 // Counts all active listeners in this tab across every event type.
@@ -104,6 +111,33 @@ function dispatchEvent(event: LiveEventName, data: string): void {
   }
 }
 
+// Delivers a connected frame and emits reconnected on every connection after this tab's first.
+function handleConnectedEvent(data: string): void {
+  const isReconnect = hasConnectedOnce;
+  hasConnectedOnce = true;
+  dispatchEvent("connected", data);
+  if (isReconnect) dispatchEvent("reconnected", data);
+}
+
+// Reads an optional test override (?livePingMs=...) for the SharedWorker's liveness ping interval.
+function readPingIntervalOverride(): number | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("livePingMs");
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < MIN_PING_INTERVAL_MS || parsed > MAX_PING_INTERVAL_MS) return null;
+  return Math.round(parsed);
+}
+
+// Cancels any in-flight worker liveness probe.
+function clearAliveCheck(): void {
+  if (aliveCheckTimer !== null) {
+    window.clearTimeout(aliveCheckTimer);
+    aliveCheckTimer = null;
+  }
+  pendingAliveCheckId = null;
+}
+
 // Closes the tab-local fallback EventSource and clears any pending reconnect timer.
 function stopFallback(): void {
   if (fallbackTimer !== null) {
@@ -133,11 +167,8 @@ function startFallback(): void {
       if (fallbackSource !== es) return;
       const data = (raw as MessageEvent<string>).data;
       if (eventName === "connected") {
-        const isReconnect = fallbackHasConnected;
-        fallbackHasConnected = true;
         fallbackDelayMs = INITIAL_RECONNECT_MS;
-        dispatchEvent("connected", data);
-        if (isReconnect) dispatchEvent("reconnected", data);
+        handleConnectedEvent(data);
         return;
       }
       dispatchEvent(eventName, data);
@@ -159,8 +190,26 @@ function startFallback(): void {
   };
 }
 
+// Tears down a dead SharedWorker port and opens a fresh one if this tab still has listeners.
+function reconnectPort(): void {
+  clearAliveCheck();
+  if (port) {
+    try {
+      port.close();
+    } catch {
+      // Already closed.
+    }
+    port = null;
+  }
+  workerReady = false;
+  workerSubscribed = false;
+  isConnected = false;
+  if (totalListenerCount() > 0) ensureConnected();
+}
+
 // Tears down the SharedWorker port and switches cleanly to the single tab-local EventSource fallback.
 function switchToFallback(): void {
+  clearAliveCheck();
   useFallback = true;
   workerReady = false;
   workerSubscribed = false;
@@ -176,31 +225,85 @@ function switchToFallback(): void {
   if (totalListenerCount() > 0) startFallback();
 }
 
-// Registers tab close handlers once so closing a tab always notifies the SharedWorker immediately.
-function ensureUnloadHandlers(): void {
-  if (unloadWired || typeof window === "undefined") return;
-  unloadWired = true;
-  const goodbye = () => {
+// Verifies the SharedWorker port (or fallback EventSource) is still alive after bfcache restore, freeze resume, or becoming visible.
+function verifyConnectionAlive(reason: "pageshow" | "resume" | "visible"): void {
+  if (totalListenerCount() === 0) return;
+  if (useFallback) {
+    if (reason === "pageshow" || reason === "resume") {
+      stopFallback();
+      startFallback();
+      return;
+    }
+    if (!fallbackSource || fallbackSource.readyState === EventSource.CLOSED) {
+      startFallback();
+    }
+    return;
+  }
+  if (!port) {
+    ensureConnected();
+    return;
+  }
+  if (!workerSubscribed) {
+    workerSubscribed = true;
+    try {
+      port.postMessage({ type: "subscribe" });
+    } catch {
+      reconnectPort();
+    }
+    return;
+  }
+  if (aliveCheckTimer !== null) return;
+  const checkId = ++aliveCheckSeq;
+  pendingAliveCheckId = checkId;
+  aliveCheckTimer = window.setTimeout(() => {
+    if (pendingAliveCheckId !== checkId) return;
+    reconnectPort();
+  }, ALIVE_CHECK_TIMEOUT_MS);
+  try {
+    port.postMessage({ type: "check", id: checkId });
+  } catch {
+    reconnectPort();
+  }
+}
+
+// Registers page lifecycle handlers once: bye only on pagehide, and liveness verification on pageshow persisted, resume, and visibilitychange.
+function ensureLifecycleHandlers(): void {
+  if (lifecycleWired || typeof window === "undefined") return;
+  lifecycleWired = true;
+  const onPageHide = () => {
+    clearAliveCheck();
     if (port) {
       try {
         port.postMessage({ type: "bye" });
         port.close();
       } catch {
-        // Ignore errors while unloading.
+        // Ignore errors while unloading or entering back/forward cache.
       }
       port = null;
       workerReady = false;
       workerSubscribed = false;
     }
+    isConnected = false;
     stopFallback();
   };
-  window.addEventListener("pagehide", goodbye);
-  window.addEventListener("beforeunload", goodbye);
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) verifyConnectionAlive("pageshow");
+  };
+  const onResume = () => {
+    verifyConnectionAlive("resume");
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") verifyConnectionAlive("visible");
+  };
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
+  document.addEventListener("resume", onResume);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 }
 
 // Connects this tab to the shared browser-wide live-events worker, or falls back safely if unavailable.
 function ensureConnected(): void {
-  ensureUnloadHandlers();
+  ensureLifecycleHandlers();
   if (useFallback) {
     startFallback();
     return;
@@ -208,7 +311,11 @@ function ensureConnected(): void {
   if (port) {
     if (!workerSubscribed) {
       workerSubscribed = true;
-      port.postMessage({ type: "subscribe" });
+      try {
+        port.postMessage({ type: "subscribe" });
+      } catch {
+        reconnectPort();
+      }
     }
     return;
   }
@@ -224,29 +331,47 @@ function ensureConnected(): void {
     const nextPort = worker.port;
     port = nextPort;
     worker.onerror = () => {
+      if (port !== nextPort) return;
       if (!workerReady) switchToFallback();
     };
     nextPort.onmessage = (msgEvent: MessageEvent<WorkerMessage>) => {
+      if (port !== nextPort) return;
       const msg = msgEvent.data;
       if (!msg || typeof msg.type !== "string") return;
       if (msg.type === "ready") {
         workerReady = true;
         return;
       }
+      if (msg.type === "alive") {
+        if (msg.id === pendingAliveCheckId) clearAliveCheck();
+        return;
+      }
       if (msg.type === "ping") {
         try {
           nextPort.postMessage({ type: "pong" });
         } catch {
-          switchToFallback();
+          reconnectPort();
         }
         return;
       }
       if (msg.type === "event" && msg.event && typeof msg.data === "string") {
+        if (msg.event === "connected") {
+          handleConnectedEvent(msg.data);
+          return;
+        }
         dispatchEvent(msg.event, msg.data);
       }
     };
-    nextPort.onmessageerror = () => switchToFallback();
+    nextPort.onmessageerror = () => {
+      if (port !== nextPort) return;
+      if (workerReady) reconnectPort();
+      else switchToFallback();
+    };
     nextPort.start();
+    const pingOverride = readPingIntervalOverride();
+    if (pingOverride !== null) {
+      nextPort.postMessage({ type: "configure", pingIntervalMs: pingOverride });
+    }
     workerSubscribed = true;
     nextPort.postMessage({ type: "subscribe" });
   } catch {
@@ -257,6 +382,7 @@ function ensureConnected(): void {
 // Tells the SharedWorker (or fallback stream) when this tab has no remaining active listeners.
 function releaseIfUnused(): void {
   if (totalListenerCount() > 0) return;
+  clearAliveCheck();
   if (port && workerSubscribed) {
     workerSubscribed = false;
     isConnected = false;

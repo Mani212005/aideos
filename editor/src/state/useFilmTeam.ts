@@ -78,21 +78,23 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
   useEffect(() => {
     if (!local || !film || !place) return;
     let live = true;
+    let workSeq = 0;
     const readWork = () => {
+      const mySeq = ++workSeq;
       void ask<{ work: Work[] }>(`${place}/work`)
         .then(({ work }) => {
-          if (live) setHeld({ film, work });
+          if (live && mySeq === workSeq) setHeld({ film, work });
         })
         .catch(() => {
           // Transient offline state while Studio restarts; reconnected event refreshes once it returns.
         });
     };
-    readWork();
     const offWork = subscribeLiveEvent("team_work", (raw) => {
       if (!live) return;
       try {
         const data = JSON.parse(raw) as { filmId?: string; work?: Work[] };
         if (data.filmId === film && Array.isArray(data.work)) {
+          workSeq += 1;
           setHeld({ film, work: data.work });
         }
       } catch {
@@ -102,6 +104,7 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
     const offReconnect = subscribeLiveEvent("reconnected", () => {
       if (live) readWork();
     });
+    readWork();
     return () => {
       live = false;
       offWork();
