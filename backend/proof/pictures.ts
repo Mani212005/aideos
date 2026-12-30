@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildTimeline } from "../../src/dl/camera";
 import { defaultTimelineLayers } from "../../src/dl/convertFilm";
-import type { Film } from "../../src/dl/schema";
+import { cameraAngleSchema, type Film } from "../../src/dl/schema";
 import { environment } from "../env";
 import { createNativeRenderer, emitFilmIr } from "../nativeRenderer";
 import { coverage, packages } from "./coverage";
@@ -30,6 +30,7 @@ import { checkClaims } from "./claims";
 import { checkCinema } from "./cinema";
 import { checkCues } from "./cues";
 import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
+import { footage } from "./footage";
 import { emitters, particles, transitions } from "./effects";
 import { grids, stage } from "./stage";
 import { svg, checkSvg, svgCells, checkTrackTails } from "./svg";
@@ -126,7 +127,25 @@ const effects: Picture[] = [false, true].flatMap(design => {
   ];
 });
 
+const angles: Picture[] = [false, true].flatMap(theme => {
+  const key = theme ? "film.theme.cameraAngle" : "film.shots[].cameraAngle";
+  return cameraAngleSchema.options.filter(a => a !== "flat").map((angle, index) => ({
+    key: key + "=" + JSON.stringify(angle), slug: "node-graph-flat",
+    also: index ? [] : [key, key + '="flat"'],
+    change(film: Film, on: boolean) {
+      const selected = on ? angle : "flat";
+      if (theme) {
+        film.theme!.cameraAngle = selected;
+        film.shots[1].cameraAngle = "flat";
+      } else film.shots[0].cameraAngle = selected;
+    },
+    present: (ir: RenderIr) => ir.stage.some(n => n.kind === "svg" && n.projection?.keyframes.some(k => k.ease === "hold")),
+    frame: () => 48,
+  }));
+});
+
 const pictures: Picture[] = [
+  ...angles, ...footage,
   { slug: "code-cards", key: "film.scene.props[].animation.clips[].origin", change: svg, frame: () => 28 },
   ...placements, ...sizes, ...effects,
   ...stagePictures, ...gridPictures,
