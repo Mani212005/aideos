@@ -38,7 +38,27 @@ export interface FishEditorProps {
 export function FishEditor({ job, solo, seat, team, connections, originRect, onSeat, makerActions }: FishEditorProps) {
   const [selectedMakerId, setSelectedMakerId] = useState<AgentId>(seat.agent);
   const [showAll, setShowAll] = useState(false);
+  const [pendingSeat, setPendingSeat] = useState<Seat | null>(null);
+  const pendingRef = useRef<Seat | null>(null);
+  const saveSeqRef = useRef(0);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const heroArtRef = useRef<HTMLDivElement>(null);
+
+  const activeSeat = pendingSeat ?? seat;
+
+  // Applies a seat change optimistically and serializes saves so rapid + / - clicks never drop or reorder.
+  const applySeat = (next: Seat) => {
+    const seq = ++saveSeqRef.current;
+    pendingRef.current = next;
+    setPendingSeat(next);
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      await onSeat(next);
+      if (saveSeqRef.current === seq) {
+        pendingRef.current = null;
+        setPendingSeat(null);
+      }
+    });
+  };
 
   // FLIP grow animation from the clicked fish's slot to the centered hero; skipped when reduced motion is requested.
   useLayoutEffect(() => {
@@ -59,21 +79,21 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
     );
   }, [originRect]);
 
-  const currentMaker = connections.find((c) => c.id === seat.agent);
+  const currentMaker = connections.find((c) => c.id === activeSeat.agent);
   const viewedMaker = connections.find((c) => c.id === selectedMakerId) ?? currentMaker ?? connections[0];
-  const onCurrentMaker = viewedMaker?.id === seat.agent;
-  const activeId = onCurrentMaker ? activeModelId(seat, viewedMaker) : undefined;
+  const onCurrentMaker = viewedMaker?.id === activeSeat.agent;
+  const activeId = onCurrentMaker ? activeModelId(activeSeat, viewedMaker) : undefined;
   const { featured, all, hasMore } = viewedMaker
     ? modelChoicesFor(viewedMaker, onCurrentMaker ? activeId : undefined)
     : { featured: [], all: [], hasMore: false };
 
-  const displayed = displaySeat(seat, connections);
+  const displayed = displaySeat(activeSeat, connections);
   const role = solo ? "All jobs" : JOB_LABEL[job];
   const viewedStatus = viewedMaker ? makerStatus(viewedMaker, onCurrentMaker) : null;
   const viewedUsable = Boolean(viewedMaker && !viewedMaker.checking && viewedMaker.enabled && viewedMaker.state === "connected");
 
-  const efforts = currentMaker ? effortsFor(currentMaker.models, seat.model) : [];
-  const currentEffort = currentMaker ? effectiveEffort(currentMaker.models, seat) : seat.effort;
+  const efforts = currentMaker ? effortsFor(currentMaker.models, activeSeat.model) : [];
+  const currentEffort = currentMaker ? effectiveEffort(currentMaker.models, activeSeat) : activeSeat.effort;
   const effortIndex = currentEffort ? efforts.indexOf(currentEffort) : -1;
 
   // Depth gently shifts the fish vertically when a real level is active; stays centered when unset.
@@ -89,13 +109,19 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
 
   const pickModel = (modelId: string) => {
     if (!viewedMaker) return;
-    void onSeat(seatWithPickedModel(seat, currentMaker, viewedMaker, modelId));
+    const base = pendingRef.current ?? seat;
+    const baseMaker = connections.find((c) => c.id === base.agent);
+    applySeat(seatWithPickedModel(base, baseMaker, viewedMaker, modelId));
   };
 
   const stepDepth = (delta: -1 | 1) => {
-    const next = stepEffort(efforts, currentEffort, delta);
-    if (!next || next === currentEffort) return;
-    void onSeat(withEffort(seat, next));
+    const base = pendingRef.current ?? seat;
+    const baseMaker = connections.find((c) => c.id === base.agent);
+    const baseEfforts = baseMaker ? effortsFor(baseMaker.models, base.model) : [];
+    const baseCurrent = baseMaker ? effectiveEffort(baseMaker.models, base) : base.effort;
+    const next = stepEffort(baseEfforts, baseCurrent, delta);
+    if (!next || next === baseCurrent) return;
+    applySeat(withEffort(base, next));
   };
 
   const onTabsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -145,7 +171,7 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
   const assignedToViewed: Job[] = !viewedMaker
     ? []
     : solo
-      ? seat.agent === viewedMaker.id
+      ? activeSeat.agent === viewedMaker.id
         ? ["orchestrator"]
         : []
       : team
@@ -157,7 +183,7 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
       <div role="tablist" aria-label="Subscriptions" className="ft-sources" onKeyDown={onTabsKeyDown}>
         {connections.map((conn) => {
           const active = conn.id === viewedMaker?.id;
-          const warn = makerStatus(conn, conn.id === seat.agent).needsAttention;
+          const warn = makerStatus(conn, conn.id === activeSeat.agent).needsAttention;
           return (
             <button
               key={conn.id}

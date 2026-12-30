@@ -10,6 +10,7 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
+  min-height: 44px;
   max-width: 100%;
   padding: 8px 14px 8px 10px;
   border-radius: 13px;
@@ -24,8 +25,9 @@
 }
 
 .ft-trigger-compact {
+  min-height: 34px;
   gap: 8px;
-  padding: 6px 11px 6px 8px;
+  padding: 5px 11px 5px 8px;
   border-radius: 11px;
   font-size: var(--nb-text-sm);
   line-height: 20px;
@@ -161,9 +163,14 @@
 .ft-body {
   min-height: 0;
   overflow-y: auto;
-  padding: 20px var(--ft-pad);
+  padding: 0;
   scrollbar-width: thin;
   overflow-wrap: anywhere;
+}
+
+/* Keep the fish calm in the picker so ambient bubbles never cross labels above them. */
+.ft-dialog .goldfish-bubble {
+  display: none;
 }
 
 /* Segmented Team / One agent switch */
@@ -214,9 +221,10 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   min-height: 100%;
+  padding: 20px var(--ft-pad);
   align-content: center;
   gap: 22px 6px;
-  background: radial-gradient(ellipse at 50% 27%, color-mix(in srgb, var(--nb-fish-lead) 12%, transparent), transparent 50%);
+  background: radial-gradient(ellipse at 50% 27%, color-mix(in srgb, var(--nb-fish-lead) 12%, transparent), transparent 52%);
 }
 
 .ft-tank-solo {
@@ -303,12 +311,13 @@
 /* Single fish editor step */
 .ft-editor {
   min-height: 100%;
+  padding: 18px var(--ft-pad);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  background: radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--ft-tone, var(--nb-fish-lead)) 13%, transparent), transparent 65%);
+  background: radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--ft-tone, var(--nb-fish-lead)) 13%, transparent), transparent 64%);
 }
 
 .ft-sources {
@@ -461,7 +470,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
-  max-height: 188px;
+  max-height: 172px;
   overflow-y: auto;
   padding: 4px;
   scrollbar-width: thin;
@@ -575,6 +584,7 @@
 /* Subscriptions / Makers step */
 .ft-makers-wrap {
   min-height: 100%;
+  padding: 18px var(--ft-pad);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -681,6 +691,12 @@
   }
 
   .ft-body {
+    padding: 0;
+  }
+
+  .ft-tank,
+  .ft-editor,
+  .ft-makers-wrap {
     padding: 14px var(--ft-pad);
   }
 
@@ -732,13 +748,14 @@
     aspect-ratio: auto;
     min-height: 98px;
     border-radius: 44px;
-    padding: 10px 8px;
+    padding: 10px 5px;
   }
 
   .ft-bubble-wide {
     max-width: 140px;
     min-height: 98px;
     border-radius: 44px;
+    padding: 10px 6px;
   }
 
   .ft-bubbles .ft-bubble:nth-child(2) {
@@ -746,7 +763,7 @@
   }
 
   .ft-bubble-name {
-    font-size: var(--nb-text-sm);
+    font-size: 12px;
   }
 
   .ft-all-grid {

@@ -95,10 +95,25 @@ export function FishTank({
     (dialogRef.current?.querySelector<HTMLElement>("[data-first]") ?? dialogRef.current)?.focus({ preventScroll: true });
     return () => {
       if (!(before instanceof HTMLElement)) return;
-      before.focus();
+      if (before.isConnected) before.focus();
       if (document.activeElement !== before) fallbackContainer?.focus({ preventScroll: true });
     };
   }, []);
+
+  // Also handle Escape on window in case focus dropped to body (for example after a stepper button became disabled).
+  useEffect(() => {
+    if (first) return;
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (dialogRef.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      if (step === "fish") goBackToTeam(editingJob);
+      else if (step === "makers") goBackToTeam();
+      else onClose();
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [first, step, editingJob, onClose]);
 
   // Keep focus inside the dialog when switching steps.
   const focusSoon = (selector: string) => {
@@ -251,7 +266,7 @@ export function FishTank({
 
         <div className="ft-body">
           {shownProblem ? (
-            <p role="alert" className="mb-3 text-center font-sans text-sm text-danger-text">
+            <p role="alert" className="px-6 pt-3 text-center font-sans text-sm text-danger-text">
               {shownProblem}
             </p>
           ) : null}

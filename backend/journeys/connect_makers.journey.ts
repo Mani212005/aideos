@@ -61,10 +61,14 @@ journey("Fish tank: first start, sign-in, keyboard subscriptions toggle, and sin
     await page.waitFor(`[...${dialog}.querySelectorAll("button")].find((b) => b.innerText.trim() === "Start with Claude")?.disabled === false`, "Claude to turn Connected by itself");
 
     // Who signs in from here wants to use it: the tick is saved before Start is pressed.
-    await page.waitFor(`fetch("/api/connections").then((r) => r.json()).then((d) => !d.first && d.connections[0].enabled)`, "sign-in to save the tick");
+    const file = path.join(bin, "home/.aideos/connections.json");
+    assert.equal(
+      await page.eval<boolean>(`(async () => { for (let i = 0; i < 40; i++) { const all = await (await fetch("/api/connections")).json(); if (!all.first && all.connections[0].enabled) return true; await new Promise((next) => setTimeout(next, 200)); } return false; })()`),
+      true,
+      "the sign-in did not save a tick",
+    );
 
     // A folder in the place of the file: nothing can be saved, so the screen stays and says so.
-    const file = path.join(bin, "home/.aideos/connections.json");
     fs.rmSync(file);
     fs.mkdirSync(file);
     await press(page, '[role="dialog"]', "Start with Claude");

@@ -116,8 +116,8 @@ export function shortModelNames(models: readonly Pick<ConnectionModel, "id" | "n
   return chosen;
 }
 
-/** Short display name for a single model, disambiguated against its maker's sibling models when provided. */
-export function shortModelName(full: string, makerName: string, siblings?: readonly Pick<ConnectionModel, "id" | "name">[], modelId?: string): string {
+// Short display name for a single model, disambiguated against its maker's sibling models when provided.
+function shortModelName(full: string, makerName: string, siblings?: readonly Pick<ConnectionModel, "id" | "name">[], modelId?: string): string {
   if (siblings && siblings.length > 0 && modelId) {
     const map = shortModelNames(siblings, makerName);
     const hit = map.get(modelId);
