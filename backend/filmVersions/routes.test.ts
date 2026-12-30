@@ -11,14 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { AddressInfo } from "node:net";
-import { handleTraceRoute } from "../server/routes/agent";
+import { handleLiveEventsRoute } from "../server/routes/liveEvents";
 import { handleVersionsRoute } from "../server/routes/versions";
 import type { VersionStoreDeps } from "./store";
 
 async function startRouteServer(deps: VersionStoreDeps): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   const server = http.createServer((req, res) => {
     const url = (req.url ?? "").split("?")[0];
-    if (handleTraceRoute(req, res, url)) return;
+    if (handleLiveEventsRoute(req, res, url, { isLocal: () => true })) return;
     if (handleVersionsRoute(req, res, url, deps)) return;
     res.writeHead(404).end();
   });
@@ -192,8 +192,8 @@ describe("backend/server/routes/versions", () => {
         return buf;
       };
       const [sse1, sse2] = await Promise.all([
-        fetch(`${restarted.baseUrl}/api/agent/trace?filmId=${slug}`, { signal: ac1.signal }),
-        fetch(`${restarted.baseUrl}/api/agent/trace?filmId=${slug}`, { signal: ac2.signal }),
+        fetch(`${restarted.baseUrl}/api/events`, { signal: ac1.signal }),
+        fetch(`${restarted.baseUrl}/api/events`, { signal: ac2.signal }),
       ]);
       const p1 = readUntil(sse1, "event: versions_changed");
       const p2 = readUntil(sse2, "event: versions_changed");

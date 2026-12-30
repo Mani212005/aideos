@@ -98,6 +98,7 @@ test("GET /api/events multiplexes trace, film, team and test-swim events on loca
 
   traceBus.notifyFilmUpdated("alpha", { id: "alpha" } as unknown as Film, "rev-1");
   traceBus.notifyFilmListChanged("deleted", "beta", ["alpha"]);
+  traceBus.notifyVersionsChanged("alpha", "saved", "v-1");
   for (const cb of teamListeners) cb("alpha", []);
   for (const cb of swimListeners) cb({ filmId: "alpha", format: "long", phase: "running" } as TestSwimSnapshot);
 
@@ -107,6 +108,7 @@ test("GET /api/events multiplexes trace, film, team and test-swim events on loca
   assert.equal(frames.filter((f) => f.event === "film_updated").length, 1);
   assert.equal(frames.filter((f) => f.event === "films_changed").length, 1);
   assert.equal(frames.filter((f) => f.event === "team_work").length, 1);
+  assert.equal(frames.filter((f) => f.event === "versions_changed").length, 1);
   assert.equal(frames.filter((f) => f.event === "test_swim").length, 1);
 
   // Closing the response releases every listener and decrements the open-stream count cleanly.
@@ -159,9 +161,16 @@ test("GET /api/events omits local team_work on hosted Studio while keeping guard
     team: () => fakeTeam,
     testSwim: () => fakeSwim,
   });
-  const connected = parseFrames(res.chunks).find((f) => f.event === "connected");
+  traceBus.notifyVersionsChanged("alpha", "saved", "v-hosted");
+  const hostedFrames = parseFrames(res.chunks);
+  const connected = hostedFrames.find((f) => f.event === "connected");
   assert.ok(connected);
   assert.equal((connected.data as { local: boolean }).local, false);
   assert.equal(teamListeners.size, 0, "hosted /api/events must never subscribe to local team_work");
+  assert.equal(
+    hostedFrames.filter((f) => f.event === "versions_changed").length,
+    0,
+    "hosted /api/events must never emit local versions_changed",
+  );
   res.emit("close");
 });
