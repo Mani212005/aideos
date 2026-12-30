@@ -5,7 +5,6 @@
  */
 
 import { filmHasTiming } from "../../src/dl/productionControls";
-import { reelIsLongFilm } from "../../src/dl/delivery";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { Film } from "../../src/dl/schema";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
@@ -127,11 +126,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     ? (longReady || hasOwnShort)
     : hasOwnShort
       ? true
-      : !longReady
-        ? false
-        : project.longOwnVoice
-          ? false
-          : reelIsLongFilm(film);
+      : longReady && !project.longOwnVoice;
   const {
     shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
     currentFrame, isPlaying, preview, deliveredFrames,
@@ -245,7 +240,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             </div>
           ) : null}
 
-          {inFilm && !project.isLoading && stage !== "script" && (stage !== "cut" || (!made && !wish)) ? (
+          {inFilm && !project.isLoading && (stage !== "cut" || (!made && !wish)) ? (
             <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} />
           ) : null}
 
