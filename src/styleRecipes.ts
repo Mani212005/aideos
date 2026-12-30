@@ -1,7 +1,7 @@
 /**
  * File Description: The music choices a film can be approved with, and which engine field reads each choice per production direction. Fixed style presets and style dials were removed so films are never locked to a preset menu or palette. Browser-safe (no Node imports), so Studio views read the same list as the CLI.
  * Inputs and outputs: music choice ids and film directions -> music choice metadata and allowed choices per direction.
- * Used by: backend/filmApproval/record.ts, backend/filmApproval/cli.ts, backend/filmApproval/routes.ts, backend/filmApproval/view.ts, backend/filmApproval/types.ts, backend/channels/schema.ts, backend/mcp/server.ts, backend/audioLibrary/audio.cards.ts.
+ * Used by: backend/filmApproval/approach.ts, backend/filmApproval/record.ts, backend/filmApproval/cli.ts, backend/filmApproval/routes.ts, backend/filmApproval/view.ts, backend/filmApproval/types.ts, backend/channels/schema.ts, backend/mcp/server.ts, backend/audioLibrary/audio.cards.ts.
  */
 
 import type { FilmDirection } from "./dl/productionControls";

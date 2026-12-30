@@ -9,7 +9,8 @@ import { createInterface } from "node:readline/promises";
 import { Command, Option } from "commander";
 import type { FilmDirection } from "../../src/dl/productionControls";
 import { MUSIC_CHOICES, MUSIC_CHOICE_INFO, type MusicChoice } from "../../src/styleRecipes";
-import { approvalApproachLabel, approvalDirection, type FilmApproval } from "./record";
+import { approvalApproachLabel, approvalDirection } from "./approach";
+import type { FilmApproval } from "./record";
 
 // Prints the saved choices and the owner receipt, or the next action unless the owner is already at the approve prompt.
 function printRecord(record: FilmApproval, recordPath: string, atApprovePrompt = false): void {

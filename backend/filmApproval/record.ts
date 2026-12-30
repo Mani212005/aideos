@@ -16,7 +16,8 @@ import { randomUUID } from "node:crypto";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { filmDirectionSchema, type FilmDirection } from "../../src/dl/productionControls";
-import { LEGACY_RECIPE_DIRECTION, MUSIC_CHOICES, musicChoicesFor } from "../../src/styleRecipes";
+import { MUSIC_CHOICES, musicChoicesFor } from "../../src/styleRecipes";
+import { approvalDirection } from "./approach";
 import { resolveChannelDefaults } from "../channels/store";
 import { DARKROOM_PRESET_IDS } from "../cinema/darkroom/presets";
 import { writeJsonAtomic } from "../fsAtomic";
@@ -50,23 +51,6 @@ const recordSchema = z.strictObject({
 });
 
 export type FilmApproval = z.infer<typeof recordSchema>;
-
-// Resolves the production direction from a new or legacy approval record and the live channel default.
-export function approvalDirection(
-  record: Pick<FilmApproval, "direction" | "recipe">,
-  channelDirection?: FilmDirection,
-): FilmDirection {
-  if (record.direction) return record.direction;
-  if (record.recipe && record.recipe in LEGACY_RECIPE_DIRECTION) return LEGACY_RECIPE_DIRECTION[record.recipe];
-  return channelDirection ?? "canvas";
-}
-
-// Plain label describing the film's proposed engine approach without listing a fixed style menu.
-export function approvalApproachLabel(direction: FilmDirection): string {
-  return direction === "cinema"
-    ? "3D stage (Cinema shots)"
-    : "Drawn (painted pictures, SVG drawings, and 3D scenes can mix)";
-}
 
 // Locates the record in the writable film package.
 export function approvalPath(slug: string): string {

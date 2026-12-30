@@ -11,7 +11,8 @@ import { MUSIC_CHOICES } from "../../src/styleRecipes";
 import { resolveChannelDefaults } from "../channels/store";
 import { isLocalStudioPage, isOwnerClick } from "../studioApiGuard";
 import { ChatRefusal } from "../studioChat/refusal";
-import { approvalDirection, proposeFilmApproval, readFilmApproval, stampOwnerApproval } from "./record";
+import { approvalDirection } from "./approach";
+import { proposeFilmApproval, readFilmApproval, stampOwnerApproval } from "./record";
 import { waitingApprovals } from "./view";
 
 interface ApprovalRouteDeps {

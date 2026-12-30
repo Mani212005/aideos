@@ -13,7 +13,8 @@ import { listChannelProfiles, resolveChannelDefaults } from "../channels/store";
 import { scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { FILM_ID, readPackageFilm } from "../pipeline/filmStore";
 import { listVideoPackages } from "../videoPackageLoader";
-import { approvalApproachLabel, approvalDirection, approvalPath, readFilmApproval, type FilmApproval } from "./record";
+import { approvalApproachLabel, approvalDirection } from "./approach";
+import { approvalPath, readFilmApproval, type FilmApproval } from "./record";
 import type { ApprovalChannel, ApprovalTrack, WaitingApproval } from "./types";
 
 const MUSIC_NAMES: Record<MusicChoice, string> = { "engine-score": "Music that AIDeos chooses", "custom-track": "Your own music", off: "No music" };
