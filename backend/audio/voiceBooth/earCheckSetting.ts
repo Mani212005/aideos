@@ -11,9 +11,18 @@ import { settingsDir } from "../../assets/previewSetting";
 import { environment } from "../../env";
 import { writeJsonAtomic } from "../../fsAtomic";
 
-/** Plain notice shown next to the switch in Studio Settings and Paper Settings. */
-export const EAR_CHECK_NOTICE =
-  "Off until you turn it on. When on, short pieces of your voice (about 3 seconds around each cut) leave this computer to Google Gemini through your signed-in account so it can listen for clipped words or leftover repeats. You can turn this off any time.";
+/** Short plain notice when the ear-check switch is off. */
+export const EAR_CHECK_NOTICE_OFF =
+  "Off by default. When on, about 3 seconds around each cut goes to Google Gemini, which listens for clipped words and repeats.";
+
+/** Short plain notice when the ear-check switch is on (never begins with "Off..."). */
+export const EAR_CHECK_NOTICE_ON =
+  "On. About 3 seconds around each cut goes to Google Gemini, which listens for clipped words and repeats.";
+
+/** Returns the plain notice matching the current switch state. */
+export function earCheckNotice(allowed: boolean): string {
+  return allowed ? EAR_CHECK_NOTICE_ON : EAR_CHECK_NOTICE_OFF;
+}
 
 const EAR_CHECK_SETTING_SCHEMA = "aideos.voice-ear-check/1";
 

@@ -102,20 +102,30 @@ export function PaperSettingsPopover({
 }: PaperSettingsPopoverProps) {
   const [earCheck, setEarCheckState] = useState<{ allowed: boolean; notice: string } | null>(null);
   const [savingEarCheck, setSavingEarCheck] = useState(false);
+  const [earCheckError, setEarCheckError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (readOnly) return;
     let active = true;
     void getEarCheck<EarCheckReply>()
-      .then((body) => { if (active) setEarCheckState(body.earCheck); })
-      .catch(() => { /* Keep default off display when Studio server is unavailable. */ });
+      .then((body) => {
+        if (active) {
+          setEarCheckState(body.earCheck);
+          setEarCheckError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setEarCheckError(error instanceof Error ? error.message : String(error));
+      });
     return () => { active = false; };
-  }, []);
+  }, [readOnly]);
 
   const toggleEarCheck = (allowed: boolean) => {
     setSavingEarCheck(true);
+    setEarCheckError(null);
     void setEarCheck<EarCheckReply>(allowed)
       .then((body) => setEarCheckState(body.earCheck))
-      .catch(() => {})
+      .catch((error: unknown) => setEarCheckError(error instanceof Error ? error.message : String(error)))
       .finally(() => setSavingEarCheck(false));
   };
 
@@ -246,9 +256,14 @@ export function PaperSettingsPopover({
               onChange={(e) => toggleEarCheck(e.target.checked)}
             />
           </label>
-          <p className="pp-tip mb-2">
-            {earCheck?.notice ?? "Off until you turn it on. Short pieces of your voice around each cut leave this computer only when on."}
+          <p className="pp-tip mb-2" data-testid="pp-ear-check-notice">
+            {earCheck?.notice ?? "Off by default. When on, about 3 seconds around each cut goes to Google Gemini, which listens for clipped words and repeats."}
           </p>
+          {earCheckError ? (
+            <p role="alert" data-testid="pp-ear-check-error" className="pp-tip mb-2 text-danger">
+              {earCheckError}
+            </p>
+          ) : null}
         </>
       )}
 

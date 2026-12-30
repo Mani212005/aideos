@@ -15,8 +15,10 @@ import { recordedTakes } from "./recordedTakes";
 import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "./trimPlan";
 import type { CleanlinessMetrics } from "./voiceContinuity";
 import { filmLines } from "./filmLines";
+import { writeJsonAtomic } from "../../fsAtomic";
 import { VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "./boothTypes";
-import { runEarCheck, type EarCheckReport } from "./earCheck";
+import { runEarCheck, type EarCheckClient, type EarCheckReport } from "./earCheck";
+import { readEarCheckSetting } from "./earCheckSetting";
 import { isSafeId } from "../../studioRequest";
 import { teamRunner } from "../../team/studioTeam";
 import { resolvePackageDir } from "../../videoPackageLoader";
@@ -33,6 +35,25 @@ async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: 
     throw new Error(`Could not measure the loudness of the cleaned take: ffmpeg gave ${match ? `${match[1]} LUFS and ${match[2]} dBTP` : "no loudness reading"}.`);
   }
   return { integratedLufs: Number(integratedLufs.toFixed(1)), truePeakDbtp: Number(truePeakDbtp.toFixed(1)) };
+}
+
+// Plain summary line describing what the optional ear-check did (always stating checked count out of total cuts).
+function earCheckSummaryLine(earCheck: EarCheckReport): string | null {
+  if (earCheck.status === "checked") {
+    const checked = earCheck.verdicts.length;
+    const total = earCheck.cutsTotal;
+    const subset = checked < total ? " (retakes and fillers first)" : "";
+    return earCheck.flaggedCount === 0
+      ? `Checked ${checked} of ${total} cuts by ear${subset}: all sounded clean.`
+      : `Checked ${checked} of ${total} cuts by ear${subset}: ${earCheck.flaggedCount} need your ear.`;
+  }
+  if (earCheck.status === "checking") {
+    return `Checking up to 12 of ${earCheck.cutsTotal} cuts by ear in the background; you can use this take now.`;
+  }
+  if (earCheck.status === "unavailable") {
+    return `Could not check cuts by ear (${earCheck.reason ?? "unavailable"}); nothing was assumed clean.`;
+  }
+  return null;
 }
 
 // Describes in plain sentences what the cleanup really ran, including what is missing on this machine.
@@ -80,15 +101,8 @@ function cleanupSteps(report: TrimReport, earCheck?: EarCheckReport): string[] {
   }
   steps.push("Mastered at constant gain with a true-peak limiter; no compressor makeup gain lifts quiet sounds.");
   if (earCheck) {
-    if (earCheck.status === "checked") {
-      steps.push(
-        earCheck.flaggedCount === 0
-          ? `Checked ${earCheck.verdicts.length} cut(s) by ear: all sounded clean.`
-          : `Checked ${earCheck.verdicts.length} cut(s) by ear: ${earCheck.flaggedCount} need your ear.`,
-      );
-    } else if (earCheck.status === "unavailable") {
-      steps.push(`Could not check cuts by ear (${earCheck.reason ?? "unavailable"}); nothing was assumed clean.`);
-    }
+    const line = earCheckSummaryLine(earCheck);
+    if (line) steps.push(line);
   }
   return steps;
 }
@@ -127,6 +141,46 @@ interface BoothChildResult {
 
 /** What the clean-up that runs for a film does now. */
 export const cleaningNow = new Map<string, CleanupStep>();
+
+/** Active background ear-check runs keyed by takeDir so one take is never ear-checked twice at once. */
+const earCheckInFlight = new Map<string, Promise<EarCheckReport>>();
+
+/** Starts the optional ear-check in the background and atomically updates take.json when verdicts arrive so the cleaned take is usable immediately. */
+export function startEarCheckInBackground(
+  takeDir: string,
+  masterWavPath: string,
+  report: TrimReport,
+  options: { settingFile?: string; client?: EarCheckClient } = {},
+): Promise<EarCheckReport> {
+  const running = earCheckInFlight.get(takeDir);
+  if (running) return running;
+  const task = runEarCheck(masterWavPath, report.keptSegments, {
+    ...options,
+    cuts: report.cuts,
+    retakeCuts: report.retakeCuts,
+  })
+    .then(async (finished) => {
+      const takeFile = path.join(takeDir, "take.json");
+      try {
+        if (fs.existsSync(takeFile)) {
+          const saved = JSON.parse(await fs.promises.readFile(takeFile, "utf8")) as { metrics?: VoiceBoothProcessMetrics };
+          if (saved.metrics?.cleanup) {
+            saved.metrics.cleanup.earCheck = finished;
+            saved.metrics.cleanup.steps = cleanupSteps(report, finished);
+            writeJsonAtomic(takeFile, saved);
+          }
+        }
+      } catch (err) {
+        console.warn(`[voice-booth] Could not write ear-check result to ${takeFile}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return finished;
+    })
+    .finally(() => {
+      earCheckInFlight.delete(takeDir);
+    });
+  earCheckInFlight.set(takeDir, task);
+  return task;
+}
 
 // Runs the shared Booth cleanup for one take in a child process (voice-clean --booth-room), so the Studio never blocks on whisper-cli, the neural enhancer or the sample scans; raw.wav is only read. Writes take.json.
 async function cleanTake(opts: {
@@ -174,7 +228,13 @@ async function cleanTake(opts: {
     fs.rmSync(masterWavPath, { force: true });
     throw err;
   });
-  const earCheck = await runEarCheck(masterWavPath, report.keptSegments);
+  const cutsTotal = Math.max(0, report.keptSegments.length - 1);
+  const earCheckEnabled = readEarCheckSetting().allowed;
+  const initialEarCheck: EarCheckReport = !earCheckEnabled
+    ? { status: "off", cutsTotal, verdicts: [], flaggedCount: 0, reason: "Ear-check on cuts is turned off." }
+    : cutsTotal === 0
+      ? { status: "no-cuts", cutsTotal: 0, verdicts: [], flaggedCount: 0 }
+      : { status: "checking", cutsTotal, verdicts: [], flaggedCount: 0, reason: "Checking cuts by ear in the background." };
   const metrics: VoiceBoothProcessMetrics = {
     rawDurationSec,
     masterDurationSec,
@@ -182,7 +242,7 @@ async function cleanTake(opts: {
     roomNoiseMode: opts.roomNoiseMode,
     integratedLufs: loudness.integratedLufs,
     truePeakDbtp: loudness.truePeakDbtp,
-    cleanup: cleanupRecord(report, earCheck),
+    cleanup: cleanupRecord(report, initialEarCheck),
     measured: result.measured,
   };
   await fs.promises.writeFile(
@@ -192,6 +252,9 @@ async function cleanTake(opts: {
       createdAt: new Date().toISOString(), ...opts.extra, metrics,
     }, null, 2),
   );
+  if (initialEarCheck.status === "checking") {
+    void startEarCheckInBackground(opts.takeDir, masterWavPath, report);
+  }
 
   const base = `/api/voice-booth/audio/${encodeURIComponent(opts.filmId)}/${opts.takeId}`;
   return {

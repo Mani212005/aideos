@@ -4,17 +4,12 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { ArrowLeft } from "lucide-react";
-import { getEarCheck, setEarCheck } from "../../state/panelRequests";
 import { useStudioTheme } from "../../state/useStudioTheme";
 import { YouTubeAccount } from "../YouTubeAccount";
-import { Button, Note, SegmentedTabs, Switch } from "../ui";
+import { Button, SegmentedTabs } from "../ui";
 import "../testSwim/testSwim.css";
-
-interface EarCheckReply {
-  earCheck: { allowed: boolean; notice: string };
-}
 
 export interface StudioSettingsProps {
   open: boolean;
@@ -27,34 +22,6 @@ export interface StudioSettingsProps {
 /** Calm settings surface opened from the header gear. */
 export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenConnections }: StudioSettingsProps) {
   const { dark, toggle } = useStudioTheme();
-  const [earCheck, setEarCheckState] = useState<{ allowed: boolean; notice: string } | null>(null);
-  const [savingEarCheck, setSavingEarCheck] = useState(false);
-  const [earCheckError, setEarCheckError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void getEarCheck<EarCheckReply>()
-      .then((body) => {
-        if (active) {
-          setEarCheckState(body.earCheck);
-          setEarCheckError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) setEarCheckError(error instanceof Error ? error.message : String(error));
-      });
-    return () => { active = false; };
-  }, [open]);
-
-  const toggleEarCheck = (allowed: boolean) => {
-    setSavingEarCheck(true);
-    setEarCheckError(null);
-    void setEarCheck<EarCheckReply>(allowed)
-      .then((body) => setEarCheckState(body.earCheck))
-      .catch((error: unknown) => setEarCheckError(error instanceof Error ? error.message : String(error)))
-      .finally(() => setSavingEarCheck(false));
-  };
 
   useEffect(() => {
     if (!open) return;
@@ -99,28 +66,6 @@ export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenCon
           <div className="flex flex-wrap items-center gap-2.5">
             <Button size="md" onClick={() => { onClose(); onOpenTeam(); }}>Who makes your films</Button>
             <Button tone="ghost" size="md" onClick={() => { onClose(); onOpenConnections(); }}>Subscriptions</Button>
-          </div>
-        </section>
-
-        <section className="st-settings-sec">
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Ear-check on cuts</h2>
-            <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-              {earCheck?.notice ?? "Off until you turn it on. When on, short pieces of your voice (about 3 seconds around each cut) leave this computer to Google Gemini through your signed-in account so it can listen for clipped words or leftover repeats."}
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-sm text-ink">Listen to voice cuts</span>
-              <Switch
-                on={earCheck?.allowed ?? false}
-                onChange={toggleEarCheck}
-                disabled={!earCheck || savingEarCheck}
-                label="Ear-check on cuts"
-                data-testid="settings-ear-check-switch"
-              />
-            </div>
-            {earCheckError ? <Note tone="danger">{earCheckError}</Note> : null}
           </div>
         </section>
 

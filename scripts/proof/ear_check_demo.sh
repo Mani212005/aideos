@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# File Description: Show the dedicated Ear-check on cuts switch (off by default) in Studio Settings and Paper Settings, syncing on and off without leaving the existing Studio pages.
-# Inputs and outputs: Clean Linux checkout with hello-scene -> real Studio interaction recorded on Xvfb.
+# File Description: Show the dedicated Ear-check on cuts switch (off by default) in the Paper recording settings popover, turning it on (updating the notice text) and back off without leaving the existing Script page.
+# Inputs and outputs: Clean Linux checkout with hello-scene -> real Studio interaction recorded on Xvfb with minimal startup wait.
 # Used by: record-proof.yml for the PR 2 ear-check switch proof video.
 set -euo pipefail
 
@@ -9,8 +9,17 @@ CDP_PORT=9233
 export AIDEOS_SETTINGS_DIR="$HOME/aideos-settings"
 mkdir -p "$AIDEOS_SETTINGS_DIR"
 
-# Start Studio on a dedicated port (never 3001 or 3003).
-(cd editor && npx vite --host 127.0.0.1 --port "$PORT" --strictPort >/tmp/studio-proof.log 2>&1) &
+CHROME_BIN=""
+for bin in "${AIDEOS_CHROME_PATH:-}" /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+  if [[ -n "$bin" && -x "$bin" ]]; then
+    CHROME_BIN="$bin"
+    break
+  fi
+done
+[[ -n "$CHROME_BIN" ]] || { echo "No Chrome binary found" >&2; exit 1; }
+
+# Start Vite directly (no npx overhead) and launch Chrome in parallel so the browser covers the display within ~2-3 s.
+node editor/node_modules/vite/bin/vite.js editor --host 127.0.0.1 --port "$PORT" --strictPort >/tmp/studio-proof.log 2>&1 &
 STUDIO_PID=$!
 CHROME_PID=""
 cleanup() {
@@ -19,40 +28,41 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for _ in $(seq 1 40); do
-  if curl -sf "http://127.0.0.1:$PORT/api/voice-booth/ear-check" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.5
-done
-
-# Open muted Chrome full-frame over the Xvfb display.
-CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
 "$CHROME_BIN" \
   --no-sandbox \
   --mute-audio \
+  --disable-gpu \
+  --disable-dev-shm-usage \
+  --disable-extensions \
+  --password-store=basic \
   --no-first-run \
   --no-default-browser-check \
-  --disable-gpu \
   --window-size=1280,720 \
   --window-position=0,0 \
   --remote-debugging-port="$CDP_PORT" \
   --user-data-dir="$HOME/chrome-proof" \
-  "http://127.0.0.1:$PORT/?film=hello-scene" >/tmp/chrome-proof.log 2>&1 &
+  "about:blank" >/tmp/chrome-proof.log 2>&1 &
 CHROME_PID=$!
 
-# Drive real clicks via Chrome DevTools Protocol so every step is readable and deterministic.
-node - <<'EOF'
+# Wait for local Studio server to listen, then drive Chrome straight to the existing Script page.
+for _ in $(seq 1 80); do
+  if curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+
+node --input-type=module - <<'EOF'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitCdp() {
   for (let i = 0; i < 80; i++) {
     try {
       const res = await fetch("http://127.0.0.1:9233/json/list");
       const list = await res.json();
-      const page = list.find((t) => t.type === "page" && t.url.includes("127.0.0.1:4179"));
+      const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
       if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
     } catch {}
-    await sleep(300);
+    await sleep(150);
   }
   throw new Error("Chrome page did not open");
 }
@@ -85,12 +95,15 @@ const waitFor = async (sel, ms = 12000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await evalJs(`Boolean(document.querySelector(${JSON.stringify(sel)}))`)) return;
-    await sleep(150);
+    await sleep(120);
   }
   throw new Error("Timed out waiting for " + sel);
 };
 
-// 1. Wait for Studio to render, dismiss First-start onboarding ("Later") once it appears, then hold briefly on the film page.
+// Navigate directly to hello-scene's existing Script page.
+await send("Page.navigate", { url: "http://127.0.0.1:4179/?film=hello-scene#script" });
+
+// Dismiss First-start onboarding ("Later") once rendered, then ensure Script tab is open.
 await waitFor('button[aria-label="Settings"]');
 for (let i = 0; i < 20; i++) {
   const clicked = await evalJs(`(() => {
@@ -99,23 +112,9 @@ for (let i = 0; i < 20; i++) {
     return false;
   })()`);
   if (clicked) break;
-  await sleep(150);
+  await sleep(120);
 }
-await sleep(1200);
-
-// 2. Open Studio Settings -> scroll Voice ear-check into full view, show Ear-check on cuts OFF by default with its plain notice.
-await evalJs(`document.querySelector('button[aria-label="Settings"]').click()`);
-await waitFor('[data-testid="settings-ear-check-switch"]');
-await evalJs(`document.querySelector('[data-testid="settings-ear-check-switch"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
-await sleep(2800);
-
-// 3. Turn Ear-check on cuts ON and hold so the saved state is clear.
-await evalJs(`document.querySelector('[data-testid="settings-ear-check-switch"]').click()`);
-await sleep(2800);
-
-// 4. Close Studio Settings via its Back button, open hello-scene if on Films home, then open the existing Script page.
-await evalJs(`document.querySelector('[data-testid="studio-settings"] button')?.click()`);
-await sleep(800);
+await sleep(600);
 await evalJs(`
   const hasTabs = Boolean(document.querySelector('[aria-label="Pages of this film"]'));
   if (!hasTabs) {
@@ -125,16 +124,21 @@ await evalJs(`
   }
 `);
 await waitFor('[aria-label="Pages of this film"]');
-await sleep(700);
 await evalJs(`[...document.querySelectorAll('[aria-label="Pages of this film"] button')].find((b) => b.textContent?.trim() === 'Script')?.click()`);
 await waitFor('[data-testid="pp-settings-btn"]');
-await sleep(1600);
+await sleep(1400);
 
-// 5. Open Paper Settings popover -> center ear-check row inside the popover, show synced ON state, then turn it back OFF.
+// 1. Open Paper Settings popover -> center Ear-check on cuts OFF by default with its short plain notice.
 await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
 await waitFor('[data-testid="pp-ear-check-switch"]');
 await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
-await sleep(2800);
+await sleep(3000);
+
+// 2. Turn Ear-check on cuts ON -> notice switches to "On. About 3 seconds..." and persists on disk.
+await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
+await sleep(3200);
+
+// 3. Turn Ear-check on cuts back OFF cleanly.
 await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
 await sleep(2800);
 ws.close();

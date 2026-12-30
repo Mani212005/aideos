@@ -16,7 +16,7 @@ import { cleanModelJsonResponse } from "../../modelReply";
 import { encodeWav } from "../../pcm";
 import { readEarCheckSetting } from "./earCheckSetting";
 import { readSamples } from "./sampleFiles";
-import { RATE, type KeptSegment } from "./trimPlan";
+import { RATE, type KeptSegment, type TrimReport } from "./trimPlan";
 
 const SPLICE_HALF_SEC = 1.5;
 const SEAM_GAP_SEC = 0.35;
@@ -29,12 +29,17 @@ const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const WORKSPACE_RULE =
   "Listen to the audio file splices.wav in this folder. It is the only file you may open. Do not run commands, do not write files and do not open any other path.";
 
+/** Risk class of a cut seam; retakes and fillers are checked before plain silence pauses. */
+type CutRisk = "retake" | "filler" | "pause";
+
 /** One splice window inside the compact audit reel. */
 interface SpliceSeam {
   /** 1-based cut number. */
   index: number;
   /** Time of the cut in the cleaned master, seconds. */
   cutSec: number;
+  /** Why this cut happened, so riskier speech cuts are checked before plain pauses. */
+  risk: CutRisk;
   reelStartSec: number;
   reelEndSec: number;
 }
@@ -50,9 +55,11 @@ export interface EarCheckCutVerdict {
   note: string;
 }
 
-/** Truthful outcome of an ear-check run; "unavailable" or "off" never pretends to be "checked". */
+/** Truthful outcome of an ear-check run; "unavailable", "checking", or "off" never pretends to be "checked". */
 export interface EarCheckReport {
-  status: "checked" | "off" | "no-cuts" | "unavailable";
+  status: "checked" | "checking" | "off" | "no-cuts" | "unavailable";
+  /** Total cuts present in the cleaned take (may be larger than verdicts.length when > 12 cuts exist). */
+  cutsTotal: number;
   model?: string;
   verdicts: EarCheckCutVerdict[];
   flaggedCount: number;
@@ -66,16 +73,49 @@ export interface EarCheckClient {
   checkSpliceWav(wav: Buffer, prompt: string): Promise<string>;
 }
 
+const RISK_PRIORITY: Record<CutRisk, number> = { retake: 0, filler: 1, pause: 2 };
+
+/** Classifies every cut join in `keptSegments` by risk (retake > filler > pause) using the trim report's cuts. */
+export function prioritizeCutSeams(
+  keptSegments: readonly KeptSegment[],
+  cuts?: TrimReport["cuts"],
+  retakeCuts?: TrimReport["retakeCuts"],
+  limit = MAX_SEAMS,
+): { selected: Array<{ cutSec: number; risk: CutRisk }>; cutsTotal: number } {
+  const all: Array<{ cutSec: number; risk: CutRisk }> = [];
+  for (let i = 1; i < keptSegments.length; i++) {
+    const prev = keptSegments[i - 1];
+    const next = keptSegments[i];
+    const gapStart = prev.end;
+    const gapEnd = next.start;
+    let risk: CutRisk = "pause";
+    const matching = (cuts ?? []).filter((c) => !c.flagged && c.start < gapEnd + 0.05 && c.end > gapStart - 0.05);
+    if (matching.some((c) => c.kind === "retake") || (retakeCuts ?? []).some((r) => r.start < gapEnd + 0.05 && r.end > gapStart - 0.05)) {
+      risk = "retake";
+    } else if (matching.some((c) => c.kind === "filler")) {
+      risk = "filler";
+    }
+    all.push({ cutSec: next.outputStart, risk });
+  }
+  const chosen = all
+    .slice()
+    .sort((a, b) => RISK_PRIORITY[a.risk] - RISK_PRIORITY[b.risk] || a.cutSec - b.cutSec)
+    .slice(0, limit)
+    .sort((a, b) => a.cutSec - b.cutSec);
+  return { selected: chosen, cutsTotal: all.length };
+}
+
 /** Extracts ONLY short splice windows around cut times into a compact 16 kHz mono WAV buffer (never the whole take). */
 export function buildSpliceReelWav(
   masterWavPath: string,
-  cutTimesSec: readonly number[],
+  cutItems: ReadonlyArray<number | { cutSec: number; risk: CutRisk }>,
   windowHalfSec = SPLICE_HALF_SEC,
 ): { wav: Buffer; seams: SpliceSeam[] } {
   const { samples, channels } = readSamples(masterWavPath);
   const totalFrames = Math.floor(samples.length / channels);
   const durationSec = totalFrames / RATE;
-  const chosen = cutTimesSec.filter((t) => Number.isFinite(t) && t > 0 && t < durationSec).slice(0, MAX_SEAMS);
+  const normalized = cutItems.map((item) => (typeof item === "number" ? { cutSec: item, risk: "pause" as CutRisk } : item));
+  const chosen = normalized.filter((item) => Number.isFinite(item.cutSec) && item.cutSec > 0 && item.cutSec < durationSec).slice(0, MAX_SEAMS);
   const ratio = RATE / REEL_RATE;
   const gapSamples = Math.round(SEAM_GAP_SEC * REEL_RATE);
   const chunks: Float32Array[] = [];
@@ -83,7 +123,7 @@ export function buildSpliceReelWav(
   let cursorSec = 0;
 
   for (let idx = 0; idx < chosen.length; idx++) {
-    const cutSec = chosen[idx];
+    const { cutSec, risk } = chosen[idx];
     const fromFrame = Math.max(0, Math.round((cutSec - windowHalfSec) * RATE));
     const toFrame = Math.min(totalFrames, Math.round((cutSec + windowHalfSec) * RATE));
     if (toFrame <= fromFrame) continue;
@@ -107,6 +147,7 @@ export function buildSpliceReelWav(
     seams.push({
       index: idx + 1,
       cutSec: Number(cutSec.toFixed(3)),
+      risk,
       reelStartSec: Number(cursorSec.toFixed(3)),
       reelEndSec: Number((cursorSec + pieceSec).toFixed(3)),
     });
@@ -255,31 +296,32 @@ function agyEarCheckClient(): EarCheckClient {
   };
 }
 
-/** Runs the optional ear-check on the cut seams of a cleaned take. Always obeys the dedicated opt-in switch. */
+/** Runs the optional ear-check on the riskiest cut seams (retakes and fillers first, up to 12) of a cleaned take. Always obeys the dedicated opt-in switch. */
 export async function runEarCheck(
   masterWavPath: string,
   keptSegments: readonly KeptSegment[],
-  options: { settingFile?: string; client?: EarCheckClient } = {},
+  options: { settingFile?: string; client?: EarCheckClient; cuts?: TrimReport["cuts"]; retakeCuts?: TrimReport["retakeCuts"] } = {},
 ): Promise<EarCheckReport> {
+  const { selected, cutsTotal } = prioritizeCutSeams(keptSegments, options.cuts, options.retakeCuts);
   const setting = readEarCheckSetting(options.settingFile);
   if (!setting.allowed) {
-    return { status: "off", verdicts: [], flaggedCount: 0, reason: "Ear-check on cuts is turned off." };
+    return { status: "off", cutsTotal, verdicts: [], flaggedCount: 0, reason: "Ear-check on cuts is turned off." };
   }
-  const cutTimes = keptSegments.slice(1).map((seg) => seg.outputStart);
-  if (cutTimes.length === 0) {
-    return { status: "no-cuts", verdicts: [], flaggedCount: 0 };
+  if (cutsTotal === 0) {
+    return { status: "no-cuts", cutsTotal: 0, verdicts: [], flaggedCount: 0 };
   }
   if (!options.client && (environment.NODE_TEST_CONTEXT || environment.NODE_ENV === "test")) {
-    return { status: "unavailable", verdicts: [], flaggedCount: 0, reason: "Ear-check does not call external models in tests." };
+    return { status: "unavailable", cutsTotal, verdicts: [], flaggedCount: 0, reason: "Ear-check does not call external models in tests." };
   }
   const client = options.client ?? agyEarCheckClient();
   try {
-    const { wav, seams } = buildSpliceReelWav(masterWavPath, cutTimes);
-    if (seams.length === 0) return { status: "no-cuts", verdicts: [], flaggedCount: 0 };
+    const { wav, seams } = buildSpliceReelWav(masterWavPath, selected);
+    if (seams.length === 0) return { status: "no-cuts", cutsTotal, verdicts: [], flaggedCount: 0 };
     const raw = await client.checkSpliceWav(wav, earCheckPrompt(seams));
     const verdicts = parseEarCheckReply(raw, seams);
     return {
       status: "checked",
+      cutsTotal,
       model: client.model,
       verdicts,
       flaggedCount: verdicts.filter((v) => v.verdict === "needs-ear").length,
@@ -287,6 +329,7 @@ export async function runEarCheck(
   } catch (error) {
     return {
       status: "unavailable",
+      cutsTotal,
       model: client.model,
       verdicts: [],
       flaggedCount: 0,
