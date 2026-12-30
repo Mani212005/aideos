@@ -56,17 +56,19 @@ export async function waitForHttp(
 /** A running editor dev server. */
 export interface DevServer {
   url: string;
+  /** Port the test server bound to (never 3001 unless explicitly requested). */
+  port: number;
   /** Everything the server printed, for error scanning. */
   log: () => string;
   stop: () => void;
 }
 
-/** Starts the editor on a free port, keeping the Vite root independent of the launch directory. */
-export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise<DevServer> {
+/** Starts the editor on a free port (or a specific free port when restarting a test server), keeping the Vite root independent of the launch directory. */
+export async function startEditor(videosDir?: string, cwd = EDITOR_DIR, fixedPort?: number): Promise<DevServer> {
   if (!fs.existsSync(path.join(EDITOR_DIR, "node_modules"))) {
     spawnSyncBounded("npm", ["--prefix", EDITOR_DIR, "ci"], { stdio: "inherit" });
   }
-  const port = await freePort();
+  const port = fixedPort ?? (await freePort());
   const url = `http://127.0.0.1:${port}/`;
   const vite = path.join(EDITOR_DIR, "node_modules/vite/bin/vite.js");
   const child: ChildProcess = spawn("node", [vite, EDITOR_DIR, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
@@ -126,6 +128,7 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
   }
   return {
     url,
+    port,
     log: () => log,
     stop,
   };
@@ -202,6 +205,9 @@ export class StudioPage {
     private readonly ws: WebSocket,
     private readonly browser: ChildProcess,
     private readonly profile: string,
+    private readonly debugPort: number,
+    private readonly targetId: string | null,
+    private readonly ownsBrowser: boolean,
   ) {
     ws.onmessage = (event) => {
       const msg = JSON.parse(String(event.data)) as CdpMessage;
@@ -245,7 +251,7 @@ export class StudioPage {
         { stdio: "ignore", detached: true },
       );
       await waitForHttp(`http://127.0.0.1:${debugPort}/json/version`, 30000);
-      const targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(LOCAL_REQUEST_MS) })).json()) as Array<{ type: string; webSocketDebuggerUrl: string }>;
+      const targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(LOCAL_REQUEST_MS) })).json()) as Array<{ id: string; type: string; webSocketDebuggerUrl: string }>;
       const page = targets.find((t) => t.type === "page");
       if (!page) throw new Error("headless Chrome exposed no page target");
       ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -253,7 +259,7 @@ export class StudioPage {
         ws!.onopen = () => resolve();
         ws!.onerror = () => reject(new Error("could not connect to headless Chrome"));
       });
-      const studio = new StudioPage(ws, browser, profile);
+      const studio = new StudioPage(ws, browser, profile, debugPort, page.id, true);
       await studio.send("Runtime.enable");
       await studio.send("Page.enable");
       return studio;
@@ -537,7 +543,26 @@ export class StudioPage {
     await this.send("Input.insertText", { text });
   }
 
-  /** Closes the page, kills Chrome and removes its profile. */
+  /** Opens another tab inside the exact same Chrome browser context, sharing its HTTP/1.1 connection pool and SharedWorker. */
+  async openTab(): Promise<StudioPage> {
+    const res = await fetch(`http://127.0.0.1:${this.debugPort}/json/new?about:blank`, {
+      method: "PUT",
+      signal: AbortSignal.timeout(LOCAL_REQUEST_MS),
+    });
+    if (!res.ok) throw new Error(`could not open a new Chrome tab (HTTP ${res.status})`);
+    const target = (await res.json()) as { id: string; webSocketDebuggerUrl: string };
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("could not connect to new Chrome tab"));
+    });
+    const tab = new StudioPage(ws, this.browser, this.profile, this.debugPort, target.id, false);
+    await tab.send("Runtime.enable");
+    await tab.send("Page.enable");
+    return tab;
+  }
+
+  /** Closes this tab (or the whole Chrome browser and profile when called on the root page). */
   async close(): Promise<void> {
     this.closed = true;
     // Chrome answers nothing any more. A command left waiting would fail half a minute later, inside whatever test runs then.
@@ -547,6 +572,18 @@ export class StudioPage {
       this.ws.close();
     } catch {
       // Already closed.
+    }
+    if (!this.ownsBrowser) {
+      if (this.targetId) {
+        try {
+          await fetch(`http://127.0.0.1:${this.debugPort}/json/close/${this.targetId}`, {
+            signal: AbortSignal.timeout(LOCAL_REQUEST_MS),
+          });
+        } catch {
+          // Tab already closed or browser shutting down.
+        }
+      }
+      return;
     }
     try {
       const exited = new Promise((r) => this.browser.once("exit", r));

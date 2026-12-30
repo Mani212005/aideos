@@ -21,6 +21,7 @@ import { closeLeftWork } from "../team/studioTeam";
 import { handleYoutubeRoute } from "../youtube/routes";
 import { readBody, sendJson, serveFileWithRange } from "./http";
 import { handleAgentRoute, handleTraceRoute } from "./routes/agent";
+import { activeLiveEventStreams, handleLiveEventsRoute } from "./routes/liveEvents";
 import { handleAssetsRoute } from "./routes/assets";
 import { handleCaptionCheckRoute, handleDesignRoute, handleReelRoute } from "./routes/design";
 import { handleExportRoute } from "./routes/export";
@@ -95,10 +96,14 @@ export function setupApiMiddlewares(server: StudioServer): void {
         status: 'ok',
         service: 'aideos-backend',
         uptime: process.uptime(),
+        liveStreams: activeLiveEventStreams(),
         timestamp: new Date().toISOString(),
       });
       return;
     }
+
+    // Single multiplexed live SSE stream shared across all Studio tabs (local and hosted).
+    if (handleLiveEventsRoute(req, res, url, { isLocal: isLocalStudioPage })) return;
 
     // The reel cut of a film and its rebuild (backend/server/routes/design.ts).
     if (handleReelRoute(req, res, url)) return;

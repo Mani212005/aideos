@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LocalStudioGuide } from "./LocalStudioGuide";
 import { Bot, Square, Trash2, X } from "lucide-react";
 import { Button, Note, Spinner, cn } from "../ui";
+import { clearLiveTraceSteps, subscribeLiveEvent } from "../../state/liveEvents";
 import { cancelAgent } from "../../state/panelRequests";
 import type { AgentStatusApi } from "../../state/useAgentStatus";
 import type { TraceStep } from "../../../../backend/agentBridge/traceBus";
@@ -28,41 +29,34 @@ function ago(iso: string): string {
   return `${Math.round(s / 3600)}h ago`;
 }
 
-// Reads the trace stream while `open` is true; the server replays the recent steps on connect.
+// Reads trace steps from the shared /api/events stream while `open` is true, replaying recent steps on open.
 function useTrace(open: boolean): { steps: TraceStep[]; clear: () => void } {
   const [steps, setSteps] = useState<TraceStep[]>([]);
   useEffect(() => {
     if (!open) return;
-    let es: EventSource | null = null;
-    let timer: number | undefined;
     let live = true;
-    // Opens the stream and reopens it after a drop.
-    const connect = () => {
-      if (!live) return;
-      es = new EventSource("/api/agent/trace");
-      es.addEventListener("step", (event) => {
+    const offStep = subscribeLiveEvent(
+      "step",
+      (raw) => {
+        if (!live) return;
         try {
-          const step = JSON.parse((event as MessageEvent<string>).data) as TraceStep;
+          const step = JSON.parse(raw) as TraceStep;
           setSteps((prev) => (prev.some((s) => s.id === step.id) ? prev.map((s) => (s.id === step.id ? step : s)) : [step, ...prev]).slice(0, 40));
         } catch {
           // A step that does not parse is skipped.
         }
-      });
-      es.onerror = () => {
-        es?.close();
-        timer = window.setTimeout(connect, 3000);
-      };
-    };
-    connect();
+      },
+      { replaySteps: true },
+    );
     return () => {
       live = false;
-      es?.close();
-      window.clearTimeout(timer);
+      offStep();
     };
   }, [open]);
   // Clears the list here and on the server.
   const clear = useCallback(() => {
     setSteps([]);
+    clearLiveTraceSteps();
     void fetch("/api/agent/trace", { method: "DELETE" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);

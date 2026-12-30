@@ -139,6 +139,7 @@ export class TeamRunner {
   private readonly deps: TeamRunnerDeps;
   private readonly tasks = new Map<string, Task[]>();
   private readonly listeners = new Map<string, Set<(work: Work[]) => void>>();
+  private readonly anyListeners = new Set<(film: string, work: Work[]) => void>();
   /** Which work holds which file, by film and file name. */
   private readonly files = new Map<string, string>();
   /** Who changes a film right now; everybody else of that film waits for them. */
@@ -163,6 +164,14 @@ export class TeamRunner {
     return () => {
       all.delete(told);
       if (all.size === 0) this.listeners.delete(film);
+    };
+  }
+
+  /** Tells every change of any film's work, until the returned function is called. */
+  listenAll(told: (film: string, work: Work[]) => void): () => void {
+    this.anyListeners.add(told);
+    return () => {
+      this.anyListeners.delete(told);
     };
   }
 
@@ -839,6 +848,7 @@ export class TeamRunner {
       console.error(`[team] could not keep the work list of ${film}`, error);
     }
     for (const told of this.listeners.get(film) ?? []) told(work);
+    for (const told of this.anyListeners) told(film, work);
   }
 }
 

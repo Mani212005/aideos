@@ -179,6 +179,8 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
     try {
       await replyFirstPage.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `(() => {
+          // Exercise the single-EventSource fallback path so this test can buffer the live films_changed frame behind the HTTP DELETE reply.
+          window.SharedWorker = undefined;
           const origAdd = EventSource.prototype.addEventListener;
           window.__holdFilmsChanged = true;
           window.__queuedFilmsChanged = [];

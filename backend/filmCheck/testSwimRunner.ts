@@ -386,6 +386,7 @@ export class TestSwimRunner {
   private readonly deps: TestSwimDeps;
   private readonly snapshots = new Map<string, TestSwimSnapshot>();
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly anyListeners = new Set<Listener>();
   private active: { key: string; filmId: string; format: TestSwimFormat; abort: AbortController; slept: boolean } | null = null;
   private agentReviewFilmId: string | null = null;
   private roundCounter = 0;
@@ -499,6 +500,14 @@ export class TestSwimRunner {
     };
   }
 
+  /** Subscribes to live snapshot updates for every film and format. Returns an unsubscribe function. */
+  subscribeAll(listener: Listener): () => void {
+    this.anyListeners.add(listener);
+    return () => {
+      this.anyListeners.delete(listener);
+    };
+  }
+
   /** Starts a real Test Swim run for one film and format. Returns busy=true when another swim is already running. */
   start(filmId: string, format: TestSwimFormat): { busy: boolean; snapshot: TestSwimSnapshot } {
     const key = keyOf(filmId, format);
@@ -573,8 +582,10 @@ export class TestSwimRunner {
     const saved = toSavedRecord(snapshot);
     if (saved) this.deps.writeSavedSwim(snapshot.filmId, snapshot.format, saved);
     const set = this.listeners.get(key);
-    if (!set) return;
-    for (const listener of set) listener(snapshot);
+    if (set) {
+      for (const listener of set) listener(snapshot);
+    }
+    for (const listener of this.anyListeners) listener(snapshot);
   }
 
   private update(key: string, patch: (current: TestSwimSnapshot) => TestSwimSnapshot): void {
