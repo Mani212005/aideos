@@ -111,7 +111,7 @@ export function agyVisionClient(): VisionClient {
         ];
         return agyReplyText(await runAgy(args, dir));
       } catch (error) {
-        throw new Error(plainAgyError(error instanceof Error ? error.message : String(error), chosen));
+        throw new Error(plainAgyError(error instanceof Error ? error.message : String(error), chosen), { cause: error });
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

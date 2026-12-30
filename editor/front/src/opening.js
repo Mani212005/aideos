@@ -845,7 +845,7 @@ o1=vec4(0.);
       const out = (!nite && n > 0 && p < 0.4) || (p >= 0.22 && p < 0.5);
       let o = {};
       L.home.value *= 0.92;
-      let sz = 0.56;
+      let sz;
       let look = 0;
       let held = 0;
       if (p < 0.5 && !out) {

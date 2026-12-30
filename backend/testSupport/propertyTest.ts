@@ -59,7 +59,7 @@ export function forAll<T>(name: string, generate: (rand: Rand) => T, check: (inp
       } catch {
         shown = String(input);
       }
-      throw new Error(`property "${name}" failed at seed ${seed} (replay with AIDEOS_PROPERTY_SEED=${seed}): ${cause}\ninput: ${shown.slice(0, 2000)}`);
+      throw new Error(`property "${name}" failed at seed ${seed} (replay with AIDEOS_PROPERTY_SEED=${seed}): ${cause}\ninput: ${shown.slice(0, 2000)}`, { cause: error });
     }
   }
 }

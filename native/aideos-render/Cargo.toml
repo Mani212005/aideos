@@ -27,4 +27,4 @@ roxmltree = "0.21"
 khronos-egl = { version = "6", features = ["dynamic", "1_5"], optional = true }
 bytemuck = { version = "=1.25.2", features = ["derive"], optional = true }
 pollster = { version = "=1.0.3", optional = true }
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }

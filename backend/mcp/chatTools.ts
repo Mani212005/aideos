@@ -34,7 +34,7 @@ function holdToFilm(server: McpServer, film: string, lastBuild: () => DesignBuil
       if (other) return reply(`This chat is about the film "${film}" and may not touch "${String(args[other])}".`, true);
       watchFilm(film, "before");
       let failed = true;
-      let takenBack = false;
+      let takenBack: boolean;
       let out: ReturnType<typeof reply>;
       try {
         out = await run(args, extra);

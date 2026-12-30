@@ -619,14 +619,14 @@ export function checkFilmDesignById(filmId: string): DesignReport {
   const wordsFile = path.join(pkg, "voiceover_words.json");
   const words = film.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
   const designFile = path.join(pkg, "design", "design.json");
-  let designCamera: Array<{ at: string | number; focus?: string }> = [];
+  let designCamera: Array<{ at: string | number; focus?: string }>;
   try {
     designCamera = fs.existsSync(designFile) ? JSON.parse(fs.readFileSync(designFile, "utf8")).camera ?? [] : [];
   } catch {
     designCamera = [];
   }
   const cues = cuesOfFilm(film, words);
-  let cameraTargets: DesignCheckContext["cameraTargets"] = [];
+  let cameraTargets: DesignCheckContext["cameraTargets"];
   try {
     const authoredPoses = designCamera.map((pose) => ({
       frame: resolveCue(pose.at, cues),

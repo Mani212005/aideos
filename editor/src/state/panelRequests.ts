@@ -42,7 +42,7 @@ export async function reelOf<T>(filmId: string, rebuild: boolean): Promise<T> {
   try {
     return answerOf(answer, (status) => `Reel request failed (${status}).`);
   } catch (error) {
-    throw new Error(withoutStage(error instanceof Error ? error.message : String(error)));
+    throw new Error(withoutStage(error instanceof Error ? error.message : String(error)), { cause: error });
   }
 }
 

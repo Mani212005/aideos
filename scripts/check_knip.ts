@@ -164,7 +164,7 @@ export function runKnip(root: string = REPO_ROOT): KnipJsonReport {
   try {
     return JSON.parse(raw) as KnipJsonReport;
   } catch (err) {
-    throw new Error(`could not parse knip JSON output: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`could not parse knip JSON output: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 }
 
