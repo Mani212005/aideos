@@ -1,7 +1,7 @@
 /**
  * File Description: The goldfish of the Studio in his bubble. He swims, blinks and blows bubbles; on the start page his eyes follow the pointer. Drawn in layers, our own art.
  * Inputs and outputs: how large he is, whether he works or looks around, and the job in the team whose colour he has -> the picture; it says nothing to a screen reader, what he means stands beside him in words.
- * Used by: editor/src/components/chat/FilmChat.tsx, editor/src/components/shell/{FilmsHome,StudioPath}.tsx, editor/src/components/team/{TeamCard,WhoDoesWhat,WhoPicker,WordsPage}.tsx, editor/src/components/timeline/CalmTimeline.tsx, editor/src/screens/EditStage.tsx.
+ * Used by: editor/src/components/chat/FilmChat.tsx, editor/src/components/shell/{FilmsHome,StudioPath}.tsx, editor/src/components/team/{FishTankGrid,FishEditor,MakersGrid,TeamButton,TeamCard,WordsPage}.tsx, editor/src/components/timeline/CalmTimeline.tsx, editor/src/screens/EditStage.tsx.
  */
 
 import { useEffect, useRef } from "react";

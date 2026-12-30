@@ -1,7 +1,7 @@
 /**
  * File Description: The frame of the screens about the owner's agents: a title with one sentence, the content, and one next step. The top stays where it is and the height follows the content.
  * Inputs and outputs: title, sentence, content and the buttons at the foot -> a window over the Studio, or the whole page at the very first start.
- * Used by: editor/src/components/team/Connect.tsx, editor/src/components/team/WhoDoesWhat.tsx, editor/src/components/shell/UndoWindow.tsx.
+ * Used by: editor/src/components/shell/UndoWindow.tsx.
  */
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";

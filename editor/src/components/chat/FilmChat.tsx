@@ -10,7 +10,7 @@ import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Work } from "../../../../backend/team/types";
 import type { MakerAndWish } from "../../state/useMakerAndWish";
-import { SeatPicker } from "../team/SeatPicker";
+import type { TankOpenRequest } from "../../state/useStudioMakers";
 import type { Seat } from "../../../../backend/team/types";
 import type { DraftMessage, FilmChat as FilmChatState } from "../../state/useFilmChat";
 import { Goldfish } from "../Goldfish";
@@ -25,7 +25,7 @@ import { useFollowDown } from "./useFollowDown";
 import { useElapsed } from "../../state/useElapsed";
 import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
 import { needsReading, TeamCard } from "../team/TeamCard";
-import { WhoPicker, type Who } from "../team/WhoPicker";
+import { TeamButton, type Who } from "../team/TeamButton";
 
 /** Requests that need no typing. */
 const QUICK_REQUESTS = ["Remove filler words", "Trim dead air", "Add a title at the start", "Mute the sound of the footage"];
@@ -193,8 +193,8 @@ const answersIn = ({ lead, jobs }: Wish): string[] => [lead, ...jobs].flatMap(({
 export interface FilmChatProps {
   chat: FilmChatState;
   team: FilmTeam;
-  /** Opens the window that says who does what. */
-  onTeam: () => void;
+  /** Opens the Fish Tank window. */
+  onOpenTank: (request?: TankOpenRequest) => void;
   /** Asks whether what a piece of the team's work changed shall be taken back. */
   onUndoWork: (work: Work) => void;
   /** Shows the words that wait for a yes. */
@@ -215,11 +215,10 @@ export interface FilmChatProps {
   onUndo: (message: ChatMessage) => void;
   /** Opens the Voice Booth on the line that waits for the owner's voice. */
   onRecord: () => void;
-  onSettings: () => void;
   onClose: () => void;
 }
 
-export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onSettings, onClose }: FilmChatProps) {
+export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport, maker, connections, onSeat, film, comments, onSee, onWatch, onUndo, onRecord, onClose }: FilmChatProps) {
   const { name, seat, trouble, connecting, missing, wish: open, asking, teamWorks, chatTone, word } = maker;
   const { busy } = chat;
   const [problem, setProblem] = useState<string | null>(null);
@@ -283,6 +282,15 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, ma
     />
   );
 
+  const openTankForChat = (step?: "team" | "makers") => {
+    onOpenTank({
+      ...(step ? { step } : {}),
+      mode: who,
+      canSwitchMode: comments.waiting.length === 0,
+      onMode: setChosen,
+    });
+  };
+
   return (
     <aside aria-label={`Talk to ${name}`} data-testid="film-chat" className="flex min-h-0 w-full shrink-0 flex-col border-line bg-paper-2 max-md:order-last max-md:min-h-[260px] max-md:flex-1 max-md:border-t md:w-[clamp(320px,28vw,420px)] md:border-r">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-4 pr-2">
@@ -291,7 +299,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, ma
         {chat.messages.length > 0 ? (
           <Button tone="ghost" size="sm" iconOnly disabled={busy} onClick={() => void run(chat.clear())} title="Start a new conversation" aria-label="Start a new conversation"><Plus className="h-4 w-4" aria-hidden /></Button>
         ) : null}
-        <Button tone="ghost" size="sm" iconOnly onClick={onSettings} title="Choose who does the work" aria-label="Choose who does the work"><Settings2 className="h-4 w-4" aria-hidden /></Button>
+        <Button tone="ghost" size="sm" iconOnly onClick={() => openTankForChat()} title="Choose who does the work" aria-label="Choose who does the work"><Settings2 className="h-4 w-4" aria-hidden /></Button>
         <Button tone="ghost" size="sm" iconOnly onClick={onClose} title="Hide this panel" aria-label="Hide this panel"><PanelLeftClose className="h-4 w-4" aria-hidden /></Button>
       </div>
 
@@ -304,7 +312,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, ma
         {missing ? (
           <div className="flex flex-col items-start gap-3">
             <p className="font-sans text-sm text-ink-soft">Nobody is connected who could work on the film. Connect a subscription you already have.</p>
-            <Button size="md" tone="primary" onClick={onSettings}>Connect</Button>
+            <Button size="md" tone="primary" onClick={() => openTankForChat("makers")}>Connect</Button>
           </div>
         ) : null}
         {chat.messages.length === 0 && wishes.length === 0 && !missing ? (
@@ -324,6 +332,7 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, ma
                 wish={entry.wish}
                 whole={entry.wish === open || (!open && entry.wish === wishes[wishes.length - 1])}
                 busy={busy || teamWorks}
+                connections={connections}
                 onAnswer={(work, text) => void run(team.answer(work.id, text))}
                 onAgree={(work) => void run(team.agree(work.id, work.script?.rev))}
                 onStop={(work) => void run(team.stop(work.id))}
@@ -346,10 +355,14 @@ export function FilmChat({ chat, team, onTeam, onUndoWork, onWords, onExport, ma
       <Composer key={film.id} film={film} agentName={name} disabled={connecting || missing} busy={busy} comments={comments} onSend={send}
         forTeam={who === "alone" ? null : asking ? (needsReading(asking) ? "Or say it: make it funnier, shorter..." : "Or answer in your own words") : "Tell your team what you want"}
         picker={seat ? (
-          <span className="flex min-w-0 items-center">
-            {comments.waiting.length > 0 ? null : <WhoPicker who={who} name={name} onWho={setChosen} onTeam={onTeam} />}
-            {who === "team" ? null : <SeatPicker seat={seat} trouble={trouble} connections={connections} onChange={(next) => void run(onSeat(next))} onConnect={onSettings} />}
-          </span>
+          <TeamButton
+            compact
+            who={who}
+            seat={seat}
+            trouble={trouble}
+            connections={connections}
+            onOpen={() => openTankForChat("team")}
+          />
         ) : null}
       />
     </aside>

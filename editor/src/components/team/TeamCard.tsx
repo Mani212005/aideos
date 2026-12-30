@@ -6,7 +6,7 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Play, RotateCcw, Square, Undo2, X } from "lucide-react";
-import { CONNECTION_LABEL, type AgentId, type Job } from "../../../../backend/agentRun/connectionTypes";
+import type { AgentId, Connection, Job } from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { isOpen, type Wish } from "../../state/useFilmTeam";
@@ -14,6 +14,7 @@ import { AnswerText } from "../chat/AnswerText";
 import { Goldfish, GoldfishMini } from "../Goldfish";
 import { Button, Note, cn } from "../ui";
 import { TakeRecording } from "./TakeRecording";
+import { SeatTag } from "./TeamButton";
 import { formatTimecode } from "../../utils/time";
 
 export interface TeamCardProps {
@@ -23,6 +24,7 @@ export interface TeamCardProps {
   whole: boolean;
   /** True while something of the film is being changed, so nothing can be taken back. */
   busy: boolean;
+  connections?: readonly Connection[];
   onAnswer: (work: Work, text: string) => void;
   /** Says yes to the film, or to going on after words the owner decided about elsewhere. */
   onAgree: (work: Work) => void;
@@ -64,7 +66,7 @@ function wordsOf(work: Work): string {
 }
 
 /** The team on one wish. */
-export function TeamCard({ filmId, wish, whole, busy, onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
+export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer, onAgree, onStop, onUndo, onWatch, onInstead, onAgain, onWords, onRecord, onExport }: TeamCardProps) {
   const { lead, jobs } = wish, all = [lead, ...jobs], open = isOpen(lead);
   const elapsed = useElapsed(lead.startedAt, open);
   const took = open || !lead.startedAt || !lead.endedAt ? elapsed : (Date.parse(lead.endedAt) - Date.parse(lead.startedAt)) / 1000;
@@ -105,7 +107,7 @@ export function TeamCard({ filmId, wish, whole, busy, onAnswer, onAgree, onStop,
             <ul className="flex flex-col px-2 pb-2">
               {JOBS.map((job) => {
                 const works = all.filter((work) => work.job === job), work = newestOf(works);
-                return work ? <Row key={job} job={job} works={works} work={work} busy={busy} onStop={onStop} onUndo={onUndo} onWatch={onWatch} /> : null;
+                return work ? <Row key={job} job={job} works={works} work={work} busy={busy} connections={connections} onStop={onStop} onUndo={onUndo} onWatch={onWatch} /> : null;
               })}
             </ul>
           ) : null}
@@ -173,7 +175,7 @@ function Result({ work, busy, onWatch, onUndo }: { work: Work; busy: boolean; on
 }
 
 // One job: who has it, what it does now or how it ended.
-function Row({ job, works, work, busy, onStop, onUndo, onWatch }: { job: Job; works: Work[]; work: Work; busy: boolean; onStop: (work: Work) => void; onUndo: (work: Work) => void; onWatch: (atSec: number) => void }) {
+function Row({ job, works, work, busy, connections, onStop, onUndo, onWatch }: { job: Job; works: Work[]; work: Work; busy: boolean; connections: readonly Connection[]; onStop: (work: Work) => void; onUndo: (work: Work) => void; onWatch: (atSec: number) => void }) {
   const [reading, setReading] = useState(false);
   const running = works.filter(isOpen), words = wordsOf(work), note = !isOpen(work) && job !== "orchestrator" ? work.result : undefined;
   // The newest change that still stands goes back first.
@@ -183,7 +185,7 @@ function Row({ job, works, work, busy, onStop, onUndo, onWatch }: { job: Job; wo
     <li data-team-job={job} data-state={work.state} className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5", work.state === "working" && "bg-sunken")}>
       <GoldfishMini job={job} className="h-7 w-7 shrink-0" />
       <div className="min-w-0 flex-1 leading-snug">
-        <p><strong className="font-semibold text-ink">{JOB_LABEL[job]}</strong> <span className="text-xs text-ink-soft">{CONNECTION_LABEL[work.seat.agent]}</span></p>
+        <p><strong className="font-semibold text-ink">{JOB_LABEL[job]}</strong> <SeatTag seat={work.seat} connections={connections} /></p>
         {note ? <button type="button" aria-expanded={reading} title={reading ? "Less" : "Read the note"} onClick={() => setReading(!reading)} className="w-full text-left hover:text-ink">{text}</button> : text}
         {work.check?.state === "running" && work.check.percent !== undefined ? <span role="progressbar" aria-label="The check" aria-valuenow={work.check.percent} className="mt-1.5 block h-1 overflow-hidden rounded-full bg-sunken-2"><span className="block h-full rounded-full bg-select transition-[width]" style={{ width: `${work.check.percent}%` }} /></span> : null}
       </div>

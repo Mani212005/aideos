@@ -6,9 +6,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Film } from "../../../src/dl/schema";
+import { JOBS } from "../../../backend/team/types";
 import type { Stage } from "../components/shell/StudioPath";
 import { messageName } from "../components/chat/filmWords";
+import type { FishTankStep } from "../components/team/FishTank";
 import { needsReading } from "../components/team/TeamCard";
+import type { Who } from "../components/team/TeamButton";
+import { attentionSummary } from "../components/team/teamModels";
 import { useAgentStatus } from "./useAgentStatus";
 import { useConnections } from "./useConnections";
 import { useFilmChat } from "./useFilmChat";
@@ -19,6 +23,21 @@ import { useMakerAndWish } from "./useMakerAndWish";
 const CHAT_HIDDEN_KEY = "aideos_chat_hidden";
 /** How long film updates still count as the agent's after its message ended: they arrive on their own stream (ms). */
 const CHAT_EDIT_TAIL_MS = 3000;
+
+/** How the Fish Tank window was opened. */
+export interface TankOpenRequest {
+  step?: FishTankStep;
+  mode?: Who;
+  canSwitchMode?: boolean;
+  onMode?: (who: Who) => void;
+}
+
+interface TankOpenState {
+  step: FishTankStep;
+  mode?: Who;
+  canSwitchMode: boolean;
+  onMode?: (who: Who) => void;
+}
 
 interface UseStudioMakersInput {
   film: Film;
@@ -41,8 +60,9 @@ export function useStudioMakers({
 }: UseStudioMakersInput) {
   const [agentSheetOpen, setAgentSheetOpen] = useState(false);
   const agent = useAgentStatus(agentSheetOpen, updateAccess);
-  const [connecting, setConnecting] = useState(false);
-  const makers = useConnections(!readOnly, connecting, () => void agent.refresh());
+  const [tank, setTank] = useState<TankOpenState | null>(null);
+  const [startWho, setStartWho] = useState<Who>("team");
+  const makers = useConnections(!readOnly, tank !== null, () => void agent.refresh());
   // A new owner meets the makers once, on the page where films begin; later says no without choosing.
   const [later, setLater] = useState(false);
   const firstStart = makers.first && !later && stage === "films" && !readOnly;
@@ -55,7 +75,6 @@ export function useStudioMakers({
   // The temporary film shown before one is loaded has no chat.
   const chatFilmId = readOnly || isLoading || film === placeholderFilm ? null : film.id;
   const chat = useFilmChat(chatFilmId);
-  const [choosingTeam, setChoosingTeam] = useState(false);
   const team = useFilmTeam(
     stage === "films" ? null : chatFilmId,
     !readOnly,
@@ -66,6 +85,33 @@ export function useStudioMakers({
   const waitingScript = wish?.lead && needsReading(wish.lead) ? wish.lead.script : undefined;
   // Words another page of the Studio puts into the chat's field; the owner still sends them.
   const [readyWords, setReadyWords] = useState<string | null>(null);
+
+  /** Opens the one Fish Tank window on the step that fits (team, or makers when one needs attention). */
+  const openTank = useCallback((request: TankOpenRequest = {}) => {
+    const mode = request.mode ?? startWho;
+    const solo = mode === "alone";
+    const activeSeats = solo
+      ? (maker.seat ? [maker.seat] : [])
+      : (team.team ? JOBS.map((job) => team.team![job]) : []);
+    const attention = attentionSummary(makers.connections, activeSeats, solo);
+    const defaultStep: FishTankStep = !attention.loading && (attention.count > 0 || !attention.hasReady) ? "makers" : "team";
+    setTank({
+      step: request.step ?? defaultStep,
+      ...(request.mode ? { mode: request.mode } : {}),
+      canSwitchMode: request.canSwitchMode ?? true,
+      ...(request.onMode ? { onMode: request.onMode } : {}),
+    });
+  }, [makers.connections, maker.seat, startWho, team.team]);
+
+  const closeTank = useCallback(() => setTank(null), []);
+  const setTankMode = useCallback((next: Who) => {
+    setTank((current) => {
+      if (!current) return current;
+      if (current.onMode) current.onMode(next);
+      else setStartWho(next);
+      return current.mode !== undefined ? { ...current, mode: next } : current;
+    });
+  }, []);
 
   // Everything the agent writes for one message, or the team for one wish, is one step in Undo, and so is the new line it speaks when the owner says so.
   const workingId = editing?.id ?? teamEdits?.id;
@@ -108,11 +154,13 @@ export function useStudioMakers({
     setReadyWords,
     agentSheetOpen,
     setAgentSheetOpen,
-    connecting,
-    setConnecting,
+    tank,
+    openTank,
+    closeTank,
+    setTankMode,
+    startWho,
+    setStartWho,
     setLater,
     firstStart,
-    choosingTeam,
-    setChoosingTeam,
   };
 }
