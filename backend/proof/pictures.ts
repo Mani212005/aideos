@@ -32,6 +32,7 @@ import { checkClaims } from "./claims";
 import { checkCinema } from "./cinema";
 import { checkCues } from "./cues";
 import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
+import { printed } from "./blocks";
 import { footage } from "./footage";
 import { emitters, particles, transitions } from "./effects";
 import { grids, stage } from "./stage";
@@ -148,7 +149,7 @@ const angles: Picture[] = [false, true].flatMap(theme => {
 });
 
 const pictures: Picture[] = [
-  ...retirements, ...angles, ...footage,
+  ...retirements, ...angles, ...footage, ...printed,
   { slug: "code-cards", key: "film.scene.props[].animation.clips[].origin", change: svg, frame: () => 28 },
   ...placements, ...sizes, ...effects,
   ...stagePictures, ...gridPictures,
@@ -331,7 +332,7 @@ async function main() {
       for (const on of [false, true]) {
         const next = structuredClone(base);
         proof.change(next, on);
-        if (proof.design) buildPicture(next);
+        if (proof.design) buildPicture(next, printed.some(p => p === proof));
         else writeFilm(slug, next, { owner: true, baseRev: readStoredFilm(slug)!.rev });
         const film = readFilm(slug)!;
         const ir = emitFilmIr(film, format).ir;

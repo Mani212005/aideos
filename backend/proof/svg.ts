@@ -51,7 +51,7 @@ assert(svgCells.length <= 20);
 
 export function svg(film: Film, on: boolean) {
   const scene = film.scene!;
-  const svgSource = scene.props[0].svgSource!;
+  const svgSource = path.posix.join(path.posix.dirname(scene.props[0].svgSource!), "proof-lines.svg");
   fs.writeFileSync(path.join(packageDir(film.id), "visuals", path.basename(svgSource)), artwork);
   scene.props = svgCells.map(({ x, y, id, key }, i): EnvironmentAsset => {
     const asset: EnvironmentAsset = {

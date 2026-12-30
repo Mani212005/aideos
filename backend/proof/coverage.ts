@@ -34,6 +34,8 @@ export function coverage() {
   const { inputs, engine, retired } = inventory();
   const emptyOnly: string[] = [];
   const live = new Set(engine);
+  let compatible = 0;
+  let proved = 0;
   const pending = new Set(inputs);
   const scheduled = new Set<string>();
   assert.equal(inputs.length, pending.size, "duplicate input paths");
@@ -54,9 +56,13 @@ export function coverage() {
     },
     proved(key: string) {
       assert(pending.delete(key), `Duplicate or stale proof: ${key}`);
+      proved++;
     },
     checkCompatibility(root: string) {
-      for (const key of checkLegacy(root)) retired.delete(key);
+      for (const key of checkLegacy(root)) {
+        assert(retired.delete(key), "Duplicate or stale historical variant: " + key);
+        compatible++;
+      }
     },
     checkFixtures(root: string) {
       const refused = checkOldRefusals(root, live);
@@ -106,6 +112,10 @@ export function coverage() {
       }
     },
     finish(failures: Error[]) {
+      assert.equal(proved + pending.size + 2 * emptyOnly.length, inputs.length);
+      console.log("Proven input paths", proved, "of", inputs.length);
+      console.log("Emitted engine paths", live.size - engine.size, "of", live.size);
+      console.log("Retired variants with matching pixels", compatible);
       console.log("Retired, refused on purpose", emptyOnly.length, emptyOnly.join(", "));
       const waiting = new Set([...pending].filter(key => scheduled.has(key)));
       const missingInput = new Set([...pending].filter(key => !scheduled.has(key)));
