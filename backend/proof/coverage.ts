@@ -1,0 +1,74 @@
+/**
+ * File Description: Reconcile successful observations with the public inputs and the engine schema.
+ * Inputs and outputs: Stored fixture emissions, decoded samples and demonstrated input keys -> named missing proofs.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
+import { emitFilmIr } from "../nativeRenderer";
+import { REPO_ROOT } from "../paths";
+import { readFilm } from "../pipeline/filmStore";
+import { nativeSupport } from "../renderIr/emitSupport";
+import { RENDER_IR_SCHEMAS, type RenderIr } from "../renderIr/schema";
+import { inventory, obligations } from "./inventory";
+import { checkLegacy } from "./legacy";
+
+export const packages = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages");
+
+function missingFamilies(keys: Set<string>) {
+  const counts = new Map<string, number>();
+  for (const key of keys) {
+    const family = key.split(".").slice(0, 2).join(".").replace(/(\[\])?=".*"$/, "");
+    counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
+  return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([name, count]) => `${name} ${count}`).join(", ");
+}
+
+export function coverage() {
+  const { inputs, engine, retired } = inventory();
+  const pending = new Set(inputs);
+  assert.equal(inputs.length, pending.size, "duplicate input paths");
+  function emitted(ir: RenderIr) {
+    const schema = RENDER_IR_SCHEMAS.find(s => s.shape.schema.value === ir.schema);
+    assert(schema, ir.schema);
+    for (const key of obligations("ir", schema, ir)) engine.delete(key);
+  }
+  return {
+    emitted,
+    proved(key: string) {
+      assert(pending.delete(key), `Duplicate or stale proof: ${key}`);
+    },
+    checkFixtures(root: string) {
+      for (const key of checkLegacy(root)) retired.delete(key);
+      for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const slug = entry.name;
+        const dir = path.join(root, slug);
+        fs.cpSync(path.join(packages, slug), dir, { recursive: true });
+        const film = readFilm(slug);
+        assert(film, slug);
+        for (const format of ["long", "reel"] as const) {
+          // A saved work in progress with a chapter awaiting its first scene must name that chapter.
+          if (slug === "sample-explainer") {
+            const reason = chaptersWithoutScenes(film);
+            assert(reason && reason.includes("The Convolution Ceiling"), slug);
+            assert.deepEqual(nativeSupport(film, format), [reason]);
+            assert.throws(() => emitFilmIr(film, format), e => e instanceof Error && e.message.includes(reason));
+          } else emitted(emitFilmIr(film, format).ir);
+        }
+      }
+    },
+    finish() {
+      console.log("Missing by family", missingFamilies(pending));
+      console.log("Unemitted by family", missingFamilies(engine));
+      const missing = [
+        ...[...pending].map(k => `Missing input proof: ${k}`),
+        ...[...engine].map(k => `No film emitted: ${k}`),
+        ...[...retired].map(k => `Missing compatibility read: ${k}`),
+      ];
+      if (missing.length) throw new Error(`${pending.size} inputs, ${engine.size} engine paths and ${retired.size} old variants unproved\n${missing.join("\n")}`);
+    },
+  };
+}
