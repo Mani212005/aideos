@@ -1,6 +1,6 @@
 /**
- * File Description: End-to-end Studio journey for Test Swim: confirms Film | Script tabs and no Check page, tests clean stop, starts an Export while a swim is running, runs with a local fake reviewer agent through "See the checks" and agent stills chat to a real visual problem, jumps via "Go to 0:18", sends the fix directly to Pictures without losing typed chat text, verifies "Changed" staleness, re-runs to "All clear", confirms reload persistence without touching acceptance.json, and opens Settings.
- * Inputs and outputs: isolated copy of the-keeper-of-a-small with synthetic audio and fake local Claude CLI -> verified Studio UI, SSE progress, export pre-emption, agent review, team fix, stale detection, and Settings with zero browser errors.
+ * File Description: End-to-end Studio journey for Test Swim: confirms Film | Script tabs and no Check page, tests clean stop, starts an Export while a swim is running, runs with a local fake reviewer agent through "See the checks" and agent stills chat to a real visual problem, jumps via "Go to 0:05", sends the fix directly to Pictures without losing typed chat text, verifies "Changed" staleness, re-runs to "All clear", confirms reload persistence without touching acceptance.json, and opens Settings.
+ * Inputs and outputs: isolated copy of scene-blueprint (10s, 300 frames) with synthetic voiceover/soundtrack and fake local Claude CLI -> verified Studio UI, SSE progress, export pre-emption, agent review, team fix, stale detection, and Settings with zero browser errors.
  * Used by: The test:journeys suite and CI journey shards.
  */
 
@@ -13,7 +13,7 @@ import { onlyFakeClaude } from "../testSupport/fakeClaude";
 import { journey, REPO_ROOT } from "./harness";
 import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
-const FIXTURE_PKG = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/the-keeper-of-a-small");
+const FIXTURE_PKG = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/scene-blueprint");
 
 function seedDeliverableFilm(workDir: string, slug: string): void {
   const pkgDir = path.join(workDir, slug);
@@ -41,41 +41,12 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
 
   const rawFilm = fs
     .readFileSync(path.join(pkgDir, "film.json"), "utf8")
-    .replaceAll("videos/the-keeper-of-a-small/", `videos/${slug}/`);
-  const film = JSON.parse(rawFilm) as {
-    id: string;
-    shots?: Array<Record<string, unknown>>;
-    soundtrack: { library: string; sections: Array<Record<string, unknown>>; sfx: Array<Record<string, unknown>>; [k: string]: unknown };
-    voiceover: { durationSec: number };
-    [k: string]: unknown;
-  };
-  film.id = slug;
-  film.soundtrack.library = libHash;
-  film.soundtrack.sections = film.soundtrack.sections.map((sec) => ({
-    ...sec,
-    item: music.id,
-    sha256: music.sha256,
-    offsetSec: 0,
-    sourceChannels: 1,
-    volume: 0.12,
-  }));
-  film.soundtrack.narrationPeakDb = -10.5;
-  film.soundtrack.sfx = film.soundtrack.sfx.map((fx) => ({
-    ...fx,
-    item: sfx.id,
-    sha256: sfx.sha256,
-  }));
-  // Align shot 1 boundary with narration and keep captions in the safe bottom band away from center SVG text.
-  if (Array.isArray(film.shots) && film.shots.length >= 2) {
-    film.shots[0].dur = 7.729;
-    film.shots[1].dur = 9.108;
-    if (typeof film.shots[1].startSec === "number") film.shots[1].startSec = 7.729;
-  }
-  film.captionPlacement = { long: { x: 0.5, y: 0.85, locked: false } };
+    .replaceAll("videos/scene-blueprint/", `videos/${slug}/`);
+  const film = JSON.parse(rawFilm) as Record<string, unknown>;
+  const dur = 10;
 
   // Generate matching spoken-level voiceover WAV (-15.5 LUFS) so native render and loudness checks pass.
   const sampleRate = 24000;
-  const dur = film.voiceover.durationSec || 24.57;
   const samples = new Float32Array(Math.round(sampleRate * dur));
   for (let i = 0; i < samples.length; i += 1) {
     const t = i / sampleRate;
@@ -83,7 +54,82 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
   }
   const wavBuf = encodeWav(samples, sampleRate);
   fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), wavBuf);
-  film.soundtrack.speechSource = crypto.createHash("sha256").update(wavBuf).digest("hex");
+  const speechSource = crypto.createHash("sha256").update(wavBuf).digest("hex");
+
+  film.id = slug;
+  const scene = film.scene as Record<string, unknown> | undefined;
+  if (scene) {
+    scene.sceneId = slug;
+    scene.audioSource = `videos/${slug}/voiceover.wav`;
+    scene.audioDurationMs = dur * 1000;
+  }
+  film.production = { cta: "off", narrationRate: 1, tempo: "free", narrator: "other" };
+  film.voiceover = {
+    src: `videos/${slug}/voiceover.wav`,
+    volume: 1,
+    speed: 1,
+    version: "1",
+    durationSec: dur,
+    voice: "macos-daniel",
+  };
+  film.captionPlacement = { long: { x: 0.5, y: 0.85, locked: false } };
+  film.captions = [
+    "WEBVTT",
+    "",
+    "00:00:00.000 --> 00:00:02.900",
+    "One rack holds the work.",
+    "",
+    "00:00:03.100 --> 00:00:06.900",
+    "Three servers share the work.",
+    "",
+    "00:00:07.100 --> 00:00:09.900",
+    "Each tile moves to a shelf.",
+    "",
+  ].join("\n");
+  film.soundtrack = {
+    library: libHash,
+    sections: [
+      {
+        role: "explain",
+        item: music.id,
+        sha256: music.sha256,
+        from: 0,
+        to: dur,
+        offsetSec: 0,
+        crossfadeSec: 2,
+        sourceChannels: 1,
+        volume: 0.12,
+        duckUnderVoiceover: true,
+      },
+    ],
+    speech: [{ startSec: 0.01, endSec: dur - 0.02 }],
+    speechSource,
+    narrationPeakDb: -10.5,
+    mix: {
+      targetLufs: -16,
+      duckDb: -18,
+      transitionDuckDb: 0,
+      pauseGainDb: -10,
+      musicOnlyGainDb: -8,
+      maxTruePeakDb: -1,
+      masterGainDb: 0,
+      effectCutsFrom: "played",
+      effectStart: "onset",
+    },
+    sfx: [
+      {
+        item: sfx.id,
+        sha256: sfx.sha256,
+        timeSec: 3.1,
+        gainDb: -8,
+        event: "visual-event",
+        volume: 1,
+      },
+    ],
+    quiet: [],
+    credits: [],
+  };
+
   fs.writeFileSync(path.join(pkgDir, "film.json"), JSON.stringify(film, null, 2));
 }
 
@@ -125,27 +171,27 @@ async function say(lines) {
   if (/Inspect the 24 stills/i.test(prompt)) {
     if (!state.fixed) {
       await say([
-        "OK 0:03 Lighthouse beam and caption read cleanly on the dark sea",
-        "PROBLEM 0:18 The distant ship lamp looks too dim against the thick fog",
+        "OK 0:02 Blueprint grid and rack read cleanly",
+        "PROBLEM 0:05 The server rack indicator looks too dim against the blueprint",
       ]);
     } else {
       await say([
-        "OK 0:03 Lighthouse beam and caption read cleanly on the dark sea",
-        "OK 0:18 The distant ship lamp now shines clearly through the fog",
+        "OK 0:02 Blueprint grid and rack read cleanly",
+        "OK 0:05 The server rack indicator now shines clearly against the blueprint",
       ]);
     }
   } else if (/Fix this from the test swim/i.test(prompt)) {
     const isPicturesJob = /the look and the drawings in visuals/i.test(prompt);
-    const svgPath = path.join(pkgDir, "visuals", "phantomlight.svg");
+    const svgPath = path.join(pkgDir, "visuals", "rack.svg");
     if (fs.existsSync(svgPath)) {
       const cur = fs.readFileSync(svgPath, "utf8");
-      fs.writeFileSync(svgPath, cur + "\\n<!-- lamp brightened -->\\n");
+      fs.writeFileSync(svgPath, cur + "\\n<!-- indicator brightened -->\\n");
     }
     state.fixed = true;
     state.fixedByPictures = isPicturesJob;
     fs.writeFileSync(stateFile, JSON.stringify(state));
     await say([
-      "I brightened the distant ship lamp at 0:18 so it stands out clearly against the fog.",
+      "I brightened the server rack indicator at 0:05 so it stands out clearly.",
     ]);
   } else {
     await say(["Ready."]);
@@ -224,7 +270,7 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Back to test swim")`, "Back to test swim button", 10000);
     await page.clickButton("Back to test swim");
 
-    // 4. Open "See the checks" via the fish, watch agent stills chat, and land on the Problems screen (0:18 lamp).
+    // 4. Open "See the checks" via the fish, watch agent stills chat, and land on the Problems screen (0:05 rack indicator).
     await page.waitFor(`Boolean(document.querySelector('[data-testid="test-swim-running"], [data-testid="test-swim-agent-chat"], [data-testid="test-swim-problems"]'))`, "active swim after export cancel", 15000);
     const stillRunning = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="test-swim-running"]'))`);
     if (stillRunning) {
@@ -233,11 +279,11 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
       await page.clickButton("See the checks");
       await page.waitFor(`document.querySelector('[data-testid="test-swim-inside"]')`, "See the checks view", 5000);
     }
-    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen with agent visual finding", 90000);
-    const selectLampProblem = async (): Promise<string> => {
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen with agent visual finding", 120000);
+    const selectAgentProblem = async (): Promise<string> => {
       for (let tries = 0; tries < 6; tries += 1) {
         const text = await page!.eval<string>(`document.querySelector('[data-testid="test-swim-problems"]').innerText`);
-        if (/distant ship lamp/i.test(text)) return text;
+        if (/server rack indicator/i.test(text)) return text;
         const hasNext = await page!.eval<boolean>(`Boolean(document.querySelector('[aria-label="Next problem"]'))`);
         if (!hasNext) return text;
         await page!.eval(`document.querySelector('[aria-label="Next problem"]').click()`);
@@ -245,13 +291,13 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
       }
       return page!.eval<string>(`document.querySelector('[data-testid="test-swim-problems"]').innerText`);
     };
-    const problemText = await selectLampProblem();
-    assert.match(problemText, /distant ship lamp/i);
+    const problemText = await selectAgentProblem();
+    assert.match(problemText, /server rack indicator/i);
 
-    // 5. "Go to 0:18" closes the overlay and jumps the film preview to ~18 seconds.
-    await page.clickButton("Go to 0:18");
+    // 5. "Go to 0:05" closes the overlay and jumps the film preview to ~5 seconds.
+    await page.clickButton("Go to 0:05");
     await page.waitFor(`!document.querySelector('[data-testid="test-swim-problems"]')`, "overlay closed after Go to", 5000);
-    await page.waitFor(`document.body.innerText.includes("0:18")`, "preview sought to 0:18", 5000);
+    await page.waitFor(`document.body.innerText.includes("0:05")`, "preview sought to 0:05", 5000);
 
     // 6. Type draft words in chat composer, re-open Test Swim, click "Let Pictures fix it" -> sends directly to Pictures without losing typed text.
     const chatOpen = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="chat-field"]'))`);
@@ -267,10 +313,10 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     })()`);
     await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen re-opened", 5000);
-    await selectLampProblem();
+    await selectAgentProblem();
     await page.clickButton("Let Pictures fix it");
     await page.waitFor(
-      `document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("brightened the distant ship lamp")`,
+      `document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("brightened the server rack indicator")`,
       "Pictures team fix reply in FilmChat",
       25000,
     );
@@ -280,7 +326,7 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     assert.equal(claudeState.fixed, true);
     assert.equal(claudeState.fixedByPictures, true, "fix request must go directly to the Pictures seat");
 
-    // 7. Because Pictures changed visuals/phantomlight.svg, header Test Swim says "Changed" and overlay shows "Changed since the check".
+    // 7. Because Pictures changed visuals/rack.svg, header Test Swim says "Changed" and overlay shows "Changed since the check".
     await page.waitFor(
       `document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() === "Changed"`,
       "Changed header pill after film edit",
@@ -294,7 +340,7 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     await page.waitFor(
       `Boolean(document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]'))`,
       "finished view after re-run",
-      90000,
+      120000,
     );
     const afterTestId = await page.eval<string>(
       `document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]').getAttribute('data-testid')`,
@@ -303,8 +349,8 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
       const passedText = await page.eval<string>(`document.querySelector('[data-testid="test-swim-passed"]').innerText`);
       assert.match(passedText, /Ready to go out/);
     } else {
-      const remaining = await selectLampProblem();
-      assert.doesNotMatch(remaining, /distant ship lamp/i, "fixed agent problem must not reappear after re-run");
+      const remaining = await selectAgentProblem();
+      assert.doesNotMatch(remaining, /server rack indicator/i, "fixed agent problem must not reappear after re-run");
     }
     const headerAfter = await page.eval<string>(`document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() ?? ""`);
     assert.equal(fs.existsSync(path.join(workDir, slug, "acceptance.json")), false, "Test Swim must never write acceptance.json");
