@@ -29,6 +29,8 @@ import type { ShownScript } from "../../state/useShownScript";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
 import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBooth/boothTypes";
+import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
+import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
 import { useStudioReadOnly } from "../../state/studioAccess";
 import { useBoothVoiceFollowing } from "../useBoothVoiceFollowing";
 import { useBoothTakes } from "../useBoothTakes";
@@ -52,6 +54,8 @@ import {
 } from "./paperModel";
 import { usePaperScripts, type PaperScriptUndo, type ScriptShape } from "./usePaperScripts";
 import { PaperNotesPane, type NarrationSummary } from "./PaperNotesPane";
+import { PaperCutBar } from "./PaperCutBar";
+import { PaperCutView } from "./PaperCutView";
 import { PaperSettingsPopover } from "./PaperSettingsPopover";
 import { PaperTakeBar } from "./PaperTakeBar";
 import "./paperPage.css";
@@ -212,6 +216,9 @@ export function PaperPage({
   const [savedLabelByShape, setSavedLabelByShape] = useState<Record<ScriptShape, string | null>>({ long: null, reel: null });
   const [lastAttachByShape, setLastAttachByShape] = useState<Record<ScriptShape, VoiceBoothAttachResult | null>>({ long: null, reel: null });
   const [voicedByShape, setVoicedByShape] = useState<Record<ScriptShape, boolean>>({ long: false, reel: false });
+  const [rawCutlist, setRawCutlist] = useState<RawClipCutlist | null>(null);
+  const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
+  const [togglingCut, setTogglingCut] = useState(false);
 
   const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -235,12 +242,14 @@ export function PaperPage({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // Load voice existence & lines still needing the owner's voice when film changes.
+  // Load voice existence, lines needing the owner's voice, and any raw-clip Paper Cut list when film changes.
   useEffect(() => {
     let alive = true;
     setSavedLabelByShape({ long: null, reel: null });
     setLastAttachByShape({ long: null, reel: null });
     setTakeSerialByShape({ long: 0, reel: 0 });
+    setRawCutlist(null);
+    setSelectedCutId(null);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean }>) : null))
       .then((data) => {
@@ -251,9 +260,40 @@ export function PaperPage({
         }
       })
       .catch(() => {});
+    if (!readOnly) {
+      void getRawClipCutlist(film.id)
+        .then((reply) => {
+          if (!alive) return;
+          setRawCutlist(reply.cutlist);
+          const first = reply.cutlist?.cuts.find((c) => c.flagged) ?? reply.cutlist?.cuts[0] ?? null;
+          setSelectedCutId(first?.id ?? null);
+        })
+        .catch(() => {});
+    }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [film.id]);
+  }, [film.id, readOnly]);
+
+  const handleToggleRawCut = useCallback(async (cutId: string) => {
+    if (!rawCutlist || togglingCut) return;
+    setTogglingCut(true);
+    try {
+      const res = await toggleRawClipCutRequest(film.id, cutId);
+      setRawCutlist(res.cutlist);
+      onUpdateFilm(res.film);
+      const updated = res.cutlist.cuts.find((c) => c.id === cutId);
+      onNotify("success", updated?.status === "kept" ? "Cut kept back in your clip." : "Cut removed from your clip.");
+    } catch (err) {
+      onNotify("danger", err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingCut(false);
+    }
+  }, [film.id, onNotify, onUpdateFilm, rawCutlist, togglingCut]);
+
+  const selectedRawCut = useMemo(
+    () => rawCutlist?.cuts.find((c) => c.id === selectedCutId) ?? null,
+    [rawCutlist, selectedCutId],
+  );
 
   const scripts = usePaperScripts({
     film,
@@ -894,9 +934,16 @@ export function PaperPage({
             </div>
           )}
 
-          {/* Scrolling manuscript column */}
+          {/* Scrolling manuscript column (shows inline Paper Cut review when film started from a raw clip) */}
           <div ref={scrollRef} className="pp-scroll" data-testid="story-editor">
-            {scripts.loading ? (
+            {rawCutlist ? (
+              <PaperCutView
+                cutlist={rawCutlist}
+                selectedCutId={selectedCutId}
+                onSelectCut={setSelectedCutId}
+                onOpenFilm={onGoToCut}
+              />
+            ) : scripts.loading ? (
               <div className="pp-script">
                 <SkeletonRows label="Loading the story..." rows={5} />
               </div>
@@ -1114,8 +1161,16 @@ export function PaperPage({
         )}
 
         {/* Fixed-height bottom bar: Idle | Recording | Polishing | Take Review (0 px shift) */}
-        <footer className={`pp-foot${isRecording || activeTake || madeTake || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
-          {takes.processing ? (
+        <footer className={`pp-foot${rawCutlist || isRecording || activeTake || madeTake || takes.processing ? "" : " pp-foot-choice"}`} data-testid="paper-footer">
+          {rawCutlist ? (
+            <PaperCutBar
+              cutlist={rawCutlist}
+              selectedCut={selectedRawCut}
+              toggling={togglingCut}
+              onToggleCut={(cutId) => void handleToggleRawCut(cutId)}
+              onOpenFilm={onGoToCut}
+            />
+          ) : takes.processing ? (
             <div className="pp-take" role="status" data-testid="pp-polishing">
               <Spinner />
               <span className="text-sm font-medium text-ink">Polishing your recording...</span>

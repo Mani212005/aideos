@@ -53,7 +53,7 @@ export class BodyTooLargeError extends Error {
 /** The body cap of a request URL: a base64 media upload gets the large cap, a streamed asset upload the per-file asset limit, everything else the default. */
 export function bodyLimitFor(requestUrl: string | undefined): number {
   const pathname = (requestUrl ?? "").split("?")[0];
-  if (pathname === "/api/assets/upload") return ASSET_UPLOAD_BODY_LIMIT_BYTES;
+  if (pathname === "/api/assets/upload" || pathname === "/api/raw-clip/start") return ASSET_UPLOAD_BODY_LIMIT_BYTES;
   // A chat message carries its pictures in the request itself.
   return pathname === "/api/media/upload" || pathname.startsWith("/api/chat/") ? UPLOAD_BODY_LIMIT_BYTES : DEFAULT_BODY_LIMIT_BYTES;
 }

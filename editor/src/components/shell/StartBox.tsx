@@ -4,11 +4,12 @@
  * Used by: editor/src/components/shell/FilmsHome.tsx.
  */
 
-import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, Film as FilmIcon, Upload, X } from "lucide-react";
+import { useRef, useState } from "react";
 import type { Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Seat } from "../../../../backend/team/types";
 import type { Film } from "../../../../src/dl/schema";
+import { startFromRawClip } from "../../state/rawClipRequests";
 import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { Button, Note, Spinner, Textarea } from "../ui";
@@ -32,22 +33,53 @@ export interface StartBoxProps {
   onOpenTeam: () => void;
 }
 
-/** The story field, the questions that follow it, and the Start button. */
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** The story field (or a dropped raw clip of yourself), the questions that follow an idea, and the Start button. */
 export function StartBox({ filmIds, agent, who, seat, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
   const [story, setStory] = useState("");
   const [draft, setDraft] = useState<VisionDraft>({});
+  const [clipFile, setClipFile] = useState<File | null>(null);
+  const [clipConsent, setClipConsent] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const clipInputRef = useRef<HTMLInputElement | null>(null);
 
   const vision = finishedVision(draft);
   const hasStory = story.trim() !== "";
+  const canStart = clipFile ? clipConsent : Boolean(hasStory && vision);
 
-  // Makes the film from the story and hands it on, or shows why it failed.
+  const attachClip = (file: File | null | undefined) => {
+    if (!file) return;
+    setError(null);
+    setClipFile(file);
+    setClipConsent(false);
+  };
+
+  // Makes the film from either the dropped raw clip or the typed idea, or shows why it failed.
   const start = async () => {
-    if (!hasStory || !vision || busy) return;
+    if (!canStart || busy) return;
     setBusy(true);
     setError(null);
     try {
+      if (clipFile) {
+        const res = await startFromRawClip(clipFile, {
+          title: story.trim() || undefined,
+          consentNote: "Owner confirmed this is their own clip (or everyone in it agreed).",
+        });
+        if (await onStarted(res.film, null)) {
+          setStory("");
+          setClipFile(null);
+          setClipConsent(false);
+        }
+        return;
+      }
+      if (!vision) return;
       if (await onStarted(await startFilm(story, vision, filmIds), agent && who === "team" ? story.trim() : null)) {
         setStory("");
         setDraft({});
@@ -61,34 +93,118 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
 
   return (
     <form
-      className="flex flex-col gap-4"
+      className={`flex flex-col gap-4 rounded-lg transition-colors${dragOver ? " bg-sunken" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) attachClip(file);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         void start();
       }}
     >
+      <input
+        ref={clipInputRef}
+        type="file"
+        accept="video/*,.mp4,.mov,.webm,.m4v,.mkv"
+        className="hidden"
+        data-testid="start-drop-clip-input"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          attachClip(file);
+        }}
+      />
+
       <Textarea
         id="start-story"
         aria-label="Story"
         value={story}
         onChange={(e) => setStory(e.target.value)}
-        rows={3}
-        className="min-h-24 resize-y rounded-md border-0 bg-transparent px-1 py-0.5 text-base"
-        placeholder={agent ? "Say your idea, or paste your story..." : "Paste your story here..."}
+        rows={clipFile ? 2 : 3}
+        className="min-h-20 resize-y rounded-md border-0 bg-transparent px-1 py-0.5 text-base"
+        placeholder={
+          clipFile
+            ? "Optional title or what you want from this clip..."
+            : agent
+              ? "Say your idea, or paste your story..."
+              : "Paste your story here..."
+        }
         disabled={busy}
       />
-      {hasStory ? <VisionForm draft={draft} onChange={setDraft} disabled={busy} /> : null}
-      {error ? <Note tone="danger">{error}</Note> : null}
-      <div className="flex items-center justify-end gap-3">
-        {agent ? (
-          <div className="mr-auto flex min-w-0 items-center">
-            <TeamButton who={who} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
+
+      {clipFile ? (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-sunken px-3 py-2.5" data-testid="start-clip-card">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-sm text-ink">
+              <FilmIcon className="h-4 w-4 shrink-0 text-select" aria-hidden />
+              <span className="truncate font-medium">{clipFile.name}</span>
+              <span className="shrink-0 text-xs text-ink-soft">{formatFileSize(clipFile.size)}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Remove video clip"
+              disabled={busy}
+              onClick={() => {
+                setClipFile(null);
+                setClipConsent(false);
+              }}
+              className="rounded p-1 text-ink-soft hover:bg-paper hover:text-ink disabled:opacity-40"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
           </div>
-        ) : null}
-        {hasStory && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
-        <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !hasStory || !vision}>
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-soft">
+            <input
+              type="checkbox"
+              checked={clipConsent}
+              disabled={busy}
+              onChange={(e) => setClipConsent(e.target.checked)}
+              data-testid="start-clip-consent"
+              className="h-3.5 w-3.5 rounded border-line accent-select"
+            />
+            <span>This is my own clip (or everyone in it agreed).</span>
+          </label>
+        </div>
+      ) : hasStory ? (
+        <VisionForm draft={draft} onChange={setDraft} disabled={busy} />
+      ) : null}
+
+      {error ? <Note tone="danger">{error}</Note> : null}
+
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <div className="mr-auto flex min-w-0 items-center gap-2">
+          {agent && !clipFile ? (
+            <TeamButton who={who} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
+          ) : null}
+          {!clipFile ? (
+            <Button
+              type="button"
+              tone="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => clipInputRef.current?.click()}
+              data-testid="start-drop-clip-btn"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden />
+              Drop a video of yourself
+            </Button>
+          ) : null}
+        </div>
+        {!clipFile && hasStory && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
+        {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
+        <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}
-          Start
+          {busy && clipFile ? "Cleaning..." : "Start"}
         </Button>
       </div>
     </form>
