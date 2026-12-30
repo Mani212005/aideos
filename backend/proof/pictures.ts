@@ -17,7 +17,7 @@ import { obligations } from "./inventory";
 import { cutsSchema } from "../../src/dl/cameraCuts";
 import { readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { createPreviewEngine } from "../preview/previewEngine";
-import { difference, pixels } from "./pixels";
+import { difference, pixels, previewPixels } from "./pixels";
 import type { RenderIr } from "../renderIr/schema";
 import { createRenderJob } from "../renderJob";
 
@@ -378,7 +378,7 @@ async function main() {
         const samples = [];
         for (const probe of probes) {
           const time = probe.frame || frame;
-          const still = pixels((await preview.frame(session.session, time, { encoding: "png" })).bytes);
+          const still = previewPixels(root, (await preview.frame(session.session, time, { encoding: "png" })).bytes);
           const offset = (time - frame) * still.length;
           const video = decoded.subarray(offset, offset + still.length);
           const error = difference(still, video);

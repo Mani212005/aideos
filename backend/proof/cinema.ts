@@ -15,7 +15,7 @@ import { planCinema } from "../pipeline/cinema";
 import { packageDir, readFilm, writeFilm } from "../pipeline/filmStore";
 import { createCinemaPreviewEngine } from "../preview/cinemaPreview";
 import { cinemaInputs } from "../reelCut/store";
-import { difference, pixels } from "./pixels";
+import { difference, pixels, previewPixels } from "./pixels";
 
 const scene = `/**
  * File Description: A warm block against a blue ground.
@@ -45,22 +45,25 @@ export async function checkCinema(root: string) {
   const engine = createCinemaPreviewEngine();
   const outDir = path.join(root, "cinema-output");
   const keys = new Set<string>();
-  async function draw(darkroom?: DarkroomManifestChoice) {
+  async function draw(darkroom?: DarkroomManifestChoice, shotId?: string) {
+    const claims = [{ id: "blocks", text: "One block", value: "1", ...(shotId ? { shotId } : {}) }];
     const disk = fs.statfsSync(root);
     assert(disk.bavail * disk.bsize >= 3.1 * 1024 ** 3, "Less than 3.1 GiB free");
     fs.writeFileSync(manifestPath, JSON.stringify({
       schema: "aideos.cinema/1", id: slug, title: "Block", scene: "block", width: 320, height: 240, fps: 12,
-      tailPadSec: 0.1, shots: [{ id: "blue", ground: "cobalt", startCue: { kind: "time", sec: 0 } }], darkroom,
+      tailPadSec: 0.1, claims, shots: [{ id: "blue", ground: "cobalt", startCue: { kind: "time", sec: 0 } }], darkroom,
     }));
     const plan = await planCinema(slug, "long", false, undefined, readFilmApproval(slug)?.darkroom);
     assert("sceneProgram" in plan);
     const session = await engine.openSession(film, "long");
     assert(session.supported, JSON.stringify(session));
-    const preview = pixels((await engine.frame(session.session, 0, { encoding: "png" })).bytes);
+    const preview = previewPixels(root, (await engine.frame(session.session, 0, { encoding: "png" })).bytes);
     const exportFilm = await renderCinemaFilm({
       manifestPath, wordsPath, narrationWavPath, outDir, generateSheets: false, sceneProgram: plan.sceneProgram,
       darkroom: plan.darkroom, backend: "software",
     });
+    const evidence = JSON.parse(fs.readFileSync(exportFilm.evidencePath, "utf8"));
+    assert.deepEqual(evidence.claims, claims, "cinema.claims[].shotId");
     const video = pixels(exportFilm.mp4Path);
     fs.rmSync(outDir, { recursive: true, force: true });
     const error = difference(preview, video);
@@ -82,8 +85,9 @@ export async function checkCinema(root: string) {
       keys.add(`cinema.darkroom="${preset}"`);
       keys.add(`channel.visual.darkroomPreset="${preset}"`);
     }
-    const disabled = await draw("none");
+    const disabled = await draw("none", "blue");
     assert.deepEqual(disabled, raw);
+    keys.add("cinema.claims[].shotId");
     keys.add('cinema.darkroom="none"');
     keys.add("cinema.darkroom");
     keys.add("channel.visual.darkroomPreset");

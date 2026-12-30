@@ -3,15 +3,27 @@
  * Used by: Canvas and Cinema comparisons.
  * Inputs and outputs: PNG or MP4 bytes -> RGB frames and mean absolute error.
  */
+import fs from "node:fs";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { execFileSyncBounded } from "../proc";
 
-export function pixels(source: string | Buffer, count = 1) {
-  const file = typeof source === "string";
+// Large, grainy PNGs can stall a synchronous ffmpeg call with both stdin and stdout piped.
+export function previewPixels(root: string, bytes: Buffer) {
+  const file = path.join(root, "preview.png");
+  fs.writeFileSync(file, bytes);
+  try {
+    return pixels(file);
+  } finally {
+    fs.rmSync(file);
+  }
+}
+
+export function pixels(source: string, count = 1) {
   return execFileSyncBounded("ffmpeg", [
-    "-v", "error", "-i", file ? source : "pipe:0", "-frames:v", String(count),
+    "-v", "error", "-i", source, "-frames:v", String(count),
     "-vf", "scale=320:180:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
-  ], { input: file ? undefined : source, encoding: "buffer", maxBuffer: 320 * 180 * 3 * count + 1024 });
+  ], { encoding: "buffer", maxBuffer: 320 * 180 * 3 * count + 1024 });
 }
 
 export function difference(a: Buffer, b: Buffer) {
