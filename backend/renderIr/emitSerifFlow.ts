@@ -6,6 +6,8 @@
 
 import type { DLLayout } from "../../src/dl/tokens";
 import type { LineMetrics, MeasureRun } from "./emitTypes";
+import { unsupportedTextMessage } from "./fontCoverage";
+import { breakPieces, expandOversizedSlashPieces } from "./lineBreaks";
 import type { Node } from "./schema";
 
 /** The font asset id of the vendored italic serif (one variable face, set at weight 400 by every serif block). */
@@ -27,19 +29,11 @@ export function blinkNormalLineHeight(m: { ascent: number; descent: number }): n
   return Math.round(m.ascent) + Math.round(m.descent);
 }
 
-/** The characters serif text may hold natively: printable ASCII, which the vendored subset (the latin range Chrome loads) draws without fallback. */
-const MEASURED_SERIF_CHAR = /^[\x20-\x7e]*$/;
-
 /**
- * Why a serif text is not drawn natively, or undefined when it is. Only printable ASCII is measured (the vendored subset has no
- * glyph outside latin and the renderer disables font fallback), and a word with an internal hyphen or slash is refused because
- * Chrome's UAX 14 breaker may wrap inside it.
+ * Why a serif text is not drawn natively, or undefined when it is: refuses only characters that no shipped font can draw.
  */
 export function serifTextProblem(what: string, text: string): string | undefined {
-  if (!MEASURED_SERIF_CHAR.test(text)) return `${what} holds a character outside printable ASCII, which is not supported (the vendored serif is the latin subset without font fallback)`;
-  const word = text.split(/\s+/).find((w) => w.length > 1 && /[-/]/.test(w));
-  if (word !== undefined) return `${what} word ${JSON.stringify(word)} holds a hyphen or slash; serif line breaking only breaks at spaces`;
-  return undefined;
+  return unsupportedTextMessage(what, text, "serif");
 }
 
 /** One coloured part of a word: its text, whether it takes the alternate colour, its left edge from its word's left edge and its width. */
@@ -66,18 +60,36 @@ export interface Flow {
 }
 
 /**
- * Shapes `plain` (single spaces, no edge spaces) as one run and breaks it greedily at spaces where a line would overrun
- * `available`. `altAt[i]` marks character i as the alternate colour. The prefix widths of the whole run give every word's and
- * colour piece's position, kerning across them included, whatever the line breaks turn out to be.
+ * Shapes `plain` (single spaces, no edge spaces) as one run and breaks it greedily at real break opportunities (spaces,
+ * hyphens, slashes and openers) where a line would overrun `available`. `altAt[i]` marks character i as the alternate colour.
+ * The prefix widths of the whole run give every piece's position, kerning across them included, whatever the line breaks turn out to be.
  */
 export function serifFlow(ctx: FlowCtx, plain: string, altAt: boolean[], fs: number, available: number): Flow {
   const width = (run: string) => ctx.width_({ text: run, font: SERIF_FONT_ID, size: fs, letterSpacing: 0 });
+  const rawPieces = expandOversizedSlashPieces(
+    breakPieces(plain),
+    width,
+    available,
+    (sub) => {
+      const s = sub.start;
+      const e = s + sub.text.length;
+      width(plain.slice(0, e));
+      let from = s;
+      while (from < e) {
+        let to = from;
+        while (to < e && altAt[to] === altAt[from]) to++;
+        if (from !== s || to !== e) width(plain.slice(from, to));
+        if (to !== e) width(plain.slice(0, to));
+        from = to;
+      }
+    },
+  );
+  if (rawPieces.length === 0) return { words: [], lines: [], widest: 0 };
   const words: FlowWord[] = [];
-  let at = 0;
-  for (const word of plain.split(" ")) {
-    const s = at;
-    const e = s + word.length;
-    at = e + 1;
+  for (const bp of rawPieces) {
+    const s = bp.start;
+    const e = s + bp.text.length;
+    const word = bp.text;
     const own = width(word);
     const end = width(plain.slice(0, e));
     const pieces: FlowPiece[] = [];

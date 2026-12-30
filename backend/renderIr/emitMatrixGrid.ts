@@ -9,6 +9,7 @@ import { blinkNormalLineHeight, SERIF_FONT_ID, type FlowCtx } from "./emitSerifF
 import type { DistributionTiming } from "./emitDistribution";
 import { entering, line } from "./emitCards";
 import { sweepAt } from "./emitCard";
+import { unsupportedTextMessage } from "./fontCoverage";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -17,11 +18,20 @@ export type MatrixGridBlock = Extract<Block, { c: "MatrixGrid" }>;
 
 const MONO = "mono-400";
 
-/** Why a MatrixGrid is not drawn natively, or undefined when it is: ragged rows, or label text outside printable ASCII. */
+/** Why a MatrixGrid is not drawn natively, or undefined when it is: ragged rows, or a label character no shipped font can draw. */
 export function matrixGridProblem(block: MatrixGridBlock): string | undefined {
   if (block.values.some((row) => row.length !== block.values[0].length)) return "MatrixGrid rows must all have the same length";
-  const label = [block.rowLabel, block.colLabel, block.valueLabel].find((t) => t !== undefined && !/^[\x20-\x7e]*$/.test(t));
-  return label === undefined ? undefined : `MatrixGrid label ${JSON.stringify(label)} holds a character outside printable ASCII, which is not supported`;
+  const entries: Array<[string, string | undefined]> = [
+    ["MatrixGrid rowLabel", block.rowLabel],
+    ["MatrixGrid colLabel", block.colLabel],
+    ["MatrixGrid valueLabel", block.valueLabel],
+  ];
+  for (const [what, label] of entries) {
+    if (label === undefined) continue;
+    const msg = unsupportedTextMessage(what, label, "mono", { uppercase: true });
+    if (msg) return msg;
+  }
+  return undefined;
 }
 
 /** The geometry of one MatrixGrid: its items' sizes, the row's total width and height. */

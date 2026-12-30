@@ -59,7 +59,7 @@ export function mathLayout(ctx: FlowCtx, block: { text: string }, rect: { w: num
   const labelAscent = Math.round(labelM.ascent);
   // JetBrains Mono advances 0.6 em per glyph and the label sets 0.14 em of letter spacing after each of its four letters.
   const labelW = 4 * (0.6 * labelSize + 0.14 * labelSize);
-  const segments = mathSegments(block.text.trim().replace(/\s+/g, " "));
+  const segments = mathSegments(block.text.normalize("NFC").trim().replace(/\s+/g, " "));
   const plain = segments.map((seg) => seg.text).join("");
   const accentAt: boolean[] = [];
   for (const seg of segments) for (let i = 0; i < seg.text.length; i++) accentAt.push(seg.accent);
