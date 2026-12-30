@@ -7,7 +7,7 @@
 import type { DLLayout } from "../../src/dl/tokens";
 import type { LineMetrics, MeasureRun } from "./emitTypes";
 import { unsupportedTextMessage } from "./fontCoverage";
-import { breakPieces } from "./lineBreaks";
+import { breakPieces, expandOversizedSlashPieces } from "./lineBreaks";
 import type { Node } from "./schema";
 
 /** The font asset id of the vendored italic serif (one variable face, set at weight 400 by every serif block). */
@@ -66,7 +66,24 @@ export interface Flow {
  */
 export function serifFlow(ctx: FlowCtx, plain: string, altAt: boolean[], fs: number, available: number): Flow {
   const width = (run: string) => ctx.width_({ text: run, font: SERIF_FONT_ID, size: fs, letterSpacing: 0 });
-  const rawPieces = breakPieces(plain);
+  const rawPieces = expandOversizedSlashPieces(
+    breakPieces(plain),
+    width,
+    available,
+    (sub) => {
+      const s = sub.start;
+      const e = s + sub.text.length;
+      width(plain.slice(0, e));
+      let from = s;
+      while (from < e) {
+        let to = from;
+        while (to < e && altAt[to] === altAt[from]) to++;
+        if (from !== s || to !== e) width(plain.slice(from, to));
+        if (to !== e) width(plain.slice(0, to));
+        from = to;
+      }
+    },
+  );
   if (rawPieces.length === 0) return { words: [], lines: [], widest: 0 };
   const words: FlowWord[] = [];
   for (const bp of rawPieces) {

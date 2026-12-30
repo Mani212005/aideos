@@ -1,5 +1,5 @@
 /**
- * File Description: Where a line may break inside text with `white-space: normal`, `line-break: auto` and `word-break: normal` (Blink/UAX 14 break opportunities): for each pair of neighbouring characters, whether a line may end between them. Handles Unicode letters, combining marks, digits, currency symbols, hyphens, slashes and openers so measuring and drawing wrap at the exact same break points. Pure: no I/O.
+ * File Description: Where a line may break inside text with `white-space: normal`, `line-break: auto` and `word-break: normal` (Blink's break table over ICU's UAX 14 rules): for each pair of neighbouring characters, whether a line may end between them. Keeps Chrome's measured ASCII break table identical so existing films wrap identically (including keeping `"and/or"` unbroken when it fits on a line), while handling Unicode letters, combining marks, digits and currency prefixes; `expandOversizedSlashPieces` allows a break after `/` only when a single piece alone is wider than the line. Pure: no I/O.
  * Inputs and outputs: a string of single-space separated words -> break opportunities and pieces between them (with UTF-16 start offsets).
  * Used by: backend/renderIr/emitBody.ts (bodyLayout), backend/renderIr/emitSerifFlow.ts (serifFlow), backend/renderIr/labelWrap.ts (wrapLabel).
  */
@@ -12,7 +12,7 @@ const BREAK_BEFORE_OPENER = ".,;:!\")]}&%#+=>*~|\\";
 const NO_BREAK_AFTER_QUESTION = ".,;:!?')\"]}/";
 /** After `-` a line may end before any character but a terminal or closing mark, `/`, `$` or (see `breaksBetween`) a digit. */
 const NO_BREAK_AFTER_HYPHEN = ".,;:!?)]}/$";
-/** After `/` a line may end before non-digit text (e.g. `x/y` -> `x/`, `y`), never before closing/terminal marks or `/`. */
+/** After `/` when splitting an oversized piece: never break before closing/terminal marks or `/`. */
 const NO_BREAK_AFTER_SLASH = ".,;:!?)]}/";
 
 const LETTER_MARK_OR_DIGIT = /^[\p{L}\p{M}\p{N}]$/u;
@@ -24,12 +24,15 @@ function alphanumeric(ch: string): boolean {
   return LETTER_MARK_OR_DIGIT.test(ch);
 }
 
-/** Whether a line may end between the non-space characters `a` and `b`, with `x` the character before `a` (a hyphen before a digit breaks only after a letter or digit; a slash breaks after a non-space prefix unless followed by a digit or closing mark). */
+/**
+ * Whether a line may end between the non-space characters `a` and `b`, with `x` the character before `a`.
+ * Matches Chrome's measured ASCII break table identically (a hyphen before a digit breaks only after a letter or digit;
+ * `/` does NOT break in the normal table so `"and/or"` stays on one piece when it fits).
+ */
 function breaksBetween(x: string | undefined, a: string, b: string): boolean {
   if (alphanumeric(a) || CURRENCY_PREFIX.test(a)) return false;
   if (a === "?") return !NO_BREAK_AFTER_QUESTION.includes(b);
   if (a === "-") return DIGIT.test(b) ? x !== undefined && alphanumeric(x) : !NO_BREAK_AFTER_HYPHEN.includes(b);
-  if (a === "/") return x !== undefined && x !== " " && !DIGIT.test(b) && !NO_BREAK_AFTER_SLASH.includes(b);
   return OPENERS.includes(b) && BREAK_BEFORE_OPENER.includes(a);
 }
 
@@ -50,8 +53,7 @@ function codePointOffsets(text: string): Array<{ ch: string; start: number; end:
 
 /**
  * Whether a line may end between each character of `text` and the next (index i is the pair i, i + 1; its white space must be
- * single spaces): never before a space, always after one, and between two other characters where UAX 14 / Blink allows
- * (including after `-` and `/`).
+ * single spaces): never before a space, always after one, and between two other characters where Chrome's table allows.
  */
 export function breakOpportunities(text: string): boolean[] {
   const chars = codePointOffsets(text);
@@ -64,15 +66,21 @@ export function breakOpportunities(text: string): boolean[] {
   return allowed;
 }
 
+/** One breakable piece of text with its UTF-16 offset in the source string. */
+export interface BreakPiece {
+  text: string;
+  start: number;
+}
+
 /**
  * Splits text (single-spaced words) into the pieces between its break opportunities, each without its trailing space, with the
- * UTF-16 offset it starts at: a line may end after any piece. A word with no opportunity inside (no hyphen, slash or bracket
- * after punctuation) is one piece, so plain prose splits at its spaces exactly as before.
+ * UTF-16 offset it starts at: a line may end after any piece. A word with no opportunity inside (no hyphen or bracket after
+ * punctuation) is one piece, so plain prose and slash words split identically to Chrome's table.
  */
-export function breakPieces(text: string): Array<{ text: string; start: number }> {
+export function breakPieces(text: string): BreakPiece[] {
   const chars = codePointOffsets(text);
   const allowed = breakOpportunities(text);
-  const pieces: Array<{ text: string; start: number }> = [];
+  const pieces: BreakPiece[] = [];
   let start = 0;
   for (let i = 0; i < chars.length; i++) {
     if (i === chars.length - 1 || allowed[i]) {
@@ -82,4 +90,55 @@ export function breakPieces(text: string): Array<{ text: string; start: number }
     }
   }
   return pieces;
+}
+
+/** Splits a single piece after `/` (except leading `/` or `/` before digits or closing marks). */
+function splitPieceAtSlashes(piece: BreakPiece): BreakPiece[] {
+  const chars = codePointOffsets(piece.text);
+  const out: BreakPiece[] = [];
+  let start = 0;
+  for (let i = 0; i < chars.length; i++) {
+    const a = chars[i].ch;
+    const b = chars[i + 1]?.ch;
+    const prev = chars[i - 1]?.ch;
+    const canBreak = b !== undefined && a === "/" && prev !== undefined && !DIGIT.test(b) && !NO_BREAK_AFTER_SLASH.includes(b);
+    if (i === chars.length - 1 || canBreak) {
+      const text = piece.text.slice(start, chars[i].end);
+      if (text !== "") out.push({ text, start: piece.start + start });
+      start = chars[i].end;
+    }
+  }
+  return out;
+}
+
+/**
+ * Splits any piece containing `/` ONLY when that single piece alone is wider than `available`.
+ * Keeps existing lines (such as `"and/or"` at a line end) completely unchanged when the piece itself fits on one line.
+ * When `premeasure` is provided, every candidate slash sub-piece is visited in Pass 1 so the two-pass emitter
+ * already has their measured widths if Pass 2 splits the piece.
+ */
+export function expandOversizedSlashPieces(
+  pieces: BreakPiece[],
+  measureWidth: (text: string) => number,
+  available: number,
+  premeasure?: (sub: BreakPiece) => void,
+): BreakPiece[] {
+  const out: BreakPiece[] = [];
+  for (const piece of pieces) {
+    if (piece.text.includes("/")) {
+      const subPieces = splitPieceAtSlashes(piece);
+      if (subPieces.length > 1) {
+        for (const sub of subPieces) {
+          measureWidth(sub.text);
+          premeasure?.(sub);
+        }
+        if (measureWidth(piece.text) > available) {
+          out.push(...subPieces);
+          continue;
+        }
+      }
+    }
+    out.push(piece);
+  }
+  return out;
 }

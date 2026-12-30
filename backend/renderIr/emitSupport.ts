@@ -13,7 +13,7 @@ import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { layoutFor } from "../../src/dl/tokens";
 import { IMAGE_ELEMENT_PROPERTIES, ID_PATTERN } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
-import { blockTextEntries, unsupportedTextMessage } from "./fontCoverage";
+import { filmUnsupportedTextReasons } from "./fontCoverage";
 import { mathTextProblem } from "./emitMath";
 import { vectorSpaceProblem } from "./emitVectorSpace";
 import { matrixGridProblem } from "./emitMatrixGrid";
@@ -90,12 +90,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       // A `none` stage draws no shot panel, so its blocks never reach the frame (the screenplay compiler leaves primitive blocks on such shots).
       continue;
     }
-    if (heroBlockOf(shot)) {
-      const hero = heroBlockOf(shot)!;
-      const heroTextProblem = unsupportedTextMessage("AnalogyInset caption", hero.caption, "mono", { uppercase: true });
-      if (heroTextProblem) reasons.push(`shot ${shot.id}: ${heroTextProblem}`);
-      continue;
-    }
+    if (heroBlockOf(shot)) continue;
     if (shot.stage === "inset") {
       // The film schema keeps the inset stage for scene films (src/dl/schema.ts), so a node-graph film with one has nothing to draw.
       if (!film.scene) reasons.push(`shot ${shot.id}: stage "inset" panels are only valid on scene films, not a node-graph film (no scene)`);
@@ -107,17 +102,8 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // P2.5a to P2.5f and P2.8a to P2.8d measured each block in the panel's centred flex column; the column solver
     // (emitColumn.ts) lays any number of them out in any order (a column too tall for its panel is refused when emitted).
     for (const block of shot.blocks) {
-      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block, frameLayout.type("caption").fontSize) : undefined;
+      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
-      else {
-        for (const entry of blockTextEntries(block)) {
-          const msg = unsupportedTextMessage(entry.what, entry.text, entry.font, { uppercase: entry.uppercase });
-          if (msg) {
-            reasons.push(`shot ${shot.id}: ${msg}`);
-            break;
-          }
-        }
-      }
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
       if (block.c === "Distribution" && block.note) {
         const wide = tokenStripTooWide({ caption: block.note }, frameLayout, format, shot.stage, captions);
@@ -145,18 +131,13 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no supported font size`);
     }
   }
-  for (const clip of film.overlayClips ?? []) {
-    if (clip.kind !== "text") continue;
-    const textMsg = unsupportedTextMessage(`text overlay ${clip.id} text`, clip.payload.text, "sans");
-    if (textMsg) reasons.push(textMsg);
-    if (clip.payload.subtitle) {
-      const subMsg = unsupportedTextMessage(`text overlay ${clip.id} subtitle`, clip.payload.subtitle, "sans");
-      if (subMsg) reasons.push(subMsg);
+  // One shared drawn-text check across every block, overlay, title, chapter rail, node/edge label and spoken caption.
+  const seen = new Set(reasons);
+  for (const textReason of filmUnsupportedTextReasons(film, { includeTranscript: true, drawnOnly: true })) {
+    if (!seen.has(textReason)) {
+      seen.add(textReason);
+      reasons.push(textReason);
     }
-  }
-  for (const [i, title] of (film.effects?.titles ?? []).entries()) {
-    const titleMsg = unsupportedTextMessage(`effect title ${i + 1}`, title.text, "sans");
-    if (titleMsg) reasons.push(titleMsg);
   }
   return reasons;
 }

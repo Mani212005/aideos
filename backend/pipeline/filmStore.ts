@@ -32,7 +32,7 @@ import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPack
 import { SAFE_ID as FILM_ID } from "../studioRequest";
 import { sleepSync } from "../proc";
 import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
-import { filmUnsupportedTextReasons } from "../renderIr/fontCoverage";
+import { newUnsupportedTextReasons } from "../renderIr/fontCoverage";
 import { slugify as slugifyText } from "../scriptIntake";
 
 export { REPO_ROOT as ROOT } from "../paths";
@@ -308,7 +308,7 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
 // Validates and writes a film that is based on the one on disk.
 function writeChecked(slug: string, film: Film, options: WriteFilmOptions, current: StoredFilm | null): Film {
   const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options), current?.film);
-  const textReasons = filmUnsupportedTextReasons(validated);
+  const textReasons = newUnsupportedTextReasons(validated, current?.film ?? null);
   if (textReasons.length > 0) {
     throw new Error(`Cannot save film: ${textReasons.join("; ")}`);
   }

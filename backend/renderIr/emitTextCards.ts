@@ -15,7 +15,7 @@ import { hexAlpha, linearKeyframes, motionTrack } from "./irValues";
 import { mathLayout, mathNodes } from "./emitMath";
 import { blinkNormalLineHeight } from "./emitSerifFlow";
 import { matrixGridLayout, matrixGridNode } from "./emitMatrixGrid";
-import { distributionHeight, distributionNode, distributionNoteRefusal } from "./emitDistribution";
+import { distributionHeight, distributionLabelRefusal, distributionNode } from "./emitDistribution";
 import { layoutColumn, type ColumnItem, type ColumnLayout } from "./emitColumn";
 import { panelClipBox, panelFace, panelScrim, panelShadow } from "./emitPanel";
 import { PANEL_GAP_GRID, stagePanelAt, type PanelRect, type StagePanel } from "../../src/dl/stagePanel";
@@ -141,8 +141,8 @@ function panelBlocks(ctx: LayoutCtx, t: TimedShot, id: string, panel: { x: numbe
       content.push(matrixGridNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));
     } else if (block.c === "Distribution") {
       // A Distribution is a block-level column of its natural height.
-      const noteRefusal = distributionNoteRefusal(ctx, block, panel.w);
-      if (noteRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${noteRefusal}`]);
+      const labelRefusal = distributionLabelRefusal(ctx, block, panel.w);
+      if (labelRefusal) throw new NativeUnsupportedError([`shot ${shot.id}: ${labelRefusal}`]);
       const height = distributionHeight(ctx, block, panel.w);
       if (height > panel.h) throw new NativeUnsupportedError([`shot ${shot.id}: a Distribution ${Math.round(height)} px tall does not fit the ${Math.round(panel.h)} px panel`]);
       content.push(distributionNode(ctx, `${id}-b${i}`, block, { start: contentStart, index: i, duration: t.to - t.from, span }, panel, top));

@@ -6,7 +6,7 @@
 import type { DLLayout } from "../../src/dl/tokens";
 import type { Node } from "./schema";
 import { prettyLines, type WordPosition } from "./bodyWrap";
-import { breakPieces } from "./lineBreaks";
+import { breakPieces, expandOversizedSlashPieces } from "./lineBreaks";
 import { sansId, type LayoutCtx } from "./emitCard";
 import { entering } from "./emitCards";
 
@@ -40,12 +40,18 @@ export function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: n
   const em = parseFloat(type.letterSpacing) || 0;
   const font = sansId(type.fontWeight);
   const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
-  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen,
-  // slash or before a bracket (lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
-  const paragraph = collapseCssSpace(block.text);
-  const pieces = breakPieces(paragraph);
-  const words = pieces.map((piece) => piece.text);
+  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
+  // or before a bracket (Chrome's break table, lineBreaks.ts), and after a slash only when that piece alone is wider than the line.
+  const paragraph = collapseCssSpace(block.text.normalize("NFC"));
   const width = (text: string) => ctx.width_({ text, font, size: advance ?? fs, letterSpacing: em * fs });
+  const maxLineW = Math.min(measure, rect.w);
+  const pieces = expandOversizedSlashPieces(
+    breakPieces(paragraph),
+    width,
+    maxLineW,
+    (sub) => width(paragraph.slice(0, sub.start + sub.text.length)),
+  );
+  const words = pieces.map((piece) => piece.text);
   // Each piece's end is the paragraph's width up to it; the next piece starts where its own width ends the next prefix.
   const ends = pieces.map((piece) => width(paragraph.slice(0, piece.start + piece.text.length)));
   const own = words.map((w) => width(w));

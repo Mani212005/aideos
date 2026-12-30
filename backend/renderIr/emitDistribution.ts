@@ -25,7 +25,7 @@ const MONO = "mono-400";
 /**
  * Why a Distribution is not drawn natively, or undefined when it is: any character no shipped font can draw.
  */
-export function distributionProblem(block: DistributionBlock, _captionSize?: number): string | undefined {
+export function distributionProblem(block: DistributionBlock): string | undefined {
   if (block.prompt !== undefined) {
     const promptProblem = serifTextProblem("Distribution prompt", block.prompt);
     if (promptProblem) return promptProblem;
@@ -52,7 +52,7 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const sorted = [...block.items].sort((a, b) => b.p - a.p);
   const promptSize = ctx.layout.type("body").fontSize;
   const serifN = blinkNormalLineHeight(ctx.metrics(SERIF_FONT_ID, promptSize));
-  const prompt = block.prompt === undefined ? undefined : block.prompt.trim().replace(/\s+/g, " ");
+  const prompt = block.prompt === undefined ? undefined : block.prompt.normalize("NFC").trim().replace(/\s+/g, " ");
   const altAt: boolean[] = [];
   if (prompt !== undefined) {
     // The blank `___` is set in ink, the rest of the prompt muted.
@@ -67,7 +67,6 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const labelN = blinkNormalLineHeight(ctx.metrics(MONO, caption));
   const valueSize = caption * 0.9;
   const valueN = blinkNormalLineHeight(ctx.metrics(MONO, valueSize));
-  const rowH = Math.max(labelN, px(TRACK_HEIGHT), valueN);
   // The chip: its "sampled" label and the winner baseline-aligned, 1.5 grid above and below, 2 grid either side, a 1 px border.
   const chipLabelM = ctx.metrics(MONO, labelSize);
   const chipLabelAscent = Math.round(chipLabelM.ascent);
@@ -77,35 +76,51 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const baseline = Math.max(chipLabelAscent, winnerAscent);
   const innerH = baseline + Math.max(blinkNormalLineHeight(chipLabelM) - chipLabelAscent, blinkNormalLineHeight(winnerM) - winnerAscent);
   const chipH = innerH + 2 * 1.5 * g + 2;
-  const labelWidths = sorted.map((item) => ctx.width_({ text: item.label, font: MONO, size: caption, letterSpacing: 0 }));
-  const maxLabelW = labelWidths.length ? Math.max(...labelWidths) : 0;
+  const labelMeasure = (t: string) => ctx.width_({ text: t, font: MONO, size: caption, letterSpacing: 0 });
   const minLabelCol = px(LABEL_COLUMN);
-  const labelCol = Math.min(Math.max(minLabelCol, Math.ceil(maxLabelW)), Math.max(minLabelCol, Math.floor(width * 0.45)));
+  const maxLabelCol = Math.max(minLabelCol, Math.floor(width * 0.45));
+  const itemLines = sorted.map((item) => {
+    const text = item.label.normalize("NFC");
+    const singleW = labelMeasure(text);
+    const wrapped = wrapLabel(text, maxLabelCol, (n) => labelMeasure(text.slice(0, n)), labelMeasure);
+    return singleW <= maxLabelCol ? [{ text, width: singleW }] : wrapped;
+  });
+  let labelRefusal: string | undefined;
+  let maxLineW = 0;
+  itemLines.forEach((lines, i) => {
+    for (const l of lines) {
+      if (l.width > maxLineW) maxLineW = l.width;
+      if (!labelRefusal && l.width > maxLabelCol) {
+        labelRefusal = `Distribution label ${JSON.stringify(sorted[i].label)} (${Math.round(l.width)} px) does not fit its ${maxLabelCol} px column`;
+      }
+    }
+  });
+  const labelCol = Math.min(maxLabelCol, Math.max(minLabelCol, Math.ceil(maxLineW)));
+  const rowHeights = itemLines.map((lines) => Math.max(lines.length * labelN, px(TRACK_HEIGHT), valueN));
   // The note is a label-style block as wide as the column: one that does not fit wraps to more lines.
-  const noteText = block.note ? block.note.toUpperCase() : "";
+  const noteText = block.note ? block.note.normalize("NFC").toUpperCase() : "";
   const noteMeasure = (t: string) => ctx.width_({ text: t, font: MONO, size: chromeMonoAdvanceSize(labelSize), letterSpacing: 0.14 * labelSize });
   const noteLines = noteText ? wrapLabel(noteText, width, (n) => noteMeasure(noteText.slice(0, n)), noteMeasure) : [];
-  const noteRefusal: string | undefined = undefined;
   const noteLineH = block.note ? blinkNormalLineHeight(chipLabelM) : 0;
   const noteN = noteLineH * noteLines.length;
   const gap = 1.5 * g;
   let y = 0;
   if (flow) y += promptH + g + gap;
-  const rowTops = sorted.map(() => {
+  const rowTops = sorted.map((_, i) => {
     const top = y;
-    y += rowH + gap;
+    y += rowHeights[i] + gap;
     return top;
   });
   const chipTop = y + g;
   y = chipTop + chipH;
   const noteTop = y + gap;
   if (block.note) y = noteTop + noteN;
-  return { g, gap, px, caption, labelSize, sorted, labelCol, labelWidths, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
+  return { g, gap, px, caption, labelSize, sorted, labelCol, itemLines, labelRefusal, promptSize, serifN, flow, labelN, valueSize, valueN, rowHeights, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteTop, height: y };
 }
 
-/** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
-export function distributionNoteRefusal(ctx: FlowCtx, block: DistributionBlock, width: number): string | undefined {
-  return distributionLayout(ctx, block, width).noteRefusal;
+/** Why a Distribution's label cannot fit in a column `width` wide even after wrapping, or undefined. */
+export function distributionLabelRefusal(ctx: FlowCtx, block: DistributionBlock, width: number): string | undefined {
+  return distributionLayout(ctx, block, width).labelRefusal;
 }
 
 /** A Distribution's height in a column `width` wide. */
@@ -147,21 +162,24 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   const grow = (f: number) => EXPO(Math.max(0, Math.min(1, (f - growFrom) / growFrames)));
   L.sorted.forEach((item, i) => {
     const rowTop = top + L.rowTops[i];
+    const rowH = L.rowHeights[i];
     const winner = i === 0;
-    const labelY = rowTop + (L.rowH - L.labelN) / 2;
-    const valueY = rowTop + (L.rowH - L.valueN) / 2;
-    const label = item.label;
-    const labelW = L.labelWidths[i];
-    children.push(line(ctx, `${id}-r${i}-label`, label, MONO, L.caption, winner ? accent : cssColor(ctx.tokens.faint), box.x + L.labelCol - labelW, labelY, L.labelN, labelW));
+    const lines = L.itemLines[i];
+    const labelY = rowTop + (rowH - lines.length * L.labelN) / 2;
+    const valueY = rowTop + (rowH - L.valueN) / 2;
+    const labelColor = winner ? accent : cssColor(ctx.tokens.faint);
+    lines.forEach((seg, k) => {
+      children.push(line(ctx, k === 0 ? `${id}-r${i}-label` : `${id}-r${i}-label-${k}`, seg.text, MONO, L.caption, labelColor, box.x + L.labelCol - seg.width, labelY + k * L.labelN, L.labelN, seg.width));
+    });
     const valueText = item.p.toFixed(2);
     const valueW = ctx.width_({ text: valueText, font: MONO, size: L.valueSize, letterSpacing: 0 });
-    children.push(line(ctx, `${id}-r${i}-value`, valueText, MONO, L.valueSize, winner ? accent : cssColor(ctx.tokens.faint), valueX, valueY, L.valueN, valueW));
-    const trackBox = snapBox(trackX, rowTop + (L.rowH - px(TRACK_HEIGHT)) / 2, trackW, px(TRACK_HEIGHT));
+    children.push(line(ctx, `${id}-r${i}-value`, valueText, MONO, L.valueSize, labelColor, valueX, valueY, L.valueN, valueW));
+    const trackBox = snapBox(trackX, rowTop + (rowH - px(TRACK_HEIGHT)) / 2, trackW, px(TRACK_HEIGHT));
     children.push({ kind: "rect", id: `${id}-r${i}-track`, fill: cssColor(ctx.tokens.inkAt(0.05)), radius: px(2), tracks: [], placement: place(trackBox) });
     // The fill's width is a percentage of the track: Blink snaps its right edge each frame, so one rect per distinct snapped width.
     const fraction = (f: number) => Math.max(0, Math.min(1, (grow(f) - i * 0.08) / 0.6)) * item.p;
     const fillColour = winner ? accent : cssColor(ctx.tokens.rule(2.2));
-    const rawTop = rowTop + (L.rowH - px(TRACK_HEIGHT)) / 2;
+    const rawTop = rowTop + (rowH - px(TRACK_HEIGHT)) / 2;
     let runStart = timing.span.from;
     let runKey = "";
     let runBox: Box | undefined;
