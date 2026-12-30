@@ -4,7 +4,9 @@
  * Used by: scripts/release.ts, scripts/release_resume.test.ts and scripts/release_channel.test.ts.
  */
 
+import { END_CARD_HANDLE_ENV } from "../backend/channels/handle";
 import { environment } from "../backend/env";
+import { AI_FORBIDDEN_ENV } from "../backend/noAiGuard";
 import { packageFilmFilePath, reelFilmFilePath } from "../backend/pipeline/filmStore";
 
 import fs from "node:fs";
@@ -32,14 +34,33 @@ export interface GateEnvironment {
   encodeBinary: string | null;
   /** Hash of the committed video model policy and delivery settings file. */
   aideosConfig: string;
+  /** End-card handle carried into the isolated acceptance run (empty when none). */
+  endCardHandle: string;
   /** The measured-review thresholds. */
   thresholds: unknown;
+}
+
+/** Isolates an acceptance run away from host delivery, channels, secrets and settings while carrying only the film's end-card handle. */
+export function isolateAcceptanceEnv(
+  env: NodeJS.ProcessEnv,
+  options: { root: string; videos: string; evidence: string; endCardHandle: string },
+): void {
+  env[AI_FORBIDDEN_ENV] = "1";
+  env.AIDEOS_PROJECT_ROOT = options.root;
+  env.AIDEOS_VIDEOS_DIR = options.videos;
+  env.AIDEOS_CI_ARTIFACTS = path.join(options.evidence, "ci");
+  env.AIDEOS_DELIVERY_DIR = path.join(options.evidence, "delivery");
+  env.AIDEOS_CHANNELS_DIR = path.join(options.evidence, "channels");
+  env.AIDEOS_SECRETS_DIR = path.join(options.evidence, "secrets");
+  env.AIDEOS_SETTINGS_DIR = path.join(options.evidence, "settings");
+  env[END_CARD_HANDLE_ENV] = options.endCardHandle;
 }
 
 /** Reads the real thresholds, native binaries and config file the gates run against. */
 export async function loadGateEnvironment(
   githubCiRunId: number,
   env: NodeJS.ProcessEnv = environment,
+  endCardHandle = "",
 ): Promise<GateEnvironment> {
   const { THRESHOLDS } = await import("../backend/review/thresholds");
   const config = await import("../backend/aideosConfig");
@@ -55,6 +76,7 @@ export async function loadGateEnvironment(
     renderBinary: maybeHash(renderPath),
     encodeBinary: maybeHash(encodePath),
     aideosConfig: sha256(fs.readFileSync(config.configPath(env))),
+    endCardHandle,
     thresholds: THRESHOLDS,
   };
 }
@@ -76,6 +98,7 @@ export function productionInputs(sourcePackage: string, env: GateEnvironment): {
       formats: ["long", "reel"],
       platform: env.platform,
       aideosConfig: env.aideosConfig,
+      endCardHandle: env.endCardHandle,
       renderBinary: env.renderBinary,
       encodeBinary: env.encodeBinary,
     },
@@ -90,6 +113,7 @@ export function reviewInputs(producedPackage: string, env: GateEnvironment): { f
       gate: "review",
       thresholds: sha256(canonicalJson(env.thresholds)),
       aideosConfig: env.aideosConfig,
+      endCardHandle: env.endCardHandle,
       renderBinary: env.renderBinary,
       encodeBinary: env.encodeBinary,
     },
