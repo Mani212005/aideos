@@ -353,7 +353,7 @@ export function EditStage({
             </div>
           )}
 
-          <div style={pane.folded ? undefined : { height: pane.height }} className="relative min-h-0 shrink-0" data-testid="timeline-pane">
+          <div style={pane.folded ? undefined : { height: pane.height }} className="relative z-0 isolate min-h-0 shrink-0" data-testid="timeline-pane">
             {!readOnly && !watching && !covered && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
             {pane.folded ? (
               <div className="flex h-12 items-center gap-3 border-t border-line bg-paper-2 px-4 font-sans text-sm">

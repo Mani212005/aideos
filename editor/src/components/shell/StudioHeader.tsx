@@ -107,7 +107,7 @@ export function StudioHeader({
   const exportTitle = readOnly ? "Export requires local Studio" : (exportDisabledReason || "Export");
 
   return (
-    <header className="nb-sky relative z-[70] flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
+    <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
       <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Button tone="ghost" size="md" className={cn("px-2.5 font-medium", home && "font-semibold text-ink")} aria-current={home ? "page" : undefined} onClick={() => onOpen("films")}>Films</Button>

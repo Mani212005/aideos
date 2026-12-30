@@ -358,7 +358,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 </div>
               ) : null}
 
-              <main key={stage} className="nb-enter relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+              <main key={stage} className="nb-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
                 {project.isLoading ? (
                   <Panel className="m-workspace flex-1 p-panel">
                     <SkeletonRows rows={6} />
