@@ -18,7 +18,12 @@ export const FORMAT_SIZE: Record<NativeFormat, { width: number; height: number }
 };
 
 /** The vendored variable fonts (repo-relative); see native/fonts/README.md. */
-export const NATIVE_FONT_FILES = { sans: "native/fonts/Geist-latin.ttf", mono: "native/fonts/JetBrainsMono-latin.ttf", serif: "native/fonts/SourceSerif4-Italic-latin.ttf" } as const;
+export const NATIVE_FONT_FILES = {
+  sans: "native/fonts/Geist-latin.ttf",
+  mono: "native/fonts/JetBrainsMono-latin.ttf",
+  serif: "native/fonts/SourceSerif4-Italic-latin.ttf",
+  devanagari: "native/fonts/NotoSansDevanagari-devanagari.ttf",
+} as const;
 
 /** One font file for the measurer: an id, a file, a family and the weight its variable axis is set to. */
 export interface MeasureFont {

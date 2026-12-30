@@ -32,6 +32,7 @@ import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPack
 import { SAFE_ID as FILM_ID } from "../studioRequest";
 import { sleepSync } from "../proc";
 import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
+import { newUnsupportedTextReasons } from "../renderIr/fontCoverage";
 import { slugify as slugifyText } from "../scriptIntake";
 
 export { REPO_ROOT as ROOT } from "../paths";
@@ -307,6 +308,10 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
 // Validates and writes a film that is based on the one on disk.
 function writeChecked(slug: string, film: Film, options: WriteFilmOptions, current: StoredFilm | null): Film {
   const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options), current?.film);
+  const textReasons = newUnsupportedTextReasons(validated, current?.film ?? null);
+  if (textReasons.length > 0) {
+    throw new Error(`Cannot save film: ${textReasons.join("; ")}`);
+  }
   if (options.protectHandEdits && isHandEdited(slug)) {
     if (!current || filmDifferences(parseFilm(keepEffectRules(current.film, current.film)), validated).length > 0) {
       throw new Error(`refusing to overwrite hand-edited film.json for ${slug}; move the fix into design/design.json or restore design/base-film.json before rebuilding`);

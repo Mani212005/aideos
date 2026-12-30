@@ -13,7 +13,7 @@ import { rgbHex } from "./irValues";
 import { wrapLabel, type LabelLine } from "./labelWrap";
 import type { FootageProber } from "./emitFootage";
 import { chromeMonoAdvanceSize } from "./emitCards";
-import { NativeUnsupportedError, type EmitInput, type LineMetrics, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
+import { type EmitInput, type LineMetrics, type MeasureRun, type NativeFormat, type PackageFile } from "./emitTypes";
 
 /** Everything the overlay layout needs about the frame. */
 export interface LayoutCtx {
@@ -38,8 +38,11 @@ export interface LayoutCtx {
 /** The font asset id of a family at a weight. */
 export const sansId = (weight: number) => `geist-${weight}`;
 export const monoId = (weight: number) => `mono-${weight}`;
+export const fallbackId = (weight: number) => `devanagari-${weight}`;
 export const SANS_WEIGHTS = [400, 500, 600, 700];
 export const MONO_WEIGHTS = [400, 500, 700];
+export const FALLBACK_WEIGHTS = [400, 500, 600, 700];
+export const FALLBACK_FAMILY = "Noto Sans Devanagari";
 
 /** JetBrains Mono's advance for every Latin glyph, in em (600 of 1000 units): a mono run's width needs no measuring. */
 export const MONO_ADVANCE_EM = 0.6;
@@ -72,13 +75,10 @@ export function blinkPixelSnap(v: number): number {
 /**
  * The lines an uppercase mono label (a TokenStrip caption, an AttentionArcs or Distribution note) wraps to in a column `available`
  * wide: its widths are Chrome's (the mono advance Chrome uses at this size) with the 0.14 em letter spacing after every glyph.
- * A text that does not fit one line and has a character whose breaks are not known is refused when emitted.
  */
 export function wrapCaption(ctx: LayoutCtx, text: string, available: number, font: string, size: number): LabelLine[] {
   const measure = (t: string) => ctx.width_({ text: t, font, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size });
-  const lines = wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
-  if (!lines) throw new NativeUnsupportedError([`the label ${JSON.stringify(text)} is wider than its ${Math.round(available)} px column and has a character whose line breaks are not measured (only printable ASCII is)`]);
-  return lines;
+  return wrapLabel(text, available, (n) => measure(text.slice(0, n)), measure);
 }
 
 /**
