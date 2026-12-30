@@ -201,3 +201,23 @@ All frame numbers start at zero. A title disappears at `toFrame`. Its centre use
 Particles move in scene units per frame. Gravity changes vertical speed each frame. A 2D shutter takes 2 to 16 samples over an angle up to 360 degrees. Captions, rail and end card stay sharp. One fade or wipe per film covers (out) or reveals (in) the stage beneath overlays.
 
 ![Clockwise camera roll with moving letters and particles, sharp and blurred above, fade and wipe below](evidence/film-effects.jpg)
+
+### Move the whole picture across a cut
+
+On a 2D canvas, add `cuts` alongside `camera` in design.json. Make the artwork, footage or titles switch at `at`, the first frame of the incoming shot. A shot name or a phrase cue works here too. The saved film uses frame numbers.
+
+```json
+{
+  "cuts": [
+    { "at": 30, "radiusFrames": 8, "move": { "kind": "flip", "axis": "y", "direction": "cw" } },
+    { "at": 60, "radiusFrames": 12, "move": { "kind": "pull-out", "target": [0.5, 0.5], "zoom": 16 } },
+    { "at": 90, "radiusFrames": 5, "move": { "kind": "whip-pan", "direction": "right" } }
+  ]
+}
+```
+
+The first move starts on frame 22 and settles on frame 38. Use axis `x` to turn over a horizontal edge. Only the pull-out starts at the cut itself. It opens from the target detail to the full frame over the next 12 frames. Coordinates are fractions of width and height measured from the upper left. Keep each coordinate strictly between zero and one.
+
+List cuts in time order and keep their windows apart. Camera cuts move titles and footage with the picture and leave captions, the chapter rail and the end card sharp. Each move uses 12 shutter samples at 300 degrees unless the film sets its own shutter. For the separate fade or wipe, set `effects.transition.coverTitles` to true to include titles and footage.
+
+Use `aideos toolbox transitions/cuts` for the complete set, including roll, fly-through, filmstrip wipe, match cut, light leak and opening the lens from black. Old films still open without the retired per-shot transition hints.
