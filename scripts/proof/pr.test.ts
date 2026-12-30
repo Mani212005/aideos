@@ -37,12 +37,15 @@ test("public changes require a video even with a plausible invisible claim", (t)
   check("", 0);
   file(".github/workflows/check.yml", "name: check");
   check("", 0);
+  file("scripts/ci.ts", "export const check = true;");
+  check("", 0);
   file("package-lock.json", "{}");
   check("", 0, "dependabot[bot]");
   check("", 1);
   const invisible = "Proof: invisible - extracted helper\nEvidence: identical frame hashes";
   file("backend/helper.ts", "export const total = 2;");
-  check(invisible, 0);
+  check("## Summary\n" + invisible, 0);
+  check("Proof: invisible - extracted helper", 1);
   check("", 1);
   check("Proof: speed - latency 20 ms to 15 ms", 0);
   check("Proof: bug - before missing title, after title persists", 0);
@@ -51,6 +54,8 @@ test("public changes require a video even with a plausible invisible claim", (t)
     assert.match(check(invisible, 1), /Video required/);
     check("", 1, "dependabot[bot]");
   }
+  file("backend/other.ts", "export const fields = { speed: z.number() };");
+  assert.match(check(invisible, 1), /Video required/);
   git("mv", "backend/cli.ts", "backend/helper2.ts");
   git("commit", "-qm", "remove command");
   assert.match(check(invisible, 1), /Video required/);
