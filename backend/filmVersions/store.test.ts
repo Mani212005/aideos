@@ -145,7 +145,7 @@ describe("backend/filmVersions/store", () => {
     const reelV1 = makeFixtureFilm(slug, {
       title: "Coffee Short V1",
       voiceover: { src: `videos/${slug}/reel/voiceover.wav`, durationSec: 9, volume: 1, speed: 1, voice: "Maya" },
-      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", scriptText: "Short coffee cut.", blocks: [{ c: "TextReveal", text: "Hook", size: "headline" }] }],
+      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", drift: false, zoom: 1, scriptText: "Short coffee cut.", blocks: [{ c: "TextReveal", text: "Hook", size: "headline" }] }],
     });
     const pkgDir = writePackageFixture(tmpRoot, slug, {
       reelFilm: reelV1,
@@ -178,7 +178,7 @@ describe("backend/filmVersions/store", () => {
       title: "How Coffee Wakes You Up (New Ending)",
       shots: [
         current.film.shots[0],
-        { id: "s2", ch: "Coffee", dur: 7, stage: "frame", look: "n2", move: "cut", scriptText: "Brew smart and sleep deep.", blocks: [{ c: "TextReveal", text: "New Ending", size: "headline" }] },
+        { id: "s2", ch: "Coffee", dur: 7, stage: "frame", look: "n2", move: "cut", drift: false, zoom: 1, scriptText: "Brew smart and sleep deep.", blocks: [{ c: "TextReveal", text: "New Ending", size: "headline" }] },
       ],
     };
     writeFilm(slug, v2Film, { owner: true, baseRev: current.rev });
@@ -198,7 +198,7 @@ describe("backend/filmVersions/store", () => {
     const reelV2: Film = {
       ...reelV1,
       title: "Coffee Short V2",
-      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", scriptText: "Updated short.", blocks: [{ c: "TextReveal", text: "New Hook", size: "headline" }] }],
+      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", drift: false, zoom: 1, scriptText: "Updated short.", blocks: [{ c: "TextReveal", text: "New Hook", size: "headline" }] }],
     };
     writeReelFilm(slug, reelV2);
     fs.writeFileSync(path.join(pkgDir, "reel", "voiceover.wav"), makeFakeWav(96 * 1024, 0x44));
@@ -245,7 +245,7 @@ describe("backend/filmVersions/store", () => {
     const reelV1 = makeFixtureFilm(slug, {
       title: "Short Only Reel V1",
       voiceover: { src: `videos/${slug}/reel/voiceover.wav`, durationSec: 9, volume: 1, speed: 1, voice: "Maya" },
-      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", scriptText: "Short only line.", blocks: [{ c: "TextReveal", text: "Short V1", size: "headline" }] }],
+      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", drift: false, zoom: 1, scriptText: "Short only line.", blocks: [{ c: "TextReveal", text: "Short V1", size: "headline" }] }],
     });
     const pkgDir = writePackageFixture(tmpRoot, slug, { film: shortFilm, reelFilm: reelV1, reelWavByte: 0x2a });
     const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
@@ -268,7 +268,7 @@ describe("backend/filmVersions/store", () => {
     const reelV1 = makeFixtureFilm(slug, {
       title: "Short V1",
       voiceover: { src: `videos/${slug}/reel/voiceover.wav`, durationSec: 9, volume: 1, speed: 1 },
-      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", scriptText: "Short v1", blocks: [{ c: "TextReveal", text: "Short v1", size: "headline" }] }],
+      shots: [{ id: "r1", ch: "Coffee", dur: 9, stage: "frame", look: "n1", move: "cut", drift: false, zoom: 1, scriptText: "Short v1", blocks: [{ c: "TextReveal", text: "Short v1", size: "headline" }] }],
     });
     const pkgDir = writePackageFixture(tmpRoot, slug, { reelFilm: reelV1, wavByte: 0x10, svgText: "<svg id='old'/>" });
     const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
@@ -281,11 +281,12 @@ describe("backend/filmVersions/store", () => {
     fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), makeFakeWav(120 * 1024, 0x77));
     fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='healthy'/>");
 
-    // Simulate a crash halfway through restoring v1 (after companion files were overwritten, before film.json swap)
+    // Simulate a hard crash (SIGKILL) halfway through restoring v1 (after companion files were overwritten, before film.json swap)
     await assert.rejects(
       () =>
         restoreFilmVersion(slug, v1.id, {
           ...deps,
+          simulateCrashWithoutRollback: true,
           onHalfwayBeforeSwap: () => {
             throw new Error("Simulated SIGKILL halfway through restore");
           },
@@ -489,5 +490,165 @@ describe("backend/filmVersions/store", () => {
     } finally {
       unsub();
     }
+  });
+
+  it("rolls back immediately in the same call when restore fails mid-way (ENOSPC, unreadable file, concurrent film.json change)", async () => {
+    const slug = "immediate-rollback-film";
+    const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x11, svgText: "<svg id='v1'/>" });
+    const baseDeps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
+    const v1 = await saveFilmVersion(slug, { ...baseDeps, name: "V1", kind: "named" });
+
+    // Advance live film to V2
+    const cur = readStoredFilm(slug)!;
+    writeFilm(slug, { ...cur.film, title: "Live V2" }, { owner: true, baseRev: cur.rev });
+    fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), makeFakeWav(120 * 1024, 0x22));
+    fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='v2'/>");
+
+    // 1a. Disk full (ENOSPC) halfway through copying files -> rolls back immediately & removes journal
+    await assert.rejects(
+      () =>
+        restoreFilmVersion(slug, v1.id, {
+          ...baseDeps,
+          storage: {
+            headroomBytes: 0,
+            copyOutFile: (src, tmp, rel) => {
+              if (rel === "visuals/mug.svg") {
+                const err = new Error("No space left on device") as NodeJS.ErrnoException;
+                err.code = "ENOSPC";
+                throw err;
+              }
+              fs.copyFileSync(src, tmp);
+            },
+          },
+        }),
+      (err: unknown) => err instanceof FilmVersionError && err.code === "disk_full" && err.status === 507,
+    );
+    assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x22, "voiceover.wav rolled back immediately");
+    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='v2'/>");
+    assert.equal(readStoredFilm(slug)!.film.title, "Live V2");
+    assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")), "journal removed after clean rollback");
+
+    // 1b. Unreadable file (EACCES) halfway through restore -> rolls back immediately & removes journal
+    await assert.rejects(
+      () =>
+        restoreFilmVersion(slug, v1.id, {
+          ...baseDeps,
+          storage: {
+            headroomBytes: 0,
+            copyOutFile: (src, tmp, rel) => {
+              if (rel === "visuals/mug.svg") {
+                const err = new Error("Permission denied") as NodeJS.ErrnoException;
+                err.code = "EACCES";
+                throw err;
+              }
+              fs.copyFileSync(src, tmp);
+            },
+          },
+        }),
+      (err: unknown) => err instanceof FilmVersionError && err.code === "corrupt" && err.status === 409,
+    );
+    assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x22, "voiceover.wav rolled back after EACCES");
+    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='v2'/>");
+    assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")));
+
+    // 1c. Concurrent edit changes film.json after companion files were replaced -> restoreFilmFile throws StaleFilmError -> companion files rolled back & concurrent film.json preserved
+    await assert.rejects(
+      () =>
+        restoreFilmVersion(slug, v1.id, {
+          ...baseDeps,
+          onHalfwayBeforeSwap: () => {
+            const latest = readStoredFilm(slug)!;
+            writeFilm(slug, { ...latest.film, title: "Concurrent Edit Kept" }, { owner: true, baseRev: latest.rev });
+          },
+        }),
+      (err: unknown) => err instanceof FilmVersionError && err.code === "conflict" && err.status === 409,
+    );
+    assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x22, "companion WAV rolled back to match live film");
+    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='v2'/>");
+    assert.equal(readStoredFilm(slug)!.film.title, "Concurrent Edit Kept", "concurrent film.json edit was never overwritten");
+    assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")));
+  });
+
+  it("preserves edits made between a crash and recovery as a protected automatic version", async () => {
+    const slug = "recovery-keeps-edits";
+    const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x10, svgText: "<svg id='v1'/>" });
+    const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
+    const v1 = await saveFilmVersion(slug, { ...deps, name: "Old V1", kind: "named" });
+
+    // Create 15 automatic versions so the retention cap is full before recovery
+    for (let i = 1; i <= MAX_AUTO_VERSIONS; i++) {
+      fs.writeFileSync(path.join(pkgDir, "script.md"), `Auto line ${i}\n`);
+      await saveFilmVersion(slug, { ...deps, name: `Auto ${i}`, kind: "auto" });
+    }
+
+    const cur = readStoredFilm(slug)!;
+    writeFilm(slug, { ...cur.film, title: "Before Crash" }, { owner: true, baseRev: cur.rev });
+    fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='before-crash'/>");
+
+    // Simulate hard crash halfway through restore
+    await assert.rejects(
+      () =>
+        restoreFilmVersion(slug, v1.id, {
+          ...deps,
+          simulateCrashWithoutRollback: true,
+          onHalfwayBeforeSwap: () => {
+            throw new Error("Simulated power loss");
+          },
+        }),
+      /Simulated power loss/,
+    );
+
+    // While Studio is closed, somebody edits the film by hand (differs from both safety and target!)
+    const crashedLive = readStoredFilm(slug)!;
+    writeFilm(slug, { ...crashedLive.film, title: "Hand Edit While Closed" }, { owner: true, baseRev: crashedLive.rev });
+
+    // On restart, recovery saves the hand edit as a protected auto version AND rolls live back cleanly
+    const listed = listFilmVersions(slug, deps);
+    assert.ok(listed.recoveredNotice && listed.recoveredNotice.includes("saved the changes made while closed"));
+    const savedRecovery = listed.versions.find((v) => v.name.includes("edited while closed"));
+    assert.ok(savedRecovery, "Hand edit made between crash and recovery was kept as a saved version");
+
+    // And the owner can still preview or go back to their hand edit!
+    const previewOfHandEdit = buildVersionPreview(slug, savedRecovery!.id, deps);
+    assert.equal(previewOfHandEdit.film.title, "Hand Edit While Closed");
+    assert.equal(readStoredFilm(slug)!.film.title, "Before Crash");
+    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='before-crash'/>");
+  });
+
+  it("refuses a damaged saved version with one flipped byte before touching the live film", async () => {
+    const slug = "damaged-version-film";
+    const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x11, svgText: "<svg id='v1'/>" });
+    const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
+    const v1 = await saveFilmVersion(slug, { ...deps, name: "Clean V1", kind: "named" });
+
+    // Move live film to V2
+    const cur = readStoredFilm(slug)!;
+    writeFilm(slug, { ...cur.film, title: "Untouched Live V2" }, { owner: true, baseRev: cur.rev });
+    fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), makeFakeWav(120 * 1024, 0x99));
+    fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='live-v2'/>");
+    const countBefore = listFilmVersions(slug, deps).versions.length;
+
+    // Flip ONE single byte in the stored voiceover.wav inside v1 (same file size!)
+    const storedWav = path.join(pkgDir, "versions", v1.id, "files", "voiceover.wav");
+    const bytes = fs.readFileSync(storedWav);
+    bytes[500] ^= 0x01;
+    fs.writeFileSync(storedWav, bytes);
+
+    await assert.rejects(
+      () => restoreFilmVersion(slug, v1.id, deps),
+      (err: unknown) =>
+        err instanceof FilmVersionError &&
+        err.code === "corrupt" &&
+        err.status === 409 &&
+        err.message.includes("damaged") &&
+        err.message.includes("voiceover.wav"),
+    );
+
+    // Zero bytes of the live film changed and no spurious safety checkpoint or journal was written
+    assert.equal(readStoredFilm(slug)!.film.title, "Untouched Live V2");
+    assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x99);
+    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='live-v2'/>");
+    assert.equal(listFilmVersions(slug, deps).versions.length, countBefore);
+    assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")));
   });
 });

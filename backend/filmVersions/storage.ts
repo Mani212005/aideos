@@ -31,10 +31,12 @@ export interface StoredVersionFile {
   blobName?: string;
 }
 
-/** Injectable filesystem primitives for deterministic unit tests (Linux ENOTSUP fallback, disk full). */
+/** Injectable filesystem primitives for deterministic unit tests (Linux ENOTSUP fallback, disk full, mid-restore errors). */
 export interface StorageDeps {
   /** Override for CoW clone (defaults to fs.copyFileSync with COPYFILE_FICLONE_FORCE). */
   cloneFileForce?: (src: string, dst: string) => void;
+  /** Override for copying a stored version file back to disk during restore (defaults to fs.copyFileSync with COPYFILE_FICLONE). */
+  copyOutFile?: (src: string, tmpDst: string, rel: string) => void;
   /** Override for free-space check (defaults to fs.statfsSync). */
   freeBytesOf?: (dir: string) => number | null;
   /** Minimum bytes that must stay free after the operation (defaults to MIN_DISK_HEADROOM_BYTES). */
@@ -69,10 +71,24 @@ export function isDiskFullOsError(error: unknown): boolean {
   return code === "ENOSPC" || code === "EDQUOT";
 }
 
-/** Streams a file's SHA-256 hex digest without holding large audio/video files whole in RAM. */
-export function sha256FileStream(filePath: string): string {
+/** Bounded LRU cache of file SHA-256 digests keyed by resolved path and validated by size + mtimeMs. */
+const FILE_HASH_CACHE = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+const MAX_FILE_HASH_CACHE = 512;
+
+/** Streams a file's SHA-256 hex digest without holding large audio/video files whole in RAM; cached by path, size and mtime unless `bypassCache` is true. */
+export function sha256FileStream(filePath: string, options: { bypassCache?: boolean } = {}): string {
+  const resolved = path.resolve(filePath);
+  const stat = fs.statSync(resolved);
+  if (!options.bypassCache) {
+    const hit = FILE_HASH_CACHE.get(resolved);
+    if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+      FILE_HASH_CACHE.delete(resolved);
+      FILE_HASH_CACHE.set(resolved, hit);
+      return hit.sha256;
+    }
+  }
   const hash = crypto.createHash("sha256");
-  const fd = fs.openSync(filePath, "r");
+  const fd = fs.openSync(resolved, "r");
   try {
     const buf = Buffer.alloc(1 << 20);
     for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) {
@@ -81,7 +97,13 @@ export function sha256FileStream(filePath: string): string {
   } finally {
     fs.closeSync(fd);
   }
-  return hash.digest("hex");
+  const sha256 = hash.digest("hex");
+  FILE_HASH_CACHE.delete(resolved);
+  FILE_HASH_CACHE.set(resolved, { size: stat.size, mtimeMs: stat.mtimeMs, sha256 });
+  while (FILE_HASH_CACHE.size > MAX_FILE_HASH_CACHE) {
+    FILE_HASH_CACHE.delete(FILE_HASH_CACHE.keys().next().value as string);
+  }
+  return sha256;
 }
 
 /** Reads available bytes for unprivileged users on the filesystem containing `dir`, or null when unsupported. */
@@ -209,7 +231,11 @@ export function restoreFileFromVersion(
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const tmp = `${destPath}.restore-${process.pid}-${Date.now().toString(36)}.tmp`;
   try {
-    fs.copyFileSync(srcPath, tmp, fs.constants.COPYFILE_FICLONE);
+    if (deps.copyOutFile) {
+      deps.copyOutFile(srcPath, tmp, entry.rel);
+    } else {
+      fs.copyFileSync(srcPath, tmp, fs.constants.COPYFILE_FICLONE);
+    }
     // Ensure restored working files are writable even when copied from a 0444 dedup blob.
     try {
       fs.chmodSync(tmp, 0o644);

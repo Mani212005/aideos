@@ -25,6 +25,7 @@ import {
   readStoredFilm,
   reelFilmFilePath,
   restoreFilmFile,
+  StaleFilmError,
 } from "../pipeline/filmStore";
 import { sleepSync } from "../proc";
 import { readStoredReel, writeReelFilm } from "../reelCut/store";
@@ -181,6 +182,8 @@ export interface SaveVersionOptions extends VersionStoreDeps {
   skipIfUnchanged?: boolean;
   /** Skip busy check (used by internal auto-checkpoints taken inside voice/team flows). */
   allowDuringBusy?: boolean;
+  /** Extra version ids protected from automatic pruning during this save. */
+  protectedIds?: ReadonlySet<string>;
   /** Optional pre-rendered thumbnail buffers. */
   thumbBytes?: Buffer | null;
   shortThumbBytes?: Buffer | null;
@@ -191,8 +194,10 @@ export interface RestoreVersionOptions extends VersionStoreDeps {
   baseRev?: string | null;
   /** Internal only: skip creating a safety checkpoint when recovering an interrupted restore. */
   skipSafetyCheckpoint?: boolean;
-  /** Test hook invoked halfway through restoring files (after journal is written, before film.json swap). */
+  /** Test hook invoked halfway through restoring files (after companion files are written, before film.json swap). */
   onHalfwayBeforeSwap?: () => void;
+  /** Test-only: when onHalfwayBeforeSwap throws, simulate a hard process kill (leave journal on disk without running catch rollback). */
+  simulateCrashWithoutRollback?: boolean;
 }
 
 function versionsDirOf(pkgDir: string): string {
@@ -809,7 +814,11 @@ function saveVersionUnlocked(
   }
 
   const journal = readRestoreJournal(pkgDir);
-  const protectedIds = new Set<string>(journal ? [journal.safetyVersionId, journal.targetVersionId] : []);
+  const protectedIds = new Set<string>([
+    id,
+    ...(journal ? [journal.safetyVersionId, journal.targetVersionId] : []),
+    ...(options.protectedIds ?? []),
+  ]);
   const kept = pruneAndGarbageCollect(pkgDir, protectedIds);
   writeIndexFile(pkgDir, kept, options.storage);
 
@@ -820,7 +829,102 @@ function saveVersionUnlocked(
   return saved;
 }
 
-/** Internal unlocked restore body (must run under withVersionsLock). */
+/**
+ * Verifies every manifest and stored file's SHA-256 digest (bypassing the mtime hash cache)
+ * BEFORE the first byte of the live film is touched. Throws FilmVersionError(409, "corrupt") on any mismatch.
+ */
+function verifyVersionIntegrity(
+  versionDir: string,
+  blobsDir: string,
+  meta: StoredVersionMeta,
+): ReturnType<typeof readVersionManifests> {
+  const manifests = readVersionManifests(versionDir);
+  if (filmRevision(manifests.filmText) !== meta.filmRev) {
+    throw new FilmVersionError(
+      409,
+      "corrupt",
+      "This saved version is damaged (its film file does not match its saved check) and cannot be restored. Your current film was not changed.",
+    );
+  }
+  if (meta.hasShort) {
+    if (manifests.reelText === null || (meta.reelRev && filmRevision(manifests.reelText) !== meta.reelRev)) {
+      throw new FilmVersionError(
+        409,
+        "corrupt",
+        "This saved version is damaged (its Short file does not match its saved check) and cannot be restored. Your current film was not changed.",
+      );
+    }
+  }
+  for (const file of meta.files) {
+    const src = resolveStoredVersionFilePath(versionDir, blobsDir, file);
+    if (!fs.existsSync(src)) {
+      throw new FilmVersionError(
+        409,
+        "corrupt",
+        `This saved version is damaged ("${file.rel}" is missing) and cannot be restored. Your current film was not changed.`,
+      );
+    }
+    let actualHash: string;
+    try {
+      actualHash = sha256FileStream(src, { bypassCache: true });
+    } catch {
+      throw new FilmVersionError(
+        409,
+        "corrupt",
+        `This saved version is damaged ("${file.rel}" could not be read) and cannot be restored. Your current film was not changed.`,
+      );
+    }
+    if (actualHash !== file.sha256) {
+      throw new FilmVersionError(
+        409,
+        "corrupt",
+        `This saved version is damaged ("${file.rel}" does not match its saved check) and cannot be restored. Your current film was not changed.`,
+      );
+    }
+  }
+  return manifests;
+}
+
+/** True when the live film on disk holds changes that match NEITHER the safety version NOR the interrupted target version. */
+function liveDiffersFromBoth(
+  slug: string,
+  pkgDir: string,
+  safetyMeta: StoredVersionMeta,
+  targetMeta: StoredVersionMeta | null,
+): boolean {
+  const stored = readStoredFilm(slug);
+  if (stored) {
+    const matchesSafety = stored.rev === safetyMeta.filmRev;
+    const matchesTarget = targetMeta !== null && stored.rev === targetMeta.filmRev;
+    if (!matchesSafety && !matchesTarget) return true;
+  }
+  const storedReel = readStoredReel(slug);
+  const liveReelRev = storedReel?.rev ?? null;
+  const reelMatchesSafety = liveReelRev === safetyMeta.reelRev;
+  const reelMatchesTarget = targetMeta !== null && liveReelRev === targetMeta.reelRev;
+  if (!reelMatchesSafety && !reelMatchesTarget) return true;
+
+  const safetyByRel = new Map(safetyMeta.files.map((f) => [f.rel, f.sha256]));
+  const targetByRel = new Map((targetMeta?.files ?? []).map((f) => [f.rel, f.sha256]));
+  const liveRels = collectVersionFiles(slug, pkgDir, stored?.film ?? ({ id: slug, shots: [] } as unknown as Film), storedReel?.film ?? null);
+  for (const rel of liveRels) {
+    const livePath = path.join(pkgDir, ...rel.split("/"));
+    let liveHash: string;
+    try {
+      liveHash = sha256FileStream(livePath, { bypassCache: true });
+    } catch {
+      continue;
+    }
+    const sHash = safetyByRel.get(rel);
+    const tHash = targetByRel.get(rel);
+    if (liveHash !== sHash && liveHash !== tHash) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Internal unlocked restore body (must run under withVersionsLock). Rolls back immediately on any non-crash failure. */
 function applyVersionToPackageUnlocked(
   slug: string,
   pkgDir: string,
@@ -831,6 +935,9 @@ function applyVersionToPackageUnlocked(
     storage?: StorageDeps;
     rebuildSvgSources?: () => void;
     onHalfwayBeforeSwap?: () => void;
+    simulateCrashWithoutRollback?: boolean;
+    isRollback?: boolean;
+    preserveLiveFilmJson?: boolean;
   },
 ): { film: Film; reelFilm: Film | null; rev: string; order: number; meta: StoredVersionMeta } {
   const versionDir = assertValidVersionId(pkgDir, versionId);
@@ -840,20 +947,14 @@ function applyVersionToPackageUnlocked(
     throw new FilmVersionError(404, "not_found", `Saved version "${versionId}" was not found.`);
   }
 
-  // Verify manifests and every stored file/blob BEFORE writing a single byte to the live package.
-  const manifests = readVersionManifests(versionDir);
-  for (const file of meta.files) {
-    const src = resolveStoredVersionFilePath(versionDir, blobsDir, file);
-    if (!fs.existsSync(src)) {
-      throw new FilmVersionError(409, "corrupt", `This saved version is missing "${file.rel}" and cannot be restored.`);
-    }
-  }
+  // Verify every manifest and stored file SHA-256 BEFORE touching a single byte of the live film.
+  const manifests = verifyVersionIntegrity(versionDir, blobsDir, meta);
 
   const currentStored = readStoredFilm(slug);
   if (!currentStored) {
     throw new FilmVersionError(404, "not_found", `Film "${slug}" was not found.`);
   }
-  if (options.baseRev !== undefined && options.baseRev !== null && currentStored.rev !== options.baseRev) {
+  if (!options.isRollback && options.baseRev !== undefined && options.baseRev !== null && currentStored.rev !== options.baseRev) {
     throw new FilmVersionError(
       409,
       "conflict",
@@ -862,116 +963,177 @@ function applyVersionToPackageUnlocked(
   }
 
   // Write-ahead journal so an interrupted restore rolls back cleanly on next startup/read.
-  const journal: RestoreJournal = {
-    state: "in_progress",
-    targetVersionId: versionId,
-    safetyVersionId: options.safetyVersionId,
-    startedAt: new Date().toISOString(),
-  };
-  writeJsonAtomic(journalPathOf(pkgDir), journal);
+  if (!options.isRollback) {
+    const journal: RestoreJournal = {
+      state: "in_progress",
+      targetVersionId: versionId,
+      safetyVersionId: options.safetyVersionId,
+      startedAt: new Date().toISOString(),
+    };
+    writeJsonAtomic(journalPathOf(pkgDir), journal);
+  }
 
-  const fileByRel = new Map(meta.files.map((entry) => [entry.rel, entry]));
+  const mutateLiveFiles = () => {
+    const fileByRel = new Map(meta.files.map((entry) => [entry.rel, entry]));
 
-  // 1. Restore active generated pictures via putPicturesBack() so any newer takes are archived, never deleted.
-  const genFiles = meta.files.filter((entry) => entry.rel.startsWith("visuals/generated/"));
-  if (genFiles.length > 0) {
-    const genTemp = path.join(versionsDirOf(pkgDir), `.tmp-gen-${process.pid}-${Date.now().toString(36)}`);
-    try {
-      fs.mkdirSync(genTemp, { recursive: true });
-      for (const entry of genFiles) {
-        const dst = path.join(genTemp, path.basename(entry.rel));
-        restoreFileFromVersion(versionDir, blobsDir, entry, dst, options.storage);
+    // 1. Restore active generated pictures via putPicturesBack() so any newer takes are archived, never deleted.
+    const genFiles = meta.files.filter((entry) => entry.rel.startsWith("visuals/generated/"));
+    if (genFiles.length > 0) {
+      const genTemp = path.join(versionsDirOf(pkgDir), `.tmp-gen-${process.pid}-${Date.now().toString(36)}`);
+      try {
+        fs.mkdirSync(genTemp, { recursive: true });
+        for (const entry of genFiles) {
+          const dst = path.join(genTemp, path.basename(entry.rel));
+          restoreFileFromVersion(versionDir, blobsDir, entry, dst, options.storage);
+        }
+        putPicturesBack(genTemp, pkgDir);
+      } finally {
+        fs.rmSync(genTemp, { recursive: true, force: true });
       }
-      putPicturesBack(genTemp, pkgDir);
-    } finally {
-      fs.rmSync(genTemp, { recursive: true, force: true });
     }
-  }
 
-  // 2. Restore root, design, drawings, endcard, cinema, footage, and non-manifest Short files.
-  const mirrorRel = (rel: string) => {
-    const entry = fileByRel.get(rel);
-    const livePath = path.join(pkgDir, ...rel.split("/"));
-    if (entry) {
-      restoreFileFromVersion(versionDir, blobsDir, entry, livePath, options.storage);
-    } else if (fs.existsSync(livePath)) {
-      fs.rmSync(livePath, { force: true });
+    // 2. Restore root, design, drawings, endcard, cinema, footage, and non-manifest Short files.
+    const mirrorRel = (rel: string) => {
+      const entry = fileByRel.get(rel);
+      const livePath = path.join(pkgDir, ...rel.split("/"));
+      if (entry) {
+        restoreFileFromVersion(versionDir, blobsDir, entry, livePath, options.storage);
+      } else if (fs.existsSync(livePath)) {
+        fs.rmSync(livePath, { force: true });
+      }
+    };
+
+    for (const rel of ROOT_FILES) mirrorRel(rel);
+    for (const rel of DESIGN_FILES) mirrorRel(rel);
+
+    // Drawings in visuals/*.svg: replace/add target SVGs and remove SVGs not in the restored version.
+    const visualsDir = path.join(pkgDir, "visuals");
+    const liveSvgs = fs.existsSync(visualsDir)
+      ? fs.readdirSync(visualsDir).filter((name) => name.endsWith(".svg")).map((name) => `visuals/${name}`)
+      : [];
+    const targetSvgs = meta.files.filter((entry) => /^visuals\/[^/]+\.svg$/.test(entry.rel)).map((entry) => entry.rel);
+    for (const rel of new Set([...liveSvgs, ...targetSvgs])) mirrorRel(rel);
+
+    // Endcard files
+    const liveEndcard = walkRelFiles(pkgDir, "endcard");
+    const targetEndcard = meta.files.filter((entry) => entry.rel.startsWith("endcard/")).map((entry) => entry.rel);
+    for (const rel of new Set([...liveEndcard, ...targetEndcard])) mirrorRel(rel);
+
+    // Cinema files
+    const liveCinema = walkRelFiles(pkgDir, "cinema");
+    const targetCinema = meta.files.filter((entry) => entry.rel.startsWith("cinema/")).map((entry) => entry.rel);
+    for (const rel of new Set([...liveCinema, ...targetCinema])) mirrorRel(rel);
+
+    // Footage files (restore missing/changed referenced footage; never delete extra footage clips).
+    for (const entry of meta.files) {
+      if (entry.rel.startsWith("footage/")) {
+        restoreFileFromVersion(versionDir, blobsDir, entry, path.join(pkgDir, ...entry.rel.split("/")), options.storage);
+      }
     }
+
+    // Merge voice-booth/own-voice.json (never touching voice-booth/takes/ or replaced/).
+    const ownVoiceEntry = fileByRel.get("voice-booth/own-voice.json");
+    if (ownVoiceEntry) {
+      const src = resolveStoredVersionFilePath(versionDir, blobsDir, ownVoiceEntry);
+      mergeOwnVoiceJson(src, path.join(pkgDir, "voice-booth", "own-voice.json"));
+    }
+
+    // Test hook invoked after companion files are written and before film.json is swapped.
+    options.onHalfwayBeforeSwap?.();
+
+    // 3. Restore Short (reel/) together with Full film, leaving reel/undo-history/ untouched.
+    for (const rel of REEL_FILES) mirrorRel(rel);
+    const liveReelCinema = walkRelFiles(pkgDir, "reel/cinema");
+    const targetReelCinema = meta.files.filter((entry) => entry.rel.startsWith("reel/cinema/")).map((entry) => entry.rel);
+    for (const rel of new Set([...liveReelCinema, ...targetReelCinema])) mirrorRel(rel);
+
+    const reelManifestPath = reelFilmFilePath(pkgDir);
+    let restoredReelFilm: Film | null = null;
+    if (manifests.reelFilm && manifests.reelText !== null) {
+      try {
+        restoredReelFilm = writeReelFilm(slug, manifests.reelFilm);
+      } catch {
+        // Older-format Short manifests that do not pass newer schema rules are written byte-for-byte.
+        writeFileAtomic(reelManifestPath, manifests.reelText);
+        restoredReelFilm = manifests.reelFilm;
+      }
+    } else if (fs.existsSync(reelManifestPath)) {
+      fs.rmSync(reelManifestPath, { force: true });
+    }
+
+    // 4. Write film.json through backend/pipeline/filmStore.ts (atomic swap under .film.lock).
+    if (!options.preserveLiveFilmJson) {
+      const expectedRev = options.isRollback ? (readStoredFilm(slug)?.rev ?? null) : currentStored.rev;
+      restoreFilmFile(slug, manifests.filmText, expectedRev);
+      if (!meta.handEdited) {
+        noteFilmWrite(pkgDir, manifests.filmText);
+      }
+    }
+
+    // Rebuild SVG sources bundle if any SVGs changed.
+    try {
+      (options.rebuildSvgSources ?? buildSvgSources)();
+    } catch (error) {
+      console.warn(`[filmVersions] buildSvgSources failed after restore of ${slug}:`, error);
+    }
+
+    return restoredReelFilm;
   };
 
-  for (const rel of ROOT_FILES) mirrorRel(rel);
-  for (const rel of DESIGN_FILES) mirrorRel(rel);
-
-  // Drawings in visuals/*.svg: replace/add target SVGs and remove SVGs not in the restored version.
-  const visualsDir = path.join(pkgDir, "visuals");
-  const liveSvgs = fs.existsSync(visualsDir)
-    ? fs.readdirSync(visualsDir).filter((name) => name.endsWith(".svg")).map((name) => `visuals/${name}`)
-    : [];
-  const targetSvgs = meta.files.filter((entry) => /^visuals\/[^/]+\.svg$/.test(entry.rel)).map((entry) => entry.rel);
-  for (const rel of new Set([...liveSvgs, ...targetSvgs])) mirrorRel(rel);
-
-  // Endcard files
-  const liveEndcard = walkRelFiles(pkgDir, "endcard");
-  const targetEndcard = meta.files.filter((entry) => entry.rel.startsWith("endcard/")).map((entry) => entry.rel);
-  for (const rel of new Set([...liveEndcard, ...targetEndcard])) mirrorRel(rel);
-
-  // Cinema files
-  const liveCinema = walkRelFiles(pkgDir, "cinema");
-  const targetCinema = meta.files.filter((entry) => entry.rel.startsWith("cinema/")).map((entry) => entry.rel);
-  for (const rel of new Set([...liveCinema, ...targetCinema])) mirrorRel(rel);
-
-  // Footage files (restore missing/changed referenced footage; never delete extra footage clips).
-  for (const entry of meta.files) {
-    if (entry.rel.startsWith("footage/")) {
-      restoreFileFromVersion(versionDir, blobsDir, entry, path.join(pkgDir, ...entry.rel.split("/")), options.storage);
-    }
-  }
-
-  // Merge voice-booth/own-voice.json (never touching voice-booth/takes/ or replaced/).
-  const ownVoiceEntry = fileByRel.get("voice-booth/own-voice.json");
-  if (ownVoiceEntry) {
-    const src = resolveStoredVersionFilePath(versionDir, blobsDir, ownVoiceEntry);
-    mergeOwnVoiceJson(src, path.join(pkgDir, "voice-booth", "own-voice.json"));
-  }
-
-  // Test hook to prove crash recovery when a restore is interrupted halfway before film.json is swapped!
-  options.onHalfwayBeforeSwap?.();
-
-  // 3. Restore Short (reel/) together with Full film, leaving reel/undo-history/ untouched.
-  for (const rel of REEL_FILES) mirrorRel(rel);
-  const liveReelCinema = walkRelFiles(pkgDir, "reel/cinema");
-  const targetReelCinema = meta.files.filter((entry) => entry.rel.startsWith("reel/cinema/")).map((entry) => entry.rel);
-  for (const rel of new Set([...liveReelCinema, ...targetReelCinema])) mirrorRel(rel);
-
-  const reelManifestPath = reelFilmFilePath(pkgDir);
-  let restoredReelFilm: Film | null = null;
-  if (manifests.reelFilm && manifests.reelText !== null) {
-    try {
-      restoredReelFilm = writeReelFilm(slug, manifests.reelFilm);
-    } catch {
-      // Older-format Short manifests that do not pass newer schema rules are written byte-for-byte.
-      writeFileAtomic(reelManifestPath, manifests.reelText);
-      restoredReelFilm = manifests.reelFilm;
-    }
-  } else if (fs.existsSync(reelManifestPath)) {
-    fs.rmSync(reelManifestPath, { force: true });
-  }
-
-  // 4. Write film.json through backend/pipeline/filmStore.ts (atomic swap under .film.lock).
-  restoreFilmFile(slug, manifests.filmText, currentStored.rev);
-  if (!meta.handEdited) {
-    noteFilmWrite(pkgDir, manifests.filmText);
-  }
-
-  // Rebuild SVG sources bundle if any SVGs changed.
+  let restoredReelFilm: Film | null;
   try {
-    (options.rebuildSvgSources ?? buildSvgSources)();
+    restoredReelFilm = mutateLiveFiles();
   } catch (error) {
-    console.warn(`[filmVersions] buildSvgSources failed after restore of ${slug}:`, error);
+    if (options.isRollback || options.simulateCrashWithoutRollback) {
+      // Leave .restore-journal.json on disk when a crash occurred or rollback itself failed.
+      throw error;
+    }
+
+    // Immediate rollback in the same call so a non-crash error never leaves the film half old, half new.
+    const filmChangedConcurrently = error instanceof StaleFilmError;
+    try {
+      applyVersionToPackageUnlocked(slug, pkgDir, options.safetyVersionId, {
+        safetyVersionId: options.safetyVersionId,
+        // Rollback uses real OS copy (not a test-injected failing copyOutFile) unless the caller keeps a failing disk.
+        storage: options.storage ? { ...options.storage, copyOutFile: undefined } : undefined,
+        rebuildSvgSources: options.rebuildSvgSources,
+        isRollback: true,
+        // When film.json moved on concurrently, preserve the other writer's film.json while restoring companion files.
+        preserveLiveFilmJson: filmChangedConcurrently,
+      });
+      // Rollback succeeded -> journal is clean and can be removed.
+      fs.rmSync(journalPathOf(pkgDir), { force: true });
+    } catch (rollbackError) {
+      // Rollback itself failed -> keep .restore-journal.json on disk for startup recovery!
+      console.error(`[filmVersions] Immediate rollback failed for "${slug}"; keeping journal for recovery:`, rollbackError);
+    }
+
+    if (error instanceof DiskFullError || isDiskFullOsError(error)) {
+      throw new FilmVersionError(
+        507,
+        "disk_full",
+        "Not enough space on this computer to finish going back. Your previous film was kept unchanged.",
+      );
+    }
+    if (error instanceof StaleFilmError) {
+      throw new FilmVersionError(
+        409,
+        "conflict",
+        "This film was changed by someone else while you were going back. Nothing was lost; refresh and try again.",
+      );
+    }
+    if (error instanceof FilmVersionError) throw error;
+    throw new FilmVersionError(
+      409,
+      "corrupt",
+      `Could not finish going back (${error instanceof Error ? error.message : String(error)}). Your previous film was put back.`,
+    );
   }
 
   // 5. Commit journal (delete .restore-journal.json).
-  fs.rmSync(journalPathOf(pkgDir), { force: true });
+  if (!options.isRollback) {
+    fs.rmSync(journalPathOf(pkgDir), { force: true });
+  }
 
   const newRev = filmRevision(manifests.filmText);
   const parsedFilm = (() => {
@@ -988,7 +1150,8 @@ function applyVersionToPackageUnlocked(
 /**
  * Checks for an interrupted restore (.restore-journal.json) and rolls the film back cleanly
  * to the intact automatic safety checkpoint taken before that restore started.
- * Returns a plain-English notice when recovery ran, or null when nothing needed recovery.
+ * If the owner or an agent edited the film between the crash and recovery, saves those changes
+ * first as a protected automatic version so no work is lost.
  */
 export function recoverInterruptedRestore(slug: string, deps: VersionStoreDeps = {}): string | null {
   if (!slug || !FILM_ID.test(slug)) return null;
@@ -1003,18 +1166,41 @@ export function recoverInterruptedRestore(slug: string, deps: VersionStoreDeps =
       fs.rmSync(journalPathOf(personalDir), { force: true });
       return null;
     }
-    const safetyDir = path.join(versionsDirOf(personalDir), journal.safetyVersionId);
-    if (!fs.existsSync(path.join(safetyDir, FULL_MANIFEST_FILE))) {
+    const vDir = versionsDirOf(personalDir);
+    const safetyDir = path.join(vDir, journal.safetyVersionId);
+    const safetyMeta = readVersionMeta(safetyDir);
+    if (!safetyMeta || !fs.existsSync(path.join(safetyDir, FULL_MANIFEST_FILE))) {
       fs.rmSync(journalPathOf(personalDir), { force: true });
       return null;
     }
+    const targetMeta = VERSION_ID_RE.test(journal.targetVersionId)
+      ? readVersionMeta(path.join(vDir, journal.targetVersionId))
+      : null;
+
+    let savedIntervening: FilmVersion | null = null;
+    if (liveDiffersFromBoth(slug, personalDir, safetyMeta, targetMeta)) {
+      savedIntervening = saveVersionUnlocked(slug, personalDir, {
+        name: "Saved before recovery (edited while closed)",
+        kind: "auto",
+        reason: "Edits found after an unfinished restore",
+        skipIfUnchanged: false,
+        allowDuringBusy: true,
+        protectedIds: new Set([journal.safetyVersionId, journal.targetVersionId]),
+        storage: deps.storage,
+      });
+    }
+
     applyVersionToPackageUnlocked(slug, personalDir, journal.safetyVersionId, {
       safetyVersionId: journal.safetyVersionId,
       storage: deps.storage,
       rebuildSvgSources: deps.rebuildSvgSources,
+      isRollback: true,
     });
+    fs.rmSync(journalPathOf(personalDir), { force: true });
     traceBus.notifyVersionsChanged(slug, "recovered", journal.safetyVersionId);
-    return "An earlier restore was interrupted halfway, so the Studio put your film back to how it was right before.";
+    return savedIntervening
+      ? `An earlier restore was interrupted halfway. The Studio saved the changes made while closed ("${savedIntervening.name}") and put your film back to how it was before the restore.`
+      : "An earlier restore was interrupted halfway, so the Studio put your film back to how it was right before.";
   });
 }
 
@@ -1125,6 +1311,9 @@ export async function restoreFilmVersion(
       throw new FilmVersionError(404, "not_found", `Saved version "${versionId}" was not found.`);
     }
 
+    // Verify target version's manifests and every stored file SHA-256 BEFORE creating a safety checkpoint or touching live files.
+    verifyVersionIntegrity(targetDir, blobsDirOf(pkgDir), targetMeta);
+
     // Check baseRev BEFORE creating the safety checkpoint so a stale click writes nothing.
     const currentStored = readStoredFilm(slug);
     if (!currentStored) {
@@ -1147,6 +1336,7 @@ export async function restoreFilmVersion(
         reason: `Before going back to ${targetMeta.name}`,
         skipIfUnchanged: false,
         allowDuringBusy: true,
+        protectedIds: new Set([versionId]),
         storage: options.storage,
         thumbBytes: safetyThumb,
         shortThumbBytes: safetyShortThumb,
@@ -1168,6 +1358,7 @@ export async function restoreFilmVersion(
       storage: options.storage,
       rebuildSvgSources: options.rebuildSvgSources,
       onHalfwayBeforeSwap: options.onHalfwayBeforeSwap,
+      simulateCrashWithoutRollback: options.simulateCrashWithoutRollback,
     });
 
     const metas = readAllMetas(pkgDir);
