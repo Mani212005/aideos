@@ -45,7 +45,7 @@ CHROME_PID=$!
 node - <<'EOF'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitCdp() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 80; i++) {
     try {
       const res = await fetch("http://127.0.0.1:9233/json/list");
       const list = await res.json();
