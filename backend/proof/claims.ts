@@ -1,6 +1,7 @@
 /**
  * File Description: Verify the independent reel's factual claims against its long film through production planning.
  * Inputs and outputs: Matching and changed manifests -> accepted plan or the named unverified claim.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

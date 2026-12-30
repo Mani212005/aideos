@@ -1,6 +1,7 @@
 /**
  * File Description: Reconcile successful observations with the public inputs and the engine schema.
  * Inputs and outputs: Stored fixture emissions, decoded samples and demonstrated input keys -> named missing proofs.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

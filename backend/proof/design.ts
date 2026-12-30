@@ -1,6 +1,7 @@
 /**
  * File Description: Rebuild a fixture through the public design compiler before reading its stored film.
  * Inputs and outputs: A silent fixture and the authored effects or cuts -> a checked design build.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

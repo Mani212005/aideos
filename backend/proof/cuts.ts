@@ -1,6 +1,7 @@
 /**
  * File Description: Generate disjoint camera cut windows, varying one input per window.
  * Inputs and outputs: Typed moves and their alternatives -> two cut lists and the frames to compare.
+ * Used by: backend/proof/pictures.ts.
  */
 import type { Film } from "../../src/dl/schema";
 import { cutSchema } from "../../src/dl/cameraCuts";

@@ -1,6 +1,7 @@
 /**
  * File Description: Compare the Studio Cinema frame with a complete, short Cinema export using the selected finish.
  * Inputs and outputs: Channel approval and manifest overrides -> matching frames for each finish.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

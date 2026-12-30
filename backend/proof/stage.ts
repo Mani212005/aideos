@@ -1,6 +1,7 @@
 /**
  * File Description: A small stage of individually moving props, shared by design and film proofs.
  * Inputs and outputs: A stored scene and a treatment -> positioned props and the matching design input.
+ * Used by: backend/proof/pictures.ts.
  */
 import type { Film } from "../../src/dl/schema";
 import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";

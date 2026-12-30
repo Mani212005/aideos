@@ -1,6 +1,7 @@
 /**
  * File Description: Isolate picture placement tracks and element clips in separate screen regions.
  * Inputs and outputs: One pinned test picture -> a grid with one animated property per copy.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

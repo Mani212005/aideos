@@ -1,6 +1,7 @@
 /**
  * File Description: Read a saved two-colour frame under every retired render document header.
  * Inputs and outputs: Old render documents -> exact native RGB pixels and covered version literals.
+ * Used by: backend/proof/coverage.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

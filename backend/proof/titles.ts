@@ -1,6 +1,7 @@
 /**
  * File Description: Isolated title settings drawn together on a four-column grid.
  * Inputs and outputs: One mutation per cell -> paired titles and the exact screen region and IR expected for each.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import { glyphTrackSchema, keyframeSchema } from "../../src/dl/filmEffects";

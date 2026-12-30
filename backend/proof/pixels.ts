@@ -1,6 +1,7 @@
 /**
  * File Description: Downsample a lossless frame or decoded MP4 to the same RGB grid.
  * Used by: Canvas and Cinema comparisons.
+ * Inputs and outputs: PNG or MP4 bytes -> RGB frames and mean absolute error.
  */
 import assert from "node:assert/strict";
 import { execFileSyncBounded } from "../proc";

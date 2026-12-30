@@ -1,6 +1,7 @@
 /**
  * File Description: Lists the input obligations of the public documents and each version of the native render format.
  * Used by: the format proof runner.
+ * Inputs and outputs: Public Zod schemas and optional documents -> required or observed paths.
  */
 import { z } from "zod";
 import { filmSchema } from "../../src/dl/schema";

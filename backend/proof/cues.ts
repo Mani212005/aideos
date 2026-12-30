@@ -1,6 +1,7 @@
 /**
  * File Description: Resolve each Cinema cue at each consuming field on the cumulative frame clock.
  * Inputs and outputs: A saved manifest and repeated spoken phrases -> exact frame numbers or named broken references.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

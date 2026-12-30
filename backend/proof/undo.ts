@@ -1,6 +1,7 @@
 /**
  * File Description: Exercise recorded timing changes through the film and Cinema undo readers.
  * Inputs and outputs: An untouched change and a later edit -> restored timing or preserved edit.
+ * Used by: backend/proof/pictures.ts.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

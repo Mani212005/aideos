@@ -1,6 +1,7 @@
 /**
  * File Description: Draws paired stored films with Studio and decodes the same frame from a native MP4.
  * Inputs and outputs: Fixture mutations and predicted IR values -> picture differences or a named failure.
+ * Used by: The film and engine proof command.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
