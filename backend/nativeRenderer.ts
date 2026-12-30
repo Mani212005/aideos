@@ -181,11 +181,33 @@ export function probeImage(repoRelative: string): ImageProbe {
   return { sha256: sha256Hex(bytes), facts: imageFacts(bytes) };
 }
 
+/**
+ * Every value read outside `film.json` (channel profiles, package approval record, delivery defaults)
+ * that affects an emitted Render IR. Export (`emitFilmIr`) and Studio preview (`previewEngine.ts`)
+ * both read this single object so preview caches stay in lockstep with export without manual refresh.
+ */
+export interface ExternalEmitInputs {
+  endCardHandle: string;
+}
+
+/** Reads every external input outside `film.json` that `emitFilmIr` depends on for `film`. */
+export function readExternalEmitInputs(film: Pick<Film, "id">): ExternalEmitInputs {
+  return {
+    endCardHandle: endCardHandle(film.id),
+  };
+}
+
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
-export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
+export function emitFilmIr(
+  film: Film,
+  format: NativeFormat,
+  binary = nativeRendererBinary(),
+  options: { showRail?: boolean; external?: ExternalEmitInputs } = {},
+): EmitResult {
   const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage });
+  const external = options.external ?? readExternalEmitInputs(film);
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: external.endCardHandle, probeFootage, probeImage });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

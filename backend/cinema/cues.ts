@@ -191,6 +191,24 @@ function findPhraseTiming(
   );
 }
 
+// Describes a cue reference in plain words for resolution errors.
+function describeCue(cue: CueRef): string {
+  switch (cue.kind) {
+    case "time":
+      return `time ${cue.sec}s`;
+    case "beat":
+      return `beat ${cue.beat}`;
+    case "word":
+      return `word "${cue.word}"`;
+    case "phrase":
+      return `phrase "${cue.phrase}"`;
+    case "shotStart":
+    case "shotEnd":
+    case "afterShot":
+      return `${cue.kind} "${cue.shotId}"`;
+  }
+}
+
 // Resolves a single CueRef into seconds, consulting already-resolved shot boundaries when needed.
 function resolveCueSeconds(
   cue: CueRef,
@@ -237,10 +255,93 @@ function computeTimelineEndSec(
   return Math.max(lastWordEnd + manifest.tailPadSec, maxExplicit);
 }
 
+/** Describes an unresolved explicit shot `endCue` (pointing to a missing shot or forming a cycle). */
+export interface UnresolvedEndCue {
+  shotId: string;
+  cue: CueRef;
+  key: string;
+  message: string;
+}
+
+/**
+ * Finds explicit shot `endCue` references that cannot resolve because they point to a missing or circular shot id.
+ * Runs purely on manifest shot references without needing word timings so write paths can refuse newly broken end cues.
+ */
+export function unresolvedShotEndCues(manifest: CinemaManifest): UnresolvedEndCue[] {
+  const shotStarts = new Set<string>();
+  const shotEnds = new Set<string>();
+  const resolved = (cue: CueRef): boolean => {
+    switch (cue.kind) {
+      case "time":
+      case "beat":
+      case "word":
+      case "phrase":
+        return true;
+      case "shotStart":
+        return shotStarts.has(cue.shotId);
+      case "shotEnd":
+      case "afterShot":
+        return shotEnds.has(cue.shotId);
+    }
+  };
+  const maxPasses = manifest.shots.length * 3 + 4;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let progressed = false;
+    for (let i = 0; i < manifest.shots.length; i++) {
+      const shot = manifest.shots[i];
+      if (!shotStarts.has(shot.id) && resolved(shot.startCue)) {
+        shotStarts.add(shot.id);
+        progressed = true;
+      }
+      if (!shotEnds.has(shot.id) && shot.endCue && resolved(shot.endCue)) {
+        shotEnds.add(shot.id);
+        progressed = true;
+      }
+      if (!shotEnds.has(shot.id) && !shot.endCue && i + 1 < manifest.shots.length) {
+        if (shotStarts.has(manifest.shots[i + 1].id)) {
+          shotEnds.add(shot.id);
+          progressed = true;
+        }
+      }
+    }
+    if (!progressed) break;
+  }
+  const problems: UnresolvedEndCue[] = [];
+  for (const shot of manifest.shots) {
+    if (shot.endCue && !shotEnds.has(shot.id)) {
+      const cueText = describeCue(shot.endCue);
+      problems.push({
+        shotId: shot.id,
+        cue: shot.endCue,
+        key: `cinema-end-cue:${shot.id}:${cueText}`,
+        message: `Could not resolve endCue (${cueText}) for shot "${shot.id}" (missing or circular shot reference).`,
+      });
+    }
+  }
+  return problems;
+}
+
+/** Returns refusal messages for unresolved shot `endCue`s introduced by `next` relative to `previous` (all when `previous` is null). */
+export function newUnresolvedShotEndCues(next: CinemaManifest, previous: CinemaManifest | null): string[] {
+  const problems = unresolvedShotEndCues(next);
+  if (problems.length === 0) return [];
+  if (!previous) return [...new Set(problems.map((p) => p.message))];
+  const existing = new Map<string, number>();
+  for (const p of unresolvedShotEndCues(previous)) existing.set(p.key, (existing.get(p.key) ?? 0) + 1);
+  const introduced: string[] = [];
+  for (const p of problems) {
+    const left = existing.get(p.key) ?? 0;
+    if (left > 0) existing.set(p.key, left - 1);
+    else introduced.push(p.message);
+  }
+  return [...new Set(introduced)];
+}
+
 // Resolves a validated CinemaManifest and word timings into exact half-open frame intervals and cue maps.
 export function resolveCinemaTimeline(
   manifest: CinemaManifest,
   wordsInput: readonly TimedWord[],
+  options?: { onNotice?: (notice: string) => void; strictEndCues?: boolean },
 ): ResolvedCinemaTimeline {
   const fps = manifest.fps;
   const sampleRate = manifest.sampleRate;
@@ -284,7 +385,16 @@ export function resolveCinemaTimeline(
 
   for (const shot of manifest.shots) {
     if (!shotStarts.has(shot.id)) {
-      throw new Error(`Could not resolve startCue for shot "${shot.id}" (possible circular shot reference).`);
+      throw new Error(`Could not resolve startCue (${describeCue(shot.startCue)}) for shot "${shot.id}" (missing or circular shot reference).`);
+    }
+    if (shot.endCue && !shotEnds.has(shot.id)) {
+      const cueText = describeCue(shot.endCue);
+      if (options?.strictEndCues) {
+        throw new Error(`Could not resolve endCue (${cueText}) for shot "${shot.id}" (missing or circular shot reference).`);
+      }
+      const notice = `Shot "${shot.id}" has unresolved endCue (${cueText}); keeping the next shot's start as its end.`;
+      if (options?.onNotice) options.onNotice(notice);
+      else console.warn(notice);
     }
   }
 
