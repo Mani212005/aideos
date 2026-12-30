@@ -238,6 +238,7 @@ function withOldTimesMoved(current: Scene, old: Scene, moved: Scene): Scene {
     durationFrames: moved.durationFrames, audioDurationMs: moved.audioDurationMs,
     ...(sameValue(current.camera, old.camera) && moved.camera ? { camera: moved.camera } : {}),
     ...(sameValue(current.treatments, old.treatments) && moved.treatments ? { treatments: moved.treatments } : {}),
+    ...(sameValue(current.stageObjects, old.stageObjects) && moved.stageObjects ? { stageObjects: moved.stageObjects } : {}),
     background: asset(current.background), props: current.props.map(asset),
   };
 }

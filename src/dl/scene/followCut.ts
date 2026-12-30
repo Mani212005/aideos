@@ -10,7 +10,7 @@ import { isVoiceoverClip, type ArtworkBeforeCut, type Film } from "../schema";
 import { computeShotStartTimes, getShotDuration } from "../shotTiming";
 import { CAMERA_PAN_ACCEL_CEILING, CAMERA_PAN_CEILING, CAMERA_ZOOM_STEP_CEILING } from "./cameraTrack";
 import { propertySlots, type SvgAnimationClip } from "./svgAnimation";
-import type { CameraKeyframe, EnvironmentAsset, Keyframe, Scene } from "./types";
+import type { CameraKeyframe, EnvironmentAsset, Keyframe, Scene, StageObject, StageObjectMotionClip } from "./types";
 import { splitOrigin } from "../validateLayeredFilm";
 
 /** Says which part of a recording or of a scene plays at which time of the film. */
@@ -220,13 +220,68 @@ const trackRule = (fps: number): KeyRule<Keyframe> => ({
   between: (a, b, part) => ({ ...b, value: mix(a.value, b.value, part) }),
 });
 
-/** Moves the artwork, the camera and the treatments of a scene to new times. `end` is the length of the film after, in frames. */
+/** One 3D object's motion while it is being placed. */
+interface PlacedStageMotion { clip: StageObjectMotionClip; start: number; length: number; still: boolean; from: number; dropped: boolean }
+
+// Places the motion clips of one 3D stage object with the same rule as SVG motions: an accent keeps its length
+// where there is room, two clips on the same property never overlap, a motion past the end stays still inside
+// the film, and one undone inside a removed stretch collapses into the motion after it.
+function placeStageObjectMotions(
+  clips: readonly StageObjectMotionClip[],
+  frameAt: (frame: number, side: Side) => number,
+  end: number,
+  fps: number,
+): StageObjectMotionClip[] {
+  const accent = Math.round(ACCENT_SEC * fps);
+  const nextByProperty = new Map<StageObjectMotionClip["property"], PlacedStageMotion>();
+  const placed = new Map<StageObjectMotionClip, PlacedStageMotion>();
+  for (const clip of [...clips].sort((a, b) => b.startFrame - a.startFrame)) {
+    const start = Math.max(0, frameAt(clip.startFrame, "start"));
+    const spoken = frameAt(clip.startFrame + clip.durationFrames, "end") - start;
+    const motion: PlacedStageMotion = {
+      clip,
+      start,
+      length: clip.durationFrames <= accent ? clip.durationFrames : Math.max(accent, spoken),
+      still: false,
+      from: clip.from,
+      dropped: false,
+    };
+    if (start >= end) Object.assign(motion, { start: end - 1, length: 1, still: true });
+    const after = nextByProperty.get(clip.property);
+    const room = Math.min(end, after?.start ?? end) - motion.start;
+    if (room < 1) {
+      if (after) after.from = clip.from;
+      motion.dropped = true;
+    } else {
+      motion.length = Math.max(1, Math.min(motion.length, room));
+      nextByProperty.set(clip.property, motion);
+    }
+    placed.set(clip, motion);
+  }
+  return clips.flatMap((clip) => {
+    const motion = placed.get(clip)!;
+    if (motion.dropped) return [];
+    return [{
+      ...clip,
+      from: motion.from,
+      to: motion.still ? motion.from : clip.to,
+      startFrame: motion.start,
+      durationFrames: motion.length,
+    }];
+  });
+}
+
+/** Moves the artwork, the camera, 3D stage objects and the treatments of a scene to new times. `end` is the length of the film after, in frames. */
 function placeScene(scene: Scene, map: TimeMap, end: number): Scene {
   const frameAt = (frame: number, side: Side) => Math.min(end, Math.round(map.to(frame / scene.fps, side) * scene.fps));
   const asset = (one: EnvironmentAsset): EnvironmentAsset => ({
     ...one,
     ...(one.tracks ? { tracks: one.tracks.map((track) => ({ ...track, keyframes: placeKeys(track.keyframes, frameAt, end, trackRule(scene.fps)) })) } : {}),
     ...(one.animation ? { animation: { ...one.animation, clips: placeMotions(one.animation.clips, frameAt, end, scene.fps) } } : {}),
+  });
+  const stageObject = (obj: StageObject): StageObject => ({
+    ...obj,
+    ...(obj.motion ? { motion: placeStageObjectMotions(obj.motion, frameAt, end, scene.fps) } : {}),
   });
   let free = 0;
   const treatments = scene.treatments?.map((span) => ({ ...span, startFrame: frameAt(span.startFrame, "start"), endFrame: frameAt(span.endFrame, "end") }))
@@ -243,6 +298,7 @@ function placeScene(scene: Scene, map: TimeMap, end: number): Scene {
     audioDurationMs: Math.round((end / scene.fps) * 1000),
     ...(scene.camera ? { camera: { ...scene.camera, keyframes: placeKeys(scene.camera.keyframes, frameAt, end, cameraRule(scene)) } } : {}),
     ...(treatments ? { treatments } : {}),
+    ...(scene.stageObjects ? { stageObjects: scene.stageObjects.map(stageObject) } : {}),
     background: asset(scene.background),
     props: scene.props.map(asset),
   };

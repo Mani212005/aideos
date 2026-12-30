@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
 import type { LayeredFilm } from "../src/dl/layeredSchema";
-import { clockOf, timeMap } from "../src/dl/scene/followCut";
+import { clockOf, followCut, timeMap } from "../src/dl/scene/followCut";
 import type { SvgAnimationClip } from "../src/dl/scene/svgAnimation";
 import { validateScene } from "../src/dl/scene/validateScene";
 import { parseFilm, type Film } from "../src/dl/schema";
@@ -261,4 +261,96 @@ test("music and effects of a new design play at the times of the cut film", () =
   assert.deepEqual(clashes, []);
   assert.deepEqual([built.soundtrack!.sections.map(({ from, to }) => [from, to]), built.soundtrack!.sfx.map((one) => one.timeSec)], [[[3, 10]], [7]]);
   assert.equal(built.audioClips?.some((one) => one.channel === "music"), false, "the pieces of the old music are gone");
+});
+
+test("3D stage object motions move with cuts, preserve undo across later edits, and stay valid at the end", () => {
+  const base = smallFilm([], [[0, 1], [120, 1.2], [359, 1.2]]);
+  const threeFilm = parseFilm({
+    ...base,
+    voiceover: undefined,
+    production: { ...base.production, voice: "off", timeSource: { kind: "shots", seconds: [3, 3, 3, 3] } },
+    captions: "WEBVTT\n\n00:00:04.000 --> 00:00:05.000\nBox spins now",
+    scene: {
+      ...base.scene!,
+      renderer: "three",
+      treatment: "cel-v1",
+      sceneSize: { w: 1920, h: 1920 },
+      props: base.scene!.props.map((p) => ({ ...p, plane: "foreground" })),
+      stageObjects: [{
+        id: "hero-box",
+        shape: "box",
+        size: [200, 200, 200],
+        color: "#e63946",
+        position: { x: 960, y: 960, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+        motion: [
+          { property: "rotateZ", from: 0, to: 90, startFrame: 120, durationFrames: 80 },
+          { property: "scale", from: 1, to: 1.5, startFrame: 320, durationFrames: 30 },
+        ],
+      }],
+    },
+  });
+
+  // Shorten shot 1 from 3s to 2s: camera key, caption and 3D rotateZ all move by 1s (30 frames).
+  const shortened = followCut(threeFilm, {
+    ...threeFilm,
+    shots: [{ ...threeFilm.shots[0], dur: 2 }, ...threeFilm.shots.slice(1)],
+  });
+  assert.equal(shortened.scene!.camera!.keyframes[1].frame, 90);
+  assert.equal(shortened.captions, "WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nBox spins now");
+  assert.deepEqual(
+    shortened.scene!.stageObjects![0].motion!.map((m) => [m.property, m.startFrame, m.durationFrames]),
+    [["rotateZ", 90, 80], ["scale", 290, 30]],
+  );
+  assert.deepEqual(validateScene(shortened.scene!).errors, []);
+
+  // A second cut (shortening the last shot past the tail scale motion) composes cleanly from uncut artwork and keeps scale valid.
+  const cutEnd = followCut(shortened, {
+    ...shortened,
+    shots: [...shortened.shots.slice(0, 3), { ...shortened.shots[3], dur: 1 }],
+  });
+  assert.deepEqual(cutEnd.artworkBeforeCut, shortened.artworkBeforeCut, "second cut still places from uncut artwork");
+  assert.equal(cutEnd.scene!.stageObjects![0].motion![0].startFrame, 90);
+  const tailScale = cutEnd.scene!.stageObjects![0].motion![1];
+  assert.ok(tailScale.startFrame < cutEnd.scene!.durationFrames && tailScale.from > 0 && tailScale.to > 0);
+  assert.deepEqual(validateScene(cutEnd.scene!).errors, []);
+
+  // Restoring the original shot lengths brings stageObjects back byte for byte and clears artworkBeforeCut.
+  const restored = followCut(cutEnd, { ...cutEnd, shots: threeFilm.shots });
+  assert.equal(JSON.stringify(restored.scene), JSON.stringify(threeFilm.scene));
+  assert.equal(restored.artworkBeforeCut, undefined);
+
+  // Hand-editing a 3D motion after a cut stays as the new baseline for the next cut.
+  const handEdited = parseFilm(JSON.parse(JSON.stringify(shortened)));
+  handEdited.scene!.stageObjects![0].motion![0].startFrame = 105;
+  const afterHandCut = followCut(handEdited, {
+    ...handEdited,
+    shots: [{ ...handEdited.shots[0], dur: 1 }, ...handEdited.shots.slice(1)],
+  });
+  assert.equal(afterHandCut.scene!.stageObjects![0].motion![0].startFrame, 75);
+
+  // An in-and-out 3D motion pair wholly inside a removed stretch collapses cleanly without a phantom flash.
+  const withPair = parseFilm({
+    ...threeFilm,
+    scene: {
+      ...threeFilm.scene!,
+      stageObjects: [{
+        ...threeFilm.scene!.stageObjects![0],
+        motion: [
+          { property: "rotateZ", from: 0, to: 45, startFrame: 125, durationFrames: 10 },
+          { property: "rotateZ", from: 45, to: 0, startFrame: 150, durationFrames: 10 },
+        ],
+      }],
+    },
+  });
+  const pairCut = followCut(withPair, {
+    ...withPair,
+    shots: [withPair.shots[0], { ...withPair.shots[1], dur: 1 }, ...withPair.shots.slice(2)],
+  });
+  assert.equal(pairCut.scene!.stageObjects![0].motion!.length, 1);
+  assert.deepEqual(
+    [pairCut.scene!.stageObjects![0].motion![0].from, pairCut.scene!.stageObjects![0].motion![0].to],
+    [0, 0],
+  );
+  assert.deepEqual(validateScene(pairCut.scene!).errors, []);
 });
