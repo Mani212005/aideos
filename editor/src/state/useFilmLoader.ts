@@ -82,6 +82,7 @@ export function useFilmLoader({
 }: UseFilmLoaderInput) {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const loadSeq = useRef(0);
+  const initialLoadDone = useRef(false);
   const onActiveFilmRemovedRef = useRef(onActiveFilmRemoved);
   onActiveFilmRemovedRef.current = onActiveFilmRemoved;
 
@@ -148,6 +149,8 @@ export function useFilmLoader({
   /** Applies an authoritative film list after a delete, restore or reconnect, switching away cleanly if the open film disappeared. */
   const syncFilmList = useCallback(
     async (nextIds: string[], opts: { deletedId?: string; restoredId?: string } = {}): Promise<void> => {
+      // Never race the initial mount restore (which resolves ?film=, localStorage and /api/active-film).
+      if (!initialLoadDone.current) return;
       setFilmIds(nextIds);
       const { deletedId, restoredId } = opts;
       if (deletedId) {
@@ -249,7 +252,10 @@ export function useFilmLoader({
         if (err instanceof FilmReadError) notify("danger", `Could not open ${err.filmId}: ${err.message}`);
         else console.warn("[Studio] Could not restore the project", err);
       } finally {
-        if (live && !opened) dispatchSync({ type: "load_failed", seq });
+        if (live) {
+          initialLoadDone.current = true;
+          if (!opened) dispatchSync({ type: "load_failed", seq });
+        }
       }
     })();
     return () => {
