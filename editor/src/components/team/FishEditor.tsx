@@ -30,7 +30,7 @@ export interface FishEditorProps {
   team: Team | null;
   connections: readonly Connection[];
   originRect: DOMRect | null;
-  onSeat: (next: Seat) => Promise<void>;
+  onSeat: (next: Seat) => Promise<boolean>;
   makerActions: MakerActions;
 }
 
@@ -46,14 +46,14 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
 
   const activeSeat = pendingSeat ?? seat;
 
-  // Applies a seat change optimistically and serializes saves so rapid + / - clicks never drop or reorder.
+  // Applies a seat change optimistically and serializes saves so rapid model + depth clicks never drop, reorder, or read stale props before React commits.
   const applySeat = (next: Seat) => {
     const seq = ++saveSeqRef.current;
     pendingRef.current = next;
     setPendingSeat(next);
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      await onSeat(next);
-      if (saveSeqRef.current === seq) {
+      const ok = await onSeat(next);
+      if (!ok && saveSeqRef.current === seq) {
         pendingRef.current = null;
         setPendingSeat(null);
       }

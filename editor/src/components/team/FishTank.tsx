@@ -156,10 +156,11 @@ export function FishTank({
     }
   };
 
-  const saveSeat = async (next: Seat) => {
+  const saveSeat = async (next: Seat): Promise<boolean> => {
     setSeatProblem(null);
     const refusal = solo ? await onSoloSeat(next) : await onTeamSeat(editingJob, next);
     setSeatProblem(refusal);
+    return refusal === null;
   };
 
   const editedSeat: Seat = solo
