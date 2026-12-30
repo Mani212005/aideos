@@ -19,11 +19,19 @@ The free plan sleeps after 15 minutes without a visitor and needs about 50 secon
 
 ## 2. The front page and the Studio on Cloudflare
 
-`deploy/wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
-front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `deploy/cloudflare/worker.ts`, which
-passes backend paths to Render and answers page addresses with the Studio page (under `/studio`) or the front page.
+`deploy/wrangler.jsonc` describes one Worker named `aideos`. It binds the custom domain `aideos.dev` while keeping `workers_dev` and pull-request previews active so old addresses keep working. Cloudflare serves the files of `editor/front/dist` itself: the
+front page build puts itself and the built Studio (`editor/dist`) there, including the unhashed link-preview image at `/og.jpg` (from `public/og.jpg`, 1200x630, under 300 KB). Any other path runs `deploy/cloudflare/worker.ts`, which
+passes backend paths to Render, returns 404 for missing file paths, and answers page addresses with the Studio page (under `/studio`) or the front page.
 The Worker decides nothing about access: the backend does (see [Studio API access](#studio-api-access)). Set your Render
 address in `BACKEND_ORIGIN` in `deploy/cloudflare/worker.ts`.
+
+### Forwarding `www.aideos.dev`
+
+Static files such as `/` are served straight from Cloudflare assets without running `deploy/cloudflare/worker.ts`, and forcing every request through the site Worker would spend free quota. A separate tiny Worker named `aideos-www` (`deploy/wrangler.www.jsonc`, `deploy/cloudflare/www.ts`) binds the custom domain `www.aideos.dev` with `workers_dev` and `preview_urls` off, and answers every request with a permanent 301 redirect to `https://aideos.dev` keeping the path and query string.
+
+### Link previews
+
+Both the front page (`https://aideos.dev/`) and the Studio page (`https://aideos.dev/studio/`) declare `og:image` and `twitter:image` at the stable URL `https://aideos.dev/og.jpg` with `summary_large_image` cards, width, height and alt text. Each page declares its own title, `og:url` and canonical address.
 
 ### By hand
 
@@ -34,6 +42,7 @@ npx wrangler@4.172.1 whoami
 npm --prefix editor run build
 npm --prefix editor run build:front
 npx wrangler@4.172.1 deploy --config deploy/wrangler.jsonc
+npx wrangler@4.172.1 deploy --config deploy/wrangler.www.jsonc
 ```
 
 ### From GitHub
