@@ -44,7 +44,7 @@ function frameOf(film: Film, scene: string | undefined): number | null {
 const digest = (text: string) => sha256Hex(text).slice(0, 32);
 
 /** Folders of a package that no picture is drawn from. */
-const NOT_DRAWN = new Set(["renders", "chat"]);
+const NOT_DRAWN = new Set(["renders", "chat", "versions"]);
 
 // What a package holds to draw from. A drawing or a clip can change while film.json does not, so the revision alone is not enough.
 function packageStamp(dir: string): string {

@@ -112,6 +112,13 @@ export function handleTraceRoute(req: IncomingMessage, res: ServerResponse, url:
       writeEvent(`event: films_changed\ndata: ${JSON.stringify(change)}\n\n`);
     });
 
+    // Subscribe to saved-versions changes so multiple open tabs stay in sync immediately
+    const unsubscribeVersions = traceBus.onVersionsChange((change) => {
+      if (!filmId || change.filmId === filmId) {
+        writeEvent(`event: versions_changed\ndata: ${JSON.stringify(change)}\n\n`);
+      }
+    });
+
     // Keep connection alive with periodic heartbeat
     const heartbeat = setInterval(() => {
       writeEvent(': heartbeat\n\n');
@@ -122,6 +129,7 @@ export function handleTraceRoute(req: IncomingMessage, res: ServerResponse, url:
       unsubscribe();
       unsubscribeFilm();
       unsubscribeList();
+      unsubscribeVersions();
     });
     return true;
   }

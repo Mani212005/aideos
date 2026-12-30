@@ -8,6 +8,7 @@
 
 import type { Film } from "../../src/dl/schema";
 import { withoutBeatTiming } from "../beatTiming/record";
+import { autoCheckpointFilm } from "../filmVersions/store";
 import { BEFORE_REBUILD, readPackageFilm, remakeFilm } from "./filmStore";
 
 /** Inputs for remaking a film during the look or design stage while keeping existing sound and edits. */
@@ -51,6 +52,9 @@ export function remakeStageFilm(input: RemakeStageFilmInput): RemakeStageFilmRes
   // The Booth already versioned this WAV when the owner attached it. Recompiling its script keeps that cache key.
   if (ownRecording && existing?.voiceover?.version && film.voiceover?.src === existing.voiceover.src) {
     film.voiceover.version = existing.voiceover.version;
+  }
+  if (existing) {
+    autoCheckpointFilm(slug, "Before rebuild");
   }
   const made = remakeFilm(slug, film);
   if (made.kept.length > 0) onProgress(`kept what was edited in the film: ${made.kept.join(", ")}`);

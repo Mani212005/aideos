@@ -14,6 +14,7 @@ import { isNarrationDeliveryError, type ProduceAudioResult, publishAssembledNarr
 import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
 import { drawnShortMismatch, keepOwnRecording, materializeShortFilm } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
+import { autoCheckpointFilm } from "../../filmVersions/store";
 import { holdVoice } from "../../voiceVersions";
 import { ownVoiceState } from "../../ownVoice";
 import { readReelFilm } from "../../reelCut/store";
@@ -288,7 +289,10 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     backend: { name: narratingVoiceKey(lineResult.lines, cacheVoiceKey), voice: resolvedVcdVoiceId, speed: undefined },
     stretch: 1,
     lineCounts: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-    beforeReplacing: () => keepOwnRecording(pkgDir, format === "reel" ? "short" : "long"),
+    beforeReplacing: () => {
+      autoCheckpointFilm(projectId, format === "reel" ? "Before new Short voice" : "Before new voice");
+      keepOwnRecording(pkgDir, format === "reel" ? "short" : "long");
+    },
   });
   const narrationChecks = { cleanup: record.cleanup, flowCheck: record.flowCheck, pronunciationCheck: record.pronunciationCheck };
   console.log(`[TTS] voice cleanup: ${narrationChecks.cleanup.summary}`);
