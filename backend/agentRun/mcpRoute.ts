@@ -16,8 +16,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createChatMcpServer, FILM_ARGUMENTS } from "../mcp/chatTools";
 import { createMcpServer } from "../mcp/server";
-import { createJobMcpServer, type RunningTeam } from "../team/jobTools";
+import { createJobMcpServer, createSwimReviewMcpServer, type RunningTeam } from "../team/jobTools";
 import { teamRunner } from "../team/studioTeam";
+import { testSwimRunner } from "../filmCheck/testSwimRunner";
 import { hasProxyForwardingHeaders, isLoopbackIp } from "../studioApiGuard";
 import { readJsonBody } from "../studioRequest";
 import type { AgentRunner } from "./runner";
@@ -62,7 +63,13 @@ function refuse(res: ServerResponse, status: number, error: string): void {
 }
 
 /** Serves one MCP request from an agent on this machine. */
-export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse, runner: AgentRunner, team: () => RunningTeam = teamRunner): Promise<void> {
+export async function handleMcpRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runner: AgentRunner,
+  team: () => RunningTeam = teamRunner,
+  isSwimReviewing: (filmId: string) => boolean = (filmId) => testSwimRunner().isAgentReviewing(filmId),
+): Promise<void> {
   if (!isSameMachineAgentRequest(req)) {
     return refuse(res, 403, "the aideos MCP endpoint serves only coding agents on the studio's own machine");
   }
@@ -78,6 +85,10 @@ export async function handleMcpRequest(req: IncomingMessage, res: ServerResponse
   if (work !== null) {
     const tools = createJobMcpServer(work, team());
     return tools ? serve(req, res, body, tools) : refuse(res, 403, "this work is over");
+  }
+  const swim = asked.get("swim");
+  if (swim !== null) {
+    return isSwimReviewing(swim) ? serve(req, res, body, createSwimReviewMcpServer(swim)) : refuse(res, 403, "this test swim review is over");
   }
   const call = describeToolCall(body);
   if (call) runner.recordToolCall(call);

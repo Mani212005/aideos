@@ -5,13 +5,20 @@
  */
 
 import type { FormatRoundRecord } from "../allCheck/types";
+import type { WorkerProgress } from "./testSwimTypes";
 
 /** Starts every line that is meant for the Studio; tools may write other lines. */
 export const MARK = "@film-check ";
 /** One picture with moments of the drawn film, in order and evenly spread. */
 export const SHEET = "stills.jpg";
+/** Folder inside the check directory where failed evidence stills are kept after the temp MP4 is deleted. */
+export const EVIDENCE_DIR = "evidence";
 /** How many moments it shows. */
 export const MOMENTS = 24;
 
-/** One line: how far it is, how it ended, or why it broke off. */
-export type WorkerLine = { percent: number } | { record: FormatRoundRecord; durationSec: number } | { error: string };
+/** One line: how far it is, a structured milestone, how it ended, or why it broke off. */
+export type WorkerLine =
+  | { percent: number }
+  | { progress: WorkerProgress }
+  | { record: FormatRoundRecord; durationSec: number; mp4Hash?: string }
+  | { error: string };

@@ -246,3 +246,25 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   if (missing.size > 0) throw new Error(`no such tools for the job ${work.job}: ${[...missing].join(", ")}`);
   return server;
 }
+
+/** Read-only tools exposed to the Test Swim stills reviewer: inspection only, never any file or film edit tool. */
+const SWIM_REVIEW_TOOLS = new Set(["aideos_read_file", "aideos_find_in_file", "aideos_look_at_film", "aideos_edit_context"]);
+
+/** Builds a strictly read-only MCP server scoped to one film for the Test Swim stills reviewer. */
+export function createSwimReviewMcpServer(film: string): McpServer {
+  const server = new McpServer({ name: "aideos", version: "1.0.0" }, { instructions: "Read-only inspection tools for the Test Swim stills check of one film." });
+  const register = server.registerTool.bind(server) as (name: string, config: { inputSchema?: object }, run: ToolRun) => unknown;
+  server.registerTool = ((name: string, config: { inputSchema?: object }, run: ToolRun) => {
+    if (!SWIM_REVIEW_TOOLS.has(name)) return undefined;
+    const names = FILM_ARGUMENTS.filter((argument) => argument in (config.inputSchema ?? {}));
+    return register(name, config, async (args, extra) => {
+      const other = names.find((argument) => args[argument] !== film);
+      if (other) return reply(`This Test Swim review is read-only for "${film}"; you may not read "${String(args[other])}".`, true);
+      return run(args, extra);
+    });
+  }) as McpServer["registerTool"];
+  registerDesignTools(server, { maxReadBytes: MAX_FIND_BYTES });
+  registerFilmFileTools(server);
+  registerEditTools(server);
+  return server;
+}

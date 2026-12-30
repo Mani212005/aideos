@@ -77,10 +77,10 @@ test("owner decision 2026-12-27: long and tight pauses re-time only the silences
 });
 
 test("owner decision 2026-12-27: the Cinema brief names the pauses only when the film has them", () => {
-  const withLong = fs.readFileSync(cinemaBrief(path.join(scratch, "long"), ["reel"], undefined, { pauses: "long" }), "utf8");
+  const withLong = fs.readFileSync(cinemaBrief(path.join(scratch, "long"), ["reel"], { pauses: "long" }), "utf8");
   assert.match(withLong, /pauses are fixed at long: each pause of 0.28 s or more becomes a 0.55 s rest, and each sentence end a 1.35 s rest/);
-  const asSpoken = fs.readFileSync(cinemaBrief(path.join(scratch, "spoken"), ["reel"], undefined, { pauses: "as-spoken" }), "utf8");
+  const asSpoken = fs.readFileSync(cinemaBrief(path.join(scratch, "spoken"), ["reel"], { pauses: "as-spoken" }), "utf8");
   assert.match(asSpoken, /keeps the narration's pauses as spoken/);
-  const without = fs.readFileSync(cinemaBrief(path.join(scratch, "without"), ["reel"], undefined, {}), "utf8");
+  const without = fs.readFileSync(cinemaBrief(path.join(scratch, "without"), ["reel"], {}), "utf8");
   assert.doesNotMatch(without, /pauses are fixed|pauses as spoken/);
 });

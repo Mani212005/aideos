@@ -39,6 +39,7 @@ const SAFE_HTTP_METHODS = new Set(["GET", "HEAD"]);
 const ACCEPTANCE_ROUTE = /^\/api\/acceptance\/[a-z0-9-]+$/;
 const REEL_ROUTE = /^\/api\/reel\/[a-z0-9-]+$/;
 const EXPORT_ROUTE = /^\/api\/export(?:\/[a-z0-9-]+\/cancel)?$/;
+const TEST_SWIM_ROUTE = /^\/api\/test-swim\/[a-z0-9-]+(?:\/stop)?$/;
 /** The native preview's POST routes: they spend CPU and temp disk (they emit a film, stage a temporary render package and load it into the native worker) and write nothing the owner keeps. */
 const PREVIEW_POST_ROUTES = new Set(["/api/preview/session", "/api/preview/caption-widths"]);
 
@@ -304,6 +305,9 @@ function localGuardMessage(pathname: string, method = ""): string {
   }
   if (EXPORT_ROUTE.test(pathname)) {
     return "Video exports are only available to the local Studio page.";
+  }
+  if (TEST_SWIM_ROUTE.test(pathname)) {
+    return "Test swim is only available to the local Studio page.";
   }
   if (REEL_ROUTE.test(pathname)) {
     return "Reel rebuilds are only available to the local Studio page.";

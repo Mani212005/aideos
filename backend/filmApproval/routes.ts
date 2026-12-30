@@ -1,5 +1,5 @@
 /**
- * File Description: The addresses with which the owner approves a film's channel, style and music in the Studio: /api/approvals lists what waits, POST /api/approvals/<film> approves exactly the choices that were shown, PUT changes them. Writing takes a click in the Studio's own page on this machine; there is no tool for it, and an agent's request is refused.
+ * File Description: The addresses with which the owner approves a film's channel, approach and music in the Studio: /api/approvals lists what waits, POST /api/approvals/<film> approves exactly the choices that were shown, PUT changes channel or music. Writing takes a click in the Studio's own page on this machine; there is no tool for it, and an agent's request is refused.
  * Inputs and outputs: HTTP requests -> the films that wait, as JSON, or a plain { error } sentence.
  * Used by: backend/team/routes.ts, backend/filmApproval/approveInStudio.test.ts.
  */
@@ -7,9 +7,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { userInfo } from "node:os";
 import { z } from "zod";
-import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
+import { MUSIC_CHOICES } from "../../src/styleRecipes";
+import { resolveChannelDefaults } from "../channels/store";
 import { isLocalStudioPage, isOwnerClick } from "../studioApiGuard";
 import { ChatRefusal } from "../studioChat/refusal";
+import { approvalDirection } from "./approach";
 import { proposeFilmApproval, readFilmApproval, stampOwnerApproval } from "./record";
 import { waitingApprovals } from "./view";
 
@@ -20,7 +22,7 @@ interface ApprovalRouteDeps {
 
 const ROUTE = /^\/api\/approvals(?:\/([a-z0-9-]+))?$/;
 const approveBody = z.strictObject({ revision: z.uuid() });
-const changeBody = z.strictObject({ revision: z.uuid(), channel: z.string().min(1), style: z.enum(STYLE_RECIPE_IDS).nullable(), music: z.enum(MUSIC_CHOICES) });
+const changeBody = z.strictObject({ revision: z.uuid(), channel: z.string().min(1), music: z.enum(MUSIC_CHOICES) });
 
 // The body in its shape, or a refusal.
 async function bodyOf<T>(schema: z.ZodType<T>, read: Promise<unknown>): Promise<T> {
@@ -49,9 +51,15 @@ async function answer(req: IncomingMessage, film: string | undefined, deps: Appr
     shownProposal(film, revision);
     stampOwnerApproval(film, revision, userInfo().username);
   } else if (req.method === "PUT") {
-    const { revision, channel, style, music } = await bodyOf(changeBody, deps.readBody(req));
-    const { musicFile } = shownProposal(film, revision);
-    proposeFilmApproval(film, channel, style ?? undefined, music, music === "custom-track" ? { musicFile } : {});
+    const { revision, channel, music } = await bodyOf(changeBody, deps.readBody(req));
+    const current = shownProposal(film, revision);
+    const direction = approvalDirection(current, resolveChannelDefaults(current.channel).direction);
+    proposeFilmApproval(film, channel, music, {
+      direction,
+      reason: current.reason,
+      about: current.about,
+      ...(music === "custom-track" ? { musicFile: current.musicFile } : {}),
+    });
   } else throw new ChatRefusal(405, "Use POST or PUT.");
   return { waiting: waitingApprovals() };
 }

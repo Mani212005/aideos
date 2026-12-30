@@ -74,7 +74,11 @@ fn instance_at_weight(typeface: Typeface, weight: u32) -> Option<Typeface> {
 pub struct Fonts {
     collection: FontCollection,
     faces: BTreeMap<String, Face>,
+    typefaces: BTreeMap<String, Typeface>,
 }
+
+/// Family name of the shipped Devanagari/Rupee fallback font, tried first when a primary face misses a glyph.
+const DEVANAGARI_FALLBACK_FAMILY: &str = "Noto Sans Devanagari";
 
 impl Fonts {
     /// Loads font files (asset id, family, weight, bytes) into a collection that sees only them; the error says why a file could not be used.
@@ -84,6 +88,7 @@ impl Fonts {
         let manager = FontMgr::custom_empty().unwrap_or_default();
         let mut provider = TypefaceFontProvider::new();
         let mut faces = BTreeMap::new();
+        let mut typefaces = BTreeMap::new();
         for (id, family, weight, bytes) in files {
             let typeface: Typeface = manager
                 .new_from_data(skia_safe::Data::new_copy(&bytes), None)
@@ -93,14 +98,56 @@ impl Fonts {
                     "font asset {id:?} is a variable font that cannot be set to weight {weight}"
                 )
             })?;
-            provider.register_typeface(typeface, Some(id.as_str()));
-            faces.insert(id, Face { family, weight });
+            provider.register_typeface(typeface.clone(), Some(id.as_str()));
+            faces.insert(id.clone(), Face { family, weight });
+            typefaces.insert(id, typeface);
         }
         let mut collection = FontCollection::new();
         collection.set_asset_font_manager(Some(provider.into()));
         collection.set_dynamic_font_manager(None);
+        collection.set_default_font_manager(None, None);
         collection.disable_font_fallback();
-        Ok(Fonts { collection, faces })
+        Ok(Fonts {
+            collection,
+            faces,
+            typefaces,
+        })
+    }
+
+    /// Ordered font asset ids for shaping: the requested face first, followed by one nearest-weight face from each
+    /// other loaded family (with the shipped Devanagari fallback first), so missing glyphs fall back only within
+    /// the document's own vendored fonts and never touch host system fonts.
+    fn font_family_chain<'a>(&'a self, primary_id: &'a str) -> Vec<&'a str> {
+        let mut chain = vec![primary_id];
+        let Some(primary) = self.faces.get(primary_id) else {
+            return chain;
+        };
+        let mut by_family: BTreeMap<&str, Vec<(&str, u32)>> = BTreeMap::new();
+        for (id, face) in &self.faces {
+            if face.family != primary.family {
+                by_family
+                    .entry(face.family.as_str())
+                    .or_default()
+                    .push((id.as_str(), face.weight));
+            }
+        }
+        let pick = |candidates: &[(&'a str, u32)]| -> Option<&'a str> {
+            candidates
+                .iter()
+                .min_by_key(|(id, w)| (w.abs_diff(primary.weight), *id))
+                .map(|(id, _)| *id)
+        };
+        if let Some(cands) = by_family.remove(DEVANAGARI_FALLBACK_FAMILY) {
+            if let Some(id) = pick(&cands) {
+                chain.push(id);
+            }
+        }
+        for (_, cands) in by_family {
+            if let Some(id) = pick(&cands) {
+                chain.push(id);
+            }
+        }
+        chain
     }
 
     /// The face of a font asset.
@@ -141,8 +188,9 @@ impl Fonts {
     /// Lays a text run out to `width` pixels (use `f32::INFINITY` for a single unwrapped line).
     pub fn paragraph(&self, spec: &TextSpec, width: f32) -> Text {
         let weight = self.faces.get(spec.font).map_or(400, |f| f.weight);
+        let families = self.font_family_chain(spec.font);
         let mut style = TextStyle::new();
-        style.set_font_families(&[spec.font]);
+        style.set_font_families(&families);
         style.set_font_style(FontStyle::new(
             Weight::from(weight as i32),
             Width::NORMAL,
@@ -172,6 +220,16 @@ impl Fonts {
         builder.add_text(spec.text);
         let mut paragraph = builder.build();
         paragraph.layout(width);
+        let primary_metrics = self.typefaces.get(spec.font).map(|tf| {
+            let mut f = skia_safe::Font::from_typeface(tf.clone(), spec.size as f32);
+            f.set_hinting(FontHinting::None);
+            let (_, m) = f.metrics();
+            (
+                f64::from(-m.ascent).round(),
+                f64::from(m.descent).round(),
+                f64::from(m.leading).round(),
+            )
+        });
         Text {
             paragraph: RefCell::new(paragraph),
             color: to_color(spec.color),
@@ -179,6 +237,7 @@ impl Fonts {
             line_height_px: spec.line_height.map(|lh| lh * spec.size),
             letter_spacing: spec.letter_spacing,
             align: spec.align,
+            primary_metrics,
         }
     }
 
@@ -202,6 +261,8 @@ pub struct Text {
     letter_spacing: f64,
     /// The alignment the paragraph was laid out with.
     align: TextAlign,
+    /// Rounded (ascent, descent, leading) of the primary font at the spec size, so mixed-font lines share one baseline.
+    primary_metrics: Option<(f64, f64, f64)>,
 }
 
 /// Whether Skia still shifts a laid-out line right by half the letter spacing. Skia puts that half before the first glyph
@@ -278,13 +339,16 @@ impl Text {
             let count = info.count();
             // Blink rounds the font's ascent, descent and gap to whole pixels, puts half of the leading above the line
             // (rounded down) and rounds the baseline to a whole pixel when it paints, so the glyphs sit on the pixel grid.
-            let (_, metrics) = font.metrics();
-            let (ascent, descent) = (
-                f64::from(-metrics.ascent).round(),
-                f64::from(metrics.descent).round(),
-            );
-            let height =
-                line_height.unwrap_or(ascent + descent + f64::from(metrics.leading).round());
+            // Use the primary face's metrics when known so mixed primary + fallback runs on the same line share one baseline.
+            let (ascent, descent, leading) = self.primary_metrics.unwrap_or_else(|| {
+                let (_, metrics) = font.metrics();
+                (
+                    f64::from(-metrics.ascent).round(),
+                    f64::from(metrics.descent).round(),
+                    f64::from(metrics.leading).round(),
+                )
+            });
+            let height = line_height.unwrap_or(ascent + descent + leading);
             let baseline =
                 ascent + ((height - (ascent + descent)) / 2.0).floor() + line as f64 * height;
             // CSS puts all of the letter spacing after each glyph; take back the half Skia puts before the line.
@@ -422,5 +486,121 @@ impl Text {
         paint.set_anti_alias(true);
         paint.set_color(self.color);
         draw(&paint, Point::new(0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn load_shipped_fonts(include_devanagari: bool) -> Fonts {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+        let mut files = vec![
+            (
+                "geist-400".to_string(),
+                "Geist".to_string(),
+                400,
+                std::fs::read(dir.join("Geist-latin.ttf")).expect("read Geist"),
+            ),
+            (
+                "mono-400".to_string(),
+                "JetBrains Mono".to_string(),
+                400,
+                std::fs::read(dir.join("JetBrainsMono-latin.ttf")).expect("read Mono"),
+            ),
+            (
+                "serif-400".to_string(),
+                "Source Serif 4".to_string(),
+                400,
+                std::fs::read(dir.join("SourceSerif4-Italic-latin.ttf")).expect("read Serif"),
+            ),
+        ];
+        if include_devanagari {
+            files.push((
+                "devanagari-400".to_string(),
+                DEVANAGARI_FALLBACK_FAMILY.to_string(),
+                400,
+                std::fs::read(dir.join("NotoSansDevanagari-devanagari.ttf"))
+                    .expect("read Devanagari"),
+            ));
+        }
+        Fonts::load(files).expect("load fonts")
+    }
+
+    fn text_spec<'a>(text: &'a str, font: &'a str) -> TextSpec<'a> {
+        TextSpec {
+            text,
+            font,
+            size: 32.0,
+            color: Rgba {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            },
+            letter_spacing: 0.0,
+            line_height: None,
+            align: TextAlign::Left,
+            shadows: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn shipped_fallback_shapes_devanagari_and_rupee_without_host_fonts() {
+        let fonts = load_shipped_fonts(true);
+        for font_id in ["geist-400", "mono-400", "serif-400"] {
+            for sample in ["Café", "Müller", "₹500", "पान", "कि", "x/y", "well-known"]
+            {
+                let para = fonts.paragraph(&text_spec(sample, font_id), f32::INFINITY);
+                let runs = para.runs();
+                assert!(!runs.is_empty(), "{font_id} {sample:?}: no runs");
+                for run in &runs {
+                    assert!(
+                        run.glyphs.iter().all(|&g| g != 0),
+                        "{font_id} {sample:?}: missing glyph (.notdef) in {:?}",
+                        run.glyphs
+                    );
+                }
+                assert!(para.max_intrinsic_width() > 0.0, "{font_id} {sample:?}");
+            }
+        }
+        // Mixed fallback + primary runs on one line share one baseline.
+        let mixed = fonts.paragraph(&text_spec("₹500 पान", "mono-400"), f32::INFINITY);
+        let mixed_runs = mixed.runs();
+        assert!(mixed_runs.len() >= 2, "expected multiple font runs");
+        let b0 = mixed_runs[0].baseline;
+        assert!(
+            mixed_runs.iter().all(|r| (r.baseline - b0).abs() < 1e-6),
+            "mixed runs must share baseline: {:?}",
+            mixed_runs.iter().map(|r| r.baseline).collect::<Vec<_>>()
+        );
+        // Uncovered glyph (emoji) must NOT fall back to host OS fonts.
+        let emoji = fonts.paragraph(&text_spec("😀", "geist-400"), f32::INFINITY);
+        let emoji_runs = emoji.runs();
+        assert!(
+            emoji_runs.iter().all(|r| r.glyphs.iter().all(|&g| g == 0)),
+            "host font fallback leaked for emoji: {:?}",
+            emoji_runs.iter().map(|r| &r.glyphs).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn latin_metrics_are_unchanged_with_fallback_loaded() {
+        let without = load_shipped_fonts(false);
+        let with = load_shipped_fonts(true);
+        for font_id in ["geist-400", "mono-400", "serif-400"] {
+            let a = without.paragraph(&text_spec("Hello Café Müller 123", font_id), f32::INFINITY);
+            let b = with.paragraph(&text_spec("Hello Café Müller 123", font_id), f32::INFINITY);
+            assert_eq!(a.max_intrinsic_width(), b.max_intrinsic_width());
+            let ra = a.runs();
+            let rb = b.runs();
+            assert_eq!(ra.len(), rb.len());
+            for (x, y) in ra.iter().zip(&rb) {
+                assert_eq!(x.glyphs, y.glyphs);
+                assert_eq!(x.positions, y.positions);
+                assert_eq!(x.baseline, y.baseline);
+            }
+        }
     }
 }

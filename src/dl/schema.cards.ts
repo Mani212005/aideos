@@ -8,14 +8,12 @@
 import type { ToolCard } from "../toolbox/card";
 import { cameraAngleSchema, INSET_BLOCKS, type BackgroundPreset, type Block } from "./schema";
 import { ACCENT_CHOICES } from "../projectTheme";
-import { STYLE_RECIPES } from "../styleRecipes";
 
-// Says how a theme gets into a film: by the approval step when a tested style uses it, else by hand.
-function themeUse(theme: BackgroundPreset): Pick<ToolCard, "use" | "reach" | "direction" | "partOf"> {
-  const style = STYLE_RECIPES.find((recipe) => recipe.canvasTheme === theme);
+// Says how a template ground theme gets into a film: set on film.theme.background or asked in chat.
+function themeUse(): Pick<ToolCard, "use" | "reach" | "direction" | "partOf"> {
   return {
-    use: style ? `approve the style "${style.id}", or film.theme.background` : "film.theme.background. No style of the approval step has it, so set it in film.json or ask in chat",
-    reach: style ? "film" : "by-hand", direction: "canvas", partOf: "ground/themes",
+    use: "film.theme.background in film.json (for template films; drawn films set their own background in design/design.json)",
+    reach: "by-hand", direction: "canvas", partOf: "ground/themes",
   };
 }
 
@@ -26,39 +24,39 @@ export const GROUND_CARDS = {
     does: "A near-black matte studio with nothing on it.",
     goodFor: "glowing diagrams, code, night scenes, one bright object in the dark",
     notFor: "warm, daylight, historical or children's stories; most earlier films already look like this",
-    ...themeUse("smooth-dark"),
+    ...themeUse(),
     limits: "It draws no texture. A film with drawings in visuals/ still names its own `background` in design.json.",
   },
   "paper-white": {
     id: "ground/paper-white", name: "Paper white",
     does: "Bright warm-white paper with dark ink and fine archival paper grain.",
     goodFor: "daylight explainers, maths, essays, charts, anything that should feel open and calm",
-    notFor: "glowing or night scenes", ...themeUse("paper-white"),
+    notFor: "glowing or night scenes", ...themeUse(),
   },
   parchment: {
     id: "ground/parchment", name: "Parchment",
     does: "Aged cream paper with brown-black ink and warm woven paper grain.",
     goodFor: "history, letters, books, philosophy, old maps, folk tales",
-    notFor: "modern product or developer stories", ...themeUse("parchment"),
+    notFor: "modern product or developer stories", ...themeUse(),
   },
   blueprint: {
     id: "ground/blueprint", name: "Blueprint",
     does: "Deep navy drafting paper with a fine white grid.",
     goodFor: "machines, buildings, infrastructure, how something is built",
-    notFor: "human or emotional stories", ...themeUse("blueprint"),
+    notFor: "human or emotional stories", ...themeUse(),
     limits: "The grid is drawn on node-graph films; a scene film draws its own ground.",
   },
   charcoal: {
     id: "ground/charcoal", name: "Charcoal",
     does: "Soft dark slate paper with silver ink and fine matte paper grain.",
     goodFor: "serious or quiet stories that need dark without pure black",
-    notFor: "bright, playful or children's films", ...themeUse("charcoal"),
+    notFor: "bright, playful or children's films", ...themeUse(),
   },
   "dot-grid": {
     id: "ground/dot-grid", name: "Dot grid",
     does: "Off-white notebook page with fine dots that show the camera moving.",
     goodFor: "maps of ideas, systems, planning, notebook-style lessons",
-    notFor: "painted or realistic worlds", ...themeUse("dot-grid"),
+    notFor: "painted or realistic worlds", ...themeUse(),
     limits: "The dots are drawn on node-graph films; a scene film draws its own ground.",
   },
 } satisfies Record<BackgroundPreset, ToolCard>;

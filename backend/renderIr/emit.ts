@@ -21,7 +21,8 @@ import { isFootageHeroShot } from "./emitFootage";
 import { videoClipLayer } from "./emitClipLanes";
 import { overlayClipLayer } from "./emitOverlayClips";
 import { resolveAudio } from "./emitAudio";
-import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
+import { FALLBACK_FAMILY, FALLBACK_WEIGHTS, MONO_WEIGHTS, SANS_WEIGHTS, fallbackId, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
+import { filmNeedsFallbackFont } from "./fontCoverage";
 import { overlayTextNodes } from "./emitTextReveal";
 import { textCards } from "./emitTextCards";
 import { nodeGraphStagePart, sceneStagePart } from "./emitStageArt";
@@ -67,10 +68,12 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   };
 
   const last = total - 1;
+  const needsFallback = filmNeedsFallbackFont(film, input.svgSources);
   const fonts: Asset[] = [
     ...SANS_WEIGHTS.map((w): Asset => ({ kind: "font", id: sansId(w), path: "fonts/Geist-latin.ttf", family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w): Asset => ({ kind: "font", id: monoId(w), path: "fonts/JetBrainsMono-latin.ttf", family: "JetBrains Mono", weight: w })),
     ...(usesSerif(input) ? [{ kind: "font", id: SERIF_FONT_ID, path: "fonts/SourceSerif4-Italic-latin.ttf", family: SERIF, weight: 400 } as Asset] : []),
+    ...(needsFallback ? FALLBACK_WEIGHTS.map((w): Asset => ({ kind: "font", id: fallbackId(w), path: "fonts/NotoSansDevanagari-devanagari.ttf", family: FALLBACK_FAMILY, weight: w })) : []),
   ];
   const stagePart = scene
     ? sceneStagePart(input, scene, frozen, storyLast, last, frameScale, fonts, stage3d)
@@ -386,6 +389,48 @@ function stage3dVisibleSpan(totalFrames: number, frameVisible: (f: number) => bo
   return { visible, hasHiddenGap };
 }
 
+/** Normalizes drawn text inside a Render IR node tree to NFC so decomposed Unicode (e.g. e + U+0301) draws identically to precomposed letters. */
+function normalizeNodeTreeNfc(nodes: Node[]): Node[] {
+  return nodes.map((node): Node => {
+    if (node.kind === "text") {
+      const text = node.text.normalize("NFC");
+      return text === node.text ? node : { ...node, text };
+    }
+    if (node.kind === "captions") {
+      let changed = false;
+      const words = node.words.map((w) => {
+        const text = w.text.normalize("NFC");
+        if (text !== w.text) changed = true;
+        return text === w.text ? w : { ...w, text };
+      });
+      return changed ? { ...node, words } : node;
+    }
+    if (node.kind === "rail") {
+      let changed = false;
+      const chapters = node.chapters.map((c) => {
+        const title = c.title.normalize("NFC");
+        if (title !== c.title) changed = true;
+        return title === c.title ? c : { ...c, title };
+      });
+      return changed ? { ...node, chapters } : node;
+    }
+    if (node.kind === "endCard") {
+      const copy = {
+        label: node.copy.label.normalize("NFC"),
+        headline: node.copy.headline.normalize("NFC"),
+        likeLabel: node.copy.likeLabel.normalize("NFC"),
+        subscribeLabel: node.copy.subscribeLabel.normalize("NFC"),
+        handle: node.copy.handle.normalize("NFC"),
+      };
+      return { ...node, copy };
+    }
+    if (node.kind === "group") {
+      return { ...node, children: normalizeNodeTreeNfc(node.children) };
+    }
+    return node;
+  });
+}
+
 /** Emits a validated Render IR for one format of a film and lists the package files it references. */
 export function emitRenderIr(input: EmitInput): EmitResult {
   const reasons = nativeSupport(input.film, input.format);
@@ -412,19 +457,26 @@ export function emitRenderIr(input: EmitInput): EmitResult {
         : emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1);
     }
   }
+  const needsFallback = filmNeedsFallbackFont(input.film, input.svgSources);
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),
     ...(usesSerif(input) ? [{ id: SERIF_FONT_ID, path: input.resolvePath(NATIVE_FONT_FILES.serif), family: SERIF, weight: 400 }] : []),
+    ...(needsFallback ? FALLBACK_WEIGHTS.map((w) => ({ id: fallbackId(w), path: input.resolvePath(NATIVE_FONT_FILES.devanagari), family: FALLBACK_FAMILY, weight: w })) : []),
   ];
   // Layout is pure, so it runs once to collect what it measures, then again with the answers.
+  // Normalize text to NFC before measuring so decomposed input (e.g. e + U+0301) gets the exact same widths as precomposed text.
   const runs = new Map<string, MeasureRun>();
   const queries = new Map<string, { font: string; size: number }>();
-  const runKey = (r: MeasureRun) => JSON.stringify([r.text, r.font, r.size, r.letterSpacing]);
+  const nfcRun = (r: MeasureRun): MeasureRun => {
+    const text = r.text.normalize("NFC");
+    return text === r.text ? r : { ...r, text };
+  };
+  const runKey = (r: MeasureRun) => JSON.stringify([r.text.normalize("NFC"), r.font, r.size, r.letterSpacing]);
   const queryKey = (font: string, size: number) => JSON.stringify([font, size]);
   build(
     input,
-    (r) => (runs.set(runKey(r), r), 1),
+    (r) => (runs.set(runKey(r), nfcRun(r)), 1),
     (font, size) => (queries.set(queryKey(font, size), { font, size }), { baseline: 1, height: 1, ascent: 1, descent: 0 }),
     stage3d,
   );
@@ -440,14 +492,22 @@ export function emitRenderIr(input: EmitInput): EmitResult {
     (font, size) => lines.get(queryKey(font, size)) ?? (() => { throw new Error(`unmeasured face ${font}`); })(),
     stage3d,
   );
-  const checked = validateRenderIr(built.ir);
+  const normalizedIr: RenderIr = {
+    ...built.ir,
+    ...(built.ir.underlay ? { underlay: normalizeNodeTreeNfc(built.ir.underlay) } : {}),
+    stage: normalizeNodeTreeNfc(built.ir.stage),
+    overlay: normalizeNodeTreeNfc(built.ir.overlay),
+  };
+  const checked = validateRenderIr(normalizedIr);
   if (!checked.ok) throw new Error(`the emitted Render IR is invalid: ${JSON.stringify(checked.error)}`);
 
+  const normalizedFiles = built.files.map((file) => ("text" in file ? { ...file, text: file.text.normalize("NFC") } : file));
   const files: PackageFile[] = [
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
     { path: "fonts/JetBrainsMono-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.mono) },
     ...(usesSerif(input) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
-    ...built.files,
+    ...(needsFallback ? [{ path: "fonts/NotoSansDevanagari-devanagari.ttf", from: input.resolvePath(NATIVE_FONT_FILES.devanagari) }] : []),
+    ...normalizedFiles,
   ];
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });
   for (const a of built.audioSources) files.push({ path: a.path, from: input.resolvePath(a.source) });
