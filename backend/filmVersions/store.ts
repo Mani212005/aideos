@@ -1394,7 +1394,7 @@ export async function restoreFilmVersion(
       rev: applied.rev,
       order: applied.order,
       undoVersionId: safetyVersion.id,
-      undoLabel: `Go back to "${targetMeta.name}"`,
+      undoLabel: `going back to ${targetMeta.name}`,
     };
   });
 }

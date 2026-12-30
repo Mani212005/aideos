@@ -9,6 +9,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSyncBounded } from "../proc";
 import type { FilmVersionsDiskUsage, VersionFileStorage } from "./types";
 
 /** Leave at least 256 MB free on disk so saving or restoring a version never fills the drive. */
@@ -134,10 +135,32 @@ export function assertDiskSpace(
 }
 
 /**
+ * Forces a copy-on-write clone without silently falling back to a byte copy.
+ * On macOS under Node.js (libuv), COPYFILE_FICLONE_FORCE returns ENOSYS and COPYFILE_FICLONE
+ * silently copies full blocks; `/bin/cp -c` invokes APFS `clonefile(2)` directly.
+ */
+function defaultCloneForce(src: string, dst: string): void {
+  try {
+    fs.copyFileSync(src, dst, fs.constants.COPYFILE_FICLONE_FORCE);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (process.platform !== "darwin" || code !== "ENOSYS") throw error;
+  }
+  const res = spawnSyncBounded("/bin/cp", ["-c", src, dst], { encoding: "utf8", timeout: 10_000 });
+  if (res.status === 0) return;
+  fs.rmSync(dst, { force: true });
+  const stderr = String(res.stderr ?? "");
+  const err = new Error(stderr.trim() || `cp -c failed with status ${res.status}`) as NodeJS.ErrnoException;
+  err.code = /no space left|disc quota|disk quota/i.test(stderr) ? "ENOSPC" : "ENOTSUP";
+  throw err;
+}
+
+/**
  * Copies one source file into a staged version directory.
- * - Large files try COPYFILE_FICLONE_FORCE (zero extra blocks on APFS/Btrfs/XFS).
+ * - Large files try COPYFILE_FICLONE_FORCE (or `/bin/cp -c` on macOS Node) for zero extra blocks on APFS/Btrfs/XFS.
  * - If cloning is unsupported (ext4), large files are stored once in versions/blobs/<sha256><ext> (read-only 0444).
- * - Small files use COPYFILE_FICLONE with transparent fallback to a regular copy.
+ * - Small files clone when available, else copy directly into files/.
  */
 export function storeFileInVersion(
   srcPath: string,
@@ -150,7 +173,7 @@ export function storeFileInVersion(
   const size = stat.size;
   const sha256 = sha256FileStream(srcPath);
   const dstPath = path.join(stagedFilesDir, ...rel.split("/"));
-  const cloneForce = deps.cloneFileForce ?? ((s: string, d: string) => fs.copyFileSync(s, d, fs.constants.COPYFILE_FICLONE_FORCE));
+  const cloneForce = deps.cloneFileForce ?? defaultCloneForce;
 
   if (size >= BLOB_THRESHOLD_BYTES) {
     fs.mkdirSync(path.dirname(dstPath), { recursive: true });
@@ -234,7 +257,12 @@ export function restoreFileFromVersion(
     if (deps.copyOutFile) {
       deps.copyOutFile(srcPath, tmp, entry.rel);
     } else {
-      fs.copyFileSync(srcPath, tmp, fs.constants.COPYFILE_FICLONE);
+      try {
+        defaultCloneForce(srcPath, tmp);
+      } catch (cloneErr) {
+        if (!isCloneUnsupported(cloneErr)) throw cloneErr;
+        fs.copyFileSync(srcPath, tmp);
+      }
     }
     // Ensure restored working files are writable even when copied from a 0444 dedup blob.
     try {
