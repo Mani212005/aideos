@@ -403,3 +403,27 @@ test("chapters without a scene remain savable and are refused only at export", a
     assert.ok(nativeSupport(saved, "long").some((r) => r.includes("Upcoming chapter")));
   });
 });
+
+test("saving a good film over a broken film.json succeeds, while saving a bad film over a broken file is refused with a plain sentence", async () => {
+  await withTempCodeCards((slug, dir) => {
+    const good = readStoredFilm(slug)!.film;
+    const brokenPath = path.join(dir, slug, "film.json");
+    const brokenJson = JSON.stringify({ id: slug, title: "Broken", fps: 30, chapters: ["Ch 1"], shots: [{ id: "s1", dur: 2 }] }, null, 2);
+
+    fs.writeFileSync(brokenPath, brokenJson);
+    const brokenRev = readStoredFilm(slug)!.rev;
+    assert.doesNotThrow(() => writeFilm(slug, good, { baseRev: brokenRev, owner: true }));
+    assert.equal(readFilm(slug)!.title, good.title);
+
+    fs.writeFileSync(brokenPath, brokenJson);
+    const brokenRev2 = readStoredFilm(slug)!.rev;
+    const bad: Film = {
+      ...good,
+      shots: good.shots.map((shot, i) => (i === 0 ? { ...shot, blocks: [{ c: "Kicker", text: "   " }] } : shot)),
+    };
+    assert.throws(
+      () => writeFilm(slug, bad, { baseRev: brokenRev2, owner: true }),
+      /shot "[^"]+": Kicker text cannot be blank/,
+    );
+  });
+});

@@ -4,7 +4,7 @@
  * Used by: backend/pipeline/filmStore.ts (writeChecked).
  */
 
-import type { Film } from "../../src/dl/schema";
+import { filmSchema, type Film } from "../../src/dl/schema";
 import { RASTER_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/animationProperties";
 import { SCENE_TRACK_IDS } from "../../src/dl/scene/schema";
 import { unresolvedShotEndCues } from "../cinema/cues";
@@ -215,7 +215,11 @@ function filmWriteProblems(film: Film): FilmWriteProblem[] {
   return out;
 }
 
-/** Returns plain refusal messages for problems that `next` introduces relative to `previous` (all problems when `previous` is null). */
+/** Returns plain refusal messages for problems that `next` introduces relative to `previous` (all problems when `previous` is null or does not parse as a film). */
 export function newFilmWriteProblems(next: Film, previous: Film | null): string[] {
-  return diffWriteProblems(filmWriteProblems(next), previous ? filmWriteProblems(previous) : null);
+  const nextProblems = filmWriteProblems(next);
+  if (nextProblems.length === 0) return [];
+  if (!previous) return diffWriteProblems(nextProblems, null);
+  const parsed = filmSchema.safeParse(previous);
+  return diffWriteProblems(nextProblems, parsed.success ? filmWriteProblems(parsed.data) : null);
 }
