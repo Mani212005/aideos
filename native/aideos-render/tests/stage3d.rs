@@ -586,8 +586,12 @@ fn a_lit_stage_renders_soft_shadows_and_tone_mapping_on_cpu() {
     let lit_renderer = Renderer::open(&lit_ir, Some(&lit_dir)).expect("lit opens");
     assert!(lit_renderer.check_stage_backend(StageBackend::Cpu).is_ok());
 
-    let cel = cel_renderer.render_frame(Format::Long, 0).expect("cel renders");
-    let lit = lit_renderer.render_frame(Format::Long, 0).expect("lit renders");
+    let cel = cel_renderer
+        .render_frame(Format::Long, 0)
+        .expect("cel renders");
+    let lit = lit_renderer
+        .render_frame(Format::Long, 0)
+        .expect("lit renders");
     let ground_rgb = [245u8, 243, 236];
     let mut shadowed = 0usize;
     for (c, l) in cel.rgba.chunks_exact(4).zip(lit.rgba.chunks_exact(4)) {

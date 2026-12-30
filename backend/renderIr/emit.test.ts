@@ -18,6 +18,7 @@ import { effectHeardAt } from "../exportGate/sound";
 import { keepEffectRules, normalizeFilmSoundtrack } from "../../src/dl/schema";
 import { CONVERTED_LAYER_IDS, convertFilmToLayeredFilm, convertLayeredFilmToFilm, defaultTimelineLayers } from "../../src/dl/convertFilm";
 import { quantize, SVG_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/svgAnimation";
+import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { emitRenderIr, nativeSupport, NativeUnsupportedError, type NativeFormat } from "./emit";
 import { sampleTrack } from "./emitTracks";
 import type { Keyframe, Node, RenderIr } from "./schema";
@@ -1120,4 +1121,64 @@ test("hidden and muted lanes work with node-graph video clips, paper grain, lowe
   assert.ok(hiddenTextIr.overlay.some((n) => n.id === "video-clips"));
   assert.ok(nodes(hiddenTextIr.overlay).some((n) => n.id === "card-0-b1-rule"));
   assert.equal(hiddenTextIr.overlay.some((n) => n.id === "overlay-clips"), false, "hidden text lane hides lower-third, kicker and body overlays");
+});
+
+test("hidden shot lanes hide stage3d objects across all-hidden, contiguous and disjoint hidden shots", () => {
+  const base = nativeSceneFilm({ theme: { background: "smooth-dark", accent: "#635BFF" } });
+  const make3dFilm = (look: "cel" | "dots" | "lit", shots: Film["shots"], layers?: Film["layers"]): Film => ({
+    ...base,
+    shots,
+    ...(layers ? { layers } : {}),
+    scene: {
+      ...base.scene!,
+      renderer: "three",
+      treatment: look === "dots" ? "dots-v1" : "cel-v1",
+      ...(look === "dots" ? { treatmentResourceHash: DOT_RESOURCE_HASH } : {}),
+      ...(look === "lit" ? { lit: { backdropDepth: 160, softness: 14, shadowStrength: 0.45, exposure: 1 } } : {}),
+      props: [],
+      stageObjects: [
+        { id: "hero-cube", shape: "box", size: [260, 260, 260], color: "#4A78B8", position: { x: 960, y: 960, z: 0 }, rotation: { x: 20, y: 30, z: 0 } },
+      ],
+    },
+  });
+
+  const hiddenLane = "layer-hidden-3d";
+  const withHiddenLayer = [
+    ...defaultTimelineLayers(),
+    { id: hiddenLane, number: 12, label: "Hidden 3D Shot", locked: false, hidden: true, muted: false, height: 56 },
+  ];
+
+  // 1. All shots hidden removes the stage3d node and stage artwork completely.
+  const allHidden = emit(
+    make3dFilm("cel", base.shots, defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.animation ? { ...l, hidden: true } : l))),
+  );
+  assert.deepEqual(allHidden.stage, []);
+
+  // 2. Contiguous leading hidden shot sets stage3d.visible to start at the first visible shot.
+  const leadHiddenShots = base.shots.map((s, i) => (i === 0 ? { ...s, layerId: hiddenLane } : s));
+  const tlLead = buildTimeline({ ...base, shots: leadHiddenShots });
+  const leadIr = emit(make3dFilm("lit", leadHiddenShots, withHiddenLayer));
+  const leadStage3d = leadIr.stage.find((n) => n.kind === "stage3d");
+  assert.ok(leadStage3d && leadStage3d.kind === "stage3d");
+  assert.deepEqual(leadStage3d.visible, { fromFrame: tlLead[1].from, toFrame: leadIr.film.durationFrames });
+  assert.equal(leadStage3d.channels.length, 0, "contiguous visibility uses stage3d.visible without altering channels");
+
+  // 3. Disjoint middle hidden shot (shot 0 visible, shot 1 hidden, shot 2 visible) hides 3D objects on shot 1 frames in cel, dots and lit.
+  const midHiddenShots = base.shots.map((s, i) => (i === 1 ? { ...s, layerId: hiddenLane } : s));
+  const tlMid = buildTimeline({ ...base, shots: midHiddenShots });
+  for (const look of ["cel", "dots", "lit"] as const) {
+    const midIr = emit(make3dFilm(look, midHiddenShots, withHiddenLayer));
+    assert.ok(validateRenderIr(midIr).ok);
+    const stage3d = midIr.stage.find((n) => n.kind === "stage3d");
+    assert.ok(stage3d && stage3d.kind === "stage3d");
+    const rootChannel = stage3d.channels.find((c) => c.node === "hero-cube.group.root");
+    assert.ok(rootChannel && rootChannel.scale && rootChannel.position, `${look}: disjoint hidden shot emits root transform channels`);
+    const visFrame = tlMid[0].from;
+    const hidFrame = tlMid[1].from;
+    const visAgainFrame = tlMid[2].from;
+    assert.ok(rootChannel.scale[visFrame] > 1, `${look}: visible shot 0 keeps object scale`);
+    assert.ok(rootChannel.scale[hidFrame] < 1e-6, `${look}: hidden shot 1 collapses object scale`);
+    assert.ok(rootChannel.position[hidFrame * 3 + 2] < -10_000, `${look}: hidden shot 1 moves object behind far and backdrop planes`);
+    assert.ok(rootChannel.scale[visAgainFrame] > 1, `${look}: visible shot 2 restores object scale`);
+  }
 });

@@ -75,6 +75,13 @@ export interface EmitStage3dOptions {
   lit?: Scene["lit"];
 }
 
+/** Options for `emitStage3d`, including optional per-frame visibility (e.g. hidden shot lanes). */
+export interface EmitStage3dSceneOptions {
+  id?: string;
+  /** Returns false on frames whose shot lane is hidden so all 3D stage objects stay hidden on those frames. */
+  frameVisible?: (frame: number) => boolean;
+}
+
 /** Lists every treatment the scene uses anywhere: the scene default and its spans. */
 export function stageTreatments(scene: Scene): string[] {
   return [...new Set([scene.treatment ?? "cel-v1", ...(scene.treatments ?? []).map((s) => s.treatment)])];
@@ -387,9 +394,16 @@ function evaluateStageMotion(clips: readonly StageObjectMotionClip[] | undefined
 }
 
 /** Emits a validated Three-stage scene from its `stageObjects`; empty or removed-character stages are refused clearly. */
-export function emitStage3d(scene: Scene, sampleFrames: number, id = "stage3d"): EmittedStage3d {
+export function emitStage3d(scene: Scene, sampleFrames: number, idOrOptions: string | EmitStage3dSceneOptions = "stage3d"): EmittedStage3d {
   const reasons = stage3dCarryReasons(scene);
   if (reasons.length) throw new Error(reasons.join("; "));
+
+  const options = typeof idOrOptions === "string" ? { id: idOrOptions } : idOrOptions;
+  const id = options.id ?? "stage3d";
+  const frameVisible = options.frameVisible;
+  // Place hidden-frame objects well beyond both the far plane and any lit backdrop plane so neither camera nor shadows draw them.
+  const hiddenZ = Math.min(STAGE_CAMERA_DEPTH - STAGE_CAMERA_FAR, -(scene.lit?.backdropDepth ?? 0)) - 10_000;
+  const HIDDEN_SCALE = 1e-9;
 
   const halfW = scene.sceneSize.w / 2;
   const halfH = scene.sceneSize.h / 2;
@@ -417,7 +431,7 @@ export function emitStage3d(scene: Scene, sampleFrames: number, id = "stage3d"):
       body.add(outline);
       root.add(body);
 
-      const poseAt = (frame: number) => {
+      const setVisiblePose = (frame: number) => {
         const tx = evaluateStageMotion(obj.motion, "translateX", frame, 0);
         const ty = evaluateStageMotion(obj.motion, "translateY", frame, 0);
         const tz = evaluateStageMotion(obj.motion, "translateZ", frame, 0);
@@ -429,7 +443,17 @@ export function emitStage3d(scene: Scene, sampleFrames: number, id = "stage3d"):
         root.rotation.set(rx * degToRad, ry * degToRad, rz * degToRad);
         root.scale.setScalar(unitScale * sc);
       };
-      poseAt(0);
+      const poseAt = (frame: number) => {
+        if (frameVisible && !frameVisible(frame)) {
+          root.position.set(0, 0, hiddenZ);
+          root.rotation.set(0, 0, 0);
+          root.scale.setScalar(HIDDEN_SCALE);
+          return;
+        }
+        setVisiblePose(frame);
+      };
+      // Initialize at the visible pose before dots-v1 samples the mesh; emitStage3dObjects poses each sampled frame.
+      setVisiblePose(0);
       return { id: obj.id, root, propEdges: true, poseAt };
     });
 

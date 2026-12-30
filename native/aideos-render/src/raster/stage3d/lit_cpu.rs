@@ -71,9 +71,8 @@ impl ShadowMap {
     /// Projects a world point into light clip space (`[-1, 1]` x/y, `[0, 1]` depth).
     #[inline(always)]
     fn light_clip(&self, world: [f32; 3]) -> [f32; 3] {
-        let dot_row = |row: [f32; 4]| {
-            row[0] * world[0] + row[1] * world[1] + row[2] * world[2] + row[3]
-        };
+        let dot_row =
+            |row: [f32; 4]| row[0] * world[0] + row[1] * world[1] + row[2] * world[2] + row[3];
         [
             dot_row(self.rows[0]),
             dot_row(self.rows[1]),
@@ -104,21 +103,9 @@ impl ShadowMap {
         }
         let inv_area = 1.0 / area;
         // Edge coefficients (a*x + b*y + c >= 0 inside for positive area).
-        let (a0, b0, c0) = (
-            v1.1 - v2.1,
-            v2.0 - v1.0,
-            v1.0 * v2.1 - v2.0 * v1.1,
-        );
-        let (a1, b1, c1) = (
-            v2.1 - v0.1,
-            v0.0 - v2.0,
-            v2.0 * v0.1 - v0.0 * v2.1,
-        );
-        let (a2, b2, c2) = (
-            v0.1 - v1.1,
-            v1.0 - v0.0,
-            v0.0 * v1.1 - v1.0 * v0.1,
-        );
+        let (a0, b0, c0) = (v1.1 - v2.1, v2.0 - v1.0, v1.0 * v2.1 - v2.0 * v1.1);
+        let (a1, b1, c1) = (v2.1 - v0.1, v0.0 - v2.0, v2.0 * v0.1 - v0.0 * v2.1);
+        let (a2, b2, c2) = (v0.1 - v1.1, v1.0 - v0.0, v0.0 * v1.1 - v1.0 * v0.1);
         let dzdx = (a0 * v0.2 + a1 * v1.2 + a2 * v2.2) * inv_area;
         let dzdy = (b0 * v0.2 + b1 * v1.2 + b2 * v2.2) * inv_area;
         let slope_bias = SHADOW_SLOPE_SCALE * dzdx.abs().max(dzdy.abs());
@@ -228,7 +215,7 @@ fn aces_filmic(value: [f32; 3], exposure: f32) -> [f32; 3] {
     let mut r = [0.0_f32; 3];
     for c in 0..3 {
         let a = v[c] * (v[c] + 0.0245786) - 0.000090537;
-        let b = v[c] * (0.983729 * v[c] + 0.4329510) + 0.238081;
+        let b = v[c] * (0.983729 * v[c] + 0.432_951) + 0.238081;
         r[c] = a / b;
     }
     [
@@ -238,21 +225,29 @@ fn aces_filmic(value: [f32; 3], exposure: f32) -> [f32; 3] {
     ]
 }
 
+/// Frame-level inputs shared across triangles while rasterizing a lit stage on CPU.
+struct LitContext<'a> {
+    scene: &'a Stage3dScene,
+    lit: &'a Lit,
+    shadow: Option<&'a ShadowMap>,
+    prep: &'a Prepared,
+}
+
+/// One tile's top-left pixel origin and MSAA depth/colour sample buffers.
+struct TileTarget<'a> {
+    origin: (i32, i32),
+    depth: &'a mut [f32],
+    color: &'a mut [u32],
+}
+
 /// Shades one pixel of a lit triangle from its barycentric coordinates, matching `lit.wgsl::lit_fragment`.
-fn shade_lit(
-    scene: &Stage3dScene,
-    lit: &Lit,
-    shadow: Option<&ShadowMap>,
-    prep: &Prepared,
-    t: &Tri,
-    lam: [f32; 3],
-) -> u32 {
+fn shade_lit(ctx: &LitContext<'_>, t: &Tri, lam: [f32; 3]) -> u32 {
     let di = t.drawable as usize;
-    let d = &scene.drawables[di];
+    let d = &ctx.scene.drawables[di];
     let color = match &d.shading {
-        Shading::Flat { .. } => lit.diffuse[di],
+        Shading::Flat { .. } => ctx.lit.diffuse[di],
         Shading::Toon { .. } => {
-            let normals = &prep.normals[di];
+            let normals = &ctx.prep.normals[di];
             let mut n = [0.0_f32; 3];
             for k in 0..3 {
                 n[k] = lam[0] * normals[t.v[0] as usize * 3 + k]
@@ -264,13 +259,13 @@ fn shade_lit(
             if d.side == Side::Back || (d.side == Side::Double && !t.front) {
                 normal = [-normal[0], -normal[1], -normal[2]];
             }
-            let l = scene.light_dir;
+            let l = ctx.scene.light_dir;
             let cosine = normal[0] * l[0] + normal[1] * l[1] + normal[2] * l[2];
-            let count = lit.ramp.len();
+            let count = ctx.lit.ramp.len();
             let band = (((cosine * 0.5 + 0.5) * count as f32).floor() as i32)
                 .clamp(0, count as i32 - 1) as usize;
-            let ramp = lit.ramp[band];
-            let vis = match (shadow, prep.lit.as_ref()) {
+            let ramp = ctx.lit.ramp[band];
+            let vis = match (ctx.shadow, ctx.prep.lit.as_ref()) {
                 (Some(map), Some(inputs)) => {
                     let world_verts = &inputs.world[di];
                     let mut world = [0.0_f32; 3];
@@ -283,33 +278,24 @@ fn shade_lit(
                 }
                 _ => 1.0,
             };
-            let shade = 1.0 - lit.light.strength as f32 * (1.0 - vis);
-            let diff = lit.diffuse[di];
+            let shade = 1.0 - ctx.lit.light.strength as f32 * (1.0 - vis);
+            let diff = ctx.lit.diffuse[di];
             [
-                diff[0] * (ramp * shade * lit.direct[0] + lit.ambient[0]) / PI,
-                diff[1] * (ramp * shade * lit.direct[1] + lit.ambient[1]) / PI,
-                diff[2] * (ramp * shade * lit.direct[2] + lit.ambient[2]) / PI,
+                diff[0] * (ramp * shade * ctx.lit.direct[0] + ctx.lit.ambient[0]) / PI,
+                diff[1] * (ramp * shade * ctx.lit.direct[1] + ctx.lit.ambient[1]) / PI,
+                diff[2] * (ramp * shade * ctx.lit.direct[2] + ctx.lit.ambient[2]) / PI,
             ]
         }
     };
-    pack_linear(aces_filmic(color, lit.exposure))
+    pack_linear(aces_filmic(color, ctx.lit.exposure))
 }
 
 /// Rasterizes one lit triangle into one tile's MSAA sample buffers.
-fn raster_lit_triangle(
-    scene: &Stage3dScene,
-    lit: &Lit,
-    shadow: Option<&ShadowMap>,
-    prep: &Prepared,
-    t: &Tri,
-    tile: (i32, i32),
-    depth: &mut [f32],
-    color: &mut [u32],
-) {
-    let samples = scene.samples;
+fn raster_lit_triangle(ctx: &LitContext<'_>, t: &Tri, tile: &mut TileTarget<'_>) {
+    let samples = ctx.scene.samples;
     let count = samples.len();
-    let (x0, x1) = (t.x0.max(tile.0), t.x1.min(tile.0 + TILE - 1));
-    let (y0, y1) = (t.y0.max(tile.1), t.y1.min(tile.1 + TILE - 1));
+    let (x0, x1) = (t.x0.max(tile.origin.0), t.x1.min(tile.origin.0 + TILE - 1));
+    let (y0, y1) = (t.y0.max(tile.origin.1), t.y1.min(tile.origin.1 + TILE - 1));
     let step = [t.a[0] * SUBPIXEL, t.a[1] * SUBPIXEL, t.a[2] * SUBPIXEL];
     for py in y0..=y1 {
         let mut e = [[0i64; 3]; 4];
@@ -327,7 +313,7 @@ fn raster_lit_triangle(
                 }
             }
             if mask != 0 {
-                let base = (((py - tile.1) * TILE + (px - tile.0)) as usize) * count;
+                let base = (((py - tile.origin.1) * TILE + (px - tile.origin.0)) as usize) * count;
                 let mut pass = 0u32;
                 let mut zs = [0f32; 4];
                 for s in 0..count {
@@ -342,7 +328,7 @@ fn raster_lit_triangle(
                         continue;
                     }
                     let zt = (z + t.bias).clamp(0.0, 1.0) as f32;
-                    if zt <= depth[base + s] {
+                    if zt <= tile.depth[base + s] {
                         pass |= 1 << s;
                         zs[s] = zt;
                     }
@@ -357,11 +343,11 @@ fn raster_lit_triangle(
                         *v = ((t.a[i] * cx + t.b[i] * cy + t.c[i] + t.off[i]) as f64 * t.inv_area)
                             as f32;
                     }
-                    let rgba = shade_lit(scene, lit, shadow, prep, t, lam);
-                    for s in 0..count {
+                    let rgba = shade_lit(ctx, t, lam);
+                    for (s, &z) in zs.iter().enumerate().take(count) {
                         if pass >> s & 1 == 1 {
-                            depth[base + s] = zs[s];
-                            color[base + s] = rgba;
+                            tile.depth[base + s] = z;
+                            tile.color[base + s] = rgba;
                         }
                     }
                 }
@@ -389,7 +375,14 @@ struct CatcherMap {
 
 impl CatcherMap {
     /// Builds the affine pixel-to-light map from the frame's four backdrop corners.
-    fn new(scene: &Stage3dScene, lit: &Lit, shadow: &ShadowMap, corners: &[[f64; 2]; 4], width: u32, height: u32) -> Self {
+    fn new(
+        scene: &Stage3dScene,
+        lit: &Lit,
+        shadow: &ShadowMap,
+        corners: &[[f64; 2]; 4],
+        width: u32,
+        height: u32,
+    ) -> Self {
         let eval_world = |wx: f64, wy: f64| {
             let clip = shadow.light_clip([wx as f32, wy as f32, lit.catcher_z as f32]);
             [
@@ -403,8 +396,16 @@ impl CatcherMap {
         let bl = eval_world(corners[2][0], corners[2][1]);
         let inv_w = 1.0 / f64::from(width);
         let inv_h = 1.0 / f64::from(height);
-        let dx = [(tr[0] - tl[0]) * inv_w, (tr[1] - tl[1]) * inv_w, (tr[2] - tl[2]) * inv_w];
-        let dy = [(bl[0] - tl[0]) * inv_h, (bl[1] - tl[1]) * inv_h, (bl[2] - tl[2]) * inv_h];
+        let dx = [
+            (tr[0] - tl[0]) * inv_w,
+            (tr[1] - tl[1]) * inv_w,
+            (tr[2] - tl[2]) * inv_w,
+        ];
+        let dy = [
+            (bl[0] - tl[0]) * inv_h,
+            (bl[1] - tl[1]) * inv_h,
+            (bl[2] - tl[2]) * inv_h,
+        ];
         let origin = [
             tl[0] + 0.5 * (dx[0] + dy[0]),
             tl[1] + 0.5 * (dx[1] + dy[1]),
@@ -461,9 +462,14 @@ pub(crate) fn draw(
 ) -> Option<Layer> {
     let shadow = ShadowMap::build(scene, lit, prep);
     let catcher = match (&shadow, prep.lit.as_ref()) {
-        (Some(map), Some(inputs)) if lit.light.strength > 0.0 => {
-            Some(CatcherMap::new(scene, lit, map, &inputs.corners, width, height))
-        }
+        (Some(map), Some(inputs)) if lit.light.strength > 0.0 => Some(CatcherMap::new(
+            scene,
+            lit,
+            map,
+            &inputs.corners,
+            width,
+            height,
+        )),
         _ => None,
     };
     let w = width as i32;
@@ -522,6 +528,13 @@ pub(crate) fn draw(
     let mut color = vec![0u32; (TILE * TILE) as usize * count];
     let strength = lit.light.strength as f32;
 
+    let ctx = LitContext {
+        scene,
+        lit,
+        shadow: shadow.as_ref(),
+        prep,
+    };
+
     for ty in ty0..=ty1 {
         for tx in tx0..=tx1 {
             let slot = (ty - ty0) as usize * tiles_w + (tx - tx0) as usize;
@@ -533,17 +546,15 @@ pub(crate) fn draw(
             let origin = (tx * TILE, ty * TILE);
             depth.fill(1.0);
             color.fill(0);
-            for &i in list {
-                raster_lit_triangle(
-                    scene,
-                    lit,
-                    shadow.as_ref(),
-                    prep,
-                    &prep.tris[i as usize],
+            {
+                let mut target = TileTarget {
                     origin,
-                    &mut depth,
-                    &mut color,
-                );
+                    depth: &mut depth,
+                    color: &mut color,
+                };
+                for &i in list {
+                    raster_lit_triangle(&ctx, &prep.tris[i as usize], &mut target);
+                }
             }
             if has_catcher {
                 if let (Some(map), Some(cm)) = (&shadow, &catcher) {
