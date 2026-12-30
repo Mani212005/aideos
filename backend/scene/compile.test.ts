@@ -161,3 +161,39 @@ test("C-18: camera hold intervals maintain exact values without spline drift", (
     assert.equal(cam.zoom, 2, `frame ${f} zoom was ${cam.zoom}`);
   }
 });
+
+// C-19: Prop scale and opacity tracks hold flat before the first key, after the last key, and never overshoot between keys.
+test("C-19: prop scale and opacity tracks hold outside their keys and stay within bounds across intermediate turns", () => {
+  for (const trackId of ["scale", "opacity"] as const) {
+    const scene = makeValidScene();
+    scene.durationFrames = 450;
+    scene.audioDurationMs = 15_000;
+    scene.props[0].tracks = [{ trackId, keyframes: [{ frame: 0, value: 1 }, { frame: 64, value: 0.1 }] }];
+    const compiled = compileScene(scene);
+    for (let f = 0; f < scene.durationFrames; f++) {
+      const value = compiled.frames[f].entities.find((e) => e.entityId === "prop-bicycle")!.transform[trackId];
+      assert.ok(value >= 0.1 && value <= 1, `${trackId} frame ${f} out of [0.1, 1]: ${value}`);
+      if (f >= 64) assert.equal(value, 0.1, `${trackId} frame ${f} did not hold final key 0.1: ${value}`);
+    }
+  }
+
+  // Leading hold and intermediate hold/turn must stay in bounds with zero overshoot.
+  const turns = makeValidScene();
+  turns.durationFrames = 120;
+  turns.audioDurationMs = 4_000;
+  turns.props[0].tracks = [
+    { trackId: "scale", keyframes: [{ frame: 20, value: 0.1 }, { frame: 45, value: 1 }, { frame: 70, value: 0.05 }, { frame: 95, value: 0.05 }, { frame: 110, value: 1 }] },
+    { trackId: "opacity", keyframes: [{ frame: 15, value: 0 }, { frame: 40, value: 1 }, { frame: 65, value: 1 }, { frame: 85, value: 0 }, { frame: 105, value: 1 }] },
+  ];
+  const compiledTurns = compileScene(turns);
+  for (let f = 0; f < turns.durationFrames; f++) {
+    const tr = compiledTurns.frames[f].entities.find((e) => e.entityId === "prop-bicycle")!.transform;
+    assert.ok(tr.scale >= 0.05 && tr.scale <= 1, `scale frame ${f} overshot [0.05, 1]: ${tr.scale}`);
+    assert.ok(tr.opacity >= 0 && tr.opacity <= 1, `opacity frame ${f} overshot [0, 1]: ${tr.opacity}`);
+    if (f <= 20) assert.equal(tr.scale, 0.1);
+    if (f >= 70 && f <= 95) assert.equal(tr.scale, 0.05);
+    if (f <= 15) assert.equal(tr.opacity, 0);
+    if (f >= 40 && f <= 65) assert.equal(tr.opacity, 1);
+    if (f >= 105) assert.equal(tr.opacity, 1);
+  }
+});

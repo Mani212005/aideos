@@ -166,6 +166,22 @@ function collectSceneProblems(film: Film, out: FilmWriteProblem[]): void {
           key: `scene-track:${asset.assetId}:${track.trackId}`,
           message: `asset "${asset.assetId}": trackId "${track.trackId}" is not drawn; trackId must be one of ${SCENE_TRACK_IDS.join(", ")}`,
         });
+        continue;
+      }
+      if (track.trackId === "scale" || track.trackId === "opacity") {
+        track.keyframes.forEach((kf, i) => {
+          if (track.trackId === "scale" && (!Number.isFinite(kf.value) || kf.value <= 0)) {
+            out.push({
+              key: `scene-track:${asset.assetId}:scale:${i}:${kf.frame}:${kf.value}`,
+              message: `asset "${asset.assetId}": scale track keyframe ${i} value ${kf.value} must be > 0`,
+            });
+          } else if (track.trackId === "opacity" && (!Number.isFinite(kf.value) || kf.value < 0 || kf.value > 1)) {
+            out.push({
+              key: `scene-track:${asset.assetId}:opacity:${i}:${kf.frame}:${kf.value}`,
+              message: `asset "${asset.assetId}": opacity track keyframe ${i} value ${kf.value} must be between 0 and 1`,
+            });
+          }
+        });
       }
     }
     if (asset.raster && asset.animation) {
