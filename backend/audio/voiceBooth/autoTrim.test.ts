@@ -605,6 +605,57 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
   assert.equal(oneTryReport.flaggedCuts?.[0].text, "It's the week after that pull starts pulling things to things off.");
   assert.equal(oneTryReport.flaggedCuts?.[0].keptText, "It's the weak gravity that starts pulling things off.");
 
+  // 3b) Whole-sentence-run recall across all 5 real-speech missed shapes (Result Check 1 & 2):
+  const sentenceRunShapes: Array<[string, string[], string, string]> = [
+    [
+      "pause-split with dropped small word",
+      ["Up in the hills, even though the old bus engine stalls.", "Up in the hills, even though", "old bus engine stalls."],
+      "Up in the hills, even though the old bus engine stalls.",
+      "Up in the hills, even though old bus engine stalls.",
+    ],
+    [
+      "multi-pause split with two small word changes",
+      ["Still,", "Newton", "worked out that light does not trick the same way.", "Still, Newton worked out that the light does not take", "the same way."],
+      "Still, Newton worked out that light does not trick the same way.",
+      "Still, Newton worked out that the light does not take the same way.",
+    ],
+    [
+      "stuttered sentence vs unpunctuated second try",
+      ["It's the week after that pull starts pulling things to things off.", "It's the week after that start pulling things off"],
+      "It's the week after that pull starts pulling things to things off.",
+      "It's the week after that start pulling things off",
+    ],
+    [
+      "inflected opening and singular/plural noun",
+      ["Thinking of notes saying we should test the gasket first.", "Think of a note saying we should test the gasket first."],
+      "Thinking of notes saying we should test the gasket first.",
+      "Think of a note saying we should test the gasket first.",
+    ],
+    [
+      "two sentences read twice (whole 2-sentence run)",
+      ["Each bird", "flies fast.", "So a hunter", "aims at the wrong spot", "in the time.", "Each bird flies fast.", "So a hunter aims at the wrong spot in the sky."],
+      "Each bird flies fast. So a hunter aims at the wrong spot in the time.",
+      "Each bird flies fast. So a hunter aims at the wrong spot in the sky.",
+    ],
+  ];
+  for (const [label, clauses, expectFlag, expectKept] of sentenceRunShapes) {
+    const before = "Rain wins today.";
+    const after = "Sunlight returns tomorrow.";
+    const wrapped = mk([before, ...clauses, after]);
+    const rep = planTrim(wrapped[wrapped.length - 1].end + 0.3, wrapped, []);
+    assert.equal(rep.removedRetakes, 0, `${label}: near-identical repeat must be flagged, not silently removed`);
+    assert.equal(rep.flaggedCuts?.length, 1, `${label}: expected 1 flagged run, got ${JSON.stringify(rep.flaggedCuts)}`);
+    assert.equal(rep.flaggedCuts?.[0].text, expectFlag, `${label}: wrong flagged span`);
+    assert.equal(rep.flaggedCuts?.[0].keptText, expectKept, `${label}: wrong keptText`);
+    // Result Check (1) & (2): removing the mark keeps both unique bookends and leaves the final reading ONCE (never twice).
+    const drop = [...(rep.retakeCuts ?? []), ...(rep.flaggedCuts ?? [])];
+    const leftText = wrapped
+      .filter((w) => !drop.some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01))
+      .map((w) => w.word)
+      .join(" ");
+    assert.equal(leftText, `${before} ${expectKept} ${after}`, `${label}: result after removing mark was damaged or left repeated`);
+  }
+
   // 4) Damage & content-coverage proof across ALL 48 pairs + ALL 7 shapes wrapped in unique single-take sentences:
   //    removing EVERY auto-cut AND EVERY flagged span must NEVER damage any sentence said only once or the final reading.
   const FN_WORDS = new Set([
