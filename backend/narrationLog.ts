@@ -34,6 +34,8 @@ export interface NarrationLogFile {
   version: 1;
   current: string[];
   entries: NarrationLogEntry[];
+  /** True once the owner has saved spoken words in script.md; false when an agent drafted from an empty script. */
+  ownerSaved?: boolean;
 }
 
 /** Where a package keeps its narration change list. */
@@ -60,6 +62,39 @@ export function readScriptText(pkgDir: string): string {
   }
 }
 
+/** Where a package stores the Short's own script file (videos/<slug>/reel/script.md). */
+function shortScriptPath(pkgDir: string): string {
+  return path.join(pkgDir, "reel", "script.md");
+}
+
+/** True when the package has its own saved Short script file (reel/script.md). */
+export function hasShortScriptFile(pkgDir: string): boolean {
+  return fs.existsSync(shortScriptPath(pkgDir));
+}
+
+/** Reads the Short's own script (reel/script.md), or "" when there is none. */
+export function readShortScriptText(pkgDir: string): string {
+  try {
+    return fs.readFileSync(shortScriptPath(pkgDir), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** Writes reel/script.md and records what changed in reel/narration_log.json without touching script.md. */
+export function writeShortScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
+  writeScriptWithLog(path.join(pkgDir, "reel"), text, by);
+}
+
+/** True when script.md holds spoken words saved by the owner (as opposed to an empty script or an agent-only draft). */
+export function hasOwnerSavedWords(pkgDir: string): boolean {
+  const lines = narrationLines(readScriptText(pkgDir));
+  if (lines.length === 0) return false;
+  const log = readNarrationLog(pkgDir);
+  if (!log) return true;
+  return log.ownerSaved !== false;
+}
+
 /**
  * Compares script.md's narration with what the log last saw, appends an entry per difference (tagged
  * with `source`) and remembers the new narration. The first call for a project records the baseline and
@@ -69,23 +104,35 @@ export function syncNarrationLog(pkgDir: string, source: NarrationSource, now: D
   const lines = narrationLines(readScriptText(pkgDir));
   const log = readNarrationLog(pkgDir);
   if (!log) {
-    writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [] });
+    const ownerSaved = source === "user" && lines.length > 0;
+    writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [], ownerSaved });
     return [];
   }
 
   const changes = diffNarration(log.current, lines);
-  if (changes.length === 0) return [];
+  const ownerSaved = source === "user" && lines.length > 0 ? true : log.ownerSaved;
+  if (changes.length === 0) {
+    if (ownerSaved !== log.ownerSaved) {
+      writeJsonAtomic(narrationLogPath(pkgDir), { ...log, ownerSaved });
+    }
+    return [];
+  }
 
   let nextId = (log.entries[log.entries.length - 1]?.id ?? 0) + 1;
   const added: NarrationLogEntry[] = changes.map((change) => ({ id: nextId++, at: now.toISOString(), source, ...change }));
-  writeJsonAtomic(narrationLogPath(pkgDir), { version: 1, current: lines, entries: [...log.entries, ...added] });
+  writeJsonAtomic(narrationLogPath(pkgDir), {
+    version: 1,
+    current: lines,
+    entries: [...log.entries, ...added],
+    ...(ownerSaved !== undefined ? { ownerSaved } : {}),
+  });
   return added;
 }
 
 /** Writes script.md and records what changed in the narration. A line that changed on disk since the last look is an agent's change; what this write changes is the user's, unless an agent wrote it. */
 export function writeScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
   fs.mkdirSync(pkgDir, { recursive: true });
-  syncNarrationLog(pkgDir, "agent");
+  syncNarrationLog(pkgDir, readNarrationLog(pkgDir) ? "agent" : by);
   writeFileAtomic(path.join(pkgDir, "script.md"), text);
   syncNarrationLog(pkgDir, by);
 }

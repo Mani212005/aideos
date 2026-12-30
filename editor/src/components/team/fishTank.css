@@ -1,0 +1,852 @@
+/**
+ * File Description: Styles for the Fish Tank window, its model bubbles, thinking depth stepper, subscription cards and the content-sized team trigger button. Uses Studio design tokens exclusively.
+ * Inputs and outputs: Fish Tank semantic class names and data-job attributes -> themed dark/light layout, fixed window geometry and optional reduced-motion-safe transitions.
+ * Used by: editor/src/components/team/{FishTank,FishTankGrid,FishEditor,MakersGrid,TeamButton}.tsx.
+ */
+
+/* Content-sized team button used in StartBox and FilmChat */
+.ft-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px 8px 10px;
+  border-radius: 13px;
+  border: 1px solid var(--nb-line);
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-base);
+  font-weight: 500;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.ft-trigger-compact {
+  min-height: 34px;
+  gap: 8px;
+  padding: 5px 11px 5px 8px;
+  border-radius: 11px;
+  font-size: var(--nb-text-sm);
+  line-height: 20px;
+}
+
+.ft-trigger:hover,
+.ft-trigger:focus-visible {
+  background: var(--nb-sunken-2);
+  border-color: color-mix(in srgb, var(--nb-select) 48%, var(--nb-line));
+  box-shadow: var(--nb-shadow-frame);
+}
+
+.ft-trigger-fish {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ft-trigger-fish img {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+.ft-trigger-compact .ft-trigger-fish img {
+  width: 21px;
+  height: 21px;
+}
+
+.ft-trigger-fish img + img {
+  margin-left: -9px;
+}
+
+.ft-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-trigger-chevron {
+  flex: none;
+  color: var(--nb-ink-soft);
+  margin-left: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ft-trigger,
+  .ft-trigger-chevron,
+  .ft-trigger-fish img {
+    transition: transform var(--nb-dur) var(--nb-ease), background-color var(--nb-dur) var(--nb-ease),
+      border-color var(--nb-dur) var(--nb-ease), box-shadow var(--nb-dur) var(--nb-ease);
+  }
+
+  .ft-trigger:hover .ft-trigger-chevron,
+  .ft-trigger:focus-visible .ft-trigger-chevron {
+    transform: translateY(2px);
+  }
+
+  .ft-trigger:hover .ft-trigger-fish img:first-child {
+    transform: translateX(-2px);
+  }
+
+  .ft-trigger:hover .ft-trigger-fish img:last-child:not(:only-child) {
+    transform: translateX(2px);
+  }
+
+  .ft-trigger:active {
+    transform: scale(0.975);
+  }
+}
+
+/* Modal layer & fixed-size Fish Tank window (0 px size change across every step and state) */
+.ft-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: color-mix(in srgb, var(--nb-matte) 58%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.ft-layer-first {
+  background: var(--nb-paper);
+  backdrop-filter: none;
+}
+
+.ft-backdrop {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.ft-dialog {
+  position: relative;
+  z-index: 1;
+  width: min(800px, calc(100vw - 28px));
+  height: min(650px, calc(100dvh - 28px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--nb-line);
+  background: var(--nb-paper-2);
+  color: var(--nb-ink);
+  box-shadow: var(--nb-shadow-float);
+  outline: none;
+  --ft-pad: 32px;
+}
+
+.ft-bar,
+.ft-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px var(--ft-pad);
+}
+
+.ft-bar {
+  border-bottom: 1px solid var(--nb-line);
+  min-height: 68px;
+}
+
+.ft-footer {
+  border-top: 1px solid var(--nb-line);
+  min-height: 70px;
+}
+
+.ft-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the fish calm in the picker and tint each bubble's water to match its vivid job colour. */
+.ft-dialog .goldfish-bubble {
+  display: none;
+}
+
+.ft-dialog .goldfish[data-job] .goldfish-ball {
+  background: var(--nb-fish-water);
+  filter: hue-rotate(var(--fish-turn, 0deg)) saturate(var(--fish-full, 1));
+}
+
+.ft-dialog .goldfish[data-job] .goldfish-swim {
+  filter: none;
+}
+
+/* Segmented Team / One agent switch */
+.ft-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--nb-sunken);
+}
+
+.ft-seg-btn {
+  padding: 6px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nb-ink-soft);
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-base);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.ft-seg-btn:hover:not(:disabled) {
+  color: var(--nb-ink);
+}
+
+.ft-seg-btn[aria-pressed="true"] {
+  background: var(--nb-paper-2);
+  color: var(--nb-ink);
+  box-shadow: var(--nb-shadow-frame);
+}
+
+.ft-seg-btn:disabled {
+  opacity: 0.45;
+}
+
+/* Tone mapping per job */
+.ft-tone[data-job="orchestrator"] { --ft-tone: var(--nb-fish-lead); }
+.ft-tone[data-job="script"] { --ft-tone: var(--nb-fish-script); }
+.ft-tone[data-job="pictures"] { --ft-tone: var(--nb-fish-pictures); }
+.ft-tone[data-job="flow"] { --ft-tone: var(--nb-fish-flow); }
+.ft-tone[data-job="review"] { --ft-tone: var(--nb-fish-review); }
+
+/* Fish grid (Team and One agent) */
+.ft-tank {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-height: 100%;
+  padding: 20px var(--ft-pad);
+  align-content: center;
+  gap: 22px 6px;
+  background: radial-gradient(ellipse at 50% 27%, color-mix(in srgb, var(--nb-fish-lead) 12%, transparent), transparent 52%);
+}
+
+.ft-tank-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ft-fish-btn {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nb-ink);
+  text-align: center;
+  min-width: 0;
+}
+
+.ft-fish-btn:hover {
+  border-color: color-mix(in srgb, var(--nb-select) 48%, transparent);
+  background: color-mix(in srgb, var(--nb-sunken) 65%, transparent);
+}
+
+.ft-fish-lead {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(440px, 85%);
+}
+
+.ft-fish-lead .ft-fish-art {
+  width: 138px;
+  height: 138px;
+  margin-bottom: 12px;
+}
+
+.ft-fish-art {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.ft-fish-art .goldfish {
+  width: 100%;
+  height: 100%;
+}
+
+.ft-fish-role {
+  font-family: var(--nb-font-brand);
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.ft-fish-lead .ft-fish-role {
+  font-size: 36px;
+}
+
+.ft-fish-sub {
+  max-width: 100%;
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-sm);
+  color: var(--nb-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-fish-warn {
+  max-width: 100%;
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-xs);
+  color: var(--nb-select-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Single fish editor step */
+.ft-editor {
+  min-height: 100%;
+  padding: 18px var(--ft-pad);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--ft-tone, var(--nb-fish-lead)) 13%, transparent), transparent 64%);
+}
+
+.ft-sources {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ft-source-btn {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nb-ink-soft);
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-sm);
+  font-weight: 500;
+}
+
+.ft-source-btn:hover {
+  color: var(--nb-ink);
+  border-color: color-mix(in srgb, var(--nb-select) 45%, transparent);
+}
+
+.ft-source-btn[aria-selected="true"] {
+  background: var(--nb-select-tint);
+  border-color: var(--nb-select);
+  color: var(--nb-select-text);
+}
+
+.ft-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 2px auto 16px;
+  max-width: 100%;
+}
+
+.ft-hero-art {
+  width: 112px;
+  height: 112px;
+  margin-bottom: 14px;
+  display: grid;
+  place-items: center;
+}
+
+.ft-hero-art .goldfish {
+  width: 100%;
+  height: 100%;
+}
+
+.ft-hero-title {
+  font-family: var(--nb-font-brand);
+  font-size: 29px;
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3 model bubbles */
+.ft-bubbles {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  width: 100%;
+}
+
+.ft-bubble {
+  position: relative;
+  flex: 0 1 150px;
+  min-width: 0;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  box-shadow: inset 2px 3px 9px color-mix(in srgb, var(--nb-ink) 7%, transparent), var(--nb-shadow-frame);
+}
+
+.ft-bubble-wide {
+  flex-basis: 176px;
+  aspect-ratio: auto;
+  min-height: 142px;
+  border-radius: 76px;
+  padding: 14px 18px;
+}
+
+.ft-bubble-check {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 78%, var(--nb-ink));
+  margin-bottom: 1px;
+}
+
+.ft-bubbles .ft-bubble:nth-child(2) {
+  transform: translateY(10px);
+}
+
+.ft-bubble:hover {
+  border-color: color-mix(in srgb, var(--nb-select) 60%, transparent);
+}
+
+.ft-bubble-chosen {
+  background: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 15%, var(--nb-paper-2));
+  border-color: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 65%, var(--nb-ink));
+}
+
+.ft-bubble-name {
+  display: block;
+  max-width: 100%;
+  font-family: var(--nb-font-title);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-bubble-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-xs);
+  color: var(--nb-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ft-bubble-hint img {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+/* All models scrollable grid */
+.ft-all-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-height: 172px;
+  overflow-y: auto;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+
+.ft-all-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+  text-align: center;
+  min-width: 0;
+}
+
+.ft-all-item:hover {
+  border-color: color-mix(in srgb, var(--nb-select) 55%, transparent);
+}
+
+.ft-all-item.ft-bubble-chosen {
+  background: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 15%, var(--nb-paper-2));
+  border-color: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 65%, var(--nb-ink));
+}
+
+.ft-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 520px;
+  min-height: 36px;
+  margin-top: 10px;
+}
+
+/* Thinking depth stepper */
+.ft-depth {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.ft-depth-label {
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-sm);
+  color: var(--nb-ink-soft);
+}
+
+.ft-depth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--nb-sunken);
+  color: var(--nb-ink);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.ft-depth-btn:hover:not(:disabled) {
+  border-color: var(--nb-select);
+}
+
+.ft-depth-btn:disabled {
+  opacity: 0.35;
+}
+
+.ft-depth-readout {
+  min-width: 106px;
+  text-align: center;
+}
+
+.ft-depth-word {
+  display: block;
+  min-height: 20px;
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-base);
+  font-weight: 600;
+  color: var(--nb-ink);
+}
+
+.ft-ticks {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.ft-tick {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--nb-line);
+}
+
+.ft-tick-lit {
+  background: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 76%, var(--nb-ink));
+}
+
+/* Subscriptions / Makers step */
+.ft-makers-wrap {
+  min-height: 100%;
+  padding: 18px var(--ft-pad);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.ft-makers-title {
+  font-family: var(--nb-font-brand);
+  font-size: 40px;
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  margin-bottom: 4px;
+}
+
+.ft-makers-sub {
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-sm);
+  color: var(--nb-ink-soft);
+  margin-bottom: 12px;
+}
+
+.ft-makers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  margin: 10px auto 12px;
+}
+
+.ft-maker-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 148px;
+  padding: 12px 10px;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--ft-tone, var(--nb-fish-lead)) 12%, transparent), transparent 72%);
+}
+
+.ft-maker-fish {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.ft-maker-fish img {
+  width: 46px;
+  height: 46px;
+}
+
+.ft-maker-fish img + img {
+  margin-left: -10px;
+}
+
+.ft-maker-name {
+  font-family: var(--nb-font-brand);
+  font-size: 27px;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.ft-maker-state {
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-sm);
+  max-width: 100%;
+}
+
+.ft-maker-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ft-fix {
+  width: 100%;
+  max-width: 340px;
+  padding: 6px 0;
+}
+
+/* Responsive (1024px and 390px phone width) */
+@media (max-width: 720px) {
+  .ft-layer {
+    padding: 6px;
+  }
+
+  .ft-dialog {
+    width: 100%;
+    height: calc(100dvh - 12px);
+    border-radius: 14px;
+    --ft-pad: 14px;
+  }
+
+  .ft-bar,
+  .ft-footer {
+    padding: 12px var(--ft-pad);
+    gap: 6px;
+  }
+
+  .ft-body {
+    padding: 0;
+  }
+
+  .ft-tank,
+  .ft-editor,
+  .ft-makers-wrap {
+    padding: 14px var(--ft-pad);
+  }
+
+  .ft-seg-btn {
+    padding: 6px 10px;
+    font-size: var(--nb-text-sm);
+  }
+
+  .ft-tank {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 6px;
+  }
+
+  .ft-tank-solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ft-fish-lead .ft-fish-art {
+    width: 96px;
+    height: 96px;
+  }
+
+  .ft-fish-art {
+    width: 60px;
+    height: 60px;
+  }
+
+  .ft-fish-lead .ft-fish-role,
+  .ft-fish-role {
+    font-size: 22px;
+  }
+
+  .ft-hero-art {
+    width: 86px;
+    height: 86px;
+  }
+
+  .ft-hero-title {
+    font-size: 24px;
+  }
+
+  .ft-bubbles {
+    gap: 8px;
+  }
+
+  .ft-bubble {
+    flex: 1 1 0;
+    max-width: 120px;
+    aspect-ratio: auto;
+    min-height: 100px;
+    border-radius: 44px;
+    padding: 10px 8px;
+  }
+
+  .ft-bubble-wide {
+    max-width: 144px;
+    min-height: 100px;
+    border-radius: 44px;
+    padding: 10px 10px;
+  }
+
+  .ft-bubbles .ft-bubble:nth-child(2) {
+    transform: none;
+  }
+
+  .ft-bubble-name {
+    font-size: 12px;
+  }
+
+  .ft-all-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ft-makers-title {
+    font-size: 30px;
+  }
+
+  .ft-makers-grid {
+    gap: 6px;
+  }
+
+  .ft-maker-card {
+    min-height: 132px;
+    padding: 8px 6px;
+  }
+
+  .ft-maker-fish img {
+    width: 36px;
+    height: 36px;
+  }
+
+  .ft-maker-name {
+    font-size: 22px;
+  }
+}
+
+/* Full model name tooltip on both mouse hover and keyboard focus for shortened names */
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 20;
+  width: max-content;
+  max-width: min(320px, 80vw);
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nb-line);
+  background: var(--nb-paper);
+  color: var(--nb-ink);
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: center;
+  box-shadow: var(--nb-shadow-float);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ft-trigger,
+  .ft-trigger-chevron,
+  .ft-trigger-fish img,
+  .ft-hero-art {
+    transition: none !important;
+    animation: none !important;
+  }
+}

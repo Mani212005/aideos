@@ -23,7 +23,7 @@ function whenOf(at: string): string {
 }
 
 /** What the owner said in other words than the script, before they take the recording. */
-export function SaidLines({ filmId, takeId }: { filmId: string; takeId: string }) {
+function SaidLines({ filmId, takeId }: { filmId: string; takeId: string }) {
   const [heard, setHeard] = useState<Said | null | undefined>(undefined);
   useEffect(() => {
     let here = true;

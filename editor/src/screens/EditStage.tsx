@@ -43,6 +43,13 @@ import type { PreviewController } from "../preview/previewController";
 
 export interface EditStageProps {
   film: Film;
+  /** The derived Short manifest when viewing Tall with its own recording/cut, else null. */
+  reelFilm?: Film | null;
+  /** Whether the currently selected shape (Wide or Tall) has a voice or authored shot clock. */
+  formatReady?: boolean;
+  /** Whether the other shape has a voice ready to watch. */
+  otherFormatReady?: boolean;
+  onSelectFormat?: (format: Format) => void;
   project: FilmProject;
   api: LayeredTimelineApi;
   format: Format;
@@ -55,7 +62,7 @@ export interface EditStageProps {
   selectedClipIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onReject: (message: string) => void;
-  onGoTo: (stage: "script" | "look") => void;
+  onGoTo: (stage: "script") => void;
   /** Opens the Voice Booth. */
   onRecord: () => void;
   /** Changes when something the film file does not show changed, such as a drawing, so the picture is drawn again. */
@@ -73,6 +80,10 @@ export interface EditStageProps {
 /** Preview plus timeline: the stage where the film is actually cut. */
 export function EditStage({
   film,
+  reelFilm = null,
+  formatReady,
+  otherFormatReady = false,
+  onSelectFormat,
   project,
   api,
   format,
@@ -104,12 +115,14 @@ export function EditStage({
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [lookScoutOpen, setLookScoutOpen] = useState(false);
   const [mixSection, setMixSection] = useState<{ index: number } | null>(null);
+  const activeSourceFilm = format === "reel" && reelFilm ? reelFilm : api.renderFilm;
+  const isReady = formatReady ?? filmHasTiming(activeSourceFilm);
   const isCinemaProject = useIsCinemaFilm(film, format);
   // The captions are an object in the preview, not a mode: selected by clicking them or the toolbar Captions button.
   const [captionsSelected, setCaptionsSelected] = useState(false);
   const [captionDraft, setCaptionDraft] = useState<Film | null>(null);
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
-  const previewFilm = useMemo(() => captionDraft ? { ...api.renderFilm, captionPlacement: captionDraft.captionPlacement, shots: api.renderFilm.shots.map((s) => ({ ...s, captionPlacement: captionDraft.shots.find((draftShot) => draftShot.id === s.id)?.captionPlacement })) } : api.renderFilm, [captionDraft, api.renderFilm]);
+  const previewFilm = useMemo(() => captionDraft ? { ...activeSourceFilm, captionPlacement: captionDraft.captionPlacement, shots: activeSourceFilm.shots.map((s) => ({ ...s, captionPlacement: captionDraft.shots.find((draftShot) => draftShot.id === s.id)?.captionPlacement })) } : activeSourceFilm, [captionDraft, activeSourceFilm]);
   const { watching, fullScreen, setWatch, toggleFullScreen } = useWatching(previewHost);
 
   // A different film or format has a different caption, so nothing stays selected across the switch.
@@ -119,16 +132,16 @@ export function EditStage({
   // muted lanes go silent rather than only looking different on the timeline.
   const previewTimeline = useMemo(() => {
     try {
-      return buildTimeline(api.renderFilm, api.renderFilm.voiceover?.durationSec);
+      return buildTimeline(activeSourceFilm, activeSourceFilm.voiceover?.durationSec);
     } catch {
       return null;
     }
-  }, [api.renderFilm]);
+  }, [activeSourceFilm]);
 
   // The timeline marks this format's end card: the delivered length is the story plus the card.
   const previewDelivery = useMemo(
-    () => (previewTimeline ? deliveryTimeline(api.renderFilm, format, { timeline: previewTimeline }) : null),
-    [api.renderFilm, format, previewTimeline],
+    () => (previewTimeline ? deliveryTimeline(activeSourceFilm, format, { timeline: previewTimeline }) : null),
+    [activeSourceFilm, format, previewTimeline],
   );
   const endCardSpan = useMemo(
     () =>
@@ -171,19 +184,38 @@ export function EditStage({
   const scenes = useMemo(() => comments?.scenes ?? sceneParts(film, words), [comments?.scenes, film, words]);
 
   // A voice does not repair this, so it is said before one is made.
-  const fault = useMemo(() => (filmHasTiming(film) ? null : whyNotShown(film)), [film]);
+  const fault = useMemo(() => (isReady ? null : whyNotShown(film)), [film, isReady]);
 
-  if (!filmHasTiming(film)) {
+  if (!isReady) {
+    const missingShapeTitle = otherFormatReady
+      ? format === "long" ? "The wide film has no voice yet" : "The Short has no voice yet"
+      : "Your film shows up here";
+    const missingShapeBody = teamMakes
+      ? "Your team is making it."
+      : otherFormatReady
+        ? format === "long"
+          ? "Your Short is ready in Tall view. Record the full film or make a voice on the Script page to see and export the wide film."
+          : "Your full film is ready in Wide view. Record the Short on the Script page to preview and export it."
+        : "No voiceover yet. The voice sets the time of the film, so it comes first.";
     return (
       <div className="relative flex min-h-0 flex-1 flex-col bg-sunken xl:flex-row">
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+        <div data-testid="missing-format-voice" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <GoldfishMini className="h-24 w-24" />
-          <h2 className="font-title text-lg font-semibold">Your film shows up here</h2>
-          <p className="max-w-sm font-sans text-base text-ink-soft">{teamMakes ? "Your team is making it." : "No voiceover yet. The voice sets the time of the film, so it comes first."}</p>
+          <h2 className="font-title text-lg font-semibold">{missingShapeTitle}</h2>
+          <p className="max-w-sm font-sans text-base text-ink-soft">{missingShapeBody}</p>
           {fault && !teamMakes ? <p role="alert" className="max-w-sm font-sans text-base text-ink">With a voice this film still cannot be shown. {fault}</p> : null}
           {teamMakes ? null : <div className="mt-2 flex flex-wrap justify-center gap-2">
-            <Button tone="primary" size="lg" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
+            {otherFormatReady && onSelectFormat ? (
+              <Button tone="primary" size="lg" onClick={() => onSelectFormat(format === "long" ? "reel" : "long")}>
+                {format === "long" ? "Watch the Short" : "Watch the wide film"}
+              </Button>
+            ) : (
+              <Button tone="primary" size="lg" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
+            )}
             <Button size="lg" disabled={readOnly} onClick={onRecord}><Mic className="h-4 w-4" aria-hidden /> Record it yourself</Button>
+            {otherFormatReady ? (
+              <Button size="lg" tone="ghost" onClick={() => onGoTo("script")}><FileText className="h-4 w-4" aria-hidden /> Open the script</Button>
+            ) : null}
             <Button size="lg" tone="ghost" active={reelOpen} onClick={() => setReelOpen((open) => !open)}><Clapperboard className="h-4 w-4" aria-hidden /> Scenes for the Short</Button>
           </div>}
         </div>
@@ -208,7 +240,6 @@ export function EditStage({
       ...(mine ? [
         { label: "Add your own photo or clip", onChoose: () => openPanel("bin") },
         { label: "What your clips show", onChoose: () => openPanel("clips"), testId: "toggle-user-clips" },
-        { label: "Change the look", onChoose: () => onGoTo("look") },
       ] : []),
       ...(isCinemaProject ? [
         { label: "Shot by shot", onChoose: () => openPanel("cinema"), testId: "toggle-cinema-inspector" },

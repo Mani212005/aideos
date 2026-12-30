@@ -219,13 +219,17 @@ export async function runDirector(
   const cinema = approved ? approved.direction === "cinema" :
     (request.direction ?? production?.direction ?? channelDefaults?.direction) === "cinema";
   const slug = gatedSlug ?? (cinema ? knownSlug : request.slug);
-  const dir = cinema && slug ? packageDir(slug) : undefined;
-  const promptPath = dir && path.join(dir, "cinema/director-prompt.txt");
-  const screenplayPath = dir && path.join(dir, "script.md");
+  const pkg = slug ? packageDir(slug) : undefined;
+  const promptPath = pkg && path.join(pkg, cinema ? "cinema/director-prompt.txt" : "director-prompt.txt");
+  const screenplayPath = pkg && path.join(pkg, "script.md");
+  const existingScript = screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
+  const samePrompt = Boolean(promptPath && fs.existsSync(promptPath) && fs.readFileSync(promptPath, "utf8") === prompt);
+  // Never overwrite the owner's own saved script.md from a director prompt.
+  if (existingScript && !screenplayIssue(existingScript) && !samePrompt) {
+    throw new Error(`videos/${slug}/script.md already holds a saved script; the director will not overwrite the owner's words. Use aideos film --script-file or choose a new slug.`);
+  }
   // Reuse the approved narration while the director authors the missing program.
-  const saved = request.resume !== false && !request.force?.includes("intake") &&
-    promptPath && fs.existsSync(promptPath) && fs.readFileSync(promptPath, "utf8") === prompt &&
-    screenplayPath && fs.existsSync(screenplayPath) ? fs.readFileSync(screenplayPath, "utf8") : undefined;
+  const saved = request.resume !== false && !request.force?.includes("intake") && samePrompt ? existingScript : undefined;
   const drafted = saved && !screenplayIssue(saved) ?
     { screenplay: saved, title: titleFromScreenplay(saved, prompt), attempts: 0 } :
     await draftScreenplay(prompt, { generateScreenplay, writer, maxAttempts, cinema, ownerNote, controls: production,
@@ -233,9 +237,10 @@ export async function runDirector(
   const title = titleOverride?.trim() || drafted.title;
 
   const result = await runProduction({ ...productionOptions, slug, script: drafted.screenplay, title }, onProgress);
-  if (promptPath && !saved) {
-    fs.mkdirSync(path.dirname(promptPath), { recursive: true });
-    fs.writeFileSync(promptPath, prompt);
+  const writePromptPath = path.join(packageDir(result.slug), cinema ? "cinema/director-prompt.txt" : "director-prompt.txt");
+  if (!saved) {
+    fs.mkdirSync(path.dirname(writePromptPath), { recursive: true });
+    fs.writeFileSync(writePromptPath, prompt);
   }
 
   return { ...result, prompt, screenplay: drafted.screenplay, draftAttempts: drafted.attempts };

@@ -8,17 +8,30 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { buildNewProjectFilm } from "../../newProjectFilm";
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { type Film, filmSchema } from "../../../src/dl/schema";
 import { newProjectFilmTheme } from "../../../src/projectTheme";
 import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
 import { slugify } from "../../scriptIntake";
 import { readActiveFilmId, setActiveFilm, hasFilm, readFilm, readPackageRevision, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
-import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
+import { ownVoiceState } from "../../ownVoice";
+import { readReelFilm } from "../../reelCut/store";
+import {
+  confirmFilmDeletionRequest,
+  deleteFilm,
+  dismissFilmDeletionRequest,
+  FilmDeleteRefusalError,
+  listFilmDeletionRequests,
+  restoreDeletedFilm,
+} from "../../pipeline/filmTrash";
+import { getVideosDir, listVideoPackages, resolvePackageDir } from "../../videoPackageLoader";
 import { checkVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
 import { sharedCinemaPreviewEngine } from "../../preview/cinemaPreview";
+import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
+import { filmBusyReason } from "../filmActivity";
 import { writeFilm } from "../studioFilms";
 import { readBody, sendFilmReadError, sendJson, sendStaleFilm } from "../http";
 import { assertFilmWriteAssetsExist } from "../../timeline/layerAssetCheck";
@@ -158,12 +171,111 @@ export function handleProjectsRoute(req: IncomingMessage, res: ServerResponse, u
   return false;
 }
 
-/** Answers the films list, reading or saving a film and returns true, or returns false when the request is outside /api/films. */
+const restoreFilmBodySchema = z.strictObject({
+  restore: z.strictObject({
+    trashName: z.string().min(1).nullable(),
+    unhideExample: z.boolean(),
+    wasActive: z.boolean(),
+  }),
+});
+
+const confirmDeletionBodySchema = z.strictObject({
+  revision: z.string().min(1),
+});
+
+// Formats a film delete/restore error into an HTTP status and JSON body.
+function sendDeleteError(res: ServerResponse, error: unknown): void {
+  if (error instanceof FilmDeleteRefusalError) {
+    sendJson(res, error.status, { error: error.message, code: error.code });
+    return;
+  }
+  sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+}
+
+/** Answers the films list, reading, saving, deleting, restoring and deletion requests; returns false when the request is outside /api/films and /api/film-deletions. */
 export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
+  // Pending agent deletion requests shown on Your films so the owner decides with one click.
+  if (url === '/api/film-deletions' && req.method === 'GET') {
+    if (!isLocalStudioPage(req)) {
+      sendJson(res, 403, { error: 'Deletion requests are only available to the local Studio page.', code: 'local_studio_required' });
+      return true;
+    }
+    sendJson(res, 200, { requests: listFilmDeletionRequests() });
+    return true;
+  }
+
+  const deletionMatch = /^\/api\/film-deletions\/([^/]+)\/(confirm|dismiss)$/.exec(url);
+  if (deletionMatch) {
+    const [, rawId, action] = deletionMatch;
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
+      return true;
+    }
+    if (!isOwnerClick(req)) {
+      sendJson(res, 403, { error: 'Only the owner can confirm or dismiss a film deletion in the Studio.', code: 'local_studio_required' });
+      return true;
+    }
+    if (!FILM_ID.test(rawId)) {
+      sendJson(res, 400, { error: `"${rawId}" is not a film id (lowercase letters, digits and dashes)` });
+      return true;
+    }
+    if (action === 'dismiss') {
+      try {
+        dismissFilmDeletionRequest(rawId);
+        sendJson(res, 200, { ok: true, requests: listFilmDeletionRequests() });
+      } catch (error) {
+        sendDeleteError(res, error);
+      }
+      return true;
+    }
+    void readBody(req)
+      .then((body) => {
+        const parsed = confirmDeletionBodySchema.safeParse(body);
+        if (!parsed.success) {
+          sendJson(res, 400, { error: 'Expected a deletion request revision.' });
+          return;
+        }
+        const receipt = confirmFilmDeletionRequest(rawId, parsed.data.revision, { busyReason: filmBusyReason });
+        sendJson(res, 200, { ok: true, ...receipt, requests: listFilmDeletionRequests() });
+      })
+      .catch((error) => sendDeleteError(res, error));
+    return true;
+  }
+
   if (url !== '/api/films' && !url.startsWith('/api/films/')) return false;
 
   if (url === '/api/films' && req.method === 'GET') {
     sendJson(res, 200, listVideoPackages().filter(hasFilm));
+    return true;
+  }
+
+  // Restore a deleted film via Undo: POST /api/films/:id/restore
+  const restoreMatch = /^\/api\/films\/([^/]+)\/restore$/.exec(url);
+  if (restoreMatch) {
+    const restoreId = restoreMatch[1];
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: `${req.method} ${url} is not allowed` });
+      return true;
+    }
+    if (!isOwnerClick(req)) {
+      sendJson(res, 403, { error: 'Restoring a film is only available from the local Studio page.', code: 'local_studio_required' });
+      return true;
+    }
+    if (!FILM_ID.test(restoreId)) {
+      sendJson(res, 400, { error: `"${restoreId}" is not a film id (lowercase letters, digits and dashes)` });
+      return true;
+    }
+    void readBody(req)
+      .then((body) => {
+        const parsed = restoreFilmBodySchema.safeParse(body);
+        if (!parsed.success) {
+          sendJson(res, 400, { error: 'Invalid restore payload.' });
+          return;
+        }
+        const restored = restoreDeletedFilm(restoreId, parsed.data.restore);
+        sendJson(res, 200, { ok: true, ...restored });
+      })
+      .catch((error) => sendDeleteError(res, error));
     return true;
   }
 
@@ -174,6 +286,21 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
   }
   if (!FILM_ID.test(id)) {
     sendJson(res, 400, { error: `"${id}" is not a film id (lowercase letters, digits and dashes)` });
+    return true;
+  }
+
+  // Delete a film safely (moves personal package to videos/.deleted/ or hides a built-in example).
+  if (req.method === 'DELETE') {
+    if (!isOwnerClick(req)) {
+      sendJson(res, 403, { error: 'Only the owner can delete a film, from the local Studio page.', code: 'local_studio_required' });
+      return true;
+    }
+    try {
+      const receipt = deleteFilm(id, { busyReason: filmBusyReason });
+      sendJson(res, 200, { ok: true, ...receipt });
+    } catch (error) {
+      sendDeleteError(res, error);
+    }
     return true;
   }
 
@@ -190,7 +317,10 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
       sendJson(res, 404, { error: `Film "${id}" not found` });
       return true;
     }
-    sendJson(res, 200, { ok: true, film: stored.film, rev: stored.rev, order: traceBus.getFilmUpdateOrder(id) });
+    const pkgDir = resolvePackageDir(id);
+    const reelFilm = readReelFilm(id);
+    const longOwnVoice = ownVoiceState(pkgDir, "film") !== null;
+    sendJson(res, 200, { ok: true, film: stored.film, reelFilm, longOwnVoice, rev: stored.rev, order: traceBus.getFilmUpdateOrder(id) });
     return true;
   }
 

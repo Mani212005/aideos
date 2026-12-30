@@ -12,10 +12,11 @@ import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
 import { isNarrationDeliveryError, type ProduceAudioResult, publishAssembledNarration } from "../../audio";
 import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
-import { keepOwnRecording } from "../../audio/voiceBooth/attachTake";
+import { drawnShortMismatch, keepOwnRecording, materializeShortFilm } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
 import { holdVoice } from "../../voiceVersions";
 import { ownVoiceState } from "../../ownVoice";
+import { readReelFilm } from "../../reelCut/store";
 import { teamRunner } from "../../team/studioTeam";
 import { requestedVoiceKey, VoiceSynthesisError } from "../../voiceSynthesis";
 import { AideosConfigError, resolveVoiceCloneSettings } from "../../aideosConfig";
@@ -23,7 +24,7 @@ import { isVcdStudioVoice, resolveVcdVoiceId, type VcdLanguagePreference, vcdStu
 import { extractSpokenBlocks as extractSpokenVoiceoverBlocks, plainTextToTaggedScript } from "../../scriptIntake";
 import { checkVoiceoverIntake } from "../../voiceoverIntake";
 import { probeDuration } from "../../media/probe";
-import { writeScriptWithLog } from "../../narrationLog";
+import { writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { narratingVoiceKey, resampleLinear } from "../../voiceLines";
 import { narrationGapsAt } from "../../../src/dl/pacingProfile";
 import { assembleSegments, DEFAULT_ASSEMBLE_OPTIONS, deriveShotDurations, padShortScenes } from "../../pcm";
@@ -80,6 +81,7 @@ interface GenerateVoiceoverBody {
   script?: string;
   voice?: string;
   projectId?: string;
+  format?: "long" | "reel";
   spokenTextOverride?: string;
   language?: string;
   replaceOwnRecording?: unknown;
@@ -94,6 +96,7 @@ export interface Answer {
 /** A request that passed every check: what to speak, in which voice, and where the film lives. */
 interface VoiceoverRequest {
   projectId: string;
+  format: "long" | "reel";
   script: string | undefined;
   voice: string;
   requestedLanguage: string | undefined;
@@ -123,7 +126,8 @@ const OUT_FILENAME = 'voiceover.wav';
 
 /** Checks the request: the answer to give when it is refused (a bad id, no words, a title leak, no narration, the owner's own recording), else the request to carry out. */
 function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answer } | { request: VoiceoverRequest } {
-  const { script, voice = DEFAULT_VOICE_KEY, projectId, spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
+  const { script, voice = DEFAULT_VOICE_KEY, projectId, format: rawFormat, spokenTextOverride, language: requestedLanguage } = (body as GenerateVoiceoverBody | null) || {};
+  const format: "long" | "reel" = rawFormat === "reel" ? "reel" : "long";
   if (!projectId || !FILM_ID.test(projectId)) {
     return { answer: { status: 400, body: { error: `Invalid project ID: "${projectId}"` } } };
   }
@@ -151,15 +155,34 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
   const pkgDir = path.join(videosDir, projectId);
   if (!fs.existsSync(pkgDir)) fs.mkdirSync(pkgDir, { recursive: true });
 
+  // Drawn Short guard: check before synthesizing or writing anything under reel/ so film and voice stay together.
+  if (format === "reel") {
+    const mismatch = drawnShortMismatch(projectId, narrationLinesToSpeak.length, "voice");
+    if (mismatch) {
+      return {
+        answer: {
+          status: 422,
+          body: {
+            code: "short_scenes_mismatch",
+            needsScenes: true,
+            error: mismatch.message,
+          },
+        },
+      };
+    }
+  }
+
   // Another voice replaces the owner's own recording only on their clear word.
-  const replacesOwnRecording = ownVoiceState(pkgDir) !== null;
+  const replacesOwnRecording = ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null;
   if (replacesOwnRecording && (body as GenerateVoiceoverBody).replaceOwnRecording !== true) {
     return {
       answer: {
         status: 409,
         body: {
           code: 'own_recording',
-          error: 'This film is spoken by your own recording. To keep it, record only the changed lines in the Voice Booth.',
+          error: format === "reel"
+            ? 'This Short is spoken by your own recording. To keep it, record only the changed lines on the Script page.'
+            : 'This film is spoken by your own recording. To keep it, record only the changed lines in the Voice Booth.',
         },
       },
     };
@@ -167,7 +190,7 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
 
   return {
     request: {
-      projectId, script, voice, requestedLanguage, narrationLinesToSpeak, cleanText, intakeNotices, pkgDir, replacesOwnRecording,
+      projectId, format, script, voice, requestedLanguage, narrationLinesToSpeak, cleanText, intakeNotices, pkgDir, replacesOwnRecording,
       narrationRate: filmNarrationRate(projectId),
     },
   };
@@ -175,7 +198,9 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
 
 /** Records the lines in the chosen voice, checks that the film can follow the result, publishes it and writes its record. Throws what the voice, the film or the checks refuse with. */
 async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> {
-  const { projectId, voice, requestedLanguage, narrationLinesToSpeak, cleanText, pkgDir, replacesOwnRecording, narrationRate } = request;
+  const { projectId, format, voice, requestedLanguage, narrationLinesToSpeak, cleanText, pkgDir, replacesOwnRecording, narrationRate } = request;
+  const outDir = format === "reel" ? path.join(pkgDir, "reel") : pkgDir;
+  if (format === "reel") fs.mkdirSync(outDir, { recursive: true });
   const deepgramKey = environment.DEEPGRAM_API_KEY || '';
   let resolvedVcdVoiceId: string | undefined;
   let resolvedVcdUrl: string | undefined;
@@ -197,7 +222,7 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
   }
 
   const recorded = await recordStudioLines({
-    pkgDir, texts: narrationLinesToSpeak, voice, cacheVoiceKey, isClonedVoice, narrationRate, deepgramKey,
+    pkgDir: outDir, texts: narrationLinesToSpeak, voice, cacheVoiceKey, isClonedVoice, narrationRate, deepgramKey,
     resolvedVcdUrl, resolvedVcdVoiceId, resolvedVcdLanguage,
   });
   const lineResult = recorded.lineResult;
@@ -224,13 +249,17 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     MIN_SCENE_DURATION_SEC,
   );
   const lines = assembled.segments.map((segment) => segment.text);
-  const filmNow = readStoredFilm(projectId);
+  if (format === "reel") {
+    const mismatch = drawnShortMismatch(projectId, assembled.segments.length, "voice");
+    if (mismatch) throw new VoiceNotUsedError(mismatch.message);
+  }
+  const filmNow = format === "long" ? readStoredFilm(projectId) : null;
   if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
-  const putVoiceBack = holdVoice(pkgDir, filmNow?.film);
+  const putVoiceBack = format === "long" ? holdVoice(pkgDir, filmNow?.film) : () => {};
   // The same last part the production pipeline runs: peak, loudness, cleanup, then the gap and pronunciation checks on the final audio, then publish and the timing files.
   // The owner chose to replace their own recording; a copy of it is kept before the file can be replaced.
   const record = await publishAssembledNarration({
-    outDir: pkgDir,
+    outDir,
     assembled,
     lexicon: DEFAULT_PRONUNCIATION_LEXICON,
     language: resolvedVcdLanguage,
@@ -238,7 +267,7 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     backend: { name: narratingVoiceKey(lineResult.lines, cacheVoiceKey), voice: resolvedVcdVoiceId, speed: undefined },
     stretch: 1,
     lineCounts: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-    beforeReplacing: () => keepOwnRecording(pkgDir),
+    beforeReplacing: () => keepOwnRecording(pkgDir, format === "reel" ? "short" : "long"),
   });
   const narrationChecks = { cleanup: record.cleanup, flowCheck: record.flowCheck, pronunciationCheck: record.pronunciationCheck };
   console.log(`[TTS] voice cleanup: ${narrationChecks.cleanup.summary}`);
@@ -248,7 +277,7 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
 
   // A built-in voice leaves the pipeline's narration record as it was, unless that record still names the recording it replaced.
   if (isClonedVoice || replacesOwnRecording) {
-    fs.writeFileSync(path.join(pkgDir, 'narration.json'), JSON.stringify(record, null, 2), 'utf8');
+    fs.writeFileSync(path.join(outDir, 'narration.json'), JSON.stringify(record, null, 2), 'utf8');
   }
 
   console.log(`[TTS] voiceover: ${lineSummary.recorded} line(s) recorded, ${lineSummary.reused} reused (${cleanText.length} chars)`);
@@ -290,12 +319,16 @@ export function answerForFailure(err: unknown): Answer {
 }
 
 /** After the narration is published: keeps the script, measures the file, times the film to it and builds the answer. */
-function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): Answer {
-  const { projectId, script, voice, cleanText, pkgDir, intakeNotices } = request;
+async function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): Promise<Answer> {
+  const { projectId, format, script, voice, cleanText, pkgDir, intakeNotices } = request;
   const { narrated, narrationChecks, lineSummary, otherVoices, cacheVoiceKey, resolvedVcdLanguage, putVoiceBack } = made;
-  const publicPath = path.join(pkgDir, OUT_FILENAME);
+  const outFilename = format === "reel" ? `reel/${OUT_FILENAME}` : OUT_FILENAME;
+  const publicPath = path.join(pkgDir, outFilename);
   const isClonedVoice = isVcdStudioVoice(voice);
-  if (script) writeScriptWithLog(pkgDir, plainTextToTaggedScript(script));
+  if (script) {
+    if (format === "reel") writeShortScriptWithLog(pkgDir, plainTextToTaggedScript(script));
+    else writeScriptWithLog(pkgDir, plainTextToTaggedScript(script));
+  }
 
   // Measure exact audio duration via ffprobe; on failure keep the published audio and leave film.json untouched
   let probedDuration: number;
@@ -309,6 +342,48 @@ function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): Answer
     };
   }
   const measuredDuration = Number(probedDuration.toFixed(3));
+
+  if (format === "reel") {
+    const vttPath = path.join(pkgDir, "reel", "captions.vtt");
+    const captionsVttContent = fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined;
+    const mat = await materializeShortFilm(projectId, pkgDir, {
+      readScript: script,
+      narration: {
+        segments: narrated.segments,
+        shotDurations: narrated.shotDurations,
+        totalAudioDuration: measuredDuration,
+        captionsVttContent,
+      },
+      durationSec: measuredDuration,
+      voice,
+      language: resolvedVcdLanguage,
+    });
+    const reelFilm = readReelFilm(projectId);
+    teamRunner().reconsider(projectId);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        filename: outFilename,
+        audioSrc: `/videos/${projectId}/${outFilename}?t=${Date.now()}`,
+        scriptFile: `videos/${projectId}/reel/script.md`,
+        spokenWordCount: cleanText.split(/\s+/).filter(Boolean).length,
+        estimatedDurationSec: Math.round(measuredDuration),
+        actualDurationSec: measuredDuration,
+        ...(isClonedVoice ? { voice, voiceKey: cacheVoiceKey } : {}),
+        lines: lineSummary,
+        ...narrationChecks,
+        otherVoices,
+        intakeNotices,
+        shots: reelFilm?.shots,
+        reelFilm,
+        shortStatus: mat.outcome,
+        ...(mat.needsScenes ? { needsScenes: true } : {}),
+        ...(mat.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
+        ...(mat.message ? { notice: mat.message } : {}),
+      },
+    };
+  }
 
   // Automatically scale film shot durations to match the newly synthesized audio (Axiom 2 / D4 Master Clock Invariant)
   const timed = timeFilmToVoice({ projectId, narrated, measuredDuration, outFilename: OUT_FILENAME, voice, resolvedVcdLanguage, putVoiceBack });
@@ -337,6 +412,14 @@ function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): Answer
   };
 }
 
+/** Films currently synthesizing narration via /api/generate-voiceover. */
+const generatingVoiceover = new Set<string>();
+
+/** True while /api/generate-voiceover is actively synthesizing narration for `filmId`. */
+export function isGeneratingVoiceover(filmId: string): boolean {
+  return generatingVoiceover.has(filmId);
+}
+
 /** Answers /api/generate-voiceover and returns true, or returns false when the request is for another handler. */
 export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
   // The folder is read on each request, after the Studio has loaded .env.
@@ -350,16 +433,22 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         sendJson(res, read.answer.status, read.answer.body);
         return;
       }
+      const { projectId } = read.request;
+      generatingVoiceover.add(projectId);
       let made: MadeNarration;
       try {
-        made = await makeNarration(read.request);
-      } catch (err) {
-        const failed = answerForFailure(err);
-        sendJson(res, failed.status, failed.body);
-        return;
+        try {
+          made = await makeNarration(read.request);
+        } catch (err) {
+          const failed = answerForFailure(err);
+          sendJson(res, failed.status, failed.body);
+          return;
+        }
+        const done = await finishVoiceover(read.request, made);
+        sendJson(res, done.status, done.body);
+      } finally {
+        generatingVoiceover.delete(projectId);
       }
-      const done = finishVoiceover(read.request, made);
-      sendJson(res, done.status, done.body);
     }).catch(err => sendJson(res, 500, { error: String(err) }));
     return true;
   }

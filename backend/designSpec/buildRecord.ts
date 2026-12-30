@@ -36,7 +36,7 @@ function requestFile(filmId: string): string {
 }
 
 /** A new request id. */
-export function newRequestId(prefix = "r"): string {
+function newRequestId(prefix = "r"): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
 }
 

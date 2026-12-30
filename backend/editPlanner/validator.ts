@@ -9,7 +9,7 @@
 
 import { DEFAULT_FPS } from "../../src/dl/defaults";
 
-import type { EditContext, EditContextClipSummary } from "../editContext/buildEditContext";
+import type { EditContext, EditContextClipSummary, FilmBackgroundSource } from "../editContext/buildEditContext";
 import {
   audioPayloadSchema,
   imagePayloadSchema,
@@ -93,6 +93,16 @@ function createLayeredFilmFromContext(context: EditContext): LayeredFilm {
     clips,
   };
 }
+
+/** Plain explanation when film.theme does not control this film's background and what to edit instead. */
+const SET_THEME_REFUSAL: Record<FilmBackgroundSource, string> = {
+  drawn:
+    "this film's background comes from its own drawings, not film.theme. Edit the background drawing in visuals/*.svg or design/design.json with aideos_write_file and run aideos_design_build instead (or use set_accent for the accent colour).",
+  cinema:
+    "this Cinema film's background comes from its manifest, not film.theme. Edit palette or shots[].ground in cinema/manifest.json (or reel/cinema/manifest.json) with aideos_write_file instead.",
+  footage:
+    "this film's background comes from its footage clips, not film.theme. Replace or edit the footage clips instead (or use set_accent for the accent colour).",
+};
 
 /**
  * Validates an edit program array against schema, semantic rules, and dry-run simulation.
@@ -244,6 +254,13 @@ export function validateEditProgram(
         if (entry?.locked) errors.push(`${opPrefix} caption placement is locked; unlock it in the studio first`);
         break;
       }
+      case "set_theme": {
+        if (context.meta.backgroundSource) {
+          errors.push(`${opPrefix} ${SET_THEME_REFUSAL[context.meta.backgroundSource]}`);
+        }
+        break;
+      }
+
       case "reorder_segments": {
         for (const cid of op.order) {
           if (!knownClipIds.has(cid)) {

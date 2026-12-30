@@ -89,10 +89,10 @@ async function waitForSaved(page: StudioPage): Promise<void> {
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
 }
 
-journey("J3 studio: Look keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
+journey("J3 studio: Check keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
   await withStudio(async ({ page, url, serverLog }) => {
-    await openProject(page, url, AI_SLUG, "look");
-    await page.waitFor(`document.querySelector('select[aria-label="Shot"]')`, "the Look shot selector");
+    await openProject(page, url, AI_SLUG, "review");
+    await page.waitFor(`document.querySelector('[data-testid="check-verdict"]')`, "the Check stage");
     const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
     assert.equal(await page.eval(`getComputedStyle(${nav}).display`), "flex", "stage tabs lost their row layout");
     assert.notEqual(
@@ -353,25 +353,24 @@ journey("J3 studio: a new project's script saves to disk and is still there afte
     await page.choose("#vision-channel", "No channel");
     await page.choose("#vision-voice", "I will record it myself");
     await page.clickButton("Start", { exact: true });
-    await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')`, "the story of the new project in Words");
+    await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]')`, "the story of the new project on the Script page");
     assert.ok(fs.existsSync(path.join(videosDir, NEW_SLUG, "script.md")), "creating the project did not write script.md");
     const { answers } = JSON.parse(fs.readFileSync(path.join(videosDir, NEW_SLUG, "vision.json"), "utf8"));
     assert.deepEqual([answers.channel, answers.voice, answers.music], ["none", "own-recording", "You decide"], "the owner's answers were not saved with the film");
 
-    // Write the story over the first paragraph and save it with the Save Script button.
+    // Write the story over the first line and let Paper Page autosave it (and flush with Cmd/Ctrl+S).
     const written = "A cache keeps recent answers close so that repeated questions skip the slow database.";
-    await page.focus('textarea[aria-label="Narration paragraph"]');
-    await page.eval(`document.querySelector('textarea[aria-label="Narration paragraph"]').select()`);
+    await page.focus('textarea[aria-label="Line 1"]');
+    await page.eval(`document.querySelector('textarea[aria-label="Line 1"]').select()`);
     await page.typeText(written);
-    await page.clickButton("Save Script", { exact: true });
     const scriptFile = path.join(videosDir, NEW_SLUG, "script.md");
     const deadline = Date.now() + 10000;
     while (!fs.readFileSync(scriptFile, "utf8").includes(written) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
     assert.ok(fs.readFileSync(scriptFile, "utf8").includes(`[NARRATION]\n${written}`), "script.md on disk is not the story the user saved, converted to the internal tagged form");
 
     await page.reload();
-    await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')`, "the story after reload");
-    await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]').value.includes('A cache keeps recent answers')`, "the saved story to be shown after reload");
+    await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]')`, "the story after reload");
+    await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]').value.includes('A cache keeps recent answers')`, "the saved story to be shown after reload");
     assertNoErrors(page, serverLog());
   }).finally(realMakersBack);
 });
@@ -386,12 +385,12 @@ journey("J3 studio: the story takes no input until the stored script has loaded,
 
     // Once the script arrives, selecting and typing replaces the narration exactly.
     releaseScript();
-    await page.waitFor(`document.querySelector('textarea[aria-label="Narration paragraph"]')?.value.includes('A load balancer shares incoming requests')`, "the stored script to load into an editable paragraph");
+    await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]')?.value.includes('A load balancer shares incoming requests')`, "the stored script to load into an editable line");
     const replacement = "Only this text should remain in the field.";
-    await page.focus('textarea[aria-label="Narration paragraph"]');
-    await page.eval(`document.querySelector('textarea[aria-label="Narration paragraph"]').select()`);
+    await page.focus('textarea[aria-label="Line 1"]');
+    await page.eval(`document.querySelector('textarea[aria-label="Line 1"]').select()`);
     await page.typeText(replacement);
-    assert.equal(await page.eval<string>(`document.querySelector('textarea[aria-label="Narration paragraph"]').value`), replacement, "typing over the selected narration did not replace it");
+    assert.equal(await page.eval<string>(`document.querySelector('textarea[aria-label="Line 1"]').value`), replacement, "typing over the selected narration did not replace it");
     assertNoErrors(page, serverLog());
   });
 });

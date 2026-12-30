@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx, editor/src/components/chat/FilmChat.tsx, editor/src/components/team/TeamCard.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentId, Job } from "../../../backend/agentRun/connectionTypes";
 import type { Seat, Team, Work } from "../../../backend/team/types";
 import { ask } from "./ask";
@@ -53,10 +53,19 @@ async function refusalOf(requests: Promise<unknown>): Promise<string | null> {
 export function useFilmTeam(film: string | null, local: boolean, makers: string): FilmTeam {
   const [team, setTeam] = useState<Team | null>(null);
   const [held, setHeld] = useState<{ film: string; work: Work[] } | null>(null);
+  const teamRef = useRef<Team | null>(null);
+  const readSeq = useRef(0);
+  const writeSeq = useRef(0);
+  const writing = useRef(0);
   const place = film ? `/api/films/${film}` : null;
 
   const readTeam = useCallback(async () => {
+    if (writing.current > 0) return;
+    const seenWrite = writeSeq.current;
+    const turn = ++readSeq.current;
     const { team: now } = await ask<{ team: Team }>(place ? `${place}/team` : "/api/team/usual");
+    if (writing.current > 0 || seenWrite !== writeSeq.current || turn !== readSeq.current) return;
+    teamRef.current = now;
     setTeam(now);
   }, [place]);
   // Until the owner chooses, the ticked makers decide who is in the team.
@@ -87,13 +96,33 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
     stop: (id) => post(`/${id}/stop`),
     undo: (id) => post(`/${id}/undo`),
     seat: (job, seat) => refusalOf((async () => {
-      await ask("/api/team/usual", "PUT", { team: { ...team, [job]: seat } });
-      if (place) await ask(`${place}/team`, "PUT", { usual: true });
-      await readTeam();
+      const myWrite = ++writeSeq.current;
+      writing.current += 1;
+      try {
+        const nextTeam = { ...(teamRef.current ?? team), [job]: seat };
+        const { team: saved } = await ask<{ team: Team }>("/api/team/usual", "PUT", { team: nextTeam });
+        if (place) await ask(`${place}/team`, "PUT", { usual: true });
+        if (myWrite === writeSeq.current) {
+          teamRef.current = saved;
+          setTeam(saved);
+        }
+      } finally {
+        writing.current -= 1;
+      }
     })()),
     instead: (job, agent) => refusalOf((async () => {
-      await ask(`${place}/team`, "PUT", { team: { ...team, [job]: { agent } } });
-      await readTeam();
+      const myWrite = ++writeSeq.current;
+      writing.current += 1;
+      try {
+        const nextTeam = { ...(teamRef.current ?? team), [job]: { agent } };
+        const { team: saved } = await ask<{ team: Team }>(`${place}/team`, "PUT", { team: nextTeam });
+        if (myWrite === writeSeq.current) {
+          teamRef.current = saved;
+          setTeam(saved);
+        }
+      } finally {
+        writing.current -= 1;
+      }
     })()),
   };
 }

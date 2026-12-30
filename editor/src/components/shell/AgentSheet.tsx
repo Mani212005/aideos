@@ -1,5 +1,5 @@
 /**
- * File Description: The Agent sheet, opened from the Connect screen: the task the agent is running with a Cancel, the last result and the live work. Who does the work is chosen in the Connect screen (editor/src/components/team/Connect.tsx).
+ * File Description: The Agent sheet, opened from "What they did" in the Fish Tank: the task the agent is running with a Cancel, the last result and the live work. Who does the work is chosen in the Fish Tank (editor/src/components/team/FishTank.tsx).
  * Inputs and outputs: the agent status and the trace stream from the dev server -> a side sheet; a cancel is sent to /api/agent/cancel.
  * Used by: editor/src/App.tsx.
  */

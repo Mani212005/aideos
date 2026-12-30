@@ -1,7 +1,7 @@
 /**
  * File Description: The last choice under a maker's models: a field for the exact name of a model that the maker's own list does not carry. The maker's program takes it or refuses it when it works, and its answer stands in the chat.
  * Inputs and outputs: a typed name -> the name as the chosen model.
- * Used by: editor/src/components/team/{SeatPicker,WhoDoesWhat}.tsx.
+ * Used by: editor/src/components/team/FishEditor.tsx.
  */
 
 import { useState } from "react";
@@ -22,7 +22,11 @@ export function OtherModel({ className, onChoose }: { className?: string; onChoo
       placeholder="Exact name, then Enter"
       onChange={(event) => setName(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Escape") return;
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          setName(null);
+          return;
+        }
         // The arrows and Enter belong to the field, not to the window or the message around it.
         event.stopPropagation();
         if (event.key !== "Enter") return;

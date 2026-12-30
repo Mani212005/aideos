@@ -1,35 +1,66 @@
 /**
- * File Description: Script stage for Aideos Studio.
- * The first step of the workflow: write or paste the screenplay, build scenes from it, and
- * synthesize the voiceover the rest of the timeline locks to. The stage frames the script editor
- * and keeps the "what do I do next" guidance visible rather than hiding it in a side panel.
- * Inputs and outputs: film project, screenplay parser, TTS options -> screenplay authoring and narration stage.
+ * File Description: Script stage for Aideos Studio: hosts the unified Paper Page for writing, editing and recording both the Full film and Short scripts in place.
+ * Inputs and outputs: Film project, shape flags and Studio callbacks -> PaperPage script and recording experience.
  * Used by: editor/src/App.tsx.
  */
 
 import type { Film } from "../../../src/dl/schema";
-import { ScriptEditor } from "../components/ScriptEditor";
+import { PaperPage } from "../components/paper/PaperPage";
+import type { PaperScriptUndo, ScriptShape } from "../components/paper/usePaperScripts";
 
 export interface ScriptStageProps {
   film: Film;
+  reelFilm: Film | null;
+  shortOnly: boolean;
+  bothShapes: boolean;
+  initialShape?: ScriptShape;
+  teamWaits: boolean;
   commit: (next: Film, label: string) => void;
+  onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
+  onSelectFormat: (format: "long" | "reel") => void;
   /** Who would design the scenes; null when nobody is connected. */
   designer: string | null;
   /** Opens the chat with the request ready to send. */
-  onAskForDesign: () => void;
+  onAskForDesign: (shape?: ScriptShape) => void;
+  onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
+  onUndoHandle?: (handle: PaperScriptUndo | null) => void;
 }
 
-/** Screenplay authoring and voiceover synthesis. */
-export function ScriptStage({ film, commit, onGoToCut, designer, onAskForDesign }: ScriptStageProps) {
+/** Screenplay writing, voice recording, and voiceover synthesis on one calm Paper Page. */
+export function ScriptStage({
+  film,
+  reelFilm,
+  shortOnly,
+  bothShapes,
+  initialShape,
+  teamWaits,
+  commit,
+  onRefreshFilm,
+  onGoToCut,
+  onSelectFormat,
+  designer,
+  onAskForDesign,
+  onNotify,
+  onUndoHandle,
+}: ScriptStageProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <ScriptEditor
+      <PaperPage
         film={film}
-        onUpdateFilm={(next) => commit(next, "Update script")}
-        onNavigateToVideo={onGoToCut}
+        reelFilm={reelFilm}
+        shortOnly={shortOnly}
+        bothShapes={bothShapes}
+        initialShape={initialShape}
+        teamWaits={teamWaits}
         designer={designer}
+        onUpdateFilm={(next) => commit(next, "Update script")}
+        onRefreshFilm={onRefreshFilm}
+        onGoToCut={onGoToCut}
+        onSelectFormat={onSelectFormat}
         onAskForDesign={onAskForDesign}
+        onNotify={onNotify}
+        onUndoHandle={onUndoHandle}
       />
     </div>
   );

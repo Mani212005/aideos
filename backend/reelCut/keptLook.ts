@@ -30,18 +30,27 @@ export interface FormatPlanSelection {
 
 // Computes the reel source fingerprint for a package directory using the same inputs as reelSourceFingerprint.
 export function reelSourceFingerprintForDir(pkgDir: string): string {
-  const files = [
-    "film.json",
-    "narration.json",
-    "voiceover_words.json",
-    "reel/cut.json",
-    "design/base-film.json",
-    "design/design.json",
-    "design/look.json",
-  ];
-  const visuals = path.join(pkgDir, "visuals");
-  if (fs.existsSync(visuals)) {
-    files.push(...fs.readdirSync(visuals).filter((f) => f.endsWith(".svg")).sort().map((f) => `visuals/${f}`));
+  const hasOwnScript = fs.existsSync(path.join(pkgDir, "reel", "script.md"));
+  const hasCut = fs.existsSync(path.join(pkgDir, "reel", "cut.json"));
+  // An independent Short with its own script (and no cut derived from the long film) tracks its own script and audio,
+  // so recording or editing the wide film never stales the Short.
+  const files = hasOwnScript && !hasCut
+    ? ["reel/script.md", "reel/narration.json", "reel/voiceover_words.json"]
+    : [
+        "film.json",
+        "narration.json",
+        "voiceover_words.json",
+        "reel/cut.json",
+        "reel/script.md",
+        "design/base-film.json",
+        "design/design.json",
+        "design/look.json",
+      ];
+  if (!(hasOwnScript && !hasCut)) {
+    const visuals = path.join(pkgDir, "visuals");
+    if (fs.existsSync(visuals)) {
+      files.push(...fs.readdirSync(visuals).filter((f) => f.endsWith(".svg")).sort().map((f) => `visuals/${f}`));
+    }
   }
   // The handle now comes from the channel; hashing it in the config's place keeps every reel built before that current.
   const delivery = { ...DELIVERY_CONFIG, endCard: { ...DELIVERY_CONFIG.endCard, handle: endCardHandleForDir(pkgDir) } };
@@ -151,6 +160,9 @@ export function resolvePackageLookPlan(options: {
   }
 
   if (!hasCutFile) {
+    if (fs.existsSync(path.join(packageDir, "reel", "script.md"))) {
+      return { kind: "absent", lookHash: null, cutHash: null, plan: null, expectedShots: null };
+    }
     return failed("missing-cut", "derived reel is missing reel/cut.json; expected kept shots cannot be inferred from the rendered film");
   }
 

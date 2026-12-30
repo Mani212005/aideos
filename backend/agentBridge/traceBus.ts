@@ -45,6 +45,15 @@ export interface FilmUpdateEvent {
 
 export type FilmUpdateListener = (event: FilmUpdateEvent) => void;
 
+export interface FilmListChangeEvent {
+  action: "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
+  filmId: string;
+  filmIds: string[];
+  timestamp: string;
+}
+
+export type FilmListChangeListener = (event: FilmListChangeEvent) => void;
+
 /** Formats a Date object into a readable time string (e.g. 10:48:02 AM). */
 export function formatStepTimestamp(date: Date = new Date()): string {
   return date.toLocaleTimeString("en-US", {
@@ -68,6 +77,7 @@ export class TraceBus {
   private maxSteps: number;
   private listeners: Set<TraceStepListener> = new Set();
   private filmListeners: Set<FilmUpdateListener> = new Set();
+  private filmListListeners: Set<FilmListChangeListener> = new Set();
   private filmOrders = new Map<string, number>();
 
   /** Initializes the trace bus with an optional max history buffer size. */
@@ -169,6 +179,31 @@ export class TraceBus {
       status: "done",
     });
     return order;
+  }
+
+  /** Subscribes a listener to receive film list changes (delete, restore, deletion request) in real time. */
+  onFilmListChange(listener: FilmListChangeListener): () => void {
+    this.filmListListeners.add(listener);
+    return () => {
+      this.filmListListeners.delete(listener);
+    };
+  }
+
+  /** Broadcasts that the available film list or pending deletion requests changed. */
+  notifyFilmListChanged(action: FilmListChangeEvent["action"], filmId: string, filmIds: string[]): void {
+    const event: FilmListChangeEvent = {
+      action,
+      filmId,
+      filmIds: [...filmIds],
+      timestamp: new Date().toISOString(),
+    };
+    for (const listener of this.filmListListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error("[TraceBus] Error notifying film list listener:", err);
+      }
+    }
   }
 
   /** Returns the latest order assigned to an update for a film. */

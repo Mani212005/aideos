@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, installedAgents } from "./agents";
-import { CONNECTION_LABEL, MAKERS_OWN, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import { claudeDocumentedDefaultEffort, CONNECTION_LABEL, EFFORT_ORDER, MAKERS_OWN, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
@@ -200,9 +200,6 @@ async function withScratchDir<T>(prefix: string, body: (dir: string) => Promise<
   }
 }
 
-// How much thinking a level means, from little to much.
-const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-
 // The levels of a model out of a list with one entry per model and level, such as "gemini-4-neon-high", "Gemini Neon (High)". A bracket that belongs to the name, such as "Orchestrator (Neon)", is no level.
 function effortsInList(model: { value: string; name: string }, availableModels: unknown[]): string[] {
   const levels = availableModels.flatMap((entry) => {
@@ -217,22 +214,30 @@ function effortsInList(model: { value: string; name: string }, availableModels: 
 /**
  * Extracts separate models and thinking levels from the `configOptions` of an ACP session. The levels there are those of the session's
  * current model only; those of the others come from the agent's `availableModels`, or stay empty when it sends none.
+ * When `thought_level.currentValue` names a real level (not "default"), it is recorded as `defaultEffort` on the current model.
  */
-export function parseAcpConfigOptions(configOptions: unknown, availableModels?: unknown): { models: ConnectionModel[]; efforts: string[] } {
+export function parseAcpConfigOptions(configOptions: unknown, availableModels?: unknown): { models: ConnectionModel[]; efforts: string[]; currentEffort?: string } {
   const entries = Array.isArray(configOptions) ? configOptions : [];
   const modelOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "model" && (entry as { type?: unknown })?.type === "select") as { options?: unknown; currentValue?: unknown } | undefined;
-  const effortOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "thought_level" && (entry as { type?: unknown })?.type === "select") as { options?: unknown } | undefined;
+  const effortOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "thought_level" && (entry as { type?: unknown })?.type === "select") as { options?: unknown; currentValue?: unknown } | undefined;
   const efforts = effortOpt ? flattenSelectOptions(effortOpt.options).map((o) => o.value).filter((level) => level !== MAKERS_OWN) : [];
+  const rawCurrentEffort = typeof effortOpt?.currentValue === "string" && effortOpt.currentValue !== MAKERS_OWN ? effortOpt.currentValue : undefined;
+  const currentEffort = rawCurrentEffort && efforts.includes(rawCurrentEffort) ? rawCurrentEffort : undefined;
   const current = modelOpt?.currentValue;
   const models = modelOpt
-    ? flattenSelectOptions(modelOpt.options).map((o) => ({
-        id: o.value,
-        name: o.name,
-        efforts: Array.isArray(availableModels) ? effortsInList(o, availableModels) : current === undefined || current === o.value ? [...efforts] : [],
-        ...(current === o.value ? { usual: true as const } : {}),
-      }))
+    ? flattenSelectOptions(modelOpt.options).map((o) => {
+        const modelEfforts = Array.isArray(availableModels) ? effortsInList(o, availableModels) : current === undefined || current === o.value ? [...efforts] : [];
+        const defaultEffort = current === o.value && currentEffort && modelEfforts.includes(currentEffort) ? currentEffort : undefined;
+        return {
+          id: o.value,
+          name: o.name,
+          efforts: modelEfforts,
+          ...(defaultEffort ? { defaultEffort } : {}),
+          ...(current === o.value ? { usual: true as const } : {}),
+        };
+      })
     : [];
-  return { models, efforts };
+  return { models, efforts, ...(currentEffort ? { currentEffort } : {}) };
 }
 
 /** Parses `claude auth status --json` output into a connection state and plain message. */
@@ -283,8 +288,9 @@ export function parseClaudeInitModels(models: unknown): ConnectionModel[] {
     const item = entry as { value?: unknown; displayName?: unknown; resolvedModel?: unknown; supportedEffortLevels?: unknown; overflow?: unknown };
     if (typeof item.value !== "string" || !item.value) continue;
     const efforts = Array.isArray(item.supportedEffortLevels) ? item.supportedEffortLevels.filter((e): e is string => typeof e === "string") : [];
-    const name = typeof item.displayName === "string" && item.displayName ? item.displayName : item.value;
-    out.push({ id: item.value, name: claudeModelName(name, item.resolvedModel), efforts, ...(item.overflow === true ? { older: true } : {}) });
+    const name = claudeModelName(typeof item.displayName === "string" && item.displayName ? item.displayName : item.value, item.resolvedModel);
+    const defaultEffort = claudeDocumentedDefaultEffort(typeof item.resolvedModel === "string" ? item.resolvedModel : name, efforts);
+    out.push({ id: item.value, name, efforts, ...(defaultEffort ? { defaultEffort } : {}), ...(item.overflow === true ? { older: true } : {}) });
   }
   return out;
 }
@@ -303,7 +309,7 @@ export function parseCodexProbe(
   const rawModels = (modelsReply?.result as { data?: unknown } | undefined)?.data;
   const models: ConnectionModel[] = [];
   for (const entry of Array.isArray(rawModels) ? rawModels : []) {
-    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown; isDefault?: unknown };
+    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown; defaultReasoningEffort?: unknown; isDefault?: unknown };
     const id = typeof m.id === "string" ? m.id : typeof m.model === "string" ? m.model : "";
     if (!id) continue;
     const efforts = Array.isArray(m.supportedReasoningEfforts)
@@ -311,7 +317,8 @@ export function parseCodexProbe(
           .map((e) => (e as { reasoningEffort?: unknown })?.reasoningEffort)
           .filter((e): e is string => typeof e === "string")
       : [];
-    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts, ...(m.isDefault === true ? { usual: true } : {}) });
+    const defaultEffort = typeof m.defaultReasoningEffort === "string" && efforts.includes(m.defaultReasoningEffort) ? m.defaultReasoningEffort : undefined;
+    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts, ...(defaultEffort ? { defaultEffort } : {}), ...(m.isDefault === true ? { usual: true } : {}) });
   }
   const rlErr = rateLimitsReply?.error as { code?: unknown } | undefined;
   if (rlErr?.code === -32600) {
@@ -488,8 +495,23 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
       send({ jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd, mcpServers: [] } });
       const sess = await waitFor((m) => m.id === 3);
       if (isSignInError((sess as { error?: unknown }).error)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
-      const result = sess.result as { configOptions?: unknown; models?: { availableModels?: unknown } } | undefined;
+      const result = sess.result as { sessionId?: unknown; configOptions?: unknown; models?: { availableModels?: unknown } } | undefined;
       const { models } = parseAcpConfigOptions(result?.configOptions, result?.models?.availableModels);
+      // Read the real default thinking level of each non-current model that offers levels, without sending a prompt.
+      if (typeof result?.sessionId === "string") {
+        const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), LEVELS_WAIT_MS).unref(); });
+        let reqId = 10;
+        for (const model of models) {
+          if (model.defaultEffort || model.efforts.length === 0) continue;
+          const id = reqId++;
+          send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId: result.sessionId, configId: "model", value: model.id } });
+          const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
+          if (!answer) break;
+          const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
+          const { currentEffort } = parseAcpConfigOptions(configOptions);
+          if (currentEffort && model.efforts.includes(currentEffort)) model.defaultEffort = currentEffort;
+        }
+      }
       return { state: "connected" as const, message: "Signed in (Google OAuth).", models };
     }),
   ).catch((err): ProbeResult => ({
@@ -550,7 +572,9 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
             const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
             if (!answer) break;
             const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
-            model.efforts = parseAcpConfigOptions(configOptions).models.find((one) => one.id === model.id)?.efforts ?? [];
+            const parsed = parseAcpConfigOptions(configOptions).models.find((one) => one.id === model.id);
+            model.efforts = parsed?.efforts ?? [];
+            if (parsed?.defaultEffort) model.defaultEffort = parsed.defaultEffort;
           }
         }
         const label = withNewMakerNote("opencode", storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.");

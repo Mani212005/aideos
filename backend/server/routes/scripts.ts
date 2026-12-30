@@ -11,8 +11,12 @@ import path from "node:path";
 import { traceBus } from "../../agentBridge/index";
 import { resolveVoiceCloneSettings } from "../../aideosConfig";
 import { readEditProvenanceLog } from "../../editPlanner/provenanceLog";
-import { readNarrationLog, readScriptText, syncNarrationLog, writeScriptWithLog } from "../../narrationLog";
+import { hasShortScriptFile, readNarrationLog, readScriptText, readShortScriptText, syncNarrationLog, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
+import { buildShortScenesFromScript, ShortDesignedError } from "../../audio/voiceBooth/attachTake";
+import { shortLines } from "../../audio/voiceBooth/filmLines";
 import { readFilm } from "../../pipeline/filmStore";
+import { undoShortSnapshot } from "../../reelCut/shortUndo";
+import { hasOwnShortFilm, readReelFilm } from "../../reelCut/store";
 import { heardLines } from "../../pipeline/recordedNarration";
 import { plainTextToTaggedScript, screenplayFromFilmShots } from "../../scriptIntake";
 import { buildFilmPartsFromScript } from "../../scriptToFilm";
@@ -31,6 +35,8 @@ interface ParseScriptScenesBody {
   script?: string;
   targetDurationSec?: number;
   projectId?: string;
+  format?: "long" | "reel";
+  confirmRebuild?: boolean;
 }
 
 /** Answers one narration, script, scene parsing or edit log request and returns true, or returns false when the request is for another handler. */
@@ -52,11 +58,9 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
         sendJson(res, 404, { error: `Project "${narrationId}" not found` });
         return;
       }
-      // Anything that changed script.md since the last look was not made by this studio: it is the agent's.
-      syncNarrationLog(pkgDir, 'agent');
-      const text = readScriptText(pkgDir);
-      const lines = narrationLines(text);
-      const projectVoice = detectProjectVoice(pkgDir, readFilm(narrationId));
+      const isReel = parsedUrl.searchParams.get('format') === 'reel';
+      const targetDir = isReel ? path.join(pkgDir, 'reel') : pkgDir;
+      const projectVoice = detectProjectVoice(targetDir, isReel ? readReelFilm(narrationId) : readFilm(narrationId));
       const requestedVoice = parsedUrl.searchParams.get('voice') || projectVoice || DEFAULT_VOICE_KEY;
       let cacheVoiceKey = requestedVoiceKey(requestedVoice);
       let voiceService: Awaited<ReturnType<typeof probeVcdService>> | null = null;
@@ -70,12 +74,27 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
           );
         }
       }
-      const heard = heardLines(pkgDir, lines);
-      const recorded = recordedStatus(pkgDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice), filmNarrationRate(narrationId)));
+      if (isReel && !fs.existsSync(targetDir)) {
+        sendJson(res, 200, {
+          ok: true,
+          revision: 'empty',
+          entries: [],
+          lines: [],
+          projectVoice,
+          voiceService,
+        });
+        return;
+      }
+      // Anything that changed script.md since the last look was not made by this studio: it is the agent's.
+      syncNarrationLog(targetDir, 'agent');
+      const text = readScriptText(targetDir);
+      const lines = narrationLines(text);
+      const heard = heardLines(targetDir, lines);
+      const recorded = recordedStatus(targetDir, lines, studioLineCacheKey([cacheVoiceKey], isVcdStudioVoice(requestedVoice), filmNarrationRate(narrationId)));
       sendJson(res, 200, {
         ok: true,
         revision: createHash('sha1').update(text).digest('hex').slice(0, 12),
-        entries: (readNarrationLog(pkgDir)?.entries ?? []).slice(-100).reverse(),
+        entries: (readNarrationLog(targetDir)?.entries ?? []).slice(-100).reverse(),
         lines: lines.map((line, index) => ({ text: line, recorded: recorded[index], heard: heard[index] })),
         projectVoice,
         voiceService,
@@ -84,17 +103,61 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
     return true;
   }
 
-  // Handle /api/scripts/:id (Read and Save scripts, self-contained under videos/<id>/)
+  // Handle /api/scripts/:id/undo-short (restore the Short's previous manifest and voice snapshot)
+  if (url.startsWith('/api/scripts/') && req.method === 'POST') {
+    const parsedUndo = new URL(req.url ?? url, 'http://localhost');
+    const undoMatch = /^\/api\/scripts\/([^/]+)\/undo-short$/.exec(parsedUndo.pathname);
+    if (undoMatch) {
+      const undoId = undoMatch[1];
+      if (!FILM_ID.test(undoId)) {
+        sendJson(res, 400, { error: `Invalid script ID: "${undoId}"` });
+        return true;
+      }
+      const pkgDir = path.join(videosDir, undoId);
+      const restored = undoShortSnapshot(pkgDir);
+      if (!restored) {
+        sendJson(res, 404, { ok: false, error: 'No earlier version of the Short is saved to undo.' });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, reelFilm: restored });
+      return true;
+    }
+  }
+
+  // Handle /api/scripts/:id (Read and Save scripts, self-contained under videos/<id>/ and videos/<id>/reel/)
   if (url.startsWith('/api/scripts/')) {
-    const scriptId = url.slice('/api/scripts/'.length);
+    const parsedUrl = new URL(req.url ?? url, 'http://localhost');
+    const scriptId = parsedUrl.pathname.slice('/api/scripts/'.length);
     if (!scriptId || !FILM_ID.test(scriptId)) {
       sendJson(res, 400, { error: `Invalid script ID: "${scriptId}"` });
       return true;
     }
     const pkgDir = path.join(videosDir, scriptId);
+    const queryFormat = parsedUrl.searchParams.get('format') === 'reel' ? 'reel' : 'long';
 
     if (req.method === 'GET') {
       try {
+        if (queryFormat === 'reel') {
+          if (hasShortScriptFile(pkgDir)) {
+            const script = readShortScriptText(pkgDir);
+            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: true });
+            return true;
+          }
+          const cutLines = shortLines(pkgDir);
+          if (cutLines.length > 0) {
+            const script = cutLines.map((line) => `[NARRATION]\n${line}`).join('\n\n') + '\n';
+            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: true, derivedFromCut: true });
+            return true;
+          }
+          const reelFilm = readReelFilm(scriptId);
+          if (reelFilm && (hasOwnShortFilm(pkgDir, scriptId) || reelFilm.shots.some((s) => s.scriptText?.trim()))) {
+            const script = screenplayFromFilmShots(reelFilm.shots);
+            sendJson(res, 200, { ok: true, script, mark: scriptMark(script), hasOwnShortScript: Boolean(script.trim()) });
+            return true;
+          }
+          sendJson(res, 200, { ok: true, script: '', mark: scriptMark(''), hasOwnShortScript: false });
+          return true;
+        }
         const scriptFile = path.join(pkgDir, 'script.md');
         let script: string;
         try {
@@ -113,9 +176,15 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
 
     if (req.method === 'POST') {
       void readBody(req).then((body) => {
-        const { script } = (body as { script?: string } | null) || {};
+        const { script, format } = (body as { script?: string; format?: "long" | "reel" } | null) || {};
+        const targetFormat = format === 'reel' || queryFormat === 'reel' ? 'reel' : 'long';
         // A plain-text story is converted here (no agent); a tagged script is stored exactly as sent.
-        const saved = plainTextToTaggedScript(script || '');
+        const saved = (script || '').trim() ? plainTextToTaggedScript(script || '') : '';
+        if (targetFormat === 'reel') {
+          writeShortScriptWithLog(pkgDir, saved);
+          sendJson(res, 200, { ok: true, mark: scriptMark(saved), file: `videos/${scriptId}/reel/script.md` });
+          return;
+        }
         writeScriptWithLog(pkgDir, saved);
         sendJson(res, 200, { ok: true, mark: scriptMark(saved), file: `videos/${scriptId}/script.md` });
       }).catch(err => sendJson(res, 500, { error: String(err) }));
@@ -126,7 +195,7 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
   // Handle /api/parse-script-scenes (Intelligently construct shots, visual directions & nodes from screenplay)
   if (url === '/api/parse-script-scenes' && req.method === 'POST') {
     void readBody(req).then(async (body) => {
-      const { script, targetDurationSec, projectId } = (body as ParseScriptScenesBody | null) || {};
+      const { script, targetDurationSec, projectId, format, confirmRebuild } = (body as ParseScriptScenesBody | null) || {};
       if (!projectId || !FILM_ID.test(projectId)) {
         sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
         return;
@@ -140,6 +209,29 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
       // script comes back unchanged. The agent only ever fills the visual and on-screen slots afterwards.
       const scriptToBuild = plainTextToTaggedScript(script);
       const transformed = scriptToBuild !== script;
+
+      if (format === 'reel') {
+        const pkgDir = path.join(videosDir, projectId);
+        try {
+          const { film: reelFilm, parts, hadBackup } = buildShortScenesFromScript(projectId, scriptToBuild, targetDurationSec, { confirmRebuild });
+          writeShortScriptWithLog(pkgDir, scriptToBuild);
+          sendJson(res, 200, {
+            ok: true,
+            ...parts,
+            script: transformed ? scriptToBuild : undefined,
+            transformed,
+            reelFilm,
+            hadBackup,
+          });
+        } catch (err) {
+          if (err instanceof ShortDesignedError) {
+            sendJson(res, 409, { ok: false, code: err.code, error: err.message });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
 
       const { shots, nodes, edges, spokenText, wordCount, durationSec } = buildFilmPartsFromScript(scriptToBuild, targetDurationSec);
 

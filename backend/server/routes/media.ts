@@ -49,18 +49,23 @@ export function handleMediaRoute(req: IncomingMessage, res: ServerResponse, url:
   // follow the public/videos symlink, so it's served explicitly here instead.
   if (url.startsWith('/videos/') && (req.method === 'GET' || req.method === 'HEAD')) {
     const rel = safeDecodeURIComponent(url.slice('/videos/'.length));
-    const filePath = rel === null ? null : resolveInside(videosDir, rel);
+    // Never serve dot-prefixed folders or files (such as .deleted/, .hidden-examples.json, .active-film).
+    if (rel === null || rel.split('/').some((seg) => seg.startsWith('.'))) {
+      res.writeHead(404).end();
+      return true;
+    }
+    const filePath = resolveInside(videosDir, rel);
     if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       serveFileWithRange(req, res, filePath);
       return true;
     }
-    const exampleFile = rel === null ? null : resolveInside(examplesDir, rel);
+    const exampleFile = resolveInside(examplesDir, rel);
     if (exampleFile && fs.existsSync(exampleFile) && fs.statSync(exampleFile).isFile()) {
       serveFileWithRange(req, res, exampleFile);
       return true;
     }
-    const m = rel === null ? null : rel.match(/^([^/]+)\/footage\/([^/]+)$/);
-    if (m && rel && !rel.includes('..')) {
+    const m = rel.match(/^([^/]+)\/footage\/([^/]+)$/);
+    if (m && !rel.includes('..')) {
       const legacyPath = path.resolve(REPO_ROOT, 'public/footage', `${m[1]}_${m[2]}`);
       if (fs.existsSync(legacyPath) && fs.statSync(legacyPath).isFile()) {
         serveFileWithRange(req, res, legacyPath);

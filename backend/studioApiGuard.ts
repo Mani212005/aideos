@@ -298,7 +298,7 @@ export function resolveResourcePolicy(req: StudioGuardRequest, allowedOrigin: st
 }
 
 // Picks a clear, route-specific error message when a non-local caller is refused on a guarded Studio route.
-function localGuardMessage(pathname: string): string {
+function localGuardMessage(pathname: string, method = ""): string {
   if (pathname === "/api/generate-voiceover") {
     return "Voiceover synthesis is only available to the local Studio page.";
   }
@@ -307,6 +307,9 @@ function localGuardMessage(pathname: string): string {
   }
   if (REEL_ROUTE.test(pathname)) {
     return "Reel rebuilds are only available to the local Studio page.";
+  }
+  if (method === "DELETE" && pathname.startsWith("/api/films/")) {
+    return "Deleting a film is only available to the local Studio page.";
   }
   return "Write requests are only available to the local Studio page.";
 }
@@ -370,7 +373,7 @@ export function guardStudioApiRequest(
       allow: false,
       status: 403,
       code: "local_studio_required",
-      error: localGuardMessage(pathname),
+      error: localGuardMessage(pathname, method),
     };
   }
 

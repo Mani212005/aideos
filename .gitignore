@@ -54,6 +54,8 @@ public/gpu_robot_arm/
 !/backend/testSupport/fixtures/packages/imported-footage/footage/*.mp4
 # The three small clips of the front page, made with aideos (see editor/front/README.md)
 !/editor/front/assets/film/*.mp4
+# The compressed finished introduction film for the hosted read-only Studio at /studio/
+!/editor/src/assets/intro/introduction-to-aideos.mp4
 
 public/footage/
 

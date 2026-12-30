@@ -36,10 +36,14 @@ export interface SpokenAt {
 const tokensOf = (text: string): string[] => oneLine(text).split(" ").filter(Boolean);
 const wordText = (word: TimedWord): string => word.punctuated_word ?? word.word;
 
-/** Whether a film has a voice already, made or recorded, so that its words can no longer change without it. */
+/** Whether a film has a voice already (wide or Short), made or recorded, so that its words can no longer change without it. */
 export function hasVoice(filmId: string): boolean {
   const pkgDir = packageDir(filmId);
-  return Boolean(readPackageFilm(filmId)?.voiceover) || fs.existsSync(path.join(pkgDir, "voiceover.wav")) || ownVoiceState(pkgDir) !== null;
+  return Boolean(readPackageFilm(filmId)?.voiceover)
+    || fs.existsSync(path.join(pkgDir, "voiceover.wav"))
+    || ownVoiceState(pkgDir) !== null
+    || fs.existsSync(path.join(pkgDir, "reel", "voiceover.wav"))
+    || ownVoiceState(pkgDir, "short") !== null;
 }
 
 /** The lines of the script that the voice of a film does not say. */

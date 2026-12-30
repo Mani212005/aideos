@@ -50,7 +50,7 @@ export interface FilmChat {
   /** Sends open comments as one message, with what the owner wrote and showed beside them. */
   sendComments: (ids: string[], beside?: { text?: string; references?: string[] }) => Promise<string | null>;
   /** Reads the conversation now, when something outside this panel may have moved it on. */
-  refresh: () => void;
+  refresh: () => Promise<void>;
 }
 
 /** A new id, so a repeated request is taken once. */
@@ -106,7 +106,9 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const again = (messageId: string) => request(`/${messageId}/again`, { method: "POST" });
   const sayLine = (messageId: string) => request(`/${messageId}/say`, { method: "POST" });
   const leaveLine = (messageId: string) => request(`/${messageId}/leave`, { method: "POST" });
-  const refresh = useCallback(() => void request(""), [request]);
+  const refresh = useCallback(async () => {
+    await request("");
+  }, [request]);
   const clear = () => request("", { method: "DELETE" });
 
   const addComment: FilmChat["addComment"] = (comment) => request("/comments", json("POST", comment));

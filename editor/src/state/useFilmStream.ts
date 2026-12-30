@@ -4,14 +4,20 @@
  * Used by: editor/src/state/useFilmProject.ts.
  */
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { parseFilm, type Film } from "../../../src/dl/schema";
-import { fetchFilm } from "./filmRequests";
+import { fetchFilm, fetchFilmList } from "./filmRequests";
 import type { RemoteFilm, SyncEvent, Transition } from "./filmSyncMachine";
 import { sameFilmContent } from "./useFilmHistory";
 
 /** Wait before the live-update stream reconnects after it drops. */
 const RECONNECT_DELAY_MS = 4000;
+
+export interface FilmListChangePayload {
+  action: "deleted" | "restored" | "deletion_requested" | "deletion_dismissed";
+  filmId: string;
+  filmIds: string[];
+}
 
 interface UseFilmStreamInput {
   filmId: string;
@@ -19,18 +25,33 @@ interface UseFilmStreamInput {
   filmRef: RefObject<Film>;
   dispatchSync: (event: SyncEvent<Film>) => Transition<Film>;
   retryFailedSave: () => void;
+  onAuxState?: (aux: { reelFilm: Film | null; longOwnVoice: boolean }) => void;
+  getListEpoch: () => number;
+  onFilmListChanged: (change: FilmListChangePayload) => void;
+  onFilmListSynced: (ids: string[], expectedEpoch: number) => void;
 }
 
-/** Subscribes to live film_updated SSE events for the active film and refreshes on every reconnect. */
+/** Subscribes to live film_updated and films_changed SSE events and refreshes on every reconnect. */
 export function useFilmStream({
   filmId,
   initialFilm,
   filmRef,
   dispatchSync,
   retryFailedSave,
+  onAuxState,
+  getListEpoch,
+  onFilmListChanged,
+  onFilmListSynced,
 }: UseFilmStreamInput): void {
-  // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
-  // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
+  const getListEpochRef = useRef(getListEpoch);
+  getListEpochRef.current = getListEpoch;
+  const onListChangedRef = useRef(onFilmListChanged);
+  onListChangedRef.current = onFilmListChanged;
+  const onListSyncedRef = useRef(onFilmListSynced);
+  onListSyncedRef.current = onFilmListSynced;
+
+  // Live studio hot-reload: subscribe to film_updated and films_changed events over the SSE trace transport.
+  // Every (re)connection also reads the film list and active film from disk, because events missed while disconnected are not replayed.
   useEffect(() => {
     const activeId = filmId;
 
@@ -58,16 +79,24 @@ export function useFilmStream({
         eventSource = es;
 
         es.addEventListener("connected", () => {
-          // On entry the temporary film has no package to refresh. Real films can also be named "untitled".
-          if (filmRef.current === initialFilm) return;
-          void fetchFilm(activeId)
-            .then((remote) => {
-              if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
-              if (isMounted) retryFailedSave();
-            })
-            .catch((error) => {
-              if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
-            });
+          const epoch = getListEpochRef.current();
+          void fetchFilmList().then((ids) => {
+            if (!isMounted || !ids) return;
+            onListSyncedRef.current(ids, epoch);
+            // On entry or when all films are deleted the temporary film has no package to refresh.
+            if (filmRef.current === initialFilm || !ids.includes(activeId)) return;
+            void fetchFilm(activeId)
+              .then((remote) => {
+                if (remote) {
+                  deliver(remote.rev, remote.order, parseFilm(remote.film));
+                  if (isMounted) onAuxState?.({ reelFilm: remote.reelFilm, longOwnVoice: remote.longOwnVoice });
+                }
+                if (isMounted) retryFailedSave();
+              })
+              .catch((error) => {
+                if (isMounted) console.warn(`[Studio] Could not refresh ${activeId} after reconnecting`, error);
+              });
+          });
         });
 
         es.addEventListener("film_updated", (event) => {
@@ -79,6 +108,22 @@ export function useFilmStream({
             }
           } catch (err) {
             console.warn("[useFilmProject] Error parsing live film update:", err);
+          }
+        });
+
+        es.addEventListener("films_changed", (event) => {
+          if (!isMounted) return;
+          try {
+            const data = JSON.parse(event.data) as Partial<FilmListChangePayload>;
+            if (data.action && typeof data.filmId === "string" && Array.isArray(data.filmIds)) {
+              onListChangedRef.current({
+                action: data.action,
+                filmId: data.filmId,
+                filmIds: data.filmIds,
+              });
+            }
+          } catch (err) {
+            console.warn("[useFilmProject] Error parsing films_changed event:", err);
           }
         });
 
@@ -100,5 +145,5 @@ export function useFilmStream({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, filmId, filmRef, initialFilm, retryFailedSave]);
+  }, [dispatchSync, filmId, filmRef, initialFilm, onAuxState, retryFailedSave]);
 }

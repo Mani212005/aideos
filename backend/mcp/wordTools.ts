@@ -7,11 +7,11 @@
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { readScriptText, writeScriptWithLog } from "../narrationLog";
+import { hasOwnerSavedWords, readScriptText, writeScriptWithLog } from "../narrationLog";
 import { changeFilm } from "../pipeline/filmStore";
-import { plainTextToTaggedScript } from "../scriptIntake";
+import { findSpokenNotes, parseClaudeScript, plainTextToTaggedScript } from "../scriptIntake";
 import { hasVoice, planSpokenLine } from "../spokenLine";
-import { scriptLines } from "../storyScript";
+import { oneLine, scriptLines } from "../storyScript";
 import type { SpokenLinePlan } from "../studioChat/types";
 import { MAX_WRITE_BYTES, resolveFilmFile } from "./designTools";
 import { guarded, reply } from "./reply";
@@ -19,13 +19,29 @@ import { guarded, reply } from "./reply";
 /** The file with the words of a film. */
 export const SCRIPT = "script.md";
 
-/** Lets an agent write the words of a film without a voice. `lastRead` gives the script as this agent last saw it: when the owner changed it since, nothing is written. */
-export function registerScriptTool(server: McpServer, lastRead: () => string | undefined): void {
+/** Collects any stage directions, camera cues or non-spoken labels placed inside [NARRATION] beats. */
+function narrationNotesIn(script: string): string[] {
+  const segments = parseClaudeScript(script);
+  const rawBeats = segments.flatMap((seg) => seg.beats.filter((beat) => beat.type === "narration").map((beat) => beat.text));
+  return rawBeats.flatMap((text) => findSpokenNotes(text));
+}
+
+/** True when two sets of spoken lines say the exact same words in order. */
+function sameSpokenLines(before: readonly string[], after: readonly string[]): boolean {
+  return before.length === after.length && before.every((line, i) => oneLine(line) === oneLine(after[i]));
+}
+
+/** Lets an agent write the words of a film without a voice. `lastRead` gives the script as this agent last saw it: when the owner changed it since, nothing is written. `ownerApproved` is true only after the owner answered a question in this job. */
+export function registerScriptTool(
+  server: McpServer,
+  lastRead: () => string | undefined,
+  ownerApproved?: () => boolean,
+): void {
   server.registerTool(
     "aideos_write_script",
     {
       title: "Write the script",
-      description: "Writes the whole script (script.md) of a film that has no voice yet. Read script.md first and keep its form: [NARRATION] holds the spoken words, [VISUAL] and [ON SCREEN] what is seen. A heading line such as '## 0:00-0:12 - The guard' holds the title of its scene: correct one that is cut in the middle of a sentence or says too little, in at most 36 characters. `title` gives the film itself another name. It makes no voice: the owner reads the words first and starts the voice. In a film with a voice use aideos_change_spoken_line.",
+      description: "Writes script.md of a film that has no voice yet. Read script.md first and keep its form: [NARRATION] holds ONLY the words spoken aloud (never stage directions, camera cues, pause markers or notes), and [VISUAL] and [ON SCREEN] hold notes beside each paragraph. When script.md already holds the owner's own saved words, keep their [NARRATION] lines word for word unless you proposed a change with aideos_ask_owner and they said yes. A heading line such as '## 0:00-0:12 - The guard' holds the title of its scene (at most 36 characters). `title` gives the film itself another name. In a film with a voice use aideos_change_spoken_line.",
       inputSchema: { filmId: z.string(), content: z.string().trim().min(1).max(MAX_WRITE_BYTES), title: z.string().trim().min(1).max(60).optional().describe("Another name for the film, only when the one it has reads badly") },
     },
     ({ filmId, content, title }) => guarded(async () => {
@@ -36,6 +52,14 @@ export function registerScriptTool(server: McpServer, lastRead: () => string | u
       if (known !== undefined && known !== now) return reply("Nothing was written: the owner changed the script since you read it. Read script.md again and keep what they wrote.", true);
       const script = plainTextToTaggedScript(content), lines = scriptLines(script);
       if (lines.length === 0) return reply("Nothing was written: the script has no spoken words. Put them under [NARRATION].", true);
+      const leakedNotes = narrationNotesIn(script);
+      if (leakedNotes.length > 0) {
+        return reply(`Nothing was written: [NARRATION] contains notes or stage cues (${leakedNotes.slice(0, 3).join(", ")}). Put visual, sound, camera and delivery notes in [VISUAL] or [ON SCREEN] beside the paragraph, never inside the spoken text.`, true);
+      }
+      const existingLines = scriptLines(now);
+      if (hasOwnerSavedWords(pkg) && !sameSpokenLines(existingLines, lines) && !ownerApproved?.()) {
+        return reply("Nothing was written: script.md holds the owner's own saved words. Keep their spoken [NARRATION] lines word for word and put visual or on-screen notes in [VISUAL] or [ON SCREEN] beside each paragraph. To change their spoken words, propose the exact change with aideos_ask_owner and wait for their yes first.", true);
+      }
       writeScriptWithLog(pkg, script, "agent");
       if (title) await changeFilm(filmId, (film) => (film.title === title ? film : { ...film, title }), { owner: false });
       return reply(`Written: ${lines.length} spoken ${lines.length === 1 ? "line" : "lines"}.${title ? ` The film is called "${title}" now.` : ""} The owner reads them before anybody makes the voice.`);
@@ -53,10 +77,14 @@ export function registerSpokenLineTool(server: McpServer, offer: (filmId: string
       inputSchema: {
         filmId: z.string(),
         line: z.string().min(1).max(2000).describe("The whole line as the film says it now: the paragraph of script.md, word for word"),
-        newLine: z.string().min(1).max(2000).describe("The whole line as it should be said, in plain sentences"),
+        newLine: z.string().min(1).max(2000).describe("The whole line as it should be said, in plain sentences with no stage notes or cues"),
       },
     },
     ({ filmId, line, newLine }) => guarded(() => {
+      const leakedNotes = findSpokenNotes(newLine);
+      if (leakedNotes.length > 0) {
+        return reply(`Nothing was offered: the proposed line contains notes or stage cues (${leakedNotes.slice(0, 3).join(", ")}). Put notes in [VISUAL] or [ON SCREEN], never inside the spoken text.`, true);
+      }
       const plan = planSpokenLine(filmId, line, newLine);
       offer(filmId, plan);
       return reply(`The owner now sees the change of scene ${plan.scene} with a button. ${plan.needsRecording ? "Their own recording speaks this film, so they will record this one line themselves." : "Only this line is spoken again."} Nothing is changed yet. Ask them to read it and decide, and stop.`);

@@ -1,23 +1,22 @@
 /**
- * File Description: The line under the header on every page that is not the film itself. Before a film can be watched it shows the way there, Idea, Script, Voice, Look, Film, with the goldfish on the step that comes next. Once there is a film it leads back to it and to the script, the look and the check.
+ * File Description: The line under the header on pages other than the film and Script. Before a film can be watched it shows Idea, Script, Voice, Film; once there is a film it leads back to the film and to Script and Check.
  * Inputs and outputs: the page on screen, whether the film has its voice, whether somebody works on it -> the way through one film.
  * Used by: editor/src/App.tsx.
  */
 
-import { ArrowLeft, Mic } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { GoldfishMini } from "../Goldfish";
 import { Button, cn } from "../ui";
 
-export type Stage = "script" | "look" | "cut" | "review";
+export type Stage = "script" | "cut" | "review";
 
 /** The pages beside the film. */
 const ROOMS: ReadonlyArray<{ id: Stage; label: string; title: string }> = [
-  { id: "script", label: "Script", title: "Change the words. Record or choose the voice." },
-  { id: "look", label: "Look", title: "Change how the film looks." },
+  { id: "script", label: "Script", title: "Write and record the words." },
   { id: "review", label: "Check", title: "Check the film and export it." },
 ];
 /** The way to a film; a step without a page of its own is only a mark. */
-const STEPS = ["Idea", "Script", "Voice", "Look", "Film"] as const;
+const STEPS = ["Idea", "Script", "Voice", "Film"] as const;
 /** The first step that is still to be done while a film has no voice. */
 const NEXT = 2;
 
@@ -30,16 +29,10 @@ export interface StudioPathProps {
   needsAttention: boolean;
   readOnly: boolean;
   onOpen: (stage: Stage) => void;
-  onVoice: () => void;
 }
 
 /** The way through one film. */
-export function StudioPath({ stage, made, working, needsAttention, readOnly, onOpen, onVoice }: StudioPathProps) {
-  const voice = (
-    <Button tone="ghost" size="md" className="px-3" onClick={onVoice} disabled={readOnly} title={readOnly ? "Recording needs the Studio on your computer" : "Record the voice of this film yourself"}>
-      <Mic className="h-4 w-4" aria-hidden /> Voice Booth
-    </Button>
-  );
+export function StudioPath({ stage, made, working, needsAttention, readOnly, onOpen }: StudioPathProps) {
   if (made) {
     return (
       <nav aria-label="Production stages" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-paper-2 px-2 py-1.5">
@@ -50,12 +43,11 @@ export function StudioPath({ stage, made, working, needsAttention, readOnly, onO
             {label}
           </Button>
         ))}
-        <span className="ml-auto">{voice}</span>
       </nav>
     );
   }
-  const pages: Record<(typeof STEPS)[number], (() => void) | null> = { Idea: null, Script: () => onOpen("script"), Voice: readOnly ? null : onVoice, Look: () => onOpen("look"), Film: () => onOpen("cut") };
-  const here = { script: "Script", look: "Look", cut: "Film", review: "Film" }[stage];
+  const pages: Record<(typeof STEPS)[number], (() => void) | null> = { Idea: null, Script: () => onOpen("script"), Voice: readOnly ? null : () => onOpen("script"), Film: () => onOpen("cut") };
+  const here = { script: "Script", cut: "Film", review: "Film" }[stage];
   return (
     <nav aria-label="Production stages" className="relative flex shrink-0 items-center justify-center gap-2 border-b border-line bg-paper-2 px-2">
       <ol className="relative flex w-full max-w-[680px]">
@@ -73,7 +65,6 @@ export function StudioPath({ stage, made, working, needsAttention, readOnly, onO
           );
         })}
       </ol>
-      <span className="absolute right-2 max-lg:hidden">{voice}</span>
     </nav>
   );
 }

@@ -37,6 +37,11 @@ export function stopExportsOnExit(): void {
   }
 }
 
+/** Returns the film id of an active in-flight export, or null when no export is running. */
+export function exportingFilmId(): string | null {
+  return exportJobs.current()?.filmId ?? null;
+}
+
 /** Answers one export, acceptance or download request and returns true, or returns false when the request is for another handler. */
 export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
   // The folders are read on each request, after the Studio has loaded .env.
@@ -114,10 +119,14 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
         return;
       }
       if (format === 'reel') {
-        const reelInputs = formatInputs(id, 'reel');
-        if (path.resolve(reelInputs.film) !== path.resolve(writtenFilmFilePath(id))) {
-          sendJson(res, 200, { check: acceptanceCheck(path.join(videosDir, id), format, hashFileOrNull(reelInputs.film)) });
-          return;
+        try {
+          const reelInputs = formatInputs(id, 'reel');
+          if (path.resolve(reelInputs.film) !== path.resolve(writtenFilmFilePath(id))) {
+            sendJson(res, 200, { check: acceptanceCheck(path.join(videosDir, id), format, hashFileOrNull(reelInputs.film)) });
+            return;
+          }
+        } catch {
+          // No derived reel film exists yet; check the posted film cleanly instead of failing the page.
         }
       }
       sendJson(res, 200, { check: acceptanceCheckForFilm(path.join(videosDir, id), format, postedFilm) });
@@ -181,10 +190,11 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
       }
     }
 
-    // The videos folder is searched first; the first package holding the file wins.
+    // The videos folder is searched first; the first package holding the file wins. Dot-prefixed folders (such as .deleted) are never searched.
     for (const root of [videosDir, examplesDir]) {
       if (filePath || !fs.existsSync(root)) continue;
       for (const pkg of fs.readdirSync(root)) {
+        if (pkg.startsWith('.')) continue;
         const candidate = path.join(root, pkg, 'renders', filename);
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
           filePath = candidate;

@@ -4,12 +4,15 @@
  * Used by: backend/mcp/server.ts, backend/mcp/chatTools.ts.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { holdsAnyClip } from "../../src/dl/footageWiring";
+import { filmDirection } from "../../src/dl/productionControls";
 import type { Film } from "../../src/dl/schema";
-import { buildEditContext } from "../editContext/buildEditContext";
+import { buildEditContext, type FilmBackgroundSource } from "../editContext/buildEditContext";
 import { detectFillers } from "../editContext/detectFillers";
 import { spokenWords } from "../editContext/spokenWords";
 import { detectSilences } from "../editContext/detectSilences";
@@ -40,6 +43,22 @@ function rememberPlanned(slug: string, stored: StoredFilm): void {
   if (plannedFilms.size > PLANNED_FILMS_KEPT) plannedFilms.delete(plannedFilms.keys().next().value!);
 }
 
+// Identifies films whose background comes from drawings, a Cinema manifest, or footage rather than film.theme.
+function filmBackgroundSource(film: Film, slug: string, layered: ReturnType<typeof convertFilmToLayeredFilm>): FilmBackgroundSource | undefined {
+  const pkgDir = path.join(VIDEOS_DIR, slug);
+  if (
+    filmDirection(film) === "cinema" ||
+    fs.existsSync(path.join(pkgDir, "cinema/manifest.json")) ||
+    fs.existsSync(path.join(pkgDir, "reel/cinema/manifest.json"))
+  ) {
+    return "cinema";
+  }
+  if (film.scene) return "drawn";
+  if (film.shots.length > 0 && film.shots.every((shot) => holdsAnyClip(shot.blocks))) return "footage";
+  if (film.shots.length === 0 && layered.clips.some((clip) => clip.kind === "video")) return "footage";
+  return undefined;
+}
+
 // Everything an edit is planned on: the film's lanes and clips, its words, and the fillers and pauses in them.
 function editContextOf(film: Film, slug: string) {
   const layered = convertFilmToLayeredFilm(film);
@@ -48,11 +67,13 @@ function editContextOf(film: Film, slug: string) {
   const words = spokenWords(layered, recording);
   const clipsEnd = layered.clips.reduce((max, clip) => Math.max(max, clip.position + (clip.end - clip.start)), 0);
   const shotsEnd = film.shots.reduce((sum, shot) => sum + (shot.dur || 3), 0);
+  const backgroundSource = filmBackgroundSource(film, slug, layered);
   const context = buildEditContext(layered, words, detectFillers(words), detectSilences(words), {
     fps: film.fps,
     durationSec: clipsEnd || shotsEnd || 30,
     accent: film.accent,
     theme: film.theme,
+    ...(backgroundSource ? { backgroundSource } : {}),
   }, recording);
   return { context, warnings: warning ? [warning] : [] };
 }

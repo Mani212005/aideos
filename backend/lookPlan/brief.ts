@@ -38,7 +38,7 @@ This film is set to a quick pace. The export check refuses it without:
 function colourLine(film: Film): string {
   const chosen = boundTheme(film);
   if (!chosen) return "- Colours: open.";
-  return `- Colours: the owner chose the "${boundThemeName(chosen.background)}" theme with the accent \`${chosen.accent}\`. Use exactly that as \`palette.accent\`. Only the owner changes it, in the Look lens of the editor.`;
+  return `- Colours: the owner chose the "${boundThemeName(chosen.background)}" theme with the accent \`${chosen.accent}\`. Use exactly that as \`palette.accent\`. Change it only when the owner asks in chat.`;
 }
 
 /** The look brief of a film: the guide, the film's facts and words, every tool there is, and the format of the plan. */
