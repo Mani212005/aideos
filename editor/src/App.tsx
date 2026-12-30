@@ -5,11 +5,11 @@
  */
 
 import { filmHasTiming } from "../../src/dl/productionControls";
-import { useCallback, useState } from "react";
+import { Suspense, lazy, useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
-import { StudioReadOnly } from "./state/studioAccess";
+import { StudioReadOnly, isHostedStudio } from "./state/studioAccess";
 import { LocalStudioGuide } from "./components/shell/LocalStudioGuide";
 import { FilmSaveContext } from "./state/FilmSaveContext";
 import { useLayeredTimeline } from "./state/useLayeredTimeline";
@@ -48,8 +48,22 @@ const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 /** What the script page puts into the chat once the scenes are built. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
 
-// Follow the view in the address and keep Studio mounted from view to view.
+const HostedStudio = lazy(() => import("./screens/HostedStudio.tsx"));
+
+// Hosted /studio/ serves the finished example film without waking the backend; local Studio opens the full editor.
 export default function App() {
+  if (isHostedStudio()) {
+    return (
+      <Suspense fallback={<div className="h-screen bg-paper" />}>
+        <HostedStudio />
+      </Suspense>
+    );
+  }
+  return <LocalApp />;
+}
+
+// Follow the view in the address and keep Studio mounted from view to view.
+function LocalApp() {
   const { stage, setStage } = useStudioView();
 
   return stage && <Studio stage={stage} setStage={setStage} />;
