@@ -8,24 +8,15 @@ import type { DLLayout } from "../../src/dl/tokens";
 import { MS, frames } from "../../src/dl/motion";
 import type { Node } from "./schema";
 import { cssColor, hexAlpha, motionTrack, rgbHex, snapBox } from "./irValues";
-import { firstUnsupportedBreakChar } from "./lineBreaks";
-import { MONO_ADVANCE_EM, monoId, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
+import { monoId, labelLineNodes, wrapCaption, type LayoutCtx } from "./emitCard";
 import { entering } from "./emitCards";
-import { panelColumnBox } from "./emitPanelLayout";
 import type { NativeFormat } from "./emitTypes";
 
 /**
- * Why a TokenStrip cannot be laid out natively in its panel, or undefined: its caption must fit on one line in the column (a
- * caption that wraps is not measured). Uses the mono advance, so it runs before any measuring.
+ * TokenStrip captions of any supported script now wrap via `wrapLabel` / `breakPieces`, so width alone is not a refusal.
  */
-export function tokenStripTooWide(block: { caption?: string }, layout: DLLayout, format: NativeFormat, stage: Shot["stage"], captions: boolean): string | undefined {
-  if (!block.caption) return undefined;
-  // A caption that wraps is drawn line by line when its characters' breaks are measured (printable ASCII); else it is refused.
-  if (firstUnsupportedBreakChar(block.caption.toUpperCase()) === undefined) return undefined;
-  const available = panelColumnBox(layout, format, stage, captions).w;
-  const size = layout.label();
-  const captionW = block.caption.length * (MONO_ADVANCE_EM + 0.14) * size;
-  return captionW > available ? `a TokenStrip caption ${Math.round(captionW)} px wide wraps in its ${Math.round(available)} px column and contains non-ASCII characters` : undefined;
+export function tokenStripTooWide(_block: { caption?: string }, _layout: DLLayout, _format: NativeFormat, _stage: Shot["stage"], _captions: boolean): string | undefined {
+  return undefined;
 }
 
 /**

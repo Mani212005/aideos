@@ -9,6 +9,7 @@ import { accentAt } from "../../src/dl/tokens";
 import { cssColor, hexAlpha, motionTrack, snapBox, type Box } from "./irValues";
 import { blinkNormalLineHeight, type FlowCtx } from "./emitSerifFlow";
 import { outerShadowFilter } from "./emitNodeGraph";
+import { unsupportedTextMessage } from "./fontCoverage";
 import type { Asset, Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
 
@@ -63,29 +64,31 @@ function collapse(text: string): string {
   return text.trim().split(/\s+/).filter(Boolean).join(" ");
 }
 
-/** Whether a text is printable ASCII (the vendored latin subsets draw it without glyph fallback, which the native renderer has off). */
-function isAscii(text: string): boolean {
-  return /^[\x20-\x7e]*$/.test(text);
-}
-
 /** Normalizes CodeBlock text for rendering: converts CRLF/CR to LF, expands tabs to two spaces, and trims trailing newlines. */
 function normalizeCodeBlockText(code: string): string {
   return code.replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(/\n+$/, "");
 }
 
 /**
- * Why a block cannot be drawn natively, or undefined when it can: text outside printable ASCII, whitespace-only labels,
- * blank code, or a ProgressBar with more than 12 chapters.
+ * Why a block cannot be drawn natively, or undefined when it can: a character no shipped font can draw, whitespace-only
+ * labels, blank code, or a ProgressBar with more than 12 chapters.
  */
 export function simpleBlockProblem(block: SimpleBlock): string | undefined {
   const normalizedCode = block.c === "CodeBlock" ? normalizeCodeBlockText(block.code) : undefined;
-  const texts: Array<[string, string | undefined]> = [];
-  if (block.c === "Kicker" || block.c === "IconLabel") texts.push([`${block.c} text`, block.text]);
-  if (block.c === "ProgressBar") texts.push(["ProgressBar label", block.label]);
-  if (block.c === "CodeBlock") texts.push(["CodeBlock code", normalizedCode], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
-  if (block.c === "Card") texts.push(["Card title", block.title], ["Card body", block.body], ["Card tag", block.tag]);
-  for (const [what, text] of texts) {
-    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not supported (the vendored fonts are latin subsets without font fallback)`;
+  const texts: Array<[string, string | undefined, "sans" | "mono", boolean]> = [];
+  if (block.c === "Kicker") texts.push(["Kicker text", block.text, "mono", true]);
+  if (block.c === "IconLabel") texts.push(["IconLabel text", block.text, "mono", false]);
+  if (block.c === "ProgressBar") texts.push(["ProgressBar label", block.label, "mono", true]);
+  if (block.c === "CodeBlock") {
+    texts.push(["CodeBlock code", normalizedCode, "mono", false], ["CodeBlock caption", block.caption, "mono", false], ["CodeBlock language", block.language, "mono", true]);
+  }
+  if (block.c === "Card") {
+    texts.push(["Card title", block.title, "sans", false], ["Card body", block.body, "sans", false], ["Card tag", block.tag, "mono", true]);
+  }
+  for (const [what, text, font, uppercase] of texts) {
+    if (text === undefined) continue;
+    const unsupported = unsupportedTextMessage(what, text, font, { uppercase });
+    if (unsupported) return unsupported;
   }
   for (const [what, text] of texts) {
     if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which is not supported`;

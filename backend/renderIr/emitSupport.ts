@@ -13,7 +13,7 @@ import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
 import { layoutFor } from "../../src/dl/tokens";
 import { IMAGE_ELEMENT_PROPERTIES, ID_PATTERN } from "./schema";
 import { rasterElementIds } from "../../src/dl/scene/raster";
-import { firstUnsupportedBreakChar } from "./lineBreaks";
+import { filmUnsupportedTextReasons } from "./fontCoverage";
 import { mathTextProblem } from "./emitMath";
 import { vectorSpaceProblem } from "./emitVectorSpace";
 import { matrixGridProblem } from "./emitMatrixGrid";
@@ -23,7 +23,7 @@ import { stage3dCarryReasons } from "./emitStage3d";
 import { nodeGraphCanvasReasons } from "./emitNodeGraph";
 import { analogyInsetReasons, heroBlockOf } from "./emitFootage";
 import { audioReasons } from "./emitAudio";
-import { bodySizes, firstUnmeasuredBodyChar } from "./emitBody";
+import { bodySizes } from "./emitBody";
 import { tokenStripTooWide } from "./emitTokenStrip";
 import { layerStackTooTall, layerStackTooWide } from "./emitLayerStack";
 import { FORMAT_SIZE, type NativeFormat } from "./emitTypes";
@@ -102,10 +102,7 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
     // P2.5a to P2.5f and P2.8a to P2.8d measured each block in the panel's centred flex column; the column solver
     // (emitColumn.ts) lays any number of them out in any order (a column too tall for its panel is refused when emitted).
     for (const block of shot.blocks) {
-      if (block.c === "LayerStack" && block.prompt !== undefined && firstUnsupportedBreakChar(block.prompt) !== undefined) reasons.push(`shot ${shot.id}: a LayerStack prompt must use printable ASCII characters only`);
-    }
-    for (const block of shot.blocks) {
-      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block, frameLayout.type("caption").fontSize) : undefined;
+      const problem = isSimpleBlock(block) ? simpleBlockProblem(block) : block.c === "Math" ? mathTextProblem(block.text) : block.c === "VectorSpace" ? vectorSpaceProblem(block) : block.c === "MatrixGrid" ? matrixGridProblem(block) : block.c === "Distribution" ? distributionProblem(block) : undefined;
       if (problem) reasons.push(`shot ${shot.id}: ${problem}`);
       // A Distribution note is a label-style line like a TokenStrip caption: one that would wrap is not measured.
       if (block.c === "Distribution" && block.note) {
@@ -132,10 +129,14 @@ export function nativeSupport(film: Film, format: NativeFormat): string[] {
       if (!SUPPORTED_BLOCKS.has(block.c)) reasons.push(`shot ${shot.id}: ${block.c} blocks are not supported`);
       const size = block.c === "Body" ? bodySizes(frameLayout) : undefined;
       if (size && size.advance === undefined) reasons.push(`shot ${shot.id}: Body copy at ${size.fs} px has no supported font size`);
-      const unmeasured = block.c === "Body" ? firstUnmeasuredBodyChar(block.text) : undefined;
-      if (unmeasured !== undefined) {
-        reasons.push(`shot ${shot.id}: Body copy character ${JSON.stringify(unmeasured)} is not supported; only printable ASCII characters are supported`);
-      }
+    }
+  }
+  // One shared drawn-text check across every block, overlay, title, chapter rail, node/edge label and spoken caption.
+  const seen = new Set(reasons);
+  for (const textReason of filmUnsupportedTextReasons(film, { includeTranscript: true, drawnOnly: true })) {
+    if (!seen.has(textReason)) {
+      seen.add(textReason);
+      reasons.push(textReason);
     }
   }
   return reasons;

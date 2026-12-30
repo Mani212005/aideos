@@ -9,6 +9,7 @@ import { RASTER_ANIMATABLE_PROPERTIES } from "../../src/dl/scene/animationProper
 import { SCENE_TRACK_IDS } from "../../src/dl/scene/schema";
 import { unresolvedShotEndCues } from "../cinema/cues";
 import { parseCinemaManifest } from "../cinema/schema";
+import { filmUnsupportedTextReasons } from "../renderIr/fontCoverage";
 
 /** One keyed write-time problem on a film; matching keys against the previous film on disk lets untouched legacy problems stay savable. */
 interface FilmWriteProblem {
@@ -196,9 +197,17 @@ function collectCinemaProblems(film: Film, out: FilmWriteProblem[]): void {
   }
 }
 
+// Collects unsupported-character refusals across authored drawn text (transcript captions stay export-only).
+function collectTextCoverageProblems(film: Film, out: FilmWriteProblem[]): void {
+  for (const message of filmUnsupportedTextReasons(film, { includeTranscript: false, drawnOnly: false })) {
+    out.push({ key: `unsupported-text:${message}`, message });
+  }
+}
+
 /** Collects every write-time film input problem (keyed per offending item). */
 function filmWriteProblems(film: Film): FilmWriteProblem[] {
   const out: FilmWriteProblem[] = [];
+  collectTextCoverageProblems(film, out);
   collectBlockProblems(film, out);
   collectTitleProblems(film, out);
   collectSceneProblems(film, out);

@@ -35,6 +35,7 @@
         "backend/live/**/*.live.ts",
         "scripts/**/*.{ts,mjs,cjs}",
         "deploy/cloudflare/worker.ts",
+        "deploy/cloudflare/www.ts",
         "config/eslint.config.mjs",
         "backend/testSupport/fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
       ],
