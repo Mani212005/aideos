@@ -9,8 +9,8 @@ import { removeStaleAgyServerOnce } from "./agyMigration";
 import { runFailureHint, type RunAgent } from "./agents";
 import { claudeChatDriver } from "./claudeChatDriver";
 import { codexChatDriver } from "./codexChatDriver";
-import { connectionManager } from "./connections";
-import { effortForRun, type AgentAlternative } from "./connectionTypes";
+import { connectionManager, type RunFailureAdvice } from "./connections";
+import { effortForRun, modelForRun, type AgentAlternative } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
 import { acpLaunchFor } from "./launchTable";
 import { oneShotDriver } from "./oneShotDriver";
@@ -42,16 +42,32 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
     if (note) onNote(note);
   }
   const claudeAuthMode = agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
+  const resolvedModel = modelForRun(agent, turn.model, agent === "opencode" ? connectionManager().cachedModels("opencode") : []);
   // For Claude, a saved seat without an effort shows Anthropic's documented default for that model; send that exact level so display and run never disagree.
-  const resolvedEffort = effortForRun(agent, turn.model, turn.effort, agent === "claude" ? connectionManager().cachedModels("claude") : []);
-  const ran: RunOutcome = await driver.run({ ...turn, ...(resolvedEffort ? { effort: resolvedEffort } : {}), ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
+  const resolvedEffort = effortForRun(agent, resolvedModel, turn.effort, agent === "claude" ? connectionManager().cachedModels("claude") : []);
+  const ran: RunOutcome = await driver.run(
+    {
+      ...turn,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(resolvedEffort ? { effort: resolvedEffort } : {}),
+      ...(claudeAuthMode ? { claudeAuthMode } : {}),
+    },
+    onEvent,
+    signal,
+  );
   const cancelled = signal.aborted;
   const ok = ran.ok && !cancelled;
+  const usedModel = ran.actualModel ?? resolvedModel;
+  let advice: RunFailureAdvice | undefined;
   if (!cancelled) {
     if (ok) connectionManager().recordRunSuccess(agent);
-    else connectionManager().recordRunFailure(agent, ran.stop, ran.errorText ?? "");
+    else advice = connectionManager().recordRunFailure(agent, ran.stop, ran.errorText ?? "", { model: usedModel, models: ran.sessionModels });
   }
   const blocked = ok || cancelled ? undefined : connectionManager().blockedNow(agent);
-  const hint = ok || cancelled ? null : (ran.hint ?? (blocked?.state === "allowance_empty" ? blocked.message : runFailureHint(agent, ran.output, turn.model)));
-  return { ...ran, ok, cancelled, stop: cancelled ? "cancelled" : ran.stop, hint: hint ?? undefined, ...(blocked ? { alternatives: blocked.alternatives } : {}) };
+  const hint =
+    ok || cancelled
+      ? null
+      : (ran.hint ?? advice?.message ?? (blocked?.state === "allowance_empty" ? blocked.message : runFailureHint(agent, ran.output, usedModel)));
+  const alternatives = advice?.alternatives ?? blocked?.alternatives;
+  return { ...ran, ok, cancelled, stop: cancelled ? "cancelled" : ran.stop, hint: hint ?? undefined, ...(alternatives ? { alternatives } : {}) };
 }

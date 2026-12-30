@@ -32,8 +32,8 @@ export interface FilmTeam {
   undo: (id: string) => Promise<string | null>;
   /** Puts somebody into a seat of the owner's team, for this film and every other. */
   seat: (job: Job, seat: Seat) => Promise<string | null>;
-  /** Gives a job to another maker in this film only. */
-  instead: (job: Job, agent: AgentId) => Promise<string | null>;
+  /** Gives a job to another maker (or another model on that maker) in this film only. */
+  instead: (job: Job, agent: AgentId, model?: string) => Promise<string | null>;
 }
 
 /** Whether a piece of work still has something to come. */
@@ -110,11 +110,11 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
         writing.current -= 1;
       }
     })()),
-    instead: (job, agent) => refusalOf((async () => {
+    instead: (job, agent, model) => refusalOf((async () => {
       const myWrite = ++writeSeq.current;
       writing.current += 1;
       try {
-        const nextTeam = { ...(teamRef.current ?? team), [job]: { agent } };
+        const nextTeam = { ...(teamRef.current ?? team), [job]: model ? { agent, model } : { agent } };
         const { team: saved } = await ask<{ team: Team }>(`${place}/team`, "PUT", { team: nextTeam });
         if (myWrite === writeSeq.current) {
           teamRef.current = saved;

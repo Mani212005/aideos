@@ -383,9 +383,10 @@ test("AgentRun: every agent command is confined to the aideos MCP tools", () => 
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-test("AgentRun: a free-tier refusal and a spent usage limit are explained, an unrelated crash is not guessed at", () => {
-  const refusal = "Error: Error from provider (Console): OpenCode's free tier can only be used from within OpenCode";
-  assert.match(runFailureHint("opencode", refusal, undefined)!, /free-tier models only work inside .*opencode models/);
+test("AgentRun: balance, region, busy and usage limits are explained, an unrelated crash is not guessed at", () => {
+  assert.match(runFailureHint("opencode", "Internal error: Insufficient Balance", "deepseek/deepseek-flash")!, /costs money.*free model/i);
+  assert.match(runFailureHint("opencode", "not available in your region", "opencode/crux-alpha-free")!, /not offered in your region/i);
+  assert.match(runFailureHint("opencode", "503 Service unavailable", "opencode/big-pickle")!, /busy right now/i);
   assert.match(runFailureHint("codex", "ERROR: You've hit your usage limit. Upgrade to Pro", undefined)!, /Codex hit its account's usage limit/);
   assert.equal(runFailureHint("opencode", "some unrelated crash", undefined), null);
 });

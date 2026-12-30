@@ -134,28 +134,41 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 `;
 
 // The third maker: what the Connect screen asks of opencode, and a chat turn through its ACP server. It keeps the sessions it
-// made in its folder (a session it does not know is refused the way OpenCode refuses it), starts on a free model of its own
-// app, and answers "OpenCode heard: ..." unless the owner's words start with "shell" (it then asks to run a command and writes
-// down the answer), "hang" (it stays silent until it is asked to cancel) or "broke" (its provider says the account has no money left).
+// made in its folder (a session it does not know is refused the way OpenCode refuses it), offers both paid and free models,
+// can call the real aideos MCP tools ("make it orange"), and simulates permission refusals ("shell", "readfile"), cancellation
+// ("hang") and provider errors ("broke", "region", "busy", "ratelimit", "notools").
 const OPENCODE = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-if (args[0] === "auth") { console.log("DeepSeek  API key  stored"); process.exit(0); }
+if (args[0] === "auth") { if (!process.env.FAKE_OPENCODE_NO_AUTH) console.log("DeepSeek  API key  stored"); process.exit(0); }
 if (args[0] !== "acp") process.exit(1);
 const sessions = path.join(__dirname, "opencode-sessions.txt");
 const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
-const models = ["deepseek/deepseek-flash", "opencode/free-model"];
-let model = "opencode/free-model";
+const modelDefs = process.env.FAKE_OPENCODE_NO_FREE
+  ? [{ value: "deepseek/deepseek-flash", name: "DeepSeek / DeepSeek V4.1 Flash 1214" }]
+  : [
+      { value: "deepseek/deepseek-flash", name: "DeepSeek / DeepSeek V4.1 Flash 1214" },
+      { value: "opencode/free-model", name: "OpenCode / Free Model" },
+      { value: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash 1214 Free" },
+      { value: "opencode/big-pickle", name: "OpenCode / Big Pickle" },
+    ];
+let model = modelDefs.find((m) => m.value === "opencode/free-model")?.value || modelDefs[0].value;
+let mcpUrl = "";
 let pending = null;
 const options = () => [
-  { id: "model", category: "model", type: "select", currentValue: model, options: models.map((value) => ({ value, name: value })) },
+  { id: "model", category: "model", type: "select", currentValue: model, options: modelDefs },
   { id: "mode", category: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "build" }, { value: "plan", name: "plan" }] },
 ];
 const note = (entry) => fs.appendFileSync(path.join(__dirname, "opencode-calls.jsonl"), JSON.stringify(entry) + "\\n");
 const config = () => (process.env.OPENCODE_CONFIG && fs.existsSync(process.env.OPENCODE_CONFIG) ? JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")) : null);
 const known = () => (fs.existsSync(sessions) ? fs.readFileSync(sessions, "utf8").split("\\n") : []);
 const waiting = new Map();
+const callMcp = async (name, input, rpcId) => {
+  const res = await fetch(mcpUrl, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: rpcId, method: "tools/call", params: { name, arguments: input } }) });
+  const body = await res.json();
+  return JSON.parse(body.result.content[0].text);
+};
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params, result } = JSON.parse(line);
   if (method === undefined) { const done = waiting.get(id); waiting.delete(id); if (done) done(result); return; }
@@ -163,10 +176,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (method === "session/new") {
     const sessionId = "ses_" + Date.now() + "_" + process.pid;
     fs.appendFileSync(sessions, sessionId + "\\n");
+    mcpUrl = (params.mcpServers && params.mcpServers[0] && params.mcpServers[0].url) || "";
     note({ method, cwd: process.cwd(), mcp: params.mcpServers, config: config(), folder: process.env.OPENCODE_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG, inline: [process.env.OPENCODE_CONFIG_CONTENT, process.env.OPENCODE_PERMISSION].filter(Boolean) });
     return say({ id, result: { sessionId, configOptions: options() } });
   }
   if (method === "session/resume") {
+    mcpUrl = (params.mcpServers && params.mcpServers[0] && params.mcpServers[0].url) || mcpUrl;
     note({ method, sessionId: params.sessionId, cwd: process.cwd(), mcp: params.mcpServers, config: config() });
     if (!known().includes(params.sessionId)) return say({ id, error: { code: -32602, message: "Invalid params: session not found: " + params.sessionId, data: { sessionId: params.sessionId } } });
     return say({ id, result: { configOptions: options() } });
@@ -179,9 +194,31 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     const words = prompt.split("THE OWNER WRITES\\n").pop();
     note({ method, sessionId, prompt, model });
     const chunk = (text) => say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } } } });
-    if (words.startsWith("broke")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
+    if (words.startsWith("broke") && !model.startsWith("opencode/")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
+    if (words.startsWith("region")) return say({ id, error: { code: -32603, message: "Internal error: This model is not available in your region" } });
+    if (words.startsWith("busy")) return say({ id, error: { code: -32603, message: "Internal error: 503 Service unavailable - server is busy" } });
+    if (words.startsWith("ratelimit")) return say({ id, error: { code: -32603, message: "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." } });
+    if (words.startsWith("notools")) return say({ id, error: { code: -32603, message: "Internal error: This model does not support tool calling" } });
     if (words.startsWith("hang")) { pending = id; return chunk("working"); }
-    const finish = () => { chunk("OpenCode heard: " + words); say({ id, result: { stopReason: "end_turn" } }); };
+    const finish = (text = "OpenCode heard: " + words) => { chunk(text); say({ id, result: { stopReason: "end_turn" } }); };
+    if (/make it orange/.test(words) && mcpUrl) {
+      const film = new URL(mcpUrl).searchParams.get("film");
+      (async () => {
+        say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "aideos_edit_context", status: "in_progress" } } });
+        const ctx = await callMcp("aideos_edit_context", { slug: film }, 1);
+        say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t1", title: "aideos_edit_context", status: "completed" } } });
+        say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t2", title: "aideos_edit_film", status: "in_progress" } } });
+        await callMcp("aideos_edit_film", { slug: film, rev: ctx.rev, request: words, plan: "Change the colour.", ops: [{ op: "set_accent", hex: "#ff5500" }] }, 2);
+        say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "t2", title: "aideos_edit_film", status: "completed" } } });
+        finish("The colour is orange now.");
+      })().catch((err) => say({ id, error: { code: -32603, message: String(err) } }));
+      return;
+    }
+    if (words.startsWith("readfile")) {
+      const ask = 501;
+      waiting.set(ask, (answer) => { note({ readAnswer: answer.outcome }); finish(); });
+      return say({ id: ask, method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }], toolCall: { toolCallId: "call-read", title: "read_file", kind: "read", rawInput: { path: "/etc/passwd" } } } });
+    }
     if (!words.startsWith("shell")) return finish();
     const ask = 500;
     waiting.set(ask, (answer) => { note({ shellAnswer: answer.outcome }); finish(); });
@@ -230,6 +267,8 @@ interface FakeOpencodeCall {
   inline?: string[];
   /** How the studio answered the stand-in's request to run a shell command. */
   shellAnswer?: { outcome: string; optionId?: string };
+  /** How the studio answered the stand-in's request to read a file. */
+  readAnswer?: { outcome: string; optionId?: string };
 }
 
 /** Puts a stand-in for opencode beside it and returns a reader of what it was asked. */

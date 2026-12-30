@@ -20,6 +20,115 @@ export interface ConnectionModel {
   usual?: true;
   /** A model the maker keeps for those who still want it, behind its current ones. */
   older?: true;
+  /** True when the maker offers this model at no cost. */
+  free?: true;
+  /** Short plain caution about this model's privacy terms, only where the maker's docs state one (with date read). */
+  privacyNote?: string;
+  /** True when this model was observed to refuse or lack support for the aideos tools. */
+  noTools?: true;
+}
+
+/** OpenCode's official privacy page for Zen and free models. */
+export const OPENCODE_PRIVACY_URL = "https://opencode.ai/docs/zen/#privacy";
+
+/** Short honest notice shown wherever OpenCode free models are chosen. */
+export const OPENCODE_PRIVACY_LINE = "Some free models may keep or use what you send to improve their models.";
+
+/** Preferred free OpenCode default while OpenCode offers it. */
+const OPENCODE_PREFERRED_FREE_MODEL = "opencode/deepseek-v4.1-flash-free";
+
+/**
+ * Documented privacy cautions for specific OpenCode free models from https://opencode.ai/docs/zen/#privacy (read 2026-12-30).
+ * Never hardcodes a "never trains" promise that could go stale; links users to OpenCode's live privacy page.
+ */
+const OPENCODE_MODEL_PRIVACY_CAUTIONS: Record<string, string> = {
+  "opencode/big-pickle": "OpenCode docs (read 2026-12-30): collected data may be used to improve the model during its free period.",
+  "opencode/crux-alpha-free": "OpenCode docs (read 2026-12-30): trial use only; data may be retained and used to improve the model. Not available in the US.",
+  "opencode/tidepool-alpha-free": "OpenCode docs (read 2026-12-30): collected data is retained and used to improve the model during its free period.",
+  "opencode/iceman-free": "OpenCode docs (read 2026-12-30): collected data is retained and used to improve the model during its free period.",
+  "opencode/flint-v1.1-free": "OpenCode docs (read 2026-12-30): data may be retained 30 days and used to improve the model during its free period.",
+  "opencode/muse-ember-1.1-free": "OpenCode docs (read 2026-12-30): data is retained for 30 days.",
+  "opencode/nemotron-3.5-lightning-free": "OpenCode docs (read 2026-12-30): NVIDIA trial endpoint; logged to improve products - do not send personal or confidential data.",
+  "opencode/nemotron-3.5-super-vl-free": "OpenCode docs (read 2026-12-30): NVIDIA trial endpoint; logged to improve products - do not send personal or confidential data.",
+};
+
+// Documented privacy caution for a specific OpenCode model (with date read), or undefined when none is recorded.
+function opencodeModelPrivacyNote(id: string): string | undefined {
+  return OPENCODE_MODEL_PRIVACY_CAUTIONS[id.toLowerCase()];
+}
+
+/** True when OpenCode offers this model on its free tier (such as `opencode/*-free`, `*:free`, or `opencode/big-pickle`). */
+export function isOpencodeFreeModel(id: string, name = ""): boolean {
+  const lowerId = id.toLowerCase();
+  const leaf = lowerId.split("/").pop() ?? lowerId;
+  if (lowerId === "opencode/big-pickle") return true;
+  if (/(?:^|[-_:/])free(?:$|[-_:/])/.test(leaf)) return true;
+  if (/\bfree\b/i.test(name)) return true;
+  return false;
+}
+
+const NON_CHAT_TOKEN =
+  /(?:^|[-_/\s.:])(?:image|imagen|dall-?e|flux|seedream|nano-banana|midjourney|stable-diffusion|sdxl|recraft|ideogram|video|sora|veo|kling|runway|pika|tts|transcribe|whisper|speech|kokoro|sonic-3|elevenlabs|parakeet|chirp|embed|embedding|embeddings|moderation|rerank|reranker|realtime|audio-only)(?:$|[-_/\s.:])/i;
+const NON_CHAT_VIDEO_VARIANT = /\bminimax-h3-(?:video|highspeed|lite)\b/i;
+
+/** True for image, video, speech, transcription, embedding, moderation and other non-chat models that stay out of chat pickers. */
+export function isNonChatModel(id: string, name = ""): boolean {
+  return NON_CHAT_TOKEN.test(id) || NON_CHAT_TOKEN.test(name) || NON_CHAT_VIDEO_VARIANT.test(id) || NON_CHAT_VIDEO_VARIANT.test(name);
+}
+
+/** Picks the best free OpenCode model from a list (preferring DeepSeek V4.1 Flash Free while offered, and avoiding tool-incapable models when others exist). */
+export function preferredOpencodeFreeModel(models: readonly ConnectionModel[], excludeId?: string): ConnectionModel | undefined {
+  const free = models.filter((m) => (m.free || isOpencodeFreeModel(m.id, m.name)) && m.id !== excludeId);
+  if (free.length === 0) return undefined;
+  const capable = free.filter((m) => !m.noTools);
+  const pool = capable.length > 0 ? capable : free;
+  return pool.find((m) => m.id.toLowerCase() === OPENCODE_PREFERRED_FREE_MODEL) ?? pool[0];
+}
+
+/**
+ * Annotates and orders OpenCode chat models: non-chat models removed, free models marked "free" and placed first
+ * (preferring DeepSeek V4.1 Flash Free first and tool-incapable models after working ones), with the preferred free
+ * model marked `usual` whenever free models are offered.
+ */
+export function orderOpencodeModels(models: readonly ConnectionModel[]): ConnectionModel[] {
+  const annotated = models
+    .filter((m) => !isNonChatModel(m.id, m.name))
+    .map((m): ConnectionModel => {
+      const free = m.free || isOpencodeFreeModel(m.id, m.name);
+      const privacyNote = m.privacyNote ?? (free ? opencodeModelPrivacyNote(m.id) : undefined);
+      const base: ConnectionModel = { id: m.id, name: m.name, efforts: [...m.efforts] };
+      if (m.defaultEffort) base.defaultEffort = m.defaultEffort;
+      if (m.older) base.older = true;
+      if (free) base.free = true;
+      if (privacyNote) base.privacyNote = privacyNote;
+      if (m.noTools) base.noTools = true;
+      if (m.usual) base.usual = true;
+      return base;
+    });
+  const freeWorking = annotated.filter((m) => m.free && !m.noTools);
+  const freeNoTools = annotated.filter((m) => m.free && m.noTools);
+  const paid = annotated.filter((m) => !m.free);
+  const preferredIdx = freeWorking.findIndex((m) => m.id.toLowerCase() === OPENCODE_PREFERRED_FREE_MODEL);
+  if (preferredIdx > 0) {
+    const [preferred] = freeWorking.splice(preferredIdx, 1);
+    freeWorking.unshift(preferred);
+  }
+  const ordered = [...freeWorking, ...freeNoTools, ...paid];
+  const defaultFree = preferredOpencodeFreeModel(ordered);
+  if (defaultFree) {
+    for (const m of ordered) {
+      if (m.id === defaultFree.id) m.usual = true;
+      else delete m.usual;
+    }
+  }
+  return ordered;
+}
+
+/** Resolves the model id passed to a maker's driver so display and run never disagree. Keeps any explicit saved choice. */
+export function modelForRun(agent: AgentId, model: string | undefined, models: readonly ConnectionModel[]): string | undefined {
+  if (model) return model;
+  if (agent !== "opencode") return undefined;
+  return preferredOpencodeFreeModel(models)?.id ?? models.find((m) => m.usual && m.id !== MAKERS_OWN)?.id;
 }
 
 /** The model id some makers list for their own choice. */
@@ -112,6 +221,10 @@ export interface ConnectionAllowance {
 export interface AgentAlternative {
   id: AgentId;
   name: string;
+  /** Optional specific model to switch to on that maker (for example an OpenCode free model). */
+  model?: string;
+  /** Optional button label shown instead of the generic "Use <maker> instead" wording. */
+  label?: string;
 }
 
 export interface AgentDecision {

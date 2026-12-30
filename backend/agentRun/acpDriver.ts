@@ -8,9 +8,8 @@
  * (ACP `authenticate` with the launch row's method, when the agent advertises it, on Linux only, with no display or browser
  * variables in its environment so the call cannot open a sign-in page); it never drives a login, never changes an
  * account and never turns on an "approve everything" mode: a signed-out agent ends the run with the one command to sign in.
- * A launch row may also name a permission file the driver writes for the run, a chat message may continue the agent's own
- * session (`session/resume`, nothing replayed; a session the agent lost is reported so the chat starts anew), and a model the
- * agent runs only inside its own app is refused before anything is asked of it (OpenCode).
+ * A launch row may also name a permission file the driver writes for the run, and a chat message may continue the agent's own
+ * session (`session/resume`, nothing replayed; a session the agent lost is reported so the chat starts anew).
  * Inputs and outputs: a prompt, scratch folder, studio MCP url, environment and abort signal -> run events and one outcome.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/agentRun.test.ts.
  */
@@ -25,9 +24,9 @@ import type { McpServer, NewSessionResponse, SessionNotification } from "@agentc
 import { decidePermission } from "./acpPolicy";
 import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, RUN_AGENT_LABEL } from "./agents";
-import { CONNECTION_LABEL } from "./connectionTypes";
+import { parseAcpConfigOptions } from "./connectionProbes";
+import { CONNECTION_LABEL, isOpencodeFreeModel, orderOpencodeModels, preferredOpencodeFreeModel, type ConnectionModel, type RunStop } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
-import type { RunStop } from "./connectionTypes";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan, type AcpLaunch } from "./launchTable";
 import { signalGroup, signalTree, tail, trackAgentStop } from "./processGroup";
@@ -67,12 +66,12 @@ function mcpEntry(launch: AcpLaunch, mcpUrl: string, httpAdvertised: boolean): M
 // A new-session reply as agents send it: the stable fields plus the model list some agents add (Antigravity does).
 type SessionWithModels = NewSessionResponse & { models?: { availableModels?: Array<{ modelId?: string }> } | null };
 
-// Applies the owner's saved model when the session offers it, returning a note (if any) and the latest configOptions.
+// Applies the owner's saved model when the session offers it, returning a note (if any), whether it was missing, and the latest configOptions.
 async function applyModel(
   ctx: acp.ClientContext,
   session: SessionWithModels,
   model: string,
-): Promise<{ note: string | null; configOptions: SessionWithModels["configOptions"] }> {
+): Promise<{ note: string | null; missing?: boolean; configOptions: SessionWithModels["configOptions"] }> {
   const offered = session.models?.availableModels?.some((entry) => entry.modelId === model) ?? false;
   const option = (session.configOptions ?? []).find((entry) => entry.category === "model" && entry.type === "select" && flattenSelectOptions(entry.options).some((o) => o.value === model));
   try {
@@ -84,7 +83,7 @@ async function applyModel(
       const res = (await ctx.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model })) as { configOptions?: SessionWithModels["configOptions"] } | undefined;
       return { note: null, configOptions: res?.configOptions ?? session.configOptions };
     }
-    return { note: `the model ${model} is not offered by this agent; its own default was used`, configOptions: session.configOptions };
+    return { note: `the model ${model} is not offered by this agent; its own default was used`, missing: true, configOptions: session.configOptions };
   } catch (error) {
     return { note: `the model ${model} could not be set (${error instanceof Error ? error.message : String(error)}); the agent's own default was used`, configOptions: session.configOptions };
   }
@@ -180,6 +179,8 @@ export const acpDriver: AgentDriver = {
     let stoppedAtRefusal = false;
     let forced = false;
     let message = { id: "", text: "" };
+    let actualModel: string | undefined = options.model;
+    let sessionModels: ConnectionModel[] | undefined;
     const timers: { overall?: ReturnType<typeof setTimeout>; idle?: ReturnType<typeof setTimeout>; cancelWait?: ReturnType<typeof setTimeout>; escalation?: ReturnType<typeof setTimeout> } = {};
     const toolTitles = new Map<string, string>();
     let ctxRef: acp.ClientContext | null = null;
@@ -342,24 +343,34 @@ export const acpDriver: AgentDriver = {
           }
         }
         let currentOptions = session.configOptions;
-        if (options.model) {
-          const applied = await applyModel(ctx, session, options.model);
+        if (options.agent === "opencode") {
+          const parsed = parseAcpConfigOptions(currentOptions).models;
+          if (parsed.length > 0) sessionModels = orderOpencodeModels(parsed);
+        }
+        const wantedModel =
+          options.model ??
+          (options.agent === "opencode" && sessionModels ? preferredOpencodeFreeModel(sessionModels)?.id : undefined);
+        if (wantedModel) {
+          const applied = await applyModel(ctx, session, wantedModel);
           currentOptions = applied.configOptions;
+          if (options.agent === "opencode" && applied.missing && options.model && isOpencodeFreeModel(options.model)) {
+            actualModel = options.model;
+            return {
+              ok: false,
+              stop: "error",
+              exitCode: null,
+              output: `${label} no longer offers ${options.model}`,
+              errorText: `model not found: ${options.model}`,
+              actualModel,
+              ...(sessionModels ? { sessionModels } : {}),
+            };
+          }
           if (applied.note) onEvent({ type: "note", text: applied.note });
         }
+        actualModel = currentModel(currentOptions) || wantedModel || options.model;
         if (options.effort) {
           const note = await applyEffort(ctx, session.sessionId, currentOptions, options.effort);
           if (note) onEvent({ type: "note", text: note });
-        }
-        const refused = launch.refusedModel && currentModel(currentOptions);
-        if (refused && launch.refusedModel?.test(refused)) {
-          return {
-            ok: false,
-            stop: "error",
-            exitCode: null,
-            output: `${label} would answer with ${refused}, which works only inside its own app`,
-            hint: `${label} would answer with ${refused}, which works only inside its own app. Choose one of your own ${label} models in the Agent sheet (see \`${launch.command} models\`).`,
-          };
         }
         // The first prompt is sent unchecked: the agent registers the session's MCP tools on its own and exposes no cheap signal
         // that they are ready; live runs showed the aideos tools present at the first prompt. A readiness check is a follow-up.
@@ -378,17 +389,19 @@ export const acpDriver: AgentDriver = {
           stop = endReason ?? response.stopReason;
         }
         if (stop === "end_turn" && sawRefusal && (stoppedAtRefusal || !message.text.trim())) {
-          return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more." };
+          return { ok: false, stop: "error", exitCode: null, output: "The agent ended without an answer. Send it again to try once more.", ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
         }
         // An agent that ran out of allowance may end the turn as if it had answered, with its notice as the last message.
         const notice = stop === "end_turn" ? quotaNoticeIn(launch, message.text) : null;
-        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice };
-        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text };
+        if (notice) return { ok: false, stop: "error", exitCode: null, output: message.text, errorText: notice, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
+        return { ok: stop === "end_turn", stop, exitCode: null, output: message.text, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
       });
     } catch (error) {
       const failure = error instanceof Error ? error.message : String(error);
       const detail = spawnError || [failure, stderr.trim().split("\n").slice(-3).join(" ")].filter(Boolean).join(" - ");
-      outcome = endReason ? { ok: false, stop: endReason, exitCode: null, output: message.text } : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP), errorText: detail };
+      outcome = endReason
+        ? { ok: false, stop: endReason, exitCode: null, output: message.text }
+        : { ok: false, stop: "error", exitCode: null, output: tail(`${label} stopped: ${detail}`, OUTPUT_KEEP), errorText: detail, ...(actualModel ? { actualModel } : {}), ...(sessionModels ? { sessionModels } : {}) };
     } finally {
       clearTimeout(timers.overall);
       clearTimeout(timers.idle);

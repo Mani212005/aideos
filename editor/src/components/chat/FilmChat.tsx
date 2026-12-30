@@ -83,8 +83,8 @@ interface MessageProps {
   onWatch: (atSec: number) => void;
   onAnswer: (text: string) => void;
   onAgain: () => void;
-  /** Gives the work to another maker and sends the message to it. */
-  onInstead: (agent: AgentId) => void;
+  /** Gives the work to another maker (or another model on the same maker) and sends the message to it. */
+  onInstead: (agent: AgentId, model?: string) => void;
   onSay: () => void;
   onLeave: () => void;
   onRecord: () => void;
@@ -160,7 +160,17 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
           <span className="flex flex-col items-start gap-2">
             <span>{message.error}</span>
             <span className="flex flex-wrap gap-1.5">
-              {change ? null : message.alternatives?.map((other) => <Button key={other.id} size="xs" tone="primary" onClick={() => onInstead(other.id)} disabled={busy}>Use {other.name} instead</Button>)}
+              {change ? null : message.alternatives?.map((other) => (
+                <Button
+                  key={`${other.id}:${other.model ?? ""}`}
+                  size="xs"
+                  tone="primary"
+                  onClick={() => onInstead(other.id, other.model)}
+                  disabled={busy}
+                >
+                  {other.label ?? `Use ${other.name} instead`}
+                </Button>
+              ))}
               <Button size="xs" onClick={onAgain} disabled={busy}>Send again</Button>
             </span>
           </span>
@@ -275,7 +285,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
       onWatch={onWatch}
       onAnswer={say}
       onAgain={() => void run(chat.again(message.id))}
-      onInstead={(agent) => void run(onSeat({ agent }).then((refusal) => refusal ?? chat.again(message.id)))}
+      onInstead={(agent, model) => void run(onSeat(model ? { agent, model } : { agent }).then((refusal) => refusal ?? chat.again(message.id)))}
       onSay={() => void sayLine(message)}
       onLeave={() => void run(chat.leaveLine(message.id))}
       onRecord={onRecord}
@@ -338,7 +348,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
                 onStop={(work) => void run(team.stop(work.id))}
                 onUndo={onUndoWork}
                 onWatch={onWatch}
-                onInstead={(job, agent) => void run(team.instead(job, agent))}
+                onInstead={(job, agent, model) => void run(team.instead(job, agent, model))}
                 onAgain={(missing) => void run(again(entry.wish, missing))}
                 onWords={onWords}
                 onRecord={onRecord}

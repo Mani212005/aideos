@@ -140,6 +140,29 @@ describe("modelChoicesFor", () => {
     const olderRes = modelChoicesFor(withOlder, "opus");
     assert.deepEqual(olderRes.featured.map((m) => m.id), ["opus"]);
     assert.equal(olderRes.hasMore, true);
+
+    // OpenCode free models come first, default to DeepSeek V4.1 Flash Free, carry free/noTools flags, and shorten stamps before "Free".
+    const oc = makeConn({
+      id: "opencode",
+      name: "OpenCode",
+      models: [
+        { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash 1214 Free", efforts: ["low", "high"], free: true, usual: true },
+        { id: "opencode/big-pickle", name: "OpenCode / Big Pickle", efforts: [], free: true, privacyNote: "OpenCode docs (read 2026-12-30): collected data may be used to improve the model during its free period." },
+        { id: "opencode/no-tool-free", name: "OpenCode / No Tool Free", efforts: [], free: true, noTools: true },
+        { id: "deepseek/deepseek-flash", name: "DeepSeek / DeepSeek V4.1 Flash 1214", efforts: ["low", "high"] },
+      ],
+    });
+    const ocChoices = modelChoicesFor(oc);
+    assert.deepEqual(ocChoices.featured.map((m) => [m.id, m.shortName, Boolean(m.free), Boolean(m.noTools)]), [
+      ["opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", true, false],
+      ["opencode/big-pickle", "Big Pickle", true, false],
+      ["opencode/no-tool-free", "No Tool Free", true, true],
+    ]);
+    assert.equal(ocChoices.hasMore, true);
+    assert.equal(displaySeat({ agent: "opencode" }, [oc]).shortModel, "DeepSeek V4.1 Flash Free");
+    assert.equal(displaySeat({ agent: "opencode" }, [oc]).free, true);
+    assert.equal(displaySeat({ agent: "opencode", model: "deepseek/deepseek-flash" }, [oc]).shortModel, "V4.1 Flash");
+    assert.equal(displaySeat({ agent: "opencode", model: "deepseek/deepseek-flash" }, [oc]).free, undefined);
   });
 });
 

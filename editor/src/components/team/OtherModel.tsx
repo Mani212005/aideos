@@ -31,8 +31,9 @@ export function OtherModel({ className, onChoose }: { className?: string; onChoo
         event.stopPropagation();
         if (event.key !== "Enter") return;
         event.preventDefault();
-        if (!name.trim()) return;
-        onChoose(name.trim());
+        const typed = event.currentTarget.value.trim();
+        if (!typed) return;
+        onChoose(typed);
         setName(null);
       }}
       className="min-h-9 w-full shrink-0 rounded-lg border border-line bg-paper px-2 font-sans text-xs text-ink"

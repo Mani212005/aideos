@@ -66,8 +66,9 @@ export function FishTankGrid({ solo, loading, team, soloSeat, connections, onPic
         const maker = connections.find((c) => c.id === seat.agent);
         const warning = maker ? makerStatus(maker, true).fishWarning : null;
         const role = solo ? "All jobs" : JOB_LABEL[job];
-        const subText = info.shortModel ? `${info.makerName} \u00b7 ${info.shortModel}` : info.makerName;
-        const fullSub = [info.makerName, info.fullModel, info.effort ? effortWord(info.effort) : ""].filter(Boolean).join(" \u00b7 ");
+        const freeSuffix = info.free && !/\bfree\b/i.test(info.shortModel) ? " \u00b7 Free" : "";
+        const subText = info.shortModel ? `${info.makerName} \u00b7 ${info.shortModel}${freeSuffix}` : info.makerName;
+        const fullSub = [info.makerName, info.fullModel, info.free && !/\bfree\b/i.test(info.fullModel) ? "Free" : "", info.effort ? effortWord(info.effort) : ""].filter(Boolean).join(" \u00b7 ");
         const ariaLabel = `${role}: ${fullSub}.${warning ? ` ${warning}.` : ""} Change`;
 
         return (

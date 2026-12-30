@@ -5,7 +5,14 @@
  */
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { effortsFor, type AgentId, type Connection, type Job } from "../../../../backend/agentRun/connectionTypes";
+import {
+  effortsFor,
+  OPENCODE_PRIVACY_LINE,
+  OPENCODE_PRIVACY_URL,
+  type AgentId,
+  type Connection,
+  type Job,
+} from "../../../../backend/agentRun/connectionTypes";
 import { JOB_LABEL, JOBS, type Seat, type Team } from "../../../../backend/team/types";
 import { Goldfish, GoldfishMini } from "../Goldfish";
 import { Button, cn } from "../ui";
@@ -145,12 +152,24 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
     }
   };
 
+  const bubbleLabel = (choice: ModelChoice) => (choice.free ? choice.shortName.replace(/\s+free$/i, "") : choice.shortName);
+
   const renderHint = (choice: ModelChoice, isChosen: boolean) => {
     if (!viewedMaker) return null;
     const others = otherUsers(viewedMaker.id, choice.id);
+    const freeTag = choice.free ? <span className="ft-free-tag">Free</span> : null;
+    if (choice.noTools) {
+      return (
+        <span className="ft-bubble-hint">
+          {freeTag}
+          <span className="text-warn">No tools</span>
+        </span>
+      );
+    }
     if (others.length > 0) {
       return (
         <span className="ft-bubble-hint">
+          {freeTag}
           {others.slice(0, 2).map((otherJob) => (
             <GoldfishMini key={otherJob} job={otherJob} />
           ))}
@@ -158,10 +177,22 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
         </span>
       );
     }
-    if (isChosen) return <span className="ft-bubble-hint">Current model</span>;
+    if (isChosen) {
+      return (
+        <span className="ft-bubble-hint">
+          {freeTag}
+          <span>Current model</span>
+        </span>
+      );
+    }
+    if (choice.free) return <span className="ft-bubble-hint">{freeTag}</span>;
     if (choice.older) return <span className="ft-bubble-hint">Older</span>;
     return <span className="ft-bubble-hint">{viewedMaker.name}</span>;
   };
+
+  const viewedHasFree = Boolean(viewedMaker?.id === "opencode" && all.some((choice) => choice.free));
+  const selectedChoice = onCurrentMaker && activeId ? all.find((choice) => choice.id === activeId) : undefined;
+  const privacyLine = viewedHasFree ? (selectedChoice?.privacyNote ?? OPENCODE_PRIVACY_LINE) : null;
 
   const allowanceNote =
     viewedMaker && viewedUsable && viewedMaker.allowance
@@ -230,14 +261,14 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
                     type="button"
                     role="option"
                     aria-selected={isChosen}
-                    aria-label={choice.fullName}
-                    title={choice.fullName}
+                    aria-label={`${choice.fullName}${choice.free ? ", Free" : ""}${choice.noTools ? ", cannot use tools" : ""}`}
+                    title={choice.noTools ? `${choice.fullName} - cannot use the aideos tools` : choice.fullName}
                     onClick={() => pickModel(choice.id)}
                     className={cn("ft-all-item nb-interactive", isChosen && "ft-bubble-chosen")}
                   >
                     <span className="ft-bubble-name">
                       {isChosen ? "\u2713 " : ""}
-                      {choice.shortName}
+                      {bubbleLabel(choice)}
                     </span>
                     {renderHint(choice, isChosen)}
                   </button>
@@ -253,21 +284,22 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
             <div className="ft-bubbles" role="listbox" aria-label={`Models of ${viewedMaker.name}`}>
               {featured.map((choice) => {
                 const isChosen = onCurrentMaker && choice.id === activeId;
-                const wide = choice.shortName.length > 13;
+                const label = bubbleLabel(choice);
+                const wide = label.length > 13;
                 return (
                   <button
                     key={choice.id}
                     type="button"
                     role="option"
                     aria-selected={isChosen}
-                    aria-label={choice.fullName}
-                    title={choice.fullName}
-                    data-tip={choice.shortName !== choice.fullName || choice.fullName.length > 12 ? choice.fullName : undefined}
+                    aria-label={`${choice.fullName}${choice.free ? ", Free" : ""}${choice.noTools ? ", cannot use tools" : ""}`}
+                    title={choice.noTools ? `${choice.fullName} - cannot use the aideos tools` : choice.fullName}
+                    data-tip={label !== choice.fullName || choice.fullName.length > 12 ? choice.fullName : undefined}
                     onClick={() => pickModel(choice.id)}
                     className={cn("ft-bubble nb-interactive", wide && "ft-bubble-wide", isChosen && "ft-bubble-chosen")}
                   >
                     {isChosen ? <span aria-hidden className="ft-bubble-check">{"\u2713"}</span> : null}
-                    <span className="ft-bubble-name">{choice.shortName}</span>
+                    <span className="ft-bubble-name">{label}</span>
                     {renderHint(choice, isChosen)}
                   </button>
                 );
@@ -292,6 +324,20 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
               ) : null}
             </span>
           </div>
+
+          {privacyLine ? (
+            <p className="ft-privacy-note" data-testid="opencode-privacy-note">
+              {privacyLine}{" "}
+              <a
+                href={OPENCODE_PRIVACY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ft-privacy-link"
+              >
+                OpenCode privacy
+              </a>
+            </p>
+          ) : null}
         </>
       ) : null}
 
