@@ -286,14 +286,16 @@ interface SnappedSpeechCuts {
 
 /**
  * Pause-Only Cut Rule: snaps every speech-removal boundary into a real measured pause or quiet valley.
- * Never allows a cut start or cut end to land inside voiced speech; any fused boundary with no nearby valley
- * is held back for human review rather than slicing mid-word.
+ * Never allows a cut start or cut end to land inside voiced speech, cross the midpoint of a kept word,
+ * or leave half of a removed word behind. Any boundary that cannot satisfy those bounds is held back
+ * for human review rather than slicing mid-word or eating a short kept word.
  */
 export function snapSpeechCutsToPauses(
   removed: Span[],
   pauses: Span[],
   valleys: QuietValley[],
   duration: number,
+  words: TranscribedWord[] = [],
   maxReachSec = 0.28,
 ): SnappedSpeechCuts {
   if (!removed.length) return { safe: [], heldBack: [] };
@@ -302,25 +304,26 @@ export function snapSpeechCutsToPauses(
     ...valleys.map((v) => ({ start: v.start, end: v.end, anchor: v.minAt, isPause: false })),
   ];
 
-  // Finds a safe acoustic cut timestamp near `t` (within maxReachSec), or null when `t` sits inside continuous speech.
-  const snapPoint = (t: number, side: "start" | "end"): number | null => {
-    if (side === "start" && t <= 0.03) return 0;
-    if (side === "end" && t >= duration - 0.03) return duration;
-    // Already inside a full measured pause: safe as-is (prefer staying inside the pause).
+  // Finds a safe acoustic cut timestamp near `t` within [lowerBound, upperBound], or null when none exists.
+  const snapPoint = (t: number, side: "start" | "end", lowerBound: number, upperBound: number): number | null => {
+    if (lowerBound > upperBound) return null;
+    if (side === "start" && t <= 0.03 && 0 >= lowerBound && 0 <= upperBound) return 0;
+    if (side === "end" && t >= duration - 0.03 && duration >= lowerBound && duration <= upperBound) return duration;
+    // Already inside a full measured pause and within word bounds: safe as-is.
     const insidePause = pauses.find((p) => t >= p.start && t <= p.end);
-    if (insidePause) return t;
-    // Already inside a quiet valley: snap to its quietest interior frame (away from both word edges).
+    if (insidePause && t >= lowerBound && t <= upperBound) return t;
+    // Already inside a quiet valley: prefer its quietest interior frame when it stays inside word bounds.
     const insideValley = valleys.find((v) => t >= v.start && t <= v.end);
-    if (insideValley) return insideValley.minAt;
-    // Otherwise pick the nearest pause or valley edge/anchor within maxReachSec.
+    if (insideValley && insideValley.minAt >= lowerBound && insideValley.minAt <= upperBound) return insideValley.minAt;
+    // Otherwise pick the nearest pause or valley whose safe cut point sits inside [lowerBound, upperBound].
     let best: { dist: number; at: number } | null = null;
     for (const region of safeRegions) {
       const dist = t < region.start ? region.start - t : t > region.end ? t - region.end : 0;
       if (dist > maxReachSec) continue;
-      // Cut inside the quiet region: anchor (minAt) for valleys, near edge inset into pause for full pauses.
       const at = region.isPause
         ? (side === "start" ? Math.max(region.start, region.end - 0.02) : Math.min(region.end, region.start + 0.02))
         : region.anchor;
+      if (at < lowerBound || at > upperBound) continue;
       if (!best || dist < best.dist) best = { dist, at };
     }
     return best ? best.at : null;
@@ -329,8 +332,24 @@ export function snapSpeechCutsToPauses(
   const safe: Span[] = [];
   const heldBack: Span[] = [];
   for (const span of removed) {
-    const start = snapPoint(span.start, "start");
-    const end = snapPoint(span.end, "end");
+    // Word-midpoint guards: a snap may never cross over a kept word ("so", "not", "ten") or leave half a removed word behind.
+    let keptBeforeMid = 0;
+    let keptAfterMid = duration;
+    let firstRemovedMid: number | null = null;
+    let lastRemovedMid: number | null = null;
+    for (const w of words) {
+      const mid = (w.start + w.end) / 2;
+      if (mid < span.start) keptBeforeMid = Math.max(keptBeforeMid, mid + 0.005);
+      else if (mid > span.end) keptAfterMid = Math.min(keptAfterMid, mid - 0.005);
+      else {
+        if (firstRemovedMid === null) firstRemovedMid = mid;
+        lastRemovedMid = mid;
+      }
+    }
+    const startUpper = firstRemovedMid !== null ? firstRemovedMid : span.end - 0.04;
+    const endLower = lastRemovedMid !== null ? lastRemovedMid : span.start + 0.04;
+    const start = snapPoint(span.start, "start", keptBeforeMid, startUpper);
+    const end = snapPoint(span.end, "end", Math.max(endLower, (start ?? span.start) + 0.04), keptAfterMid);
     if (start !== null && end !== null && end > start + 0.04) {
       safe.push({ start, end });
     } else {

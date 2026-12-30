@@ -342,7 +342,7 @@ test("acoustic alignment fixes 0.4 s early word ends without splitting stop-cons
   assert.ok(aligned[3].end >= 4.15 && aligned[3].end <= 4.32, `expected final word end extended near 4.2 s, got ${aligned[3].end}`);
 });
 
-test("pause-only snapping never slices inside a word and holds back fused boundaries for review", () => {
+test("pause-only snapping never slices inside a word, never eats a short kept word, and reports only cuts that really ran", () => {
   // Phrase 1 (retake): 0.3..1.6 s, tight 140 ms pause 1.6..1.74 s, Phrase 2 (kept): 1.74..3.2 s.
   const samples = new Float32Array(3.6 * RATE);
   const fillPhrase = (from: number, to: number) => {
@@ -361,7 +361,20 @@ test("pause-only snapping never slices inside a word and holds back fused bounda
   assert.ok(snapped.safe[0].end >= 1.6 && snapped.safe[0].end <= 1.74,
     `expected cut end inside quiet valley [1.60..1.74], got ${snapped.safe[0].end}`);
 
-  // Fused boundary buried inside continuous speech (2.1..2.6 s inside [1.74..3.2]) must be held back, never sliced mid-word.
+  // Short kept word ("not", 80 ms at 1.48..1.56 s) sits between a proposed cut (1.20..1.46 s) and the pause (1.60..1.74 s).
+  // Snapping 0.14 s forward would cross "not" and delete it; snapSpeechCutsToPauses must hold the cut back instead.
+  const shortKeptWords = [
+    { word: "Wait", start: 0.3, end: 1.2 },
+    { word: "um", start: 1.2, end: 1.46 },
+    { word: "not", start: 1.48, end: 1.56 },
+    { word: "that.", start: 1.74, end: 2.6 },
+  ];
+  const crossCheck = snapSpeechCutsToPauses([{ start: 1.2, end: 1.46 }], pauses, valleys, 3.6, shortKeptWords);
+  assert.equal(crossCheck.safe.length, 0);
+  assert.equal(crossCheck.heldBack.length, 1);
+
+  // Fused boundary buried inside continuous speech (2.1..2.6 s inside [1.74..3.2]) must be held back,
+  // and removedRetakes / retakeCuts must report 0 (only cuts that actually ran).
   const fused = snapSpeechCutsToPauses([{ start: 2.1, end: 2.6 }], pauses, valleys, 3.6);
   assert.equal(fused.safe.length, 0);
   assert.equal(fused.heldBack.length, 1);
@@ -378,35 +391,124 @@ test("pause-only snapping never slices inside a word and holds back fused bounda
     [],
     valleys,
   );
+  assert.equal(report.removedRetakes, 0);
+  assert.deepEqual(report.retakeCuts, []);
   assert.equal(report.flaggedCuts?.length, 1);
 });
 
-test("unscripted last-complete-reading drops rephrased and chained false starts while keeping distinct sentences", () => {
-  const mk = (clauses: Array<{ text: string; start: number; dur: number }>) => {
+test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephrased retries kept for ear", () => {
+  const mk = (clauses: string[]) => {
     const out: Array<{ word: string; start: number; end: number }> = [];
-    for (const c of clauses) {
-      const ws = c.text.split(" ");
-      const step = c.dur / ws.length;
-      ws.forEach((word, i) => out.push({ word, start: c.start + i * step, end: c.start + (i + 1) * step }));
+    let t = 0.2;
+    for (const clause of clauses) {
+      const ws = clause.split(" ");
+      for (const word of ws) {
+        out.push({ word, start: t, end: t + 0.25 });
+        t += 0.25;
+      }
+      t += 0.35; // pause between clauses
     }
     return out;
   };
-  const words = mk([
-    { text: "Every bike tire goes flat because", start: 0.2, dur: 2.0 },
-    { text: "Every bike tire loses air slowly, even without a hole.", start: 2.6, dur: 3.0 },
-    { text: "When you push air in from the pump", start: 6.4, dur: 2.0 },
-    { text: "When the pump pushes harder", start: 8.8, dur: 1.5 },
-    { text: "When the pump pushes harder than the tire, the pin opens.", start: 10.7, dur: 3.0 },
-    { text: "We go north.", start: 14.5, dur: 1.0 },
-    { text: "We go south.", start: 16.0, dur: 1.0 },
-  ]);
-  const cuts = detectUnscriptedRetakes(words);
-  assert.equal(cuts.length, 3);
-  assert.ok(cuts[0].start < 0.3 && cuts[0].end <= 2.25);
-  assert.ok(cuts[1].start >= 6.3 && cuts[1].end <= 8.45);
-  assert.ok(cuts[2].start >= 8.7 && cuts[2].end <= 10.35);
 
-  // Script-free verbatim island merge recovers a repeat that whole-file ASR smoothed away.
+  // 24 meant repetitions (lists, contrasts, numbers, months, names, questions, "not X, not Y", Indian English):
+  // ZERO may be auto-removed!
+  const meantPairs: Array<[string, string[]]> = [
+    ["months contrast", ["We sold ten in May.", "We sold ten in June."]],
+    ["parallel condition list", ["If you want speed,", "if you want quality,", "you pay for it."]],
+    ["no more list", ["No more waiting in line,", "no more waiting for the bus."]],
+    ["payment options", ["You can pay with cash,", "you can pay with your phone."]],
+    ["errands sequence", ["I went to the shop,", "I went to the bank and then home."]],
+    ["not X not Y", ["Not the phone,", "not the satellite,", "the clock."]],
+    ["not just contrast", ["Not just faster,", "not just cheaper,", "actually simpler."]],
+    ["numbers contrast", ["We got 10 in May.", "We got 20 in May."]],
+    ["word-number contrast", ["Step one is heat,", "step two is pressure."]],
+    ["time contrast", ["Give it five minutes,", "give it ten minutes if it is cold."]],
+    ["negation contrast", ["It is not a bug,", "it is a feature."]],
+    ["polarity flip", ["We can test it today,", "we cannot ship it today."]],
+    ["direction contrast", ["We go north.", "We go south."]],
+    ["people contrast", ["Some people save it,", "some people spend it."]],
+    ["names contrast", ["Talk to Priya first.", "Talk to Arjun next."]],
+    ["city contrast (Indian English)", ["Same thing happened in Delhi,", "same thing happened in Pune."]],
+    ["question pair 1", ["Why does it fail?", "Why does it pass on Monday?"]],
+    ["question pair 2", ["Do you want coffee,", "do you want tea?"]],
+    ["question pair 3", ["Is it the wire,", "is it the plug?"]],
+    ["Indian English emphasis 1", ["Only one thing,", "only this button works."]],
+    ["Indian English emphasis 2", ["Do one thing,", "do this after lunch."]],
+    ["Indian English emphasis 3", ["Actually it is small,", "actually it is very light."]],
+    ["short sentence elaboration", ["We sold ten.", "We sold ten in June."]],
+    ["rhetorical opening", ["First we clean the lens.", "First we check the light."]],
+  ];
+  let meantLost = 0;
+  for (const [label, clauses] of meantPairs) {
+    const words = mk(clauses);
+    const totalDur = words[words.length - 1].end + 0.3;
+    const report = planTrim(totalDur, words, []);
+    if (report.removedRetakes > 0) {
+      meantLost++;
+      assert.fail(`meant sentence lost on "${label}": cut ${JSON.stringify(report.retakeCuts)}`);
+    }
+  }
+  assert.equal(meantLost, 0);
+
+  // 16 clear lossless restarts (pure beginnings, dangling starts with all payload repeated, exact full retakes):
+  // ALL 16 auto-removed with zero lost payload.
+  const clearRestarts: Array<[string, string[]]> = [
+    ["pure start 1", ["Inside the metal stem", "Inside the metal stem sits a tiny brass pin."]],
+    ["pure start 2", ["When the pump pushes harder", "When the pump pushes harder than the tire, it opens."]],
+    ["pure start 3", ["The air inside snaps", "The air inside snaps the door shut again."]],
+    ["pure start 4", ["Every bike tire loses air", "Every bike tire loses air slowly over time."]],
+    ["pure start 5", ["You can open the valve", "You can open the valve with one thumb."]],
+    ["dangling start 1", ["Inside the metal stem sits a", "Inside the metal stem sits a tiny brass pin."]],
+    ["dangling start 2", ["So when you press the", "so when you press the brass pin down, air escapes."]],
+    ["dangling start 3", ["In this video we will", "in this video we will test the old pump."]],
+    ["dangling start 4 (Indian English)", ["So basically we put the", "so basically we put the pin inside the stem."]],
+    ["dangling start 5 (Indian English)", ["Let me tell you one", "let me tell you one quick trick for tires."]],
+    ["dangling start 6", ["That happens because the", "that happens because the rubber is slightly porous."]],
+    ["full retake 1", ["That is why your tires hold air for weeks.", "That is why your tires hold air for weeks."]],
+    ["full retake 2", ["Now check the seal before riding home.", "Now check the seal before riding home."]],
+    ["full retake 3", ["The little spring pushes the cap shut.", "The little spring pushes the cap shut."]],
+    ["full retake 4", ["A good pump saves half your effort.", "A good pump saves half your effort."]],
+    ["chained pure start", ["When the pump pushes", "When the pump pushes harder", "When the pump pushes harder, the valve opens."]],
+  ];
+  let clearRemoved = 0;
+  for (const [label, clauses] of clearRestarts) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    assert.ok(res.autoCuts.length >= 1, `expected clear restart auto-cut on "${label}"`);
+    clearRemoved++;
+  }
+  assert.equal(clearRemoved, 16);
+
+  // 8 rephrased retries (different content words in first try):
+  // 0 auto-removed, ALL 8 kept in audio and marked "Needs your ear" in reviewCuts / flaggedCuts!
+  const rephrasedRetries: Array<[string, string[]]> = [
+    ["rephrase dangling 1", ["Every bike tire goes flat because", "Every bike tire loses air slowly, even without a hole."]],
+    ["rephrase dangling 2", ["So the metal pin keeps air from", "So the metal pin blocks air on the way out."]],
+    ["rephrase dangling 3", ["When the tube loses pressure and", "When the tube leaks slowly over a week."]],
+    ["rephrase dangling 4", ["If your bike sits in the garage for", "If your bike stands idle all winter long."]],
+    ["rephrase thematic 1", ["When you push air in from the pump", "When the pump pushes harder than the tire, it opens."]],
+    ["rephrase thematic 2", ["Inside the valve the spring holds", "Inside the valve the inner pressure seals the cap."]],
+    ["rephrase thematic 3", ["Before you pump the front wheel", "Before you pump the tire, unscrew the tiny brass nut."]],
+    ["rephrase thematic 4 (Indian English)", ["So basically the rubber leaks slowly because", "So basically the rubber lets tiny air molecules pass through."]],
+  ];
+  let rephraseAutoCut = 0;
+  let rephraseFlagged = 0;
+  for (const [label, clauses] of rephrasedRetries) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    if (res.autoCuts.length > 0) rephraseAutoCut++;
+    if (res.reviewCuts.length >= 1) rephraseFlagged++;
+    else assert.fail(`expected rephrased retry flagged for ear on "${label}"`);
+    const totalDur = words[words.length - 1].end + 0.3;
+    const report = planTrim(totalDur, words, []);
+    assert.equal(report.removedRetakes, 0, `rephrased retry must not auto-cut on "${label}"`);
+    assert.ok((report.flaggedCuts?.length ?? 0) >= 1, `expected flaggedCuts entry on "${label}"`);
+  }
+  assert.equal(rephraseAutoCut, 0);
+  assert.equal(rephraseFlagged, 8);
+
+  // Script-free verbatim island merge recovers a clear repeat that whole-file ASR smoothed away.
   const smoothed = [
     { word: "Inside", start: 0.2, end: 0.5 },
     { word: "the", start: 0.5, end: 0.7 },
@@ -427,14 +529,14 @@ test("unscripted last-complete-reading drops rephrased and chained false starts 
     { word: "pin.", start: 1.9, end: 2.1 },
   ];
   const merged = mergeVerbatimIslands(smoothed, verbatim);
-  assert.equal(detectUnscriptedRetakes(merged).length, 1);
+  assert.equal(detectUnscriptedRetakes(merged).autoCuts.length, 1);
   assert.deepEqual(
     utteranceIslands(10, [{ start: 2.0, end: 2.5 }, { start: 5.0, end: 5.5 }]),
     [{ start: 0, end: 2.25 }, { start: 2.25, end: 5.25 }, { start: 5.25, end: 10 }],
   );
 });
 
-test("property: across 40 seeded takes with drifting ASR timestamps, pause-only cuts never land inside a voiced phrase", () => {
+test("property: across 40 seeded takes with drifting ASR timestamps, pause-only cuts never land inside a voiced phrase, keep every kept word whole, and remove every cut word cleanly", () => {
   let state = 1337;
   const rand = () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -471,7 +573,9 @@ test("property: across 40 seeded takes with drifting ASR timestamps, pause-only 
     ];
     const aligned = alignWordsToAcousticPauses(words, pauses, valleys, dur);
     const report = planTrim(dur, aligned, [], [], pauses, [], valleys);
+    assert.equal(report.removedRetakes, report.retakeCuts?.length ?? 0);
     const phrases = [[p1Start, p1End], [p2Start, p2End], [p3Start, p3End]];
+    // 1. No cut edge inside a voiced phrase.
     for (const seg of report.keptSegments) {
       for (const edge of [seg.start, seg.end]) {
         if (edge <= 0.02 || edge >= dur - 0.02) continue;
@@ -480,6 +584,16 @@ test("property: across 40 seeded takes with drifting ASR timestamps, pause-only 
             `seed ${seed}: cut edge ${edge.toFixed(3)} landed inside phrase [${a.toFixed(3)}..${b.toFixed(3)}]`);
         }
       }
+    }
+    // 2. Every kept word (words[2..5] on phrases 2 & 3) is completely preserved in keptSegments.
+    for (const keptPhrase of [[p2Start, p2End], [p3Start, p3End]]) {
+      const covered = report.keptSegments.some((s) => s.start <= keptPhrase[0] + 0.01 && s.end >= keptPhrase[1] - 0.01);
+      assert.ok(covered, `seed ${seed}: kept phrase [${keptPhrase[0].toFixed(3)}..${keptPhrase[1].toFixed(3)}] was clipped or lost`);
+    }
+    // 3. If the retake was executed (not held back), none of the removed phrase's speech remains in keptSegments.
+    if (report.removedRetakes > 0) {
+      const leaked = report.keptSegments.some((s) => Math.min(s.end, p1End - 0.03) > Math.max(s.start, p1Start + 0.03));
+      assert.ok(!leaked, `seed ${seed}: removed retake phrase [${p1Start}..${p1End}] leaked into keptSegments`);
     }
   }
 });
