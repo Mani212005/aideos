@@ -5,10 +5,97 @@
 All notable changes to Aideos from v0.5.0 onward are documented in this file.
 This file is generated from Conventional Commit titles by `git-cliff`; do not edit it by hand.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-30
 
 ### Features
 
+- **studio**: Test Swim screen, Settings page, and remove Check page (#1095)
+- **release**: GitHub all-green gate, mac-engine provenance, AI-free acceptance, port 3001 (#1098)
+- **hosting**: Configure aideos.dev domain, www redirect worker and link previews (#1097)
+- **studio**: Add Test Swim live check route, runner, and tests (#1094)
+- **approval**: Remove fixed style presets and palette locks (#1093)
+- **studio**: Remove Look page and refuse no-op set_theme edits (#1091)
+- **studio**: Unified Fish Tank window for team, models and subscriptions (#1092)
+- **script**: Unified Paper Page for writing and recording Full film and Short (#1090)
+- **studio**: Delete films safely from Your films with Undo (#1089)
+- **hosted**: Show finished introduction film in hosted read-only Studio (#1088)
+- **stage3d**: Enable cel, dots and lit 3D light looks from design.json (#1082)
+- **channels**: Wire visual.cadence in preview and export and remove unread channel fields
+- **engine**: Move the whole shot across a cut in Studio and export (#1081)
+- **render**: Integrate paper grain, hide/mute lanes, node-graph video clips, and lower-third/small-text overlays (#1069)
+- **cinema**: Apply Darkroom finishes to Cinema preview and export (#1060)
+- **design**: Scope camera motion, hold length, and runsheet caps to explainer pace (#1048)
+- **cinema**: Rebuild Cinema Shots panel with Deck Flip and on-still caption bar (#1065)
+- **render**: Draw uploaded video clips on scene films (#1042)
+- **cinema**: Support cut on the beat for Cinema films (#1039)
+- **design**: Make SVG single-accent palette a channel or film setting (#1038)
+- **render-ir**: Draw a visible horizontal rule for Divider blocks (#1037)
+- **engine**: Let films author roll, motion blur, moving letters, particles and stage transitions (#1030)
+- **editor**: Use the new aideos brand colours (#1020)
+- **cli**: Render a named film without switching the active film (#925)
+- **captions**: Choose a film's caption size in Studio and in the film edit tool (#851)
+- **booth**: The first page of a film's first recording shows its lines and Start (#804)
+- **team**: The owner's recording waits in the conversation, and taking it is the one step that lets the team go on (#788)
+- **studio**: A team of agents makes the film, with a Lead the owner talks to (#742)
+- **studio**: Undo asks first and is final, and Redo is gone (#709)
+- **channels**: A channel rule can fix a Cinema film's narration pauses (#702)
+- **studio**: One page for a film, edited by comments (#701)
+- **team**: The final review has the whole film drawn and judged by the same checks as all-check (#697)
+- **chat**: The title means the film, movement is easy to see, and drawings follow a new accent (#695)
+- **team**: The script job writes the words, and the team goes on only after the owner's yes to them (#672)
+- **cut**: Artwork, camera and new designs follow the owner's cut (#692)
+- **channels**: A channel rule can fix a Cinema film's frame cadence (#689)
+- **studio**: Approve a film's style and music with a click (#671)
+- **editor**: Open the Studio on the front page and remove the wave page (#674)
+- **team**: Take back what a job or a whole wish changed, and never leave a half-written design (#667)
+- **studio**: No task needs a terminal any more (#660)
+- **team**: Let the Lead give jobs, and stop for the owner after the script and before the export (#663)
+- **cli**: Plain aideos opens the Studio, the terminal menu leaves (#620)
+- **team**: Give, watch, answer and stop the work of a film's team (#646)
+- **agent-run**: Run OpenCode in the Studio chat over ACP, under a permission file that refuses everything but the aideos tools (#658)
+- **chat**: Build the film again and paint pictures from the chat (#634)
+- **chat**: Stream ChatGPT film edits through Codex app-server (#642)
+- **team**: Keep who does which job, per film and as the usual team (#643)
+- **mcp**: Convert JPEG hand-overs to PNG and confine Studio runs (#633)
+- **agents**: Write the reel cut in the Studio (#628)
+- **connections**: Add paints boolean and include pictures in every maker's can (#629)
+- **editor**: Choose the model and how hard it thinks, under the message (#619)
+- **editor**: The chat offers to connect when nobody can work, and waits while the Studio still looks
+- **editor**: A maker that is still looked at shows quietly, and the screen follows what the server finds
+- **connections**: Isolate agy runs with empty --gemini-dir and gate saved choice on tick+state
+- **editor**: The Connect screen takes its shapes from the server
+- **connections**: Add enabled ticks, installUrl, allowance, first flag, and default agent
+- **connections**: Add server-side passive probes and /api/connections routes
+- **editor**: The Connect screen reads and changes the owner's makers, with keyboard and small windows
+- **editor**: The screens for the owner's agents as components: connect, team, working and the picker
+- **agentRun**: Add effort to Choice, validate against probe, pass to Claude and Antigravity
+- **editor**: Add the front page at / and move the hosted Studio to /studio/ (#615)
+- **connections**: Isolate agy runs with empty --gemini-dir and gate saved choice on tick+state
+- **connections**: Add enabled ticks, installUrl, allowance, first flag, and default agent
+- **connections**: Add server-side passive probes and /api/connections routes (#614)
+- **editor**: Comments on the film, pinned to a moment and a spot (#604)
+- **chat**: Change a spoken line from the chat, in the film's own voice (#574)
+- **director**: Write the screenplay with Claude Code, and ask for no Google key anywhere (#577)
+- **assets**: Tag user clips with scene cuts and Gemini preview descriptions (#539)
+- **checks**: A new film may stand on any chosen ground and use every typeface that ships (#526)
+- **assets**: Refuse only material the owner blocked (#537)
+- **briefs**: Give the design and Cinema briefs the format and every tool, and name no file an agent cannot open
+- **review**: Stop failing a film for how much its stage changes, how often its camera moves or what it opens on
+- **design-check**: Refuse what cannot be built, read or played, and leave the style to the author
+- **look**: One look brief with the facts, every tool and the format, and no sample plan
+- **look**: Let a plan hold the feeling, the idea, the worlds and what each beat shows
+- **look**: Stop refusing a plan for its camera, cuts, captions, footage or devices
+- **channels**: A channel fixes the request, the speed and the pace only when it asks for them
+- **vision**: Ask the owner what a new film should be before anything is planned
+- **toolbox**: List every creative tool from the code that defines it
+- **studio**: Show how each scene really looks in Look, and ask in one place
+- **studio**: Find a film by its title and picture, and open the film itself
+- **studio**: Leave the header's film name as it was
+- **studio**: Show the whole film as large as the space allows
+- **studio**: One place to talk to Claude beside the film, without a key
+- **checks**: Refuse mistakes, and leave the style of a film to its author (#514)
+- **look**: One look brief with every tool in it, and a check that refuses only what cannot be built (#513)
+- **studio**: One place to talk to Claude beside the film, without a key (#509)
 - **channels**: The closing request, the speed and the quick pace only where a channel asks for them (#503)
 - **toolbox**: Tie styles, music and effects to their cards, and gather look-alikes into families (#511)
 - **vision**: Ask the owner what a new film should be before anything is planned (#495)
@@ -132,6 +219,122 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Bug Fixes
 
+- **studio**: Prevent deleted film row flashing back when SSE beats DELETE reply (#1106)
+- **render**: Reserve active caption word expansion so neighbours never crowd (#1104)
+- **studio**: Prevent top bar controls overlapping at 390px and 360px widths (#1102)
+- **render-ir**: Narrow aideos.render/15 writer schema, emit mesh triangles kind, and verify asset sha256 (#1100)
+- **schema**: Refuse malformed film inputs on write and refresh preview on external changes (#1099)
+- **text**: Support Unicode letters, Devanagari/Rupee shaping, hyphen/slash wrap, and save-time font check (#1096)
+- **deps**: Update hono, ip-address, qs, protobufjs, and postcss-selector-parser for security alerts (#1078)
+- **deps**: Override tar to 8.2.3 and sharp to 0.35.6 for high security alerts (#1077)
+- **deps**: Update cross-spawn, proxy-addr, body-parser, and fast-uri for security alerts (#1076)
+- **render-ir**: Use readable theme colours and fitted card text on light node-graph themes (#1064)
+- **config**: Reject agy for videoModels.generation at config load (#1067)
+- **render-ir**: Remove stale Remotion and Chrome fallback wording from refusal messages (#1058)
+- **toolbox**: Align voice/own-recording card with automatic long-film retiming (#1056)
+- **toolbox**: Align painted-stage and picture ground cards with actual picture checks (#1053)
+- **captions**: Honour production.captions off everywhere via shared filmCaptionsOff helper (#1046)
+- **design**: Preserve pinned clip takes across design builds (#1035)
+- **approval**: Offer the editorial-ivory Cinema look preset as a style recipe (#1032)
+- **render-ir**: Allow tagless Card and normalize CodeBlock tabs and trailing newlines (#1034)
+- **voiceover**: A line shorter than the shortest scene gets silence after it instead of a refusal (item 5, step 3, medium) (#989)
+- **soundtrack**: Complete reel default SFX on design rebuild through shared soundtrack path (#988)
+- **timeline**: Enforce shared 0.5 s scene floor across split, trim and ripple with plain messages (#985)
+- **editor**: Delete the second copy of httpSentence in ask.ts, which broke tsc and the editor build (#990)
+- **pipeline**: Return built reel/film.json on cached reel resume so assemble and render stay reused (#978)
+- **voiceover**: The Studio voiceover goes through publishAssembledNarration (item 5, step 2, medium) (#974)
+- **pipeline**: Restore prior film.json when a design rebuild stops for an edit clash (#970)
+- **soundtrack**: Treat music track roles as advice in Studio swaps and tool cards (#962)
+- **booth**: Keep consecutive false starts cut separately and spare added speech (#956)
+- **pictures**: A take number never holds two pictures when a picture from before takes has the same time stamp as a newer one (#952)
+- **design**: Drop unlocked out-of-bounds caption placement on rebuild and name source file (#926)
+- **design**: Score and check Short-only films in reel format instead of long (#931)
+- **gate**: Always record outputHash and delivered .render.json sidecars for canvas MP4s (#935)
+- **captions**: Name the allowed place and width when a Short caption card is out of bounds (#929)
+- **studio**: Report a missing film.json when saving after a move (#922)
+- **booth**: A take whose loudness cannot be measured is refused, not saved as -16 LUFS, and ffmpeg runs through the booth's child runner (removal open-now, server, aideos-046-04) (#905)
+- **front**: Make the footer links clickable (#881)
+- **design**: A damaged motion request log stops a new request instead of being written over (removal list A, medium) (#865)
+- **timeline**: A cut before overlapping clips moves them together and keeps their overlap (#817)
+- **voice**: A voice cleanup that is missing or fails is told in plain words in the Studio (#803)
+- **studio**: Only the tick box turns a subscription on or off, and a press on its name shows its models (#801)
+- **team**: A Studio that was started again shows the recordings that wait at once (#800)
+- **design**: A scene the owner split keeps its look plan, in the check and in the briefs (#799)
+- **chat**: A card names a scene for a line only once that line is drawn (#796)
+- **booth**: The last complete try of a line stays, and earlier tries go without a pause between them (#795)
+- **tests**: The test runner refuses a Bun older than the pinned one, in which tests hang (#792)
+- **studio**: Every model with its real version and its own thinking levels, chosen in the team, the Start box and the chat (#790)
+- **titles**: A title never stops in the middle of a sentence, and the Words job can correct titles (#786)
+- **voice-booth**: The reading screen shows only the words to say, a film in one shape has one script, and the clean-up shows its steps (#785)
+- **studio**: A film that cannot be shown says why in plain words, also before it has a voice (#775)
+- **voice**: Scenes that were moved in the Studio fit a whole new voice, and one Undo brings film and voice back (#773)
+- A PNG entry that cannot be listed and a length ffprobe cannot print are reported instead of hidden (honest-failure fixes 2) (#739)
+- **voice**: New spoken words take the design with them, and a failed build says what does not fit (#758)
+- **chat**: The card names only what is different, and Claude can change one scene's camera and find a sound (#754)
+- **cli**: Produce saves a canvas film in its package, makes it the active film and validates that film (removal list C, high risk) (#746)
+- **cleanup**: Reject a missing lens audio file (#751)
+- A bad audio file, a locked-lane cut, a broken film.json and a broken reel status are reported instead of hidden (honest-failure fixes 1) (#734)
+- **chat**: A card names only the scenes whose picture changed, and a comment is ticked by its own moment (#718)
+- **chat**: A voice cut lands in a pause, and a picture can stand longer without touching a word (#717)
+- **chat**: Sounds from two sides go into the film together, and a version the owner chose is carried out (#713)
+- **reel-cut**: An agent's cut counts when its content changed, not when its file time passed the clock (#703)
+- **colour**: A film whose colour came from its design can be recoloured and still take a new design (#700)
+- **studio**: The chat's Undo shows its step as undone however long the owner waits (#698)
+- **team**: Undoing a team change after a cut puts the old artwork at the right words (#696)
+- **review**: A film without voice or captions on purpose is not blamed for them when its film.json was not saved by the Studio (#694)
+- **voice**: A new voice brings its words into the scenes, and one too short for a film is refused with nothing changed (#691)
+- **studio**: Chat that follows its answers, formatted text, and no silent loss of a design (#666)
+- **agent-run**: An Antigravity that ran out of allowance mid-turn is a failed run, and "Resets in 8m57s" is read as a time (#664)
+- **chat**: Name the sounds only when they are heard differently, and hold a scene's picture to its cuts (#659)
+- **cinema**: Level Cinema effects on what the export gate hears, and sample review frames at their labelled times (#645)
+- **edit**: Change a film whose sounds overlap (#631)
+- **mcp**: Verify PNG magic bytes and 20 MB size limit in resolveHandoverFile (#630)
+- **acp**: Keep chat tool replies under spill limit and retry empty turns after refusal (#627)
+- **editor**: Keep a type inside its file
+- **editor**: A sign-in ticks its row, the first start stays when nothing was saved, and coming back starts no needless program
+- **connections**: Block silent switches, wait on cold start, persist chat gemini-dir, add checking/labels
+- **connections**: Address PR 614 review findings
+- **connections**: Show checking: true while re-checking after sign-in exits
+- **agentRun**: Allow unknown typed model ids and read updated configOptions after set_model
+- **chat**: A message waits, and has not failed, while it is decided who answers it
+- **connections**: Look at the makers also when no page asks, and let the chat journeys know only the stand-in claude
+- **connections**: Prioritize explicit choice, re-probe stale blocks, cancel/recover decide()
+- **connections**: Block silent switches, wait on cold start, persist chat gemini-dir, add checking/labels
+- **preview**: Escape non-ASCII JSON in X-Aideos-Frame header (#611)
+- **audio**: Avoid double attenuation of new transitions under narration (#597)
+- **gate**: Mark scene MP4s without outputHash as not checked (#605)
+- **gate**: Identify scene exports by their native render records (#600)
+- **studio**: Open portrait-only films in Reel view (#596)
+- **test**: Compare real paths in envPaths caller directory test on macOS (#595)
+- **preview**: A title over a drawn film no longer stops the preview and the export (#568)
+- **voice**: Keep the owner's own recording as the film's voice (#517)
+- **mac**: Handle FFmpeg 9.1 clipping counts and macOS test fixtures (#554)
+- Report git status, still layout and Cinema atlas errors (#553)
+- Export two functions that main uses again
+- **design**: A film without a mix is rebuilt, and AIDeos's own measurements are not taken for a hand edit
+- **studio**: Import the atomic JSON writer from fsAtomic
+- **reel**: Say in one sentence why a Short cannot be exported and what to do
+- **reel**: Keep what was changed in the Short, and show the owner's edits of the long film in it
+- **store**: Say what to do when a cut stops a rebuild
+- **design**: Do not count a scene split in the Studio as a change of the build (UNTESTED here)
+- **channels**: A rule changes only the rules of a channel file, and keeps settings aideos does not know
+- **vision**: Ask the film store whether a film exists
+- **design**: Keep what was edited in a film through a rebuild and a rerun (#500)
+- **studio**: Look opens on the scene the film stands in
+- **studio**: Say what is true about the voice in Words
+- **tests**: Give the picture test the preview engine main still lets a test replace
+- **studio**: Type the picture test, and drop a needless dependency
+- **studio**: Draw pictures of films only for the owner's own machine, and again when a drawing changes
+- **studio**: The open film gets its address too, and a scene's name clears the trim handles
+- **studio**: Name the chosen scene once, by its number, and keep the notice about an unknown film
+- **studio**: Save the film after a scene with a sound effect is deleted
+- **studio**: Import the atomic JSON writer from fsAtomic, as #543 does
+- **tests**: Closing a Studio page ends the commands Chrome has not answered
+- **studio**: Hold the film chat to its own film, and give Undo and credit exactly
+- **studio**: Import the atomic JSON writer from fsAtomic (#543)
+- **audio**: A finished film keeps the level and start of its effects (#530)
+- No personal defaults in the public code (#522)
+- **studio**: Run at most 2 waveform peak decodes at once (#529)
 - **export**: A film that plays your own pinned clip can be exported (#518)
 - **narration**: Reject a narration with a missing, cut-off or repeated line (#501)
 - **store**: Never let one writer silently erase another's edit of a film (#497)
@@ -230,6 +433,8 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Performance
 
+- **soundtrack**: Measure a narration once and remember it by its content (#665)
+- **cli**: Load only the requested command module at startup (#476)
 - **preview**: Mix audio on a dedicated worker and extract waveform peaks asynchronously (#479)
 - **voice-booth**: Recognise a cleaned take in the background so Use for <film> does not wait or freeze the Studio (#472)
 - **cinema**: Draw software stage frames over 1.5 times as fast with the same bytes (#474)
@@ -244,6 +449,234 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Refactoring
 
+- **editor**: Split the Cinema shot inspector into its separate parts (#1087)
+- **schema**: Unify legacy film reader and remove retired AnalogyInset, angle, endCard, theme, and shot fields (#1062)
+- **captions**: Drop unused kinetic/auto caption modes and add_caption_track.style (#1054)
+- **edit-planner**: Remove broken add_slide edit op (#1047)
+- **studio**: Extract film loading, switching and active-film pointer into useFilmLoader (#1023)
+- **editor**: Move timeline gesture wiring into useTimelineDrag (#1010)
+- **studio**: Extract global Studio keyboard shortcuts from App into useStudioShortcuts (#1017)
+- **editor**: Extract the Voice Booth saved takes screen (#1016)
+- **studio**: Extract maker, chat and wish state from App into useStudioMakers (#1008)
+- **editor**: Move Voice Booth take processing and attachment into useBoothTakes (#1004)
+- **editor**: Extract timeline viewport and preview drawing calculations (#1007)
+- **editor**: Move script voiceover playback into useScriptPlayback (#1006)
+- **preview**: Split createCinemaPreviewEngine into named steps (#1005)
+- **editor**: Extract asset drop handling into useTimelineDrop (#1003)
+- **editor**: Extract script voice selection and recording into useScriptVoice (#1001)
+- **editor**: Move timeline scale and wheel zoom into useTimelineZoom (#1000)
+- **editor**: Move story edits and script saving into useScriptSaving (#997)
+- **editor**: Extract timeline keyboard shortcuts (#998)
+- **films**: Stop generating TypeScript copies of package manifests (#995)
+- **studio**: Extract script loading and use shared request messages (#994)
+- **editor**: Extract Voice Booth microphone capture into a hook (#993)
+- **films**: Read package manifests and isolate the Studio selection (#992)
+- **editor**: Every request of the Studio page goes through the one helper, and no person reads HTTP (status) (#991)
+- **editor**: A person never reads the browser's own text, and never nothing, when the Studio does not answer (#986)
+- **editor**: The Cinema panels say 'HTTP (status)' through one shared sentence (#984)
+- **voiceover**: HandleVoiceoverRoute is cut into named functions, with a test for every answer (item 5, step 5, medium) (#982)
+- **editor**: The voice follower says 'the Studio answered' through the shared sentence (#981)
+- **editor**: The YouTube panels say 'the Studio answered' through one shared sentence (#979)
+- **pipeline**: Move request settling out of runProduction into settleRequest.ts (#977)
+- **pipeline**: Move Cinema-only branch out of runProduction into cinemaStage.ts (#975)
+- **voiceover**: The pure moves of the two ways to make a narration (structure item 5, step 1) (#973)
+- **pipeline**: Move narrate stage out of runProduction into narrateStage.ts (#972)
+- **booth**: Move the attaching of a take in the Voice Booth to attachTake.ts (move only) (#963)
+- **studio**: Share maker and wish state between the header and chat (#969)
+- **pipeline**: Share stageFingerprint and move look stage into lookStage.ts (#968)
+- **pipeline**: Move design stage and shared remake helper out of runProduction (#967)
+- **booth**: Move the take cleaning of the Voice Booth to cleanTake.ts (move only) (#965)
+- **pipeline**: Move reel stage out of runProduction into reelStage.ts (#961)
+- **render-ir**: Drive TypeScript readers and schema generation from one table (#959)
+- **render-ir**: Register Rust document versions and embedded schemas together (#960)
+- **booth**: Move the film line helpers of the Voice Booth to filmLines.ts (move only) (#958)
+- **pipeline**: Move b-roll stage out of runProduction into brollStage.ts (#957)
+- **pipeline**: Move assemble stage out of runProduction into assembleStage.ts (#955)
+- **booth**: The Voice Booth result types, the take id rule and the clean-up time limit move to boothTypes.ts (structure item 1, step 1) (#954)
+- **editor**: The approval card says 'The Studio did not answer' through the shared sentence (#948)
+- **audio**: Move film building to filmFromAudio.ts and retiming to audioRetime.ts (#951)
+- **booth**: One helper for the Voice Booth takes folder path (#924)
+- **pipeline**: Move verify stage out of runProduction into verifyStage.ts (#945)
+- **audio**: Use isVoiceoverClip in the remaining four callers (#949)
+- **editor**: The state folder says 'The Studio did not answer' in one place (#947)
+- **cleanup**: The generated active-film module stops naming a reel nobody reads, and the reel shadow goes (#950)
+- **editor**: Move the request helper ask to its own file in state (a pure move) (#946)
+- **render-ir**: The body, math, layer stack and token strip blocks use entering() and its timing (emitter junk 19) (#944)
+- **native**: Drop three needless is_absolute branches and a hand-built triangle in the golden test (removal list S, r1, Rust) (#940)
+- **cleanup**: Every one-value sha256 goes through sha256Hex, and one streamed file hash (removal list S, y1) (#934)
+- **cleanup**: One rule for a reel that is the long film itself (removal list S, n3-08, medium) (#938)
+- **cleanup**: Remove the Voice Booth's Prepare script button, its split route and the route's test part (removal list S, n3-20) (#936)
+- **sound**: Nothing reads the section field sourceChannels any more: its writer, carriers and schema field go (emitter junk 18) (#943)
+- **cleanup**: One readJson, one oneLine, one path for WordInfo and SegmentAudioInfo, and retimeAudioSync returns the path (removal list S, y1) (#939)
+- **pipeline**: Move render stage out of runProduction into renderStage.ts (#941)
+- **cleanup**: One split origin, reel path, cut settings, request helper and runner status, and plain hooks (removal list S, channels, part 1) (#932)
+- **script**: Move scene and film building out of scriptIntake.ts into scriptToFilm.ts (#930)
+- **cleanup**: The take and reel MCP tools use guarded(), and three folder makers before atomic writers go (removal list S, y1) (#927)
+- **sound**: Drop the mono factor that the section mix put in and the emitter took out again (emitter junk 11) (#914)
+- **audio**: One helper for checking whether an audio clip is voiceover (#923)
+- **render-ir**: One helper for the wrapped label lines of the token strip, attention arcs and layer stack (emitter junk 16) (#920)
+- **tokens**: The layout's label is its size, and layoutFor takes no theme (emitter junk 17) (#921)
+- **render-ir**: One entering group for the layer stack and the svg device blocks (emitter junk 15) (#919)
+- **render-ir**: The scene's artwork files are listed next to its assets (emitter junk 14) (#918)
+- **render-ir**: One probe memo, and the sound files come from the build that mixed them (emitter junk 13) (#916)
+- **render-ir**: The svg node and the picture node share their placement fields (emitter junk 12) (#915)
+- **cleanup**: One ffprobe reader: retimeAudioSync reports no duration and the lens probe is gone (removal list A, medium) (#911)
+- **render-ir**: One entering group for the body, counter, token strip and math blocks (emitter junk 10) (#913)
+- **cleanup**: The script editor shares the narration log type, draws the voice groups with one map and drops two restating comments (removal list A) (#912)
+- **cleanup**: Studio and server copies, redundant memo hooks, a read-only prop and an unused token (removal list N2, Studio part 1) (#908)
+- **render-ir**: One shot sweep for the plot, arcs, vector space, scale bar, layer stack and matrix grid (emitter junk 9) (#907)
+- **cleanup**: Audio.ts drops its re-exports, a repeated merge test, a wrong comment and the repeated retime loops (removal list A) (#910)
+- **front**: One point helper, one ink print, one seen helper and CSS variables and rules that nothing read (removal list n2) (#909)
+- **render-ir**: One snapBox and one motionTrack in irValues.ts for the card, distribution, matrix grid, node graph and token strip emitters (emitter junk 8) (#904)
+- **cleanup**: Studio types come from the server, one m:ss formatter, and two take-kind checks that cannot fire go (removal open-now, server) (#902)
+- **render-ir**: Move nativeSupport to emitSupport.ts (split step 11) (#901)
+- **cleanup**: Shared file hashes, atomic writes, disk check, id slug and utterances removal (removal list A, channels 12) (#900)
+- **cleanup**: One sliding mean for the cinema mix (removal list R, sound) (#898)
+- **cleanup**: Remove the Firstmate inbox: the writer, its channel, both settings and inboxDir (removal, medium) (#896)
+- **cleanup**: One WAV writer for the synthetic audio library of the fixtures (removal list A, ids 40-62, medium) (#895)
+- **cleanup**: One atomic writer for the beside-design films, one helloScene, one agy stand-in loop and a shader line that did nothing (removal list r) (#892)
+- **cleanup**: The agent bridge keeps only the two events that are sent, with no general prompt (removal list R, medium) (#888)
+- **cleanup**: One canonicalJson for the farm and the blocking scenes (removal list R, medium) (#893)
+- **cleanup**: One footage request rule for the design stage and the resume path (removal list A, medium) (#889)
+- **cleanup**: The voice booth reply no longer repeats its alignment as autoTrimMode (removal list A, medium) (#887)
+- **cleanup**: The design stage decides once which beats can hold a device (removal list R, medium) (#890)
+- **cleanup**: The render job drops two checks of closed unions and publishes its records with one loop (removal list R, medium) (#886)
+- **cleanup**: One id slug chain for the film store and the audio film builder (removal list A, ids 40-62, part 2) (#885)
+- **native**: One is_cancelled, one loaded-film lookup and one colour to Skia conversion (removal list r, Rust) (#884)
+- **cleanup**: Drop restated types, a wrapper, a no-op save, repeated clip and disk rules (removal list A, ids 40-62, part 1) (#883)
+- **native**: The lit shader reads flat colours from the material tint and the cel frame drops its unread colour table (removal list n3, Rust, medium risk) (#880)
+- **cleanup**: Share study and review frame decoding (#879)
+- **cleanup**: Drop unused narration options, wrappers and duplicate checks (#877)
+- **cleanup**: One words reader, review report name and foley rule, and other copies and unused fields (removal list A, bottom 30, part 2) (#862)
+- **cleanup**: Drop unused guards, aliases and test copies (removal list R, part 1, low risk) (#874)
+- **native**: The lit pipelines are built by the stage's own pipeline builder (removal list n3, Rust, medium risk) (#872)
+- **native**: The Three stage scene holds its camera depth constants as one DotsCamera (removal list n3, Rust) (#870)
+- **cleanup**: One camera target match for the design build, the design check and the reel build (removal list A, medium) (#866)
+- **cleanup**: One atomic file copy in fsAtomic.ts for the voice versions and the film copy (removal list n1, medium) (#858)
+- **native**: The overlay version rule reads the version order instead of two hand-kept lists (removal list n3, Rust) (#868)
+- **native**: One IR colour reader, one package folder rule, one asset lookup and one placed identity in the renderer (removal list n3, Rust) (#867)
+- **cleanup**: The acceptance, picture cache and run state writes use the one atomic writer, and the soundtrack reads channels through probeMedia (removal list A, bottom 30, part 3) (#864)
+- **native**: Decode_clip drops two cancel checks that its neighbours repeat (removal list n3, Rust) (#861)
+- **cleanup**: One fitsReel for the length test of the reel cap (removal list n1, medium) (#859)
+- **cleanup**: One reader of timed words and one phrase search (removal list n1) (#857)
+- **cleanup**: Drop restated defaults, copies and unused options in the design, reel, asset and review modules (removal list A, bottom 30, part 1) (#856)
+- **cleanup**: One sleepSync, one decodeMono and one effect onset share (removal list n1) (#854)
+- **render-ir**: Move the stage pictures and node graph to emitStageArt.ts and the captions to emitCaptions.ts (split step 10) (#853)
+- **cleanup**: One atomic text and bytes writer in fsAtomic.ts (removal list n1) (#852)
+- **cleanup**: Remove unused front-page animation code (#850)
+- **cleanup**: One MCP reply and guarded wrapper in mcp/reply.ts (removal list n1) (#849)
+- **native**: The lit stage pass takes the look it was called for, and trusts the vertex positions it prepared (removal list n3, Rust) (#848)
+- **cleanup**: One SVG parts reader for the label contrast and composition checks (removal list C, medium) (#845)
+- **cleanup**: One sha256 helper for bytes, text and files (removal list n1) (#846)
+- **render-ir**: Move the text cards to emitTextCards.ts (split step 9) (#843)
+- **cleanup**: Remove the voice activity transition table nothing can reach (removal list C, medium) (#838)
+- **cleanup**: The preview session keeps no unread HUD results, and one sheet writer and HUD check serve the cinema render (removal list C, medium) (#836)
+- **cleanup**: Shared copies and aliases in the server code (removal list n1) (#833)
+- **cleanup**: Drop nine unread fields, parameters and helpers, each used by nothing (removal list r) (#832)
+- **render-ir**: Move the devices drawn as their own SVG to emitSvgDevices.ts (split step 8) (#831)
+- **hero**: Drop the media field of the full-screen hero layout that only a test read (emitter junk 7) (#829)
+- **render-ir**: The keyframes use the clip span, value and slots of svgAnimation.ts (emitter junk 6) (#828)
+- **counter**: One number text rule for the StatCounter, in numberFormat.ts, for the emitter and the reel check (emitter junk 5) (#827)
+- **cleanup**: Unused parameters, fields, aliases and copies in the server code (removal list n1) (#823)
+- **cleanup**: One caption phrase builder and one caption font size for the design check and the review (removal list C, caption region) (#821)
+- **cleanup**: The render hash and the farm share one canonicalJson (removal list m) (#820)
+- **render-ir**: Move the TokenStrip and LayerStack blocks to their own files and mathNodes to emitMath.ts (split step 7) (#819)
+- **cleanup**: One render refusal, one process-group kill, one import path for the shot visuals, one fixed theme (removal list m) (#815)
+- **render-ir**: Move the text blocks to emitBody.ts, emitTextReveal.ts and emitStatCounter.ts (split step 6) (#806)
+- **intake**: Remove the primitive pick that only a test reached (removal list m, medium risk) (#814)
+- **launcher**: Voice-setup and beat share one branch of bin/aideos (removal list N3) (#812)
+- **render-ir**: One blinkNormalLineHeight, the one in emitSerifFlow.ts (emitter junk 4) (#809)
+- **cleanup**: Remove the stage camera assigner, the SVG plane check nothing runs and an unused shortcut key (removal list N3) (#807)
+- **native**: The render IR loader names its schemas once and looks the version up once (removal list n3, Rust) (#805)
+- **cleanup**: Drop the engine job fields no engine reads and the chrome lookup re-export (removal list C, types and imports) (#798)
+- **cleanup**: Remove unused opening and scenery code (#794)
+- **server**: Move what is left of setupApiMiddlewares to backend/server/studioServer.ts (split step 12) (#793)
+- **server**: Move the channels, new project, active film and films routes to backend/server/routes/projects.ts (split step 11) (#787)
+- **render-ir**: Move the panel and stage boxes to emitPanelLayout.ts (split step 5) (#791)
+- **cleanup**: The film and direct commands share their options, request fields and result printing (removal list C, repeated code) (#741)
+- **server**: Move the caption check, reel, soundtrack and design routes to backend/server/routes/design.ts (split step 10) (#784)
+- **render-ir**: Move what all cards share to emitCard.ts (split step 4) (#762)
+- **waveform**: Remove the synchronous twin and the made-up sample rate of the peaks answer (removal list N1, medium risk) (#781)
+- **preview**: Remove the stage visibility override that nothing sends (removal list N1, medium risk) (#779)
+- **server**: Move /api/generate-voiceover and the Kokoro worker to backend/server/routes/voiceover.ts (split step 8) (#782)
+- **cleanup**: Share repeated lens finishing, plate loading, Metal stage spawn, scene loading and look preset code (removal list C, repeated code) (#735)
+- **mcp**: One jpegSize for the take tools and the tag sheet check (removal list N1, medium risk) (#780)
+- **cleanup**: Remove unused options, fields, re-exports and wrappers (removal list C, unused code) (#712)
+- **agentRun**: Connections.ts drops five repeated authMode fallbacks and a second check of the sign-in mode (removal list N1) (#755)
+- **agentRun**: The ACP driver and the probes share their sign-in test, browser variables and option walk (removal list N1, repeated code) (#750)
+- **journeys**: Drop retargetShotIds, its map and test, and two options no journey passes (removal list N3) (#766)
+- **scripts**: Drop two one-use wrappers, a field-by-field copy, unused options and two checks that cannot fail (removal list N3, scripts) (#763)
+- **render-ir**: One frame size table and one caption word type around the emitter, and drop unread hero layout fields (emitter junk 2) (#723)
+- **server**: Move the agent routes and the trace stream to backend/server/routes/agent.ts (split step 9) (#761)
+- **native**: One keyframe checker, plain string errors for fonts and the GPU path, and leaner tests (removal list B) (#725)
+- **native**: The encoder drops two repeated cancel checks, a wrapper and a repeated parent lookup (removal list N3, Rust) (#769)
+- **cleanup**: One writer of the run state, one check of the preview sheet, two unread beat fields (removal list N1, medium risk) (#760)
+- **cleanup**: Four small repeated pieces share one helper each (removal list N1, repeated code 3) (#757)
+- **cleanup**: Remove redundant front-page styles (#756)
+- **cleanup**: Agy and the film check end their child through signalTree (removal list N1, repeated code) (#752)
+- **cleanup**: One speech interval type, one file check, the teleprompter and recording helpers and fixture types shared (removal list C, repeated code) (#748)
+- **cleanup**: One caller directory and one asset refusal wrapper for the CLI commands (removal list C, repeated code) (#738)
+- **cleanup**: Share repeated request, tool result, stroke and test helpers (removal list B) (#714)
+- **render-ir**: Remove dead guards, stale comments, unused fields and options from the emitter (emitter junk 1) (#720)
+- **server**: Move the narration voice to studioVoice.ts and the script routes to routes/scripts.ts (split step 7) (#744)
+- **server**: Move the export, acceptance and download routes to backend/server/routes/export.ts (split step 5) (#737)
+- **render-ir**: The Distribution and MatrixGrid entrances use the shared entering group (emitter junk 3) (#726)
+- **cleanup**: Share the voice booth biquad filter (#753)
+- **cleanup**: Reuse the cinema mix RMS helper (#749)
+- **cleanup**: Three stores write their JSON through writeJsonAtomic (removal list N1, repeated code) (#747)
+- **cleanup**: Drop unread fields, an unused method, repeated schema code and a legacy alias (removal list N1, unused code 2) (#745)
+- **server**: Move the B-roll jobs and routes to backend/server/routes/broll.ts (split step 6) (#740)
+- **server**: Move the asset routes to backend/server/routes/assets.ts (split step 4) (#733)
+- **render-ir**: Move the keyframes to emitTracks.ts (split step 3) (#729)
+- **docker**: Drop the hand list of Chrome libraries, the chromium package pulls them (removal list B) (#731)
+- **cleanup**: Read the active film id in one place (vite.md item aideos-064-18) (#730)
+- **cleanup**: The validator tests share the interpreter tests' linked film fixture (removal list B) (#728)
+- **timeline**: Drop the unused split and delete helpers, the two layer resolvers and the deleteLinked option (removal list B) (#727)
+- **render-ir**: Move the sound mix to emitAudio.ts (split step 2) (#715)
+- **timeline**: Drop the undo records nobody reads and the test-only transaction manager (removal list B) (#722)
+- **cleanup**: Drop unused options, fields, checks and a leftover press curve (removal list B) (#711)
+- **cleanup**: One section span, one trim range and ripple delete through delete; snapping reads clips only (removal lists 2 and 3) (#710)
+- **cinema**: The editor uses the backend's cinema types and lets the server pick the manifest (removal list 3) (#707)
+- **render-ir**: Build the later asset, element track and svg node schemas from the earlier ones (removal list 3) (#706)
+- **colour**: One WCAG luminance and contrast for the end card and the picture check (removal list 1) (#704)
+- **pictures**: One PNG writer for pictures, the compare sheet and the cinema preview (removal list 3) (#684)
+- **cleanup**: Drop the layer number and transparent background options nothing passes (removal list 2, medium) (#688)
+- **cleanup**: One drawn-frame count for exports, ssh through its transfer helper, the engine's caption type in the editor (removal lists 3 and 2, medium) (#686)
+- **cleanup**: Share repeated all-check, preview, reel cut and render job helpers (removal list 3) (#680)
+- **native**: One version table for the loader, one greedy row break and shared probe and test helpers (removal list 3) (#685)
+- **render-ir**: Build every version's group node with one factory and extend the older documents (removal list 3) (#683)
+- **cleanup**: Share MCP result helpers and drop restated types and arguments (removal list 3) (#681)
+- **native**: Find a keyframe segment and read an SVG colour with its opacity in one place (removal list 1) (#679)
+- **scene**: Drop the camera stats nothing reads (removal list 1, medium) (#678)
+- **cleanup**: One chapter and node mapping, the scene camera read by its type, one pace window (removal list 1, medium) (#677)
+- **design-check**: Compose an SVG element's ancestor chain in one place (removal list 1) (#673)
+- **renderIr**: Move the emitter's shared types to emitTypes.ts (split step 1) (#682)
+- **render-ir**: Build every emitter text line with one line() helper (removal list 1) (#670)
+- **render-ir**: Use one XML text and attribute escape in the SVG device emitters (removal list 1) (#669)
+- **native**: Share repeated renderer transforms, opacity layers, hashing and SVG parsing (removal list 1) (#668)
+- **cleanup**: Share repeated end card, camera, spline, scene and soundtrack code in src/dl (removal list 1) (#662)
+- **chat**: Move the watch over an agent's writes, the film copy and the file tools out of the chat (#661)
+- **cleanup**: Share repeated review, study, scene kit and intake helpers (removal list 1) (#647)
+- **cleanup**: Derive emitter block types and share repeated design check helpers (removal list 1) (#648)
+- **cleanup**: Share lane, report and validation calculations (#639)
+- **agent-run**: Move one agent turn out of the runner (#641)
+- **native**: Reuse renderer operations (#638)
+- **native**: Share caption text specifications (#624)
+- **server**: Move the Studio's media routes to backend/server/routes/media.ts (split step 3) (#621)
+- **server**: Move the Studio's film writes and film watcher to backend/server/studioFilms.ts (split step 2) (#610)
+- **cleanup**: Share 19 duplicate helpers across backend tests and scripts (removal list 4) (#606)
+- **cleanup**: Share origin refusal, sineTone and StudioPage.drag (#609)
+- **cleanup**: Apply remaining 10 items from removal list 8 (#608)
+- **audio**: Merge stereo and silent WAV writers into encodeWav (#607)
+- **server**: Move the shared HTTP helpers of the Studio server to backend/server/http.ts (split step 1) (#602)
+- **journeys**: Share native prepare, golden frame and audio parity helpers (removal list 4, journeys) (#601)
+- **render-ir**: Inline the colour keyframe wrapper (#599)
+- **cleanup**: Reuse the expo curve, the camera state type and one atlas lookup in the cinema stage (removal list 4, repeated code) (#588)
+- **cleanup**: Use the one seeded random generator from the scene kit (removal list 4, merge: rng) (#582)
+- **cleanup**: Merge repeated code into one local helper each (removal list 2) (#575)
+- **cinema**: Merge seven repeated helpers in the renderer, mixer and export gate (#559)
+- Remove the character library, acting, face drawing and their fixtures (#534)
+- **studio**: Read the reel's narration as it comes
 - **backend**: Break the one import circle and fail CI on a new one (#502)
 - Merge repeated helpers and drop guards that cannot fire (#505)
 - **backend**: Freeze native goldens and delete remaining Remotion code (#397)
@@ -258,6 +691,22 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Documentation
 
+- **readme**: Show the polished cut of the introduction film (#1084)
+- **readme**: Open with the introduction film (#1074)
+- Rewrite the README for launch (#1024)
+- Group contribution, security and release notes under docs (#1025)
+- **booth**: The Voice Booth routes header says where the cleaning, attaching, lines and shapes live (structure item 1, step 5) (#966)
+- **cleanup**: Texts a user or their agent reads say the owner and the agent inbox, not the captain or Firstmate (#894)
+- **cleanup**: Trim comments that only repeat the name below them (#882)
+- **cleanup**: Drop comments that repeat the name and fix two stale ones (removal list 2) (#589)
+- **cleanup**: Drop comments that repeat their names and broken step numbers (removal list 1, part 4) (#583)
+- **cleanup**: Drop comments that only repeat the name below them (removal list 4, comments) (#572)
+- **comments**: Drop comments that only repeat the name or are no longer true (removal list 3, part 2) (#566)
+- **cinema**: Drop three comments that only repeat the name below them (#558)
+- Drop the proof log, which lives in the pull request now
+- Drop the proof log, which lives in the pull request now
+- **guide**: One new thing at a time, and lines the teller would really say
+- **evidence**: Name both preview timeouts of the vision step
 - A clean front door for people who find this repository (#519)
 - One short film guide, and an AGENTS.md that is only for developers (#496)
 - **review**: Correct the cut counts after calibration (#473)
@@ -277,6 +726,68 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Testing
 
+- **voiceover**: A Studio sentence above Kokoro's 300 characters is split inside the provider, not refused or cut (#980)
+- **cleanup**: SilentWav uses encodeWav (removal list S, aideos-059-03) (#937)
+- **cleanup**: Repeated test helpers and two misplaced comments in the tests and journeys (removal list S, r1) (#933)
+- **journeys**: The legacy sfx journey drops the audio error check that page.errors already holds (removal list R) (#906)
+- **farm**: The load test judges its wall-clock check in CI and prints it on a shared machine (#897)
+- **cleanup**: The beat timing test writes its narration with encodeWav, and one finished probe film helper in the pipeline tests (removal list N3) (#891)
+- **journeys**: Footage_stages uses the shared native prepare and golden helpers (removal list N3) (#878)
+- **native**: One mesh encoder with its parts and cube, one golden PNG compare and one renderer opener in the render tests (removal list n3, Rust) (#876)
+- **journeys**: One inStudio helper opens a film in the real Studio for three journeys (removal list N3, medium) (#875)
+- **journeys**: One made-up Booth take helper for own_voice and chat_spoken_words (removal list N3) (#873)
+- **journeys**: StudioPage.key knows Enter, Tab, Escape, Space and the arrows, one send helper, one Chrome check (removal list N3) (#871)
+- **native**: The stage3d test scene drops an uv branch that never runs and a second camera setting (removal list n3, Rust) (#860)
+- **journeys**: One designed packet film helper for five journeys (removal list N3) (#855)
+- **agentrun**: Two session checks that follow from the agent check go (removal list N3) (#842)
+- **cleanup**: One determinism check for the stage3d and dots tests (removal list C, tests) (#840)
+- **render-ir**: The two 3D stage tests share one Render IR document helper (removal list N3, medium) (#841)
+- **cleanup**: Remove the canvas loop test that records its own trace steps (removal list C, medium) (#839)
+- **render-ir**: The stage treatment test checks that a span wins over the group's own look (removal list N3) (#835)
+- **cleanup**: The cinema preview, voice booth and channel rule tests use the shared helpers (removal list N3) (#834)
+- **team**: One shared giveFor in the team desk, and one finished-wish setup (removal list N3) (#830)
+- **testsupport**: The three stand-in agents are installed by one helper (removal list N3) (#825)
+- **cleanup**: Two design tests share one throwaway copy of the designed demo (removal list r) (#824)
+- **cleanup**: The voice continuity noise uses the scene kit's seeded generator (removal list r) (#822)
+- **acceptance**: A replayed round withdraws the approval and keeps the measured evidence, checked by state and approval (removal list N3) (#818)
+- **agentrun**: The OpenCode run tests share one run helper (removal list N3) (#813)
+- **cleanup**: One package removal helper, one options base and two checks that can fail (removal list C, tests) (#732)
+- **cleanup**: Drop two checks that cannot fail and make the failed-take check count its takes (removal list B) (#719)
+- **cleanup**: The refused-check answer is matched exactly, and three checks that cannot fail go (removal list N3) (#808)
+- **cleanup**: Drop two repeated gate checks and two schema checks that cannot fail (removal list n3) (#802)
+- **mcp**: Drop the cancel half of the reel tools runner test, which the connections test holds (removal list n3) (#797)
+- **testsupport**: The voice test file uses pcm16ToWav and the preview test the fixture film (removal list N3) (#778)
+- **followCut**: The random-cut check rethrows what is not the schema refusal and counts the cuts it looked at (removal list N3) (#772)
+- **agentRun**: The empty-turn tests share one stand-in agent, one run helper and the shared film fixture (removal list N3) (#765)
+- **agentRun**: Connections tests lose a one-use mock, an unread list and review-list labels (removal list N3) (#764)
+- **cleanup**: A repeated caption word test goes, and an unused option of the acceptance stub (removal list N3) (#774)
+- **cleanup**: Two test helpers replace repeated blocks, and two checks that cannot fail go (removal list N3) (#771)
+- **cleanup**: The toolbox check looks at the lens cards, and the resend check counts the second start (removal list N3) (#770)
+- **cleanup**: One vision-answers helper for four tests, and two reel cut checks that look at the real result (removal list N3) (#768)
+- **cleanup**: Shared refusal helper, CLI runner and native test helpers (removal list C, tests) (#759)
+- **encode**: Share the stand-in script and prompt cancel steps (removal list 2) (#687)
+- **chat**: The spoken words journey checks the film after the Studio is closed, not behind its back (#693)
+- **cleanup**: Drop checks the schema and the fixture loop already make, and make the capping test exact (removal list 1) (#675)
+- **assets**: Give the undecodable refusal fixed bytes instead of random ones (#636)
+- **cleanup**: Drop redundant checks and catch wrong render nodes (#625)
+- **cleanup**: Tighten release and dot regressions (removal list 2) (#623)
+- **journey**: The owner's makers from the first start to a tick, and no journey reaches a real maker
+- **preview**: Force LC_ALL=C for tr emitting raw u8 silence bytes (#612)
+- **cleanup**: Remove tests that cannot fail and strengthen weak ones (removal list 2) (#587)
+- **trace**: Remove two trace bus tests that run no product code (removal list 3, part 7) (#586)
+- **captions**: Drop repeated caption checks and make the card height test real (removal list 3, part 6) (#584)
+- **cleanup**: Remove tests that check their own values and repeated assertions (removal list 4, tests) (#580)
+- Remove tests that cannot fail and make two weak ones real (removal list 3, part 4) (#578)
+- Remove two repeated tests and make the wide window width check a real one (removal round 1, list 3) (#557)
+- Remove repeated actor and latch-shift checks that other tests already prove (#542)
+- Surface unexpected camera errors and remove a repeated pose check
+- **review**: Call the hook rule by its name after main dropped the wrapper
+- **pipeline**: Expect the title of the new look brief
+- **look**: Follow the new brief over MCP, with the evidence
+- **director**: Give the guide test a real film name, which the shared film context checks
+- **channels**: An old film keeps its settings when it is answered later, with the evidence
+- **cli**: The saved help text lists aideos toolbox
+- **agent-run**: Compare the agent's folder by its real path, so the test passes on a Mac (#535)
 - Remove or repair tests that stay green when the code is broken (#507)
 - Remove mutation-proven tests and assertions that cannot fail (#481)
 - **backend**: Replace wall-clock sleeps with fake clocks and readiness signals (#401)
@@ -293,6 +804,15 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### CI & Build
 
+- Require a playable demo for user-facing changes (#1086)
+- **deps**: Bump actions/cache (#1072)
+- Skip expensive checks for documentation-only pull requests (#1027)
+- **lavapipe**: Each hash goes to its own file so parallel test output cannot be spliced into it (#863)
+- **native**: Build the Mac engine for Apple silicon on a hand-started workflow (#644)
+- **risk**: Rate the Studio server route files as security-sensitive (#570)
+- **deps**: Bump the github-actions group with 4 updates (#546)
+- Add shellcheck, actionlint and knip checks to static CI (#520)
+- **native**: Enforce cargo fmt and cargo clippy for native crates (#521)
 - Fail when a test skips because a tool is missing, and drop the eval:visuals step (#493)
 - Reuse the finished native binaries in the journeys when their source did not change (#484)
 - Read every committed look plan in the eval:look step and fail when there is none (#485)
@@ -309,6 +829,53 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Maintenance
 
+- **deps-dev**: Bump tailwindcss from 3.4.1 to 4.3.5 in /editor (#1083)
+- **deps**: Bump wgpu from 30.0.2 to 31.0.1 in /native (#1079)
+- **deps-dev**: Bump eslint/js from 9.19.0 to 10.0.1 (#1075)
+- **deps-dev**: Bump typescript from 6.0.3 to 7.1.2 in /editor (#656)
+- **deps**: Bump pollster from 0.4.0 to 1.0.3 in /native (#1071)
+- **deps-dev**: Bump @types/node from 24.13.3 to 25.9.13 in /editor (#1070)
+- **audio**: Remove all code-synthesized audio from product and add static guard (#1068)
+- **deps**: Bump dotenv from 17.4.2 to 18.0.10 (#1066)
+- **cli**: Remove legacy aideos produce command, broken --sfx, engine-test and NullEngine (#1045)
+- **scene**: Remove legacy React and Chrome scene still renderer (#1063)
+- **deps-dev**: Bump globals from 14.0.0 to 17.15.1 (#1061)
+- **pipeline**: Remove remote GPU B-roll pipeline, routes, panel and card (#1040)
+- **cinema**: Remove unread manifest fields (autoCutSwish, cameraIntent, subject) (#1043)
+- **cinema**: Remove unused lenses (expressive-2d, painters-desk, miniature-set) and darkroom lens entry (#1033)
+- Organize tool settings, test fixtures, Cloudflare files and the audio manifest (#1029)
+- **knip**: Count the baseline totals from its entries instead of storing them (#724)
+- **audio**: Remove the test-only voice state wrapper (#637)
+- **deps**: Skip editor Node 26 types (#640)
+- **cleanup**: Remove activeShotAt and validateFilm geometry guard, and share 11 small helpers (removal list 4, part 6) (#603)
+- **cleanup**: Remove impossible guards and repeated code in the Studio server (removal list 9) (#598)
+- **cleanup**: Remove dead lookPlan barrel, env Proxy, releaseParked, ensurePictures and dead validateFilm option (removal list 4, part 5) (#593)
+- **cleanup**: Remove redundant narration, caption and probe code (#594)
+- **cleanup**: Remove unused scene diagnostics and intake declarations (#591)
+- **cleanup**: Remove the unread vcd sampleRate and repeated language asserts (removal list 4, part 4) (#585)
+- **cleanup**: Remove integer-frame wrappers, unreachable checks and a review re-export (removal list 1, part 3) (#581)
+- **cleanup**: Remove unused trace bus methods and filters, a write-only draw field and snap edge, and a width nobody sets (removal list 3, part 5) (#579)
+- **cleanup**: Remove unread fields, unused options and a repeated selector check (removal list 1, part 2) (#576)
+- **cleanup**: Remove unread caption phrase fields, toast progress, look plan paths and redundant guards (removal list 3, part 3) (#571)
+- **cleanup**: Remove write-only drag fields, an unused preview parameter and test guards that cannot fire (removal list 4, part 3) (#567)
+- **cleanup**: Remove unused values, wrappers and repeated scene compiles (removal list 1, part 1) (#569)
+- **cleanup**: Remove unused options, fields, re-exports and unreachable branches (removal list 3, part 1) (#565)
+- **cleanup**: Remove unused farm options, write-only fields and impossible guards (removal list 4, part 2) (#564)
+- **cleanup**: Drop impossible guards, unused options and casts with no effect (removal list 2) (#563)
+- **cleanup**: Remove dead ignore rules, unread CI outputs and impossible guards (removal list 4, part 1) (#561)
+- **cleanup**: Remove unused ripple callbacks, a write-only token field and score line, and the ToolbarDivider className (removal list 3) (#560)
+- **deps-dev**: Bump eslint from 9.19.0 to 10.17.0 (#551)
+- **deps**: Bump @google/genai from 2.19.0 to 3.12.0 (#552)
+- **deps**: Bump the npm-root-minor-patch group across 1 directory with 14 updates (#550)
+- **deps**: Bump the npm-editor-minor-patch group (#547)
+- **deps**: Bump skia-safe from 0.157.0 to 0.159.0 in /native (#545)
+- **deps**: Bump the cargo-minor-patch group in /native with 3 updates (#544)
+- Remove unused editor CSS rules and redundant prelint hook
+- Add changelog generation, PR title check, project files and version alignment (#528)
+- **cleanup**: Remove unused options and write-only fields in cinema, compare and editContext (#540)
+- **cleanup**: Remove unused options, props and write-only values (removal round 1, list 3) (#538)
+- **cleanup**: Remove verified unused options and write-only fields (q1) (#498)
+- **cleanup**: Remove verified impossible-case guards and redundant casts (#491)
 - **cleanup**: Remove verified dead code, barrel re-exports, and pass-through wrappers (#489)
 - Remove Jev client, vision judge, and eval:visuals (#499)
 - Remove unused options, unread values and checks that cannot fire (#510)
@@ -329,6 +896,56 @@ This file is generated from Conventional Commit titles by `git-cliff`; do not ed
 
 ### Other Changes
 
+- Center lone Export button on Ready to go out and fill row for multi-item export states (#1101)
+- **channels**: Merge main and guard visual.cadence fallback on existing manifest fps
+- Extract Voice Booth voice following into a hook (#999)
+- Wip config and cues (#942)
+- Merge commit 'd41c72220b04679aaa2b89dbd39da627fc56b9cd' into feat/connect-agents
+- Merge commit '77236a57' into feat/connect-agents
+- Merge feat/connections-contract-additions into feat/connect-agents
+- Merge remote-tracking branch 'origin/feat/connections-contract-additions' into feat/connect-agents
+- Merge remote-tracking branch 'origin/feat/connections-contract-additions' into feat/connect-agents
+- Merge remote-tracking branch 'origin/feat/connections-contract-additions' into feat/connect-agents
+- Keep Studio's selected film when a command runs without its library (#592)
+- Merge main into fm/short-keeps-edits
+- Merge fm/rebuild-keeps-owner into fm/short-keeps-edits
+- Merge fm/rebuild-keeps-owner into fm/short-keeps-edits
+- Merge main into fm/rebuild-keeps-owner
+- Merge fm/rebuild-keeps-owner into fm/short-keeps-edits
+- Merge the repair of main (#543) into fm/rebuild-keeps-owner
+- Merge main into fm/rebuild-keeps-owner
+- Merge main into fm/rebuild-keeps-owner
+- Merge fm/rebuild-keeps-owner into fm/short-keeps-edits
+- Merge main into fm/rebuild-keeps-owner
+- Merge main (short documents) and say in them that edits stay
+- Merge main (no import circle)
+- Merge main (cut on the beat, one film guide) and fix what the trial on real films found
+- **store**: Keep edits through a design rebuild and a pipeline rerun
+- Merge remote-tracking branch 'origin/main' into soul/prompts
+- Merge remote-tracking branch 'origin/main' into soul/look
+- Merge remote-tracking branch 'origin/main' into soul/look
+- Merge remote-tracking branch 'origin/feat/channel-rules' into soul/look
+- Merge remote-tracking branch 'origin/main' into feat/channel-rules
+- Merge remote-tracking branch 'origin/feat/channel-rules' into soul/look
+- Merge remote-tracking branch 'origin/main' into feat/vision
+- Merge remote-tracking branch 'origin/main' into feat/vision
+- Merge remote-tracking branch 'origin/main' into feat/vision
+- Merge main into feat/vision (its tree is already here through feat/toolbox)
+- Merge remote-tracking branch 'origin/main' into feat/toolbox
+- Merge feat/toolbox into feat/vision
+- Merge remote-tracking branch 'origin/main' into feat/toolbox
+- Merge remote-tracking branch 'origin/main' into feat/studio-film-window
+- Merge remote-tracking branch 'origin/main' into feat/studio-film-window
+- Merge remote-tracking branch 'origin/main' into feat/studio-film-window
+- Merge main with #509 into feat/studio-film-window
+- Merge main, where #509 now is, into the Studio stack
+- Merge remote-tracking branch 'origin/main' into feat/studio-ask-claude
+- Merge remote-tracking branch 'origin/main' into feat/studio-ask-claude
+- Merge remote-tracking branch 'origin/main' into feat/studio-ask-claude
+- Merge remote-tracking branch 'origin/main' into feat/studio-ask-claude
+- Merge remote-tracking branch 'origin/main' into feat/studio-ask-claude
+- Merge main: the documents removed there stay removed
+- Refuse tracked film packages and raw long dashes, guard module boundaries, and pin a failed rebuild (#533)
 - Remove the retired Gemini 3.8 reviewer and its score requirements (#506)
 - One export gate every canvas and Cinema film must pass (#437)
 - Add Voice Booth script decks and automatic speech trimming (#432)

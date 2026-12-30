@@ -1,6 +1,6 @@
 {
   "name": "aideos",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Explainer video as data - one canvas, one camera, two aspect ratios.",
   "repository": {
     "type": "git",
