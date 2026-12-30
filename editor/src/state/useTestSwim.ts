@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TestSwimFormat, TestSwimSnapshot } from "../../../backend/filmCheck/testSwimTypes";
 import { jsonInit } from "./ask";
+import { subscribeLiveEvent } from "./liveEvents";
 
 export interface TestSwimApi {
   snapshot: TestSwimSnapshot | null;
@@ -92,28 +93,31 @@ export function useTestSwim(
     void refresh();
   }, [refresh, changeStamp]);
 
-  // Stream live updates over SSE whenever the overlay is open or a run is active.
+  // Stream live updates over the shared /api/events stream whenever the overlay is open or a run is active.
   const active = isTestSwimActive(snapshot?.phase);
   useEffect(() => {
     if (!filmId || (!open && !active)) return;
     const subFilm = filmId;
     const subFormat = format;
-    const url = `/api/test-swim/${encodeURIComponent(subFilm)}/stream?format=${subFormat}`;
-    const source = new EventSource(url);
-    const onSnapshot = (event: MessageEvent<string>) => {
+    const offSnapshot = subscribeLiveEvent("test_swim", (raw) => {
       try {
-        const data = JSON.parse(event.data) as TestSwimSnapshot;
-        if (matchesCurrent(data, subFilm, subFormat)) setSnapshot(data);
+        const data = JSON.parse(raw) as TestSwimSnapshot;
+        if (matchesCurrent(data, subFilm, subFormat)) {
+          seqRef.current += 1;
+          setSnapshot(data);
+        }
       } catch {
         // Ignore malformed frame.
       }
-    };
-    source.addEventListener("snapshot", onSnapshot as EventListener);
+    });
+    const offReconnect = subscribeLiveEvent("reconnected", () => {
+      void refresh();
+    });
     return () => {
-      source.removeEventListener("snapshot", onSnapshot as EventListener);
-      source.close();
+      offSnapshot();
+      offReconnect();
     };
-  }, [filmId, format, open, active, matchesCurrent]);
+  }, [filmId, format, open, active, matchesCurrent, refresh]);
 
   const start = useCallback(async () => {
     if (readOnly || !filmId) return;

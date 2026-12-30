@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentId, Job } from "../../../backend/agentRun/connectionTypes";
 import type { Seat, Team, Work } from "../../../backend/team/types";
 import { ask } from "./ask";
+import { subscribeLiveEvent } from "./liveEvents";
 
 /** One wish of the owner: the Lead's work, and the jobs it gave, oldest first. */
 export interface Wish {
@@ -73,13 +74,43 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
     if (local) void refusalOf(readTeam());
   }, [local, readTeam, makers]);
 
-  // The browser connects again by itself after the Studio was closed.
+  // Reads this film's current work list and receives live updates over the shared /api/events stream.
   useEffect(() => {
-    if (!film || !place) return;
-    const stream = new EventSource(`${place}/work/events`);
-    stream.onmessage = ({ data }) => setHeld({ film, work: (JSON.parse(data) as { work: Work[] }).work });
-    return () => stream.close();
-  }, [film, place]);
+    if (!local || !film || !place) return;
+    let live = true;
+    let workSeq = 0;
+    const readWork = () => {
+      const mySeq = ++workSeq;
+      void ask<{ work: Work[] }>(`${place}/work`)
+        .then(({ work }) => {
+          if (live && mySeq === workSeq) setHeld({ film, work });
+        })
+        .catch(() => {
+          // Transient offline state while Studio restarts; reconnected event refreshes once it returns.
+        });
+    };
+    const offWork = subscribeLiveEvent("team_work", (raw) => {
+      if (!live) return;
+      try {
+        const data = JSON.parse(raw) as { filmId?: string; work?: Work[] };
+        if (data.filmId === film && Array.isArray(data.work)) {
+          workSeq += 1;
+          setHeld({ film, work: data.work });
+        }
+      } catch {
+        // Ignore malformed frame.
+      }
+    });
+    const offReconnect = subscribeLiveEvent("reconnected", () => {
+      if (live) readWork();
+    });
+    readWork();
+    return () => {
+      live = false;
+      offWork();
+      offReconnect();
+    };
+  }, [local, film, place]);
 
   const wishes = useMemo<Wish[]>(() => {
     const work = held && held.film === film ? held.work : [];
