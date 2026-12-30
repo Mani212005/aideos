@@ -11,6 +11,7 @@ import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import type { Film } from "../../src/dl/schema";
 import { resolvePackageDir } from "../videoPackageLoader";
+import { readExternalEmitInputs } from "../nativeRenderer";
 import type { CinemaPreviewEngine } from "./cinemaPreview";
 import type { PreviewEngine } from "./previewEngine";
 import { sha256Hex } from "../sha256";
@@ -63,7 +64,7 @@ export function filmPicture(film: Film, rev: string, scene: string | undefined, 
     if (frame === null) return null;
     const source = resolvePackageDir(film.id);
     const ofFilm = path.join(os.tmpdir(), "aideos-film-pictures", digest(source));
-    const version = digest(`${rev}\n${packageStamp(source)}`);
+    const version = digest(`${rev}\n${packageStamp(source)}\n${JSON.stringify(readExternalEmitInputs(film))}`);
     const file = path.join(ofFilm, version, `${frame}.jpg`);
     if (fs.existsSync(file)) return fs.readFileSync(file);
     if (deps.abandoned?.()) return null;

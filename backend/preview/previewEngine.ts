@@ -14,7 +14,7 @@ import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
 import { ensureRetimedAudio } from "../audioRetime";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
-import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
+import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, readExternalEmitInputs, stageRenderPackage, type ExternalEmitInputs } from "../nativeRenderer";
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
 import { getAudioLibraryCacheDir, getVideosDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { createPreviewWorker, PreviewWorkerRefusal, type PreviewWorker } from "./previewWorker";
@@ -235,7 +235,9 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   const binary = options.binary ?? nativeRendererBinary();
   const worker = options.worker ?? createPreviewWorker(binary);
   const audioWorker = options.audioWorker ?? options.worker ?? createPreviewWorker(binary, spawnAudioPreviewWorker);
-  const emit = options.emit ?? ((film: Film, format: NativeFormat) => emitFilmIr(film, format, binary));
+  const emit = options.emit
+    ? (film: Film, format: NativeFormat, _external: ExternalEmitInputs) => options.emit!(film, format)
+    : (film: Film, format: NativeFormat, external: ExternalEmitInputs) => emitFilmIr(film, format, binary, { external });
   const ffmpeg = options.ffmpeg ?? "ffmpeg";
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-preview-"));
   const sessions = new Map<string, Session>();
@@ -295,7 +297,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   };
 
   // Emits, stages and loads a film in one format.
-  const open = async (baseId: string, film: Film, format: NativeFormat, refresh: string | null): Promise<PreviewSessionInfo> => {
+  const open = async (baseId: string, film: Film, format: NativeFormat, refresh: string | null, external: ExternalEmitInputs): Promise<PreviewSessionInfo> => {
     const problem = nativeBinaryProblem(binary);
     if (problem) return { supported: false, kind: "unavailable", reasons: [problem] };
     const sceneFiles = sceneSourceFiles(film);
@@ -307,11 +309,11 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     let sources: string[];
     let stamp: string;
     try {
-      // The emitted IR of the film as shown is reused across refreshes while its files are unchanged.
-      const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh });
+      // The emitted IR of the film as shown is reused across refreshes while its files and external inputs are unchanged.
+      const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh, external });
       let whole = emittedFilms.get(filmKey);
       if (!whole || stampOf(whole.sources) !== whole.stamp) {
-        const result = emit(film, format);
+        const result = emit(film, format, external);
         const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
         // A retimed copy the film plays is written once, where the emitter reads it, as the export's render job does first.
         if (files.some((file) => !fs.existsSync(file) && inside(RETIMED_AUDIO_DIR, path.resolve(file)))) ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
@@ -371,10 +373,11 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   };
 
   return {
-    /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed, and a file of the film changed on disk opens a new session. */
+    /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed, and a changed file or external input (such as a channel handle) opens a new session. */
     openSession(film: Film, format: NativeFormat, opts: { refresh?: string } = {}): Promise<PreviewSessionInfo> {
       if (closed) return Promise.reject(new Error("the preview engine was closed"));
-      const baseId = keyOf({ v: SESSION_VERSION, film, format, refresh: opts.refresh ?? null });
+      const external = readExternalEmitInputs(film);
+      const baseId = keyOf({ v: SESSION_VERSION, film, format, refresh: opts.refresh ?? null, external });
       const knownId = latest.get(baseId);
       const staged = knownId ? sessions.get(knownId) : undefined;
       if (staged?.info && stampOf(staged.sources) === staged.stamp) {
@@ -383,7 +386,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       }
       let running = opening.get(baseId);
       if (!running) {
-        running = open(baseId, film, format, opts.refresh ?? null).finally(() => opening.delete(baseId));
+        running = open(baseId, film, format, opts.refresh ?? null, external).finally(() => opening.delete(baseId));
         opening.set(baseId, running);
       }
       return running;
