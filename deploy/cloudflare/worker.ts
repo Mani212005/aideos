@@ -13,8 +13,8 @@ const BACKEND_ORIGIN = "https://aideos-backend.onrender.com";
 const BACKEND_PATH = /^\/(?:(?:api|videos|\.tmp_audio)|examples\/[^/]+\/visuals)(?:\/|$)/;
 /** Page addresses of the Studio. Every other page address belongs to the front page. */
 const STUDIO_PATH = /^\/studio(?:\/|$)/;
-/** Built files. A missing one is a 404: a page in its place would run as a broken script. */
-const FILE_PATH = /^\/(?:assets\/|favicon\.ico$|robots\.txt$)/;
+/** Built files. A missing one is a 404: a page in its place would run as a broken script or picture. */
+const FILE_PATH = /^\/assets\/|\/[^/]+\.[a-z0-9]{1,8}$/i;
 /** Built MP4 assets routed through the Worker so Range seeking works on hosts whose asset store answers only 200. */
 const MP4_ASSET_PATH = /^\/assets\/.+\.mp4$/;
 
