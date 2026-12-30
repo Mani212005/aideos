@@ -191,6 +191,24 @@ function findPhraseTiming(
   );
 }
 
+// Describes a cue reference in plain words for resolution errors.
+function describeCue(cue: CueRef): string {
+  switch (cue.kind) {
+    case "time":
+      return `time ${cue.sec}s`;
+    case "beat":
+      return `beat ${cue.beat}`;
+    case "word":
+      return `word "${cue.word}"`;
+    case "phrase":
+      return `phrase "${cue.phrase}"`;
+    case "shotStart":
+    case "shotEnd":
+    case "afterShot":
+      return `${cue.kind} "${cue.shotId}"`;
+  }
+}
+
 // Resolves a single CueRef into seconds, consulting already-resolved shot boundaries when needed.
 function resolveCueSeconds(
   cue: CueRef,
@@ -284,7 +302,10 @@ export function resolveCinemaTimeline(
 
   for (const shot of manifest.shots) {
     if (!shotStarts.has(shot.id)) {
-      throw new Error(`Could not resolve startCue for shot "${shot.id}" (possible circular shot reference).`);
+      throw new Error(`Could not resolve startCue (${describeCue(shot.startCue)}) for shot "${shot.id}" (missing or circular shot reference).`);
+    }
+    if (shot.endCue && !shotEnds.has(shot.id)) {
+      throw new Error(`Could not resolve endCue (${describeCue(shot.endCue)}) for shot "${shot.id}" (missing or circular shot reference).`);
     }
   }
 

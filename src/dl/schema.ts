@@ -63,38 +63,46 @@ export const edgeSchema = z.object({
 /** Video file endings accepted by a full-screen `AnalogyInset` clip block. */
 export const FOOTAGE_VIDEO_SRC_RE = /\.(mp4|webm|mov)$/i;
 
+/** Required text that cannot be empty or only white space. */
+const nonBlankString = (max: number, label = "text") =>
+  z.string().min(1).max(max).refine((value) => value.trim().length > 0, { message: `${label} cannot be blank` });
+
+/** Optional text that may be omitted or empty, but never only white space. */
+const optionalNonBlankString = (max: number, label = "text") =>
+  z.string().max(max).refine((value) => value === "" || value.trim().length > 0, { message: `${label} cannot be only white space` }).optional();
+
 export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("Kicker"),
-    text: z.string().min(1).max(48),
+    text: nonBlankString(48, "Kicker text"),
   }),
   z.object({
     c: z.literal("TextReveal"),
-    text: z.string().min(1).max(180),
+    text: nonBlankString(180, "TextReveal text"),
     size: z.enum(["display", "headline", "subhead"]).default("headline"),
     /** The one word carrying accent. Underlines itself as it lands. */
     accentWord: z.string().max(40).optional(),
   }),
   z.object({
     c: z.literal("Body"),
-    text: z.string().min(1).max(340),
+    text: nonBlankString(340, "Body text"),
   }),
   z.object({
     c: z.literal("Math"),
     /** Set in italic serif. Wrap a token in *stars* to accent it. */
-    text: z.string().min(1).max(90),
+    text: nonBlankString(90, "Math text"),
   }),
   z.object({
     c: z.literal("StatCounter"),
     to: z.number(),
-    label: z.string().min(1).max(44),
+    label: nonBlankString(44, "StatCounter label"),
     format: z.enum(["plain", "compact"]).default("plain"),
     suffix: z.string().max(10).optional(),
   }),
   z.object({
     c: z.literal("ProgressBar"),
     value: z.number().min(0).max(1),
-    label: z.string().max(44).optional(),
+    label: optionalNonBlankString(44, "ProgressBar label"),
     /** Segmented for long-form, continuous for reels. */
     chapters: z.number().int().min(2).max(12).optional(),
   }),
@@ -108,7 +116,13 @@ export const blockSchema = z.discriminatedUnion("c", [
   }),
   z.object({
     c: z.literal("MatrixGrid"),
-    values: z.array(z.array(z.number().min(0).max(1)).min(2).max(10)).min(2).max(8),
+    values: z
+      .array(z.array(z.number().min(0).max(1)).min(2).max(10))
+      .min(2)
+      .max(8)
+      .refine((rows) => rows.every((row) => row.length === rows[0].length), {
+        message: "every row in MatrixGrid must have the same number of columns",
+      }),
     rowLabel: z.string().max(18).optional(),
     colLabel: z.string().max(18).optional(),
     valueLabel: z.string().max(18).optional(),
@@ -120,21 +134,21 @@ export const blockSchema = z.discriminatedUnion("c", [
     /** Use `___` to mark the blank being predicted. */
     prompt: z.string().max(80).optional(),
     items: z
-      .array(z.object({ label: z.string().min(1).max(16), p: z.number().min(0).max(1) }))
+      .array(z.object({ label: nonBlankString(16, "Distribution label"), p: z.number().min(0).max(1) }))
       .min(2)
       .max(6),
     note: z.string().max(60).optional(),
   }),
   z.object({
     c: z.literal("TokenStrip"),
-    tokens: z.array(z.string().min(1).max(14)).min(3).max(16),
+    tokens: z.array(nonBlankString(14, "TokenStrip token")).min(3).max(16),
     /** Indices already computed. The rest light up one by one. */
     lit: z.array(z.number().int().min(0)).default([]),
     caption: z.string().max(60).optional(),
   }).strict(),
   z.object({
     c: z.literal("AttentionArcs"),
-    tokens: z.array(z.string().min(1).max(14)).min(3).max(9),
+    tokens: z.array(nonBlankString(14, "AttentionArcs token")).min(3).max(9),
     /** Index of the token doing the looking. */
     focus: z.number().int().min(0),
     /** Indices it looks back at, strongest first. */
@@ -171,21 +185,22 @@ export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("ScaleBar"),
     /** Log-spaced tick labels, e.g. ["1M", "1B", "100B", "1T"]. */
-    ticks: z.array(z.string().min(1).max(8)).min(2).max(6),
+    ticks: z.array(nonBlankString(8, "ScaleBar tick")).min(2).max(6),
     value: z.number().min(0).max(1),
     label: z.string().max(20).optional(),
   }),
   z.object({
     c: z.literal("AnalogyInset"),
-    caption: z.string().min(1).max(80),
+    caption: nonBlankString(80, "AnalogyInset caption"),
     /** Video clip path (`.mp4`, `.webm`, `.mov`). For a still picture, use `imagery/exhibit`. */
     src: z
-      .string()
+      .string({
+        error: "AnalogyInset requires a video clip src (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
+      })
       .regex(
         FOOTAGE_VIDEO_SRC_RE,
         "AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
-      )
-      .optional(),
+      ),
     /** Full-screen video hero plate; non-hero picture insets are retired. */
     fullScreenHero: z.literal(true, {
       error: "AnalogyInset only supports fullScreenHero: true video clips; for a still picture use imagery/exhibit",
@@ -193,21 +208,21 @@ export const blockSchema = z.discriminatedUnion("c", [
   }),
   z.object({
     c: z.literal("Card"),
-    title: z.string().min(1).max(30),
-    body: z.string().max(80).optional(),
-    tag: z.string().max(30).optional(),
+    title: nonBlankString(30, "Card title"),
+    body: optionalNonBlankString(80, "Card body"),
+    tag: optionalNonBlankString(30, "Card tag"),
     state: z.enum(["idle", "active"]).default("idle"),
   }),
   z.object({ c: z.literal("Divider") }),
   z.object({
     c: z.literal("IconLabel"),
-    text: z.string().min(1).max(60),
+    text: nonBlankString(60, "IconLabel text"),
   }),
   z.object({
     c: z.literal("CodeBlock"),
-    code: z.string().min(1).max(300),
-    language: z.string().max(20).optional(),
-    caption: z.string().max(60).optional(),
+    code: nonBlankString(300, "CodeBlock code"),
+    language: optionalNonBlankString(20, "CodeBlock language"),
+    caption: optionalNonBlankString(60, "CodeBlock caption"),
   }),
 ]);
 
@@ -292,7 +307,58 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return next === shot ? raw : next;
 }
 
-// Applies the single legacy film normalizer (film-level fields, theme, and every shot) for paths that read film.json unparsed.
+// Strips retired `continuity` from a scene asset's tracks so older films open and draw identically.
+function stripLegacyAssetTrackFields(asset: unknown): unknown {
+  if (!asset || typeof asset !== "object" || Array.isArray(asset)) return asset;
+  const obj = asset as Record<string, unknown>;
+  if (!Array.isArray(obj.tracks)) return asset;
+  let changed = false;
+  const tracks = obj.tracks.map((track) => {
+    if (!track || typeof track !== "object" || Array.isArray(track)) return track;
+    const cleaned = omitKeys(track as Record<string, unknown>, ["continuity"]);
+    if (cleaned !== track) changed = true;
+    return cleaned;
+  });
+  return changed ? { ...obj, tracks } : asset;
+}
+
+// Strips retired track fields from a scene's background and props.
+function stripLegacySceneFields(scene: unknown): unknown {
+  if (!scene || typeof scene !== "object" || Array.isArray(scene)) return scene;
+  const obj = scene as Record<string, unknown>;
+  let next = obj;
+  if (obj.background !== undefined) {
+    const background = stripLegacyAssetTrackFields(obj.background);
+    if (background !== obj.background) next = next === obj ? { ...obj, background } : { ...next, background };
+  }
+  if (Array.isArray(obj.props)) {
+    const props = obj.props.map(stripLegacyAssetTrackFields);
+    if (!props.every((prop, i) => prop === (obj.props as unknown[])[i])) {
+      next = next === obj ? { ...obj, props } : { ...next, props };
+    }
+  }
+  return next === obj ? scene : next;
+}
+
+// Strips retired beatTiming.format and beatTiming.cuts[].offMs so older films open and undo identically.
+function stripLegacyBeatTiming(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  let next = omitKeys(obj, ["format"]);
+  if (Array.isArray(obj.cuts)) {
+    let cutsChanged = false;
+    const cuts = obj.cuts.map((cut) => {
+      if (!cut || typeof cut !== "object" || Array.isArray(cut)) return cut;
+      const cleaned = omitKeys(cut as Record<string, unknown>, ["offMs"]);
+      if (cleaned !== cut) cutsChanged = true;
+      return cleaned;
+    });
+    if (cutsChanged) next = next === obj ? { ...obj, cuts } : { ...next, cuts };
+  }
+  return next === obj ? raw : next;
+}
+
+// Applies the single legacy film normalizer (film-level fields, theme, scene tracks, beatTiming, and every shot) for paths that read film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const film = raw as Record<string, unknown>;
@@ -300,6 +366,14 @@ export function dropLegacyFilmBlocks<T>(raw: T): T {
   const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
   if (nextTheme !== film.theme) {
     next = next === film ? { ...film, theme: nextTheme } : { ...next, theme: nextTheme };
+  }
+  const nextScene = film.scene !== undefined ? stripLegacySceneFields(film.scene) : film.scene;
+  if (nextScene !== film.scene) {
+    next = next === film ? { ...film, scene: nextScene } : { ...next, scene: nextScene };
+  }
+  const nextBeatTiming = film.beatTiming !== undefined ? stripLegacyBeatTiming(film.beatTiming) : film.beatTiming;
+  if (nextBeatTiming !== film.beatTiming) {
+    next = next === film ? { ...film, beatTiming: nextBeatTiming } : { ...next, beatTiming: nextBeatTiming };
   }
   if (Array.isArray(film.shots)) {
     const shots = film.shots.map(dropLegacyBlocks);
@@ -601,22 +675,22 @@ export const soundtrackSchema = z.object({
 });
 
 /**
- * What "cut on the beat" did to a film: how every cut sits on its beat, and every value it changed with what it was, so
+ * What "cut on the beat" did to a film: why any cut stayed off the beat, and every value it changed with what it was, so
  * switching the option off gives back the same film. `at` is the address of the value; `was` is null when it did not exist.
  */
-export const beatTimingSchema = z.strictObject({
-  format: z.enum(["long", "reel"]),
-  cuts: z.array(z.strictObject({
-    shot: z.string(),
-    /** Distance from the nearest beat in milliseconds (negative: before it), or null where the music plays no steady beat. */
-    offMs: z.number().nullable(),
-    /** Why the cut is not on a beat; absent when it is. */
-    why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
-  })),
-  changed: z.array(z.strictObject({ at: z.string(), was: z.number().nullable(), now: z.number() })),
-  /** The caption setting before the captions were tied to the voice (null when it was absent), and the sha256 of what was written, so later caption edits are kept. */
-  captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
-});
+export const beatTimingSchema = z.preprocess(
+  stripLegacyBeatTiming,
+  z.strictObject({
+    cuts: z.array(z.strictObject({
+      shot: z.string(),
+      /** Why the cut is not on a beat; absent when it is. */
+      why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
+    })),
+    changed: z.array(z.strictObject({ at: z.string(), was: z.number().nullable(), now: z.number() })),
+    /** The caption setting before the captions were tied to the voice (null when it was absent), and the sha256 of what was written, so later caption edits are kept. */
+    captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
+  }),
+);
 export type BeatTiming = z.infer<typeof beatTimingSchema>;
 
 /**

@@ -302,7 +302,7 @@ export async function applyCinemaBeatTiming(params: {
     cuts: distances.map(({ shot, offMs }, i) => {
       const { reason } = result.plan.cuts[i];
       const onBeat = offMs !== null && Math.abs(offMs) <= limit;
-      return { shot, offMs, ...(onBeat ? {} : { why: reason ?? "no-beat" }) };
+      return { shot, ...(onBeat ? {} : { why: reason ?? "no-beat" }) };
     }),
     changed: result.moved.changed,
   };
@@ -356,7 +356,6 @@ export async function applyBeatTimingToCinemaFilm(
   if (!timed.beatTiming) return plain;
   const slot = format === "reel" ? "reelManifest" : "manifest";
   const record: BeatTiming = {
-    format,
     cuts: timed.beatTiming.cuts,
     changed: timed.beatTiming.changed.map((entry) => ({ ...entry, at: `cinema/${slot}/${entry.at}` })),
   };

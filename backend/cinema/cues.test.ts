@@ -155,3 +155,20 @@ test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject) are stri
   assert.deepEqual(parsed.claims, manifest.claims);
   assert.deepEqual(resolveCinemaTimeline(parsed, words), resolveCinemaTimeline(manifest, words));
 });
+
+test("rejects an unresolved shot endCue naming both the shot and the cue", () => {
+  const broken = parseCinemaManifest({
+    schema: "aideos.cinema/1",
+    id: "probe",
+    title: "Probe",
+    scene: "cartridge-swap",
+    shots: [
+      { id: "a", ground: "ink", startCue: { kind: "time", sec: 0 }, endCue: { kind: "shotEnd", shotId: "missing" } },
+      { id: "b", ground: "cream", startCue: { kind: "time", sec: 2 }, endCue: { kind: "time", sec: 4 } },
+    ],
+  });
+  assert.throws(
+    () => resolveCinemaTimeline(broken, []),
+    /Could not resolve endCue \(shotEnd "missing"\) for shot "a"/,
+  );
+});

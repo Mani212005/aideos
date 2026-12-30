@@ -48,7 +48,41 @@ const title = z.strictObject({
   fromFrame: frame, toFrame: frame,
   x: fraction, y: fraction, size: fraction.gt(0), color,
   glyphTracks: z.array(glyphTrackSchema).min(1),
-}).refine(t => t.toFrame > t.fromFrame, "a title must end after it starts");
+}).superRefine((t, ctx) => {
+  if (t.toFrame <= t.fromFrame) {
+    ctx.addIssue({ code: "custom", path: ["toFrame"], message: "a title must end after it starts" });
+  }
+  t.glyphTracks.forEach((track, trackIndex) => {
+    const keys = track.keyframes;
+    keys.forEach((kf, keyIndex) => {
+      const keyPath = ["glyphTracks", trackIndex, "keyframes", keyIndex];
+      if (keyIndex > 0 && kf.frame <= keys[keyIndex - 1].frame) {
+        ctx.addIssue({ code: "custom", path: [...keyPath, "frame"], message: "keyframe frames must strictly increase" });
+      }
+      if (kf.frame < t.fromFrame || kf.frame > t.toFrame) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...keyPath, "frame"],
+          message: `keyframe frame ${kf.frame} must lie inside the title's time [${t.fromFrame}, ${t.toFrame}]`,
+        });
+      }
+      if (keyIndex < keys.length - 1 && kf.ease === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...keyPath, "ease"],
+          message: "every keyframe except the last must set an ease",
+        });
+      }
+      if (keyIndex === keys.length - 1 && kf.ease !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...keyPath, "ease"],
+          message: "the last keyframe must not set an ease",
+        });
+      }
+    });
+  });
+});
 
 export const stageEffectsSchema = z.strictObject({
   shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
