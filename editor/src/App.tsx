@@ -19,7 +19,7 @@ import { UndoWindow } from "./components/shell/UndoWindow";
 import { StudioPath } from "./components/shell/StudioPath";
 import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
-import { Connect } from "./components/team/Connect";
+import { FishTank } from "./components/team/FishTank";
 import { FilmChat } from "./components/chat/FilmChat";
 import { formatTimecode } from "./utils/time";
 import { VoiceBoothModal } from "./components/VoiceBoothModal";
@@ -33,7 +33,6 @@ import { useStudioMakers } from "./state/useStudioMakers";
 import { openFrontPage, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
-import { WhoDoesWhat } from "./components/team/WhoDoesWhat";
 import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 import { previewAccent, withAccent } from "../../src/projectTheme";
@@ -130,8 +129,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const {
     agent, makers, chat, team, maker, chatFilmId, chatHidden, showChat,
     waitingScript, atWork, pictureVersion, changed, readyWords, setReadyWords,
-    agentSheetOpen, setAgentSheetOpen, connecting, setConnecting, setLater, firstStart,
-    choosingTeam, setChoosingTeam,
+    agentSheetOpen, setAgentSheetOpen, tank, openTank, closeTank, setTankMode, startWho, setStartWho,
+    setLater, firstStart,
   } = studioMakers;
   const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
@@ -187,7 +186,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               onOpen: () => {
                 if (readOnly) setAgentSheetOpen(true);
                 else if (inFilm) showChat(true);
-                else setConnecting(true);
+                else openTank();
               },
             }}
             exportJob={exportJob.job}
@@ -228,12 +227,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 onWatch={watchFrom}
                 onUndo={undo.askMessage}
                 team={team}
-                onTeam={() => setChoosingTeam(true)}
+                onOpenTank={openTank}
                 onUndoWork={undo.askWork}
                 onWords={() => setStage("cut")}
                 onExport={() => setStage("review")}
                 onRecord={openBooth}
-                onSettings={() => setConnecting(true)}
                 onClose={() => showChat(false)}
               />
             ) : null}
@@ -312,8 +310,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         openId={film.id}
                         onOpen={(id) => void openFilm(id)}
                         agent={seat ? name : null}
-                        one={seat && { seat, trouble, connections: makers.connections ?? [], onSeat: agent.choose, onConnect: () => setConnecting(true) }}
-                        onTeam={() => setChoosingTeam(true)}
+                        who={startWho}
+                        seat={seat}
+                        trouble={trouble}
+                        connections={makers.connections ?? []}
+                        onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
                         onStarted={async (newFilm, forTeam) => {
                           if (!(await project.registerFilm(newFilm))) return false;
                           const refused = forTeam === null ? null : await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
@@ -355,25 +356,32 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             onNotify={notify}
           />
 
-          {connecting || firstStart ? (
-            <Connect
+          {tank || firstStart ? (
+            <FishTank
+              key={firstStart && !tank ? "first" : tank?.step ?? "team"}
+              initialStep={tank?.step ?? "makers"}
+              first={firstStart && !tank}
+              mode={tank?.mode ?? startWho}
+              canSwitchMode={tank?.canSwitchMode ?? true}
+              onMode={setTankMode}
+              team={team.team}
+              soloSeat={seat}
               connections={makers.connections}
-              problem={makers.problem}
-              first={firstStart && !connecting}
-              onEnable={(id, enabled) => void makers.enable(id, enabled)}
-              onAuthMode={(id, authMode) => void makers.payWith(id, authMode)}
-              onSignIn={(id) => void makers.signIn(id)}
-              onStopSignIn={(id) => void makers.stopSignIn(id)}
-              onCheck={(id) => void makers.check(id)}
-              aside={connecting
-                ? <Button tone="ghost" size="md" className="-ml-4" onClick={() => { setConnecting(false); setAgentSheetOpen(true); }}>What they did</Button>
-                : <Button tone="ghost" size="md" className="-ml-4" onClick={() => setLater(true)}>Later</Button>}
-              onDone={() => { if (connecting) setConnecting(false); else void makers.start(); }}
+              connectionProblem={makers.problem}
+              onTeamSeat={team.seat}
+              onSoloSeat={agent.choose}
+              makerActions={{
+                onEnable: (id, enabled) => void makers.enable(id, enabled),
+                onAuthMode: (id, authMode) => void makers.payWith(id, authMode),
+                onSignIn: (id) => void makers.signIn(id),
+                onStopSignIn: (id) => void makers.stopSignIn(id),
+                onCheck: (id) => void makers.check(id),
+              }}
+              onFirstStart={makers.start}
+              onLater={() => setLater(true)}
+              onActivity={() => setAgentSheetOpen(true)}
+              onClose={closeTank}
             />
-          ) : null}
-
-          {choosingTeam && team.team ? (
-            <WhoDoesWhat team={team.team} connections={makers.connections ?? []} onSeat={team.seat} onConnect={() => { setChoosingTeam(false); setConnecting(true); }} onClose={() => setChoosingTeam(false)} />
           ) : null}
 
           <UndoWindow undo={undo} />

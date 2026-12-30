@@ -10,7 +10,7 @@ import { runFailureHint, type RunAgent } from "./agents";
 import { claudeChatDriver } from "./claudeChatDriver";
 import { codexChatDriver } from "./codexChatDriver";
 import { connectionManager } from "./connections";
-import type { AgentAlternative } from "./connectionTypes";
+import { effortForRun, type AgentAlternative } from "./connectionTypes";
 import type { AgentDriver, DriverRunOptions, RunEvent, RunOutcome } from "./driver";
 import { acpLaunchFor } from "./launchTable";
 import { oneShotDriver } from "./oneShotDriver";
@@ -42,7 +42,9 @@ export async function runSeat(options: SeatRunOptions, onEvent: (event: RunEvent
     if (note) onNote(note);
   }
   const claudeAuthMode = agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
-  const ran: RunOutcome = await driver.run({ ...turn, ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
+  // For Claude, a saved seat without an effort shows Anthropic's documented default for that model; send that exact level so display and run never disagree.
+  const resolvedEffort = effortForRun(agent, turn.model, turn.effort, agent === "claude" ? connectionManager().cachedModels("claude") : []);
+  const ran: RunOutcome = await driver.run({ ...turn, ...(resolvedEffort ? { effort: resolvedEffort } : {}), ...(claudeAuthMode ? { claudeAuthMode } : {}) }, onEvent, signal);
   const cancelled = signal.aborted;
   const ok = ran.ok && !cancelled;
   if (!cancelled) {

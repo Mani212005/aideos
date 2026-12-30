@@ -62,6 +62,12 @@
   --nb-fish-skin: #ee9430;
   --nb-fish-dark: #1c1716;
   --nb-fish-glint: #ffffff;
+  /* Job accent colours for the Fish Tank (amber, sky, rose, mint, lavender). */
+  --nb-fish-lead: #d97a2b;
+  --nb-fish-script: #2e8fd6;
+  --nb-fish-pictures: #d94d8c;
+  --nb-fish-flow: #259e6d;
+  --nb-fish-review: #8a5cd6;
 
   --nb-space-1: 4px;
   --nb-space-2: 8px;
@@ -127,6 +133,11 @@
   --nb-music: #b5e6cf;
   --nb-glass: radial-gradient(circle, transparent 40%, color-mix(in srgb, var(--terracotta-light) 30%, transparent) 100%);
   --nb-bubble: color-mix(in srgb, var(--terracotta-light) 65%, transparent);
+  --nb-fish-lead: #ffb260;
+  --nb-fish-script: #72c8ff;
+  --nb-fish-pictures: #ff87bb;
+  --nb-fish-flow: #66e2ad;
+  --nb-fish-review: #c7a0ff;
 }
 
 @media (max-width: 1160px) {

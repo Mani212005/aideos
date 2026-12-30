@@ -1,0 +1,384 @@
+/**
+ * File Description: Pure model-list, short-name, thinking-depth and attention-count rules for the Fish Tank window. Every rule is deterministic, table-free and browser-safe so the UI and tests share one source of truth.
+ * Inputs and outputs: connections, models and seats -> unique short names, first-3 model choices, real thinking levels and one consistent attention count.
+ * Used by: editor/src/components/team/{FishTank,FishTankGrid,FishEditor,MakersGrid,TeamButton}.tsx, editor/src/components/team/teamWords.ts, backend/team/teamModels.test.ts.
+ */
+
+import {
+  CONNECTION_LABEL,
+  defaultEffortFor,
+  effortsFor,
+  MAKERS_OWN,
+  nearestEffort,
+  type AgentId,
+  type Connection,
+  type ConnectionModel,
+} from "../../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../../../../backend/team/types";
+
+/** Maximum number of featured model bubbles shown before "All N models". */
+const FEATURED_MODEL_COUNT = 3;
+/** Maximum readable length before compacting a "LongWord (Variant)" display name. */
+const COMPACT_PAREN_MIN_LEN = 16;
+
+// Strips the maker's own name when it repeats at the start of a model name (e.g. "Gemini Neon" -> "Neon").
+function stripMakerPrefix(name: string, makerName: string): string {
+  const prefix = `${makerName} `;
+  return name.toLowerCase().startsWith(prefix.toLowerCase()) ? name.slice(prefix.length).trim() : name.trim();
+}
+
+// Strips leading provider slash paths (e.g. "DeepSeek / DeepSeek V4 Pro" -> "V4 Pro").
+function stripProviderPath(name: string): string {
+  const parts = name.split("/").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return name;
+  const leaf = parts[parts.length - 1];
+  const vendor = parts[parts.length - 2];
+  if (vendor && leaf.toLowerCase().startsWith(`${vendor.toLowerCase()} `) && leaf.length > vendor.length + 1) {
+    return leaf.slice(vendor.length + 1).trim();
+  }
+  return leaf;
+}
+
+// Strips trailing date or build stamps such as " 1214", "-20251001" or " (20250219)" when a clear name remains.
+function stripBuildStamp(name: string): string {
+  let out = name.replace(/\s*\(\d{8}\)$/, "").replace(/[-\s]\d{8}$/, "").trim();
+  const four = /^(.+\S)\s+(\d{4})$/.exec(out);
+  if (four) {
+    const [, head, digits] = four;
+    const num = Number(digits);
+    const month = Number(digits.slice(0, 2));
+    const day = Number(digits.slice(2, 4));
+    const isStamp = (month >= 1 && month <= 12 && day >= 1 && day <= 31) || (num >= 2020 && num <= 2039);
+    if (isStamp && head.length >= 3) out = head.trim();
+  }
+  return out || name;
+}
+
+// Compacts long "LongWord (Variant)" labels (e.g. "Orchestrator (Neon)" -> "Neon · Orch.") without a lookup table.
+function compactParenthetical(name: string): string {
+  if (name.length <= COMPACT_PAREN_MIN_LEN) return name;
+  const match = /^([A-Za-z]{7,})\s*\(([^)]+)\)$/.exec(name);
+  if (!match) return name;
+  const [, word, inner] = match;
+  return `${inner.trim()} \u00b7 ${word.slice(0, 4)}.`;
+}
+
+// Produces a single model's shortest candidate at the requested detail level (0 = shortest, 3 = full without maker prefix).
+function shortAtLevel(full: string, makerName: string, level: 0 | 1 | 2 | 3): string {
+  const withoutMaker = stripMakerPrefix(full, makerName);
+  if (level === 3) return withoutMaker || full;
+  if (level === 2) return compactParenthetical(withoutMaker) || withoutMaker;
+  const withoutPath = stripProviderPath(withoutMaker);
+  if (level === 1) return compactParenthetical(withoutPath) || withoutPath;
+  const withoutStamp = stripBuildStamp(withoutPath);
+  return compactParenthetical(withoutStamp) || withoutStamp;
+}
+
+/**
+ * Computes short display names for a maker's models using a table-free rule.
+ * Colliding models step back up in detail (build stamp, provider path, full name, then id suffix) so two models never share one short name.
+ */
+export function shortModelNames(models: readonly Pick<ConnectionModel, "id" | "name">[], makerName: string): Map<string, string> {
+  const chosen = new Map<string, string>();
+  for (const model of models) {
+    chosen.set(model.id, shortAtLevel(model.name, makerName, 0));
+  }
+  for (const nextLevel of [1, 2, 3] as const) {
+    const groups = new Map<string, Array<Pick<ConnectionModel, "id" | "name">>>();
+    for (const model of models) {
+      const key = (chosen.get(model.id) ?? "").toLowerCase();
+      const list = groups.get(key) ?? [];
+      list.push(model);
+      groups.set(key, list);
+    }
+    for (const colliding of groups.values()) {
+      if (colliding.length < 2) continue;
+      for (const model of colliding) {
+        chosen.set(model.id, shortAtLevel(model.name, makerName, nextLevel));
+      }
+    }
+  }
+  // Final tie-breaker when two entries share an identical display name: append the distinguishing part of the id.
+  const finalGroups = new Map<string, Array<Pick<ConnectionModel, "id" | "name">>>();
+  for (const model of models) {
+    const key = (chosen.get(model.id) ?? "").toLowerCase();
+    const list = finalGroups.get(key) ?? [];
+    list.push(model);
+    finalGroups.set(key, list);
+  }
+  for (const colliding of finalGroups.values()) {
+    if (colliding.length < 2) continue;
+    for (const model of colliding) {
+      const suffix = model.id.split("/").pop() ?? model.id;
+      chosen.set(model.id, `${chosen.get(model.id)} (${suffix})`);
+    }
+  }
+  return chosen;
+}
+
+/** Short display name for a single model, disambiguated against its maker's sibling models when provided. */
+export function shortModelName(full: string, makerName: string, siblings?: readonly Pick<ConnectionModel, "id" | "name">[], modelId?: string): string {
+  if (siblings && siblings.length > 0 && modelId) {
+    const map = shortModelNames(siblings, makerName);
+    const hit = map.get(modelId);
+    if (hit) return hit;
+  }
+  return shortAtLevel(full, makerName, 0);
+}
+
+/** A model option prepared for the Fish Tank picker. */
+export interface ModelChoice {
+  id: string;
+  fullName: string;
+  shortName: string;
+  efforts: string[];
+  defaultEffort?: string;
+  older?: true;
+  custom?: true;
+}
+
+/**
+ * Splits a maker's models into the featured first three (the one currently in use, then the newest non-older models)
+ * and the complete list behind "All N models" (where older models live).
+ */
+export function modelChoicesFor(maker: Connection, currentModelId?: string): { featured: ModelChoice[]; all: ModelChoice[]; hasMore: boolean } {
+  const realModels = maker.models.filter((model) => model.id !== MAKERS_OWN);
+  const customEntry: ConnectionModel | null =
+    currentModelId && !realModels.some((model) => model.id === currentModelId)
+      ? { id: currentModelId, name: currentModelId, efforts: [] }
+      : null;
+  const combined = customEntry ? [customEntry, ...realModels] : realModels;
+  const shorts = shortModelNames(combined, maker.name);
+
+  const toChoice = (model: ConnectionModel, custom = false): ModelChoice => ({
+    id: model.id,
+    fullName: stripMakerPrefix(model.name, maker.name) || model.name,
+    shortName: shorts.get(model.id) ?? shortAtLevel(model.name, maker.name, 0),
+    efforts: model.efforts,
+    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+    ...(model.older ? { older: true as const } : {}),
+    ...(custom ? { custom: true as const } : {}),
+  });
+
+  const all = combined.map((model) => toChoice(model, customEntry !== null && model.id === customEntry.id));
+  const featured: ModelChoice[] = [];
+  const seen = new Set<string>();
+  const add = (choice: ModelChoice | undefined) => {
+    if (!choice || seen.has(choice.id) || featured.length >= FEATURED_MODEL_COUNT) return;
+    seen.add(choice.id);
+    featured.push(choice);
+  };
+
+  // 1. The model currently in use on this fish always appears first (even if older or custom).
+  if (currentModelId) add(all.find((choice) => choice.id === currentModelId));
+  else {
+    const usual = maker.models.find((model) => model.usual && model.id !== MAKERS_OWN);
+    if (usual) add(all.find((choice) => choice.id === usual.id));
+  }
+  // 2. Fill up to 3 from newest non-older models in the maker's listed order.
+  for (const choice of all) {
+    if (featured.length >= FEATURED_MODEL_COUNT) break;
+    if (!choice.older) add(choice);
+  }
+  // 3. Only if a maker lists exclusively older models, show up to 3 so the tank is never empty.
+  if (featured.length === 0) {
+    for (const choice of all.slice(0, FEATURED_MODEL_COUNT)) add(choice);
+  }
+
+  return { featured, all, hasMore: all.length > featured.length };
+}
+
+/**
+ * The real thinking level a seat will actually run at, or undefined when none is set and the maker/docs do not state one.
+ * One rule: what is shown is what is sent. Never invents a level.
+ */
+export function effectiveEffort(models: readonly ConnectionModel[], seat: Seat): string | undefined {
+  if (seat.effort) {
+    const offered = effortsFor(models, seat.model);
+    if (offered.length === 0 || offered.includes(seat.effort)) return seat.effort;
+  }
+  return defaultEffortFor(models, seat.model);
+}
+
+/** Steps thinking depth by -1 or +1. From an unset level (OpenCode/unknown), the first press picks the middle offered level. */
+export function stepEffort(efforts: readonly string[], current: string | undefined, delta: -1 | 1): string | undefined {
+  if (efforts.length === 0) return undefined;
+  if (!current || !efforts.includes(current)) {
+    return efforts[Math.floor((efforts.length - 1) / 2)];
+  }
+  const next = Math.max(0, Math.min(efforts.length - 1, efforts.indexOf(current) + delta));
+  return efforts[next];
+}
+
+/**
+ * Builds the new seat when a person picks a model in Fish Tank.
+ * Always stores an explicit real effort when one is shown (preserving the previous level or taking the nearest one offered by the new model).
+ */
+export function seatWithPickedModel(prevSeat: Seat, prevMaker: Connection | undefined, nextMaker: Connection, nextModelId: string): Seat {
+  const prevLevel = prevMaker ? effectiveEffort(prevMaker.models, prevSeat) : prevSeat.effort;
+  const nextEfforts = effortsFor(nextMaker.models, nextModelId);
+  if (nextEfforts.length === 0) return { agent: nextMaker.id, model: nextModelId };
+  const chosen = prevLevel ? nearestEffort(nextEfforts, prevLevel) : defaultEffortFor(nextMaker.models, nextModelId);
+  return { agent: nextMaker.id, model: nextModelId, ...(chosen ? { effort: chosen } : {}) };
+}
+
+/** Resolves the model id a seat effectively points to (explicit model, or the maker's usual non-default model). */
+export function activeModelId(seat: Seat, maker: Connection | undefined): string | undefined {
+  if (seat.model) return seat.model;
+  if (!maker) return undefined;
+  const explicitUsual = maker.models.find((model) => model.usual && model.id !== MAKERS_OWN);
+  if (explicitUsual) return explicitUsual.id;
+  // Claude lists "default" beside the real alias whose resolved name matches; fall back to the first non-older concrete model.
+  const firstCurrent = maker.models.find((model) => model.id !== MAKERS_OWN && !model.older);
+  return firstCurrent?.id;
+}
+
+/** Plain-English short display info for a seat on a fish, button or card. */
+export interface SeatDisplay {
+  makerName: string;
+  shortModel: string;
+  fullModel: string;
+  effort?: string;
+  /** True when the short name was shortened from a longer full model name. */
+  shortened: boolean;
+}
+
+/** Resolves the maker name, short model name, full model name and real thinking level for any seat. */
+export function displaySeat(seat: Seat, connections: readonly Connection[]): SeatDisplay {
+  const maker = connections.find((one) => one.id === seat.agent);
+  const makerName = maker?.name ?? CONNECTION_LABEL[seat.agent];
+  const modelId = activeModelId(seat, maker);
+  const entry = maker?.models.find((one) => one.id === modelId);
+  const rawFull = entry ? stripMakerPrefix(entry.name, makerName) || entry.name : seat.model ? stripMakerPrefix(seat.model, makerName) : "";
+  const shortModel = rawFull
+    ? maker
+      ? shortModelName(entry?.name ?? rawFull, makerName, maker.models.filter((m) => m.id !== MAKERS_OWN), modelId)
+      : shortAtLevel(rawFull, makerName, 0)
+    : "";
+  const effort = maker ? effectiveEffort(maker.models, seat) : seat.effort;
+  return {
+    makerName,
+    shortModel,
+    fullModel: rawFull,
+    ...(effort ? { effort } : {}),
+    shortened: Boolean(rawFull && shortModel !== rawFull),
+  };
+}
+
+// Formats a refill timestamp into a short plain phrase ("4:00 pm" today, "Tue 16:00" on another day).
+function refillPhrase(iso: string | undefined): string {
+  if (!iso) return "later";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "later";
+  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+}
+
+export interface MakerStatusInfo {
+  text: string;
+  tone: "ok" | "warn" | "muted";
+  /** True when this maker blocks an active fish or is enabled but cannot currently work. */
+  needsAttention: boolean;
+  /** Short warning shown beneath a fish assigned to this maker, or null when the fish can work. */
+  fishWarning: string | null;
+}
+
+/** One consistent status summary for a maker on both the fish grid and the Subscriptions step. */
+export function makerStatus(connection: Connection, assigned: boolean): MakerStatusInfo {
+  if (connection.checking) return { text: "Looking...", tone: "muted", needsAttention: false, fishWarning: null };
+  if (connection.signingIn) return { text: "Finish on the page that opened", tone: "muted", needsAttention: false, fishWarning: "Signing in..." };
+  if (connection.state === "connected") {
+    if (!connection.enabled) {
+      return {
+        text: "Switched off",
+        tone: assigned ? "warn" : "muted",
+        needsAttention: assigned,
+        fishWarning: assigned ? "Switched off" : null,
+      };
+    }
+    const text = connection.allowance
+      ? `${connection.allowance.leftPercent}% ${connection.allowance.window === "week" ? "of week " : ""}left`
+      : "Connected";
+    return { text, tone: "ok", needsAttention: false, fishWarning: null };
+  }
+  const active = connection.enabled || assigned;
+  switch (connection.state) {
+    case "allowance_empty": {
+      const text = connection.refillsAt ? `Empty until ${refillPhrase(connection.refillsAt)}` : "Allowance empty";
+      return { text, tone: active ? "warn" : "muted", needsAttention: active, fishWarning: assigned ? text : null };
+    }
+    case "sign_in_needed": {
+      const text = connection.signIn === false && connection.message ? connection.message : "Signed out";
+      return { text, tone: active ? "warn" : "muted", needsAttention: active, fishWarning: assigned ? "Signed out" : null };
+    }
+    case "not_installed":
+      return { text: "Not on this Mac", tone: active ? "warn" : "muted", needsAttention: active, fishWarning: assigned ? "Not on this Mac" : null };
+    case "problem": {
+      const text = connection.message ?? "Has a problem";
+      return { text, tone: active ? "warn" : "muted", needsAttention: active, fishWarning: assigned ? "Has a problem" : null };
+    }
+  }
+}
+
+export interface AttentionSummary {
+  loading: boolean;
+  /** Single count used identically in both the header and the Subscriptions button. */
+  count: number;
+  /** Distinct maker ids that currently need attention. */
+  makerIds: AgentId[];
+  /** True when at least one subscription is ticked and connected. */
+  hasReady: boolean;
+  headerText: string;
+  subscriptionsText: string;
+}
+
+/**
+ * Computes ONE problem count in ONE wording for both the Fish Tank header and Subscriptions button.
+ * Counts distinct makers that are assigned to an active fish or enabled and cannot currently work.
+ */
+export function attentionSummary(connections: readonly Connection[] | null, activeSeats: readonly Seat[], solo: boolean): AttentionSummary {
+  if (!connections) {
+    return { loading: true, count: 0, makerIds: [], hasReady: false, headerText: "Loading...", subscriptionsText: "Subscriptions" };
+  }
+  const assignedIds = new Set(activeSeats.map((seat) => seat.agent));
+  const anyChecking = connections.some((c) => c.checking && (c.enabled || assignedIds.has(c.id)));
+  const allChecking = connections.length > 0 && connections.every((c) => c.checking);
+  if (allChecking || (anyChecking && !connections.some((c) => !c.checking && c.enabled && c.state === "connected"))) {
+    return { loading: true, count: 0, makerIds: [], hasReady: false, headerText: "Loading...", subscriptionsText: "Subscriptions" };
+  }
+
+  const problemIds: AgentId[] = [];
+  for (const conn of connections) {
+    if (makerStatus(conn, assignedIds.has(conn.id)).needsAttention) problemIds.push(conn.id);
+  }
+  const hasReady = connections.some((c) => !c.checking && c.enabled && c.state === "connected");
+  const count = problemIds.length;
+  if (count > 0) {
+    return {
+      loading: false,
+      count,
+      makerIds: problemIds,
+      hasReady,
+      headerText: `${count} ${count === 1 ? "needs" : "need"} attention`,
+      subscriptionsText: `Subscriptions (${count})`,
+    };
+  }
+  if (!hasReady) {
+    return {
+      loading: false,
+      count: 0,
+      makerIds: [],
+      hasReady: false,
+      headerText: "No subscriptions ready",
+      subscriptionsText: "Subscriptions",
+    };
+  }
+  return {
+    loading: false,
+    count: 0,
+    makerIds: [],
+    hasReady: true,
+    headerText: solo ? "Ready" : "Team ready",
+    subscriptionsText: "Subscriptions",
+  };
+}
