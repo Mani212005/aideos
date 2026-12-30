@@ -12,7 +12,7 @@ import { isDesigned } from "../../../../backend/scriptToFilm";
 import { voiceTrouble } from "../../../../backend/voiceTrouble";
 import { answerOf, reply } from "../../state/ask";
 import { useFilmSave } from "../../state/FilmSaveContext";
-import { buildScenes, speakScript, storeScript, voiceOf } from "../../state/narration";
+import { buildScenes, speakScript, storeScript, undoShortScenes, voiceOf } from "../../state/narration";
 import { readScriptFile } from "../../state/readStory";
 import { isKnownVoice, VOICE_GROUPS, voiceLabelOf } from "../../state/voiceCatalog";
 import {
@@ -47,6 +47,7 @@ export interface PaperScriptUndo {
 
 interface UsePaperScriptsInput {
   film: Film;
+  reelFilm: Film | null;
   activeShape: ScriptShape;
   bothShapes: boolean;
   readOnly: boolean;
@@ -84,6 +85,7 @@ function cloneAsShortDraft(source: PaperDoc): PaperDoc {
 
 export function usePaperScripts({
   film,
+  reelFilm,
   activeShape,
   bothShapes,
   readOnly,
@@ -120,19 +122,23 @@ export function usePaperScripts({
   const [askToReplace, setAskToReplace] = useState<string | null>(null);
   const [buildingScenes, setBuildingScenes] = useState(false);
   const [askRebuild, setAskRebuild] = useState(false);
+  const [shortSnapshotUndoCount, setShortSnapshotUndoCount] = useState(0);
   const [statusBanner, setStatusBanner] = useState<{
     type: "success" | "error" | "info";
     text: string;
     design?: boolean;
+    designShape?: ScriptShape;
   } | null>(null);
 
   const filmRef = useRef(film);
+  const reelFilmRef = useRef(reelFilm);
   const docsRef = useRef(docs);
   const dirtyRef = useRef(dirty);
   const revisionRef = useRef<Record<ScriptShape, string>>({ long: "", reel: "" });
   const saveTimerRef = useRef<Record<ScriptShape, number | null>>({ long: null, reel: null });
 
   useEffect(() => { filmRef.current = film; }, [film]);
+  useEffect(() => { reelFilmRef.current = reelFilm; }, [reelFilm]);
   useEffect(() => { docsRef.current = docs; }, [docs]);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
 
@@ -148,6 +154,7 @@ export function usePaperScripts({
     setAskRebuild(false);
     setAskToReplace(null);
     setStatusBanner(null);
+    setShortSnapshotUndoCount(0);
     revisionRef.current = { long: "", reel: "" };
 
     try {
@@ -300,18 +307,37 @@ export function usePaperScripts({
     void saveShapeNow(activeShape, entry.doc);
   }, [activeShape, saveShapeNow, undoStacks]);
 
-  // Expose active script undo to StudioHeader Undo button.
+  /** Restores the Short's previous manifest snapshot after a Short rebuild. */
+  const undoShortRebuild = useCallback(async () => {
+    try {
+      await undoShortScenes(filmRef.current.id);
+      setShortSnapshotUndoCount((n) => Math.max(0, n - 1));
+      await onRefreshFilm();
+      const fresh = await readScriptFile(filmRef.current.id, "reel").catch(() => null);
+      if (fresh) {
+        setDocs((prev) => ({ ...prev, reel: editableDoc(parsePaperDoc(fresh.script)) }));
+        setDirty((prev) => ({ ...prev, reel: false }));
+      }
+      setStatusBanner({ type: "info", text: "Restored the Short as it was before rebuilding scenes." });
+    } catch (err) {
+      onNotify("danger", err instanceof Error ? err.message : "Could not undo the Short rebuild.");
+    }
+  }, [onNotify, onRefreshFilm]);
+
+  // Expose active script undo (or Short manifest rebuild undo) to StudioHeader Undo button.
   useEffect(() => {
     if (!onUndoHandle) return;
     const list = undoStacks[activeShape];
     const top = list[list.length - 1];
     if (top) {
       onUndoHandle({ canUndo: true, label: top.label, undo: undoActiveShape });
+    } else if (activeShape === "reel" && shortSnapshotUndoCount > 0) {
+      onUndoHandle({ canUndo: true, label: "Build Short scenes", undo: () => void undoShortRebuild() });
     } else {
       onUndoHandle(null);
     }
     return () => onUndoHandle(null);
-  }, [activeShape, onUndoHandle, undoActiveShape, undoStacks]);
+  }, [activeShape, onUndoHandle, shortSnapshotUndoCount, undoActiveShape, undoShortRebuild, undoStacks]);
 
   /** Copies the Full film's script into Short as an independent first draft (one click, no line picker). */
   const startShortFromFull = useCallback(() => {
@@ -388,11 +414,13 @@ export function usePaperScripts({
     }
   }, [onNotify, refreshNarration]);
 
-  // Build scenes for whichever script is currently open (Full film or Short).
+  // Build scenes for whichever script is currently open (Full film or Short). Asks first on both a drawn Full film and a drawn Short.
   const designedLong = isDesigned(film);
+  const designedReel = Boolean(reelFilm && isDesigned(reelFilm));
   const handleBuildScenes = useCallback(async (confirmRebuild = false) => {
     const shape = activeShape;
-    if (shape === "long" && designedLong && !confirmRebuild) {
+    const designedNow = shape === "reel" ? designedReel : designedLong;
+    if (designedNow && !confirmRebuild) {
       setAskRebuild(true);
       return;
     }
@@ -404,13 +432,23 @@ export function usePaperScripts({
     }
     setBuildingScenes(true);
     try {
-      await saveShapeNow(shape);
-      const { film: updatedFilm, scenes } = await buildScenes(filmRef.current, serialized, shape);
+      const built = await buildScenes(filmRef.current, serialized, shape, confirmRebuild);
+      if (built.needsConfirm) {
+        setAskRebuild(true);
+        return;
+      }
+      if (dirtyRef.current[shape]) {
+        await saveShapeNow(shape);
+      }
+      const { film: updatedFilm, scenes, hadBackup } = built;
       if (shape === "reel") {
+        if (hadBackup) setShortSnapshotUndoCount((n) => n + 1);
         await onRefreshFilm();
         setStatusBanner({
           type: "success",
           text: `Built ${scenes} ${scenes === 1 ? "scene" : "scenes"} for the Short.`,
+          design: true,
+          designShape: "reel",
         });
       } else {
         onUpdateFilm(updatedFilm);
@@ -420,6 +458,7 @@ export function usePaperScripts({
           type: "success",
           text: `Built ${scenes} ${scenes === 1 ? "scene" : "scenes"} from the script.`,
           design: true,
+          designShape: "long",
         });
       }
       void refreshNarration(shape, true);
@@ -428,7 +467,7 @@ export function usePaperScripts({
     } finally {
       setBuildingScenes(false);
     }
-  }, [activeShape, designedLong, onNotify, onRefreshFilm, onUpdateFilm, refreshNarration, saveFilm, saveShapeNow]);
+  }, [activeShape, designedLong, designedReel, onNotify, onRefreshFilm, onUpdateFilm, refreshNarration, saveFilm, saveShapeNow]);
 
   // Synthesize voiceover with the chosen voice for whichever script is currently open (Full film or Short).
   const pickVoice = useCallback((voice: string) => {
@@ -460,7 +499,9 @@ export function usePaperScripts({
     }
     setGenerating(true);
     try {
-      await saveShapeNow(shape);
+      if (dirtyRef.current[shape]) {
+        await saveShapeNow(shape);
+      }
       const { ok, status, data } = await speakScript(filmRef.current.id, serialized, selectedVoice, replaceOwn, shape);
       if (status === 409 && data.code === "own_recording") {
         setAskToReplace(data.error);
@@ -474,7 +515,16 @@ export function usePaperScripts({
 
       if (shape === "reel") {
         await onRefreshFilm();
-        onNotify("success", `Short voice ready (${data.actualDurationSec?.toFixed(1) ?? data.estimatedDurationSec}s).`);
+        if (data.needsScenes && data.notice) {
+          setStatusBanner({
+            type: "info",
+            text: data.notice,
+            design: true,
+            designShape: "reel",
+          });
+        } else {
+          onNotify("success", data.notice || `Short voice ready (${data.actualDurationSec?.toFixed(1) ?? data.estimatedDurationSec}s).`);
+        }
       } else {
         const serverWrote = Boolean(data.film && typeof data.rev === "string");
         const updatedFilm: Film = data.film || {

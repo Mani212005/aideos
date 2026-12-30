@@ -46,8 +46,9 @@ import { previewAccent, withAccent } from "../../src/projectTheme";
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
-/** What the script page puts into the chat once the scenes are built. */
+/** What the script page puts into the chat once the scenes are built or when Short lines changed. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
+const SHORT_DESIGN_REQUEST = "The Short script and voice were updated. Please design scenes for the Short's changed lines.";
 
 const HostedStudio = lazy(() => import("./screens/HostedStudio.tsx"));
 
@@ -304,9 +305,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     {stage === "script" && (
                       <ScriptStage
                         film={film}
+                        reelFilm={project.reelFilm}
                         shortOnly={shortOnly}
                         bothShapes={bothShapes}
-                        made={made}
                         initialShape={format}
                         teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
                         commit={commit}
@@ -314,7 +315,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onGoToCut={() => setStage("cut")}
                         onSelectFormat={selectFormat}
                         designer={maker.hasMaker ? name : null}
-                        onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }}
+                        onAskForDesign={(shape) => {
+                          setReadyWords(shape === "reel" ? SHORT_DESIGN_REQUEST : DESIGN_REQUEST);
+                          showChat(true);
+                        }}
                         onNotify={notify}
                         onUndoHandle={setScriptUndo}
                       />

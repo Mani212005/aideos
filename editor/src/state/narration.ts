@@ -48,18 +48,40 @@ export async function buildScenes(
   film: Film,
   script: string,
   format: "long" | "reel" = "long",
-): Promise<{ film: Film; reelFilm?: Film; scenes: number }> {
-  const data = await send<Parameters<typeof withBuiltScenes>[1] & { ok: boolean; reelFilm?: Film }>(
+  confirmRebuild = false,
+): Promise<{ film: Film; reelFilm?: Film; scenes: number; hadBackup?: boolean; needsConfirm?: boolean; error?: string }> {
+  const res = await reply<Parameters<typeof withBuiltScenes>[1] & { ok?: boolean; reelFilm?: Film; hadBackup?: boolean; code?: string; error?: string }>(
     "/api/parse-script-scenes",
-    jsonInit("POST", { script, filmTitle: film.title, targetDurationSec: film.voiceover?.durationSec, projectId: film.id, format }),
-    "Failed to parse scenes",
+    jsonInit("POST", {
+      script,
+      filmTitle: film.title,
+      targetDurationSec: film.voiceover?.durationSec,
+      projectId: film.id,
+      format,
+      ...(confirmRebuild ? { confirmRebuild: true } : {}),
+    }),
   );
+  if (res.status === 409 && res.data?.code === "short_designed") {
+    return { film, scenes: 0, needsConfirm: true, error: res.data.error };
+  }
+  const data = answerOf(res, (status) => `Failed to parse scenes (${status})`);
   if (!data.ok) throw new Error(data.error || "Failed to parse scenes");
   return {
     film: format === "reel" ? film : withBuiltScenes(film, data),
     reelFilm: data.reelFilm,
     scenes: data.shots.length,
+    hadBackup: data.hadBackup,
   };
+}
+
+/** Restores the Short's previous manifest and voice snapshot after a rebuild or re-time. */
+export async function undoShortScenes(filmId: string): Promise<Film> {
+  const data = await send<{ ok: boolean; reelFilm: Film }>(
+    `/api/scripts/${encodeURIComponent(filmId)}/undo-short`,
+    jsonInit("POST", {}),
+    "Could not undo the Short change",
+  );
+  return data.reelFilm;
 }
 
 /** Makes a recording the voice of the film; where the owner said a line in other words, the script follows them. `readScript` is what they read, when it was not the whole script; a cleaned copy of a narration is not `asSpoken`. */
@@ -74,12 +96,20 @@ export async function speakScript(
   voice: string,
   replaceOwnRecording = false,
   format: "long" | "reel" = "long",
-): Promise<{ ok: boolean; status: number; data: Spoken & Refusal & { reelFilm?: Film } }> {
-  const answer = await reply<Spoken & Refusal & { reelFilm?: Film }>(
+): Promise<{
+  ok: boolean;
+  status: number;
+  data: Spoken & Refusal & { reelFilm?: Film; shortStatus?: string; needsScenes?: boolean; plainTemplateNotice?: boolean; notice?: string };
+}> {
+  const answer = await reply<Spoken & Refusal & { reelFilm?: Film; shortStatus?: string; needsScenes?: boolean; plainTemplateNotice?: boolean; notice?: string }>(
     "/api/generate-voiceover",
     jsonInit("POST", { script, voice, projectId: filmId, format, ...(replaceOwnRecording ? { replaceOwnRecording } : {}) }),
   );
   // A good answer that cannot be read says so; a refusal that cannot be read has no reason to show.
   if (answer.ok) answerOf(answer);
-  return { ok: answer.ok, status: answer.status, data: (answer.data ?? {}) as Spoken & Refusal & { reelFilm?: Film } };
+  return {
+    ok: answer.ok,
+    status: answer.status,
+    data: (answer.data ?? {}) as Spoken & Refusal & { reelFilm?: Film; shortStatus?: string; needsScenes?: boolean; plainTemplateNotice?: boolean; notice?: string },
+  };
 }

@@ -16,7 +16,6 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  ArrowLeft,
   Check,
   Clock,
   Copy,
@@ -59,9 +58,9 @@ const METER_BARS = [4, 9, 13, 8, 6, 12, 18, 24, 15, 11, 19, 13, 6, 9, 16, 11, 5,
 
 export interface PaperPageProps {
   film: Film;
+  reelFilm: Film | null;
   shortOnly: boolean;
   bothShapes: boolean;
-  made: boolean;
   initialShape?: ScriptShape;
   teamWaits: boolean;
   designer: string | null;
@@ -69,7 +68,7 @@ export interface PaperPageProps {
   onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
   onSelectFormat: (format: "long" | "reel") => void;
-  onAskForDesign: () => void;
+  onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onUndoHandle?: (handle: PaperScriptUndo | null) => void;
 }
@@ -171,9 +170,9 @@ const PaperLineRow = memo(function PaperLineRow({
 /** Unified Paper Page Script & Voice surface. */
 export function PaperPage({
   film,
+  reelFilm,
   shortOnly,
   bothShapes,
-  made,
   initialShape,
   teamWaits,
   designer,
@@ -243,6 +242,7 @@ export function PaperPage({
 
   const scripts = usePaperScripts({
     film,
+    reelFilm,
     activeShape,
     bothShapes,
     readOnly,
@@ -690,20 +690,10 @@ export function PaperPage({
           }}
         />
 
-        {/* Single quiet top bar inside the Paper Page (StudioHeader stays the one header above; no second aideos. or slash) */}
+        {/* Single quiet top bar inside the Paper Page (StudioHeader and StudioPath stay above; no duplicate Back to film) */}
         <header className="pp-header">
           <div className="pp-left">
-            {made ? (
-              <button
-                type="button"
-                className="pp-btn"
-                onClick={onGoToCut}
-                title="Back to the film"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden />
-                <span className="pp-back-label">Back to film</span>
-              </button>
-            ) : scripts.saving[activeShape] ? (
+            {scripts.saving[activeShape] ? (
               <span className="pp-tip">Saving...</span>
             ) : null}
           </div>
@@ -810,7 +800,18 @@ export function PaperPage({
                 {lastAttach.keptPreviousPath ? "Earlier narration kept. " : ""}
                 {lastAttach.captions.message}
               </span>
-              <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+              {lastAttach.needsScenes ? (
+                <>
+                  <Button size="xs" tone="primary" onClick={() => onAskForDesign(activeShape)}>
+                    {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
+                  </Button>
+                  {lastAttach.plainTemplateNotice && (
+                    <Button size="xs" tone="ghost" onClick={onGoToCut}>Watch in film</Button>
+                  )}
+                </>
+              ) : (
+                <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+              )}
               <button
                 type="button"
                 className="pp-btn pp-btn-icon"
@@ -826,8 +827,8 @@ export function PaperPage({
             <div className="pp-banner" role="status">
               <span className="min-w-0 flex-1">{scripts.statusBanner.text}</span>
               {scripts.statusBanner.design && (
-                <Button size="xs" tone="primary" onClick={onAskForDesign}>
-                  {designer ? `Ask ${designer} to design them` : "Ask for a design"}
+                <Button size="xs" tone="primary" onClick={() => onAskForDesign(scripts.statusBanner?.designShape ?? activeShape)}>
+                  {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
                 </Button>
               )}
               <button

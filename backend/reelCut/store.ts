@@ -122,10 +122,10 @@ export function readReelFilm(slug: string): Film | null {
   return readStoredReel(slug)?.film ?? null;
 }
 
-/** True when a package has its own derived Short manifest backed by reel/voiceover.wav. */
+/** True when a package has its own derived Short manifest backed by an actual reel/voiceover.wav file on disk. */
 export function hasOwnShortFilm(pkg: string, slug: string): boolean {
   const reelFile = reelFilmFilePath(pkg);
-  if (!fs.existsSync(reelFile)) return false;
+  if (!fs.existsSync(reelFile) || !fs.existsSync(path.join(pkg, "reel", "voiceover.wav"))) return false;
   try {
     const reel = parseFilm(JSON.parse(fs.readFileSync(reelFile, "utf8")));
     return reel.voiceover?.src === `videos/${slug}/reel/voiceover.wav`;

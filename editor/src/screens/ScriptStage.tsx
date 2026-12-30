@@ -10,9 +10,9 @@ import type { PaperScriptUndo, ScriptShape } from "../components/paper/usePaperS
 
 export interface ScriptStageProps {
   film: Film;
+  reelFilm: Film | null;
   shortOnly: boolean;
   bothShapes: boolean;
-  made: boolean;
   initialShape?: ScriptShape;
   teamWaits: boolean;
   commit: (next: Film, label: string) => void;
@@ -22,7 +22,7 @@ export interface ScriptStageProps {
   /** Who would design the scenes; null when nobody is connected. */
   designer: string | null;
   /** Opens the chat with the request ready to send. */
-  onAskForDesign: () => void;
+  onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onUndoHandle?: (handle: PaperScriptUndo | null) => void;
 }
@@ -30,9 +30,9 @@ export interface ScriptStageProps {
 /** Screenplay writing, voice recording, and voiceover synthesis on one calm Paper Page. */
 export function ScriptStage({
   film,
+  reelFilm,
   shortOnly,
   bothShapes,
-  made,
   initialShape,
   teamWaits,
   commit,
@@ -48,9 +48,9 @@ export function ScriptStage({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <PaperPage
         film={film}
+        reelFilm={reelFilm}
         shortOnly={shortOnly}
         bothShapes={bothShapes}
-        made={made}
         initialShape={initialShape}
         teamWaits={teamWaits}
         designer={designer}

@@ -246,7 +246,7 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     backend: { name: narratingVoiceKey(lineResult.lines, cacheVoiceKey), voice: resolvedVcdVoiceId, speed: undefined },
     stretch: 1,
     lineCounts: { recorded: lineSummary.recorded, reused: lineSummary.reused },
-    beforeReplacing: () => keepOwnRecording(pkgDir),
+    beforeReplacing: () => keepOwnRecording(pkgDir, format === "reel" ? "short" : "long"),
   });
   const narrationChecks = { cleanup: record.cleanup, flowCheck: record.flowCheck, pronunciationCheck: record.pronunciationCheck };
   console.log(`[TTS] voice cleanup: ${narrationChecks.cleanup.summary}`);
@@ -325,7 +325,7 @@ async function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): 
   if (format === "reel") {
     const vttPath = path.join(pkgDir, "reel", "captions.vtt");
     const captionsVttContent = fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined;
-    await materializeShortFilm(projectId, pkgDir, {
+    const mat = await materializeShortFilm(projectId, pkgDir, {
       readScript: script,
       narration: {
         segments: narrated.segments,
@@ -356,6 +356,10 @@ async function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): 
         intakeNotices,
         shots: reelFilm?.shots,
         reelFilm,
+        shortStatus: mat.outcome,
+        ...(mat.needsScenes ? { needsScenes: true } : {}),
+        ...(mat.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
+        ...(mat.message ? { notice: mat.message } : {}),
       },
     };
   }

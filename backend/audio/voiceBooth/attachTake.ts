@@ -10,11 +10,12 @@ import path from "node:path";
 import { publishOwnNarration, writeNarrationTimings } from "../../audio";
 import { prepareDefaultSoundtrack } from "../../defaultSoundtrack";
 import { buildDesign } from "../../designSpec/build";
-import { giveVoice } from "../../filmRetime";
+import { giveShortVoice, giveVoice, type NarrationSpine } from "../../filmRetime";
 import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord, type SaidLine } from "../../ownVoice";
 import { readStoredFilm, writeFilm } from "../../pipeline/filmStore";
 import { hasShortScriptFile, readScriptText, readShortScriptText, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { recordReelStatus } from "../../reelCut/build";
+import { snapshotShort } from "../../reelCut/shortUndo";
 import { readReelFilm, reelSourceFingerprint, writeReelFilm } from "../../reelCut/store";
 import { plainTextToTaggedScript } from "../../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../../scriptToFilm";
@@ -41,6 +42,19 @@ import { sha256File } from "../../sha256";
 
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
 export class VoiceBoothTakeNotFoundError extends Error {}
+
+/** Thrown when rebuilding Short scenes would remove drawings/design from an already-designed Short without confirmation. */
+export class ShortDesignedError extends Error {
+  readonly code = "short_designed";
+}
+
+/** Result of updating or materializing a Short manifest for a new Short voice. */
+export interface MaterializeShortResult {
+  outcome: "retimed" | "built" | "kept" | "none";
+  needsScenes?: boolean;
+  plainTemplateNotice?: boolean;
+  message?: string;
+}
 
 /** The pipeline writes a narration and its timings in one run, so they are at most this far apart. */
 const TIMING_WRITE_TOLERANCE_MS = 60_000;
@@ -161,8 +175,10 @@ function keepEarlierNarration(pkgDir: string, destDir: string, takeKind: "long" 
 }
 
 // Keeps a copy of the owner's recording before another voice, chosen in the Studio, replaces it.
-export function keepOwnRecording(pkgDir: string): void {
-  if (ownVoiceState(pkgDir)) keepEarlierNarration(pkgDir, pkgDir, "long");
+export function keepOwnRecording(pkgDir: string, takeKind: "long" | "short" = "long"): void {
+  const part = takeKind === "short" ? "short" : "film";
+  const destDir = takeKind === "short" ? path.join(pkgDir, "reel") : pkgDir;
+  if (ownVoiceState(pkgDir, part)) keepEarlierNarration(pkgDir, destDir, takeKind);
 }
 
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
@@ -214,21 +230,48 @@ function scaleShotsToDuration(shots: Film["shots"], durationSec: number): Film["
   });
 }
 
+// Builds a proportional narration spine for an existing Short when only a raw recording duration is known (no per-line transcript).
+function proportionalSpineForShort(existingReel: Film, durationSec: number, linesOverride?: readonly string[]): NarrationSpine {
+  const totalSec = Math.max(MIN_SCENE_DURATION_SEC, durationSec);
+  const shots = existingReel.shots;
+  const before = shots.reduce((sum, s) => sum + (s.dur || 0), 0) || totalSec;
+  let clock = 0;
+  const startOffsets: number[] = [];
+  const shotDurations: number[] = [];
+  for (let i = 0; i < shots.length; i++) {
+    startOffsets.push(clock);
+    const dur = i === shots.length - 1 ? Math.max(0.05, totalSec - clock) : Math.max(0.05, (shots[i].dur / before) * totalSec);
+    shotDurations.push(dur);
+    clock += dur;
+  }
+  const lines = linesOverride && linesOverride.length === shots.length
+    ? linesOverride
+    : shots.map((shot) => shot.scriptText ?? "");
+  return { lines, startOffsets, shotDurations, totalSec };
+}
+
 // Writes reel/film.json from a Short script alone (even before the wide film has a voice or scenes).
+// Refuses without confirmRebuild when an already-designed Short exists, and snapshots the previous Short for Undo before writing.
 export function buildShortScenesFromScript(
   filmId: string,
   script: string,
   targetDurationSec?: number,
-): { film: Film; parts: ReturnType<typeof buildFilmPartsFromScript> } {
+  options: { confirmRebuild?: boolean } = {},
+): { film: Film; parts: ReturnType<typeof buildFilmPartsFromScript>; hadBackup: boolean } {
   const stored = readStoredFilm(filmId);
   if (!stored) throw new Error(`Film "${filmId}" not found.`);
+  const pkgDir = resolvePackageDir(filmId);
   const existingReel = readReelFilm(filmId);
+  if (existingReel && isDesigned(existingReel) && options.confirmRebuild !== true) {
+    throw new ShortDesignedError("This Short is already designed. Building scenes again removes its drawings and design from the Short.");
+  }
   const base = existingReel ?? stored.film;
   const tagged = plainTextToTaggedScript(script);
   const parts = buildFilmPartsFromScript(tagged, targetDurationSec);
   if (parts.shots.length === 0) {
     throw new Error("No scenes could be created from this Short script.");
   }
+  const hadBackup = Boolean(existingReel && snapshotShort(pkgDir, { alsoBeforeRebuild: true }));
   const built = withBuiltScenes(base, parts);
   const ownReelVoice = existingReel?.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`
     ? existingReel.voiceover
@@ -264,10 +307,11 @@ export function buildShortScenesFromScript(
       findings: [],
     });
   }
-  return { film: written, parts };
+  return { film: written, parts, hadBackup };
 }
 
-// Writes reel/film.json and reel/status.json for an attached or synthesized Short voice without touching the wide film.json.
+// Updates or creates reel/film.json and reel/status.json for an attached or synthesized Short voice without touching the wide film.json.
+// Never destroys a drawn Short: matching line counts re-time in place via giveShortVoice (retimeFilm); changed line counts keep reel/film.json untouched and ask for new scenes.
 export async function materializeShortFilm(
   filmId: string,
   pkgDir: string,
@@ -278,12 +322,13 @@ export async function materializeShortFilm(
     voice?: string;
     language?: "en" | "hi" | "auto";
   },
-): Promise<boolean> {
+): Promise<MaterializeShortResult> {
   const stored = readStoredFilm(filmId);
-  if (!stored) return false;
-  const base = stored.film;
+  if (!stored) return { outcome: "none" };
+  const wide = stored.film;
+  const existingReel = readReelFilm(filmId);
   const reelVoicePath = path.join(pkgDir, "reel", "voiceover.wav");
-  if (!fs.existsSync(reelVoicePath)) return false;
+  if (!fs.existsSync(reelVoicePath)) return { outcome: "none" };
 
   const durationSec = options.narration?.totalAudioDuration
     ?? options.durationSec
@@ -292,34 +337,76 @@ export async function materializeShortFilm(
   const captionsText = options.narration?.captionsVttContent
     ?? (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
   const savedShortScript = readShortScriptText(pkgDir).trim();
-  const shortScriptSource = savedShortScript || options.readScript?.trim() || "";
-  const hasOwnShortScript = Boolean(savedShortScript) || Boolean(options.readScript?.trim());
+  const shortScriptSource = options.readScript?.trim() || savedShortScript;
+  const voiceoverSpec = {
+    src: `videos/${filmId}/reel/voiceover.wav`,
+    volume: existingReel?.voiceover?.volume ?? wide.voiceover?.volume ?? 1,
+    speed: 1,
+    ...(options.voice ? { voice: options.voice } : {}),
+    ...(options.language ? { language: options.language } : {}),
+  };
 
+  // Case 1: An existing Short is already on disk.
+  if (existingReel) {
+    const drawn = isDesigned(existingReel);
+    const hasNarrationSegments = Boolean(options.narration && options.narration.shotDurations.length > 0);
+    const scriptLineList = shortScriptSource ? spokenLines(shortScriptSource) : [];
+    const incomingLineCount = scriptLineList.length > 0
+      ? scriptLineList.length
+      : hasNarrationSegments
+        ? options.narration!.shotDurations.length
+        : existingReel.shots.length;
+
+    // Same number of lines (same words or reworded): re-time the existing Short in place through giveShortVoice / retimeFilm.
+    if (incomingLineCount === existingReel.shots.length) {
+      const spine = hasNarrationSegments && options.narration!.shotDurations.length === existingReel.shots.length
+        ? spineOf(options.narration!.segments, options.narration!.shotDurations, durationSec)
+        : proportionalSpineForShort(existingReel, durationSec, scriptLineList.length === existingReel.shots.length ? scriptLineList : undefined);
+      const written = giveShortVoice(filmId, spine, voiceoverSpec, { captions: captionsText });
+      if (written) {
+        recordReelStatus(filmId, {
+          state: "passed",
+          mode: "cut",
+          fingerprint: reelSourceFingerprint(filmId),
+          at: new Date().toISOString(),
+          measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+          errors: [],
+          findings: [],
+        });
+        return {
+          outcome: "retimed",
+          message: drawn
+            ? "The Short is timed to your new voice, keeping its scenes and drawings."
+            : "The Short is timed to your recording and ready to preview and export.",
+        };
+      }
+    }
+
+    // Drawn Short whose line count no longer matches its scenes: save the voice, keep reel/film.json byte-for-byte untouched, and tell the owner plainly.
+    if (drawn) {
+      return {
+        outcome: "kept",
+        needsScenes: true,
+        message: `Your Short voice is saved, and the drawn Short stays as it is because the script has ${incomingLineCount} ${incomingLineCount === 1 ? "line" : "lines"} instead of ${existingReel.shots.length} scenes. Ask your team for new scenes for the changed lines.`,
+      };
+    }
+
+    // Undesigned Short with changed line count: snapshot for Undo before rebuilding template scenes.
+    snapshotShort(pkgDir);
+  }
+
+  // Case 2: No existing Short yet (or an undesigned Short whose line count changed) -> build template scenes from the Short's words.
+  const base = existingReel ?? wide;
   let shortFilm: Film;
   if (options.narration && options.narration.shotDurations.length > 0) {
     const segTexts = options.narration.segments.map((s) => s.text);
-    if (hasOwnShortScript || !isDesigned(base) || base.shots.length !== options.narration.shotDurations.length) {
-      const sourceForParts = shortScriptSource && spokenLines(shortScriptSource).length === segTexts.length
-        ? plainTextToTaggedScript(shortScriptSource)
-        : plainTextToTaggedScript(segTexts.join("\n\n"));
-      const parts = buildFilmPartsFromScript(sourceForParts, durationSec);
-      const built = withBuiltScenes(base, parts);
-      const shots = built.shots.length === options.narration.shotDurations.length
-        ? built.shots.map((shot, i) => ({
-            ...shot,
-            dur: options.narration!.shotDurations[i],
-            scriptText: segTexts[i],
-            start: undefined,
-            end: undefined,
-            position: undefined,
-            startSec: undefined,
-          }))
-        : scaleShotsToDuration(built.shots, durationSec);
-      shortFilm = { ...built, scene: undefined, shots };
-    } else {
-      shortFilm = {
-        ...base,
-        shots: base.shots.map((shot, i) => ({
+    const sourceForParts = shortScriptSource && spokenLines(shortScriptSource).length === segTexts.length
+      ? plainTextToTaggedScript(shortScriptSource)
+      : plainTextToTaggedScript(segTexts.join("\n\n"));
+    const parts = buildFilmPartsFromScript(sourceForParts, durationSec);
+    const built = withBuiltScenes(base, parts);
+    const shots = built.shots.length === options.narration.shotDurations.length
+      ? built.shots.map((shot, i) => ({
           ...shot,
           dur: options.narration!.shotDurations[i],
           scriptText: segTexts[i],
@@ -327,27 +414,21 @@ export async function materializeShortFilm(
           end: undefined,
           position: undefined,
           startSec: undefined,
-        })),
-      };
-    }
+        }))
+      : scaleShotsToDuration(built.shots, durationSec);
+    shortFilm = { ...built, scene: undefined, shots };
+  } else if (shortScriptSource && spokenLines(shortScriptSource).length > 0) {
+    const parts = buildFilmPartsFromScript(plainTextToTaggedScript(shortScriptSource), durationSec);
+    shortFilm = { ...withBuiltScenes(base, parts), scene: undefined };
   } else {
-    if (shortScriptSource && spokenLines(shortScriptSource).length > 0) {
-      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(shortScriptSource), durationSec);
-      shortFilm = { ...withBuiltScenes(base, parts), scene: undefined };
-    } else {
-      shortFilm = { ...base, shots: scaleShotsToDuration(base.shots, durationSec) };
-    }
+    shortFilm = { ...base, scene: undefined, design: undefined, shots: scaleShotsToDuration(base.shots, durationSec) };
   }
 
   shortFilm = {
     ...shortFilm,
     voiceover: {
-      src: `videos/${filmId}/reel/voiceover.wav`,
-      volume: base.voiceover?.volume ?? 1,
-      speed: 1,
+      ...voiceoverSpec,
       durationSec,
-      ...(options.voice ? { voice: options.voice } : {}),
-      ...(options.language ? { language: options.language } : {}),
     },
     captions: filmCaptionsOff(base) ? "off" : (captionsText ?? base.captions),
   };
@@ -386,17 +467,29 @@ export async function materializeShortFilm(
     errors: [],
     findings: [],
   });
-  return true;
+
+  if (!existingReel && isDesigned(wide)) {
+    return {
+      outcome: "built",
+      plainTemplateNotice: true,
+      needsScenes: true,
+      message: "Your Short voice is saved and plays on plain scene cards for now because this film's drawings are only on the full film. Ask your team to design the Short in the film's look.",
+    };
+  }
+  return {
+    outcome: "built",
+    message: "The Short is timed to your recording and ready to preview and export.",
+  };
 }
 
 /**
  * Makes a take part of the film's own voice when it speaks lines of the film's script. Returns what happened, or undefined when it
  * speaks none of them. The film's voice changes only when every line of the script is recorded.
  */
-async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[] } | undefined> {
+async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[]; needsScenes?: boolean; plainTemplateNotice?: boolean } | undefined> {
   const written = filmLines(pkgDir), forShort = shortLines(pkgDir);
   const isShort = opts.takeId.startsWith("short-");
-  // The Short's lines come from reel/cut.json when present, otherwise from the Short lines read in the Booth.
+  // The Short's lines come from reel/script.md or reel/cut.json when present, otherwise from the Short lines read in the Booth.
   const readFrom = spokenLines(opts.readScript);
   const shortTarget = forShort.length > 0 ? forShort : readFrom;
   const lookFor = isShort ? shortTarget : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
@@ -428,16 +521,19 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
       }
     }
     const narration = publishOwnNarration(pkgDir, effectiveShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
-    const builtShort = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
+    const mat = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
     return {
       captions: {
-        status: builtShort ? "retimed" : "saved",
+        status: mat.outcome === "retimed" || mat.outcome === "built" ? "retimed" : "saved",
         wordCount: narration.words.length,
-        message: builtShort
-          ? `The Short is timed to your recording: its captions and scenes follow your ${narration.words.length} words.`
-          : "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words.",
+        message: mat.message
+          ?? (mat.outcome === "retimed" || mat.outcome === "built"
+            ? `The Short is timed to your recording: its captions and scenes follow your ${narration.words.length} words.`
+            : "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words."),
       },
       keptDir: keptShort,
+      ...(mat.needsScenes ? { needsScenes: true } : {}),
+      ...(mat.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
     };
   }
   const script = said.length > 0 ? scriptSaying(readScriptText(pkgDir), said) : readScriptText(pkgDir), texts = said.length > 0 ? spokenLines(script) : written;
@@ -537,7 +633,15 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
   if (words && words.length > 0) {
     const own = await attachOwnLines(opts, pkgDir, takeDir, words);
     if (own) {
-      const result = { ...base, keptPreviousPath: own.keptDir ? rel(own.keptDir) : null, captions: own.captions, ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}), ...(own.said ? { said: own.said } : {}) };
+      const result: VoiceBoothAttachResult = {
+        ...base,
+        keptPreviousPath: own.keptDir ? rel(own.keptDir) : null,
+        captions: own.captions,
+        ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}),
+        ...(own.said ? { said: own.said } : {}),
+        ...(own.needsScenes ? { needsScenes: true } : {}),
+        ...(own.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
+      };
       // Nothing was attached while lines are missing, so the log keeps naming the voice the film has.
       return own.linesToRecord ? result : log(result);
     }
@@ -558,10 +662,15 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
     writeNarrationTimings(destDir, words);
     captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
   }
+  let extraShort: Pick<VoiceBoothAttachResult, "needsScenes" | "plainTemplateNotice"> = {};
   if (takeKind === "short") {
-    const builtShort = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript });
-    if (builtShort && words && words.length > 0) {
-      captions = { status: "retimed", wordCount: words.length, message: `The Short is timed to your recording (${words.length} words) and ready to preview and export.` };
+    const mat = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript });
+    if (mat.needsScenes) extraShort = { ...extraShort, needsScenes: true };
+    if (mat.plainTemplateNotice) extraShort = { ...extraShort, plainTemplateNotice: true };
+    if (mat.outcome === "kept" && mat.message) {
+      captions = { status: "saved", ...(words?.length ? { wordCount: words.length } : {}), message: mat.message };
+    } else if ((mat.outcome === "retimed" || mat.outcome === "built") && words && words.length > 0) {
+      captions = { status: "retimed", wordCount: words.length, message: mat.message ?? `The Short is timed to your recording (${words.length} words) and ready to preview and export.` };
     }
   }
   const reason = failure
@@ -571,7 +680,7 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
     message: `Captions are out of date. ${reason} The film still has to be re-timed or rebuilt before its captions match the new narration.`,
   };
 
-  return log({ ...base, keptPreviousPath: keepDir ? rel(keepDir) : null, captions });
+  return log({ ...base, keptPreviousPath: keepDir ? rel(keepDir) : null, captions, ...extraShort });
 }
 
 /** The last attach asked for on each film, so a film is only ever changed by one attach at a time. */

@@ -138,7 +138,11 @@ export function PaperNotesPane({
 
         {askRebuild ? (
           <div role="alert" data-testid="ask-rebuild-scenes" className="flex flex-col gap-2 rounded-lg border border-line bg-sunken p-2.5 text-xs text-ink">
-            <p className="m-0 leading-relaxed">{REBUILD_QUESTION}</p>
+            <p className="m-0 leading-relaxed">
+              {activeShape === "reel"
+                ? "This Short is already designed. Building the scenes again removes its drawings and design from the Short."
+                : REBUILD_QUESTION}
+            </p>
             <div className="flex gap-2">
               <Button size="xs" tone="primary" onClick={onCancelRebuild}>Keep</Button>
               <Button size="xs" tone="ghost" onClick={() => onBuildScenes(true)}>Build again</Button>

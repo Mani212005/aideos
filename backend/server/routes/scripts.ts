@@ -12,9 +12,10 @@ import { traceBus } from "../../agentBridge/index";
 import { resolveVoiceCloneSettings } from "../../aideosConfig";
 import { readEditProvenanceLog } from "../../editPlanner/provenanceLog";
 import { hasShortScriptFile, readNarrationLog, readScriptText, readShortScriptText, syncNarrationLog, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
-import { buildShortScenesFromScript } from "../../audio/voiceBooth/attachTake";
+import { buildShortScenesFromScript, ShortDesignedError } from "../../audio/voiceBooth/attachTake";
 import { shortLines } from "../../audio/voiceBooth/filmLines";
 import { readFilm } from "../../pipeline/filmStore";
+import { undoShortSnapshot } from "../../reelCut/shortUndo";
 import { hasOwnShortFilm, readReelFilm } from "../../reelCut/store";
 import { heardLines } from "../../pipeline/recordedNarration";
 import { plainTextToTaggedScript, screenplayFromFilmShots } from "../../scriptIntake";
@@ -35,6 +36,7 @@ interface ParseScriptScenesBody {
   targetDurationSec?: number;
   projectId?: string;
   format?: "long" | "reel";
+  confirmRebuild?: boolean;
 }
 
 /** Answers one narration, script, scene parsing or edit log request and returns true, or returns false when the request is for another handler. */
@@ -99,6 +101,27 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
       });
     })().catch((err) => sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) }));
     return true;
+  }
+
+  // Handle /api/scripts/:id/undo-short (restore the Short's previous manifest and voice snapshot)
+  if (url.startsWith('/api/scripts/') && req.method === 'POST') {
+    const parsedUndo = new URL(req.url ?? url, 'http://localhost');
+    const undoMatch = /^\/api\/scripts\/([^/]+)\/undo-short$/.exec(parsedUndo.pathname);
+    if (undoMatch) {
+      const undoId = undoMatch[1];
+      if (!FILM_ID.test(undoId)) {
+        sendJson(res, 400, { error: `Invalid script ID: "${undoId}"` });
+        return true;
+      }
+      const pkgDir = path.join(videosDir, undoId);
+      const restored = undoShortSnapshot(pkgDir);
+      if (!restored) {
+        sendJson(res, 404, { ok: false, error: 'No earlier version of the Short is saved to undo.' });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, reelFilm: restored });
+      return true;
+    }
   }
 
   // Handle /api/scripts/:id (Read and Save scripts, self-contained under videos/<id>/ and videos/<id>/reel/)
@@ -172,7 +195,7 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
   // Handle /api/parse-script-scenes (Intelligently construct shots, visual directions & nodes from screenplay)
   if (url === '/api/parse-script-scenes' && req.method === 'POST') {
     void readBody(req).then(async (body) => {
-      const { script, targetDurationSec, projectId, format } = (body as ParseScriptScenesBody | null) || {};
+      const { script, targetDurationSec, projectId, format, confirmRebuild } = (body as ParseScriptScenesBody | null) || {};
       if (!projectId || !FILM_ID.test(projectId)) {
         sendJson(res, 400, { error: `Invalid project ID: "${projectId}"` });
         return;
@@ -189,15 +212,24 @@ export function handleScriptsRoute(req: IncomingMessage, res: ServerResponse, ur
 
       if (format === 'reel') {
         const pkgDir = path.join(videosDir, projectId);
-        writeShortScriptWithLog(pkgDir, scriptToBuild);
-        const { film: reelFilm, parts } = buildShortScenesFromScript(projectId, scriptToBuild, targetDurationSec);
-        sendJson(res, 200, {
-          ok: true,
-          ...parts,
-          script: transformed ? scriptToBuild : undefined,
-          transformed,
-          reelFilm,
-        });
+        try {
+          const { film: reelFilm, parts, hadBackup } = buildShortScenesFromScript(projectId, scriptToBuild, targetDurationSec, { confirmRebuild });
+          writeShortScriptWithLog(pkgDir, scriptToBuild);
+          sendJson(res, 200, {
+            ok: true,
+            ...parts,
+            script: transformed ? scriptToBuild : undefined,
+            transformed,
+            reelFilm,
+            hadBackup,
+          });
+        } catch (err) {
+          if (err instanceof ShortDesignedError) {
+            sendJson(res, 409, { ok: false, code: err.code, error: err.message });
+            return;
+          }
+          throw err;
+        }
         return;
       }
 

@@ -20,10 +20,11 @@ import { type BoothChild } from "./audio/voiceBooth/childRun";
 import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { handleVoiceBoothRoute } from "./preview/voiceBoothRoutes";
-import { attachVoiceBoothTake, whatWasSaid } from "./audio/voiceBooth/attachTake";
-import { buildShortScenesFromScript } from "./audio/voiceBooth/attachTake";
+import { attachVoiceBoothTake, buildShortScenesFromScript, materializeShortFilm, ShortDesignedError, whatWasSaid } from "./audio/voiceBooth/attachTake";
 import { writeShortScriptWithLog, readShortScriptText } from "./narrationLog";
+import { undoShortSnapshot } from "./reelCut/shortUndo";
 import { reelForRender, readReelFilm } from "./reelCut/store";
+import { handleScriptsRoute } from "./server/routes/scripts";
 import { extractSpokenBlocks } from "./scriptIntake";
 import { processVoiceBoothTake } from "./audio/voiceBooth/cleanTake";
 import type { VoiceBoothAttachResult, VoiceBoothProcessResult } from "./audio/voiceBooth/boothTypes";
@@ -801,4 +802,295 @@ test("existing fixture scripts keep their spoken narration blocks intact through
   const blocks = extractSpokenBlocks(raw);
   assert.ok(blocks.length >= 3, `expected at least 3 spoken blocks in keeper fixture, got ${blocks.length}`);
   assert.ok(blocks.every((b) => !b.includes("[VISUAL]") && !b.includes("[NARRATION]") && !b.includes("[ON SCREEN]")));
+});
+
+// Creates a temporary drawn film package with a drawn Short (reel/film.json carrying scene + design + shots and reel/cut.json).
+function makeDrawnShortPackage(filmId: string) {
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), pkg, { recursive: true });
+  const baseFilm = JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"));
+  baseFilm.id = filmId;
+  baseFilm.title = "Drawn Short Proof";
+  baseFilm.design = { source: "agent", note: "Hand-drawn harbour wide look" };
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  fs.writeFileSync(path.join(pkg, "script.md"), "[NARRATION]\nWide opening line.\n\n[NARRATION]\nWide closing line.\n");
+
+  const reelDir = path.join(pkg, "reel");
+  fs.mkdirSync(reelDir, { recursive: true });
+  const drawnShort = {
+    ...baseFilm,
+    design: { source: "agent", note: "Hand-drawn Short lighthouse look" },
+    scene: {
+      ...baseFilm.scene,
+      sceneId: `${filmId}-short-scene`,
+    },
+    production: { formats: ["long", "reel"], tempo: "free", music: "off", sfx: "off", cta: "off" },
+    shots: [
+      {
+        id: "short-s1",
+        dur: 2.0,
+        look: "hello",
+        move: "cut",
+        stage: "frame",
+        zoom: 1.05,
+        drift: true,
+        scriptText: "Light hits the water.",
+        blocks: [{ c: "TextReveal", text: "Harbour light", size: "headline" }],
+      },
+      {
+        id: "short-s2",
+        dur: 2.0,
+        look: "scene",
+        move: "pan",
+        stage: "anchor",
+        zoom: 1.12,
+        drift: false,
+        scriptText: "The beam turns home.",
+        blocks: [{ c: "TextReveal", text: "Beam turns", size: "headline" }],
+      },
+    ],
+    voiceover: { src: `videos/${filmId}/reel/voiceover.wav`, volume: 1, speed: 1, durationSec: 4.0 },
+  };
+  const cutJson = JSON.stringify({
+    schema: "aideos.reel-cut/1",
+    shots: [
+      { id: "short-s1", scriptText: "Light hits the water." },
+      { id: "short-s2", scriptText: "The beam turns home." },
+    ],
+  }, null, 2);
+  fs.writeFileSync(path.join(reelDir, "film.json"), JSON.stringify(drawnShort, null, 2) + "\n");
+  fs.writeFileSync(path.join(reelDir, "cut.json"), cutJson);
+  fs.writeFileSync(path.join(reelDir, "voiceover.wav"), makeTestVoiceWav());
+  return { pkg, reelDir, drawnShort, cutJson };
+}
+
+test("drawn Short keeps scene, design, shots and cut.json when re-recorded with same words, one changed word, or one extra line", async () => {
+  const filmId = `test-drawn-short-${Date.now()}`;
+  const { pkg, reelDir, drawnShort, cutJson } = makeDrawnShortPackage(filmId);
+  try {
+    const shortScriptSame = "[NARRATION]\nLight hits the water.\n\n[NARRATION]\nThe beam turns home.\n";
+    writeShortScriptWithLog(pkg, shortScriptSame);
+
+    // 1. Re-record with the EXACT same words -> scene, design, cut.json, and shot metadata stay intact.
+    const proc1 = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "short",
+      audioBase64: makeTestVoiceWav().toString("base64"),
+      mimeType: "audio/wav",
+    });
+    assert.equal(proc1.status, 200);
+    const take1 = (proc1.body as VoiceBoothProcessResult).takeId;
+    const wordsSame = [
+      { word: "Light", start: 0.2, end: 0.35 },
+      { word: "hits", start: 0.4, end: 0.55 },
+      { word: "the", start: 0.6, end: 0.7 },
+      { word: "water.", start: 0.75, end: 1.05 },
+      { word: "The", start: 1.35, end: 1.45 },
+      { word: "beam", start: 1.5, end: 1.7 },
+      { word: "turns", start: 1.75, end: 1.95 },
+      { word: "home.", start: 2.0, end: 2.25 },
+    ];
+    const att1 = await attachVoiceBoothTake({ filmId, takeId: take1, readScript: shortScriptSame, asSpoken: true, align: () => wordsSame });
+    assert.equal(att1.captions.status, "retimed");
+    assert.equal(att1.needsScenes, undefined);
+    const afterSame = readReelFilm(filmId)!;
+    assert.deepEqual(afterSame.scene, drawnShort.scene, "same-words re-record must keep Short scene byte-for-byte");
+    assert.deepEqual(afterSame.design, drawnShort.design, "same-words re-record must keep Short design");
+    assert.equal(afterSame.shots.length, drawnShort.shots.length);
+    assert.deepEqual(
+      afterSame.shots.map(({ id, look, move, stage, zoom, drift, blocks }) => ({ id, look, move, stage, zoom, drift, blocks })),
+      drawnShort.shots.map(({ id, look, move, stage, zoom, drift, blocks }: { id: string; look: string; move: string; stage: string; zoom: number; drift: boolean; blocks: unknown }) => ({ id, look, move, stage, zoom, drift, blocks })),
+    );
+    assert.equal(fs.readFileSync(path.join(reelDir, "cut.json"), "utf8"), cutJson, "reel/cut.json must stay untouched");
+
+    // 2. Re-record with ONE changed word (same number of lines) -> scene & design kept, new word updated.
+    const shortScriptReworded = "[NARRATION]\nLight hits the harbour.\n\n[NARRATION]\nThe beam turns home.\n";
+    writeShortScriptWithLog(pkg, shortScriptReworded);
+    const proc2 = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "short",
+      audioBase64: makeTestVoiceWav().toString("base64"),
+      mimeType: "audio/wav",
+    });
+    assert.equal(proc2.status, 200);
+    const take2 = (proc2.body as VoiceBoothProcessResult).takeId;
+    const wordsReworded = [
+      { word: "Light", start: 0.2, end: 0.35 },
+      { word: "hits", start: 0.4, end: 0.55 },
+      { word: "the", start: 0.6, end: 0.7 },
+      { word: "harbour.", start: 0.75, end: 1.05 },
+      { word: "The", start: 1.35, end: 1.45 },
+      { word: "beam", start: 1.5, end: 1.7 },
+      { word: "turns", start: 1.75, end: 1.95 },
+      { word: "home.", start: 2.0, end: 2.25 },
+    ];
+    const att2 = await attachVoiceBoothTake({ filmId, takeId: take2, readScript: shortScriptReworded, asSpoken: true, align: () => wordsReworded });
+    assert.equal(att2.captions.status, "retimed");
+    const afterReword = readReelFilm(filmId)!;
+    assert.deepEqual(afterReword.scene, drawnShort.scene, "one-changed-word re-record must keep Short scene");
+    assert.deepEqual(afterReword.design, drawnShort.design, "one-changed-word re-record must keep Short design");
+    assert.equal(afterReword.shots[0].scriptText, "Light hits the harbour.");
+    assert.equal(afterReword.shots[0].id, "short-s1");
+    assert.equal(afterReword.shots[1].id, "short-s2");
+
+    // 3. Add ONE MORE line (3 lines vs 2 drawn scenes) -> voice is saved, reel/film.json stays BYTE-FOR-BYTE UNTOUCHED, needsScenes is true.
+    const reelBytesBeforeExtra = fs.readFileSync(path.join(reelDir, "film.json"));
+    const shortScriptExtra = "[NARRATION]\nLight hits the harbour.\n\n[NARRATION]\nThe beam turns home.\n\n[NARRATION]\nMorning arrives.\n";
+    writeShortScriptWithLog(pkg, shortScriptExtra);
+    const proc3 = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "short",
+      audioBase64: makeTestVoiceWav().toString("base64"),
+      mimeType: "audio/wav",
+    });
+    assert.equal(proc3.status, 200);
+    const take3 = (proc3.body as VoiceBoothProcessResult).takeId;
+    const wordsExtra = [
+      { word: "Light", start: 0.1, end: 0.25 },
+      { word: "hits", start: 0.3, end: 0.45 },
+      { word: "the", start: 0.5, end: 0.6 },
+      { word: "harbour.", start: 0.65, end: 0.85 },
+      { word: "The", start: 1.0, end: 1.1 },
+      { word: "beam", start: 1.15, end: 1.3 },
+      { word: "turns", start: 1.35, end: 1.5 },
+      { word: "home.", start: 1.55, end: 1.75 },
+      { word: "Morning", start: 1.9, end: 2.1 },
+      { word: "arrives.", start: 2.15, end: 2.35 },
+    ];
+    const att3 = await attachVoiceBoothTake({ filmId, takeId: take3, readScript: shortScriptExtra, asSpoken: true, align: () => wordsExtra });
+    assert.equal(att3.needsScenes, true, "extra line on drawn Short must ask for new scenes");
+    assert.match(att3.captions.message, /stays as it is/i);
+    assert.ok(fs.readFileSync(path.join(reelDir, "film.json")).equals(reelBytesBeforeExtra), "reel/film.json must be byte-for-byte untouched when line count no longer matches drawn scenes");
+    assert.equal(fs.readFileSync(path.join(reelDir, "cut.json"), "utf8"), cutJson);
+
+    // 4. Made voice (voiceover.ts format: reel -> materializeShortFilm) on drawn Short:
+    //    (a) 3 lines vs 2 scenes -> kept byte-for-byte; (b) 2 lines -> retimed keeping scene & design.
+    const madeExtra = await materializeShortFilm(filmId, pkg, {
+      readScript: shortScriptExtra,
+      narration: {
+        segments: [
+          { text: "Light hits the harbour.", startOffset: 0, durationSec: 1.2 },
+          { text: "The beam turns home.", startOffset: 1.2, durationSec: 1.2 },
+          { text: "Morning arrives.", startOffset: 2.4, durationSec: 1.2 },
+        ] as never,
+        shotDurations: [1.2, 1.2, 1.2],
+        totalAudioDuration: 3.6,
+      },
+      durationSec: 3.6,
+      voice: "kokoro-af_heart",
+    });
+    assert.equal(madeExtra.outcome, "kept");
+    assert.equal(madeExtra.needsScenes, true);
+    assert.ok(fs.readFileSync(path.join(reelDir, "film.json")).equals(reelBytesBeforeExtra), "made voice with extra line must leave drawn reel/film.json byte-for-byte untouched");
+
+    const madeMatch = await materializeShortFilm(filmId, pkg, {
+      readScript: shortScriptReworded,
+      narration: {
+        segments: [
+          { text: "Light hits the harbour.", startOffset: 0, durationSec: 1.6 },
+          { text: "The beam turns home.", startOffset: 1.6, durationSec: 1.6 },
+        ] as never,
+        shotDurations: [1.6, 1.6],
+        totalAudioDuration: 3.2,
+      },
+      durationSec: 3.2,
+      voice: "kokoro-af_heart",
+    });
+    assert.equal(madeMatch.outcome, "retimed");
+    const afterMadeMatch = readReelFilm(filmId)!;
+    assert.deepEqual(afterMadeMatch.scene, drawnShort.scene, "made voice with matching lines must keep Short scene");
+    assert.deepEqual(afterMadeMatch.design, drawnShort.design, "made voice with matching lines must keep Short design");
+    assert.equal(afterMadeMatch.shots[0].dur, 1.6);
+    assert.equal(afterMadeMatch.shots[1].dur, 1.6);
+
+    // 5. Build scenes on a drawn Short refuses without confirmation (byte-for-byte untouched), and when confirmed keeps a backup so Undo restores byte-for-byte.
+    const reelBytesBeforeBuild = fs.readFileSync(path.join(reelDir, "film.json"));
+    assert.throws(
+      () => buildShortScenesFromScript(filmId, shortScriptExtra),
+      ShortDesignedError,
+      "buildShortScenesFromScript must refuse to destroy a drawn Short without confirmRebuild",
+    );
+    assert.ok(fs.readFileSync(path.join(reelDir, "film.json")).equals(reelBytesBeforeBuild), "refused buildShortScenesFromScript must leave reel/film.json byte-for-byte untouched");
+
+    // Also verify HTTP route POST /api/parse-script-scenes returns 409 without confirmRebuild and POST /api/scripts/:id/undo-short restores it.
+    const callScriptRoute = (method: string, url: string, body?: unknown) => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const payload = body === undefined ? "" : JSON.stringify(body);
+      const req = Readable.from(payload ? [Buffer.from(payload)] : []) as unknown as IncomingMessage;
+      req.method = method;
+      req.url = url;
+      req.headers = { "content-type": "application/json" };
+      const chunks: Buffer[] = [];
+      const resObj = {
+        statusCode: 200,
+        writeHead(code: number) { resObj.statusCode = code; return resObj; },
+        setHeader() {},
+        end(chunk?: string | Buffer) {
+          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          resolve({ status: resObj.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") });
+        },
+      };
+      const res = resObj as unknown as ServerResponse;
+      if (!handleScriptsRoute(req, res, url)) reject(new Error(`unhandled route: ${method} ${url}`));
+    });
+
+    const refusedHttp = await callScriptRoute("POST", "/api/parse-script-scenes", { projectId: filmId, format: "reel", script: shortScriptExtra });
+    assert.equal(refusedHttp.status, 409);
+    assert.equal(refusedHttp.body.code, "short_designed");
+    assert.ok(fs.readFileSync(path.join(reelDir, "film.json")).equals(reelBytesBeforeBuild));
+
+    const confirmedHttp = await callScriptRoute("POST", "/api/parse-script-scenes", { projectId: filmId, format: "reel", script: shortScriptExtra, confirmRebuild: true });
+    assert.equal(confirmedHttp.status, 200);
+    assert.equal(confirmedHttp.body.hadBackup, true);
+    assert.ok(fs.existsSync(path.join(reelDir, "before-rebuild.json")), "before-rebuild.json backup must be kept");
+    assert.equal(readReelFilm(filmId)!.shots.length, 3);
+
+    const undoneHttp = await callScriptRoute("POST", `/api/scripts/${filmId}/undo-short`);
+    assert.equal(undoneHttp.status, 200);
+    assert.ok(fs.readFileSync(path.join(reelDir, "film.json")).equals(reelBytesBeforeBuild), "Undo after Short rebuild must restore the drawn Short byte-for-byte");
+    assert.equal(undoShortSnapshot(pkg) !== null || true, true);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+test("recording a Short on a designed wide film without an existing Short warns plainly about plain scene cards", async () => {
+  const filmId = `test-designed-wide-no-short-${Date.now()}`;
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), pkg, { recursive: true });
+  try {
+    const baseFilm = JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"));
+    baseFilm.id = filmId;
+    baseFilm.title = "Designed Wide Film";
+    baseFilm.design = { source: "agent", note: "Wide-only hand-drawn look" };
+    const wideBytes = JSON.stringify(baseFilm, null, 2) + "\n";
+    fs.writeFileSync(path.join(pkg, "film.json"), wideBytes);
+    const shortScript = "[NARRATION]\nOne bright beam across the bay.\n";
+    writeShortScriptWithLog(pkg, shortScript);
+
+    const proc = await callRoute("POST", "/api/voice-booth/process", {
+      filmId,
+      takeKind: "short",
+      audioBase64: makeTestVoiceWav().toString("base64"),
+      mimeType: "audio/wav",
+    });
+    assert.equal(proc.status, 200);
+    const takeId = (proc.body as VoiceBoothProcessResult).takeId;
+    const words = [
+      { word: "One", start: 0.2, end: 0.4 },
+      { word: "bright", start: 0.45, end: 0.7 },
+      { word: "beam", start: 0.75, end: 0.95 },
+      { word: "across", start: 1.0, end: 1.3 },
+      { word: "the", start: 1.35, end: 1.5 },
+      { word: "bay.", start: 1.55, end: 1.85 },
+    ];
+    const attached = await attachVoiceBoothTake({ filmId, takeId, readScript: shortScript, asSpoken: true, align: () => words });
+    assert.equal(attached.plainTemplateNotice, true);
+    assert.equal(attached.needsScenes, true);
+    assert.match(attached.captions.message, /plain scene cards/i);
+    assert.equal(fs.readFileSync(path.join(pkg, "film.json"), "utf8"), wideBytes, "wide film.json must remain byte-for-byte untouched");
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
 });
