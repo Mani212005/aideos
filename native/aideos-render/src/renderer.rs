@@ -21,7 +21,7 @@ use crate::footage::Footage;
 use crate::raster::stage3d::Stage3dScene;
 use crate::raster::text::Fonts;
 use crate::raster::{self, Loaded};
-use crate::sha256::sha256_hex;
+use crate::sha256::{sha256_file_hex, sha256_hex};
 use crate::svg::{self, SvgDocument};
 
 /// Why a film could not be loaded or a frame not rendered.
@@ -256,14 +256,32 @@ pub(crate) fn resolve_asset(package: &Path, asset: &Asset) -> Result<PathBuf, Re
     Ok(real)
 }
 
-/// Reads an asset file's bytes.
+/// Checks an asset's actual sha256 against its pinned sha256 when declared; older files without a pin pass unchanged.
+pub(crate) fn verify_asset_sha256(asset: &Asset, actual: &str) -> Result<(), RenderError> {
+    if let Some(pin) = asset.sha256() {
+        if actual != pin {
+            return Err(RenderError::Asset {
+                id: asset.id().to_string(),
+                path: asset.path().to_string(),
+                reason: format!("the file's sha256 is {actual}, not the pinned {pin}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Reads an asset file's bytes and verifies its pinned sha256 when present.
 fn read_asset(package: &Path, asset: &Asset) -> Result<Vec<u8>, RenderError> {
     let path = resolve_asset(package, asset)?;
-    std::fs::read(&path).map_err(|e| RenderError::Asset {
+    let bytes = std::fs::read(&path).map_err(|e| RenderError::Asset {
         id: asset.id().to_string(),
         path: asset.path().to_string(),
         reason: e.to_string(),
-    })
+    })?;
+    if asset.sha256().is_some() {
+        verify_asset_sha256(asset, &sha256_hex(&bytes))?;
+    }
+    Ok(bytes)
 }
 
 /// The Three stage of an IR (at most one, at the top of the stage), loaded with its mesh file from the package.
@@ -314,14 +332,6 @@ fn load_image(package_dir: &Path, asset: &Asset) -> Result<Image, RenderError> {
         reason,
     };
     let bytes = read_asset(package_dir, asset)?;
-    if let Some(pin) = &a.sha256 {
-        let actual = sha256_hex(&bytes);
-        if &actual != pin {
-            return Err(fail(format!(
-                "the file's sha256 is {actual}, not the pinned {pin}"
-            )));
-        }
-    }
     let encoded = Image::from_encoded(Data::new_copy(&bytes))
         .ok_or_else(|| fail("not a decodable image (PNG or JPEG)".into()))?;
     if encoded.width() != a.width.0 as i32 || encoded.height() != a.height.0 as i32 {
@@ -433,8 +443,19 @@ impl Renderer {
                         read_asset(package_dir, asset)?,
                     ));
                 }
-                // Images are decoded below for the image nodes that draw them, and footage opened for the video nodes; audio is not drawn; a mesh is read below, for the stage3d node that names it.
-                Asset::Image(_) | Asset::Audio(_) | Asset::Mesh(_) | Asset::Video(_) => {}
+                Asset::Audio(a) => {
+                    if a.sha256.is_some() {
+                        let path = resolve_asset(package_dir, asset)?;
+                        let actual = sha256_file_hex(&path).map_err(|e| RenderError::Asset {
+                            id: a.id.clone(),
+                            path: a.path.clone(),
+                            reason: e.to_string(),
+                        })?;
+                        verify_asset_sha256(asset, &actual)?;
+                    }
+                }
+                // Images are decoded below for the image nodes that draw them, footage opened for video nodes, and meshes read for stage3d nodes (each checks its sha256 pin when present).
+                Asset::Image(_) | Asset::Mesh(_) | Asset::Video(_) => {}
             }
         }
         // Only the images an image node draws are decoded; an image asset nothing draws stays a declared file.

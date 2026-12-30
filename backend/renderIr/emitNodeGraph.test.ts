@@ -61,7 +61,7 @@ test("the canvas emits a valid /5 document whose camera places every card where 
   const f = { ...film(), shots: film().shots.map((s) => ({ ...s, drift: false })) } as Film;
   for (const format of ["long", "reel"] as const) {
     const result = emit(f, format);
-    assert.equal(result.ir.schema, "aideos.render/5");
+    assert.equal(result.ir.schema, "aideos.render/15");
     assert.ok(validateRenderIr(result.ir).ok);
     assert.ok(result.files.some((file) => file.path === "visuals/canvas.svg" && "text" in file));
     const size = format === "long" ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 };

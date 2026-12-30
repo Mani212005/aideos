@@ -185,7 +185,7 @@ export function probeImage(repoRelative: string): ImageProbe {
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
   const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage });
+  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage, hashFile: sha256File });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

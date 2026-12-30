@@ -543,3 +543,76 @@ fn caption_fitting_comes_from_the_document() {
         );
     }
 }
+
+/// Checks that pinned sha256 on svg, font and audio assets accepts matching bytes and refuses tampered files with a plain sentence, while older files without a pin still draw.
+#[test]
+fn pinned_sha256_on_svg_font_and_audio_is_checked_and_unpinned_files_still_draw() {
+    let dir = scratch_package(
+        "sha256-check",
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="-50" y="-50" width="100" height="100" fill="#00FF00"/></svg>"##,
+    );
+    let audio_bytes = b"RIFF-fake-audio-payload";
+    std::fs::create_dir_all(dir.join("audio")).unwrap();
+    std::fs::write(dir.join("audio/voice.wav"), audio_bytes).unwrap();
+
+    let svg_hash = aideos_render::sha256::sha256_file_hex(&dir.join("visuals/art.svg")).unwrap();
+    let audio_hash = aideos_render::sha256::sha256_hex(audio_bytes);
+
+    let mut ir: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("ir.json")).unwrap()).unwrap();
+    ir["assets"][0]["sha256"] = serde_json::Value::String(svg_hash.clone());
+    ir["assets"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "kind": "audio",
+            "id": "voice",
+            "path": "audio/voice.wav",
+            "sha256": audio_hash
+        }));
+    std::fs::write(dir.join("ir.json"), ir.to_string()).unwrap();
+
+    // Matching pins load and render cleanly.
+    Renderer::open(dir.join("ir.json"), None)
+        .expect("matching pins load")
+        .render_frame(Format::Long, 0)
+        .expect("renders");
+
+    // Tampered SVG is refused with a plain sha256 mismatch sentence.
+    std::fs::write(
+        dir.join("visuals/art.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#,
+    )
+    .unwrap();
+    let svg_err = Renderer::open(dir.join("ir.json"), None)
+        .err()
+        .expect("tampered svg must be refused");
+    assert!(
+        svg_err.to_string().contains("not the pinned"),
+        "expected plain sha256 mismatch, got: {svg_err}"
+    );
+
+    // Restore SVG and tamper audio: also refused with a plain sha256 mismatch sentence.
+    std::fs::write(
+        dir.join("visuals/art.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="-50" y="-50" width="100" height="100" fill="#00FF00"/></svg>"##,
+    )
+    .unwrap();
+    std::fs::write(dir.join("audio/voice.wav"), b"tampered-audio").unwrap();
+    let audio_err = Renderer::open(dir.join("ir.json"), None)
+        .err()
+        .expect("tampered audio must be refused");
+    assert!(
+        audio_err.to_string().contains("not the pinned"),
+        "expected plain sha256 mismatch, got: {audio_err}"
+    );
+
+    // Removing the optional pins (older engine file) still loads and draws.
+    ir["assets"][0].as_object_mut().unwrap().remove("sha256");
+    ir["assets"][1].as_object_mut().unwrap().remove("sha256");
+    std::fs::write(dir.join("ir.json"), ir.to_string()).unwrap();
+    Renderer::open(dir.join("ir.json"), None)
+        .expect("unpinned older IR still loads")
+        .render_frame(Format::Long, 0)
+        .expect("renders");
+}

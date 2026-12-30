@@ -69,7 +69,7 @@ fn invalid_fixtures_are_refused_with_the_expected_verdict() {
             ("not_json", LoadError::NotJson(_)) => {}
             ("unsupported_version", LoadError::UnsupportedVersion { found, supported }) => {
                 assert_eq!(found, want["found"].as_str().unwrap(), "{rel}");
-                assert_eq!(*supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13, aideos.render/14");
+                assert_eq!(*supported, "aideos.render/1, aideos.render/2, aideos.render/3, aideos.render/4, aideos.render/5, aideos.render/6, aideos.render/7, aideos.render/8, aideos.render/9, aideos.render/10, aideos.render/11, aideos.render/12, aideos.render/13, aideos.render/14, aideos.render/15");
             }
             ("invalid_document", LoadError::Invalid(issues)) => {
                 let want_issues = want["issues"].as_array().unwrap();
@@ -150,7 +150,7 @@ fn a_version_string_that_is_not_exactly_the_supported_one_is_refused() {
     for found in [
         "aideos.render/0",
         "aideos.render/1.1",
-        "aideos.render/15",
+        "aideos.render/16",
         "AIDEOS.RENDER/1",
         "",
     ] {
@@ -184,6 +184,19 @@ fn each_release_reads_its_own_document_in_order() {
     for (index, name) in aideos_render_ir::SUPPORTED.split(", ").enumerate() {
         let release = index + 1;
         assert_eq!(name, format!("aideos.render/{release}"));
+        if release == 15 {
+            // /15 narrows camera eases to linear, so /1's spline camera fixture is refused while a clean /15 document loads.
+            let mut v15_bad = document.clone();
+            v15_bad["schema"] = Value::from(name);
+            assert!(load_from_str(&v15_bad.to_string()).is_err());
+
+            let mut v15_ok: Value = serde_json::from_str(&read("valid/minimal-reel.json")).unwrap();
+            v15_ok["schema"] = Value::from(name);
+            v15_ok["underlay"] = Value::Array(Vec::new());
+            let loaded = load_from_str(&v15_ok.to_string()).unwrap();
+            assert_eq!(loaded.schema, name);
+            continue;
+        }
         document["schema"] = Value::from(name);
         if release == 7 {
             document["underlay"] = Value::Array(Vec::new());

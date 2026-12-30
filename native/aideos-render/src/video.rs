@@ -158,6 +158,14 @@ pub fn audio_plan(
             RenderError::Asset { id, reason, .. } => format!("audio asset {id:?}: {reason}"),
             other => other.to_string(),
         })?;
+        if found.sha256().is_some() {
+            let actual = crate::sha256::sha256_file_hex(&real)
+                .map_err(|e| format!("audio asset {:?}: cannot read it: {e}", found.id()))?;
+            crate::renderer::verify_asset_sha256(found, &actual).map_err(|e| match e {
+                RenderError::Asset { id, reason, .. } => format!("audio asset {id:?}: {reason}"),
+                other => other.to_string(),
+            })?;
+        }
         if let Some(k) = clip
             .gain_envelope
             .iter()
