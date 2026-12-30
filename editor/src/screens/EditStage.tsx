@@ -75,6 +75,8 @@ export interface EditStageProps {
   teamMakes: boolean;
   /** The owner's comments on the film, or null where none can be kept. */
   comments: FilmComments | null;
+  /** True while Test Swim or Settings covers the workspace, hiding floating popups and blocking stray clicks/keys. */
+  covered?: boolean;
 }
 
 /** Preview plus timeline: the stage where the film is actually cut. */
@@ -102,6 +104,7 @@ export function EditStage({
   atWork,
   teamMakes,
   comments,
+  covered = false,
 }: EditStageProps) {
   const readOnly = useStudioReadOnly();
   const areaRef = useRef<HTMLDivElement>(null);
@@ -127,6 +130,13 @@ export function EditStage({
 
   // A different film or format has a different caption, so nothing stays selected across the switch.
   useEffect(() => setCaptionsSelected(false), [film.id, format]);
+  // Covering the workspace with Test Swim or Settings dismisses every floating popup and watch overlay.
+  useEffect(() => {
+    if (!covered) return;
+    setCaptionsSelected(false);
+    setLookScoutOpen(false);
+    setWatch(false);
+  }, [covered, setWatch]);
 
   // The preview plays exactly what an export would produce, so hidden lanes disappear from it and
   // muted lanes go silent rather than only looking different on the timeline.
@@ -261,7 +271,7 @@ export function EditStage({
   const seek = (sec: number) => onSeekFrame(Math.round(sec * fps));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div inert={covered} aria-hidden={covered || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {!readOnly && clipsOpen ? (
           <div className="relative flex w-72 shrink-0 flex-col overflow-hidden border-r border-line bg-paper-2">
@@ -320,11 +330,11 @@ export function EditStage({
                 clickToPlay={!captionsSelected && (watching || !comments)}
                 refreshKey={pictureVersion}
                 showHudOverlay={hudOverlay}
-                overlay={comments && !watching ? <CommentPins comments={comments} moving={isPlaying} /> : null}
+                overlay={comments && !watching && !covered ? <CommentPins comments={comments} moving={isPlaying} /> : null}
               />
             ) : (
               <p className="p-6 text-center font-sans text-sm text-ink-soft">
-                The cut did not build. Open Check.
+                The cut did not build. Open Test swim.
               </p>
             )}
           </div>
@@ -343,8 +353,8 @@ export function EditStage({
             </div>
           )}
 
-          <div style={pane.folded ? undefined : { height: pane.height }} className="relative min-h-0 shrink-0" data-testid="timeline-pane">
-            {!readOnly && !watching && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
+          <div style={pane.folded ? undefined : { height: pane.height }} className="relative z-0 isolate min-h-0 shrink-0" data-testid="timeline-pane">
+            {!readOnly && !watching && !covered && api.hasVisibleVisuals && previewTimeline ? <CaptionObject key={`${film.id}-${format}`} film={film} previewFilm={previewFilm} previewTimeline={previewTimeline} format={format} frame={currentFrame} preview={preview} host={previewHost} selected={captionsSelected} onSelectedChange={setCaptionsSelected} onDraft={setCaptionDraft} onCommit={project.commit} /> : null}
             {pane.folded ? (
               <div className="flex h-12 items-center gap-3 border-t border-line bg-paper-2 px-4 font-sans text-sm">
                 <strong className="font-semibold">Timeline</strong>
@@ -384,7 +394,8 @@ export function EditStage({
                 totalSec={previewDelivery ? previewDelivery.totalFrames / previewDelivery.fps : project.durationSec}
                 atSec={currentFrame / fps}
                 playing={isPlaying}
-                comments={watching ? null : comments}
+                comments={watching || covered ? null : comments}
+                disabled={covered}
                 pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                 changed={changed}
                 atWork={atWork}
@@ -399,7 +410,7 @@ export function EditStage({
             )}
             </div>
           </div>
-          {comments && !watching ? <CommentCards comments={comments} /> : null}
+          {comments && !watching && !covered ? <CommentCards comments={comments} /> : null}
         </div>
         {!readOnly && selectedClipIds.length > 0 && !mixOpen && !reelOpen && !cinemaOpen ? (
           <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-line bg-paper" aria-label="Clip">
@@ -430,7 +441,7 @@ export function EditStage({
         {reelOpen ? <ReelPanel key={film.id} filmId={film.id} onClose={() => setReelOpen(false)} onPreviewStart={() => preview.pause()} /> : null}
       </div>
       <CinemaLookScout
-        open={lookScoutOpen}
+        open={lookScoutOpen && !covered}
         film={film}
         format={format}
         readOnly={readOnly}

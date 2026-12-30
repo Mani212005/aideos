@@ -1,5 +1,5 @@
 /**
- * File Description: URL hash view routing for the Studio shell (including legacy #voice-booth links redirected to #script).
+ * File Description: URL hash view routing for the Studio shell (including legacy #review, #check, #look, and #voice-booth redirects).
  * Inputs and outputs: browser location hash/query -> current view and view setter.
  * Used by: editor/src/App.tsx.
  */
@@ -10,11 +10,13 @@ import type { Stage } from "../components/shell/StudioPath";
 /** What the surface shows: one page of the film, or the start page with the films. */
 export type View = Stage | "films";
 
-/** The pages of a film in the order of the keys 1 to 3. */
-export const STAGES: Stage[] = ["cut", "script", "review"];
+/** The pages of a film in the order of the keys 1 to 2. */
+export const STAGES: Stage[] = ["cut", "script"];
 
 /** Old links that now open the page that took over their work. */
 const LEGACY_STAGE_HASH: Record<string, Stage> = {
+  review: "cut",
+  check: "cut",
   look: "cut",
   motion: "cut",
   captions: "cut",

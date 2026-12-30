@@ -1,7 +1,7 @@
 /**
- * File Description: Client state for the studio export: whether Export is armed (the Check lens shows Start), the live job the dev
+ * File Description: Client state for the studio export: whether Export is armed (the Export panel shows Start), the live job the dev
  * server reports, and the Start, Cancel, disarm and reset actions. Nothing starts until start() is called
- * from the Start button, and a finished job is never downloaded here: the Download button of the Check lens does that.
+ * from the Start button, and a finished job is never downloaded here: the Download button in the Export panel does that.
  * Inputs and outputs: the film and format to export -> job snapshot, armed flag and actions.
  * Used by: editor/src/App.tsx, editor/src/components/CheckExport.tsx.
  */

@@ -24,6 +24,7 @@ import { parseFilm } from "../../src/dl/schema";
 import { SHEET } from "./lines";
 import { checkFilm, filmMark, studioCheckDir, type CheckOrder, type CheckOutcome } from "./studioCheck";
 import {
+  appendFallbackAgentOutput,
   buildProblemsFromResults,
   detectSleepGap,
   estimateRemainingSec,
@@ -242,6 +243,7 @@ async function defaultRunStillsAgent(input: {
         prompt,
         mcpUrl,
         scratch,
+        conversation: {},
         env: { ...environment },
         ...RUN_LIMITS,
         agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned"),
@@ -257,6 +259,11 @@ async function defaultRunStillsAgent(input: {
       signal,
     );
     if (lineBuffer.trim()) flushLine(lineBuffer);
+    // Fallback for drivers that only populate outcome.output after exit: parses through the exact same sanitizer and never duplicates streamed lines.
+    if (messages.length === 0 && outcome.output.trim()) {
+      const merged = appendFallbackAgentOutput(messages, outcome.output, MAX_AGENT_MESSAGES, onNote);
+      messages.splice(0, messages.length, ...merged);
+    }
     if (!outcome.ok && !outcome.cancelled) {
       return {
         status: "failed",
@@ -588,6 +595,7 @@ export class TestSwimRunner {
     // Mark and manifest hash of the film this check ACTUALLY drew; refreshed in onStart whenever a run begins or restarts after waiting.
     let drawnMark = startFilmMark;
     let drawnFilmHash = startFilmHash;
+    let runStartedMs = startedMs;
     let lastTickMs = this.deps.now();
     const sleepTimer = setInterval(() => {
       const nowMs = this.deps.now();
@@ -619,16 +627,24 @@ export class TestSwimRunner {
             drawnMark = startedInfo.filmMark;
             drawnFilmHash = startedInfo.filmHash ?? null;
           }
+          runStartedMs = this.deps.now();
           this.update(key, (cur) => ({
             ...cur,
             phase: "running",
             filmMark: drawnMark,
+            percent: 0,
+            activeStep: "render",
+            activeDetail: "Preparing preview copy",
+            momentSec: 0,
             waitReason: null,
-            updatedAt: new Date(this.deps.now()).toISOString(),
+            error: null,
+            steps: initialSteps(),
+            estimate: estimateRemainingSec({ durationSec, percent: 0, elapsedSec: 0, timing }),
+            updatedAt: new Date(runStartedMs).toISOString(),
           }));
         },
         onPercent: (percent) => {
-          const elapsedSec = Math.max(0, (this.deps.now() - startedMs) / 1000);
+          const elapsedSec = Math.max(0, (this.deps.now() - runStartedMs) / 1000);
           this.update(key, (cur) => ({
             ...cur,
             phase: "running",
@@ -639,7 +655,7 @@ export class TestSwimRunner {
           }));
         },
         onProgress: (progress: WorkerProgress) => {
-          const elapsedSec = Math.max(0, (this.deps.now() - startedMs) / 1000);
+          const elapsedSec = Math.max(0, (this.deps.now() - runStartedMs) / 1000);
           this.update(key, (cur) => ({
             ...cur,
             phase: "running",
@@ -717,7 +733,7 @@ export class TestSwimRunner {
       }
 
       // Save real timing calibration for future honest estimates on this Mac.
-      const elapsedSec = Math.max(1, (nowMs - startedMs) / 1000);
+      const elapsedSec = Math.max(1, (nowMs - runStartedMs) / 1000);
       const actualDuration = details.durationSec ?? durationSec;
       writeTiming(this.deps.timingFile(), nextTimingRecord(timing, actualDuration, elapsedSec, nowIso));
 
@@ -764,6 +780,7 @@ export class TestSwimRunner {
           activeStep: "agent",
           momentSec: outcome.sheet.seconds[0] ?? null,
           activeDetail: `${reviewer.name} is looking at 24 stills`,
+          estimate: { seconds: null, approximate: true },
           durationSec: actualDuration,
           stillsSheetUrl,
           steps: completedLocalSteps.map((s) => (s.key === "agent" ? { ...s, state: "active", detail: `${reviewer.name} \u00b7 ${reviewer.model}` } : s)),
