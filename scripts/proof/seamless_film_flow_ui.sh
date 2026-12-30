@@ -11,9 +11,9 @@ BIN_DIR="$DEMO_TMP/bin"
 mkdir -p "$BIN_DIR" "$HOME/.aideos" "$AIDEOS_VIDEOS_DIR"
 
 cleanup() {
-  if [[ -n "${CHROME_PID:-}" ]]; then kill "$CHROME_PID" 2>/dev/null || true; fi
-  if [[ -n "${SERVER_PID:-}" ]]; then kill "$SERVER_PID" 2>/dev/null || true; fi
-  rm -rf "$DEMO_TMP"
+  if [[ -n "${CHROME_PID:-}" ]]; then kill "$CHROME_PID" 2>/dev/null || true; wait "$CHROME_PID" 2>/dev/null || true; fi
+  if [[ -n "${SERVER_PID:-}" ]]; then kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
+  rm -rf "$DEMO_TMP" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -165,13 +165,13 @@ for _ in $(seq 1 80); do
 done
 
 CHROME=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
-"$CHROME" --no-sandbox --disable-dev-shm-usage --mute-audio --no-first-run --no-default-browser-check \
+"$CHROME" --no-sandbox --disable-dev-shm-usage --disable-gpu --mute-audio --no-first-run --no-default-browser-check \
   --window-position=0,0 --window-size=1280,720 --user-data-dir="$DEMO_TMP/profile" \
   --remote-debugging-port=9222 "http://127.0.0.1:$PORT/?film=harbor-lamp#script" >/dev/null 2>&1 &
 CHROME_PID=$!
 
-for _ in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:9222/json/list" | grep -q '"type": "page"'; then break; fi
+for _ in $(seq 1 80); do
+  if curl -fsS "http://127.0.0.1:9222/json/list" 2>/dev/null | grep -q '"type": "page"'; then break; fi
   sleep 0.25
 done
 
