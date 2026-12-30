@@ -21,13 +21,16 @@ import { guardStudioApiRequest } from "../studioApiGuard";
 import { filmMark, type CheckOutcome } from "./studioCheck";
 import { defaultFilmInfo, TestSwimRunner, type SavedTestSwimRecord, type TestSwimDeps } from "./testSwimRunner";
 import {
+  appendFallbackAgentOutput,
   detectSleepGap,
   estimateRemainingSec,
+  initialSteps,
   nextTimingRecord,
   parseAgentObservation,
   sanitizeAgentText,
   summarizeMeasuredReport,
 } from "./testSwimSanitize";
+import { describeTestSwim, formatAboutTime } from "./testSwimVerdict";
 import type { TestSwimSnapshot } from "./testSwimTypes";
 
 function makeTempPkg(prefix = "aideos-swim-test-"): { root: string; pkgDir: string; filmFile: string } {
@@ -150,7 +153,7 @@ test("false green guards: measured.error, missing report, and faults-only findin
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => { order.onStart(); return outcome; },
+      checkFilm: async (order): Promise<CheckOutcome> => { order.onStart(); return outcome; },
     });
 
     // Case 1: measured.error set -> failed, never passed.
@@ -251,7 +254,7 @@ test("acceptance.json stays byte-for-byte untouched after passed and failed swim
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         if (mode === "pass") {
           return {
@@ -444,7 +447,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         // Owner clicks "Keep editing" and saves a new version while the renderer draws the old one.
         drawMark = "mark-edited-mid-draw";
@@ -485,7 +488,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
         };
       },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         return {
           faults: [],
@@ -515,7 +518,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onWait("Waiting until the export is ready");
         // Owner edits the film while waiting behind the export, before drawing starts.
         waitMark = "mark-after-wait-edit";
@@ -544,7 +547,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
     let aborted = false;
     let fakeNow = Date.parse("2026-12-30T10:00:00Z");
 
-    const runner = new TestSwimRunner({
+    const runner: TestSwimRunner = new TestSwimRunner({
       now: () => fakeNow,
       timingFile: () => path.join(root, "timing.json"),
       filmInfo: () => ({ pkgDir, filmMark: "mark-wait", durationSec: 60 }),
@@ -552,7 +555,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => false,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onWait("Waiting until the export is ready");
         await new Promise<void>((resolve) => {
           releaseCheck = resolve;
@@ -583,7 +586,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => false,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         await new Promise<void>((resolve) => {
           order.signal.addEventListener("abort", () => resolve(), { once: true });
@@ -632,6 +635,265 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
     assert.equal(handleTestSwimRoute(stillReq, fakeRes, "/api/test-swim/demo-film/still"), true);
     assert.equal(status, 400);
     assert.match(body, /Invalid still/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function makeVerdictSnapshot(overrides: Partial<TestSwimSnapshot> = {}): TestSwimSnapshot {
+  const doneSteps = initialSteps().map((s) => ({ ...s, state: "done" as const }));
+  return {
+    filmId: "demo-film",
+    format: "long",
+    phase: "passed",
+    activeStep: null,
+    activeDetail: null,
+    percent: 100,
+    momentSec: null,
+    durationSec: 60,
+    estimate: { seconds: 0, approximate: false },
+    waitReason: null,
+    filmMark: "mark-1",
+    steps: doneSteps,
+    problems: [],
+    stillsSheetUrl: "/api/test-swim/demo-film/still?format=long&file=stills.jpg",
+    agent: {
+      status: "done",
+      name: "Claude",
+      model: "Opus",
+      note: "Looked at 24 stills.",
+      messages: [{ id: "a1", momentSec: 12, text: "Picture matches story.", kind: "ok" }],
+    },
+    error: null,
+    startedAt: "2026-12-30T10:00:00Z",
+    finishedAt: "2026-12-30T10:00:40Z",
+    updatedAt: "2026-12-30T10:00:40Z",
+    ...overrides,
+  };
+}
+
+test("describeTestSwim and formatAboutTime: single honest verdict for all 8 states and no invented time", () => {
+  // Never invent a time when estimate is null.
+  assert.equal(formatAboutTime(null), null);
+  assert.equal(formatAboutTime(null, " left"), null);
+  assert.equal(formatAboutTime(42), "about 42 seconds");
+  assert.equal(formatAboutTime(90, " left"), "about 1 min 30 sec left");
+
+  // Running without estimate says "Working out the time" and "Swimming".
+  const runningUnknown = describeTestSwim(
+    makeVerdictSnapshot({ phase: "running", estimate: { seconds: null, approximate: true } }),
+  );
+  assert.equal(runningUnknown.headerLabel, "Swimming");
+  assert.equal(runningUnknown.heading, "Working out the time");
+
+  // Agent looking shows "Looking at the pictures" in both header and overlay with no countdown.
+  const agentLooking = describeTestSwim(
+    makeVerdictSnapshot({ phase: "agent", estimate: { seconds: 1, approximate: false } }),
+  );
+  assert.equal(agentLooking.headerLabel, "Looking at the pictures");
+  assert.equal(agentLooking.heading, "Looking at the pictures");
+  assert.equal(agentLooking.headerTone, "active");
+
+  // Failed swim never silently reverts to plain "Test swim".
+  const failedSwim = describeTestSwim(
+    makeVerdictSnapshot({ phase: "failed", error: "Delivery refused" }),
+  );
+  assert.equal(failedSwim.headerLabel, "Check failed");
+  assert.equal(failedSwim.headerTone, "danger");
+
+  // Fresh Mac with no saved timing never invents a first guess; uses pure measured pace once >= 12% and >= 4s.
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 0, elapsedSec: 0, timing: null }).seconds, null);
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 5, elapsedSec: 2, timing: null }).seconds, null);
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 25, elapsedSec: 10, timing: null }).seconds, 30);
+
+  // 1. Clean: every measured step and stills agent passed cleanly.
+  const clean = describeTestSwim(makeVerdictSnapshot());
+  assert.equal(clean.fullyClean, true);
+  assert.equal(clean.headerLabel, "All clear");
+  assert.equal(clean.headerTone, "ok");
+  assert.equal(clean.heading, "Ready to go out");
+  assert.equal(clean.exportHeading, "Ready to go out");
+
+  // 2. Skipped measured check: never All clear / Ready to go out.
+  const skippedSteps = initialSteps().map((s) =>
+    s.key === "captions" ? { ...s, state: "skipped" as const, detail: "No OCR on this Mac" } : { ...s, state: "done" as const },
+  );
+  const skipped = describeTestSwim(makeVerdictSnapshot({ steps: skippedSteps }));
+  assert.equal(skipped.fullyClean, false);
+  assert.equal(skipped.headerLabel, "Passed \u00b7 skipped");
+  assert.equal(skipped.headerTone, "warn");
+  assert.equal(skipped.skippedMeasured.length, 1);
+  assert.notEqual(skipped.heading, "Ready to go out");
+
+  // 3. Failed step even if phase came back passed: never green All clear.
+  const failedStepList = initialSteps().map((s) =>
+    s.key === "voice" ? { ...s, state: "failed" as const, detail: "Sync script crashed" } : { ...s, state: "done" as const },
+  );
+  const failedStep = describeTestSwim(makeVerdictSnapshot({ steps: failedStepList }));
+  assert.equal(failedStep.fullyClean, false);
+  assert.equal(failedStep.headerLabel, "Incomplete");
+  assert.equal(failedStep.headerTone, "warn");
+  assert.equal(failedStep.failedSteps.length, 1);
+
+  // 4. No signed-in agent: honest measured-only pass, not fullyClean.
+  const noAgent = describeTestSwim(
+    makeVerdictSnapshot({
+      agent: { status: "no-agent", name: null, model: null, note: "No signed-in agent.", messages: [] },
+    }),
+  );
+  assert.equal(noAgent.fullyClean, false);
+  assert.equal(noAgent.headerLabel, "Checks clear");
+  assert.equal(noAgent.heading, "Measured checks passed");
+  assert.equal(noAgent.noAgent, true);
+
+  // 5. Agent failed: Incomplete in warn tone, never green All clear.
+  const agentFailed = describeTestSwim(
+    makeVerdictSnapshot({
+      agent: { status: "failed", name: "Claude", model: "Opus", note: "Timed out", messages: [] },
+    }),
+  );
+  assert.equal(agentFailed.fullyClean, false);
+  assert.equal(agentFailed.headerLabel, "Incomplete");
+  assert.equal(agentFailed.headerTone, "warn");
+  assert.equal(agentFailed.agentFailed, true);
+
+  // 6. Advice only (blocks: false): warn tone "1 advice", never red "1 to fix".
+  const adviceOnly = describeTestSwim(
+    makeVerdictSnapshot({
+      phase: "problems",
+      problems: [
+        {
+          id: "adv-1",
+          criterion: "pacing",
+          blocks: false,
+          momentSec: 12,
+          title: "Picture holds still",
+          detail: "Consider a gentle move.",
+          fixJob: "flow",
+          fixLabel: "Let Movement fix it",
+        },
+      ],
+    }),
+  );
+  assert.equal(adviceOnly.fullyClean, false);
+  assert.equal(adviceOnly.headerLabel, "1 advice");
+  assert.equal(adviceOnly.headerTone, "warn");
+  assert.equal(adviceOnly.blockingCount, 0);
+  assert.equal(adviceOnly.adviceCount, 1);
+
+  // 7. Blocking problem: danger tone "1 to fix".
+  const blocking = describeTestSwim(
+    makeVerdictSnapshot({
+      phase: "problems",
+      problems: [
+        {
+          id: "blk-1",
+          criterion: "agent-visual",
+          blocks: true,
+          momentSec: 18,
+          title: "Lamp is dark at 0:18",
+          detail: "Light the lamp.",
+          fixJob: "pictures",
+          fixLabel: "Let Pictures fix it",
+        },
+      ],
+    }),
+  );
+  assert.equal(blocking.fullyClean, false);
+  assert.equal(blocking.headerLabel, "1 to fix");
+  assert.equal(blocking.headerTone, "danger");
+  assert.equal(blocking.blockingCount, 1);
+
+  // 8. Stale: warn tone "Changed" and "Changed since the check".
+  const stale = describeTestSwim(makeVerdictSnapshot({ phase: "stale" }));
+  assert.equal(stale.fullyClean, false);
+  assert.equal(stale.headerLabel, "Changed");
+  assert.equal(stale.headerTone, "warn");
+  assert.equal(stale.pill, "Changed since the check");
+});
+
+test("appendFallbackAgentOutput: sanitizes fallback output and never duplicates streamed notes", () => {
+  const secretToken = ["sk", "fallback", "1234567890abcdef"].join("-");
+  const rawFinal = [
+    `OK 0:06 Opening looks crisp near /Users/someone/secret`,
+    `PROBLEM 0:18 <b>Lamp unlit</b> token ${secretToken}`,
+    `PROBLEM 0:18 <b>Lamp unlit</b> token ${secretToken}`,
+    `No visual issues here at 0:22`,
+  ].join("\n");
+
+  const added: string[] = [];
+  const collected = appendFallbackAgentOutput([], rawFinal, 24, (note) => added.push(note.text));
+  assert.equal(collected.length, 3, "duplicate PROBLEM line must be deduplicated");
+  assert.equal(added.length, 3);
+  assert.equal(collected[0].kind, "ok");
+  assert.ok(!collected[0].text.includes("/Users/someone"), "home path must be redacted");
+  assert.equal(collected[1].kind, "flag");
+  assert.equal(collected[1].momentSec, 18);
+  assert.ok(!collected[1].text.includes("<b>"), "HTML must be stripped");
+  assert.ok(!collected[1].text.includes(secretToken), "secret token must be redacted");
+  assert.equal(collected[2].kind, "note", "unprefixed benign sentence stays note, never flag");
+
+  // When lines were already streamed live, fallback output must NOT duplicate or re-add anything.
+  const streamedAlready = [collected[0]];
+  const afterStream = appendFallbackAgentOutput(streamedAlready, rawFinal, 24);
+  assert.equal(afterStream.length, 1, "must not duplicate already-streamed output");
+});
+
+test("TestSwimRunner: resets timer and resumes cleanly after export pre-emption (even if export failed) and clears estimate during agent look", async () => {
+  const { root, pkgDir } = makeTempPkg("aideos-swim-resume-");
+  const timingFile = path.join(root, "timing.json");
+  let clock = 1_000_000;
+  let agentEstimateSeen: number | null | undefined = 999;
+  try {
+    const runner: TestSwimRunner = new TestSwimRunner({
+      now: () => clock,
+      timingFile: () => timingFile,
+      filmInfo: () => ({ pkgDir, filmMark: "mark-ok", filmHash: "hash-a", durationSec: 20 }),
+      readSavedSwim: () => null,
+      writeSavedSwim: () => {},
+      readyReviewer: async () => ({ seat: { agent: "claude" }, name: "Claude", model: "Opus" }),
+      stillExists: () => true,
+      runStillsAgent: async () => {
+        agentEstimateSeen = runner.getSnapshot("demo-film", "long").estimate.seconds;
+        return {
+          status: "done",
+          name: "Claude",
+          model: "Opus",
+          note: "Looked at 24 stills.",
+          messages: [{ id: "a1", momentSec: 5, text: "Looks good.", kind: "ok" }],
+          problems: [],
+        };
+      },
+      checkFilm: async (order): Promise<CheckOutcome> => {
+        // First start, then pre-empted by an export that fails 30s later, then restarted cleanly.
+        order.onStart();
+        order.onPercent(25);
+        clock += 5_000;
+        order.onWait("Waiting until the export is ready");
+        clock += 30_000; // Export runs for 30s and fails; checkFilm restarts fresh.
+        order.onStart();
+        assert.equal(runner.getSnapshot("demo-film", "long").percent, 0, "restart after export must reset percent to 0");
+        clock += 10_000;
+        return {
+          faults: [],
+          sheet: { file: path.join(pkgDir, "all-check", "studio", "long", "stills.jpg"), seconds: [2, 5] },
+          details: {
+            record: makeRoundRecord(),
+            durationSec: 20,
+            mp4Hash: "m1",
+            report: makePassReport(6),
+            evidenceFiles: {},
+          },
+        };
+      },
+    });
+
+    runner.start("demo-film", "long");
+    await waitForPhase(runner, "demo-film", "long", ["passed"]);
+    assert.equal(agentEstimateSeen, null, "agent phase must clear measured countdown estimate");
+    // Timing calibration must reflect the 10s actual restarted check, NOT the 45s including the failed export wait.
+    const savedTiming = JSON.parse(fs.readFileSync(timingFile, "utf8")) as { secPerFilmSec: number };
+    assert.equal(savedTiming.secPerFilmSec, 0.5, "timing calibration must exclude time spent waiting behind an export");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

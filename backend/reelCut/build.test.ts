@@ -420,7 +420,7 @@ test("a picture film builds a reel cut that carries the pinned plate and objects
   // The IR is emitted with a stub text measurer (the real one is the native binary, which the unit job does not build); the pictures do not depend on text metrics.
   const measure: Measurer = (request) => ({ widths: request.runs.map((r) => r.text.length * r.size * 0.5), metrics: request.metrics.map((m) => ({ baseline: m.size * 0.8, height: m.size * 1.2, ascent: m.size, descent: m.size * 0.2 })) });
   const emitted = emitRenderIr({ film: reel, format: "reel", svgSources: loadSceneAssets(reel.scene as unknown as Scene).svgSources, measure, resolvePath: resolveRepoPath });
-  assert.equal(emitted.ir.schema, "aideos.render/3");
+  assert.equal(emitted.ir.schema, "aideos.render/15");
   assert.equal(emitted.ir.stage.filter((node) => node.kind === "image").length, 3, "the cut reel draws the plate and both objects");
 });
 

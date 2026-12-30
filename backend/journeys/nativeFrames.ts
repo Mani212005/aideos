@@ -39,13 +39,8 @@ export interface StagedNativePackage {
  * `showRail` false leaves the chapter rail out, as Remotion's prop of that name does.
  */
 export function stageNativePackage(film: Film, format: NativeFormat, dir: string, options: { pictureOnly?: boolean; showRail?: boolean } = {}): StagedNativePackage {
-  const emitted = emitFilmIr(film, format, undefined, { showRail: options.showRail });
-  if (!options.pictureOnly) return { irPath: stageRenderPackage(emitted, dir), packageDir: dir };
-  const picture = {
-    ir: { ...emitted.ir, assets: emitted.ir.assets.filter((asset) => asset.kind !== "audio"), audio: [] },
-    files: emitted.files.filter((file) => !file.path.startsWith("audio/")),
-  };
-  return { irPath: stageRenderPackage({ ...emitted, ...picture }, dir), packageDir: dir };
+  const emitted = emitFilmIr(film, format, undefined, { showRail: options.showRail, includeAudio: !options.pictureOnly });
+  return { irPath: stageRenderPackage(emitted, dir), packageDir: dir };
 }
 
 /** Draws one frame of a staged package to a PNG in its own `aideos-render` process, so no state carries over from any other frame. */

@@ -22,21 +22,23 @@ export const RENDER_IR_VERSION_4 = "aideos.render/4";
 /** The sixth version, a strict superset of the fifth: adds the native-only transition and seeded particles. */
 export const RENDER_IR_VERSION_EFFECTS = "aideos.render/6";
 /** The seventh version, a strict superset of the sixth: adds the `underlay` (frame-space nodes under the stage; native Phase 2, P2.4a). */
-export const RENDER_IR_VERSION_7 = "aideos.render/7";
+const RENDER_IR_VERSION_7 = "aideos.render/7";
 /** The eighth version, a strict superset of the seventh: the overlay may also hold svg nodes (devices drawn in a card; native Phase 2, P2.8). */
 export const RENDER_IR_VERSION_8 = "aideos.render/8";
 /** The ninth version, a strict superset of the eighth: footage (the video asset and node) and the text shadow (native Phase 2, P2.7). */
-export const RENDER_IR_VERSION_9 = "aideos.render/9";
+const RENDER_IR_VERSION_9 = "aideos.render/9";
 /** The tenth version, a strict superset of `/9`: adds the optional 3D `projection` of a stage svg node (the node-graph camera angles, native Phase 2 P2.3). */
 export const RENDER_IR_VERSION_10 = "aideos.render/10";
 /** The eleventh version, a strict superset of `/10`: the overlay may also hold image nodes, drawn in frame space (the editor's image overlay clips, native Phase 2 P2.7b). */
 export const RENDER_IR_VERSION_11 = "aideos.render/11";
 /** The twelfth version, a strict superset of `/11`: adds the optional `clip` box of a group (a footage hero clipped to its inset or anchored panel, native Phase 2 P2.7c). */
-export const RENDER_IR_VERSION_12 = "aideos.render/12";
+const RENDER_IR_VERSION_12 = "aideos.render/12";
 /** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
 export const RENDER_IR_VERSION_13 = "aideos.render/13";
 /** Cut windows and stage transitions over titles. */
-export const RENDER_IR_VERSION_14 = "aideos.render/14";
+const RENDER_IR_VERSION_14 = "aideos.render/14";
+/** Narrowed writer schema: drops unreachable options per path, requires explicit mesh part kind, and keeps /1 through /14 readable unchanged. */
+export const RENDER_IR_VERSION_15 = "aideos.render/15";
 /** Largest pixel dimension of a scene or a format. */
 export const MAX_DIMENSION = 16_384;
 
@@ -301,7 +303,7 @@ const renderIrSchema = z.strictObject({
   audio: z.array(audioClipSchema),
 });
 
-/** A loaded document of any version, typed as the `/9` superset (an older document never holds a later version's additions). */
+/** A loaded document of any version, typed as the `/14` superset (an older document never holds a later version's additions, and `/15` narrows branches without adding fields). */
 export type RenderIr = Omit<z.infer<typeof renderIrSchemaV14>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV10>["underlay"] };
 export type Asset = z.infer<typeof assetSchemaV9>;
 export type Keyframe = z.infer<typeof keyframeSchema>;
@@ -907,6 +909,280 @@ const renderIrSchemaV14 = renderIrSchemaV13.extend({
   transition: filmEffectsSchema.shape.transition,
 });
 
+// ---------------------------------------------------------------------------------------------
+// aideos.render/15: narrowed writer schema. Older versions `/1` through `/14` above stay
+// untouched so every previously saved engine file still validates and draws identically.
+// ---------------------------------------------------------------------------------------------
+
+/** A keyframe whose segment is always linear (camera tracks, audio gain envelopes, scene node tracks, video frames). */
+const linearKeyframeSchema = z.strictObject({
+  frame,
+  value: z.number(),
+  ease: z.literal("linear").optional(),
+});
+
+/** A keyframe whose segment is linear or held (overlay node tracks). */
+const linearOrHoldKeyframeSchema = z.strictObject({
+  frame,
+  value: z.number(),
+  ease: z.enum(["linear", "hold"]).optional(),
+});
+
+/** A scene animation keyframe (the five scene eases, never `spline`). */
+const sceneKeyframeSchema = z.strictObject({
+  frame,
+  value: z.number(),
+  ease: z.enum(["linear", "hold", "expoIn", "expoOut", "expoInOut"]).optional(),
+});
+
+/** Node tracks on SVG and image nodes: transform/opacity only (no scaleX/scaleY) and linear keyframes. */
+const sceneNodeTrackSchemaV15 = z.strictObject({
+  property: z.enum(["x", "y", "scale", "rotation", "opacity"]),
+  keyframes: z.array(linearKeyframeSchema).min(1),
+});
+
+/** Node tracks on overlay rects, text and groups: drops unreachable `scaleY` and uses linear/hold easing. */
+const overlayNodeTrackSchemaV15 = z.strictObject({
+  property: z.enum(["x", "y", "scale", "scaleX", "rotation", "opacity"]),
+  keyframes: z.array(linearOrHoldKeyframeSchema).min(1),
+});
+
+/** Image element track properties really emitted in `/15` (no `drawOn`, line endpoints, or uniform `scale`). */
+const IMAGE_ELEMENT_PROPERTIES_V15 = ["translateX", "translateY", "scaleX", "scaleY", "rotate", "opacity"] as const;
+
+const imageElementTrackSchemaV15 = z.strictObject({
+  target: text,
+  property: z.enum(IMAGE_ELEMENT_PROPERTIES_V15),
+  origin: z.strictObject({ x: z.number(), y: z.number() }).optional(),
+  keyframes: z.array(sceneKeyframeSchema).min(1),
+});
+
+const svgNodeSchemaV15 = z.strictObject({
+  kind: z.literal("svg"),
+  id,
+  opacity: unit.optional(),
+  asset: id,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  layer: z.number().int().min(-2147483648).max(2147483647),
+  tracks: z.array(sceneNodeTrackSchemaV15),
+  elementTracks: z.array(elementTrackSchemaV5),
+  colorTracks: z.array(colorTrackSchema).optional(),
+  projection: projectionSchema.optional(),
+});
+
+const imageNodeSchemaV15 = z.strictObject({
+  kind: z.literal("image"),
+  id,
+  opacity: unit.optional(),
+  asset: id,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  layer: z.number().int().min(-2147483648).max(2147483647),
+  width: z.number().gt(0),
+  height: z.number().gt(0),
+  element: text,
+  tracks: z.array(sceneNodeTrackSchemaV15),
+  elementTracks: z.array(imageElementTrackSchemaV15),
+});
+
+const videoNodeSchemaV15 = z.strictObject({
+  kind: z.literal("video"),
+  id,
+  asset: id,
+  frames: z.array(linearKeyframeSchema).min(1),
+  tracks: z.array(z.never()).max(0),
+  placement: perFormat(box),
+});
+
+const rectNodeSchemaV15 = z.strictObject({
+  kind: z.literal("rect"),
+  id,
+  visible: visibleSchema.optional(),
+  fill: color.optional(),
+  gradient: gradientSchema.optional(),
+  stroke: z.strictObject({ color, width: z.number().gt(0) }).optional(),
+  radius: z.number().min(0),
+  tracks: z.array(overlayNodeTrackSchemaV15),
+  placement: perFormat(box),
+});
+
+const textNodeSchemaV15 = z.strictObject({
+  kind: z.literal("text"),
+  id,
+  visible: visibleSchema.optional(),
+  text,
+  font: id,
+  color,
+  align: z.enum(["left", "center"]),
+  lineHeight: z.number().gt(0),
+  letterSpacing: z.number(),
+  tracks: z.array(overlayNodeTrackSchemaV15),
+  placement: perFormat(z.strictObject({ x: z.number(), y: z.number(), w: z.number().min(0), h: z.number().min(0), fontSize: z.number().gt(0) })),
+  glyphTracks: z.array(glyphTrackSchema).optional(),
+  shadow: textShadowSchema.optional(),
+});
+
+const railNodeSchemaV15 = z.strictObject({
+  kind: z.literal("rail"),
+  id,
+  visible: visibleSchema.optional(),
+  font: id,
+  ink: color,
+  labelColor: color,
+  accent: color,
+  trackColor: color,
+  scrim: color,
+  chapters: z.array(z.strictObject({ title: text, startFrame: frame, endFrame: count })).min(1),
+  progressFrames: count.optional(),
+  placement: perFormat(z.strictObject({ x: z.number(), y: z.number(), w: z.number().min(0), h: z.number().min(0), fontSize: z.number().gt(0), scrimHeight: z.number().min(0) })),
+});
+
+const captionsNodeSchemaV15 = z.strictObject({
+  kind: z.literal("captions"),
+  fitWords: z.boolean().optional(),
+  id,
+  font: id,
+  color,
+  highlightColor: color,
+  backgroundColor: color,
+  words: z.array(z.strictObject({ text, startFrame: frame, endFrame: count })),
+  placement: perFormat(z.strictObject({
+    fontSize: z.number().gt(0),
+    spans: z.array(z.strictObject({ fromFrame: frame, x: unit, y: unit, w: unit.optional() })).min(1),
+  })),
+});
+
+const endCardNodeSchemaV15 = z.strictObject({
+  kind: z.literal("endCard"),
+  id,
+  visible: visibleSchema.optional(),
+  sansFont: id,
+  monoFont: id,
+  chipFont: id.optional(),
+  fill: color,
+  ink: color,
+  dim: color,
+  surface: color.optional(),
+  hairline: color.optional(),
+  muted: color.optional(),
+  copy: z.strictObject({ label: text, headline: text, likeLabel: text, subscribeLabel: text, handle: text }),
+  pressFrame: frame,
+  layout: perFormat(endCardLayout),
+});
+
+const stageMaterialSchemaV15 = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("toon"), color: linearRgb, side: z.literal("front") }),
+  z.strictObject({ kind: z.literal("ink"), color: linearRgb, width: z.number().min(0), side: z.literal("back") }),
+]);
+
+const stageDrawableSchemaV15 = stageDrawableSchema.extend({
+  material: stageMaterialSchemaV15,
+});
+
+const stage3dNodeSchemaV15 = z.strictObject({
+  kind: z.literal("stage3d"),
+  id,
+  visible: visibleSchema.optional(),
+  mesh: id,
+  treatment: treatmentName,
+  groups: z.array(treatmentGroupSchema).optional(),
+  spans: z.array(treatmentSpanSchema).optional(),
+  projection: stage3dNodeSchema.shape.projection,
+  lighting: stage3dNodeSchema.shape.lighting,
+  ramp: stage3dNodeSchema.shape.ramp,
+  output: stage3dNodeSchema.shape.output,
+  sampleFrames: count,
+  nodes: z.array(stageGraphNodeSchema).min(1),
+  channels: z.array(stageTrackSchema),
+  drawables: z.array(stageDrawableSchemaV15).min(1),
+  lit: stageLitSchema.optional(),
+});
+
+const groupNodeSchemaV15 = z.strictObject({
+  kind: z.literal("group"),
+  ...nodeBase,
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().gt(0),
+  rotation: z.number(),
+  tracks: z.array(overlayNodeTrackSchemaV15),
+  clip: perFormat(box).optional(),
+  get children(): z.ZodArray<z.ZodType<Node>> { return z.array(nodeSchemaV15); },
+});
+
+const nodeSchemaV15: z.ZodType<Node> = z.discriminatedUnion("kind", [
+  svgNodeSchemaV15,
+  rectNodeSchemaV15,
+  textNodeSchemaV15,
+  railNodeSchemaV15,
+  captionsNodeSchemaV15,
+  endCardNodeSchemaV15,
+  stage3dNodeSchemaV15,
+  imageNodeSchemaV15,
+  videoNodeSchemaV15,
+  groupNodeSchemaV15,
+]) as unknown as z.ZodType<Node>;
+
+const meshPartSchemaV15 = z.strictObject({
+  id,
+  kind: z.enum(MESH_PART_KINDS),
+  vertices: count,
+  indices: z.number().int().min(0).max(MAX_FRAME),
+  uv: z.boolean(),
+});
+
+const meshAssetSchemaV15 = z.strictObject({
+  kind: z.literal("mesh"),
+  ...assetBase,
+  parts: z.array(meshPartSchemaV15).min(1),
+});
+
+const assetSchemaV15 = z.discriminatedUnion("kind", [
+  ...assetSchema.options,
+  meshAssetSchemaV15,
+  videoAssetSchema,
+]);
+
+const audioClipSchemaV15 = z.strictObject({
+  id,
+  asset: id,
+  startFrame: frame,
+  durationFrames: count,
+  sourceStartMs: z.number().min(0),
+  gain: z.number().min(0).max(4),
+  gainEnvelope: z.array(linearKeyframeSchema),
+});
+
+const cameraSchemaV15 = z.strictObject({
+  centerX: z.array(linearKeyframeSchema).min(1),
+  centerY: z.array(linearKeyframeSchema).min(1),
+  zoom: z.array(linearKeyframeSchema).min(1),
+  rotation: z.array(linearKeyframeSchema).min(1),
+});
+
+const renderIrSchemaV15 = z.strictObject({
+  schema: z.literal(RENDER_IR_VERSION_15),
+  film: renderIrSchema.shape.film,
+  scene: size,
+  formats: perFormat(size),
+  background: color,
+  assets: z.array(assetSchemaV15),
+  camera: cameraSchemaV15.optional(),
+  underlay: z.array(nodeSchemaV15),
+  stage: z.array(nodeSchemaV15),
+  overlay: z.array(nodeSchemaV15),
+  audio: z.array(audioClipSchemaV15),
+  shutter: filmEffectsSchema.shape.shutter,
+  cuts: cutsSchema.optional(),
+  transition: filmEffectsSchema.shape.transition,
+  particles: filmEffectsSchema.shape.particles,
+});
+
 /** In release order. Each document declares its own exact version in its schema field. */
 export const RENDER_IR_SCHEMAS = [
   renderIrSchema,
@@ -923,6 +1199,7 @@ export const RENDER_IR_SCHEMAS = [
   renderIrSchemaV12,
   renderIrSchemaV13,
   renderIrSchemaV14,
+  renderIrSchemaV15,
 ] as const;
 
 export const RENDER_IR_VERSIONS = RENDER_IR_SCHEMAS.map((document) => document.shape.schema.value);

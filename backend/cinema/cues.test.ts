@@ -5,15 +5,18 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
-import { resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
+import { newUnresolvedShotEndCues, resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
 import { quantizeNarrationPauses } from "./rhythm";
 import { loadCinemaManifest, loadTimedWords } from "./runner";
 import { cinemaManifestSchema, parseCinemaManifest } from "./schema";
 import { schemaText } from "../schemaText";
+import { saveCinemaManifestAtomic } from "../beatTiming/cinema";
 
 const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 
@@ -154,4 +157,66 @@ test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject) are stri
   }
   assert.deepEqual(parsed.claims, manifest.claims);
   assert.deepEqual(resolveCinemaTimeline(parsed, words), resolveCinemaTimeline(manifest, words));
+});
+
+test("already-saved unresolved shot endCue keeps today's timing with a plain notice, while new writes refuse it", () => {
+  const broken = parseCinemaManifest({
+    schema: "aideos.cinema/1",
+    id: "probe",
+    title: "Probe",
+    scene: "cartridge-swap",
+    shots: [
+      { id: "a", ground: "ink", startCue: { kind: "time", sec: 0 }, endCue: { kind: "shotEnd", shotId: "missing" } },
+      { id: "b", ground: "cream", startCue: { kind: "time", sec: 2 }, endCue: { kind: "time", sec: 4 } },
+    ],
+  });
+
+  // Already-saved film: keeps today's [0, 60), [60, 120) timing with a plain notice naming shot and cue.
+  const notices: string[] = [];
+  const tl = resolveCinemaTimeline(broken, [], { onNotice: (n) => notices.push(n) });
+  assert.deepEqual(
+    tl.shots.map((s) => [s.startFrame, s.endFrame]),
+    [[0, 60], [60, 120]],
+  );
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Shot "a".*shotEnd "missing"/);
+
+  // Strict check and new writes refuse it naming both the shot and the cue.
+  assert.throws(
+    () => resolveCinemaTimeline(broken, [], { strictEndCues: true }),
+    /Could not resolve endCue \(shotEnd "missing"\) for shot "a"/,
+  );
+  assert.deepEqual(newUnresolvedShotEndCues(broken, null), [
+    'Could not resolve endCue (shotEnd "missing") for shot "a" (missing or circular shot reference).',
+  ]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-cinema-endcue-"));
+  const manifestPath = path.join(tmpDir, "manifest.json");
+  try {
+    // Writing a brand new manifest with an unresolved endCue is refused.
+    assert.throws(
+      () => saveCinemaManifestAtomic(manifestPath, broken),
+      /Could not resolve endCue \(shotEnd "missing"\) for shot "a"/,
+    );
+
+    // An already-saved manifest on disk carrying that unresolved endCue remains savable when editing another shot.
+    fs.writeFileSync(manifestPath, JSON.stringify(broken, null, 2));
+    const editedOtherShot = parseCinemaManifest({ ...broken, title: "Updated Probe" });
+    assert.doesNotThrow(() => saveCinemaManifestAtomic(manifestPath, editedOtherShot));
+
+    // Introducing a second new unresolved endCue on another shot is still refused.
+    const addedBadEnd = parseCinemaManifest({
+      ...broken,
+      shots: [
+        broken.shots[0],
+        { ...broken.shots[1], endCue: { kind: "shotEnd", shotId: "ghost" } },
+      ],
+    });
+    assert.throws(
+      () => saveCinemaManifestAtomic(manifestPath, addedBadEnd),
+      /Could not resolve endCue \(shotEnd "ghost"\) for shot "b"/,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 /**
  * File Description: The soundtrack and end-card half of the delivery gate, browser-safe so the studio can list the gaps. Every delivered video carries music, sound effects and the call to action end card; this names what a film is missing in plain language. Real deliveries call the whole gate, `assertVideoDeliverable` in backend/deliveryGround.ts, which adds the film's own textured ground (Node only).
  * Inputs and outputs: Film and delivery format -> a list of missing requirements, or a thrown DeliveryRefusedError naming each one and how to fix it.
- * Used by: backend/deliveryGround.ts (the whole gate every render calls), editor/src/screens/CheckStage.tsx, backend/cli.ts, backend/deliveryGate.test.ts.
+ * Used by: backend/deliveryGround.ts (the whole gate every render calls), editor/src/components/testSwim/TestSwimOverlay.tsx, backend/cli.ts, backend/deliveryGate.test.ts.
  */
 
 import { deliveryTimeline, DELIVERY_CONFIG, type DeliveryConfig, type DeliveryFormat } from "../src/dl/delivery";

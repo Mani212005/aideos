@@ -1,7 +1,7 @@
 /**
- * File Description: The Export part of the Check lens. Export arms the export, Start renders (nothing renders before the user presses Start), the real frame counts from the renderer show while it runs, Cancel stops it and deletes the partial video at any time, and Download appears when the file is done. Nothing downloads by itself. A blocked export shows its reason next to a disabled Export button.
+ * File Description: The Export control inside Test Swim. Export arms the export, Start renders (nothing renders before the user presses Start), the real frame counts from the renderer show while it runs, Cancel stops it and deletes the partial video at any time, and Download appears when the file is done. Nothing downloads by itself. A blocked export shows its reason next to a disabled Export button.
  * Inputs and outputs: the export job hook, the film on screen, the format, the delivered frames and the reason Export is blocked (or null) -> the Export controls and progress.
- * Used by: editor/src/screens/CheckStage.tsx.
+ * Used by: editor/src/components/testSwim/TestSwimOverlay.tsx.
  */
 
 import { DEFAULT_FPS } from "../../../src/dl/defaults";

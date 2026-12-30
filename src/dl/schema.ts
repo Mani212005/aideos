@@ -9,7 +9,7 @@ import { buildTimeline } from "./camera";
 import { cutProblem, cutsSchema } from "./cameraCuts";
 import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema, requiresExplainerPace } from "./productionControls";
-import { sceneSchema } from "./scene/schema";
+import { SCENE_TRACK_IDS, sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
 
@@ -292,7 +292,67 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return next === shot ? raw : next;
 }
 
-// Applies the single legacy film normalizer (film-level fields, theme, and every shot) for paths that read film.json unparsed.
+// Strips retired `continuity` and drops unknown `trackId` entries on read so older films open, save and draw identically.
+function stripLegacyAssetTrackFields(asset: unknown): unknown {
+  if (!asset || typeof asset !== "object" || Array.isArray(asset)) return asset;
+  const obj = asset as Record<string, unknown>;
+  if (!Array.isArray(obj.tracks)) return asset;
+  let changed = false;
+  const tracks: unknown[] = [];
+  for (const track of obj.tracks) {
+    if (!track || typeof track !== "object" || Array.isArray(track)) {
+      tracks.push(track);
+      continue;
+    }
+    const rec = track as Record<string, unknown>;
+    if (typeof rec.trackId === "string" && !(SCENE_TRACK_IDS as readonly string[]).includes(rec.trackId)) {
+      changed = true;
+      continue;
+    }
+    const cleaned = omitKeys(rec, ["continuity"]);
+    if (cleaned !== track) changed = true;
+    tracks.push(cleaned);
+  }
+  return changed ? { ...obj, tracks } : asset;
+}
+
+// Strips retired track fields from a scene's background and props.
+function stripLegacySceneFields(scene: unknown): unknown {
+  if (!scene || typeof scene !== "object" || Array.isArray(scene)) return scene;
+  const obj = scene as Record<string, unknown>;
+  let next = obj;
+  if (obj.background !== undefined) {
+    const background = stripLegacyAssetTrackFields(obj.background);
+    if (background !== obj.background) next = next === obj ? { ...obj, background } : { ...next, background };
+  }
+  if (Array.isArray(obj.props)) {
+    const props = obj.props.map(stripLegacyAssetTrackFields);
+    if (!props.every((prop, i) => prop === (obj.props as unknown[])[i])) {
+      next = next === obj ? { ...obj, props } : { ...next, props };
+    }
+  }
+  return next === obj ? scene : next;
+}
+
+// Strips retired beatTiming.format and beatTiming.cuts[].offMs so older films open and undo identically.
+function stripLegacyBeatTiming(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  let next = omitKeys(obj, ["format"]);
+  if (Array.isArray(obj.cuts)) {
+    let cutsChanged = false;
+    const cuts = obj.cuts.map((cut) => {
+      if (!cut || typeof cut !== "object" || Array.isArray(cut)) return cut;
+      const cleaned = omitKeys(cut as Record<string, unknown>, ["offMs"]);
+      if (cleaned !== cut) cutsChanged = true;
+      return cleaned;
+    });
+    if (cutsChanged) next = next === obj ? { ...obj, cuts } : { ...next, cuts };
+  }
+  return next === obj ? raw : next;
+}
+
+// Applies the single legacy film normalizer (film-level fields, theme, scene tracks, beatTiming, and every shot) for paths that read film.json unparsed.
 export function dropLegacyFilmBlocks<T>(raw: T): T {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const film = raw as Record<string, unknown>;
@@ -300,6 +360,14 @@ export function dropLegacyFilmBlocks<T>(raw: T): T {
   const nextTheme = film.theme !== undefined ? normalizeLegacyTheme(film.theme) : film.theme;
   if (nextTheme !== film.theme) {
     next = next === film ? { ...film, theme: nextTheme } : { ...next, theme: nextTheme };
+  }
+  const nextScene = film.scene !== undefined ? stripLegacySceneFields(film.scene) : film.scene;
+  if (nextScene !== film.scene) {
+    next = next === film ? { ...film, scene: nextScene } : { ...next, scene: nextScene };
+  }
+  const nextBeatTiming = film.beatTiming !== undefined ? stripLegacyBeatTiming(film.beatTiming) : film.beatTiming;
+  if (nextBeatTiming !== film.beatTiming) {
+    next = next === film ? { ...film, beatTiming: nextBeatTiming } : { ...next, beatTiming: nextBeatTiming };
   }
   if (Array.isArray(film.shots)) {
     const shots = film.shots.map(dropLegacyBlocks);
@@ -601,22 +669,22 @@ export const soundtrackSchema = z.object({
 });
 
 /**
- * What "cut on the beat" did to a film: how every cut sits on its beat, and every value it changed with what it was, so
+ * What "cut on the beat" did to a film: why any cut stayed off the beat, and every value it changed with what it was, so
  * switching the option off gives back the same film. `at` is the address of the value; `was` is null when it did not exist.
  */
-export const beatTimingSchema = z.strictObject({
-  format: z.enum(["long", "reel"]),
-  cuts: z.array(z.strictObject({
-    shot: z.string(),
-    /** Distance from the nearest beat in milliseconds (negative: before it), or null where the music plays no steady beat. */
-    offMs: z.number().nullable(),
-    /** Why the cut is not on a beat; absent when it is. */
-    why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
-  })),
-  changed: z.array(z.strictObject({ at: z.string(), was: z.number().nullable(), now: z.number() })),
-  /** The caption setting before the captions were tied to the voice (null when it was absent), and the sha256 of what was written, so later caption edits are kept. */
-  captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
-});
+export const beatTimingSchema = z.preprocess(
+  stripLegacyBeatTiming,
+  z.strictObject({
+    cuts: z.array(z.strictObject({
+      shot: z.string(),
+      /** Why the cut is not on a beat; absent when it is. */
+      why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
+    })),
+    changed: z.array(z.strictObject({ at: z.string(), was: z.number().nullable(), now: z.number() })),
+    /** The caption setting before the captions were tied to the voice (null when it was absent), and the sha256 of what was written, so later caption edits are kept. */
+    captions: z.strictObject({ was: z.string().nullable(), wrote: z.string() }).optional(),
+  }),
+);
 export type BeatTiming = z.infer<typeof beatTimingSchema>;
 
 /**

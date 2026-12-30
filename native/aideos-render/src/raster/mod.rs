@@ -13,6 +13,7 @@ pub mod svg;
 pub mod text;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use aideos_render_ir::types::{
@@ -42,6 +43,8 @@ pub struct Loaded {
     pub images: Arc<BTreeMap<String, Image>>,
     /// Opened footage by video asset id, for the video nodes that draw it (`aideos.render/9`); shared between renderers of one film, so each clip has one decoder and frame cache.
     pub videos: Arc<BTreeMap<String, crate::footage::Footage>>,
+    /// Verified audio asset paths by asset id (canonical path inside the package, pinned sha256 already checked); shared between worker renderers and `audio_plan` so one engine run hashes each audio file once.
+    pub audio: Arc<BTreeMap<String, PathBuf>>,
     pub fonts: Fonts,
     /// Caption phrases by (captions node id, format), computed once at load.
     pub phrases: BTreeMap<(String, Format), Vec<Phrase>>,

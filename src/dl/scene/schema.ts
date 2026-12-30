@@ -60,13 +60,14 @@ export const keyframeSchema = z.object({
   value: z.number(),
 });
 
-/** A keyframed property of an asset or sub-group. Asset track ids: "x" | "y" | "scale" | "rotation" | "opacity". */
+/** The asset track properties the scene compiler draws. */
+export const SCENE_TRACK_IDS = ["x", "y", "scale", "rotation", "opacity"] as const;
+
+/** A keyframed property of an asset. Write-time checks restrict trackId to SCENE_TRACK_IDS; older films still parse and drop unknown ids on read. */
 export const trackSchema = z.object({
   /** Unique within its owning entity. */
   trackId: z.string(),
   keyframes: z.array(keyframeSchema),
-  /** Requested AND verified at compile time. */
-  continuity: z.enum(["C0", "C1"]).optional(),
 });
 
 /**

@@ -139,6 +139,17 @@ pub fn audio_plan(
     first: u32,
     last: u32,
 ) -> Result<Option<AudioPlan>, String> {
+    audio_plan_with_verified(ir, package, first, last, None)
+}
+
+/// Like `audio_plan`, reusing audio asset paths already resolved and sha256-verified by `Renderer::open` when supplied so one engine run never hashes the same audio file twice.
+pub(crate) fn audio_plan_with_verified(
+    ir: &RenderIr,
+    package: &Path,
+    first: u32,
+    last: u32,
+    verified: Option<&BTreeMap<String, PathBuf>>,
+) -> Result<Option<AudioPlan>, String> {
     if ir.audio.is_empty() {
         return Ok(None);
     }
@@ -146,6 +157,7 @@ pub fn audio_plan(
     let offset = f64::from(first) / fps;
     let end = f64::from(last + 1) / fps - offset;
     let mut clips = Vec::new();
+    let mut hashed: BTreeMap<PathBuf, String> = BTreeMap::new();
     for clip in &ir.audio {
         let found = ir.assets.iter().find(|a| a.id() == clip.asset);
         let Some(found @ Asset::Audio(_)) = found else {
@@ -154,10 +166,33 @@ pub fn audio_plan(
                 clip.id, clip.asset
             ));
         };
-        let real = crate::renderer::resolve_asset(package, found).map_err(|e| match e {
-            RenderError::Asset { id, reason, .. } => format!("audio asset {id:?}: {reason}"),
-            other => other.to_string(),
-        })?;
+        let real = if let Some(path) = verified.and_then(|v| v.get(found.id())) {
+            path.clone()
+        } else {
+            let path = crate::renderer::resolve_asset(package, found).map_err(|e| match e {
+                RenderError::Asset { id, reason, .. } => format!("audio asset {id:?}: {reason}"),
+                other => other.to_string(),
+            })?;
+            if found.sha256().is_some() {
+                let actual = match hashed.get(&path) {
+                    Some(digest) => digest.clone(),
+                    None => {
+                        let digest = crate::sha256::sha256_file_hex(&path).map_err(|e| {
+                            format!("audio asset {:?}: cannot read it: {e}", found.id())
+                        })?;
+                        hashed.insert(path.clone(), digest.clone());
+                        digest
+                    }
+                };
+                crate::renderer::verify_asset_sha256(found, &actual).map_err(|e| match e {
+                    RenderError::Asset { id, reason, .. } => {
+                        format!("audio asset {id:?}: {reason}")
+                    }
+                    other => other.to_string(),
+                })?;
+            }
+            path
+        };
         if let Some(k) = clip
             .gain_envelope
             .iter()
@@ -379,6 +414,7 @@ pub fn render_video_with_stage_backend(
     let size = probe.frame_size(opts.format).map_err(|e| e.to_string())?;
     let ir = probe.ir().clone();
     let assets = probe.shared_assets();
+    let verified_audio = probe.verified_audio().clone();
     drop(probe);
     let duration = ir.film.duration_frames.0;
     let Some(last_frame) = duration.checked_sub(1) else {
@@ -393,7 +429,7 @@ pub fn render_video_with_stage_backend(
             "frames {first}-{last} are not inside the film (frames 0 to {last_frame})"
         ));
     }
-    let plan = audio_plan(&ir, &package, first, last)?;
+    let plan = audio_plan_with_verified(&ir, &package, first, last, Some(&verified_audio))?;
     let spec = FrameSpec {
         width: size.0,
         height: size.1,

@@ -89,17 +89,23 @@ async function waitForSaved(page: StudioPage): Promise<void> {
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
 }
 
-journey("J3 studio: Check keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
+journey("J3 studio: Test swim, Settings, and header tabs keep their layout and theme when launched outside the editor directory", async ({ workDir }) => {
   await withStudio(async ({ page, url, serverLog }) => {
+    // Legacy #review link redirects cleanly to the Film view with always-visible Film | Script tabs.
     await openProject(page, url, AI_SLUG, "review");
-    await page.waitFor(`document.querySelector('[data-testid="check-verdict"]')`, "the Check stage");
-    const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
-    assert.equal(await page.eval(`getComputedStyle(${nav}).display`), "flex", "stage tabs lost their row layout");
+    await page.waitFor(`document.querySelector('[data-testid="header-test-swim"]')`, "the Test swim header button");
+    const tabs = `document.querySelector('[aria-label="Pages of this film"]')`;
+    assert.equal(await page.eval(`getComputedStyle(${tabs}).display`), "flex", "header Film | Script tabs lost their row layout");
     assert.notEqual(
-      await page.eval(`getComputedStyle(${nav}).backgroundColor`),
+      await page.eval(`getComputedStyle(${tabs}).backgroundColor`),
       await page.eval(`getComputedStyle(document.querySelector('main')).backgroundColor`),
-      "the stage bar lost its distinct panel background",
+      "the header tabs lost their distinct panel background",
     );
+    await page.clickButton("Test swim");
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-overlay"]')`, "the Test swim overlay");
+    await page.clickButton("Close");
+    await page.clickButton("Settings");
+    await page.waitFor(`document.querySelector('[data-testid="studio-settings"]')`, "the Studio settings page");
     assertNoErrors(page, serverLog());
   }, workDir);
 });

@@ -84,6 +84,10 @@ export interface EmitInput {
   probeFootage?: FootageProber;
   /** Reads an image overlay clip's file from disk; required only by a film with an image overlay (P2.7b). */
   probeImage?: ImageProber;
+  /** Computes the lowercase hex sha256 of a staged file on disk (fonts, audio); supplied by backend/nativeRenderer.ts. */
+  hashFile?: (filePath: string) => string;
+  /** Whether to emit audio assets, clips and files; default true. False omits audio for picture-only stills where narration may be absent. */
+  includeAudio?: boolean;
 }
 
 export interface EmitResult {

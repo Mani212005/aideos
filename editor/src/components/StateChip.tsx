@@ -1,7 +1,7 @@
 /**
- * File Description: The one chip that names where a film stands: Draft, Fail, Pass, Old or OK. The Check lens and the Films home draw it the same way, so one word means one state on every screen.
+ * File Description: The one chip that names where a film stands: Draft, Fail, Pass, Old or OK on the Films home.
  * Inputs and outputs: a check state -> a small pill with the state word.
- * Used by: editor/src/screens/CheckStage.tsx, editor/src/components/shell/FilmsHome.tsx.
+ * Used by: editor/src/components/shell/FilmsHome.tsx.
  */
 
 import { Check } from "lucide-react";

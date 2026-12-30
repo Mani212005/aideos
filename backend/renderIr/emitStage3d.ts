@@ -37,6 +37,7 @@ import { STAGE_CAMERA_DEPTH, STAGE_CAMERA_FAR, STAGE_CAMERA_NEAR } from "../../s
 import { applySvgEasing } from "../../src/dl/scene/svgAnimation";
 import type { Scene, StageObject, StageObjectMotionClip } from "../../src/dl/scene/types";
 import { encodeMesh, type MeshPartData } from "./mesh";
+import { sha256Hex } from "../sha256";
 import { ID_PATTERN, type MeshAsset, type Stage3dNode, type StageMaterial } from "./schema";
 
 /** One drawable's dots-v1 look as the schema holds it. */
@@ -268,7 +269,8 @@ export function emitStage3dObjects(entries: readonly StageObjectEntry[], sampleF
       kind: "mesh",
       id: STAGE_MESH_ID,
       path: STAGE_MESH_PATH,
-      parts: parts.map((p) => ({ id: p.id, ...(p.kind && p.kind !== "triangles" ? { kind: p.kind } : {}), vertices: p.positions.length / 3, indices: p.indices.length, uv: p.uvs !== undefined })),
+      sha256: sha256Hex(meshBytes),
+      parts: parts.map((p) => ({ id: p.id, kind: p.kind ?? "triangles", vertices: p.positions.length / 3, indices: p.indices.length, uv: p.uvs !== undefined })),
     };
     const node: Stage3dNode = {
       kind: "stage3d",

@@ -19,7 +19,8 @@ use skia_safe::{
 
 use crate::eval::Format;
 use crate::renderer::{opaque_n32_pixels, read_rgba, Renderer, SharedAssets};
-use crate::video::audio_plan;
+use crate::sha256::FileHashCache;
+use crate::video::audio_plan_with_verified;
 
 /// How many loaded films the worker (and each render thread) keeps; a film holds its parsed artwork, pictures and Three stage, so the set stays small.
 const MAX_LOADED: usize = 4;
@@ -323,10 +324,11 @@ fn render_thread(jobs: Arc<Mutex<Receiver<Job>>>) {
     }
 }
 
-/// The worker's state: the loaded films and the render pool's queue.
+/// The worker's state: the loaded films, the render pool's queue, and a file-hash cache across preview reloads.
 struct Worker {
     films: Lru<Film>,
     jobs: Sender<Job>,
+    file_hashes: Arc<FileHashCache>,
 }
 
 impl Worker {
@@ -348,6 +350,7 @@ impl Worker {
         Worker {
             films: Lru::new(),
             jobs,
+            file_hashes: Arc::new(FileHashCache::default()),
         }
     }
 
@@ -412,7 +415,15 @@ impl Worker {
             Request::Load { key, ir, package } => {
                 let started = Instant::now();
                 let package = crate::renderer::package_dir_of(&ir, package.as_deref());
-                let renderer = Renderer::open(&ir, Some(&package)).map_err(|e| e.to_string())?;
+                let renderer = Renderer::open_shared(
+                    &ir,
+                    Some(&package),
+                    SharedAssets {
+                        file_hashes: Some(self.file_hashes.clone()),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| e.to_string())?;
                 let size =
                     |format: Format| renderer.frame_size(format).ok().map(|(w, h)| json!([w, h]));
                 let header = json!({
@@ -491,7 +502,14 @@ impl Worker {
                 let ir = film.renderer.ir();
                 let duration = ir.film.duration_frames.0;
                 let last = duration.checked_sub(1).ok_or("the film has no frames")?;
-                let Some(plan) = audio_plan(ir, &film.package, 0, last)? else {
+                let Some(plan) = audio_plan_with_verified(
+                    ir,
+                    &film.package,
+                    0,
+                    last,
+                    Some(film.renderer.verified_audio()),
+                )?
+                else {
                     return Ok(Reply::fields(json!({ "clips": 0, "seconds": 0 })));
                 };
                 let seconds = f64::from(duration) / f64::from(ir.film.fps.0);

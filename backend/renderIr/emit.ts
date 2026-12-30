@@ -11,7 +11,8 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor } from "../../src/dl/tokens";
 import { DRIFT } from "../../src/dl/motion";
-import { RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, RENDER_IR_VERSION_14, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION_15, type Node, type RenderIr, type Asset } from "./schema";
+import { sha256Hex } from "../sha256";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { SERIF_FONT_ID } from "./emitSerifFlow";
@@ -263,18 +264,10 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       }
     : rawTexture;
 
-  const audio = resolveAudio(film, delivery, input.probeFootage);
-  // A device drawn as its own SVG in a card puts an svg node in the overlay, which `/8` allows (a strict superset of `/7`);
-  // footage puts a video node there, which `/9` adds (a strict superset of `/8`).
-  const footage = ctx.extras.assets.some((a) => a.kind === "video");
-  const overlaySvg = ctx.extras.assets.length > 0;
-  // An image overlay (overlay clip or scene paper grain) puts an image node in the overlay, which `/11` adds (a strict superset of `/10`).
-  const overlayImage = overlayClips !== null || scenePaper !== null;
-  // A footage hero in an inset or anchored panel is clipped to it by a group clip, which `/12` adds (a strict superset of `/11`).
-  const clipped = hasGroupClip(overlay);
-  // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
-  const lit = stageNodes.some((n) => n.kind === "stage3d" && n.lit !== undefined);
-  const schema = film.cuts || transition?.coverTitles !== undefined ? RENDER_IR_VERSION_14 : lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : film.effects ? RENDER_IR_VERSION_EFFECTS : stagePart.schema;
+  const audio = input.includeAudio === false
+    ? { assets: [], clips: [], sources: [] }
+    : resolveAudio(film, delivery, input.probeFootage);
+  const schema = RENDER_IR_VERSION_15;
   const ir: RenderIr = {
     schema,
     film: { id: film.id, fps, durationFrames: total },
@@ -287,18 +280,12 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     ...(film.cuts ? { cuts: film.cuts } : {}),
     ...(particles ? { particles } : {}),
     ...(transition && (!videoClips || transition.coverTitles) ? { transition } : {}),
-    // Every document from `/7` on carries the underlay list (empty when there is no texture).
-    ...(Number(schema.split("/")[1]) >= 7 ? { underlay: texture ? [texture.node] : [] } : {}),
+    underlay: texture ? [texture.node] : [],
     stage: stageNodes,
     overlay,
     audio: audio.clips,
   };
   return { ir, files: [...stagePart.files, ...(texture ? [texture.file] : []), ...ctx.extras.files], audioSources: audio.sources };
-}
-
-/** Whether any group in a node tree clips its children (a `/12` group clip). */
-function hasGroupClip(nodes: Node[]): boolean {
-  return nodes.some((n) => n.kind === "group" && (n.clip !== undefined || hasGroupClip(n.children)));
 }
 
 /**
@@ -492,15 +479,6 @@ export function emitRenderIr(input: EmitInput): EmitResult {
     (font, size) => lines.get(queryKey(font, size)) ?? (() => { throw new Error(`unmeasured face ${font}`); })(),
     stage3d,
   );
-  const normalizedIr: RenderIr = {
-    ...built.ir,
-    ...(built.ir.underlay ? { underlay: normalizeNodeTreeNfc(built.ir.underlay) } : {}),
-    stage: normalizeNodeTreeNfc(built.ir.stage),
-    overlay: normalizeNodeTreeNfc(built.ir.overlay),
-  };
-  const checked = validateRenderIr(normalizedIr);
-  if (!checked.ok) throw new Error(`the emitted Render IR is invalid: ${JSON.stringify(checked.error)}`);
-
   const normalizedFiles = built.files.map((file) => ("text" in file ? { ...file, text: file.text.normalize("NFC") } : file));
   const files: PackageFile[] = [
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
@@ -511,5 +489,30 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   ];
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });
   for (const a of built.audioSources) files.push({ path: a.path, from: input.resolvePath(a.source) });
+
+  // Pin the sha256 of the exact bytes staged for svg, font, audio and mesh assets.
+  const hashFile = input.hashFile ? memoBySrc(input.hashFile) : undefined;
+  const hashByPath = new Map<string, string>();
+  for (const file of files) {
+    if (hashByPath.has(file.path)) continue;
+    if ("text" in file) hashByPath.set(file.path, sha256Hex(file.text));
+    else if ("bytes" in file) hashByPath.set(file.path, sha256Hex(file.bytes));
+    else if (hashFile) hashByPath.set(file.path, hashFile(file.from));
+  }
+  const assets = built.ir.assets.map((asset) => {
+    if (asset.sha256 !== undefined) return asset;
+    const digest = hashByPath.get(asset.path);
+    return digest ? { ...asset, sha256: digest } : asset;
+  });
+
+  const normalizedIr: RenderIr = {
+    ...built.ir,
+    assets,
+    ...(built.ir.underlay ? { underlay: normalizeNodeTreeNfc(built.ir.underlay) } : {}),
+    stage: normalizeNodeTreeNfc(built.ir.stage),
+    overlay: normalizeNodeTreeNfc(built.ir.overlay),
+  };
+  const checked = validateRenderIr(normalizedIr);
+  if (!checked.ok) throw new Error(`the emitted Render IR is invalid: ${JSON.stringify(checked.error)}`);
   return { ir: checked.ir, files };
 }

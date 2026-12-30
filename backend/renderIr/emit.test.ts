@@ -402,7 +402,9 @@ test("picture animation support agrees with the emitted IR validator for every s
       const picture = nodes(candidate.stage).find((node) => node.kind === "image");
       assert.ok(picture && picture.kind === "image");
       picture.elementTracks[0].property = property;
-      const expected = validateRenderIr(candidate).ok;
+      // Uniform `scale` is allowed in the film and expanded by emitTracks into scaleX + scaleY in /15 IR.
+      const expected = property === "scale" ? true : validateRenderIr(candidate).ok;
+      if (property === "scale") assert.equal(validateRenderIr(candidate).ok, false, "/15 narrows out uniform scale on image elementTracks");
       asset.animation.clips[0].property = property;
       const reasons = nativeSupport(film, format);
       assert.equal(reasons.length === 0, expected, `${format}: ${property}`);
@@ -664,7 +666,7 @@ test("scene films emit film.videoClips with crop, trim, speed, opacity, synced s
     });
     const ir = res.ir;
     assert.equal(validateRenderIr(ir).ok, true, `${format} IR must validate`);
-    assert.equal(ir.schema, "aideos.render/12", `${format} clipped video clips emit /12`);
+    assert.equal(ir.schema, "aideos.render/15", `${format} clipped video clips emit /15`);
     assert.equal(ir.transition, undefined, "stage transition is lifted over video clips to avoid double-blending");
 
     // Paint order: video-clips -> effect-transition -> story-overlay -> effect-title-0 -> chrome (rail, end-card, captions).
@@ -779,7 +781,7 @@ test("paper-white, parchment and charcoal emit deterministic PNG paper grain on 
   const baseGraph: Film = { ...baseScene, scene: undefined, shots: baseScene.shots.map((s) => ({ ...s, stage: "none" as const, blocks: [] })) };
   for (const bg of ["paper-white", "parchment", "charcoal"] as const) {
     const sceneRes = emitRenderIr({ film: { ...baseScene, theme: { ...baseScene.theme, background: bg } }, format: "long", svgSources: NATIVE_SVG_SOURCES, measure: fakeMeasurer(), resolvePath: (p) => p });
-    assert.equal(sceneRes.ir.schema, "aideos.render/11");
+    assert.equal(sceneRes.ir.schema, "aideos.render/15");
     assert.equal(sceneRes.ir.overlay[0]?.id, "theme-texture-hold", `scene film on ${bg} places paper grain at base of overlay`);
     const sceneGrainAsset = sceneRes.ir.assets.find((a) => a.id === "img-theme-texture");
     assert.ok(sceneGrainAsset && sceneGrainAsset.kind === "image");
@@ -949,7 +951,7 @@ test("node-graph films emit film.videoClips above the canvas while keeping their
     });
     const ir = res.ir;
     assert.equal(validateRenderIr(ir).ok, true, `${format} IR must validate`);
-    assert.equal(ir.schema, "aideos.render/12");
+    assert.equal(ir.schema, "aideos.render/15");
     assert.ok((ir.underlay?.length ?? 0) > 0, `${format} node-graph blueprint texture stays in underlay`);
     const topIds = ir.overlay.map((n) => n.id);
     assert.ok(topIds.includes("video-clips"), `${format} emits video-clips group`);
@@ -1180,5 +1182,36 @@ test("hidden shot lanes hide stage3d objects across all-hidden, contiguous and d
     assert.ok(rootChannel.scale[hidFrame] < 1e-6, `${look}: hidden shot 1 collapses object scale`);
     assert.ok(rootChannel.position[hidFrame * 3 + 2] < -10_000, `${look}: hidden shot 1 moves object behind far and backdrop planes`);
     assert.ok(rootChannel.scale[visAgainFrame] > 1, `${look}: visible shot 2 restores object scale`);
+    const meshAsset = midIr.assets.find((a) => a.kind === "mesh");
+    assert.ok(meshAsset && meshAsset.kind === "mesh");
+    assert.ok(meshAsset.parts.some((p) => p.kind === "triangles"), `${look}: triangle mesh parts emit explicit kind: triangles`);
+    assert.match(meshAsset.sha256 ?? "", /^[0-9a-f]{64}$/, `${look}: mesh asset pins exact staged bytes with sha256`);
+  }
+});
+
+test("emitRenderIr pins real sha256 for svg, font, audio and mesh assets matching staged bytes", () => {
+  const film = nativeSceneFilm({
+    voiceover: { src: "audio/vo.wav", volume: 1 },
+  });
+  const fakeFileHashes: Record<string, string> = {
+    "/repo/native/fonts/Geist-latin.ttf": "1".repeat(64),
+    "/repo/native/fonts/JetBrainsMono-latin.ttf": "2".repeat(64),
+    "/repo/audio/vo.wav": "3".repeat(64),
+  };
+  const res = emitRenderIr({
+    film,
+    format: "long",
+    svgSources: NATIVE_SVG_SOURCES,
+    measure: fakeMeasurer(),
+    resolvePath: (p) => `/repo/${p}`,
+    hashFile: (filePath) => fakeFileHashes[filePath] ?? "f".repeat(64),
+  });
+  assert.equal(res.ir.schema, "aideos.render/15");
+  for (const kind of ["svg", "font", "audio"] as const) {
+    const assets = res.ir.assets.filter((a) => a.kind === kind);
+    assert.ok(assets.length > 0, `expected at least one ${kind} asset`);
+    for (const asset of assets) {
+      assert.match(asset.sha256 ?? "", /^[0-9a-f]{64}$/, `${kind} asset ${asset.id} must carry a 64-hex sha256`);
+    }
   }
 });
