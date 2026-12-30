@@ -550,7 +550,8 @@ mod tests {
     fn shipped_fallback_shapes_devanagari_and_rupee_without_host_fonts() {
         let fonts = load_shipped_fonts(true);
         for font_id in ["geist-400", "mono-400", "serif-400"] {
-            for sample in ["Café", "Müller", "₹500", "पान", "कि", "x/y", "well-known"] {
+            for sample in ["Café", "Müller", "₹500", "पान", "कि", "x/y", "well-known"]
+            {
                 let para = fonts.paragraph(&text_spec(sample, font_id), f32::INFINITY);
                 let runs = para.runs();
                 assert!(!runs.is_empty(), "{font_id} {sample:?}: no runs");
