@@ -305,7 +305,7 @@ test("a film the native renderer cannot draw is refused with every reason", () =
       voiceover: { src: "videos/native-probe/voiceover.wav", volume: 1, words: [] },
     }),
     // Even when an unparsed film bypasses filmSchema with a source-less AnalogyInset on an inset stage, nativeSupport refuses both.
-    shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture", fullScreenHero: true } as unknown as Film["shots"][number]["blocks"][number]] }, ...base.shots.slice(1)],
+    shots: [{ ...base.shots[0], stage: "inset", blocks: [{ c: "AnalogyInset", caption: "A picture", fullScreenHero: true }] }, ...base.shots.slice(1)],
   };
   const reasons = nativeSupport(unsupported, "long");
   assert.ok(reasons.some((r) => r.includes('stage "inset"')), reasons.join("\n"));

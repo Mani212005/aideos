@@ -9,7 +9,7 @@
  */
 
 import type { Scene, EnvironmentAsset, Track } from "./types";
-import { RETIRED_SUB_GROUPS_MESSAGE, SCENE_TRACK_IDS } from "./schema";
+import { RETIRED_SUB_GROUPS_MESSAGE } from "./schema";
 import { RASTER_ANIMATABLE_PROPERTIES } from "./animationProperties";
 import { validateSvgTimeline } from "./svgAnimation";
 import { validateStage } from "./validateStage";
@@ -116,13 +116,6 @@ export function validateScene(scene: Scene): ValidationResult {
 
   // Helper to validate tracks (Rules 8, 9)
   const validateTrack = (track: Track, entityId: string, trackName: string) => {
-    if (!(SCENE_TRACK_IDS as readonly string[]).includes(track.trackId)) {
-      errors.push({
-        rule: 8,
-        entityId,
-        message: `Track "${trackName}" on "${entityId}" is not drawn; trackId must be one of ${SCENE_TRACK_IDS.join(", ")}`,
-      });
-    }
     if (!Array.isArray(track.keyframes)) {
       errors.push({
         rule: 8,

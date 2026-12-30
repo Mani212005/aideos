@@ -9,7 +9,7 @@ import { buildTimeline } from "./camera";
 import { cutProblem, cutsSchema } from "./cameraCuts";
 import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema, requiresExplainerPace } from "./productionControls";
-import { sceneSchema } from "./scene/schema";
+import { SCENE_TRACK_IDS, sceneSchema } from "./scene/schema";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "./holdPush";
 import { NARRATION_RATE, minFilmSecAt } from "./pacingProfile";
 
@@ -63,46 +63,38 @@ export const edgeSchema = z.object({
 /** Video file endings accepted by a full-screen `AnalogyInset` clip block. */
 export const FOOTAGE_VIDEO_SRC_RE = /\.(mp4|webm|mov)$/i;
 
-/** Required text that cannot be empty or only white space. */
-const nonBlankString = (max: number, label = "text") =>
-  z.string().min(1).max(max).refine((value) => value.trim().length > 0, { message: `${label} cannot be blank` });
-
-/** Optional text that may be omitted or empty, but never only white space. */
-const optionalNonBlankString = (max: number, label = "text") =>
-  z.string().max(max).refine((value) => value === "" || value.trim().length > 0, { message: `${label} cannot be only white space` }).optional();
-
 export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("Kicker"),
-    text: nonBlankString(48, "Kicker text"),
+    text: z.string().min(1).max(48),
   }),
   z.object({
     c: z.literal("TextReveal"),
-    text: nonBlankString(180, "TextReveal text"),
+    text: z.string().min(1).max(180),
     size: z.enum(["display", "headline", "subhead"]).default("headline"),
     /** The one word carrying accent. Underlines itself as it lands. */
     accentWord: z.string().max(40).optional(),
   }),
   z.object({
     c: z.literal("Body"),
-    text: nonBlankString(340, "Body text"),
+    text: z.string().min(1).max(340),
   }),
   z.object({
     c: z.literal("Math"),
     /** Set in italic serif. Wrap a token in *stars* to accent it. */
-    text: nonBlankString(90, "Math text"),
+    text: z.string().min(1).max(90),
   }),
   z.object({
     c: z.literal("StatCounter"),
     to: z.number(),
-    label: nonBlankString(44, "StatCounter label"),
+    label: z.string().min(1).max(44),
     format: z.enum(["plain", "compact"]).default("plain"),
     suffix: z.string().max(10).optional(),
   }),
   z.object({
     c: z.literal("ProgressBar"),
     value: z.number().min(0).max(1),
-    label: optionalNonBlankString(44, "ProgressBar label"),
+    label: z.string().max(44).optional(),
     /** Segmented for long-form, continuous for reels. */
     chapters: z.number().int().min(2).max(12).optional(),
   }),
@@ -116,13 +108,7 @@ export const blockSchema = z.discriminatedUnion("c", [
   }),
   z.object({
     c: z.literal("MatrixGrid"),
-    values: z
-      .array(z.array(z.number().min(0).max(1)).min(2).max(10))
-      .min(2)
-      .max(8)
-      .refine((rows) => rows.every((row) => row.length === rows[0].length), {
-        message: "every row in MatrixGrid must have the same number of columns",
-      }),
+    values: z.array(z.array(z.number().min(0).max(1)).min(2).max(10)).min(2).max(8),
     rowLabel: z.string().max(18).optional(),
     colLabel: z.string().max(18).optional(),
     valueLabel: z.string().max(18).optional(),
@@ -134,21 +120,21 @@ export const blockSchema = z.discriminatedUnion("c", [
     /** Use `___` to mark the blank being predicted. */
     prompt: z.string().max(80).optional(),
     items: z
-      .array(z.object({ label: nonBlankString(16, "Distribution label"), p: z.number().min(0).max(1) }))
+      .array(z.object({ label: z.string().min(1).max(16), p: z.number().min(0).max(1) }))
       .min(2)
       .max(6),
     note: z.string().max(60).optional(),
   }),
   z.object({
     c: z.literal("TokenStrip"),
-    tokens: z.array(nonBlankString(14, "TokenStrip token")).min(3).max(16),
+    tokens: z.array(z.string().min(1).max(14)).min(3).max(16),
     /** Indices already computed. The rest light up one by one. */
     lit: z.array(z.number().int().min(0)).default([]),
     caption: z.string().max(60).optional(),
   }).strict(),
   z.object({
     c: z.literal("AttentionArcs"),
-    tokens: z.array(nonBlankString(14, "AttentionArcs token")).min(3).max(9),
+    tokens: z.array(z.string().min(1).max(14)).min(3).max(9),
     /** Index of the token doing the looking. */
     focus: z.number().int().min(0),
     /** Indices it looks back at, strongest first. */
@@ -185,22 +171,21 @@ export const blockSchema = z.discriminatedUnion("c", [
   z.object({
     c: z.literal("ScaleBar"),
     /** Log-spaced tick labels, e.g. ["1M", "1B", "100B", "1T"]. */
-    ticks: z.array(nonBlankString(8, "ScaleBar tick")).min(2).max(6),
+    ticks: z.array(z.string().min(1).max(8)).min(2).max(6),
     value: z.number().min(0).max(1),
     label: z.string().max(20).optional(),
   }),
   z.object({
     c: z.literal("AnalogyInset"),
-    caption: nonBlankString(80, "AnalogyInset caption"),
+    caption: z.string().min(1).max(80),
     /** Video clip path (`.mp4`, `.webm`, `.mov`). For a still picture, use `imagery/exhibit`. */
     src: z
-      .string({
-        error: "AnalogyInset requires a video clip src (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
-      })
+      .string()
       .regex(
         FOOTAGE_VIDEO_SRC_RE,
         "AnalogyInset plays a video clip (.mp4, .webm, .mov); for a still picture use imagery/exhibit",
-      ),
+      )
+      .optional(),
     /** Full-screen video hero plate; non-hero picture insets are retired. */
     fullScreenHero: z.literal(true, {
       error: "AnalogyInset only supports fullScreenHero: true video clips; for a still picture use imagery/exhibit",
@@ -208,21 +193,21 @@ export const blockSchema = z.discriminatedUnion("c", [
   }),
   z.object({
     c: z.literal("Card"),
-    title: nonBlankString(30, "Card title"),
-    body: optionalNonBlankString(80, "Card body"),
-    tag: optionalNonBlankString(30, "Card tag"),
+    title: z.string().min(1).max(30),
+    body: z.string().max(80).optional(),
+    tag: z.string().max(30).optional(),
     state: z.enum(["idle", "active"]).default("idle"),
   }),
   z.object({ c: z.literal("Divider") }),
   z.object({
     c: z.literal("IconLabel"),
-    text: nonBlankString(60, "IconLabel text"),
+    text: z.string().min(1).max(60),
   }),
   z.object({
     c: z.literal("CodeBlock"),
-    code: nonBlankString(300, "CodeBlock code"),
-    language: optionalNonBlankString(20, "CodeBlock language"),
-    caption: optionalNonBlankString(60, "CodeBlock caption"),
+    code: z.string().min(1).max(300),
+    language: z.string().max(20).optional(),
+    caption: z.string().max(60).optional(),
   }),
 ]);
 
@@ -307,18 +292,27 @@ export function dropLegacyBlocks(raw: unknown): unknown {
   return next === shot ? raw : next;
 }
 
-// Strips retired `continuity` from a scene asset's tracks so older films open and draw identically.
+// Strips retired `continuity` and drops unknown `trackId` entries on read so older films open, save and draw identically.
 function stripLegacyAssetTrackFields(asset: unknown): unknown {
   if (!asset || typeof asset !== "object" || Array.isArray(asset)) return asset;
   const obj = asset as Record<string, unknown>;
   if (!Array.isArray(obj.tracks)) return asset;
   let changed = false;
-  const tracks = obj.tracks.map((track) => {
-    if (!track || typeof track !== "object" || Array.isArray(track)) return track;
-    const cleaned = omitKeys(track as Record<string, unknown>, ["continuity"]);
+  const tracks: unknown[] = [];
+  for (const track of obj.tracks) {
+    if (!track || typeof track !== "object" || Array.isArray(track)) {
+      tracks.push(track);
+      continue;
+    }
+    const rec = track as Record<string, unknown>;
+    if (typeof rec.trackId === "string" && !(SCENE_TRACK_IDS as readonly string[]).includes(rec.trackId)) {
+      changed = true;
+      continue;
+    }
+    const cleaned = omitKeys(rec, ["continuity"]);
     if (cleaned !== track) changed = true;
-    return cleaned;
-  });
+    tracks.push(cleaned);
+  }
   return changed ? { ...obj, tracks } : asset;
 }
 

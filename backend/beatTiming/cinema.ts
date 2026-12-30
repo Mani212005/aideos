@@ -13,7 +13,7 @@ import type { BeatTiming, Film } from "../../src/dl/schema";
 import { trackBeat, type TrackBeat } from "../audioLibrary/beats";
 import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import type { AudioItem, AudioLibrary } from "../audioLibrary/schema";
-import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
+import { newUnresolvedShotEndCues, resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest, loadTimedWords, prepareNarration } from "../cinema/runner";
 import { parseCinemaManifest, type CinemaBeatTiming, type CinemaManifest } from "../cinema/schema";
 import {
@@ -328,8 +328,18 @@ export function loadCinemaBeatContext(
   return { manifestPath: inputs.manifestPath, manifest, words, narrationWavPath };
 }
 
-/** Writes a Cinema manifest atomically to its package path. */
+/** Writes a Cinema manifest atomically to its package path, refusing newly introduced unresolved shot endCues. */
 export function saveCinemaManifestAtomic(manifestPath: string, manifest: CinemaManifest): void {
+  let previous: CinemaManifest | null = null;
+  if (fs.existsSync(manifestPath)) {
+    try {
+      previous = parseCinemaManifest(JSON.parse(fs.readFileSync(manifestPath, "utf8")), { onNotice: () => {} });
+    } catch {
+      previous = null;
+    }
+  }
+  const problems = newUnresolvedShotEndCues(manifest, previous);
+  if (problems.length > 0) throw new Error(problems.join("; "));
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
   writeJsonAtomic(manifestPath, manifest);
 }

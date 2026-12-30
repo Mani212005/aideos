@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { stageTreatmentSchema, treatmentSpanSchema } from "./materials/treatment";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../holdPush";
-import { RASTER_ANIMATABLE_PROPERTIES, SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS } from "./animationProperties";
+import { SVG_ANIMATABLE_PROPERTIES, SVG_EASINGS } from "./animationProperties";
 
 /** Why a scene may not carry `cast` or `performances`: characters were removed from aideos. */
 export const REMOVED_CHARACTERS_MESSAGE = "characters were removed from aideos; character cast and receive-v1 performances are no longer supported";
@@ -63,12 +63,10 @@ export const keyframeSchema = z.object({
 /** The asset track properties the scene compiler draws. */
 export const SCENE_TRACK_IDS = ["x", "y", "scale", "rotation", "opacity"] as const;
 
-/** A keyframed property of an asset. Only the drawn transform and opacity tracks are accepted. */
+/** A keyframed property of an asset. Write-time checks restrict trackId to SCENE_TRACK_IDS; older films still parse and drop unknown ids on read. */
 export const trackSchema = z.object({
   /** Unique within its owning entity. */
-  trackId: z.enum(SCENE_TRACK_IDS, {
-    error: `trackId must be one of ${SCENE_TRACK_IDS.join(", ")}`,
-  }),
+  trackId: z.string(),
   keyframes: z.array(keyframeSchema),
 });
 
@@ -126,25 +124,7 @@ export const environmentAssetSchema = z.object({
    * along which property, over which frames. See svgAnimation.ts for the clip format.
    */
   animation: svgAnimationTimelineSchema.optional(),
-}).superRefine((asset, ctx) => {
-  if ((asset.svgSource === undefined) === (asset.raster === undefined)) {
-    ctx.addIssue({
-      code: "custom",
-      message: "an asset draws exactly one of svgSource (SVG artwork) and raster (a picture)",
-    });
-  }
-  if (asset.raster !== undefined && asset.animation) {
-    asset.animation.clips.forEach((clip, i) => {
-      if (!(RASTER_ANIMATABLE_PROPERTIES as readonly string[]).includes(clip.property)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["animation", "clips", i, "property"],
-          message: `a picture's ${clip.property} cannot be animated; move, scale, rotate or fade it`,
-        });
-      }
-    });
-  }
-});
+}).refine((a) => (a.svgSource === undefined) !== (a.raster === undefined), { message: "an asset draws exactly one of svgSource (SVG artwork) and raster (a picture)" });
 
 export const cameraKeyframeSchema = z.object({
   frame: z.number().int().min(0),

@@ -20,7 +20,7 @@ import { ensureMetalBinary, resolveStageBackend, spawnMetalStage, type MetalBina
 import { renderFrameSoftware, type SoftwareAtlas } from "../cinema/craft/softwareStage";
 import { applyDarkroomToRgba, applyDarkroomToRgbaBatch } from "../cinema/darkroom";
 import { resolveDarkroomFinish, type DarkroomPresetId, type ResolvedDarkroomFinish } from "../cinema/darkroom/presets";
-import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
+import { newUnresolvedShotEndCues, resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "../cinema/cues";
 import {
   buildPackedFrames,
   checkHud,
@@ -745,6 +745,16 @@ function saveCinemaManifest(
 ): { manifestPath: string; manifest: CinemaManifest } {
   const manifest = parseCinemaManifest(rawManifest);
   const inputs = cinemaInputs(slug, format);
+  let previous: CinemaManifest | null = null;
+  if (fs.existsSync(inputs.manifestPath)) {
+    try {
+      previous = parseCinemaManifest(JSON.parse(fs.readFileSync(inputs.manifestPath, "utf8")), { onNotice: () => {} });
+    } catch {
+      previous = null;
+    }
+  }
+  const problems = newUnresolvedShotEndCues(manifest, previous);
+  if (problems.length > 0) throw new Error(problems.join("; "));
   fs.mkdirSync(path.dirname(inputs.manifestPath), { recursive: true });
   fs.writeFileSync(inputs.manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
   return { manifestPath: inputs.manifestPath, manifest };
