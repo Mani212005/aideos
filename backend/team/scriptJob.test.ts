@@ -309,11 +309,11 @@ test("the Lead sees the owner's recordings, offers them in the conversation, and
   assert.deepEqual(offers.script!.takes!.map(({ id }) => id), [newest, earlier], "the newest first");
   assert.match(offers.question!, /You have recorded this film/);
 
-  // "I have recorded": the Lead reads that it is true, and whatever it asks, the recordings stay in the conversation.
-  await post(`work/${lead.work.id}/answer`, { text: "I have recorded it." });
+  // An unrelated question while recordings exist: the Lead reads recordingsNote, and whatever it asks, the recordings stay in the conversation.
+  await post(`work/${lead.work.id}/answer`, { text: "Can we keep the ending quiet?" });
   await until((all) => all[0].state === "working");
   const turn = turns[turns.length - 1];
-  assert.match(turn.prompt, /I have recorded it[\s\S]*recorded this film already[\s\S]*begins "The harbour is quiet[\s\S]*Never ask them to record again/);
+  assert.match(turn.prompt, /keep the ending quiet[\s\S]*recorded this film already[\s\S]*begins "The harbour is quiet[\s\S]*Never ask them to record again/);
   await turn.call("aideos_ask_owner", { filmId, question: "Where is it?" });
   turn.end("Asked.");
   const [still] = await until((all) => all[0].state === "needs_you");

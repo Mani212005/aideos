@@ -17,10 +17,10 @@ import { JOBS, type FilmTeam, type Seat, type Stops, type Team } from "./types";
 
 /** The owner asked for something that cannot be done; the message is a sentence for them. */
 export class TeamRefusal extends Error {
-  readonly status: 400 | 404 | 409;
+  readonly status: 400 | 404 | 409 | 507;
 
   // Keeps the HTTP status beside the sentence.
-  constructor(status: 400 | 404 | 409, message: string) {
+  constructor(status: 400 | 404 | 409 | 507, message: string) {
     super(message);
     this.name = "TeamRefusal";
     this.status = status;

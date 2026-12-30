@@ -9,6 +9,8 @@ import { z } from "zod";
 import { handleApprovalRoute } from "../filmApproval/routes";
 import type { StudioRouteDeps } from "../server/http";
 import { MAX_CHAT_TEXT } from "../studioChat/types";
+import { DISK_FULL_MESSAGE, isDiskFullError } from "./recordedIntent";
+import { tryUseRecordedTake } from "./recordedAnswer";
 import { teamRunner, teamStore } from "./studioTeam";
 import type { TeamRunner } from "./teamRunner";
 import { stopsSchema, TeamRefusal, teamSchema, type TeamStore } from "./teamStore";
@@ -71,7 +73,7 @@ const ADDRESSES: Address[] = [
       GET: ({ film, runner }) => [200, { work: runner().list(film) }],
       POST: async ({ film, body, runner }) => {
         const { text, job } = understood(workBody, await body());
-        return [200, { work: await runner().start(film, job ?? "orchestrator", text) }];
+        return [200, { work: await runner().start(film, job ?? "orchestrator", text, undefined, tryUseRecordedTake) }];
       },
     },
   },
@@ -86,7 +88,7 @@ const ADDRESSES: Address[] = [
     methods: {
       POST: async ({ film, id, body, runner }) => {
         const answer = understood(answerBody, await body());
-        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : runner().answer(film, id, answer.text) }];
+        return [200, { work: "done" in answer ? runner().agree(film, id, answer.scriptRev) : await runner().answerWithRecording(film, id, answer.text, tryUseRecordedTake) }];
       },
     },
   },
@@ -112,7 +114,10 @@ export function handleTeamRoute(req: IncomingMessage, res: ServerResponse, url: 
   };
   void answer().then(
     (reply) => reply && deps.sendJson(res, ...reply),
-    (error) => deps.sendJson(res, error instanceof TeamRefusal ? error.status : 500, { error: error instanceof Error ? error.message : String(error) }),
+    (error) => {
+      if (isDiskFullError(error)) deps.sendJson(res, 507, { error: DISK_FULL_MESSAGE });
+      else deps.sendJson(res, error instanceof TeamRefusal ? error.status : 500, { error: error instanceof Error ? error.message : String(error) });
+    },
   );
   return true;
 }

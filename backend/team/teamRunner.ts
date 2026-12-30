@@ -19,6 +19,7 @@ import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
 import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
+import { DISK_FULL_MESSAGE, isDiskFullError, saysRecorded, type RecordedAnswerOutcome } from "./recordedIntent";
 import { recordingsNote, refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
@@ -63,6 +64,8 @@ export interface TeamRunnerDeps {
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
   checkFilm: typeof checkFilm;
+  /** Attaches the newest usable recording when the owner says in chat that they recorded it. */
+  useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
   tmpDir?: string;
   lookAgainMs?: number;
   changeWaitMs?: number;
@@ -146,6 +149,8 @@ export class TeamRunner {
   private readonly files = new Map<string, string>();
   /** Who changes a film right now; everybody else of that film waits for them. */
   private readonly changing = new Map<string, { task: Task; over: Promise<void> }>();
+  /** In-flight recording-attach answers keyed by film:workId so a concurrent double send never attaches twice. */
+  private readonly pendingRecordings = new Map<string, Promise<Work>>();
   private lookAgain: ReturnType<typeof setTimeout> | undefined;
   private idle: Array<() => void> = [];
 
@@ -178,7 +183,16 @@ export class TeamRunner {
   }
 
   /** Gives a job to the seat the owner chose for it. Refused in a sentence when that maker cannot work or somebody else works on the film. */
-  async start(film: string, job: Job, what: string, by?: string, options?: { scriptAccepted?: true }): Promise<Work> {
+  async start(
+    film: string,
+    job: Job,
+    what: string,
+    by?: string,
+    options?: {
+      scriptAccepted?: true;
+      useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
+    },
+  ): Promise<Work> {
     const tasks = this.of(film);
     if (!this.deps.toolsUrl("")) throw new TeamRefusal(409, "The Studio is still starting. Try again in a moment.");
     const seat = this.deps.teams.read(film).team[job];
@@ -186,7 +200,26 @@ export class TeamRunner {
     if (refused) throw new TeamRefusal(409, refused.message);
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
-    const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}), ...(options?.scriptAccepted ? { scriptAccepted: true } : {}) };
+    // If the owner starts a wish saying they already recorded the film and a usable take exists, attach it first so the team never asks for it again.
+    let scriptAccepted = options?.scriptAccepted === true;
+    const attach = options?.useRecording ?? this.deps.useRecording;
+    if (job === "orchestrator" && !by && saysRecorded(what) && attach) {
+      const stop = scriptStop(film);
+      if (stop.needs !== "nothing" && stop.takes?.length) {
+        const outcome = await attach(film);
+        if (outcome.status === "disk_full") throw new TeamRefusal(507, outcome.message);
+        if (outcome.status === "attached" && scriptStop(film).needs === "nothing") scriptAccepted = true;
+      }
+    }
+    const work: Work = {
+      id: crypto.randomUUID(),
+      job,
+      seat,
+      state: "waiting",
+      what,
+      ...(by ? { by } : {}),
+      ...(scriptAccepted ? { scriptAccepted: true } : {}),
+    };
     tasks.push({ film, work, seen: new Map() });
     this.changed(film);
     this.pump();
@@ -250,6 +283,89 @@ export class TeamRunner {
     task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
     this.goOn(task);
     return { ...task.work };
+  }
+
+  /**
+   * Answers work waiting on the owner. When the work waits on a recording and the owner says in chat that they recorded it,
+   * automatically uses a usable take (newest first) and advances the team instead of repeating the same question.
+   * Deduplicates concurrent or rapid duplicate sends so a double send never attaches twice.
+   */
+  async answerWithRecording(
+    film: string,
+    id: string,
+    text: string,
+    useRecording?: (film: string) => Promise<RecordedAnswerOutcome>,
+  ): Promise<Work> {
+    const key = `${film}:${id}`;
+    const inflight = this.pendingRecordings.get(key);
+    if (inflight && saysRecorded(text)) return inflight;
+
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    if (task.work.state !== "needs_you") {
+      // Rapid double-send right after the first confirmation already attached and advanced the team.
+      const lastSaid = task.work.said?.[task.work.said.length - 1];
+      if (
+        saysRecorded(text) &&
+        lastSaid &&
+        lastSaid.text.trim() === text.trim() &&
+        Date.now() - Date.parse(lastSaid.at) < 10_000
+      ) {
+        return { ...task.work };
+      }
+      throw new TeamRefusal(409, "This work is not waiting for an answer.");
+    }
+    const attach = useRecording ?? this.deps.useRecording;
+    if (!task.work.script || !saysRecorded(text) || !attach) {
+      return this.answer(film, id, text);
+    }
+    const run = (async (): Promise<Work> => {
+      // If the film already has its voice attached, accept immediately.
+      const before = scriptStop(film);
+      if (before.needs === "nothing") {
+        task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
+        return this.agree(film, id, before.rev);
+      }
+      const outcome = await attach(film);
+      if (outcome.status === "disk_full") {
+        throw new TeamRefusal(507, outcome.message);
+      }
+      task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
+      if (outcome.status === "attached") {
+        const now = scriptStop(film);
+        if (now.needs === "nothing") {
+          task.next = [task.next, "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
+          return this.agree(film, id, now.rev);
+        }
+        task.work.script = now;
+        task.work.result = "Attached your latest recording, but some lines still need your voice before the team can go on.";
+        task.work.question = now.lines?.length
+          ? `Your latest recording is attached, and these lines still need your voice: ${now.lines.slice(0, 3).map((l) => `"${l}"`).join(", ")}.`
+          : "Your latest recording is attached, and some lines still need your voice on the Script page.";
+        this.changed(film);
+        return { ...task.work };
+      }
+      task.work.script = scriptStop(film);
+      if (outcome.status === "missing_lines") {
+        task.work.result = outcome.message;
+        task.work.question = outcome.message;
+      } else if (outcome.status === "needs_action") {
+        task.work.result = outcome.message;
+        task.work.question = outcome.message;
+      } else {
+        const noTakeMsg = "No finished recording was found for this film yet. Record your voice on the Script page and click Use.";
+        task.work.result = noTakeMsg;
+        task.work.question = noTakeMsg;
+      }
+      this.changed(film);
+      return { ...task.work };
+    })();
+    this.pendingRecordings.set(key, run);
+    try {
+      return await run;
+    } finally {
+      this.pendingRecordings.delete(key);
+    }
   }
 
   /** Takes the owner's plain yes. Before the export it ends the wish: nobody has to be called to hear that. After a script the team goes on, when the yes belongs to the words of now and the voice says them; if not, it is refused and the question comes again as things stand. */
@@ -319,10 +435,10 @@ export class TeamRunner {
     }
     const shortOnly = filmDoc?.production?.formats?.length === 1 && filmDoc.production.formats[0] === "reel";
     const what = shortOnly
-      ? "Make the Short (tall 9:16) from the approved script and timed voice. Keep the owner's spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review."
+      ? "Make my Short from my script and my voice."
       : takeKind === "short"
-        ? "Design the tall Short (9:16) from the approved Short script and timed voice, keeping the wide film as it is. Keep the owner's spoken words exactly as written. Do not run the script job. Go straight to pictures, flow, and review."
-        : "Make the film from the approved script and timed voice. Keep the owner's spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review.";
+        ? "Make the Short from my script and my voice."
+        : "Make the film from my script and my voice.";
     try {
       const work = await this.start(film, "orchestrator", what, undefined, { scriptAccepted: true });
       return { started: true, continued: false, work };
@@ -722,7 +838,7 @@ export class TeamRunner {
     try {
       if (!signal.aborted) settle = await this.work(task, signal);
     } catch (error) {
-      settle = () => this.end(task, "failed", error instanceof Error ? error.message : String(error));
+      settle = () => this.end(task, "failed", isDiskFullError(error) ? DISK_FULL_MESSAGE : error instanceof Error ? error.message : String(error));
     } finally {
       task.checking?.stop.abort();
       await task.checking?.over;
