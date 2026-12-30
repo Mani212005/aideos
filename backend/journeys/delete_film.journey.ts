@@ -98,16 +98,56 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
     await page1.waitFor(`!document.querySelector('[data-film-row="beta-demo"]')`, "Beta Demo removed in Window 1");
     await page2.waitFor(`document.querySelector('header [title="alpha-demo"]')`, "Window 2 switched cleanly to Alpha Demo");
 
-    // 5. Deleting the last remaining film shows the clean empty start page without errors.
+    // 5. Deleting the last remaining film when the live SSE event beats the HTTP DELETE reply:
+    // the empty start page stays clean (no deleted row flashing back) and the Undo toast still appears when the reply arrives.
+    const heldDeleteReply = await page1.holdResponse("DELETE", "/api/films/alpha-demo");
     await page1.eval(`document.querySelector('[data-delete-film="alpha-demo"]').click()`);
-    await page1.waitFor(`Boolean(document.querySelector('[data-testid="films-empty"]'))`, "empty start page in Window 1");
+    await heldDeleteReply.waitUntilPaused();
+    await page1.waitFor(
+      `Boolean(document.querySelector('[data-testid="films-empty"]')) && !document.querySelector('[data-film-row="alpha-demo"]')`,
+      "empty start page in Window 1 after live SSE delete",
+    );
     await page2.waitFor(`location.hash === "#films" && Boolean(document.querySelector('[data-testid="films-empty"]'))`, "Window 2 landed on empty start page");
 
-    // 6. Clicking Undo on the "Alpha Demo deleted" toast brings Alpha Demo back even when an earlier delete toast is also visible.
     await page1.eval(`(() => {
-      const toast = [...document.querySelectorAll('[data-toast-id]')].find(el => el.innerText.includes('Alpha Demo deleted'));
-      toast?.querySelector('button')?.click();
+      window.__alphaFlashedBack = false;
+      window.__alphaObserver?.disconnect();
+      window.__alphaObserver = new MutationObserver(() => {
+        if (document.querySelector('[data-film-row="alpha-demo"]')) window.__alphaFlashedBack = true;
+      });
+      window.__alphaObserver.observe(document.body, { childList: true, subtree: true });
     })()`);
+
+    heldDeleteReply.release();
+
+    // 6. Wait for the "Alpha Demo deleted" Undo toast like step 1 (never silently skip a missing toast),
+    // prove the deleted row did not flash back when the delayed reply landed, and click Undo to bring Alpha Demo back.
+    await page1.waitFor(
+      `[...document.querySelectorAll('[data-toast-id]')].some(el => el.innerText.includes('Alpha Demo deleted') && el.innerText.includes('Undo'))`,
+      "Alpha Demo deleted toast with Undo after delayed DELETE reply",
+    );
+    const afterReply = await page1.eval<{ flashedBack: boolean; rowPresent: boolean; emptyPresent: boolean }>(`new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.__alphaObserver?.disconnect();
+        resolve({
+          flashedBack: Boolean(window.__alphaFlashedBack),
+          rowPresent: Boolean(document.querySelector('[data-film-row="alpha-demo"]')),
+          emptyPresent: Boolean(document.querySelector('[data-testid="films-empty"]')),
+        });
+      }));
+    })`);
+    assert.equal(afterReply.flashedBack, false, "deleted film row must not flash back when the DELETE reply arrives after SSE");
+    assert.equal(afterReply.rowPresent, false, "deleted film row must stay unmounted after the delayed DELETE reply");
+    assert.equal(afterReply.emptyPresent, true, "empty start page must stay visible when the delayed DELETE reply arrives");
+
+    const undoClicked = await page1.eval<boolean>(`(() => {
+      const toast = [...document.querySelectorAll('[data-toast-id]')].find(el => el.innerText.includes('Alpha Demo deleted'));
+      const undoButton = toast ? [...toast.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Undo') : null;
+      if (!undoButton) return false;
+      undoButton.click();
+      return true;
+    })()`);
+    assert.equal(undoClicked, true, 'expected "Undo" button on the "Alpha Demo deleted" toast');
     await page1.waitFor(`Boolean(document.querySelector('[data-film="alpha-demo"]'))`, "Alpha Demo restored");
 
     // 7. Agent deletion proposal: shows confirmation card on Your films; Keep dismisses without deleting, Delete removes with Undo.
@@ -132,6 +172,89 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
     assert.deepEqual(page2.errors, []);
     await page2.close();
     page2 = undefined;
+
+    // 7b. Opposite arrival order (HTTP DELETE reply arrives before live SSE films_changed):
+    // row folds away once without flashing back, Undo toast appears, delayed SSE leaves the page clean, and Undo restores Alpha Demo.
+    const replyFirstPage = await StudioPage.open(chrome);
+    try {
+      await replyFirstPage.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          const origAdd = EventSource.prototype.addEventListener;
+          window.__holdFilmsChanged = true;
+          window.__queuedFilmsChanged = [];
+          EventSource.prototype.addEventListener = function(type, listener, options) {
+            if (type !== "films_changed" || typeof listener !== "function") {
+              return origAdd.call(this, type, listener, options);
+            }
+            const wrapped = (event) => {
+              if (window.__holdFilmsChanged) {
+                window.__queuedFilmsChanged.push(() => listener.call(this, event));
+                return;
+              }
+              listener.call(this, event);
+            };
+            return origAdd.call(this, type, wrapped, options);
+          };
+          window.__releaseFilmsChanged = () => {
+            window.__holdFilmsChanged = false;
+            const queued = window.__queuedFilmsChanged.splice(0);
+            for (const deliver of queued) deliver();
+            return queued.length;
+          };
+        })();`,
+      });
+      await replyFirstPage.goto(`${server.url}#films`);
+      await replyFirstPage.waitFor(`Boolean(document.querySelector('[data-delete-film="alpha-demo"]'))`, "Alpha Demo ready before reply-first delete");
+      await replyFirstPage.eval(`document.querySelector('[data-delete-film="alpha-demo"]').click()`);
+      await replyFirstPage.waitFor(
+        `Boolean(document.querySelector('[data-testid="films-empty"]')) && !document.querySelector('[data-film-row="alpha-demo"]')`,
+        "Alpha Demo folded away after HTTP DELETE reply",
+      );
+      await replyFirstPage.waitFor(
+        `[...document.querySelectorAll('[data-toast-id]')].some(el => el.innerText.includes('Alpha Demo deleted') && el.innerText.includes('Undo'))`,
+        "Alpha Demo deleted toast after HTTP DELETE reply",
+      );
+      await replyFirstPage.waitFor(
+        `(window.__queuedFilmsChanged?.length ?? 0) >= 1`,
+        "live SSE films_changed event buffered behind the HTTP DELETE reply",
+      );
+      await replyFirstPage.eval(`(() => {
+        window.__replyFirstFlashedBack = false;
+        window.__replyFirstObserver?.disconnect();
+        window.__replyFirstObserver = new MutationObserver(() => {
+          if (document.querySelector('[data-film-row="alpha-demo"]')) window.__replyFirstFlashedBack = true;
+        });
+        window.__replyFirstObserver.observe(document.body, { childList: true, subtree: true });
+      })()`);
+      const delivered = await replyFirstPage.eval<number>(`window.__releaseFilmsChanged()`);
+      assert.ok(delivered >= 1, "expected at least one buffered films_changed SSE event to be delivered after the HTTP DELETE reply");
+      const afterStream = await replyFirstPage.eval<{ flashedBack: boolean; rowPresent: boolean; hasToast: boolean }>(`new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.__replyFirstObserver?.disconnect();
+          resolve({
+            flashedBack: Boolean(window.__replyFirstFlashedBack),
+            rowPresent: Boolean(document.querySelector('[data-film-row="alpha-demo"]')),
+            hasToast: [...document.querySelectorAll('[data-toast-id]')].some(el => el.innerText.includes('Alpha Demo deleted') && el.innerText.includes('Undo')),
+          });
+        }));
+      })`);
+      assert.equal(afterStream.flashedBack, false, "deleted film row must not flash back when live SSE arrives after HTTP DELETE reply");
+      assert.equal(afterStream.rowPresent, false, "deleted film row must stay unmounted after live SSE arrives");
+      assert.equal(afterStream.hasToast, true, "Alpha Demo deleted Undo toast must stay visible after live SSE arrives");
+
+      const replyFirstUndoClicked = await replyFirstPage.eval<boolean>(`(() => {
+        const toast = [...document.querySelectorAll('[data-toast-id]')].find(el => el.innerText.includes('Alpha Demo deleted'));
+        const undoButton = toast ? [...toast.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Undo') : null;
+        if (!undoButton) return false;
+        undoButton.click();
+        return true;
+      })()`);
+      assert.equal(replyFirstUndoClicked, true, 'expected "Undo" button on the "Alpha Demo deleted" toast in reply-first order');
+      await replyFirstPage.waitFor(`Boolean(document.querySelector('[data-film="alpha-demo"]'))`, "Alpha Demo restored after reply-first delete");
+      assert.deepEqual(replyFirstPage.errors, []);
+    } finally {
+      await replyFirstPage.close();
+    }
 
     // 8. Hosted / read-only mode: no delete cross is shown and DELETE /api/films/:id is refused with 403.
     const roPage = await StudioPage.open(chrome);

@@ -147,7 +147,16 @@ interface CdpMessage {
     exceptionDetails?: CdpResult["exceptionDetails"];
     requestId?: string;
     request?: { url: string; method: string; postData?: string };
+    responseStatusCode?: number;
   };
+}
+
+/** Handle returned by `StudioPage.holdResponse` to observe and release a paused HTTP response. */
+export interface HeldResponse {
+  /** Resolves as soon as a matching response has been paused after the server answered. */
+  waitUntilPaused: (timeoutMs?: number) => Promise<void>;
+  /** Releases the paused response (and lets any later matches through unchanged). */
+  release: () => void;
 }
 
 /** A request the page made that a journey answers itself instead of letting it reach the server. */
@@ -185,6 +194,8 @@ export class StudioPage {
   private readonly interceptRules: Array<{ method: string; urlPath: string; respond: (req: InterceptedRequest) => FakeResponse }> = [];
   /** Requests a journey holds back until it releases them; a released rule lets later matches straight through. */
   private readonly holdRules: Array<{ method: string; urlPath: string; released: boolean; paused: string[] }> = [];
+  /** Responses a journey holds back after the server has answered; a released rule lets later matches straight through. */
+  private readonly holdResponseRules: Array<{ method: string; urlPath: string; released: boolean; paused: string[]; waiters: Array<() => void> }> = [];
 
   /** Wraps an open DevTools socket and starts collecting errors. */
   private constructor(
@@ -198,7 +209,7 @@ export class StudioPage {
         this.pending.get(msg.id)?.answered(msg.result ?? {});
         this.pending.delete(msg.id);
       } else if (msg.method === "Fetch.requestPaused" && msg.params?.requestId && msg.params.request) {
-        this.answerPausedRequest(msg.params.requestId, msg.params.request);
+        this.answerPausedRequest(msg.params.requestId, msg.params.request, msg.params.responseStatusCode);
       } else if (msg.method === "Runtime.exceptionThrown") {
         const d = msg.params?.exceptionDetails;
         this.errors.push(`uncaught: ${d?.exception?.description ?? d?.text ?? "unknown exception"}`.split("\n")[0]);
@@ -383,6 +394,19 @@ export class StudioPage {
     return Buffer.from(shot.data ?? "", "base64");
   }
 
+  /** Enables Fetch interception for whichever Request and Response patterns are active, without pausing unrelated streams. */
+  private async syncFetchEnable(): Promise<void> {
+    const patterns: Array<{ urlPattern: string; requestStage: "Request" | "Response" }> = [];
+    if (this.interceptRules.length > 0 || this.holdRules.length > 0) {
+      patterns.push({ urlPattern: "*/api/*", requestStage: "Request" });
+    }
+    const responsePaths = new Set(this.holdResponseRules.map((r) => r.urlPath));
+    for (const urlPath of responsePaths) {
+      patterns.push({ urlPattern: `*${urlPath}`, requestStage: "Response" });
+    }
+    await this.send("Fetch.enable", { patterns });
+  }
+
   /**
    * Answers every `method` request whose URL path is exactly `urlPath` with `respond`'s fake JSON instead of
    * letting it reach the server, which is how a journey makes a model-backed endpoint deterministic while
@@ -390,7 +414,7 @@ export class StudioPage {
    */
   async intercept(method: string, urlPath: string, respond: (req: InterceptedRequest) => FakeResponse): Promise<void> {
     this.interceptRules.push({ method, urlPath, respond });
-    await this.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
+    await this.syncFetchEnable();
   }
 
   /**
@@ -401,10 +425,38 @@ export class StudioPage {
   async hold(method: string, urlPath: string): Promise<() => void> {
     const rule = { method, urlPath, released: false, paused: [] as string[] };
     this.holdRules.push(rule);
-    await this.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
+    await this.syncFetchEnable();
     return () => {
       rule.released = true;
       for (const requestId of rule.paused.splice(0)) this.answerRequest("Fetch.continueRequest", { requestId });
+    };
+  }
+
+  /**
+   * Lets `method` requests to `urlPath` reach the real server, then holds their HTTP response in flight so a
+   * journey can test live SSE events arriving before the HTTP reply returns to the page.
+   */
+  async holdResponse(method: string, urlPath: string): Promise<HeldResponse> {
+    const rule = { method, urlPath, released: false, paused: [] as string[], waiters: [] as Array<() => void> };
+    this.holdResponseRules.push(rule);
+    await this.syncFetchEnable();
+    return {
+      waitUntilPaused: (timeoutMs = 15000): Promise<void> => {
+        if (rule.paused.length > 0) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error(`timed out after ${timeoutMs}ms waiting for ${method} ${urlPath} response to pause`));
+          }, timeoutMs);
+          rule.waiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      },
+      release: () => {
+        rule.released = true;
+        for (const requestId of rule.paused.splice(0)) this.answerRequest("Fetch.continueResponse", { requestId });
+      },
     };
   }
 
@@ -415,9 +467,23 @@ export class StudioPage {
     });
   }
 
-  /** Fulfils a paused request from the first matching rule, or lets it continue untouched. */
-  private answerPausedRequest(requestId: string, request: { url: string; method: string; postData?: string }): void {
+  /** Fulfils a paused request or response from the first matching rule, or lets it continue untouched. */
+  private answerPausedRequest(
+    requestId: string,
+    request: { url: string; method: string; postData?: string },
+    responseStatusCode?: number,
+  ): void {
     const urlPath = new URL(request.url).pathname;
+    if (responseStatusCode !== undefined) {
+      const held = this.holdResponseRules.find((r) => !r.released && r.method === request.method && r.urlPath === urlPath);
+      if (held) {
+        held.paused.push(requestId);
+        for (const wake of held.waiters.splice(0)) wake();
+        return;
+      }
+      this.answerRequest("Fetch.continueResponse", { requestId });
+      return;
+    }
     const held = this.holdRules.find((r) => !r.released && r.method === request.method && r.urlPath === urlPath);
     if (held) {
       held.paused.push(requestId);

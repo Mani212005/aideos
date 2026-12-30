@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Film as FilmIcon, X } from "lucide-react";
 import {
   confirmFilmDeletionApi,
@@ -93,6 +93,10 @@ export function FilmsHome({
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const pendingRef = useRef<Set<string>>(new Set());
   const foldTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const filmIdsRef = useRef(filmIds);
+  useLayoutEffect(() => {
+    filmIdsRef.current = filmIds;
+  }, [filmIds]);
 
   useEffect(() => {
     const timers = foldTimersRef.current;
@@ -177,17 +181,26 @@ export function FilmsHome({
         },
       });
 
+      // If the live SSE delete event already removed this film from the rendered list before the HTTP reply
+      // arrived, keep the list as is so the deleted row never flashes back and a delayed reply cannot
+      // overwrite a newer film list.
+      if (!filmIdsRef.current.includes(id)) {
+        clearRemovingRow(id);
+        return;
+      }
+
       if (prefersReducedMotion() || rowIndex < 0) {
         clearRemovingRow(id);
         await onSyncFilms(result.filmIds, { deletedId: id });
         return;
       }
 
+      const prevTimer = foldTimersRef.current.get(id);
+      if (prevTimer) clearTimeout(prevTimer);
       setRemovingRows((prev) => ({
         ...prev,
         [id]: { id, index: rowIndex, title: displayTitle, load: states[id] },
       }));
-      await onSyncFilms(result.filmIds, { deletedId: id });
       const timer = setTimeout(() => {
         foldTimersRef.current.delete(id);
         setRemovingRows((prev) => {
@@ -198,6 +211,7 @@ export function FilmsHome({
         });
       }, ROW_FOLD_MS);
       foldTimersRef.current.set(id, timer);
+      await onSyncFilms(result.filmIds, { deletedId: id });
     },
     [clearRemovingRow, notify, onSyncFilms, states, undoDelete],
   );
