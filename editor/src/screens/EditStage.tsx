@@ -324,7 +324,7 @@ export function EditStage({
               />
             ) : (
               <p className="p-6 text-center font-sans text-sm text-ink-soft">
-                The cut did not build. Open Check.
+                The cut did not build. Open Test swim.
               </p>
             )}
           </div>

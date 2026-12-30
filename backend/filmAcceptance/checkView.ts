@@ -1,7 +1,7 @@
 /**
  * File Description: The Check lens view of one film acceptance record. It turns an acceptance record and the hash of the film on screen into one short state (Draft, Fail, Pass, Old, OK), the measured safety gates with a result each, and an advisory judge status ("not-judged" when no independent judge has run). The module is pure (no filesystem, no clock) and free of Node imports, so the editor bundle and the dev server share it.
  * Inputs and outputs: an AcceptanceRecord (or null) and the current film hash -> a CheckView.
- * Used by: backend/filmAcceptance/store.ts, editor/src/screens/CheckStage.tsx.
+ * Used by: backend/filmAcceptance/store.ts, editor/src/components/StateChip.tsx.
  */
 
 import { currentDraws, effectiveState, type AcceptanceRecord } from "./machine";
@@ -10,7 +10,7 @@ import { currentDraws, effectiveState, type AcceptanceRecord } from "./machine";
 export type CheckState = "draft" | "fail" | "pass" | "old" | "ok";
 
 /** What one gate reads: none means no valid result for the film on screen. */
-export type CheckResult = "pass" | "fail" | "none";
+type CheckResult = "pass" | "fail" | "none";
 
 /** One measured safety gate and its result. */
 export interface CheckGate {

@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio. One page for a film: the conversation about it at the left, the film and its timeline at the right; the script and the check open in the place of the film, beside the same conversation. It keeps the project, the undo stack, the timeline and the playback from page to page.
+ * File Description: The Studio. One page for a film: the conversation about it at the left, the film and its timeline at the right, with Script beside it, Test Swim over the film workspace, and Settings behind the header gear. It keeps the project, the undo stack, the timeline and the playback from page to page.
  * Inputs and outputs: application props and state -> the start page with the films, or one film.
  * Used by: editor/src/main.tsx.
  */
@@ -26,8 +26,10 @@ import { formatTimecode } from "./utils/time";
 import { ScriptStage } from "./screens/ScriptStage";
 import type { PaperScriptUndo } from "./components/paper/usePaperScripts";
 import { EditStage } from "./screens/EditStage";
-import { CheckStage } from "./screens/CheckStage";
+import { TestSwimOverlay } from "./components/testSwim/TestSwimOverlay";
+import { StudioSettings } from "./components/settings/StudioSettings";
 import { useExportJob } from "./state/useExportJob";
+import { useTestSwim } from "./state/useTestSwim";
 import { useFilmComments } from "./state/useFilmComments";
 import { useStudioMakers } from "./state/useStudioMakers";
 import { openFrontPage, useStudioView, type View } from "./state/useStudioNavigation";
@@ -105,7 +107,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     useCallback(
       (job: ExportJobSnapshot) => {
         if (job.status === "done") notify("success", `Export ready: ${job.filename}`);
-        else if (job.status === "failed") notify("danger", "Export failed. Open Check.");
+        else if (job.status === "failed") notify("danger", "Export failed. Open Export.");
       },
       [notify],
     ),
@@ -178,14 +180,27 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
 
   const made = longReady || shortReady;
   const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [swimExportFirst, setSwimExportFirst] = useState(false);
+  const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, project.lastSavedAt);
+
+  const openTestSwim = useCallback((exportFirst = false) => {
+    setSettingsOpen(false);
+    setSwimExportFirst(exportFirst);
+    if (stage !== "cut") setStage("cut");
+    testSwim.setMinimized(false);
+    testSwim.setOpen(true);
+  }, [stage, setStage, testSwim]);
 
   /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
     async (id: string) => {
+      setSettingsOpen(false);
+      testSwim.setOpen(false);
       const opened = await project.selectFilm(id);
       if (opened) setStage(filmHasTiming(opened) ? "cut" : "script");
     },
-    [project, setStage],
+    [project, setStage, testSwim],
   );
   const inFilm = stage !== "films";
   const chatShown = Boolean(chatFilmId) && !chatHidden && inFilm;
@@ -203,7 +218,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             stage={stage}
             readOnly={readOnly}
             format={format}
-            hasShape={made && (stage === "cut" || stage === "review")}
+            made={made}
+            hasShape={made && stage === "cut"}
             onFormat={selectFormat}
             talk={chatShown ? null : {
               name,
@@ -215,9 +231,20 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 else openTank();
               },
             }}
+            swimSnapshot={testSwim.snapshot}
+            swimActive={testSwim.active}
+            swimOpen={testSwim.open && !testSwim.minimized}
+            onTestSwim={() => openTestSwim(false)}
+            settingsOpen={settingsOpen}
+            onSettings={() => setSettingsOpen((prev) => !prev)}
             exportJob={exportJob.job}
             exporting={exportJob.active}
-            onOpen={setStage}
+            onExport={() => openTestSwim(true)}
+            onOpen={(next) => {
+              setSettingsOpen(false);
+              if (next !== "cut") testSwim.setOpen(false);
+              setStage(next);
+            }}
             onFrontPage={() => void project.settleBeforeLeaving().then((settled) => settled && openFrontPage())}
           />
 
@@ -228,11 +255,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             </div>
           ) : null}
 
-          {inFilm && !project.isLoading && (stage !== "cut" || (!made && !wish)) ? (
-            <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} />
+          {inFilm && !project.isLoading && !made && (stage !== "cut" || !wish) ? (
+            <StudioPath stage={stage} made={made} working={Boolean(chat.working)} readOnly={readOnly} onOpen={setStage} />
           ) : null}
 
-          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
             {chatShown ? (
               <FilmChat
                 chat={chat}
@@ -256,7 +283,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 onOpenTank={openTank}
                 onUndoWork={undo.askWork}
                 onWords={() => setStage("cut")}
-                onExport={() => setStage("review")}
+                onExport={() => openTestSwim(true)}
                 onRecord={openRecord}
                 onClose={() => showChat(false)}
               />
@@ -281,7 +308,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 </div>
               ) : null}
 
-              <main key={stage} className="nb-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+              <main key={stage} className="nb-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
                 {project.isLoading ? (
                   <Panel className="m-workspace flex-1 p-panel">
                     <SkeletonRows rows={6} />
@@ -364,24 +391,42 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         }}
                       />
                     )}
-                    {stage === "review" && (
-                      <CheckStage
+                    {stage === "cut" && !waitingScript && (
+                      <TestSwimOverlay
                         film={format === "reel" && hasOwnShort ? project.reelFilm! : film}
                         renderFilm={activeRenderFilm}
                         format={format}
-                        formatReady={activeFormatReady}
                         durationInFrames={deliveredFrames}
                         validation={project.validation}
                         hasVisibleVisuals={timelineApi.hasVisibleVisuals}
+                        preview={preview}
                         exportJob={exportJob}
-                        onGoTo={setStage}
-                        onRecord={openRecord}
+                        testSwim={testSwim}
+                        exportFirst={swimExportFirst}
+                        onSeekToSec={(sec) => lookAt(sec)}
+                        onSendFixToChat={(prompt) => {
+                          setReadyWords(prompt);
+                          showChat(true);
+                        }}
+                        onOpenSettings={() => {
+                          testSwim.setOpen(false);
+                          setSettingsOpen(true);
+                        }}
+                        onOpenScript={openRecord}
                       />
                     )}
                   </>
                 )}
               </main>
             </div>
+
+            <StudioSettings
+              open={settingsOpen}
+              filmTitle={stage === "films" ? "films" : (film.title || film.id)}
+              onClose={() => setSettingsOpen(false)}
+              onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
+              onOpenConnections={() => openTank({ step: "makers", mode: startWho, onMode: setStartWho })}
+            />
           </div>
 
           {tank || firstStart ? (

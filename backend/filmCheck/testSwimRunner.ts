@@ -242,6 +242,7 @@ async function defaultRunStillsAgent(input: {
         prompt,
         mcpUrl,
         scratch,
+        conversation: {},
         env: { ...environment },
         ...RUN_LIMITS,
         agyMarkerFile: path.resolve(__dirname, "../../.aideos/agy-global-mcp-cleaned"),
@@ -257,6 +258,9 @@ async function defaultRunStillsAgent(input: {
       signal,
     );
     if (lineBuffer.trim()) flushLine(lineBuffer);
+    if (messages.length === 0 && outcome.output.trim()) {
+      for (const line of outcome.output.split("\n")) flushLine(line);
+    }
     if (!outcome.ok && !outcome.cancelled) {
       return {
         status: "failed",

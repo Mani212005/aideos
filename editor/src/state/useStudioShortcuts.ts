@@ -1,5 +1,5 @@
 /**
- * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `3`).
+ * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `2`).
  * Inputs and outputs: active stage, loading/access guards, save and undo callbacks -> window keydown listener.
  * Used by: editor/src/App.tsx.
  */
