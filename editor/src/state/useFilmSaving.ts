@@ -33,6 +33,7 @@ export interface SaveFilmOptions {
 
 interface UseFilmSavingInput {
   film: Film;
+  initialFilm: Film;
   filmRef: RefObject<Film>;
   sync: SyncState<Film>;
   syncRef: RefObject<SyncState<Film>>;
@@ -45,6 +46,7 @@ interface UseFilmSavingInput {
 /** Owns serialized saving, autosave timers, reconnect retries and beforeunload save guards. */
 export function useFilmSaving({
   film,
+  initialFilm,
   filmRef,
   sync,
   syncRef,
@@ -95,7 +97,9 @@ export function useFilmSaving({
   const saveWhenReady = useCallback(
     async (announce: boolean): Promise<SaveOutcome> => {
       if (readOnly) return { ok: false, reason: "This Studio is read-only." };
+      if (filmRef.current === initialFilm) return { ok: true };
       if (inFlightSave.current) await inFlightSave.current;
+      if (filmRef.current === initialFilm) return { ok: true };
       const phase = syncRef.current.phase;
       if (phase === "conflict") {
         const reason = "The film was changed somewhere else; choose Keep mine or Use theirs before saving.";
@@ -105,7 +109,7 @@ export function useFilmSaving({
       if (phase === "loading") return { ok: false, reason: "The film is still loading." };
       return runSave(announce);
     },
-    [notify, readOnly, runSave, syncRef],
+    [filmRef, initialFilm, notify, readOnly, runSave, syncRef],
   );
 
   /** Write the current film to disk through the dev server. */

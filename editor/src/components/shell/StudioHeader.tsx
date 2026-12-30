@@ -72,16 +72,21 @@ function FilmMenu({ project, stage, onOpen }: Pick<StudioHeaderProps, "project" 
 /** The header. */
 export function StudioHeader({ project, undo, stage, readOnly, format, hasShape, onFormat, talk, exportJob, exporting, onOpen, onFrontPage }: StudioHeaderProps) {
   const home = stage === "films";
+  const hasFilm = project.filmIds.length > 0 && project.filmIds.includes(project.film.id);
   return (
     <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
       <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
       <div className="flex min-w-0 flex-1 items-center gap-0.5">
         <Button tone="ghost" size="md" className={cn("px-2.5 font-medium", home && "font-semibold text-ink")} aria-current={home ? "page" : undefined} onClick={() => onOpen("films")}>Films</Button>
-        <span aria-hidden className="text-ink-soft max-sm:hidden">/</span>
-        <div className={cn("min-w-0", home && "max-sm:hidden")}><FilmMenu project={project} stage={stage} onOpen={onOpen} /></div>
+        {hasFilm ? (
+          <>
+            <span aria-hidden className="text-ink-soft max-sm:hidden">/</span>
+            <div className={cn("min-w-0", home && "max-sm:hidden")}><FilmMenu project={project} stage={stage} onOpen={onOpen} /></div>
+          </>
+        ) : null}
       </div>
 
-      {hasShape ? (
+      {hasShape && hasFilm ? (
         <SegmentedTabs ariaLabel="Output format" value={format} onChange={onFormat}
           items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))} />
       ) : null}
@@ -94,8 +99,8 @@ export function StudioHeader({ project, undo, stage, readOnly, format, hasShape,
             <span aria-hidden className={cn("h-2 w-2 rounded-full", talk.tone)} />
           </Button>
         ) : null}
-        <Button tone="ghost" size="md" iconOnly onClick={undo.ask} disabled={!undo.next} title={undo.next?.name ? `Undo "${undo.next.name}"` : "Undo"} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
-        <Button size="md" tone="ghost" className="px-2.5 font-medium max-lg:px-2 max-sm:hidden" onClick={() => void project.save()} disabled={readOnly || project.saving} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
+        <Button tone="ghost" size="md" iconOnly onClick={undo.ask} disabled={!undo.next || !hasFilm} title={undo.next?.name ? `Undo "${undo.next.name}"` : "Undo"} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
+        <Button size="md" tone="ghost" className="px-2.5 font-medium max-lg:px-2 max-sm:hidden" onClick={() => void project.save()} disabled={readOnly || project.saving || !hasFilm} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
           {project.saving ? <Spinner /> : <Save className={cn("h-4 w-4", !project.isDirty && "text-success")} />}
           <span className="max-lg:hidden">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>
         </Button>
@@ -108,7 +113,7 @@ export function StudioHeader({ project, undo, stage, readOnly, format, hasShape,
             </span>
           </Button>
         ) : (
-          <Button size="md" tone="primary" className="max-sm:px-2.5" disabled={readOnly} onClick={() => onOpen("review")} title="Export">
+          <Button size="md" tone="primary" className="max-sm:px-2.5" disabled={readOnly || !hasFilm} onClick={() => onOpen("review")} title="Export">
             <Download className="h-4 w-4" />
             <span className="max-sm:hidden">Export</span>
           </Button>

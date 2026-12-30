@@ -61,17 +61,61 @@ export function getExamplesDir(): string {
 /** Name of the shared audio library cache directory inside getVideosDir(). */
 export const AUDIO_LIBRARY_CACHE_DIR_NAME = ".audio-library";
 
+/** Name of the folder beside the films inside getVideosDir() where deleted film packages are moved. */
+const DELETED_FILMS_DIR_NAME = ".deleted";
+
+/** Name of the file inside getVideosDir() that remembers built-in examples hidden by this owner. */
+const HIDDEN_EXAMPLES_FILE_NAME = ".hidden-examples.json";
+
 /**
- * Directories inside getVideosDir() reserved for engine assets and caches,
+ * Directories inside getVideosDir() reserved for engine assets, caches and deleted films,
  * which must never be listed or treated as video packages.
  */
 export const RESERVED_PACKAGE_NAMES = new Set([
   AUDIO_LIBRARY_CACHE_DIR_NAME,
+  DELETED_FILMS_DIR_NAME,
 ]);
 
 // Returns the path to the shared audio library cache next to the personal videos.
 export function getAudioLibraryCacheDir(): string {
   return path.join(getVideosDir(), AUDIO_LIBRARY_CACHE_DIR_NAME);
+}
+
+/** Returns the path to the folder for deleted films on the same disk beside the personal videos. */
+export function getDeletedFilmsDir(): string {
+  return path.join(getVideosDir(), DELETED_FILMS_DIR_NAME);
+}
+
+/** Returns the path to the file recording which built-in examples this owner removed from their list. */
+export function getHiddenExamplesPath(): string {
+  return path.join(getVideosDir(), HIDDEN_EXAMPLES_FILE_NAME);
+}
+
+/** Reads the slugs of built-in examples the owner has removed from their list. */
+export function readHiddenExamples(): Set<string> {
+  const file = getHiddenExamplesPath();
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    console.warn(`[videoPackageLoader] Could not read ${file}:`, error);
+    return new Set();
+  }
+  try {
+    const parsed = JSON.parse(raw) as { hidden?: unknown };
+    const entries = Array.isArray(parsed?.hidden) ? parsed.hidden : [];
+    return new Set(entries.filter((entry): entry is string => typeof entry === "string" && /^[a-z0-9-]+$/.test(entry)));
+  } catch (error) {
+    console.warn(`[videoPackageLoader] Ignoring unreadable hidden examples file ${file}:`, error);
+    return new Set();
+  }
+}
+
+/** True when `slug` is a committed built-in example package with a film.json. */
+export function isExamplePackage(slug: string): boolean {
+  if (!/^[a-z0-9-]+$/.test(slug) || RESERVED_PACKAGE_NAMES.has(slug)) return false;
+  return fs.existsSync(path.join(getExamplesDir(), slug, "film.json"));
 }
 
 /** Lists the package folders (with a film.json) directly inside a directory. */
@@ -95,19 +139,22 @@ export function listVideoPackages(): string[] {
         .filter((dirent) => dirent.isDirectory() && !dirent.name.startsWith(".") && !RESERVED_PACKAGE_NAMES.has(dirent.name))
         .map((dirent) => dirent.name)
     : [];
-  const examples = packagesIn(getExamplesDir()).filter((slug) => !personal.includes(slug));
+  const hidden = readHiddenExamples();
+  const examples = packagesIn(getExamplesDir()).filter((slug) => !personal.includes(slug) && !hidden.has(slug));
   return [...personal, ...examples].sort();
 }
 
-/** The package directory a slug resolves to for reading: personal first, then examples. */
+/** The package directory a slug resolves to for reading: personal first, then non-hidden examples. */
 export function resolvePackageDir(slug: string): string {
-  if (RESERVED_PACKAGE_NAMES.has(slug)) {
+  if (RESERVED_PACKAGE_NAMES.has(slug) || slug.startsWith(".")) {
     throw new Error(`"${slug}" is a reserved directory name, not a video package`);
   }
   const personal = path.join(getVideosDir(), slug);
   if (fs.existsSync(path.join(personal, "film.json"))) return personal;
-  const example = path.join(getExamplesDir(), slug);
-  if (fs.existsSync(path.join(example, "film.json"))) return example;
+  if (!readHiddenExamples().has(slug)) {
+    const example = path.join(getExamplesDir(), slug);
+    if (fs.existsSync(path.join(example, "film.json"))) return example;
+  }
   return personal;
 }
 

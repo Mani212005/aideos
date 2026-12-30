@@ -82,7 +82,7 @@ run_backend() {
 # The banner comes first on every call. A backend command (the calls below that reach run_backend) prints it from its
 # own process; every other call, usage errors included, prints it here.
 case "${1:-}" in
-  review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|voice-clean|voice-polish|voice-setup|beat) ;;
+  review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|delete|restore|deleted|vision|toolbox|voice-clean|voice-polish|voice-setup|beat) ;;
   design) case "${2:-}" in check|build|brief) ;; *) load_channel ;; esac ;;
   pictures) case "${2:-}" in status|add|takes|pin-take|exhibit) ;; *) load_channel ;; esac ;;
   blocking) case "${2:-}" in check|render) ;; *) load_channel ;; esac ;;
@@ -96,11 +96,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|delete|restore|deleted|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, delete, restore, deleted, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -208,6 +208,10 @@ if [ "$#" -gt 0 ]; then
     approval)
       # aideos approval recipes|propose|show|approve ...
       run_backend approval "$@"
+      ;;
+    delete|restore|deleted)
+      # aideos delete <film> | aideos restore <film> [--entry <name>] | aideos deleted [--json]
+      run_backend "$CMD" "$@"
       ;;
     vision)
       # aideos vision <film> [--channel <answer> --voice <answer> ...]

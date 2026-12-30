@@ -41,6 +41,27 @@ const LEGACY_AUDIO_FILES = new Set([
   "short-master.wav",
 ]);
 
+/** Films actively recording in the Voice Booth right now -> expiry epoch ms so a closed tab never sticks. */
+const recordingUntil = new Map<string, number>();
+const RECORDING_TTL_MS = 60_000;
+
+/** True while the owner is actively recording in the Voice Booth for `filmId`. */
+export function isRecordingFilm(filmId: string): boolean {
+  const until = recordingUntil.get(filmId);
+  if (until === undefined) return false;
+  if (Date.now() > until) {
+    recordingUntil.delete(filmId);
+    return false;
+  }
+  return true;
+}
+
+// Updates whether `filmId` is actively recording in the Voice Booth.
+function setRecordingFilm(filmId: string, active: boolean): void {
+  if (active) recordingUntil.set(filmId, Date.now() + RECORDING_TTL_MS);
+  else recordingUntil.delete(filmId);
+}
+
 
 // Handles /lines, /follow, /progress, /process, /clean-narration, /said, /attach, and /audio/:filmId/:takeId/:file routes.
 export function handleVoiceBoothRoute(
@@ -66,6 +87,24 @@ export function handleVoiceBoothRoute(
   // What the clean-up of a film's new take does now; null before it begins and once it is over.
   if (pathname === "/api/voice-booth/progress" && req.method === "GET") {
     deps.sendJson(res, 200, { step: cleaningNow.get(new URL(req.url ?? url, "http://localhost").searchParams.get("filmId") ?? "") ?? null });
+    return true;
+  }
+
+  // Heartbeat from the Voice Booth while recording is active so another Studio window cannot delete the film mid-take.
+  if (pathname === "/api/voice-booth/recording" && req.method === "POST") {
+    void readJsonBody(req, 4 * 1024)
+      .then((body: unknown) => {
+        const payload = (body ?? {}) as { filmId?: unknown; active?: unknown };
+        if (typeof payload.filmId !== "string" || !isSafeId(payload.filmId) || typeof payload.active !== "boolean") {
+          deps.sendJson(res, 400, { error: "Expected a valid filmId and active flag." });
+          return;
+        }
+        setRecordingFilm(payload.filmId, payload.active);
+        deps.sendJson(res, 200, { ok: true, recording: payload.active });
+      })
+      .catch((err: unknown) => {
+        deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+      });
     return true;
   }
 
