@@ -7,10 +7,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AssetRefusal, type AssetRefusalCode } from "../../assets/limits";
 import { rawClipAudioPath, readRawClipCutlist, startFilmFromRawClip, toggleRawClipCut } from "../../rawClip/rawClip";
+import { readStoredFilm, StaleFilmError } from "../../pipeline/filmStore";
+import { filmBusyReason } from "../filmActivity";
+import type { TranscribedWord } from "../../transcribe";
 import { isLocalStudioPage, isOwnerClick } from "../../studioApiGuard";
 import { isSafeId, readJsonBody, safeDecodeURIComponent } from "../../studioRequest";
 
 export interface RawClipRouteDeps {
+  transcript?: TranscribedWord[];
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string, contentType: string) => void;
 }
@@ -23,10 +27,21 @@ function refusalStatus(code: AssetRefusalCode): number {
     case "unsupported-type": return 415;
     case "bad-package":
     case "unknown-asset": return 404;
+    case "busy":
     case "conflict": return 409;
     default: return 422;
   }
 }
+
+interface ImportJob {
+  stop: AbortController;
+  step: string;
+  filmId?: string;
+  error?: string;
+}
+
+const imports = new Map<string, ImportJob>();
+const JOB_ROUTE = /^\/api\/raw-clip\/jobs\/([0-9a-f-]{36})$/;
 
 const CUTLIST_ROUTE = /^\/api\/raw-clip\/([a-z0-9-]+)$/;
 const TOGGLE_ROUTE = /^\/api\/raw-clip\/([a-z0-9-]+)\/toggle$/;
@@ -41,6 +56,26 @@ export function handleRawClipRoute(
 ): boolean {
   const pathname = url.split("?")[0];
 
+  const jobMatch = JOB_ROUTE.exec(pathname);
+  if (jobMatch && (req.method === "GET" || req.method === "DELETE")) {
+    if (req.method === "DELETE" ? !isOwnerClick(req) : !isLocalStudioPage(req)) {
+      deps.sendJson(res, 403, { error: "Open Studio on this computer." });
+      return true;
+    }
+    const job = imports.get(jobMatch[1]);
+    if (!job) {
+      deps.sendJson(res, 404, { error: "This import is no longer running. Check Films before trying again." });
+      return true;
+    }
+    if (req.method === "DELETE" && !job.filmId && !job.error) job.stop.abort();
+    const film = job.filmId ? readStoredFilm(job.filmId)?.film : undefined;
+    deps.sendJson(res, 200, {
+      step: job.stop.signal.aborted ? "cancelled" : job.step, film,
+      error: job.filmId && !film ? "The film is no longer available." : job.error,
+    });
+    return true;
+  }
+
   // POST /api/raw-clip/start?filename=<name>&title=<optional>&consent=<optional>
   if (pathname === "/api/raw-clip/start" && req.method === "POST") {
     if (!isOwnerClick(req)) {
@@ -52,15 +87,30 @@ export function handleRawClipRoute(
     const title = qs.get("title") ?? undefined;
     const consentNote = qs.get("consent") ?? undefined;
     const declared = Number(req.headers["content-length"]);
+    const id = qs.get("job");
+    if (id && (!/^[0-9a-f-]{36}$/.test(id) || imports.has(id))) {
+      deps.sendJson(res, 409, { error: "Start a new import for this clip." });
+      return true;
+    }
+    const job: ImportJob = { stop: new AbortController(), step: "copying" };
+    if (id) imports.set(id, job);
     void startFilmFromRawClip(req, {
+      signal: job.stop.signal,
+      transcript: deps.transcript,
+      onStep: step => { job.step = step; },
       filename,
       title,
       consentNote,
       declaredBytes: Number.isFinite(declared) ? declared : undefined,
       polish: true,
     }).then(
-      (result) => deps.sendJson(res, 201, { ok: true, film: result.film, cutlist: result.cutlist }),
+      (result) => {
+        job.filmId = result.film.id;
+        if (!res.destroyed) deps.sendJson(res, 201, { ok: true, film: result.film, cutlist: result.cutlist });
+      },
       (err: unknown) => {
+        job.error = err instanceof Error ? err.message : String(err);
+        if (res.destroyed) return;
         if (err instanceof AssetRefusal) {
           res.setHeader("Connection", "close");
           deps.sendJson(res, refusalStatus(err.code), { error: err.message, code: err.code });
@@ -68,7 +118,9 @@ export function handleRawClipRoute(
           deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
         }
       },
-    );
+    ).finally(() => {
+      if (id) setTimeout(() => imports.delete(id), 24 * 60 * 60_000).unref();
+    });
     return true;
   }
 
@@ -109,11 +161,13 @@ export function handleRawClipRoute(
           deps.sendJson(res, 400, { error: "Expected cutId." });
           return;
         }
-        const result = await toggleRawClipCut(filmId, cutId);
+        const baseRev = (body as { baseRev?: unknown }).baseRev;
+        if (typeof baseRev !== "string") throw new StaleFilmError(filmId);
+        const result = await toggleRawClipCut(filmId, cutId, baseRev, filmBusyReason);
         deps.sendJson(res, 200, { ok: true, film: result.film, cutlist: result.cutlist });
       })
       .catch((err: unknown) => {
-        deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        deps.sendJson(res, err instanceof StaleFilmError || err instanceof AssetRefusal ? 409 : 400, { error: err instanceof Error ? err.message : String(err) });
       });
     return true;
   }

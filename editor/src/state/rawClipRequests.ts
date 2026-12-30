@@ -20,8 +20,8 @@ export interface RawClipCutlistReply {
 }
 
 /** Uploads a dropped raw video clip to create a new film with acoustic rough cuts and rights tracking. */
-export function startFromRawClip(file: File, options: { title?: string; consentNote?: string }): Promise<RawClipStartReply> {
-  const qs = new URLSearchParams({ filename: file.name });
+export function startFromRawClip(file: File, job: string, options: { title?: string; consentNote?: string }): Promise<RawClipStartReply> {
+  const qs = new URLSearchParams({ filename: file.name, job });
   if (options.title?.trim()) qs.set("title", options.title.trim());
   if (options.consentNote?.trim()) qs.set("consent", options.consentNote.trim());
   return send<RawClipStartReply>(
@@ -41,10 +41,17 @@ export function getRawClipCutlist(filmId: string): Promise<RawClipCutlistReply> 
 }
 
 /** Toggles one cut between "cut" and "kept", returning the updated Film and RawClipCutlist. */
-export function toggleRawClipCutRequest(filmId: string, cutId: string): Promise<RawClipStartReply> {
+export function toggleRawClipCutRequest(filmId: string, cutId: string, baseRev: string): Promise<RawClipStartReply> {
   return send<RawClipStartReply>(
     `/api/raw-clip/${encodeURIComponent(filmId)}/toggle`,
-    jsonInit("POST", { cutId }),
+    jsonInit("POST", { cutId, baseRev }),
     "That cut could not be changed.",
+  );
+}
+
+/** The server owns an import once the bytes have arrived, even if this tab closes. */
+export function clipProgress(id: string, cancel = false) {
+  return send<{ step: string; film?: Film; error?: string }>(
+    `/api/raw-clip/jobs/${encodeURIComponent(id)}`, { method: cancel ? "DELETE" : "GET", cache: "no-store" },
   );
 }

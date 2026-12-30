@@ -1130,7 +1130,7 @@
 }
 
 .pp-rawcut-prose {
-  font-family: var(--font-brand, Georgia, serif);
+  font-family: var(--nb-font-brand);
   font-size: 20px;
   line-height: 1.78;
   color: var(--nb-ink);
@@ -1235,7 +1235,7 @@
 
 .pp-ear-line {
   margin: 0;
-  font-family: var(--font-brand, Georgia, serif);
+  font-family: var(--nb-font-brand);
   font-size: 17px;
   color: var(--nb-ink);
 }

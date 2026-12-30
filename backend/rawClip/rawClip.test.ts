@@ -1,12 +1,12 @@
 /**
- * File Description: Verify the raw-clip Paper Cut pipeline end to end: streamed video upload with rights + consent + 5 GiB disk guard, acoustic pause-only cuts, schema-valid Film with videoClips + voiceover + captions, immutable original bytes, reversible cut toggling, no-speech fallback, and Studio route guards.
+ * File Description: Verify the raw-clip Paper Cut pipeline end to end: streamed video upload with rights + consent + clip-sized disk guard, acoustic pause-only cuts, schema-valid Film with videoClips + voiceover + captions, immutable original bytes, reversible cut toggling, no-speech fallback, and Studio route guards.
  * Inputs and outputs: Synthesized test MP4 videos with known speech timings and fake free-disk stubs -> package, cutlist, film, toggle and route assertions.
  * Used by: bun scripts/bunTest.ts and CI.
  */
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -19,6 +19,8 @@ import { encodeWav } from "../pcm";
 import { execFileSyncBounded } from "../proc";
 import { sha256File } from "../sha256";
 import { handleRawClipRoute } from "../server/routes/rawClip";
+import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { jobPrompt } from "../team/jobPrompt";
 import { RATE } from "../audio/voiceBooth/trimPlan";
 import { readRawClipCutlist, startFilmFromRawClip, toggleRawClipCut } from "./rawClip";
 
@@ -99,9 +101,12 @@ test("startFilmFromRawClip ingests video with own rights, creates reversible cut
   const pkgDir = path.join(videosDir, started.film.id);
   const files = assetFiles(started.cutlist.assetId, "mp4", "video");
   const originalPath = path.join(pkgDir, files.original);
+  const prompt = jobPrompt(started.film.id, { id: "test", job: "pictures", seat: { agent: "codex" }, state: "working", what: "Add a diagram" });
+  assert.match(prompt, /over or beside/);
+  assert.match(prompt, /Never replace.*unless the owner asks/);
   const hashBefore = sha256File(originalPath);
   const rights = readRightsLog(pkgDir);
-  assert.equal(rights.broken, undefined);
+  assert.equal(rights.problem, null);
   assert.equal(rights.entries.length, 1);
   assert.equal(rights.entries[0].class, "own");
   assert.ok(fs.existsSync(path.join(pkgDir, "captions.vtt")));
@@ -110,7 +115,25 @@ test("startFilmFromRawClip ingests video with own rights, creates reversible cut
   // Toggle the first cut ("Keep it") -> duration grows back, cut status flips to "kept", merged film passes strict parseFilm, original file untouched.
   const firstCut = started.cutlist.cuts.find((c) => c.status === "cut");
   assert.ok(firstCut, "expected an active cut to restore");
-  const restored = await toggleRawClipCut(started.film.id, firstCut.id);
+  const stored = readStoredFilm(started.film.id)!;
+  const designed = writeFilm(started.film.id, {
+    ...stored.film,
+    design: { source: "agent" },
+    shots: stored.film.shots.map((shot, i) => ({ ...shot, id: `drawn-${i}`, zoom: 1.2 })),
+    videoClips: [...stored.film.videoClips!, { ...stored.film.videoClips![0], id: "inset", src: "videos/test/inset.mp4" }],
+  }, { baseRev: stored.rev, owner: true });
+  const designedRev = readStoredFilm(started.film.id)!.rev;
+  const toggle = (rev: string) => toggleRawClipCut(started.film.id, firstCut.id, rev, () => null);
+  await assert.rejects(toggleRawClipCut(started.film.id, firstCut.id, designedRev, () => "Recording"), /Recording/);
+  const race = await Promise.allSettled([toggle(designedRev), toggle(designedRev)]);
+  assert.equal(race.filter(r => r.status === "fulfilled").length, 1);
+  const winner = race.find(r => r.status === "fulfilled");
+  if (!winner) throw new Error(String(race[0].status === "rejected" && race[0].reason));
+  const restored = winner.value;
+  assert.deepEqual(restored.film.shots.map(s => s.id), designed.shots.map(s => s.id));
+  assert.ok(restored.film.videoClips?.some(c => c.id === "inset"));
+  assert.equal(readStoredFilm(started.film.id)?.film.voiceover?.durationSec, restored.cutlist.cleanedDurationSec);
+  assert.ok(parsedFilm.shots.reduce((n,s) => n+s.dur, 0) < 6);
   assert.doesNotThrow(() => parseFilm(restored.film));
   assert.equal(restored.cutlist.cuts.find((c) => c.id === firstCut.id)?.status, "kept");
   assert.ok(restored.cutlist.cleanedDurationSec > started.cutlist.cleanedDurationSec);
@@ -118,7 +141,7 @@ test("startFilmFromRawClip ingests video with own rights, creates reversible cut
   assert.equal(readRawClipCutlist(started.film.id)?.cuts.find((c) => c.id === firstCut.id)?.status, "kept");
 
   // Toggle it back ("Cut it") -> status returns to "cut" and still passes strict parseFilm.
-  const recut = await toggleRawClipCut(started.film.id, firstCut.id);
+  const recut = await toggle(readStoredFilm(started.film.id)!.rev);
   assert.doesNotThrow(() => parseFilm(recut.film));
   assert.equal(recut.cutlist.cuts.find((c) => c.id === firstCut.id)?.status, "cut");
 });
@@ -142,9 +165,9 @@ test("startFilmFromRawClip handles silent/no-speech clips cleanly and refuses di
     () => startFilmFromRawClip(Readable.from([silentBytes]), {
       filename: "silent.mp4",
       declaredBytes: silentBytes.length,
-      freeBytes: () => ASSET_LIMITS.diskReserveBytes - 1024,
+      freeBytes: () => ASSET_LIMITS.diskReserveBytes + 2 * silentBytes.length,
     }),
-    (err: unknown) => err instanceof AssetRefusal && err.code === "disk-full",
+    (err: unknown) => err instanceof AssetRefusal && err.code === "disk-full" && /Free at least/.test(err.message),
   );
   assert.deepEqual(fs.readdirSync(videosDir), []);
 
@@ -192,4 +215,54 @@ test("Studio /api/raw-clip routes refuse non-local GET and non-owner-click POST 
 
   const agentToggle = await call("POST", "/api/raw-clip/demo/toggle", { host: "127.0.0.1:4179" });
   assert.equal(agentToggle.status, 403);
+});
+
+
+test("another Studio request answers during a running cleanup and Cancel leaves no film", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "raw-clip-http-"));
+  const previous = process.env.AIDEOS_VIDEOS_DIR;
+  const root = path.join(tmp, "films");
+  process.env.AIDEOS_VIDEOS_DIR = root;
+  const server = createServer((req, res) => {
+    handleRawClipRoute(req, res, req.url!, {
+      transcript: [{ word: "Ready.", start: 0.2, end: 1.4 }],
+      sendJson: (response, status, body) => {
+        response.writeHead(status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(body));
+      },
+      serveFile: () => assert.fail("unexpected audio request"),
+    });
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    if (previous === undefined) delete process.env.AIDEOS_VIDEOS_DIR;
+    else process.env.AIDEOS_VIDEOS_DIR = previous;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  const bytes = fs.readFileSync(makeSyntheticTalkingMp4(tmp, "running"));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const headers = { origin, "sec-fetch-site": "same-origin" };
+  const id = crypto.randomUUID();
+  const status = `${origin}/api/raw-clip/jobs/${id}`;
+  const upload = fetch(`${origin}/api/raw-clip/start?filename=running.mp4&job=${id}`, {
+    method: "POST", headers, body: bytes,
+  });
+  const deadline = Date.now() + 15_000;
+  let step = "";
+  while (Date.now() < deadline) {
+    const state = await (await fetch(status)).json() as { step?: string; error?: string; film?: unknown };
+    if (state.film || (state.error && state.step)) break;
+    step = state.step ?? "";
+    if (step === "repeats") break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(step, "repeats", "the worker reached cuts and the server answered before the film was ready");
+  const cancel = await fetch(status, { method: "DELETE", headers });
+  assert.equal((await cancel.json() as { step: string }).step, "cancelled");
+  assert.equal((await upload).ok, false);
+  assert.deepEqual(fs.readdirSync(root), []);
 });

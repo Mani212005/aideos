@@ -5,11 +5,11 @@
  */
 
 import { ArrowRight, Film as FilmIcon, Upload, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../../../../backend/agentRun/connectionTypes";
 import type { Seat } from "../../../../backend/team/types";
 import type { Film } from "../../../../src/dl/schema";
-import { startFromRawClip } from "../../state/rawClipRequests";
+import { clipProgress, startFromRawClip } from "../../state/rawClipRequests";
 import { startFilm } from "../../state/startFilm";
 import { TeamButton, type Who } from "../team/TeamButton";
 import { Button, Note, Spinner, Textarea } from "../ui";
@@ -33,6 +33,14 @@ export interface StartBoxProps {
   onOpenTeam: () => void;
 }
 
+const IMPORT_KEY = "studio.rawClipImport";
+const STEPS = [
+  ["copying", "Copying your video"],
+  ["listening", "Listening to your words"],
+  ["repeats", "Finding repeats"],
+  ["draft", "Making the draft"],
+];
+
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -46,7 +54,12 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
   const [clipFile, setClipFile] = useState<File | null>(null);
   const [clipConsent, setClipConsent] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState(() => localStorage.getItem(IMPORT_KEY));
+  const [step, setStep] = useState("copying");
+  const [saving, setBusy] = useState(false);
+  const busy = saving || Boolean(job);
+  const started = useRef(onStarted);
+  useEffect(() => { started.current = onStarted; }, [onStarted]);
   const [error, setError] = useState<string | null>(null);
   const clipInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -61,6 +74,41 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
     setClipConsent(false);
   };
 
+  useEffect(() => {
+    if (!job) return;
+    let live = true;
+    let timer: number;
+    const finish = () => {
+      if (localStorage.getItem(IMPORT_KEY) === job) localStorage.removeItem(IMPORT_KEY);
+      setJob(null);
+    };
+    const poll = async () => {
+      try {
+        const progress = await clipProgress(job);
+        if (!live) return;
+        if (progress.step === "cancelled") return finish();
+        if (progress.error) throw new Error(progress.error);
+        setStep(progress.step);
+        if (progress.film) {
+          finish();
+          if (await started.current(progress.film, null)) {
+            setStory("");
+            setClipFile(null);
+            setClipConsent(false);
+          }
+          return;
+        }
+        timer = window.setTimeout(poll, 300);
+      } catch (err) {
+        if (!live) return;
+        setError(err instanceof Error ? err.message : String(err));
+        finish();
+      }
+    };
+    timer = window.setTimeout(poll, 300);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [job]);
+
   // Makes the film from either the dropped raw clip or the typed idea, or shows why it failed.
   const start = async () => {
     if (!canStart || busy) return;
@@ -68,15 +116,16 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
     setError(null);
     try {
       if (clipFile) {
-        const res = await startFromRawClip(clipFile, {
+        const id = crypto.randomUUID();
+        localStorage.setItem(IMPORT_KEY, id);
+        setStep("copying");
+        setJob(id);
+        void startFromRawClip(clipFile, id, {
           title: story.trim() || undefined,
           consentNote: "Owner confirmed this is their own clip (or everyone in it agreed).",
+        }).catch(err => {
+          if (localStorage.getItem(IMPORT_KEY) === id && err instanceof Error) setError(err.message);
         });
-        if (await onStarted(res.film, null)) {
-          setStory("");
-          setClipFile(null);
-          setClipConsent(false);
-        }
         return;
       }
       if (!vision) return;
@@ -90,6 +139,30 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
       setBusy(false);
     }
   };
+
+  if (job) {
+    const index = Math.max(0, STEPS.findIndex(([key]) => key === step));
+    return (
+      <section className="flex flex-col gap-3 rounded-lg bg-sunken p-5" data-testid="clip-progress">
+        <div className="flex items-center justify-between gap-3">
+          <p className="flex items-center gap-2 text-sm" role="status">
+            <Spinner /> {index + 1} of {STEPS.length} · {STEPS[index][1]}
+          </p>
+          <Button type="button" tone="ghost" size="sm" onClick={() => {
+            void clipProgress(job, true).catch(err => setError(String(err)));
+          }}>Cancel</Button>
+        </div>
+        <ol className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+          {STEPS.map(([key, label], i) => (
+            <li key={key} className={`border-t-2 pt-2 ${i <= index ? "border-select text-ink" : "border-line text-ink-mute"}`}>
+              {i < index ? "✓ " : ""}{label}
+            </li>
+          ))}
+        </ol>
+        {error && <Note tone="danger">{error}</Note>}
+      </section>
+    );
+  }
 
   return (
     <form
@@ -204,7 +277,7 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         {clipFile && !clipConsent ? <p role="status" className="text-xs text-ink-mute">Tick the consent box to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !canStart} data-testid="start-submit-btn">
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}
-          {busy && clipFile ? "Cleaning..." : "Start"}
+          Start
         </Button>
       </div>
     </form>

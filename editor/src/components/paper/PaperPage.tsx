@@ -29,6 +29,7 @@ import type { ShownScript } from "../../state/useShownScript";
 import type { Film } from "../../../../src/dl/schema";
 import type { LineToRecord } from "../../../../backend/ownVoice";
 import type { VoiceBoothAttachResult } from "../../../../backend/audio/voiceBooth/boothTypes";
+import { revisionOfFilm } from "../../../../backend/filmRevision";
 import type { RawClipCutlist } from "../../../../backend/rawClip/cutlist";
 import { getRawClipCutlist, toggleRawClipCutRequest } from "../../state/rawClipRequests";
 import { useStudioReadOnly } from "../../state/studioAccess";
@@ -260,27 +261,33 @@ export function PaperPage({
         }
       })
       .catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [film.id, readOnly]);
+
+  // Film updates from another tab also carry a new voice version.
+  useEffect(() => {
+    let alive = true;
     if (!readOnly) {
       void getRawClipCutlist(film.id)
         .then((reply) => {
           if (!alive) return;
           setRawCutlist(reply.cutlist);
           const first = reply.cutlist?.cuts.find((c) => c.flagged) ?? reply.cutlist?.cuts[0] ?? null;
-          setSelectedCutId(first?.id ?? null);
+          setSelectedCutId(id => id ?? first?.id ?? null);
         })
         .catch(() => {});
     }
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [film.id, readOnly]);
+  }, [film.id, film.voiceover?.version, readOnly]);
 
   const handleToggleRawCut = useCallback(async (cutId: string) => {
     if (!rawCutlist || togglingCut) return;
     setTogglingCut(true);
     try {
-      const res = await toggleRawClipCutRequest(film.id, cutId);
+      const res = await toggleRawClipCutRequest(film.id, cutId, revisionOfFilm(film));
       setRawCutlist(res.cutlist);
-      onUpdateFilm(res.film);
+      await onRefreshFilm();
       const updated = res.cutlist.cuts.find((c) => c.id === cutId);
       onNotify("success", updated?.status === "kept" ? "Cut kept back in your clip." : "Cut removed from your clip.");
     } catch (err) {
@@ -288,7 +295,7 @@ export function PaperPage({
     } finally {
       setTogglingCut(false);
     }
-  }, [film.id, onNotify, onUpdateFilm, rawCutlist, togglingCut]);
+  }, [film, onNotify, onRefreshFilm, rawCutlist, togglingCut]);
 
   const selectedRawCut = useMemo(
     () => rawCutlist?.cuts.find((c) => c.id === selectedCutId) ?? null,
@@ -790,7 +797,7 @@ export function PaperPage({
             ) : null}
           </div>
 
-          {bothShapes ? (
+          {bothShapes && !rawCutlist ? (
             <div className="pp-selector" role="group" aria-label="Script" data-testid="pp-shape-switch">
               <button
                 type="button"

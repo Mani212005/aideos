@@ -620,6 +620,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     {showProcessingScreen && filmScreen.mode === "processing" ? (
                       <div className="flex min-h-0 min-w-0 flex-1 @max-[740px]/film:flex-col">
                         <FilmProcessingScreen
+                          ownClip={film.voiceover?.voice === "own-clip"}
                           filmId={film.id}
                           view={filmScreen.view}
                           onGoToScript={openRecord}

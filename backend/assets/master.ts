@@ -152,22 +152,22 @@ export function planVideoMaster(video: MediaVideoStream, limits: AssetLimits, ho
 }
 
 /** Makes master.mp4 from an original in one ffmpeg pass (video only, every frame kept at its own time, colour tags written as BT.709 limited range). */
-export async function buildVideoMaster(original: string, out: string, video: MediaVideoStream, plan: VideoMasterPlan): Promise<void> {
-  if (!plan.lut) return runVideoMaster(original, out, video, plan.filter);
+export async function buildVideoMaster(original: string, out: string, video: MediaVideoStream, plan: VideoMasterPlan, signal?: AbortSignal): Promise<void> {
+  if (!plan.lut) return runVideoMaster(original, out, video, plan.filter, signal);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-hdr-"));
   try {
     const table = path.join(folder, "hdr.cube");
     fs.writeFileSync(table, hdrToSdrCube(plan.lut));
     // ffmpeg reads a filter option twice (the graph, then the option), so a special character in the path is escaped for both.
     const escaped = table.replace(/[\\':]/g, "\\$&").replace(/[\\'[\],;]/g, "\\$&");
-    await runVideoMaster(original, out, video, plan.filter.replace(LUT_SLOT, () => escaped));
+    await runVideoMaster(original, out, video, plan.filter.replace(LUT_SLOT, () => escaped), signal);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }
 
 // Runs the one ffmpeg pass of a video master with a finished filter chain.
-async function runVideoMaster(original: string, out: string, video: MediaVideoStream, filter: string): Promise<void> {
+async function runVideoMaster(original: string, out: string, video: MediaVideoStream, filter: string, signal?: AbortSignal): Promise<void> {
   await runFfmpeg(
     [
       "-i", original, "-map", `0:${video.index}`, "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
@@ -178,6 +178,7 @@ async function runVideoMaster(original: string, out: string, video: MediaVideoSt
     ],
     "undecodable",
     "ffmpeg could not make the master video",
+    signal,
   );
 }
 

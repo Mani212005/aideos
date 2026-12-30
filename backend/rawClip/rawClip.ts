@@ -1,26 +1,27 @@
 /**
- * File Description: Raw talking clip intake and reversible Paper Cut engine: streams an uploaded video into a new film package via receiveAssetUpload (enforcing 5 GiB free disk, 2 GB cap and write-once originals), records own-clip rights and face consent, runs the shared acoustic voice cleanup (autoTrim), writes raw-clip/cutlist.json and a schema-valid Film via filmStore.ts, and re-stitches audio instantaneously when a cut is kept or removed.
+ * File Description: Raw talking clip intake and reversible Paper Cut engine: streams an uploaded video into a new film package via receiveAssetUpload (enforcing space for media plus a 1 GiB reserve, 2 GB cap and write-once originals), records own-clip rights and face consent, runs the shared acoustic voice cleanup (autoTrim), writes raw-clip/cutlist.json and a schema-valid Film via filmStore.ts, and re-stitches audio instantaneously when a cut is kept or removed.
  * Inputs and outputs: Uploaded video stream or cut toggle request -> schema-valid Film and RawClipCutlist.
  * Used by: backend/server/routes/rawClip.ts, backend/rawClip/rawClip.test.ts.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { parseFilm, type Film } from "../../src/dl/schema";
+import { isVoiceoverClip, type Film } from "../../src/dl/schema";
 import { NO_CHANNEL, YOU_DECIDE } from "../../src/vision";
 import { writeNarrationTimings } from "../audio";
-import { analyzeRoom } from "../audio/voiceBooth/analyzeRoom";
-import { autoTrim } from "../audio/voiceBooth/autoTrim";
+import { REPO_ROOT } from "../paths";
+import { retimeFilm } from "../filmRetime";
 import { runAsync } from "../audio/voiceBooth/childRun";
 import { RATE, type TrimReport } from "../audio/voiceBooth/trimPlan";
-import { ASSET_LIMITS, AssetRefusal, formatBytes, type AssetLimits } from "../assets/limits";
+import { ASSET_LIMITS, AssetRefusal, type AssetLimits } from "../assets/limits";
 import { declareRights, recordFacesConsent } from "../assets/rights";
 import { assetFiles } from "../assets/schema";
 import { receiveAssetUpload } from "../assets/upload";
 import { freeDiskBytes } from "../farm/resources";
 import { writeJsonAtomic } from "../fsAtomic";
-import { writeScriptWithLog } from "../narrationLog";
-import { hasFilm, readStoredFilm, setActiveFilm, writeFilm } from "../pipeline/filmStore";
+import { readScriptText, writeScriptWithLog } from "../narrationLog";
+import { StaleFilmError, hasFilm, readUneditedFilm, readStoredFilm, setActiveFilm, writeFilm } from "../pipeline/filmStore";
+import { scriptLines, scriptSaying } from "../storyScript";
 import { plainTextToTaggedScript, slugify } from "../scriptIntake";
 import { isSafeId, resolveInside } from "../studioRequest";
 import type { TranscribedWord } from "../transcribe";
@@ -45,6 +46,8 @@ const VERY_LONG_SEC = 600;
 const MAX_SLUG_ATTEMPTS = 24;
 
 export interface StartRawClipOptions {
+  signal?: AbortSignal;
+  onStep?: (step: "copying" | "listening" | "repeats" | "draft") => void;
   filename: string;
   title?: string;
   consentNote?: string;
@@ -138,31 +141,37 @@ export async function startFilmFromRawClip(
   const videosDir = getVideosDir();
   fs.mkdirSync(videosDir, { recursive: true });
 
-  // Upfront 5 GiB free-disk guard before creating any folder or copying bytes.
+  options.signal?.throwIfAborted();
+  options.onStep?.("copying");
+  // The upload is moved into place. Budget for the original, master and viewing proxy.
   const free = freeBytes(videosDir);
   const announced = options.declaredBytes ?? 0;
-  if (free < announced + limits.diskReserveBytes) {
+  const needed = 3 * announced + limits.diskReserveBytes;
+  if (free < needed) {
     throw new AssetRefusal(
       "disk-full",
-      `not enough free disk for this clip: ${formatBytes(announced)} plus ${formatBytes(limits.diskReserveBytes)} kept free are needed and ${formatBytes(free)} is free`,
+      `Free at least ${Math.ceil((needed - free) / 1048576)} MB to add this video and keep 1 GB free.`,
     );
   }
 
   const baseName = path.basename(options.filename, path.extname(options.filename)).replace(/[_-]+/g, " ").trim();
   const title = (options.title?.trim() || baseName || "My clip").slice(0, 60);
   const filmId = allocateFilmSlug(title);
-  const pkgDir = path.join(videosDir, filmId);
-  fs.mkdirSync(pkgDir, { recursive: true });
+  const pkgDir = resolvePackageDir(filmId);
+  fs.mkdirSync(pkgDir);
 
   try {
-    // 1. Stream upload via the single asset door (enforces 2 GB cap, 5 GiB free disk, write-once original, normalized master.mp4).
+    // 1. Stream upload via the single asset door (enforces 2 GB cap, space for media plus a 1 GiB reserve, write-once original, normalized master.mp4).
     const uploaded = await receiveAssetUpload(body, {
       pkg: pkgDir,
       filename: options.filename,
       declaredBytes: options.declaredBytes,
       limits,
+      signal: options.signal,
+      videoCopies: 2,
       freeBytes,
     });
+    options.signal?.throwIfAborted();
     const asset = uploaded.record;
     if (asset.kind !== "video") {
       throw new AssetRefusal("unsupported-type", "Drop a video file (MP4, MOV, or WebM) to start from a raw clip.");
@@ -189,41 +198,40 @@ export async function startFilmFromRawClip(
     let badSound = false;
 
     if (!noSpeech) {
+      options.onStep?.("listening");
       await runAsync(
         "ffmpeg",
         ["-v", "error", "-y", "-i", soundSourcePath, "-map", "0:a:0", "-ar", String(RATE), "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
-        { timeoutMs: 120_000 },
+        { timeoutMs: 120_000, signal: options.signal },
         "Extracting clip audio",
       );
-      try {
-        const room = analyzeRoom(rawWavPath);
-        if (room.noiseFloorDb > -32) badSound = true;
-      } catch {
-        // Silent or very short audio falls through cleanly below.
+      const input = path.join(rawClipDir, "options.json");
+      const output = path.join(rawClipDir, "result.json");
+      writeJsonAtomic(input, { rawDurationSec, polish: options.polish ?? false, whisper: options.whisper, transcript: options.transcript });
+      await runAsync(path.join(REPO_ROOT, "node_modules/.bin/tsx"), [
+        path.join(REPO_ROOT, "backend/rawClip/cleanWorker.ts"), rawClipDir,
+      ], {
+        timeoutMs: 30 * 60_000,
+        signal: options.signal,
+        onOutput: (text) => { if (text.includes("repeats")) options.onStep?.("repeats"); },
+      }, "Listening to your video");
+      ({ words, report, badSound } = JSON.parse(fs.readFileSync(output, "utf8")) as {
+        words: TranscribedWord[]; report: TrimReport | null; badSound: boolean;
+      });
+      fs.unlinkSync(input);
+      fs.unlinkSync(output);
+      badSound ||= report?.polishStrength === "noisy-room";
+      noSpeech = words.length === 0;
+      if (report && !fs.existsSync(masterWavPath)) {
+        await stitchMasterAudio(rawWavPath, masterWavPath, report.keptSegments);
       }
-      try {
-        report = autoTrim(rawWavPath, masterWavPath, {
-          narration: true,
-          polish: options.polish ?? false,
-          whisper: options.whisper,
-          transcript: options.transcript,
-          onTranscript: (heard) => {
-            if (Array.isArray(heard)) words = heard.filter((w): w is TranscribedWord => "word" in w);
-          },
-        });
-        if (report.polishStrength === "noisy-room") badSound = true;
-        if (words.length === 0) noSpeech = true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/Recording is silent|no audio samples|No audio remains/i.test(msg)) {
-          noSpeech = true;
-          fs.copyFileSync(rawWavPath, masterWavPath);
-        } else {
-          throw err;
-        }
-      }
+      if (noSpeech) report = null;
     }
 
+    options.signal?.throwIfAborted();
+    options.onStep?.("draft");
+    await new Promise<void>(resolve => setImmediate(resolve));
+    options.signal?.throwIfAborted();
     const keptSegments: RawClipKeptSegment[] = report?.keptSegments.length
       ? report.keptSegments.map((s) => ({
           start: Number(s.start.toFixed(4)),
@@ -261,7 +269,8 @@ export async function startFilmFromRawClip(
 
     const keptWords = noSpeech ? [] : mapWordsThroughKeptSegments(cutlist.words, cutlist.keptSegments);
     if (!noSpeech && fs.existsSync(masterWavPath)) {
-      fs.copyFileSync(masterWavPath, path.join(pkgDir, "voiceover.wav"));
+      await fs.promises.copyFile(masterWavPath, path.join(pkgDir, "voiceover.wav"));
+      options.signal?.throwIfAborted();
       writeNarrationTimings(pkgDir, keptWords);
     }
 
@@ -274,7 +283,7 @@ export async function startFilmFromRawClip(
       audience: YOU_DECIDE,
       style: YOU_DECIDE,
       music: YOU_DECIDE,
-      shape: `Both wide and tall (${Math.max(10, Math.round(cleanedDurationSec))}s)`,
+      shape: `Both wide and tall (${cleanedDurationSec}s)`,
       extra: YOU_DECIDE,
     }, "the owner in the Studio");
 
@@ -299,53 +308,102 @@ export function readRawClipCutlist(filmId: string): RawClipCutlist | null {
   return rawClipCutlistSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
 }
 
-/** Flips one cut between "cut" and "kept", re-stitches audio without re-transcribing, and returns the updated Film and CutList. */
-export async function toggleRawClipCut(filmId: string, cutId: string): Promise<RawClipResult> {
-  if (!isSafeId(filmId)) throw new Error("Invalid filmId.");
-  const current = readRawClipCutlist(filmId);
-  if (!current) throw new Error(`Film "${filmId}" has no raw clip cut list.`);
-
-  const nextCutlist = recomputeCutlistAfterToggle(current, cutId);
-  const pkgDir = resolvePackageDir(filmId);
-  const rawClipDir = path.join(pkgDir, RAW_CLIP_DIR);
-  const rawWavPath = path.join(rawClipDir, "raw.wav");
-  const masterWavPath = path.join(rawClipDir, "master.wav");
-
-  if (!nextCutlist.noSpeech && fs.existsSync(rawWavPath)) {
-    await stitchMasterAudio(rawWavPath, masterWavPath, nextCutlist.keptSegments);
-    fs.copyFileSync(masterWavPath, path.join(pkgDir, "voiceover.wav"));
+// Only tiny same-volume renames run inside the lock. A failed swap restores all earlier files.
+function publishCut(dir: string, stage: string, files: string[]): () => void {
+  const undo: Array<() => void> = [];
+  const restore = () => { for (const revert of undo.reverse()) revert(); };
+  try {
+    for (const name of files) {
+      const target = path.join(dir, name);
+      const old = path.join(stage, name + ".old");
+      if (fs.existsSync(target)) {
+        fs.linkSync(target, old);
+        undo.push(() => fs.renameSync(old, target));
+      } else {
+        undo.push(() => fs.rmSync(target, { force: true }));
+      }
+      fs.renameSync(path.join(stage, name), target);
+    }
+    return restore;
+  } catch (error) {
+    restore();
+    throw error;
   }
+}
 
-  const keptWords = nextCutlist.noSpeech ? [] : mapWordsThroughKeptSegments(nextCutlist.words, nextCutlist.keptSegments);
-  if (!nextCutlist.noSpeech) writeNarrationTimings(pkgDir, keptWords);
-  writeScriptWithLog(pkgDir, plainTextToTaggedScript(keptScriptFromWords(keptWords) || nextCutlist.title), "user");
+/** Stage the edit privately, then commit it only if the same idle film is still open. */
+export async function toggleRawClipCut(
+  filmId: string, cutId: string, baseRev: string, busyReason: (id: string) => string | null,
+): Promise<RawClipResult> {
+  if (!isSafeId(filmId)) throw new Error("Invalid filmId.");
+  const requireIdle = () => {
+    const busy = busyReason(filmId);
+    if (busy) throw new AssetRefusal("busy", busy.replace("before deleting", "before changing a cut"));
+  };
+  requireIdle();
+  const stored = readStoredFilm(filmId);
+  if (!stored || stored.rev !== baseRev) throw new StaleFilmError(filmId);
+  const current = readRawClipCutlist(filmId);
+  if (!current) throw new Error("This film has no raw clip.");
+  const cutlist = recomputeCutlistAfterToggle(current, cutId);
+  const dir = resolvePackageDir(filmId);
+  const stage = fs.mkdtempSync(path.join(dir, ".paper-cut-"));
+  const script = readScriptText(dir);
+  const log = "narration_log.json";
+  const files = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "script.md", log, "raw-clip/master.wav", "raw-clip/cutlist.json"];
+  try {
+    fs.mkdirSync(path.join(stage, RAW_CLIP_DIR));
+    const wav = path.join(stage, "raw-clip/master.wav");
+    await stitchMasterAudio(path.join(dir, "raw-clip/raw.wav"), wav, cutlist.keptSegments);
+    await fs.promises.copyFile(wav, path.join(stage, "voiceover.wav"));
+    const words = mapWordsThroughKeptSegments(cutlist.words, cutlist.keptSegments);
+    writeNarrationTimings(stage, words);
+    writeJsonAtomic(path.join(stage, RAW_CLIP_DIR, CUTLIST_FILE), cutlist);
+    fs.writeFileSync(path.join(stage, "script.md"), script);
+    if (fs.existsSync(path.join(dir, log))) fs.copyFileSync(path.join(dir, log), path.join(stage, log));
+    const previous = plainTextToTaggedScript(keptScriptFromWords(mapWordsThroughKeptSegments(current.words, current.keptSegments)) || current.title);
+    let next = plainTextToTaggedScript(keptScriptFromWords(words) || cutlist.title);
+    if (script !== previous) {
+      const lines = scriptLines(next);
+      if (next === previous) next = script;
+      else if (lines.length === scriptLines(script).length && scriptLines(previous).join(" ") === scriptLines(script).join(" ")) {
+        next = scriptSaying(script, lines.map((said, i) => ({ line: i + 1, said })));
+      } else throw new Error("This cut would replace edited script notes. Your film is unchanged.");
+    }
+    writeScriptWithLog(stage, next, "user");
 
-  // Preserve any existing overlays/drawings the owner or team added on top of the Film while ensuring every shot's look node and chapter exist.
-  const existingStored = readStoredFilm(filmId);
-  const compiled = compileRawClipFilm(nextCutlist, keptWords);
-  const existingNodeIds = new Set((existingStored?.film.canvas.nodes ?? []).map((n) => n.id));
-  const mergedFilm: Film = parseFilm(
-    existingStored
-      ? {
-          ...existingStored.film,
-          chapters: Array.from(new Set([...(existingStored.film.chapters ?? []), ...compiled.chapters])),
-          canvas: {
-            ...existingStored.film.canvas,
-            nodes: [
-              ...existingStored.film.canvas.nodes,
-              ...compiled.canvas.nodes.filter((n) => !existingNodeIds.has(n.id)),
-            ],
-          },
-          shots: compiled.shots,
-          videoClips: compiled.videoClips,
-          ...(compiled.voiceover ? { voiceover: compiled.voiceover } : {}),
-          captions: compiled.captions,
-        }
-      : compiled,
-  );
-
-  writeJsonAtomic(path.join(rawClipDir, CUTLIST_FILE), nextCutlist);
-  return { film: mergedFilm, cutlist: nextCutlist };
+    const old = stored.film;
+    const draft = compileRawClipFilm(cutlist, words);
+    const totalSec = cutlist.cleanedDurationSec;
+    const ratio = totalSec / old.shots.reduce((n, shot) => n + shot.dur, 0);
+    let clock = 0;
+    const shotDurations = old.shots.map(shot => shot.dur * ratio);
+    const startOffsets = shotDurations.map(duration => { const start = clock; clock += duration; return start; });
+    const lines = startOffsets.map((start, i) => words.filter(w => {
+      const mid = (w.start + w.end) / 2;
+      return mid >= start && mid < (startOffsets[i + 1] ?? totalSec);
+    }).map(w => w.word).join(" "));
+    const retimed = retimeFilm(old, { totalSec, lines, startOffsets, shotDurations },
+      { ...old.voiceover, volume: old.voiceover?.volume ?? 1, src: draft.voiceover!.src }, readUneditedFilm(filmId));
+    const source = draft.videoClips![0].src;
+    const extras = old.videoClips?.filter(c => c.src !== source || !/^vc-\d+$/.test(c.id)) ?? [];
+    const film = writeFilm(filmId, {
+      ...retimed.film,
+      production: { ...old.production, tempo: "free" },
+      audioClips: old.audioClips?.filter(c => !isVoiceoverClip(c)),
+      videoClips: [...draft.videoClips!, ...extras],
+    }, {
+      baseRev, owner: true, uneditedFilm: retimed.uneditedFilm,
+      publishCompanions: () => {
+        requireIdle();
+        if (readScriptText(dir) !== script) throw new StaleFilmError(filmId);
+        return publishCut(dir, stage, files);
+      },
+    });
+    return { film, cutlist };
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 /** Resolves a safe raw-clip audio file path (raw.wav or master.wav) inside the film package. */

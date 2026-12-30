@@ -206,7 +206,7 @@ export function keptScriptFromWords(words: readonly RawClipWord[]): string {
  * cleaned voiceover, captions (Wide 16:9 and Tall 9:16 ready), and subtle alternating 1.05x jump-cut punch.
  */
 export function compileRawClipFilm(cutlist: RawClipCutlist, keptWords: readonly RawClipWord[]): Film {
-  const totalSec = Math.max(10, Number(cutlist.cleanedDurationSec.toFixed(2)));
+  const totalSec = cutlist.cleanedDurationSec;
   const videoSrc = `videos/${cutlist.filmId}/${cutlist.assetMasterRel}`;
   const filmTheme = newProjectFilmTheme(undefined, undefined);
 
@@ -216,7 +216,7 @@ export function compileRawClipFilm(cutlist: RawClipCutlist, keptWords: readonly 
   const shots = Array.from({ length: shotCount }, (_, idx) => {
     const startSec = idx * baseDur;
     const endSec = idx === shotCount - 1 ? totalSec : (idx + 1) * baseDur;
-    const dur = Math.max(1, Number((endSec - startSec).toFixed(2)));
+    const dur = Number((endSec - startSec).toFixed(3));
     const wordsInShot = keptWords.filter((w) => {
       const mid = (w.start + w.end) / 2;
       return mid >= startSec && (idx === shotCount - 1 ? mid <= endSec + 1 : mid < endSec);
@@ -258,6 +258,7 @@ export function compileRawClipFilm(cutlist: RawClipCutlist, keptWords: readonly 
     id: cutlist.filmId,
     title: cutlist.title,
     fps: 30,
+    production: { tempo: "free", ...(cutlist.noSpeech ? { voice: "off", timeSource: { kind: "shots", seconds: shots.map(s => s.dur) } } : {}) },
     accent: filmTheme.accent,
     theme: filmTheme,
     chapters: [cutlist.title.slice(0, 28)],
