@@ -22,6 +22,7 @@ import type { RenderIr } from "../renderIr/schema";
 import { createRenderJob } from "../renderJob";
 
 import { checkLocks, placements, sizes } from "./captions";
+import { retirements } from "./retired";
 import { checkArtwork } from "./artwork";
 import { checkBeatReport } from "./beatReport";
 import { checkUndo } from "./undo";
@@ -43,6 +44,7 @@ import { cells, checkTitles, rowHeight, titleBatch } from "./titles";
 interface Picture {
   key: string;
   grid?: typeof grids[number];
+  snapshot?: string;
   transition?: typeof transitions[number];
   design?: boolean;
   format?: "long" | "reel";
@@ -146,7 +148,7 @@ const angles: Picture[] = [false, true].flatMap(theme => {
 });
 
 const pictures: Picture[] = [
-  ...angles, ...footage,
+  ...retirements, ...angles, ...footage,
   { slug: "code-cards", key: "film.scene.props[].animation.clips[].origin", change: svg, frame: () => 28 },
   ...placements, ...sizes, ...effects,
   ...stagePictures, ...gridPictures,
@@ -242,6 +244,7 @@ async function main() {
         base.scene!.audioDurationMs = 12000;
       }
       const pair = [];
+      let absent: RenderIr | undefined;
       const cuts = cutPictures.includes(proof);
       const probes = cuts ? windows : spans.includes(proof) ? [
         { frame: 40, key: "startFrame" }, { frame: 42, key: "endFrame" },
@@ -255,7 +258,10 @@ async function main() {
         const film = readFilm(slug)!;
         const ir = emitFilmIr(film, format).ir;
         report.emitted(ir);
-        if (proof.change === svg) checkSvg(ir, next);
+        if (proof.snapshot) {
+          if (on) assert.deepEqual(ir, absent, key);
+          else absent = ir;
+        } else if (proof.change === svg) checkSvg(ir, next);
         else if (proof.transition) proof.transition.check(ir, on);
         else if (proof.change === particles) assert.deepEqual(ir.particles, emitters.map(e => on ? e.after : e.before), key);
         else if (proof.change === raster) checkRaster(ir, on);
@@ -304,6 +310,12 @@ async function main() {
         pair.push(samples);
       }
       if (!preview) continue;
+      if (proof.snapshot) {
+        assert.deepEqual(pair[0][0].still, pair[1][0].still, key);
+        assert.deepEqual(pair[0][0].video, pair[1][0].video, key);
+        report.retiredArray(key, proof.snapshot);
+        continue;
+      }
       for (const [index, probe] of probes.entries()) {
         const [before, after] = pair.map(samples => samples[index]);
         const a = difference(before.still, after.still);

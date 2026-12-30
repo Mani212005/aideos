@@ -146,7 +146,10 @@ export function checkArtwork(failures: Error[]) {
       const result = withUncutArtwork(newer);
       assert.equal(result.uncut.scene, false);
       assert.deepEqual(result.film.scene, newer.scene);
-      for (const key of obligations(prefix + ".scene", sceneSchema, restored.film.scene)) keys.add(key);
+      for (const key of obligations(prefix + ".scene", sceneSchema, restored.film.scene)) {
+        // The default empty actor list is checked as a retirement, never a working setting.
+        if (key !== prefix + ".scene.actors") keys.add(key);
+      }
     }
   } finally {
     save(original);

@@ -32,6 +32,7 @@ function missingFamilies(keys: Set<string>) {
 
 export function coverage() {
   const { inputs, engine, retired } = inventory();
+  const emptyOnly: string[] = [];
   const live = new Set(engine);
   const pending = new Set(inputs);
   assert.equal(inputs.length, pending.size, "duplicate input paths");
@@ -42,6 +43,10 @@ export function coverage() {
   }
   return {
     emitted,
+    retiredArray(key: string, snapshot: string) {
+      assert(pending.delete(key) && pending.delete(snapshot), key);
+      emptyOnly.push(key);
+    },
     proved(key: string) {
       assert(pending.delete(key), `Duplicate or stale proof: ${key}`);
     },
@@ -96,6 +101,7 @@ export function coverage() {
       }
     },
     finish(failures: Error[]) {
+      console.log("Retired, refused on purpose", emptyOnly.length, emptyOnly.join(", "));
       console.log("Missing by family", missingFamilies(pending));
       console.log("Unemitted by family", missingFamilies(engine));
       const missing = [
