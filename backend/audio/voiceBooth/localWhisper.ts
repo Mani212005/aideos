@@ -86,12 +86,13 @@ export function localWhisperStatus(tool: "whisper-cli" | "whisper-server" = "whi
 }
 
 // Hears 16 kHz files in one run of the recogniser and returns what it wrote about each; undefined for a file it wrote nothing about.
-function recognise(files: string[], { binary, model }: { binary: string; model: string }): unknown[] {
+function recognise(files: string[], { binary, model }: { binary: string; model: string }, noContext = false): unknown[] {
   // DTW needs flash attention disabled. Other model families still provide word offsets via -ml 1.
   const preset = path.basename(model).match(/^ggml-((?:tiny|base|small|medium)(?:\.en)?)(?:-q\w+)?\.bin$/)?.[1];
   const alignment = preset ? ["-nfa", "-dtw", preset] : [];
+  const context = noContext ? ["-mc", "0"] : [];
   execFileSyncBounded(binary, ["-m", model, ...files.flatMap((file) => ["-f", file]), "-ml", "1", "-sow", "-ojf",
-    ...alignment, "--prompt", "Um, uh, I, I think, um, that, that is, uh, well, hmm, a test."],
+    ...alignment, ...context, "--prompt", "Um, uh, I, I think, um, that, that is, uh, well, hmm, a test."],
     { stdio: ["ignore", "ignore", "pipe"], timeout: 600000 });
   return files.map((file) => (fs.existsSync(`${file}.json`) ? JSON.parse(fs.readFileSync(`${file}.json`, "utf8")) as unknown : undefined));
 }
@@ -122,16 +123,29 @@ export function pieces(duration: number, pauses: Span[]): Span[] {
   return cuts.map((start, i) => ({ start, end: cuts[i + 1] ?? duration }));
 }
 
-/** Hears a recording once more in short pieces, cut in its rests. A piece nothing was heard in gives no words. */
-export function hearInPieces(wav: string, duration: number, silence: Span[], pauses: Span[]): TranscribedWord[] {
-  const { binary, model } = localWhisperStatus(), parts = pieces(duration, pauses);
+/** Splits a recording on real measured pauses (>= 250 ms) into utterance islands so each try is heard without prior-sentence smoothing. */
+export function utteranceIslands(duration: number, pauses: Span[], minIslandSec = 1.2): Span[] {
+  const cuts = [0];
+  for (const { start, end } of pauses) {
+    const middle = (start + end) / 2;
+    if (end - start >= PIECE_REST_SEC && middle - cuts[cuts.length - 1] >= minIslandSec && duration - middle >= 0.6) {
+      cuts.push(middle);
+    }
+  }
+  return cuts.map((start, i) => ({ start, end: cuts[i + 1] ?? duration }));
+}
+
+/** Hears a recording once more in short pieces, cut in its rests, with text context disabled (-mc 0) so repeats are not smoothed away. */
+export function hearInPieces(wav: string, duration: number, silence: Span[], pauses: Span[], islands = false): TranscribedWord[] {
+  const { binary, model } = localWhisperStatus();
+  const parts = islands ? utteranceIslands(duration, pauses) : pieces(duration, pauses);
   if (!binary || !model) return [];
   const files = parts.map(({ start, end }, i) => {
     const file = path.join(path.dirname(wav), `piece-${i}.wav`);
-    runAudio(["-v", "error", "-ss", String(start), "-to", String(end), "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file]);
+    runAudio(["-v", "error", "-y", "-ss", String(start), "-to", String(end), "-i", wav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file]);
     return file;
   });
-  return recognise(files, { binary, model }).flatMap((heard, i) => {
+  return recognise(files, { binary, model }, true).flatMap((heard, i) => {
     const { start, end } = parts[i], moved = silence.map((gap) => ({ start: gap.start - start, end: gap.end - start }));
     return heard ? whisperWords(heard, end - start, moved).map((word) => ({ ...word, start: word.start + start, end: word.end + start })) : [];
   });

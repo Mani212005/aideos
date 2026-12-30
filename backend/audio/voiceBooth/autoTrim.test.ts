@@ -13,10 +13,11 @@ import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom } from "./analyzeRoom";
 import { autoTrim, cleanBoothTake } from "./autoTrim";
 import { saidInstead } from "../../narrationLines";
-import { cachedModel, pieces as soundPieces, whisperWords } from "./localWhisper";
+import { cachedModel, pieces as soundPieces, utteranceIslands, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
 import { falseStarts } from "./falseStarts";
-import { addFalseStarts, detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
+import { alignWordsToAcousticPauses, findPauses, findQuietValleys, snapSpeechCutsToPauses } from "./speechPauses";
+import { addFalseStarts, detectRetakes, detectUnscriptedRetakes, mergeVerbatimIslands, planTrim, RATE, transcriptWords } from "./trimPlan";
 
 test("reading decks preserve narration and give a 45 to 60 second cut with hook and payoff", () => {
   const prose = Array.from({ length: 32 }, (_, i) => `This is the detail for example ${i}.`).join(" ");
@@ -310,4 +311,175 @@ test("a second hearing in short pieces adds the repeats the first one wrote only
 test("a line that is put down as it was said has no doubled word, no 'not' said twice and no broken number", () => {
   assert.equal(saidInstead("Room one one four is dark.", "Room one of the four is very dark indeed today.".split(" ")), "Room one one four is very dark indeed today.");
   assert.equal(saidInstead("It doesn't only burn. The lamp is old.", "It doesn't not only burn, and I think that the lamp is old.".split(" ")), "It doesn't only burn, and I think that the lamp is old.");
+});
+
+test("acoustic alignment fixes 0.4 s early word ends without splitting stop-consonant closures", () => {
+  // Build two voiced phrases (0.2..2.0 s with a 50 ms stop closure at 1.0..1.05 s, pause 2.0..2.5 s, phrase 2.5..4.2 s).
+  const samples = new Float32Array(5 * RATE);
+  const addTone = (from: number, to: number) => {
+    for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+      const t = i / RATE;
+      samples[i] = 0.2 * (Math.sin(2 * Math.PI * 180 * t) + 0.5 * Math.sin(2 * Math.PI * 360 * t));
+    }
+  };
+  addTone(0.2, 1.0);
+  addTone(1.05, 2.0);
+  addTone(2.5, 4.2);
+  const pauses = findPauses(samples, RATE, 1);
+  const valleys = findQuietValleys(samples, RATE, 1);
+  // 50 ms stop closure inside phrase 1 must not be treated as an inter-phrase valley.
+  assert.ok(!valleys.some((v) => v.start >= 0.95 && v.end <= 1.1), `stop closure leaked into valleys: ${JSON.stringify(valleys)}`);
+  // Simulate ASR ending word 2 ("slowly") 0.42 s too early (at 1.58 s instead of ~2.0 s).
+  const rawWords = [
+    { word: "loses", start: 0.2, end: 1.02 },
+    { word: "slowly.", start: 1.02, end: 1.58 },
+    { word: "Next", start: 2.35, end: 3.1 },
+    { word: "line.", start: 3.1, end: 3.78 },
+  ];
+  const aligned = alignWordsToAcousticPauses(rawWords, pauses, valleys, 5);
+  assert.ok(aligned[1].end >= 1.95 && aligned[1].end <= 2.12, `expected word end extended to pause near 2.0 s, got ${aligned[1].end}`);
+  assert.ok(aligned[2].start >= 2.4 && aligned[2].start <= 2.55, `expected next word start snapped to onset near 2.5 s, got ${aligned[2].start}`);
+  assert.ok(aligned[3].end >= 4.15 && aligned[3].end <= 4.32, `expected final word end extended near 4.2 s, got ${aligned[3].end}`);
+});
+
+test("pause-only snapping never slices inside a word and holds back fused boundaries for review", () => {
+  // Phrase 1 (retake): 0.3..1.6 s, tight 140 ms pause 1.6..1.74 s, Phrase 2 (kept): 1.74..3.2 s.
+  const samples = new Float32Array(3.6 * RATE);
+  const fillPhrase = (from: number, to: number) => {
+    for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+      samples[i] = 0.22 * Math.sin(2 * Math.PI * 195 * i / RATE);
+    }
+  };
+  fillPhrase(0.3, 1.6);
+  fillPhrase(1.74, 3.2);
+  const pauses = findPauses(samples, RATE, 1);
+  const valleys = findQuietValleys(samples, RATE, 1);
+  // ASR overshot the retake end 80 ms INTO Phrase 2 (1.82 s).
+  const snapped = snapSpeechCutsToPauses([{ start: 0.3, end: 1.82 }], pauses, valleys, 3.6);
+  assert.equal(snapped.heldBack.length, 0);
+  assert.equal(snapped.safe.length, 1);
+  assert.ok(snapped.safe[0].end >= 1.6 && snapped.safe[0].end <= 1.74,
+    `expected cut end inside quiet valley [1.60..1.74], got ${snapped.safe[0].end}`);
+
+  // Fused boundary buried inside continuous speech (2.1..2.6 s inside [1.74..3.2]) must be held back, never sliced mid-word.
+  const fused = snapSpeechCutsToPauses([{ start: 2.1, end: 2.6 }], pauses, valleys, 3.6);
+  assert.equal(fused.safe.length, 0);
+  assert.equal(fused.heldBack.length, 1);
+  const report = planTrim(
+    3.6,
+    [
+      { word: "the", start: 2.1, end: 2.35 },
+      { word: "the", start: 2.35, end: 2.6 },
+      { word: "pin", start: 2.6, end: 3.2 },
+    ],
+    [],
+    [],
+    pauses,
+    [],
+    valleys,
+  );
+  assert.equal(report.flaggedCuts?.length, 1);
+});
+
+test("unscripted last-complete-reading drops rephrased and chained false starts while keeping distinct sentences", () => {
+  const mk = (clauses: Array<{ text: string; start: number; dur: number }>) => {
+    const out: Array<{ word: string; start: number; end: number }> = [];
+    for (const c of clauses) {
+      const ws = c.text.split(" ");
+      const step = c.dur / ws.length;
+      ws.forEach((word, i) => out.push({ word, start: c.start + i * step, end: c.start + (i + 1) * step }));
+    }
+    return out;
+  };
+  const words = mk([
+    { text: "Every bike tire goes flat because", start: 0.2, dur: 2.0 },
+    { text: "Every bike tire loses air slowly, even without a hole.", start: 2.6, dur: 3.0 },
+    { text: "When you push air in from the pump", start: 6.4, dur: 2.0 },
+    { text: "When the pump pushes harder", start: 8.8, dur: 1.5 },
+    { text: "When the pump pushes harder than the tire, the pin opens.", start: 10.7, dur: 3.0 },
+    { text: "We go north.", start: 14.5, dur: 1.0 },
+    { text: "We go south.", start: 16.0, dur: 1.0 },
+  ]);
+  const cuts = detectUnscriptedRetakes(words);
+  assert.equal(cuts.length, 3);
+  assert.ok(cuts[0].start < 0.3 && cuts[0].end <= 2.25);
+  assert.ok(cuts[1].start >= 6.3 && cuts[1].end <= 8.45);
+  assert.ok(cuts[2].start >= 8.7 && cuts[2].end <= 10.35);
+
+  // Script-free verbatim island merge recovers a repeat that whole-file ASR smoothed away.
+  const smoothed = [
+    { word: "Inside", start: 0.2, end: 0.5 },
+    { word: "the", start: 0.5, end: 0.7 },
+    { word: "stem", start: 0.7, end: 1.2 },
+    { word: "sits", start: 1.2, end: 1.6 },
+    { word: "a", start: 1.6, end: 1.7 },
+    { word: "pin.", start: 1.7, end: 2.1 },
+  ];
+  const verbatim = [
+    { word: "Inside", start: 0.2, end: 0.45 },
+    { word: "the", start: 0.45, end: 0.6 },
+    { word: "stem", start: 0.6, end: 0.85 },
+    { word: "Inside", start: 1.05, end: 1.25 },
+    { word: "the", start: 1.25, end: 1.4 },
+    { word: "stem", start: 1.4, end: 1.6 },
+    { word: "sits", start: 1.6, end: 1.8 },
+    { word: "a", start: 1.8, end: 1.9 },
+    { word: "pin.", start: 1.9, end: 2.1 },
+  ];
+  const merged = mergeVerbatimIslands(smoothed, verbatim);
+  assert.equal(detectUnscriptedRetakes(merged).length, 1);
+  assert.deepEqual(
+    utteranceIslands(10, [{ start: 2.0, end: 2.5 }, { start: 5.0, end: 5.5 }]),
+    [{ start: 0, end: 2.25 }, { start: 2.25, end: 5.25 }, { start: 5.25, end: 10 }],
+  );
+});
+
+test("property: across 40 seeded takes with drifting ASR timestamps, pause-only cuts never land inside a voiced phrase", () => {
+  let state = 1337;
+  const rand = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  for (let seed = 0; seed < 40; seed++) {
+    const gap1 = 0.14 + rand() * 0.4;
+    const gap2 = 0.5 + rand() * 1.2;
+    const p1Start = 0.3, p1End = 1.5;
+    const p2Start = p1End + gap1, p2End = p2Start + 1.4;
+    const p3Start = p2End + gap2, p3End = p3Start + 1.2;
+    const dur = p3End + 0.4;
+    const samples = new Float32Array(Math.ceil(dur * RATE));
+    const fill = (a: number, b: number) => {
+      for (let i = Math.round(a * RATE); i < Math.round(b * RATE); i++) {
+        samples[i] = 0.2 * Math.sin(2 * Math.PI * 190 * i / RATE);
+      }
+    };
+    fill(p1Start, p1End);
+    fill(p2Start, p2End);
+    fill(p3Start, p3End);
+    const pauses = findPauses(samples, RATE, 1);
+    const valleys = findQuietValleys(samples, RATE, 1);
+    // Deliberately jitter ASR retake end by -0.18 s to +0.18 s (simulating both early end and overshoot into next word).
+    const drift = (rand() - 0.5) * 0.36;
+    const retakeEnd = Math.max(p1Start + 0.2, Math.min(p2End - 0.2, p1End + drift));
+    const words = [
+      { word: "We", start: p1Start, end: (p1Start + retakeEnd) / 2 },
+      { word: "start", start: (p1Start + retakeEnd) / 2, end: retakeEnd },
+      { word: "We", start: p2Start, end: p2Start + 0.4 },
+      { word: "start", start: p2Start + 0.4, end: p2Start + 0.8 },
+      { word: "cleanly.", start: p2Start + 0.8, end: p2End - 0.35 },
+      { word: "Done.", start: p3Start, end: p3End - 0.35 },
+    ];
+    const aligned = alignWordsToAcousticPauses(words, pauses, valleys, dur);
+    const report = planTrim(dur, aligned, [], [], pauses, [], valleys);
+    const phrases = [[p1Start, p1End], [p2Start, p2End], [p3Start, p3End]];
+    for (const seg of report.keptSegments) {
+      for (const edge of [seg.start, seg.end]) {
+        if (edge <= 0.02 || edge >= dur - 0.02) continue;
+        for (const [a, b] of phrases) {
+          assert.ok(!(edge > a + 0.025 && edge < b - 0.025),
+            `seed ${seed}: cut edge ${edge.toFixed(3)} landed inside phrase [${a.toFixed(3)}..${b.toFixed(3)}]`);
+        }
+      }
+    }
+  }
 });
