@@ -373,17 +373,17 @@ test("pause-only snapping never slices inside a word, never eats a short kept wo
   assert.equal(crossCheck.safe.length, 0);
   assert.equal(crossCheck.heldBack.length, 1);
 
-  // Fused boundary buried inside continuous speech (2.1..2.6 s inside [1.74..3.2]) must be held back,
-  // and removedRetakes / retakeCuts must report 0 (only cuts that actually ran).
+  // Fused single-word stutter/filler buried inside continuous speech must be held back AND NOT clutter flaggedCuts for the ear.
   const fused = snapSpeechCutsToPauses([{ start: 2.1, end: 2.6 }], pauses, valleys, 3.6);
   assert.equal(fused.safe.length, 0);
   assert.equal(fused.heldBack.length, 1);
-  const report = planTrim(
+  const singleHeld = planTrim(
     3.6,
     [
-      { word: "the", start: 2.1, end: 2.35 },
-      { word: "the", start: 2.35, end: 2.6 },
-      { word: "pin", start: 2.6, end: 3.2 },
+      { word: "um", start: 1.9, end: 2.1 },
+      { word: "that,", start: 2.1, end: 2.35 },
+      { word: "that,", start: 2.35, end: 2.6 },
+      { word: "pin.", start: 2.6, end: 3.2 },
     ],
     [],
     [],
@@ -391,9 +391,32 @@ test("pause-only snapping never slices inside a word, never eats a short kept wo
     [],
     valleys,
   );
-  assert.equal(report.removedRetakes, 0);
-  assert.deepEqual(report.retakeCuts, []);
-  assert.equal(report.flaggedCuts?.length, 1);
+  assert.equal(singleHeld.removedRetakes, 0);
+  assert.equal(singleHeld.removedFillers, 0);
+  assert.deepEqual(singleHeld.retakeCuts, []);
+  assert.equal(singleHeld.flaggedCuts, undefined);
+
+  // Multi-word retake fused inside continuous speech is held back (removedRetakes = 0) and shown in flaggedCuts WITH keptText.
+  const multiHeld = planTrim(
+    3.6,
+    [
+      { word: "the", start: 1.9, end: 2.1 },
+      { word: "brass", start: 2.1, end: 2.35 },
+      { word: "the", start: 2.35, end: 2.6 },
+      { word: "brass", start: 2.6, end: 2.85 },
+      { word: "pin.", start: 2.85, end: 3.2 },
+    ],
+    [],
+    [],
+    pauses,
+    [],
+    valleys,
+  );
+  assert.equal(multiHeld.removedRetakes, 0);
+  assert.deepEqual(multiHeld.retakeCuts, []);
+  assert.equal(multiHeld.flaggedCuts?.length, 1);
+  assert.equal(multiHeld.flaggedCuts?.[0].text, "the brass");
+  assert.equal(multiHeld.flaggedCuts?.[0].keptText, "the brass pin.");
 });
 
 test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephrased retries kept for ear", () => {
@@ -535,6 +558,100 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
         assert.ok(res.reviewCuts.length >= 2, `expected both earlier tries flagged on "${label}", got ${res.reviewCuts.length}`);
       }
     }
+  }
+
+  // Boundary alignment & single-entry checks from real-speech failure shapes (synthetic sentences only):
+  // 1) Unique sentence right before a repeat must never be pulled into a cut or flagged span.
+  const rainWords = mk(["Rain wins.", "Without the coat they get", "Without the coat they get wet by about ten minutes."]);
+  const rainReport = planTrim(rainWords[rainWords.length - 1].end + 0.3, rainWords, []);
+  const rainRemovedSpans = [...(rainReport.retakeCuts ?? []), ...(rainReport.flaggedCuts ?? [])];
+  const rainSurviving = rainWords.filter((w) => !rainRemovedSpans.some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01));
+  assert.equal(rainSurviving.map((w) => w.word).join(" "), "Rain wins. Without the coat they get wet by about ten minutes.");
+
+  // 2) Half-sentence shift: pause-split earlier sentence + intervening unique sentence must align strictly to sentence start/end.
+  const shiftWords = mk([
+    "The old clock runs",
+    "fast.",
+    "So a phone soon checks the wrong spot",
+    "in the time.",
+    "Each satellite flies fast.",
+    "So a phone soon checks the wrong spot in the sky.",
+  ]);
+  const shiftReport = planTrim(shiftWords[shiftWords.length - 1].end + 0.3, shiftWords, []);
+  assert.equal(shiftReport.removedRetakes, 0);
+  assert.equal(shiftReport.flaggedCuts?.length, 1);
+  assert.equal(shiftReport.flaggedCuts?.[0].text, "So a phone soon checks the wrong spot in the time.");
+  assert.equal(shiftReport.flaggedCuts?.[0].keptText, "So a phone soon checks the wrong spot in the sky.");
+  const shiftAfterAllRemoved = shiftWords.filter((w) =>
+    !(shiftReport.flaggedCuts ?? []).some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01),
+  );
+  assert.equal(
+    shiftAfterAllRemoved.map((w) => w.word).join(" "),
+    "The old clock runs fast. Each satellite flies fast. So a phone soon checks the wrong spot in the sky.",
+  );
+
+  // 3) One flagged line per multi-clause retry (never split one try across two adjacent flagged entries).
+  const oneTryWords = mk([
+    "Rain wins.",
+    "It's the week after that pull",
+    "starts pulling things to things off.",
+    "It's the weak gravity that",
+    "starts pulling things off.",
+    "Sunlight returns.",
+  ]);
+  const oneTryReport = planTrim(oneTryWords[oneTryWords.length - 1].end + 0.3, oneTryWords, []);
+  assert.equal(oneTryReport.removedRetakes, 0);
+  assert.equal(oneTryReport.flaggedCuts?.length, 1, `expected 1 merged flagged entry, got ${JSON.stringify(oneTryReport.flaggedCuts)}`);
+  assert.equal(oneTryReport.flaggedCuts?.[0].text, "It's the week after that pull starts pulling things to things off.");
+  assert.equal(oneTryReport.flaggedCuts?.[0].keptText, "It's the weak gravity that starts pulling things off.");
+
+  // 4) Damage & content-coverage proof across ALL 48 pairs + ALL 7 shapes wrapped in unique single-take sentences:
+  //    removing EVERY auto-cut AND EVERY flagged span must NEVER damage any sentence said only once or the final reading.
+  const FN_WORDS = new Set([
+    "a", "an", "the", "and", "or", "but", "so", "if", "of", "to", "in", "on", "at", "by", "for", "from", "with",
+    "is", "are", "was", "were", "be", "been", "being", "it", "its", "this", "that", "these", "those",
+    "i", "you", "we", "they", "he", "she", "my", "your", "our", "their", "as", "just", "very", "basically", "actually",
+    "can", "could", "will", "would", "should", "do", "does", "did", "have", "has", "had",
+    "some", "more", "why", "how", "what", "when", "where", "who", "no", "not",
+  ]);
+  const normTok = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+  const stemTok = (s: string) => (s.length > 4 ? s.replace(/(?:ing|ed|es|s)$/, "") : s);
+  const allCases: Array<[string, string[]]> = [
+    ...meantPairs,
+    ...clearRestarts,
+    ...rephrasedRetries,
+    ...fiveShapes.map(([label, clauses]): [string, string[]] => [label, clauses]),
+  ];
+  for (const [label, clauses] of allCases) {
+    const beforeLine = "Rain wins today.";
+    const afterLine = "Sunlight returns tomorrow.";
+    const finalClause = clauses[clauses.length - 1];
+    const wrapped = mk([beforeLine, ...clauses, afterLine]);
+    const rep = planTrim(wrapped[wrapped.length - 1].end + 0.3, wrapped, []);
+    // Every flagged cut must be multi-word, have keptText, and have every content word accounted for in keptText (or counterpart).
+    for (const flag of rep.flaggedCuts ?? []) {
+      const fToks = flag.text.split(/\s+/).map(normTok).filter(Boolean);
+      const kToks = (flag.keptText ?? "").split(/\s+/).map(normTok).filter(Boolean);
+      assert.ok(fToks.length >= 2, `${label}: single-word flagged item "${flag.text}"`);
+      assert.ok(kToks.length >= 2, `${label}: missing keptText on "${flag.text}"`);
+      const kStems = new Set(kToks.map(stemTok));
+      const fContent = fToks.filter((w) => !FN_WORDS.has(w));
+      const kContent = kToks.filter((w) => !FN_WORDS.has(w));
+      const unmatchedInF = fContent.filter((w) => !kToks.includes(w) && !kStems.has(stemTok(w)));
+      const unmatchedInK = kContent.filter((w) => !fToks.includes(w) && !fToks.map(stemTok).includes(stemTok(w)));
+      if (unmatchedInF.length > 0) {
+        assert.ok(unmatchedInK.length > 0, `${label}: flagged "${flag.text}" has unmatched content ${JSON.stringify(unmatchedInF)} with no counterpart in "${flag.keptText}"`);
+      }
+    }
+    // Simulate removing EVERY executed retake cut AND EVERY flagged span.
+    const drop = [...(rep.retakeCuts ?? []), ...(rep.flaggedCuts ?? [])];
+    const leftText = wrapped
+      .filter((w) => !drop.some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01))
+      .map((w) => w.word)
+      .join(" ");
+    assert.ok(leftText.startsWith(beforeLine), `${label}: unique opener damaged -> "${leftText}"`);
+    assert.ok(leftText.endsWith(afterLine), `${label}: unique closer damaged -> "${leftText}"`);
+    assert.ok(leftText.includes(finalClause), `${label}: final kept reading "${finalClause}" damaged -> "${leftText}"`);
   }
 
   // Script-free verbatim island merge recovers a clear repeat that whole-file ASR smoothed away.
