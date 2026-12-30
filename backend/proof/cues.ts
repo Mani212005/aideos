@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { saveCinemaManifestAtomic } from "../beatTiming/cinema";
+import { parseCinemaManifest } from "../cinema/schema";
 import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
 import { loadCinemaManifest } from "../cinema/runner";
 import { cueRefSchema, type CueRef } from "../cinema/schema";
@@ -76,7 +78,16 @@ export function checkCues(root: string) {
     };
     for (const [cue, sec] of references) {
       assert.equal(resolve(cue), Math.round(sec * 30), `${key}: ${JSON.stringify(cue)}`);
-      if ("shotId" in cue) assert.throws(() => resolve({ ...cue, shotId: "missing" }), /resolve/i, key);
+      if ("shotId" in cue) {
+        const missing = { ...cue, shotId: "missing" };
+        if (field === "shots[].endCue") {
+          const bad = parseCinemaManifest(manifest(field, missing), { onNotice: () => {} });
+          const before = fs.readFileSync(file);
+          assert.throws(() => saveCinemaManifestAtomic(file, bad), /Could not resolve endCue.*missing.*body/i, key);
+          assert.deepEqual(fs.readFileSync(file), before, key);
+        }
+        assert.throws(() => resolve(missing), /resolve/i, key);
+      }
       if ("occurrence" in cue) assert.throws(() => resolve({ ...cue, occurrence: 3 }), /not found/i, key);
       for (const path of obligations(key, cueRefSchema, cue)) keys.add(path);
     }

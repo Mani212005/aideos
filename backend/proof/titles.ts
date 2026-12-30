@@ -19,6 +19,9 @@ const edits: Record<string, Mutation> = {
   y: t => { t.y += 0.045; },
   fromFrame: t => { t.fromFrame = 41; },
   toFrame: t => { t.toFrame = 40; },
+  "glyphTracks[].glyph": t => { t.glyphTracks[0].glyph = 1; },
+  "glyphTracks[].keyframes[].frame": t => { t.glyphTracks[0].keyframes[1].frame = 44; },
+  "glyphTracks[].keyframes[].value": t => { t.glyphTracks[0].keyframes[1].value = -80; },
 };
 const values = { x: 60, y: 42, rotation: 75, scale: 0.5, opacity: 0 } satisfies Record<Track["property"], number>;
 for (const property of glyphTrackSchema.shape.property.options) {
@@ -34,18 +37,31 @@ for (const ease of keyframeSchema.shape.ease.unwrap().options) {
   };
 }
 
+export const rowHeight = 30;
 export const cells = Object.entries(edits).map(([field, change], i) => {
   const column = i % 4;
   const row = Math.floor(i / 4);
   const title: Title = {
-    text: "F", x: (column + 0.5) / 4, y: (row + 0.5) / 5, size: 0.08, color: "#FF00FF",
-    fromFrame: 0, toFrame: 80, glyphTracks: [{ glyph: 0, property: "opacity", keyframes: [{ frame: 0, value: 1 }] }],
+    text: "F", x: (column + 0.5) / 4, y: (row + 0.5) / 6, size: 0.08, color: "#FF00FF",
+    fromFrame: 0, toFrame: 80, glyphTracks: [{ glyph: 0, property: "opacity", keyframes: [{ frame: field === "fromFrame" ? 41 : 0, value: 1 }] }],
   };
+  if (field === "glyphTracks[].glyph") {
+    title.text = "FX";
+    title.glyphTracks[0].keyframes[0].value = 0;
+  }
+  if (field.startsWith("glyphTracks[].keyframes")) {
+    title.glyphTracks = [{ glyph: 0, property: "x", keyframes: [
+      { frame: 0, value: -90, ease: "linear" }, { frame: 60, value: 90, ease: "linear" }, { frame: 80, value: -60 },
+    ] }];
+  }
   const changed = structuredClone(title);
   change(changed);
+  if (field.includes(".ease=")) {
+    title.glyphTracks[0].keyframes[0].ease = changed.glyphTracks[0].keyframes[0].ease === "hold" ? "linear" : "hold";
+  }
   return { key: "film.effects.titles[]." + field, column, row, title, changed };
 });
-assert(cells.length <= 20, "title grid overflow");
+assert(cells.length <= 24, "title grid overflow");
 
 export function titleBatch(film: Film, on: boolean) {
   film.effects = { titles: cells.map(cell => on ? cell.changed : cell.title) };

@@ -7,9 +7,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { chaptersWithoutScenes } from "../../src/dl/whyNotShown";
+import { retimeAudioSync } from "../audioRetime";
 import { emitFilmIr } from "../nativeRenderer";
 import { REPO_ROOT } from "../paths";
-import { readFilm } from "../pipeline/filmStore";
+import { encodeWav } from "../pcm";
+import { packageDir, readFilm, readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { nativeSupport } from "../renderIr/emitSupport";
 import { RENDER_IR_SCHEMAS, type RenderIr } from "../renderIr/schema";
 import { inventory, obligations } from "./inventory";
@@ -41,15 +43,41 @@ export function coverage() {
     proved(key: string) {
       assert(pending.delete(key), `Duplicate or stale proof: ${key}`);
     },
-    checkFixtures(root: string) {
+    checkCompatibility(root: string) {
       for (const key of checkLegacy(root)) retired.delete(key);
+    },
+    checkFixtures(root: string) {
       for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const slug = entry.name;
         const dir = path.join(root, slug);
         fs.cpSync(path.join(packages, slug), dir, { recursive: true });
-        const film = readFilm(slug);
+        let film = readFilm(slug);
         assert(film, slug);
+        // The fixture films record narration timing but omit the generated WAV.
+        if (film.voiceover) {
+          const source = /^videos\/([a-z0-9-]+)\/voiceover\.wav$/.exec(film.voiceover.src);
+          assert(source, film.voiceover.src);
+          const folder = packageDir(source[1]);
+          assert.equal(path.dirname(folder), root);
+          fs.mkdirSync(folder, { recursive: true });
+          const wav = path.join(folder, "voiceover.wav");
+          if (!fs.existsSync(wav)) fs.writeFileSync(wav, encodeWav(new Float32Array(48000), 48000));
+        }
+        if (film.soundtrack && film.voiceover) {
+          // Use explicit local test audio. Library recordings are not packaged with this fixture.
+          for (const source of [...film.soundtrack.sections, ...film.soundtrack.sfx]) {
+            source.src = film.voiceover.src;
+            delete source.sha256;
+          }
+          writeFilm(slug, film, { owner: true, baseRev: readStoredFilm(slug)!.rev });
+          film = readFilm(slug)!;
+        }
+        if (slug === "imported-footage") {
+          const linked = film.audioClips?.find(clip => clip.retimedSrc);
+          assert(linked?.retimedSrc && linked.speed);
+          retimeAudioSync(linked.src, linked.speed, { outPath: path.join(dir, "footage", path.basename(linked.retimedSrc)) });
+        }
         for (const format of ["long", "reel"] as const) {
           // A saved work in progress with a chapter awaiting its first scene must name that chapter.
           if (slug === "sample-explainer") {

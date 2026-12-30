@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildTimeline } from "../../src/dl/camera";
+import { defaultTimelineLayers } from "../../src/dl/convertFilm";
 import type { Film } from "../../src/dl/schema";
 import { environment } from "../env";
 import { createNativeRenderer, emitFilmIr } from "../nativeRenderer";
@@ -19,6 +21,7 @@ import { difference, pixels } from "./pixels";
 import type { RenderIr } from "../renderIr/schema";
 import { createRenderJob } from "../renderJob";
 
+import { checkBeatReport } from "./beatReport";
 import { checkUndo } from "./undo";
 import { initChannelProfile } from "../channels/store";
 import { checkRules } from "./channel";
@@ -30,7 +33,7 @@ import { grids, stage } from "./stage";
 import { raster, rasterCells, checkRaster } from "./raster";
 import { windows } from "./cuts";
 import { buildPicture } from "./design";
-import { cells, checkTitles, titleBatch } from "./titles";
+import { cells, checkTitles, rowHeight, titleBatch } from "./titles";
 
 interface Picture {
   key: string;
@@ -84,7 +87,21 @@ const spans: Picture[] = (["cel-v1", "dots-v1"] as const).map(treatment => ({
   present: ir => ir.stage.some(n => n.kind === "stage3d" && n.spans?.[0].startFrame === 40),
   frame: () => 40,
 }));
-stagePictures.push(...lights, ...spans);
+const visibility: Picture[] = ["film.layers[].hidden", "film.shots[].layerId"].map(key => ({
+  key, slug: "code-cards",
+  change: (film, on) => {
+    stage(film, "cel");
+    const id = "layer-hidden-3d";
+    film.layers = [...defaultTimelineLayers(), {
+      id, number: 12, label: "First shot", locked: false, hidden: key.endsWith("hidden") ? on : true,
+      muted: false, height: 56,
+    }];
+    if (key.endsWith("hidden") || on) film.shots[0].layerId = id;
+  },
+  present: ir => ir.stage.some(n => n.kind === "stage3d" && !!n.visible),
+  frame: () => 20,
+}));
+stagePictures.push(...lights, ...spans, ...visibility);
 
 const gridPictures: Picture[] = [false, true].flatMap(design => grids.map(grid => ({
   design, grid, slug: "code-cards", change: grid.change,
@@ -157,11 +174,15 @@ async function main() {
   environment.AIDEOS_VIDEOS_DIR = root;
   environment.AIDEOS_DELIVERY_DIR = root;
   environment.AIDEOS_CHANNELS_DIR = path.join(root, "channels");
-  const preview = createPreviewEngine();
+  const irOnly = process.argv.includes("--ir-only");
+  const preview = irOnly ? undefined : createPreviewEngine();
   const report = coverage();
   try {
+    if (preview) report.checkCompatibility(root);
+    else console.log("IR diagnostic only. Drawing and compatibility remain unproved.");
     report.checkFixtures(root);
-    for (const key of [...checkRules(), ...checkUndo(root), ...checkCues(root), ...await checkClaims(), ...await checkCinema(root)]) report.proved(key);
+    for (const key of [...checkRules(), ...checkUndo(root), ...await checkBeatReport(), ...checkCues(root), ...await checkClaims()]) report.proved(key);
+    if (preview) for (const key of await checkCinema(root)) report.proved(key);
     for (const proof of pictures) {
       const start = performance.now();
       const { slug, key } = proof;
@@ -185,8 +206,6 @@ async function main() {
       ] : [{ frame: 0, key }];
 
       for (const on of [false, true]) {
-        const disk = fs.statfsSync(root);
-        assert(disk.bavail * disk.bsize >= 3.1 * 1024 ** 3, "Less than 3.1 GiB free");
         const next = structuredClone(base);
         proof.change(next, on);
         if (proof.design) buildPicture(next);
@@ -204,16 +223,24 @@ async function main() {
             if (cell.field.startsWith("property=")) assert.equal(node.channels.some(c => c.node === id), on, cell.field);
           }
         } else assert.equal(proof.present!(ir), on, key);
+        if (visibility.includes(proof) && on) {
+          const node = ir.stage.find(n => n.kind === "stage3d");
+          assert(node?.kind === "stage3d", key);
+          assert.deepEqual(node.visible, { fromFrame: buildTimeline(film)[1].from, toFrame: ir.film.durationFrames }, key);
+        }
         if (proof.change === titleBatch) checkTitles(ir, on);
         const frame = proof.frame(ir);
-        const session = await preview.openSession(film, "long");
-        assert(session.supported, JSON.stringify(session));
         if (cuts) assert.deepEqual(ir.cuts, next.cuts, key);
         if (spans.includes(proof)) {
           const node = ir.stage.find(n => n.kind === "stage3d");
           assert(node?.kind === "stage3d");
           assert.deepEqual(node.spans, next.scene!.treatments, key);
         }
+        if (!preview) continue;
+        const disk = fs.statfsSync(root);
+        assert(disk.bavail * disk.bsize >= 3.1 * 1024 ** 3, "Less than 3.1 GiB free");
+        const session = await preview.openSession(film, "long");
+        assert(session.supported, JSON.stringify(session));
         const last = probes.at(-1)!.frame || frame;
         const outPath = path.join(root, "sample.mp4");
         await createRenderJob({ film, format: "long", outPath, profile: "final", frames: [frame, last] }, createNativeRenderer()).run();
@@ -231,6 +258,7 @@ async function main() {
         }
         pair.push(samples);
       }
+      if (!preview) continue;
       for (const [index, probe] of probes.entries()) {
         const [before, after] = pair.map(samples => samples[index]);
         const a = difference(before.still, after.still);
@@ -282,16 +310,19 @@ async function main() {
       }
       console.log(key, Math.round(performance.now() - start), "ms");
       if (proof.change === titleBatch) {
+        for (const path of ["glyphTracks", "glyphTracks[].property", "glyphTracks[].keyframes", "glyphTracks[].keyframes[].ease"]) {
+          report.proved(key + "[]." + path);
+        }
         for (const cell of cells) {
           const field = cell.key.replace("film.effects.titles", key);
-          checkRegion(pair[0][0], pair[1][0], cell.column * 80, cell.row * 36, 80, 36, field);
+          checkRegion(pair[0][0], pair[1][0], cell.column * 80, cell.row * rowHeight, 80, rowHeight, field);
           report.proved(field);
         }
       }
     }
     report.finish();
   } finally {
-    preview.close();
+    preview?.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
