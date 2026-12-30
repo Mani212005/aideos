@@ -292,14 +292,14 @@ export function TestSwimOverlay({
           ) : (
             <p className="ts-sub">{format === "long" ? "Wide 16:9" : "Tall 9:16"} · {formatTimecode(Math.round(durationInFrames / fps))}</p>
           )}
-          <div className="mt-2 w-full max-w-md rounded-xl border border-line bg-paper-2 p-4 text-left">
-            {readOnly ? (
+          {readOnly ? (
+            <div className="mt-2 w-full max-w-md text-left">
               <Note tone="info">Export is available in local Studio.</Note>
-            ) : (
-              <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
-            )}
-          </div>
-          <div className="flex items-center gap-3">
+            </div>
+          ) : (
+            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
+          )}
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-3 border-t border-line pt-3">
             {testSwim.active ? (
               <Button tone="ghost" size="sm" onClick={() => setShowExportPanel(false)}>Back to test swim</Button>
             ) : phase !== "passed" && !readOnly ? (
@@ -586,16 +586,18 @@ export function TestSwimOverlay({
             {format === "long" ? "Wide 16:9" : "Tall 9:16"} · {verdict.fullyClean ? "every measured check and stills look passed." : "measured checks ran on this Mac."}
           </p>
           <CheckCaveats snapshot={snapshot} />
-          <div className="mt-2 w-full max-w-md rounded-xl border border-line bg-paper-2 p-4 text-left">
-            {readOnly ? (
+          {readOnly ? (
+            <div className="mt-2 w-full max-w-md text-left">
               <Note tone="info">Export is available in local Studio.</Note>
-            ) : (
-              <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
-            )}
+            </div>
+          ) : (
+            <CheckExport exportJob={exportJob} film={renderFilm} format={format} durationInFrames={durationInFrames} blockedReason={null} />
+          )}
+          <div className="mt-1 flex w-full max-w-xs justify-center border-t border-line pt-3">
+            <Button tone="ghost" size="sm" onClick={() => setShowYouTube((v) => !v)}>
+              {showYouTube ? "Hide YouTube link" : "Published? Link YouTube video"}
+            </Button>
           </div>
-          <Button tone="ghost" size="sm" onClick={() => setShowYouTube((v) => !v)}>
-            {showYouTube ? "Hide YouTube link" : "Published? Link YouTube video"}
-          </Button>
           {showYouTube ? (
             <div className="w-full max-w-xl text-left">
               <YouTubePanel filmId={film.id} filmSeconds={Math.round(durationInFrames / fps)} readOnly={readOnly} onOpenSettings={onOpenSettings} />

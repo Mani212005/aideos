@@ -65,7 +65,7 @@ function ErrorNote({ message, summary }: { message: string; summary: string }) {
   );
 }
 
-/** The Export controls of the Check lens: Export, Start, progress, Cancel and Download. */
+/** The Export controls inside Test Swim: lone centred Export pill when idle, or a full-row card for Start, progress, Download, and failures. */
 export function CheckExport({ exportJob, film, format, durationInFrames, blockedReason }: CheckExportProps) {
   const { job, armed, error, starting } = exportJob;
   const fps = job?.fps ?? (film.fps || DEFAULT_FPS);
@@ -74,29 +74,30 @@ export function CheckExport({ exportJob, film, format, durationInFrames, blocked
 
   // The problem found while starting or following the export, when it is not a render failure.
   const problem = error ? <ErrorNote message={error} summary="Export did not start." /> : null;
+  const cardClass = "mt-2 flex w-full max-w-md flex-col gap-3 rounded-xl border border-line bg-paper-2 p-4 text-left";
 
   if (job && exportJob.active) {
     const states = stepStates(job);
     const stepName = STEPS[states.indexOf("active")] ?? "Render";
     return (
-      <div className="flex flex-col gap-2" data-testid="check-export">
+      <div className={cardClass} data-testid="check-export">
         {problem}
         <ProgressBar value={job.status === "preparing" ? undefined : Math.round(job.progress * 100)} label={stepName} />
-        <ol className="flex flex-wrap gap-x-3 font-mono text-xs text-ink-soft">
+        <ol className="flex flex-wrap justify-between gap-x-3 gap-y-1 font-mono text-xs text-ink-soft">
           {STEPS.map((name, i) => (
             <li key={name} className={cn(states[i] === "active" && "font-semibold text-ink", states[i] === "done" && "text-success")}>
               {i + 1} {name}
             </li>
           ))}
         </ol>
-        <p className="font-mono text-xs tabular-nums text-ink-soft">
-          {job.renderedFrames.toLocaleString()} / {job.totalFrames.toLocaleString()} frames
-          {" | "}
-          {formatTimecode(Math.max(0, Math.round((Date.now() - job.startedAt) / 1000)))}
-        </p>
-        <div>
-          <Button tone="danger" onClick={() => void exportJob.cancel()}>
-            <Ban className="h-4 w-4" />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <p className="font-mono text-xs tabular-nums text-ink-soft">
+            {job.renderedFrames.toLocaleString()} / {job.totalFrames.toLocaleString()} frames
+            {" | "}
+            {formatTimecode(Math.max(0, Math.round((Date.now() - job.startedAt) / 1000)))}
+          </p>
+          <Button tone="danger" size="sm" onClick={() => void exportJob.cancel()}>
+            <Ban className="h-4 w-4" aria-hidden />
             Cancel
           </Button>
         </div>
@@ -107,14 +108,29 @@ export function CheckExport({ exportJob, film, format, durationInFrames, blocked
   if (job?.status === "done" && job.downloadUrl) {
     const { downloadUrl, filename, delivery } = job;
     return (
-      <div className="flex flex-col gap-2" data-testid="check-export">
+      <div className={cardClass} data-testid="check-export">
         {problem}
-        <p className="flex min-w-0 items-center gap-1.5 break-all font-mono text-xs text-ink">
-          <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-          {filename}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex min-w-0 items-center gap-1.5 break-all font-mono text-xs font-medium text-ink">
+            <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
+            <span>{filename}</span>
+          </p>
+          {delivery ? (
+            <span className="shrink-0 font-mono text-xs tabular-nums text-ink-soft">
+              {formatTimecode(Math.round(delivery.durationSec))}
+            </span>
+          ) : null}
+        </div>
+        {job.notice ? <Note tone="warn">{job.notice}</Note> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button tone="primary" size="md" className="flex-1 justify-center" onClick={() => downloadFile(downloadUrl, filename)}>
+            <Download className="h-4 w-4" aria-hidden />
+            Download
+          </Button>
+          <Button size="md" className="flex-1 justify-center" onClick={exportJob.reset}>Export again</Button>
+        </div>
         {delivery ? (
-          <details className="min-w-0 break-words text-xs text-ink-soft">
+          <details className="min-w-0 border-t border-line pt-2.5 break-words text-xs text-ink-soft">
             <summary className="cursor-pointer font-semibold text-ink">Delivery receipt</summary>
             <dl className="mt-2 grid gap-1">
               <dt>Title</dt><dd>{delivery.title}</dd>
@@ -125,59 +141,61 @@ export function CheckExport({ exportJob, film, format, durationInFrames, blocked
             </dl>
           </details>
         ) : null}
-        {job.notice ? <Note tone="warn">{job.notice}</Note> : null}
-        <div className="flex flex-wrap gap-2">
-          <Button tone="primary" onClick={() => downloadFile(downloadUrl, filename)}>
-            <Download className="h-4 w-4" />
-            Download
-          </Button>
-          <Button onClick={exportJob.reset}>Export again</Button>
-        </div>
       </div>
     );
   }
 
   if (job?.status === "failed" || job?.status === "cancelled") {
     return (
-      <div className="flex flex-col gap-2" data-testid="check-export">
+      <div className={cardClass} data-testid="check-export">
         {problem}
         {job.status === "failed" ? (
           <ErrorNote message={job.error ?? "Export failed."} summary="Export failed. Open the log." />
         ) : (
           <Note tone="warn">Export stopped. The partial file is deleted.</Note>
         )}
-        <div>
-          <Button onClick={exportJob.reset}>Export again</Button>
-        </div>
+        <Button size="md" className="w-full justify-center" onClick={exportJob.reset}>Export again</Button>
       </div>
     );
   }
 
   if (armed && !blockedReason) {
     return (
-      <div className="flex flex-col gap-2" data-testid="check-export">
+      <div className={cardClass} data-testid="check-export">
         {problem}
-        <p className="font-mono text-xs text-ink-soft">{facts}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button tone="primary" onClick={() => void exportJob.start(film, format)} disabled={starting}>
-            <Play className="h-4 w-4" />
+        <p className="text-center font-mono text-xs text-ink-soft">{facts}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button tone="primary" size="md" className="flex-1 justify-center" onClick={() => void exportJob.start(film, format)} disabled={starting}>
+            <Play className="h-4 w-4" aria-hidden />
             {starting ? "Starting" : "Start"}
           </Button>
-          <Button onClick={exportJob.disarm}>Close</Button>
+          <Button size="md" className="flex-1 justify-center" onClick={exportJob.disarm}>Close</Button>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex flex-col gap-2" data-testid="check-export">
-      {problem}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button tone="primary" onClick={exportJob.arm} disabled={blockedReason !== null}>
-          <Download className="h-4 w-4" />
+  // With only one action (no error and not blocked), show the centred primary pill directly with no empty box around it.
+  if (!problem && !blockedReason) {
+    return (
+      <div className="mt-2 flex justify-center" data-testid="check-export">
+        <Button tone="primary" size="md" className="rounded-full px-6" onClick={exportJob.arm}>
+          <Download className="h-4 w-4" aria-hidden />
           Export
         </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={cardClass} data-testid="check-export">
+      {problem}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         {blockedReason ? <span className="font-sans text-xs font-semibold text-danger">{blockedReason}</span> : null}
+        <Button tone="primary" size="md" onClick={exportJob.arm} disabled={blockedReason !== null}>
+          <Download className="h-4 w-4" aria-hidden />
+          Export
+        </Button>
       </div>
     </div>
   );
