@@ -65,6 +65,7 @@ interface UseFilmLoaderInput {
   writeHistory: (entries: HistoryEntry[]) => void;
   settleBeforeLeaving: () => Promise<boolean>;
   notify: NotifyFn;
+  onAuxState?: (aux: { reelFilm: Film | null; longOwnVoice: boolean }) => void;
   onActiveFilmRemoved?: (deletedId: string, replacement: Film | null) => void;
 }
 
@@ -78,23 +79,27 @@ export function useFilmLoader({
   writeHistory,
   settleBeforeLeaving,
   notify,
+  onAuxState,
   onActiveFilmRemoved,
 }: UseFilmLoaderInput) {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const loadSeq = useRef(0);
+  const listEpoch = useRef(0);
   const initialLoadDone = useRef(false);
   const onActiveFilmRemovedRef = useRef(onActiveFilmRemoved);
   onActiveFilmRemovedRef.current = onActiveFilmRemoved;
+  const currentListEpoch = useCallback(() => listEpoch.current, []);
 
   /** Make the open film another writer's film (project switch or registration): history restarts, the machine is told the revision. */
   const openFilmState = useCallback(
-    (next: Film, rev: string | null, order: number, seq: number) => {
+    (next: Film, rev: string | null, order: number, seq: number, aux: { reelFilm: Film | null; longOwnVoice: boolean } = { reelFilm: null, longOwnVoice: false }) => {
       const result = dispatchSync({ type: "loaded", seq, rev, order });
       if (result.rejected) return false;
       writeHistory([{ film: next, label: "Opened project", at: Date.now() }]);
+      onAuxState?.(aux);
       return true;
     },
-    [dispatchSync, writeHistory],
+    [dispatchSync, onAuxState, writeHistory],
   );
 
   /** Load a project from the server into the open film, with the revision it has on disk. */
@@ -105,7 +110,7 @@ export function useFilmLoader({
       if (started.rejected) return false;
       try {
         const loaded = await fetchFilm(id);
-        if (loaded) return openFilmState(loaded.film, loaded.rev, loaded.order, seq);
+        if (loaded) return openFilmState(loaded.film, loaded.rev, loaded.order, seq, { reelFilm: loaded.reelFilm, longOwnVoice: loaded.longOwnVoice });
         if (fallback) return openFilmState(fallback, null, 0, seq);
         dispatchSync({ type: "load_failed", seq });
         notify("danger", `Could not open ${id}`);
@@ -137,6 +142,7 @@ export function useFilmLoader({
   /** Add a newly created project to the switcher and open it. */
   const registerFilm = useCallback(
     async (next: Film): Promise<boolean> => {
+      listEpoch.current += 1;
       setFilmIds((prev) => Array.from(new Set([next.id, ...prev])).sort());
       if (filmRef.current !== initialFilm && !(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(next.id, next))) return false;
@@ -148,9 +154,12 @@ export function useFilmLoader({
 
   /** Applies an authoritative film list after a delete, restore or reconnect, switching away cleanly if the open film disappeared. */
   const syncFilmList = useCallback(
-    async (nextIds: string[], opts: { deletedId?: string; restoredId?: string } = {}): Promise<void> => {
+    async (nextIds: string[], opts: { deletedId?: string; restoredId?: string; expectedEpoch?: number } = {}): Promise<void> => {
       // Never race the initial mount restore (which resolves ?film=, localStorage and /api/active-film).
       if (!initialLoadDone.current) return;
+      // Drop a stale reconnect list snapshot if a delete, restore or register already advanced the list.
+      if (opts.expectedEpoch !== undefined && opts.expectedEpoch !== listEpoch.current) return;
+      listEpoch.current += 1;
       setFilmIds(nextIds);
       const { deletedId, restoredId } = opts;
       if (deletedId) {
@@ -244,7 +253,7 @@ export function useFilmLoader({
           if (unknown) linkFilm(activeId);
           // Only a user pick (selectFilm, registerFilm) writes the pointer: a late write here would
           // overwrite a pointer set while this load was in flight.
-          opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq);
+          opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq, { reelFilm: loaded.reelFilm, longOwnVoice: loaded.longOwnVoice });
         }
       } catch (err) {
         // A film the server cannot read is named with its reason; offline or server-less, the bundled film stays open.
@@ -263,5 +272,5 @@ export function useFilmLoader({
     };
   }, [dispatchSync, initialFilm, notify, openFilmState]);
 
-  return { filmIds, selectFilm, registerFilm, syncFilmList };
+  return { filmIds, selectFilm, registerFilm, syncFilmList, currentListEpoch };
 }

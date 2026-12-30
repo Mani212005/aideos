@@ -147,7 +147,7 @@ export function createJobMcpServer(id: string, team: RunningTeam): McpServer | n
   registerEditTools(server);
   registerTakeTools(server, { handoverDirs: [folder] });
   registerToolboxTools(server);
-  registerScriptTool(server, () => seen.get(SCRIPT));
+  registerScriptTool(server, () => seen.get(SCRIPT), () => Boolean(team.running(id)?.work.said?.length));
   registerSpokenLineTool(server, (filmId, plan) => offerTeamLine(filmId, id, plan));
   server.registerTool(
     "aideos_ask_owner",

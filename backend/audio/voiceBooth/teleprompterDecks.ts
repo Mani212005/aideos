@@ -1,32 +1,29 @@
 /**
- * File Description: Splits what a script says into the lines the Voice Booth shows for reading, for the film and for a Short of it. Drawing notes and on-screen words are never among them.
- * Inputs and outputs: Raw or tagged screenplay text -> Long and Short single-breath teleprompter decks with plain-English delivery cues.
+ * File Description: Splits what a script says into the lines the Voice Booth shows for reading, for the film and for a Short of it. Drawing notes, on-screen words and stage directions are never among them, and unclear lines are returned separately so none are lost silently.
+ * Inputs and outputs: Raw or tagged screenplay text (and optional film-specific Short lines) -> Long and Short single-breath teleprompter decks, unclear lines and timing summary.
  * Used by: editor/src/components/VoiceBoothModal.tsx, backend/preview/voiceBoothRoutes.ts, and backend/voiceBoothRoutes.test.ts.
  */
 
-import { extractSpokenBlocks } from "../../scriptIntake";
-
-/** Plain-English delivery cue displayed above each teleprompter line. */
-export type DeliveryCue =
-  | "CURIOUS - LEAN IN"
-  | "CONVERSATIONAL"
-  | "SHORT PAUSE"
-  | "EMPHASIZE"
-  | "PUNCHLINE";
+import { extractSpokenWithSkipped, type SkippedSpokenLine } from "../../scriptIntake";
 
 /** Single-breath line inside a Voice Booth teleprompter deck. */
 export interface TeleprompterLine {
   id: string;
   text: string;
-  cue: DeliveryCue;
   wordCount: number;
   estimatedSec: number;
 }
 
-/** Complete Long + Short teleprompter decks and timing summary. */
+/** Complete Long + Short teleprompter decks, unclear lines and timing summary. */
 export interface VoiceBoothDecks {
   longDeck: TeleprompterLine[];
   shortDeck: TeleprompterLine[];
+  /** Indices into longDeck chosen automatically for the Short (empty when the Short uses its own script). */
+  shortIndices: number[];
+  /** Lines omitted because it was unclear whether they should be read aloud. */
+  notReadAloud: SkippedSpokenLine[];
+  /** Spoken blocks in document order, used to restore an unclear line at its original place. */
+  spokenBlocks: string[];
   stats: {
     longWordCount: number;
     shortWordCount: number;
@@ -79,41 +76,37 @@ function splitIntoBreathChunks(paragraph: string): string[] {
   return chunks;
 }
 
-// Assigns a plain-English delivery cue based on line position, punctuation, and rhetorical contrast.
-function pickDeliveryCue(text: string, index: number, total: number): DeliveryCue {
-  if (index === 0) return "CURIOUS - LEAN IN";
-  if (index === total - 1) return "PUNCHLINE";
-  if (text.endsWith("?")) return "CURIOUS - LEAN IN";
-  if (text.endsWith("!") || /\b(never|actually|not what|secret|impossible|wrong|twist|instead)\b/i.test(text)) {
-    return "EMPHASIZE";
-  }
-  if (/^(but|so|now|then|yet|wait)\b/i.test(text) || text.split(/\s+/).length <= 6) {
-    return "SHORT PAUSE";
-  }
-  return "CONVERSATIONAL";
-}
-
-// Converts raw text chunks into timed TeleprompterLine records with cues.
-function buildDeck(chunks: string[], prefix: "long" | "short"): TeleprompterLine[] {
+/** Converts spoken paragraphs or lines into timed single-breath TeleprompterLine records. */
+function buildDeck(paragraphs: readonly string[], prefix: "long" | "short"): TeleprompterLine[] {
+  const chunks = paragraphs.flatMap(splitIntoBreathChunks);
   return chunks.map((text, index) => {
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     const estimatedSec = Number(((wordCount / SPEAKING_WPM) * 60).toFixed(1));
     return {
       id: `${prefix}-${index + 1}`,
       text,
-      cue: pickDeliveryCue(text, index, chunks.length),
       wordCount,
       estimatedSec,
     };
   });
 }
 
-// Selects a tight, high-impact Short Reel deck (~45-60s target) preserving hook, key beats, and punchline.
-function condenseToShortDeck(longChunks: string[]): string[] {
+/** Computes word count, line count and estimated reading time for a deck. */
+function deckTiming(deck: readonly TeleprompterLine[]): { wordCount: number; lineCount: number; estimatedSec: number } {
+  const wordCount = deck.reduce((sum, l) => sum + l.wordCount, 0);
+  return {
+    wordCount,
+    lineCount: deck.length,
+    estimatedSec: Number(((wordCount / SPEAKING_WPM) * 60).toFixed(1)),
+  };
+}
+
+/** Selects the indices of a tight, high-impact Short deck (~45-60s target) preserving hook, key beats, and closing line. */
+function condenseShortIndices(longChunks: readonly string[]): number[] {
   const maxShortWords = 140;
   const totalWords = longChunks.reduce((sum, line) => sum + line.split(/\s+/).filter(Boolean).length, 0);
   if (totalWords <= maxShortWords || longChunks.length <= 6) {
-    return [...longChunks];
+    return longChunks.map((_, idx) => idx);
   }
 
   const pickedIndices = new Set<number>([0, longChunks.length - 1]);
@@ -141,31 +134,46 @@ function condenseToShortDeck(longChunks: string[]): string[] {
     }
   }
 
-  return [...pickedIndices].sort((a, b) => a - b).map((idx) => longChunks[idx]);
+  return [...pickedIndices].sort((a, b) => a - b);
 }
 
-// Splits what a raw or tagged screenplay says, never its drawing notes or on-screen words, into Long and Short cue-tagged single-breath teleprompter decks.
-export function splitScriptIntoDecks(rawScript: string): VoiceBoothDecks {
-  const spokenParagraphs = extractSpokenBlocks(rawScript);
-  const longChunks = spokenParagraphs.flatMap(splitIntoBreathChunks);
-  const shortChunks = condenseToShortDeck(longChunks);
+/** Builds VoiceBoothDecks from already-extracted spoken blocks (plus optional film Short lines and unclear lines). */
+function decksFromSpokenBlocks(
+  spokenBlocks: readonly string[],
+  options: { notReadAloud?: SkippedSpokenLine[]; shortScriptLines?: readonly string[] } = {},
+): VoiceBoothDecks {
+  const longDeck = buildDeck(spokenBlocks, "long");
+  const hasOwnShort = Boolean(options.shortScriptLines && options.shortScriptLines.length > 0);
+  const shortIndices = hasOwnShort ? [] : condenseShortIndices(longDeck.map((line) => line.text));
+  const shortDeck = hasOwnShort
+    ? buildDeck(options.shortScriptLines!, "short")
+    : shortIndices.map((idx, pos) => ({ ...longDeck[idx], id: `short-${pos + 1}` }));
 
-  const longDeck = buildDeck(longChunks, "long");
-  const shortDeck = buildDeck(shortChunks, "short");
-
-  const longWordCount = longDeck.reduce((sum, l) => sum + l.wordCount, 0);
-  const shortWordCount = shortDeck.reduce((sum, l) => sum + l.wordCount, 0);
+  const longStats = deckTiming(longDeck);
+  const shortStats = deckTiming(shortDeck);
 
   return {
     longDeck,
     shortDeck,
+    shortIndices,
+    notReadAloud: options.notReadAloud ?? [],
+    spokenBlocks: [...spokenBlocks],
     stats: {
-      longWordCount,
-      shortWordCount,
-      longLineCount: longDeck.length,
-      shortLineCount: shortDeck.length,
-      estimatedLongSec: Number(((longWordCount / SPEAKING_WPM) * 60).toFixed(1)),
-      estimatedShortSec: Number(((shortWordCount / SPEAKING_WPM) * 60).toFixed(1)),
+      longWordCount: longStats.wordCount,
+      shortWordCount: shortStats.wordCount,
+      longLineCount: longStats.lineCount,
+      shortLineCount: shortStats.lineCount,
+      estimatedLongSec: longStats.estimatedSec,
+      estimatedShortSec: shortStats.estimatedSec,
     },
   };
+}
+
+/** Splits what a raw or tagged screenplay says, never its drawing notes, on-screen words or stage directions, into Long and Short single-breath teleprompter decks. */
+export function splitScriptIntoDecks(
+  rawScript: string,
+  options: { shortScriptLines?: readonly string[] } = {},
+): VoiceBoothDecks {
+  const { spoken, skipped } = extractSpokenWithSkipped(rawScript);
+  return decksFromSpokenBlocks(spoken, { notReadAloud: skipped, shortScriptLines: options.shortScriptLines });
 }

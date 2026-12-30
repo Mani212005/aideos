@@ -23,15 +23,15 @@ import { AgentSheet } from "./components/shell/AgentSheet";
 import { FishTank } from "./components/team/FishTank";
 import { FilmChat } from "./components/chat/FilmChat";
 import { formatTimecode } from "./utils/time";
-import { VoiceBoothModal } from "./components/VoiceBoothModal";
 import { ScriptStage } from "./screens/ScriptStage";
+import type { PaperScriptUndo } from "./components/paper/usePaperScripts";
 import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
 import { useFilmComments } from "./state/useFilmComments";
 import { useStudioMakers } from "./state/useStudioMakers";
-import { openFrontPage, useBoothLink, useStudioView, type View } from "./state/useStudioNavigation";
+import { openFrontPage, useStudioView, type View } from "./state/useStudioNavigation";
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { WordsPage } from "./components/team/WordsPage";
@@ -45,8 +45,9 @@ import { previewAccent, withAccent } from "../../src/projectTheme";
  */
 const bundledFilmIds: string[] = [PLACEHOLDER_FILM.id];
 
-/** What the script page puts into the chat once the scenes are built. */
+/** What the script page puts into the chat once the scenes are built or when Short lines changed. */
 const DESIGN_REQUEST = "The scenes are built. Please design them.";
+const SHORT_DESIGN_REQUEST = "The Short script and voice were updated. Please design scenes for the Short's changed lines.";
 
 const HostedStudio = lazy(() => import("./screens/HostedStudio.tsx"));
 
@@ -79,10 +80,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const readOnly = local !== true;
   const stageRef = useRef(stage);
   stageRef.current = stage;
-  const closeBoothForRef = useRef<(deletedId: string) => void>(() => {});
   const onActiveFilmRemoved = useCallback(
-    (deletedId: string, replacement: Film | null) => {
-      closeBoothForRef.current(deletedId);
+    (_deletedId: string, replacement: Film | null) => {
       if (stageRef.current === "films") return;
       if (replacement) {
         setStage(filmHasTiming(replacement) ? "cut" : "script");
@@ -94,11 +93,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   );
   const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly, onActiveFilmRemoved);
   const { film, commit, notify } = project;
-
-  const { boothFilm, setBoothFilm, openBooth } = useBoothLink(film.id);
-  closeBoothForRef.current = (deletedId: string) => {
-    if (boothFilm === deletedId) setBoothFilm(null);
-  };
+  const [scriptUndo, setScriptUndo] = useState<PaperScriptUndo | null>(null);
+  const openRecord = useCallback(() => setStage("script"), [setStage]);
 
   // If the Studio loaded with zero films while pointed at a film stage, land cleanly on the empty start page.
   useEffect(() => {
@@ -121,17 +117,33 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const handleReject = useCallback((message: string) => notify("warn", message), [notify]);
 
   const timelineApi = useLayeredTimeline({ film, commit, onReject: handleReject });
+  const filmShortOnly = film.production?.formats?.length === 1
+    ? film.production.formats[0] === "reel"
+    : film.soundtrack?.defaultScore?.format === "reel";
+  const longReady = filmHasTiming(film);
+  const hasOwnShort = Boolean(project.reelFilm && filmHasTiming(project.reelFilm));
+  const shortReady = filmShortOnly
+    ? (longReady || hasOwnShort)
+    : hasOwnShort
+      ? true
+      : longReady && !project.longOwnVoice;
   const {
     shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
     currentFrame, isPlaying, preview, deliveredFrames,
     seekFrame, showScene, lookAt, watchFrom, scene, selection, atSec,
   } = useStudioPlayback({
     film,
+    reelFilm: hasOwnShort ? project.reelFilm : null,
+    longReady,
+    shortReady,
     durationFrames: project.durationFrames,
     clips: timelineApi.layered.clips,
     stage,
     setStage,
   });
+  const activeFormatReady = format === "long" ? longReady : shortReady;
+  const otherFormatReady = format === "long" ? shortReady : longReady;
+  const activeRenderFilm = format === "reel" && hasOwnShort ? project.reelFilm! : timelineApi.renderFilm;
 
   const accent = previewAccent(film);
 
@@ -161,8 +173,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const { name, seat, trouble, wish } = maker;
   const undo = useUndo(project, chat, team, readOnly);
   useStudioShortcuts({
-    filmId: film.id,
-    boothFilm,
     isLoading: project.isLoading,
     readOnly,
     stage,
@@ -178,7 +188,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  const made = filmHasTiming(film);
+  const made = longReady || shortReady;
+  const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
 
   /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
@@ -200,6 +211,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
           <StudioHeader
             project={project}
             undo={undo}
+            scriptUndo={scriptUndo}
             stage={stage}
             readOnly={readOnly}
             format={format}
@@ -229,7 +241,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
           ) : null}
 
           {inFilm && !project.isLoading && (stage !== "cut" || (!made && !wish)) ? (
-            <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} onVoice={openBooth} />
+            <StudioPath stage={stage} made={made} working={Boolean(chat.working)} needsAttention={!project.validation.ok} readOnly={readOnly} onOpen={setStage} />
           ) : null}
 
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -257,7 +269,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 onUndoWork={undo.askWork}
                 onWords={() => setStage("cut")}
                 onExport={() => setStage("review")}
-                onRecord={openBooth}
+                onRecord={openRecord}
                 onClose={() => showChat(false)}
               />
             ) : null}
@@ -289,9 +301,25 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 ) : (
                   <>
                     {stage === "script" && (
-                      <ScriptStage film={film} commit={commit} onGoToCut={() => setStage("cut")}
+                      <ScriptStage
+                        film={film}
+                        reelFilm={project.reelFilm}
+                        shortOnly={shortOnly}
+                        bothShapes={bothShapes}
+                        initialShape={format}
+                        teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
+                        commit={commit}
+                        onRefreshFilm={project.refreshFilm}
+                        onGoToCut={() => setStage("cut")}
+                        onSelectFormat={selectFormat}
                         designer={maker.hasMaker ? name : null}
-                        onAskForDesign={() => { setReadyWords(DESIGN_REQUEST); showChat(true); }} />
+                        onAskForDesign={(shape) => {
+                          setReadyWords(shape === "reel" ? SHORT_DESIGN_REQUEST : DESIGN_REQUEST);
+                          showChat(true);
+                        }}
+                        onNotify={notify}
+                        onUndoHandle={setScriptUndo}
+                      />
                     )}
                     {stage === "look" && (
                       <LookStage
@@ -305,11 +333,15 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                       />
                     )}
                     {stage === "cut" && wish && waitingScript ? (
-                      <WordsPage key={film.id} film={film} script={waitingScript} chatOpen={chatShown} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openBooth} />
+                      <WordsPage key={film.id} film={film} script={waitingScript} chatOpen={chatShown} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openRecord} />
                     ) : null}
                     {stage === "cut" && !waitingScript && (
                       <EditStage
                         film={film}
+                        reelFilm={hasOwnShort ? project.reelFilm : null}
+                        formatReady={activeFormatReady}
+                        otherFormatReady={otherFormatReady}
+                        onSelectFormat={selectFormat}
                         project={project}
                         api={timelineApi}
                         format={format}
@@ -322,7 +354,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onSelectionChange={setSelectedClipIds}
                         onReject={handleReject}
                         onGoTo={setStage}
-                        onRecord={openBooth}
+                        onRecord={openRecord}
                         changed={changed}
                         atWork={atWork}
                         teamMakes={wish !== null}
@@ -357,14 +389,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     )}
                     {stage === "review" && (
                       <CheckStage
-                        film={film}
-                        renderFilm={timelineApi.renderFilm}
+                        film={format === "reel" && hasOwnShort ? project.reelFilm! : film}
+                        renderFilm={activeRenderFilm}
                         format={format}
+                        formatReady={activeFormatReady}
                         durationInFrames={deliveredFrames}
                         validation={project.validation}
                         hasVisibleVisuals={timelineApi.hasVisibleVisuals}
                         exportJob={exportJob}
                         onGoTo={setStage}
+                        onRecord={openRecord}
                       />
                     )}
                   </>
@@ -372,18 +406,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
               </main>
             </div>
           </div>
-
-          <VoiceBoothModal
-            key={film.id}
-            open={boothFilm === film.id && !project.isLoading && !readOnly}
-            shortOnly={shortOnly}
-            withShort={made && !shortOnly && film.production?.formats?.length !== 1}
-            filmId={film.id}
-            filmTitle={film.title}
-            teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
-            onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
-            onNotify={notify}
-          />
 
           {tank || firstStart ? (
             <FishTank
@@ -416,10 +438,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
           <UndoWindow undo={undo} />
 
           <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
-
-          <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
         </div>
       </fieldset>
+      <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
     </FilmSaveContext.Provider>
     </StudioReadOnly.Provider>
   );

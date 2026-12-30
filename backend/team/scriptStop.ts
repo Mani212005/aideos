@@ -8,6 +8,7 @@ import { recordedTakes } from "../audio/voiceBooth/recordedTakes";
 import { readScriptText } from "../narrationLog";
 import { linesToRecord, ownVoiceState } from "../ownVoice";
 import { packageDir, readPackageFilm } from "../pipeline/filmStore";
+import { readReelFilm } from "../reelCut/store";
 import { isDesigned } from "../scriptToFilm";
 import { hasVoice, unspokenLines } from "../spokenLine";
 import { scriptLines } from "../storyScript";
@@ -36,8 +37,10 @@ export function scriptStop(filmId: string): ScriptStop {
   // Without a film there is only an idea, and a film that asked for no voice waits for none.
   if (!film || film.production?.voice === "off") return { rev, needs: "nothing", hasDesign, spoken: false };
   const waiting = recordedTakes(pkgDir), takes = waiting.length ? { takes: waiting } : {};
+  const shortRecorded = ownVoiceState(pkgDir, "short") !== null && Boolean(readReelFilm(filmId)?.voiceover?.src);
   const voiced = hasVoice(filmId), unspoken = voiced ? unspokenLines(filmId) : [], spoken = voiced && unspoken.length === 0;
-  if (ownVoiceState(pkgDir) || film.production?.narrator === "owner") {
+  if (ownVoiceState(pkgDir) || ownVoiceState(pkgDir, "short") || film.production?.narrator === "owner") {
+    if (shortRecorded) return { rev, needs: "nothing", hasDesign, spoken: true };
     const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
     if (spoken && lines.length === 0) return { rev, needs: "nothing", hasDesign, spoken };
     return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes };

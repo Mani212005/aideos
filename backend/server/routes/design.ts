@@ -9,9 +9,10 @@ import { z } from "zod";
 import { deliverReel } from "../../reelCut/writer";
 import { loadReelContext, readStudioReelInputs, reelPackageDir } from "../../reelCut/brief";
 import { checkReelCut } from "../../reelCut/check";
-import { reelBudgetFor, reelSourceFingerprint } from "../../reelCut/store";
+import { hasOwnShortFilm, reelBudgetFor, reelSourceFingerprint } from "../../reelCut/store";
 import { REEL_MAX_SEC, reelCutSchema } from "../../reelCut/schema";
 import { deliveryTimeline, fitsReel, reelIsLongFilm } from "../../../src/dl/delivery";
+import { filmHasTiming } from "../../../src/dl/productionControls";
 import { rebuildStudioSoundtrack, studioSoundtrackRequestSchema } from "../../designSpec/soundtrackStudio";
 import fs from "node:fs";
 import path from "node:path";
@@ -91,11 +92,14 @@ export function handleReelRoute(req: IncomingMessage, res: ServerResponse, url: 
       const writable = path.resolve(pkg).startsWith(`${path.resolve(videosDir)}${path.sep}`);
       const reelFilmPath = reelFilmFilePath(pkg);
       const { status, cut } = readStudioReelInputs(slug);
-      const identity = fitsReel(film) && !film.soundtrack?.defaultScore;
+      const ownShort = hasOwnShortFilm(pkg, slug);
+      const identity = filmHasTiming(film) && !ownShort && fitsReel(film) && !film.soundtrack?.defaultScore;
       const current = status?.state === 'passed' && 'fingerprint' in status && status.fingerprint === reelSourceFingerprint(slug);
       // The reel's shorter end card moves the music, so cuts on the beat are timed for each format.
-      const previewFilm = reelIsLongFilm(film) ? film : current && fs.existsSync(reelFilmPath)
-        ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
+      const previewFilm = filmHasTiming(film) && !ownShort && reelIsLongFilm(film)
+        ? film
+        : (current || ownShort) && fs.existsSync(reelFilmPath)
+          ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
       const report = identity ? null : checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film));
       const durationSec = previewFilm
         ? deliveryTimeline(previewFilm, 'reel').totalFrames / previewFilm.fps

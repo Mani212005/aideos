@@ -3,12 +3,15 @@
  * Inputs and outputs: a film, the film without anybody's edits, the narration's lines, scene lengths and total length, and the voice settings -> the film timed to that narration, or the reason why it stays as it is.
  * Used by: backend/server/routes/voiceover.ts (api/generate-voiceover), backend/preview/voiceBoothRoutes.ts.
  */
-import { minFilmSecAt, NARRATION_RATE } from "../src/dl/pacingProfile";
-import { filmSchema, type Film } from "../src/dl/schema";
+import { HOUSE_PACE, minFilmSecAt, NARRATION_RATE } from "../src/dl/pacingProfile";
+import { filmCaptionsOff } from "../src/dl/productionControls";
+import { filmSchema, filmUnderFloorMessage, type Film } from "../src/dl/schema";
 import { stripSpokenMarkup } from "../src/dl/spokenMarkup";
 import { withoutBeatTiming } from "./beatTiming/record";
 import { shotDurationsOnMillisecondGrid } from "./pcm";
 import { packageDir, readStoredFilm, readUneditedFilm } from "./pipeline/filmStore";
+import { snapshotShort } from "./reelCut/shortUndo";
+import { readStoredReel, readUneditedReel, writeReelFilm } from "./reelCut/store";
 import { writeFilm } from "./server/studioFilms";
 import { keepVoiceVersion } from "./voiceVersions";
 
@@ -82,6 +85,35 @@ export function giveVoice(filmId: string, spine: NarrationSpine, voiceover: Para
   const written = writeFilm(filmId, film, { owner: false, baseRev: stored.rev, uneditedFilm });
   keepVoiceVersion(packageDir(filmId), written.film);
   return written;
+}
+
+/**
+ * Times an existing Short (reel/film.json) to its new narration via the same retimeFilm path the wide film uses,
+ * preserving scene, design, camera, soundtrack, look, non-voiceover audio clips and reel/cut.json, and keeping a
+ * snapshot for Undo. Returns null when the film has no reel/film.json yet.
+ */
+export function giveShortVoice(
+  filmId: string,
+  spine: NarrationSpine,
+  voiceover: Parameters<typeof retimeFilm>[2],
+  options: { captions?: Film["captions"] } = {},
+): Film | null {
+  const stored = readStoredReel(filmId);
+  if (!stored) return null;
+  const pkgDir = packageDir(filmId);
+  const { film: retimed, uneditedFilm } = retimeFilm(stored.film, spine, voiceover, readUneditedReel(filmId));
+  const nonVoiceClips = stored.film.audioClips?.filter((clip) => clip.channel !== "voiceover");
+  let next: Film = {
+    ...retimed,
+    ...(nonVoiceClips && nonVoiceClips.length > 0 ? { audioClips: nonVoiceClips } : {}),
+    captions: filmCaptionsOff(stored.film) ? "off" : (options.captions ?? stored.film.captions),
+  };
+  const checked = filmSchema.safeParse(next);
+  if (!checked.success && checked.error.issues.every((issue) => issue.message === filmUnderFloorMessage(HOUSE_PACE.minFilmSec))) {
+    next = { ...next, production: { ...next.production, tempo: "free" } };
+  }
+  snapshotShort(pkgDir);
+  return writeReelFilm(filmId, next, { baseRev: stored.rev, ...(uneditedFilm ? { unedited: uneditedFilm } : {}) });
 }
 
 /** Refuses a narration that a film cannot be timed to. Asked before the old voice is replaced, so film and voice stay together as they were. */

@@ -25,8 +25,10 @@ interface UseFilmStreamInput {
   filmRef: RefObject<Film>;
   dispatchSync: (event: SyncEvent<Film>) => Transition<Film>;
   retryFailedSave: () => void;
+  onAuxState?: (aux: { reelFilm: Film | null; longOwnVoice: boolean }) => void;
+  getListEpoch: () => number;
   onFilmListChanged: (change: FilmListChangePayload) => void;
-  onFilmListSynced: (ids: string[]) => void;
+  onFilmListSynced: (ids: string[], expectedEpoch: number) => void;
 }
 
 /** Subscribes to live film_updated and films_changed SSE events and refreshes on every reconnect. */
@@ -36,9 +38,13 @@ export function useFilmStream({
   filmRef,
   dispatchSync,
   retryFailedSave,
+  onAuxState,
+  getListEpoch,
   onFilmListChanged,
   onFilmListSynced,
 }: UseFilmStreamInput): void {
+  const getListEpochRef = useRef(getListEpoch);
+  getListEpochRef.current = getListEpoch;
   const onListChangedRef = useRef(onFilmListChanged);
   onListChangedRef.current = onFilmListChanged;
   const onListSyncedRef = useRef(onFilmListSynced);
@@ -73,14 +79,18 @@ export function useFilmStream({
         eventSource = es;
 
         es.addEventListener("connected", () => {
+          const epoch = getListEpochRef.current();
           void fetchFilmList().then((ids) => {
             if (!isMounted || !ids) return;
-            onListSyncedRef.current(ids);
+            onListSyncedRef.current(ids, epoch);
             // On entry or when all films are deleted the temporary film has no package to refresh.
             if (filmRef.current === initialFilm || !ids.includes(activeId)) return;
             void fetchFilm(activeId)
               .then((remote) => {
-                if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
+                if (remote) {
+                  deliver(remote.rev, remote.order, parseFilm(remote.film));
+                  if (isMounted) onAuxState?.({ reelFilm: remote.reelFilm, longOwnVoice: remote.longOwnVoice });
+                }
                 if (isMounted) retryFailedSave();
               })
               .catch((error) => {
@@ -135,5 +145,5 @@ export function useFilmStream({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, filmId, filmRef, initialFilm, retryFailedSave]);
+  }, [dispatchSync, filmId, filmRef, initialFilm, onAuxState, retryFailedSave]);
 }
