@@ -32,6 +32,7 @@ import { checkCues } from "./cues";
 import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { emitters, particles, transitions } from "./effects";
 import { grids, stage } from "./stage";
+import { svg, checkSvg, svgCells, checkTrackTails } from "./svg";
 import { raster, rasterCells, checkRaster } from "./raster";
 import { windows } from "./cuts";
 import { buildPicture } from "./design";
@@ -126,6 +127,7 @@ const effects: Picture[] = [false, true].flatMap(design => {
 });
 
 const pictures: Picture[] = [
+  { slug: "code-cards", key: "film.scene.props[].animation.clips[].origin", change: svg, frame: () => 28 },
   ...placements, ...sizes, ...effects,
   ...stagePictures, ...gridPictures,
   { key: "film.scene.props[].animation", slug: "code-cards", change: raster, frame: () => 28 },
@@ -198,6 +200,7 @@ async function main() {
     if (preview) report.checkCompatibility(root);
     else console.log("IR diagnostic only. Drawing and compatibility remain unproved.");
     report.checkFixtures(root);
+    const failures = checkTrackTails();
     for (const key of [...checkRules(), ...checkLocks(), ...checkUndo(root), ...await checkBeatReport(), ...checkCues(root), ...await checkClaims()]) report.proved(key);
     if (preview) for (const key of await checkCinema(root)) report.proved(key);
     for (const proof of pictures) {
@@ -230,7 +233,8 @@ async function main() {
         const film = readFilm(slug)!;
         const ir = emitFilmIr(film, format).ir;
         report.emitted(ir);
-        if (proof.transition) proof.transition.check(ir, on);
+        if (proof.change === svg) checkSvg(ir, next);
+        else if (proof.transition) proof.transition.check(ir, on);
         else if (proof.change === particles) assert.deepEqual(ir.particles, emitters.map(e => on ? e.after : e.before), key);
         else if (proof.change === raster) checkRaster(ir, on);
         else if (proof.grid) {
@@ -306,13 +310,13 @@ async function main() {
           report.proved(name);
         }
       }
-      if (proof.change === raster) {
-        for (const cell of rasterCells) {
+      if (proof.change === raster || proof.change === svg) {
+        for (const cell of proof.change === raster ? rasterCells : svgCells) {
           const name = "film.scene.props[]." + cell.key;
           checkRegion(pair[0][0], pair[1][0], cell.x - 39, cell.y - 17, 78, 34, name);
-          if (!cell.key.startsWith("tracks")) report.proved(name);
+          if (!cell.key.includes("trackId=")) report.proved(name);
         }
-        for (const field of ["tracks", "tracks[].trackId", "tracks[].keyframes", "animation.clips", "animation.clips[].property", "animation.clips[].easing"]) {
+        if (proof.change === raster) for (const field of ["tracks", "tracks[].trackId", "tracks[].keyframes", "animation.clips", "animation.clips[].property", "animation.clips[].easing"]) {
           report.proved("film.scene.props[]." + field);
         }
       }
@@ -351,7 +355,7 @@ async function main() {
         }
       }
     }
-    report.finish();
+    report.finish(failures);
   } finally {
     preview?.close();
     fs.rmSync(root, { recursive: true, force: true });

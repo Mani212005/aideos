@@ -89,10 +89,11 @@ export function coverage() {
         }
       }
     },
-    finish() {
+    finish(failures: Error[]) {
       console.log("Missing by family", missingFamilies(pending));
       console.log("Unemitted by family", missingFamilies(engine));
       const missing = [
+        ...failures.map(error => error.message),
         ...[...pending].map(k => `Missing input proof: ${k}`),
         ...[...engine].map(k => `No film emitted: ${k}`),
         ...[...retired].map(k => `Missing compatibility read: ${k}`),
