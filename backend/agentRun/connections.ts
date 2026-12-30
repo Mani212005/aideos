@@ -282,6 +282,11 @@ export class ConnectionManager {
     return this.config.claudeAuthMode ?? "plan";
   }
 
+  /** Probed models already cached for one maker, without starting any background probe. */
+  cachedModels(id: AgentId): ConnectionModel[] {
+    return this.cache.get(id)?.models ?? [];
+  }
+
   // Builds a Connection object from a ProbeResult and current sign-in flag.
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);

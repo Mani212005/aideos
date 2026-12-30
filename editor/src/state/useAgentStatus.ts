@@ -6,7 +6,7 @@
 
 import { CONNECTION_LABEL, type RunnerStatus } from "../../../backend/agentRun/connectionTypes";
 import type { Seat } from "../../../backend/team/types";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NotRunningError, jsonInit, send } from "./ask";
 
 /** What /api/agent reports: the runner's status and whether this Studio runs on the owner's own computer. */
@@ -31,13 +31,22 @@ export interface AgentStatusApi {
 /** Reads the agent status every 2 s while `watching` or while a task runs, else every 15 s. */
 export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean | null) => void): AgentStatusApi {
   const [status, setStatus] = useState<AgentStatus | null>(null);
+  // A background GET poll must never overwrite or outrank an in-flight or newer PUT /api/agent choice.
+  const writeSeqRef = useRef(0);
+  const writingRef = useRef(0);
+  const readSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    if (writingRef.current > 0) return;
+    const seenWrite = writeSeqRef.current;
+    const readTurn = ++readSeqRef.current;
     try {
       const next = await readStatus();
+      if (writingRef.current > 0 || seenWrite !== writeSeqRef.current || readTurn !== readSeqRef.current) return;
       setStatus(next);
       onLocalChange(next.local === true);
     } catch {
+      if (writingRef.current > 0 || seenWrite !== writeSeqRef.current || readTurn !== readSeqRef.current) return;
       setStatus(null);
       onLocalChange(null);
     }
@@ -51,11 +60,16 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
   }, [refresh, watching, running]);
 
   const choose = useCallback(async (seat: Seat): Promise<string | null> => {
+    const myWrite = ++writeSeqRef.current;
+    writingRef.current += 1;
     try {
-      setStatus(await send<AgentStatus>("/api/agent", jsonInit("PUT", seat)));
+      const next = await send<AgentStatus>("/api/agent", jsonInit("PUT", seat));
+      if (myWrite === writeSeqRef.current) setStatus(next);
       return null;
     } catch (error) {
       return error instanceof NotRunningError ? "The Studio is not running, so nothing was changed." : error instanceof Error ? error.message : String(error);
+    } finally {
+      writingRef.current -= 1;
     }
   }, []);
   return { status, refresh, choose };

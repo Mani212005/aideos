@@ -14,6 +14,8 @@ export interface ConnectionModel {
   name: string;
   /** The thinking levels this model offers, from little to much; empty when it offers none. */
   efforts: string[];
+  /** The thinking level this model uses when nobody picks one, when reported by the maker or its official docs. */
+  defaultEffort?: string;
   /** The model the maker takes when nobody picks one. */
   usual?: true;
   /** A model the maker keeps for those who still want it, behind its current ones. */
@@ -23,9 +25,83 @@ export interface ConnectionModel {
 /** The model id some makers list for their own choice. */
 export const MAKERS_OWN = "default";
 
+/** Canonical thinking level order from least to most, used for sorting and nearest-level matching. */
+export const EFFORT_ORDER: readonly string[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
+// Finds the model entry a seat points to, or the maker's usual model when no model id was picked.
+function modelEntryFor(models: readonly ConnectionModel[], model?: string): ConnectionModel | undefined {
+  return models.find((one) => (model ? one.id === model : one.usual || one.id === MAKERS_OWN));
+}
+
 /** The thinking levels a choice offers: those of the model, or of the maker's usual one when nobody picked one. */
-export function effortsFor(models: ConnectionModel[], model?: string): string[] {
-  return models.find((one) => (model ? one.id === model : one.usual || one.id === MAKERS_OWN))?.efforts ?? [];
+export function effortsFor(models: readonly ConnectionModel[], model?: string): string[] {
+  return modelEntryFor(models, model)?.efforts ?? [];
+}
+
+/** The real thinking level a model uses when no effort was saved, or undefined when unknown. */
+export function defaultEffortFor(models: readonly ConnectionModel[], model?: string): string | undefined {
+  const entry = modelEntryFor(models, model);
+  return entry?.defaultEffort && entry.efforts.includes(entry.defaultEffort) ? entry.defaultEffort : undefined;
+}
+
+/**
+ * Resolves the thinking level to pass to a maker's driver so display and run never disagree.
+ * For Claude, an unset saved seat uses Anthropic's documented default from `models` explicitly.
+ * For ChatGPT and Gemini, the maker itself runs at its reported `defaultEffort`, so an unset saved seat stays unset.
+ */
+export function effortForRun(
+  agent: AgentId,
+  model: string | undefined,
+  effort: string | undefined,
+  models: readonly ConnectionModel[],
+): string | undefined {
+  if (effort) return effort;
+  return agent === "claude" ? defaultEffortFor(models, model) : undefined;
+}
+
+/**
+ * Default thinking level for a Claude Code model when no `--effort` is passed, from Anthropic's official documentation:
+ * https://code.claude.com/docs/en/model-config ("Adjust effort level", section 5 "The model's default effort"):
+ *   - medium: Fable 5.2+, Opus 5.5+, Sonnet 5.5+, Haiku 5.5+
+ *   - xhigh: Opus 4.7
+ *   - high: other models in the effort levels table (Fable 5/5.1, Opus 4.6/4.8/5, Sonnet 4.6/5)
+ * Returns undefined for models whose version is unknown or whose documented default is not in `efforts`.
+ */
+export function claudeDocumentedDefaultEffort(nameOrId: string, efforts: readonly string[]): string | undefined {
+  if (efforts.length === 0) return undefined;
+  const match = /\b(opus|sonnet|haiku|fable)[\s-]+(\d+)(?:[.-](\d{1,2}))?(?!\d)/i.exec(nameOrId);
+  if (!match) return undefined;
+  const family = match[1].toLowerCase();
+  const major = Number(match[2]);
+  const minor = match[3] ? Number(match[3]) : 0;
+  const ver = major * 100 + minor;
+  let level: string | undefined;
+  if (family === "fable") level = ver >= 502 ? "medium" : ver >= 500 ? "high" : undefined;
+  else if (family === "opus") level = ver >= 505 ? "medium" : ver === 407 ? "xhigh" : ver >= 406 ? "high" : undefined;
+  else if (family === "sonnet") level = ver >= 505 ? "medium" : ver >= 406 ? "high" : undefined;
+  else if (family === "haiku") level = ver >= 505 ? "medium" : undefined;
+  return level && efforts.includes(level) ? level : undefined;
+}
+
+/** Picks the nearest level in `efforts` to `target`, preferring the higher level on a tie so switching never silently lowers effort. */
+export function nearestEffort(efforts: readonly string[], target: string): string | undefined {
+  if (efforts.length === 0) return undefined;
+  if (efforts.includes(target)) return target;
+  const want = EFFORT_ORDER.indexOf(target);
+  if (want < 0) return efforts[Math.floor((efforts.length - 1) / 2)];
+  let best = efforts[0];
+  let bestDist = Infinity;
+  let bestOrder = -1;
+  for (const candidate of efforts) {
+    const order = EFFORT_ORDER.indexOf(candidate);
+    const dist = order < 0 ? Infinity : Math.abs(order - want);
+    if (dist < bestDist || (dist === bestDist && order > bestOrder)) {
+      best = candidate;
+      bestDist = dist;
+      bestOrder = order;
+    }
+  }
+  return best;
 }
 
 export interface ConnectionAllowance {

@@ -6,10 +6,11 @@
 
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
+import type { Connection } from "../../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../../../../backend/team/types";
 import type { Film } from "../../../../src/dl/schema";
 import { startFilm } from "../../state/startFilm";
-import { SeatPicker, type SeatPickerProps } from "../team/SeatPicker";
-import { WhoPicker, type Who } from "../team/WhoPicker";
+import { TeamButton, type Who } from "../team/TeamButton";
 import { Button, Note, Spinner, Textarea } from "../ui";
 import { VisionForm, finishedVision, type VisionDraft } from "./VisionForm";
 
@@ -18,19 +19,23 @@ export interface StartBoxProps {
   filmIds: readonly string[];
   /** The one agent by name, or null when nobody is connected and the owner starts by hand. */
   agent: string | null;
-  /** The one agent with its model and thinking level; a change answers with why it was not taken. */
-  one: (Omit<SeatPickerProps, "onChange" | "below"> & { onSeat: (seat: SeatPickerProps["seat"]) => Promise<string | null> }) | null;
+  /** Whether a new film starts with the team or one agent. */
+  who: Who;
+  /** The current single-agent seat, shown on the team button in One agent mode. */
+  seat: Seat | null;
+  /** Why the seated maker cannot work now, if anything. */
+  trouble: string | null;
+  connections: readonly Connection[];
   /** Called with the new film once the server has made it, and with the story when the team shall make it. */
   onStarted: (film: Film, forTeam: string | null) => Promise<boolean>;
-  /** Opens the window that says who does what. */
-  onTeam: () => void;
+  /** Opens the Fish Tank window. */
+  onOpenTeam: () => void;
 }
 
 /** The story field, the questions that follow it, and the Start button. */
-export function StartBox({ filmIds, agent, one, onStarted, onTeam }: StartBoxProps) {
+export function StartBox({ filmIds, agent, who, seat, trouble, connections, onStarted, onOpenTeam }: StartBoxProps) {
   const [story, setStory] = useState("");
   const [draft, setDraft] = useState<VisionDraft>({});
-  const [who, setWho] = useState<Who>("team");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,10 +80,11 @@ export function StartBox({ filmIds, agent, one, onStarted, onTeam }: StartBoxPro
       {hasStory ? <VisionForm draft={draft} onChange={setDraft} disabled={busy} /> : null}
       {error ? <Note tone="danger">{error}</Note> : null}
       <div className="flex items-center justify-end gap-3">
-        {agent ? <div className="mr-auto flex min-w-0 items-center gap-1">
-          <WhoPicker below who={who} name={agent} onWho={setWho} onTeam={onTeam} />
-          {who === "alone" && one ? <SeatPicker below seat={one.seat} trouble={one.trouble} connections={one.connections} onChange={(seat) => void one.onSeat(seat).then(setError)} onConnect={one.onConnect} /> : null}
-        </div> : null}
+        {agent ? (
+          <div className="mr-auto flex min-w-0 items-center">
+            <TeamButton who={who} seat={seat} trouble={trouble} connections={connections} onOpen={onOpenTeam} />
+          </div>
+        ) : null}
         {hasStory && !vision ? <p role="status" className="text-xs text-ink-mute">Pick a channel and a voice to start.</p> : null}
         <Button type="submit" tone="primary" size="lg" className="min-w-28" disabled={busy || !hasStory || !vision}>
           {busy ? <Spinner /> : <ArrowRight size={18} aria-hidden />}
