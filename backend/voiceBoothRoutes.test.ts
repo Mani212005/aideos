@@ -109,12 +109,96 @@ test("splitScriptIntoDecks strips screenplay tags, splits long lines into single
   assert.ok(decks.longDeck.length >= 8, "expected at least 8 single-breath long lines");
   assert.ok(decks.shortDeck.length >= 4, "expected non-empty short reel deck");
   assert.ok(decks.shortDeck.length <= decks.longDeck.length, "short deck should not exceed long deck");
-  assert.equal(decks.longDeck[0].cue, "CURIOUS - LEAN IN");
-  assert.equal(decks.longDeck[decks.longDeck.length - 1].cue, "PUNCHLINE");
   for (const line of decks.longDeck) {
     assert.ok(!line.text.includes("[VISUAL]") && !line.text.includes("[NARRATION]"));
     assert.ok(line.wordCount <= 16, `expected <= 16 words per breath, got ${line.wordCount}: "${line.text}"`);
   }
+});
+
+test("splitScriptIntoDecks strips parenthetical/bracket notes, keeps bold-labeled spoken lines and plain text beside Visual:, and lists unclear lines under notReadAloud", () => {
+  const withNotes = [
+    "(pause, look at camera)",
+    "A guard opens the gate [camera push 1.2x] and looks down the hall.",
+    "(Music swells)",
+    "(And nobody noticed until Tuesday.)",
+    "He locks the door behind him.",
+  ].join("\n");
+  const decks1 = splitScriptIntoDecks(withNotes);
+  assert.deepEqual(decks1.longDeck.map((l) => l.text), [
+    "A guard opens the gate and looks down the hall.",
+    "He locks the door behind him.",
+  ]);
+  assert.equal(decks1.notReadAloud.length, 1);
+  assert.equal(decks1.notReadAloud[0].text, "(And nobody noticed until Tuesday.)");
+
+  const boldLabels = [
+    "**Visual:** Close up on the door.",
+    "**Hook:** A guard pays his rent.",
+    "**Body:** Every month it climbs.",
+  ].join("\n");
+  assert.deepEqual(splitScriptIntoDecks(boldLabels).longDeck.map((l) => l.text), [
+    "A guard pays his rent.",
+    "Every month it climbs.",
+  ]);
+
+  const hybridVisual = [
+    "Visual: Wide shot of the harbour at dawn.",
+    "",
+    "A keeper climbs the tower.",
+    "Every ship sees the lamp.",
+  ].join("\n");
+  assert.deepEqual(splitScriptIntoDecks(hybridVisual).longDeck.map((l) => l.text), [
+    "A keeper climbs the tower.",
+    "Every ship sees the lamp.",
+  ]);
+});
+
+test("attaching only a Short take materializes reel/film.json and leaves the wide film without a voice", async () => {
+  const filmId = "voice-booth-short-only-attach-test";
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  const baseFilm = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "examples/hello-scene/film.json"), "utf8"));
+  delete baseFilm.voiceover;
+  baseFilm.id = filmId;
+  baseFilm.production = { formats: ["long", "reel"], music: "off", sfx: "off", cta: "off" };
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  fs.writeFileSync(path.join(pkg, "script.md"), "[NARRATION]\nHello world.\n\n[NARRATION]\nSecond line.\n");
+
+  const processed = await callRoute("POST", "/api/voice-booth/process", {
+    filmId,
+    takeKind: "short",
+    audioBase64: makeTestVoiceWav().toString("base64"),
+    mimeType: "audio/wav",
+  });
+  assert.equal(processed.status, 200);
+  const { takeId } = processed.body as VoiceBoothProcessResult;
+
+  const words = [
+    { word: "Hello", start: 0.3, end: 0.7 },
+    { word: "world.", start: 0.8, end: 1.2 },
+  ];
+  const attached = await attachVoiceBoothTake({
+    filmId,
+    takeId,
+    readScript: "[NARRATION]\nHello world.\n",
+    asSpoken: true,
+    align: () => words,
+  });
+  assert.equal(attached.takeKind, "short");
+  assert.equal(attached.attachedPath, "reel/voiceover.wav");
+  assert.equal(attached.captions.status, "retimed");
+  assert.equal(fs.existsSync(path.join(pkg, "voiceover.wav")), false, "wide film must stay without voiceover.wav");
+  const wideFilm = JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8"));
+  assert.equal(wideFilm.voiceover, undefined, "wide film.json must remain without voiceover");
+  const reelFilm = JSON.parse(fs.readFileSync(path.join(pkg, "reel", "film.json"), "utf8"));
+  assert.equal(reelFilm.voiceover?.src, `videos/${filmId}/reel/voiceover.wav`);
+
+  const linesRes = await callRoute("GET", `/api/voice-booth/lines?filmId=${filmId}`);
+  assert.equal(linesRes.status, 200);
+  const linesBody = linesRes.body as { voiced: boolean; shortVoiced: boolean };
+  assert.deepEqual([linesBody.voiced, linesBody.shortVoiced], [false, true]);
+  fs.rmSync(pkg, { recursive: true, force: true });
 });
 
 // The owner's wish (2026-12-27): "only [NARRATION] may be read". The Words job fills in the notes on the lines below their tags.

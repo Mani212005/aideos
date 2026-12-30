@@ -13,7 +13,7 @@ import { voiceBoothTakesDir } from "../audio/voiceBooth/attachedTake";
 import { type BoothChild } from "../audio/voiceBooth/childRun";
 import { followVoiceStatus, getReadyToFollow, hearVoice, stopFollowing } from "../audio/voiceBooth/followVoice";
 import { recogniseInBackground, setRecognitionAside } from "../audio/voiceBooth/takeWords";
-import { allLinesToRecord } from "../audio/voiceBooth/filmLines";
+import { allLinesToRecord, shortLines } from "../audio/voiceBooth/filmLines";
 import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processVoiceBoothTake, restoreRestart, takeFolder } from "../audio/voiceBooth/cleanTake";
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
@@ -59,7 +59,12 @@ export function handleVoiceBoothRoute(
       return true;
     }
     const pkgDir = resolvePackageDir(filmId);
-    deps.sendJson(res, 200, { linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [], voiced: fs.existsSync(path.join(pkgDir, "voiceover.wav")) });
+    deps.sendJson(res, 200, {
+      linesToRecord: ownVoiceState(pkgDir)?.state === "timed" ? allLinesToRecord(pkgDir) : [],
+      voiced: fs.existsSync(path.join(pkgDir, "voiceover.wav")),
+      shortVoiced: fs.existsSync(path.join(pkgDir, "reel", "voiceover.wav")),
+      shortLines: shortLines(pkgDir),
+    });
     return true;
   }
 

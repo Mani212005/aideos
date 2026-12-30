@@ -8,15 +8,21 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { publishOwnNarration, writeNarrationTimings } from "../../audio";
+import { prepareDefaultSoundtrack } from "../../defaultSoundtrack";
 import { buildDesign } from "../../designSpec/build";
 import { giveVoice } from "../../filmRetime";
 import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord, type SaidLine } from "../../ownVoice";
 import { readStoredFilm, writeFilm } from "../../pipeline/filmStore";
 import { readScriptText, writeScriptWithLog } from "../../narrationLog";
+import { recordReelStatus } from "../../reelCut/build";
+import { reelSourceFingerprint, writeReelFilm } from "../../reelCut/store";
 import { plainTextToTaggedScript } from "../../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../../scriptToFilm";
 import { scriptSaying } from "../../storyScript";
-import type { Film } from "../../../src/dl/schema";
+import { deliveryTimeline } from "../../../src/dl/delivery";
+import { HOUSE_PACE } from "../../../src/dl/pacingProfile";
+import { filmCaptionsOff } from "../../../src/dl/productionControls";
+import { filmSchema, filmUnderFloorMessage, MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
 import { sameBytes, voiceBoothTakesDir } from "./attachedTake";
 import { probeAudioDurationSecAsync, type BoothChild } from "./childRun";
 import { recogniseInBackground, wordsOfTake } from "./takeWords";
@@ -194,6 +200,133 @@ export async function whatWasSaid(opts: Pick<AttachRequest, "filmId" | "takeId" 
   return { said, linesToRecord: refused };
 }
 
+// Scales a film's shot durations proportionally to match a target recording length.
+function scaleShotsToDuration(shots: Film["shots"], durationSec: number): Film["shots"] {
+  const total = Math.max(MIN_SCENE_DURATION_SEC, durationSec);
+  const currentTotal = shots.reduce((sum, s) => sum + s.dur, 0) || total;
+  let assigned = 0;
+  return shots.map((shot, i) => {
+    const isLast = i === shots.length - 1;
+    const raw = isLast ? Math.max(MIN_SCENE_DURATION_SEC, total - assigned) : Math.max(MIN_SCENE_DURATION_SEC, (shot.dur / currentTotal) * total);
+    const dur = Number(raw.toFixed(3));
+    assigned += dur;
+    return { ...shot, dur, start: undefined, end: undefined, position: undefined, startSec: undefined };
+  });
+}
+
+// Writes reel/film.json and reel/status.json for an attached Short recording without touching the wide film.json.
+async function materializeShortFilm(
+  filmId: string,
+  pkgDir: string,
+  options: {
+    readScript?: string;
+    narration?: ReturnType<typeof publishOwnNarration>;
+    durationSec?: number;
+  },
+): Promise<boolean> {
+  const stored = readStoredFilm(filmId);
+  if (!stored) return false;
+  const base = stored.film;
+  const reelVoicePath = path.join(pkgDir, "reel", "voiceover.wav");
+  if (!fs.existsSync(reelVoicePath)) return false;
+
+  const durationSec = options.narration?.totalAudioDuration
+    ?? options.durationSec
+    ?? Math.max(MIN_SCENE_DURATION_SEC, await probeAudioDurationSecAsync(reelVoicePath));
+  const vttPath = path.join(pkgDir, "reel", "captions.vtt");
+  const captionsText = options.narration?.captionsVttContent
+    ?? (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
+
+  let shortFilm: Film;
+  if (options.narration && options.narration.shotDurations.length > 0) {
+    const segTexts = options.narration.segments.map((s) => s.text);
+    if (!isDesigned(base) || base.shots.length !== options.narration.shotDurations.length) {
+      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(segTexts.join("\n\n")), durationSec);
+      const built = withBuiltScenes(base, parts);
+      const shots = built.shots.length === options.narration.shotDurations.length
+        ? built.shots.map((shot, i) => ({
+            ...shot,
+            dur: options.narration!.shotDurations[i],
+            scriptText: segTexts[i],
+            start: undefined,
+            end: undefined,
+            position: undefined,
+            startSec: undefined,
+          }))
+        : scaleShotsToDuration(built.shots, durationSec);
+      shortFilm = { ...built, scene: undefined, shots };
+    } else {
+      shortFilm = {
+        ...base,
+        shots: base.shots.map((shot, i) => ({
+          ...shot,
+          dur: options.narration!.shotDurations[i],
+          scriptText: segTexts[i],
+          start: undefined,
+          end: undefined,
+          position: undefined,
+          startSec: undefined,
+        })),
+      };
+    }
+  } else {
+    const readText = options.readScript?.trim();
+    if (!isDesigned(base) && readText && spokenLines(readText).length > 0) {
+      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(readText), durationSec);
+      shortFilm = { ...withBuiltScenes(base, parts), scene: undefined };
+    } else {
+      shortFilm = { ...base, shots: scaleShotsToDuration(base.shots, durationSec) };
+    }
+  }
+
+  shortFilm = {
+    ...shortFilm,
+    voiceover: {
+      src: `videos/${filmId}/reel/voiceover.wav`,
+      volume: base.voiceover?.volume ?? 1,
+      speed: 1,
+      durationSec,
+    },
+    captions: filmCaptionsOff(base) ? "off" : (captionsText ?? base.captions),
+  };
+
+  if (shortFilm.canvas && shortFilm.canvas.nodes.length < 2) {
+    shortFilm = {
+      ...shortFilm,
+      canvas: {
+        ...shortFilm.canvas,
+        nodes: [...shortFilm.canvas.nodes, { id: "end", label: "End", x: 160, y: -100, w: 230, h: 70 }],
+      },
+    };
+  }
+
+  // A short recording under the explainer floor (e.g. a quick 4s clip) still plays and exports cleanly.
+  const checkedShort = filmSchema.safeParse(shortFilm);
+  if (!checkedShort.success && checkedShort.error.issues.every((issue) => issue.message === filmUnderFloorMessage(HOUSE_PACE.minFilmSec))) {
+    shortFilm = { ...shortFilm, production: { ...shortFilm.production, tempo: "free" } };
+  }
+
+  if (!shortFilm.soundtrack?.sections.length && !shortFilm.audioClips?.some((c) => c.channel === "music") && shortFilm.production?.music !== "off") {
+    try {
+      shortFilm = await prepareDefaultSoundtrack(shortFilm, "reel");
+    } catch {
+      // Missing local audio library cache leaves the Short playable in preview; export gate still reports missing music honestly.
+    }
+  }
+
+  const written = writeReelFilm(filmId, shortFilm);
+  recordReelStatus(filmId, {
+    state: "passed",
+    mode: "cut",
+    fingerprint: reelSourceFingerprint(filmId),
+    at: new Date().toISOString(),
+    measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+    errors: [],
+    findings: [],
+  });
+  return true;
+}
+
 /**
  * Makes a take part of the film's own voice when it speaks lines of the film's script. Returns what happened, or undefined when it
  * speaks none of them. The film's voice changes only when every line of the script is recorded.
@@ -201,17 +334,23 @@ export async function whatWasSaid(opts: Pick<AttachRequest, "filmId" | "takeId" 
 async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[] } | undefined> {
   const written = filmLines(pkgDir), forShort = shortLines(pkgDir);
   const isShort = opts.takeId.startsWith("short-");
-  // The Short's lines are looked for in its own takes, and in any take that was read from them.
+  // The Short's lines come from reel/cut.json when present, otherwise from the Short lines read in the Booth.
   const readFrom = spokenLines(opts.readScript);
-  const lookFor = isShort ? forShort : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
+  const shortTarget = forShort.length > 0 ? forShort : readFrom;
+  const lookFor = isShort ? shortTarget : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
   if (lookFor.length === 0) return undefined;
   const { learned, refused, said } = await learnTake({
     pkgDir, takeId: path.basename(takeDir), texts: lookFor, words, readFrom, hearAgain: opts.align ?? hearWithBooth(opts.recogniser),
-    asSpoken: opts.asSpoken === true && lookFor.length === written.length && !isShort,
+    asSpoken: opts.asSpoken === true && (isShort || lookFor.length === written.length),
   });
   if (learned === 0) return undefined;
   if (isShort) {
-    const missing = shortLinesToRecord(pkgDir, forShort);
+    const effectiveShort = shortTarget.flatMap((line, i) => {
+      const change = said.find((entry) => entry.line === i + 1);
+      if (!change) return [line];
+      return change.said ? [change.said] : [];
+    });
+    const missing = shortLinesToRecord(pkgDir, effectiveShort);
     if (missing.length > 0) {
       return {
         captions: { status: "waiting", message: `${learned} line(s) of this take are kept for the Short, which still has its earlier voice. Record only ${describeLines(missing)}.` },
@@ -219,9 +358,16 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
       };
     }
     let keptShort: string | null = null;
-    const narration = publishOwnNarration(pkgDir, forShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
+    const narration = publishOwnNarration(pkgDir, effectiveShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
+    const builtShort = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
     return {
-      captions: { status: "saved", wordCount: narration.words.length, message: "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words." },
+      captions: {
+        status: builtShort ? "retimed" : "saved",
+        wordCount: narration.words.length,
+        message: builtShort
+          ? `The Short is timed to your recording: its captions and scenes follow your ${narration.words.length} words.`
+          : "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words.",
+      },
       keptDir: keptShort,
     };
   }
@@ -342,6 +488,12 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
   if (words && words.length > 0) {
     writeNarrationTimings(destDir, words);
     captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
+  }
+  if (takeKind === "short") {
+    const builtShort = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript });
+    if (builtShort && words && words.length > 0) {
+      captions = { status: "retimed", wordCount: words.length, message: `The Short is timed to your recording (${words.length} words) and ready to preview and export.` };
+    }
   }
   const reason = failure
     ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.";

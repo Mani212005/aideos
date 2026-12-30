@@ -163,21 +163,29 @@ function matchBracketTag(line: string): { type: BeatType; inline?: string } | nu
 
 /** Matches legacy screenplay tag conventions (VO:, Voiceover:, Narrator:, VISUAL:, ON-SCREEN TEXT:). */
 function matchLegacyTag(line: string): { type: BeatType; inline?: string } | null {
-  let m = line.match(/^\*{0,2}(?:VO|Voiceover|Narrator)\s*(?:\([^)]*\))?\s*:\*{0,2}\s*(.*)$/i);
+  let m = line.match(/^\*{0,2}(?:VO|Voiceover|Narrator|Narration)\s*(?:\([^)]*\))?\s*(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i);
   if (m) return { type: "narration", inline: m[1].trim() || undefined };
 
-  m = line.match(/^\*{0,2}ON-SCREEN TEXT\s*:\*{0,2}\s*(.*)$/i);
+  m = line.match(/^\*{0,2}ON[-\s]SCREEN(?:\s+TEXT)?\s*(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i);
   if (m) return { type: "onscreen", inline: m[1].trim() || undefined };
 
-  m = line.match(/^\*{0,2}VISUAL\s*:\*{0,2}\s*(.*)$/i);
+  m = line.match(/^\*{0,2}VISUAL(?:S|\s+DIRECTION|\s+CUE)?\s*(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i);
   if (m) return { type: "visual", inline: m[1].trim() || undefined };
 
   return null;
 }
 
-/** Matches legacy stage-direction prefixes (SCREEN:, GRAPHICS:, AUDIO:, SFX:) that just close the current beat. */
+/** Matches legacy stage-direction prefixes (SCREEN:, GRAPHICS:, AUDIO:, SFX:, MUSIC:, CAMERA:, B-ROLL:) that close the current beat. */
 function isLegacyBoundaryTag(line: string): boolean {
-  return /^\*{0,2}(SCREEN|GRAPHICS|AUDIO|SFX)\s*:\*{0,2}/i.test(line);
+  return /^\*{0,2}(?:SCREEN|GRAPHICS?|AUDIO|SFX|SOUND(?:\s+EFFECT)?|MUSIC|CAMERA|B-?ROLL|ACTION|DIRECTION|STAGE\s+DIRECTION|LOWER\s+THIRD|TITLE\s+CARD|NOTES?|EDITOR\s+NOTE|DIRECTOR\s+NOTE)\s*(?::\*{0,2}|\*{0,2}:)/i.test(line);
+}
+
+/** Matches a bold section/beat label with spoken text on the same line, e.g. "**Hook:** A guard pays his rent." */
+export function matchBoldSpokenLabel(line: string): { label: string; inline: string } | null {
+  const m = line.match(/^\*\*([A-Za-z][A-Za-z0-9\s-]{0,28}?)(?::\*\*|\*\*:)\s*(\S.*)$/);
+  if (!m) return null;
+  if (matchLegacyTag(line) || isLegacyBoundaryTag(line)) return null;
+  return { label: m[1].trim(), inline: m[2].trim() };
 }
 
 /** Matches a `#Start` / `# Conclusion` style section marker in a plain-text story. */
@@ -233,6 +241,10 @@ export function classifyScreenplayLine(rawLine: string, ctx: LineContext = {}): 
   if (bracket) return { cls: "tag", text, beat: bracket.type, inline: bracket.inline };
 
   if (isLegacyBoundaryTag(text)) return { cls: "note", text, note: "stage-direction" };
+
+  const boldLabel = matchBoldSpokenLabel(text);
+  if (boldLabel) return { cls: "tag", text, beat: "narration", inline: boldLabel.inline };
+
   return { cls: "prose", text, hashed: text.startsWith("#"), continuation: continuedFragment(text, ctx.next) };
 }
 

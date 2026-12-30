@@ -47,6 +47,10 @@ export interface FilmConflict {
 
 export interface FilmProject {
   film: Film;
+  /** The derived Short manifest (reel/film.json) when this film has one of its own, else null. */
+  reelFilm: Film | null;
+  /** True when the wide film's voiceover is the owner's Voice Booth recording. */
+  longOwnVoice: boolean;
   filmIds: string[];
   isLoading: boolean;
   saving: boolean;
@@ -79,6 +83,8 @@ export interface FilmProject {
   settleBeforeLeaving: () => Promise<boolean>;
   /** Opens another film and answers with it, or null when the open film could not be left or the other not read. */
   selectFilm: (id: string) => Promise<Film | null>;
+  /** Re-reads the open film and its Short manifest from the server (for example after Voice Booth attaches a take). */
+  refreshFilm: () => Promise<void>;
   registerFilm: (film: Film) => Promise<boolean>;
   /** Conflict resolution: keep the studio's film and let the next save replace the disk version. */
   keepMine: () => void;
@@ -95,6 +101,7 @@ export interface FilmProject {
 export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOnly: boolean): FilmProject {
   const { toasts, notify, updateToast, dismissToast } = useToasts();
   const { history, historyRef, film, filmRef, undoing, writeHistory, pushHistory, applyRemoteFilm, setChatEdit } = useFilmHistory(initialFilm, notify);
+  const [auxState, setAuxState] = useState<{ reelFilm: Film | null; longOwnVoice: boolean }>({ reelFilm: null, longOwnVoice: false });
 
   // The sync machine is the one owner of loading / clean / dirty / saving / conflict. The ref is
   // read and written synchronously by `dispatchSync`, so two events in one tick never see a stale state.
@@ -214,6 +221,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     writeHistory,
     settleBeforeLeaving,
     notify,
+    onAuxState: setAuxState,
   });
 
   useFilmStream({
@@ -222,7 +230,24 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     filmRef,
     dispatchSync,
     retryFailedSave,
+    onAuxState: setAuxState,
   });
+
+  const refreshFilm = useCallback(async () => {
+    const id = filmRef.current.id;
+    try {
+      const remote = await fetchFilm(id);
+      if (!remote || filmRef.current.id !== id) return;
+      setAuxState({ reelFilm: remote.reelFilm, longOwnVoice: remote.longOwnVoice });
+      const incoming = parseFilm(remote.film);
+      dispatchSync({
+        type: "external_update",
+        remote: { rev: remote.rev, order: remote.order, film: incoming, sameAsLocal: sameFilmContent(filmRef.current, incoming) },
+      });
+    } catch (error) {
+      console.warn(`[Studio] Could not refresh ${id}`, error);
+    }
+  }, [dispatchSync, filmRef]);
 
   const timeline = useMemo(() => {
     try {
@@ -253,6 +278,8 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
 
   return {
     film,
+    reelFilm: auxState.reelFilm,
+    longOwnVoice: auxState.longOwnVoice,
     filmIds,
     isLoading: sync.phase === "loading",
     saving: sync.phase === "saving",
@@ -274,6 +301,7 @@ export function useFilmProject(initialFilm: Film, knownFilmIds: string[], readOn
     save,
     settleBeforeLeaving,
     selectFilm,
+    refreshFilm,
     registerFilm,
     keepMine,
     takeTheirs,

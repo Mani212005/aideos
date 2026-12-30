@@ -1,6 +1,6 @@
 /**
- * File Description: Voice Booth pop-up modal: one script and one recording, and a second one for the Short of a film that has its voice already, with a hands-free teleprompter that follows the voice on this computer (or through the browser's speech service when chosen), WPM cadence scrolling, 48 kHz studio mic capture, Raw vs Studio Master preview with what the cleanup really did and measured before/after levels, and a cleaned copy of the film's current narration.
- * Inputs and outputs: Open film metadata and toast callback -> every take (and every cleaned narration copy) saved under its own name, and the film's narration changed only by the explicit "Use for <film>" action.
+ * File Description: Voice Booth pop-up modal: lets the owner record Full film or Short alone in any order (also before any voice exists) for films with both shapes, keeps single-shape films question-free, shows only words to say with unclear lines recoverable in one click, offers a calm teleprompter with follow and room-noise controls behind Settings, and attaches takes explicitly via "Use for <film>".
+ * Inputs and outputs: Open film metadata and toast/attach callbacks -> every take saved under its own name, and the film's narration changed only by "Use for <film>".
  * Used by: editor/src/App.tsx.
  */
 
@@ -22,8 +22,11 @@ import { BoothPreview } from "./BoothPreview";
 import { BoothSavedTakes } from "./BoothSavedTakes";
 import { useBoothTakes } from "./useBoothTakes";
 import type { LineToRecord } from "../../../backend/ownVoice";
+import type { SkippedSpokenLine } from "../../../backend/scriptIntake";
 import { Badge, Button, Spinner } from "./ui";
 import {
+  decksFromSpokenBlocks,
+  deckTiming,
   splitScriptIntoDecks,
   type TeleprompterLine,
   type VoiceBoothDecks,
@@ -37,15 +40,41 @@ export interface VoiceBoothModalProps {
   filmId: string;
   filmTitle: string;
   shortOnly?: boolean;
-  /** The film has its voice and is made wide too, so its Short may get a recording of its own. */
+  /** The film has both wide and Short shapes, so either can be recorded alone in any order. */
   withShort?: boolean;
   /** The team waits for this recording, so taking it lets them go on. */
   teamWaits: boolean;
+  /** Called once a take is attached so Studio refreshes the film and shows the recorded shape. */
+  onAttached?: (takeKind: "long" | "short") => void;
   onClose: () => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
 }
 
-// The Voice Booth modal with continuous hands-free karaoke teleprompter and A/B polish preview.
+// Re-inserts restored unclear lines into the spoken blocks in document order.
+function blocksWithRestored(
+  baseBlocks: readonly string[],
+  skipped: readonly SkippedSpokenLine[],
+  restoredIds: ReadonlySet<string>,
+): { blocks: string[]; remaining: SkippedSpokenLine[] } {
+  const toInsert = skipped.filter((item) => restoredIds.has(item.id));
+  const remaining = skipped.filter((item) => !restoredIds.has(item.id));
+  if (toInsert.length === 0) return { blocks: [...baseBlocks], remaining };
+  const result: string[] = [];
+  for (let i = 0; i <= baseBlocks.length; i++) {
+    for (const item of toInsert) {
+      if (item.insertIndex === i) result.push(item.text);
+    }
+    if (i < baseBlocks.length) result.push(baseBlocks[i]);
+  }
+  return { blocks: result, remaining };
+}
+
+// Turns a deck's lines into a tagged script string so attach knows exactly which lines were read.
+function deckAsTaggedScript(deck: readonly TeleprompterLine[]): string {
+  return deck.map((line) => `[NARRATION]\n${line.text}`).join("\n\n");
+}
+
+// The Voice Booth modal with Full film / Short selection, calm teleprompter and A/B polish preview.
 export function VoiceBoothModal({
   open,
   filmId,
@@ -53,32 +82,88 @@ export function VoiceBoothModal({
   shortOnly = false,
   withShort = false,
   teamWaits,
+  onAttached,
   onClose,
   onNotify,
 }: VoiceBoothModalProps) {
   const [step, setStep] = useState<BoothStep>("setup");
   const [scriptText, setScriptText] = useState("");
-  const [decks, setDecks] = useState<VoiceBoothDecks | null>(null);
-  /** Whether the film gets its first voice from its own script; null until the Studio has said so, and the Booth opens then. */
+  const [baseDecks, setBaseDecks] = useState<VoiceBoothDecks | null>(null);
+  const [filmShortLines, setFilmShortLines] = useState<string[]>([]);
+  const [restoredSkippedIds, setRestoredSkippedIds] = useState<Set<string>>(() => new Set());
+  const [recordChoice, setRecordChoice] = useState<"long" | "short">("long");
+  const [selectedShortIndices, setSelectedShortIndices] = useState<Set<number>>(() => new Set());
+  const [longVoiced, setLongVoiced] = useState(false);
+  const [shortVoiced, setShortVoiced] = useState(false);
+  /** Whether the film has no voice at all yet; null until the Studio has answered. */
   const [firstTime, setFirstTime] = useState<boolean | null>(null);
 
   const filmName = filmTitle || filmId;
   const primaryFormat = shortOnly ? "Short" : "Full film";
-  // A film that gets its first voice has one script and one recording: only its lines and Start are shown.
   const firstVoice = firstTime === true && !shortOnly;
-  const primaryScript = firstVoice ? filmName : `${filmName} (${primaryFormat})`;
+  const primaryScript = firstVoice && !withShort ? filmName : `${filmName} (${primaryFormat})`;
   const shortScript = `${filmName} (Short)`;
+  const hasOwnShortScript = filmShortLines.length > 0;
+
+  // Apply any restored "Not read aloud" lines to produce the live decks.
+  const effectiveDecks = useMemo<VoiceBoothDecks | null>(() => {
+    if (!baseDecks) return null;
+    if (restoredSkippedIds.size === 0) return baseDecks;
+    const { blocks, remaining } = blocksWithRestored(baseDecks.spokenBlocks, baseDecks.notReadAloud, restoredSkippedIds);
+    return decksFromSpokenBlocks(blocks, {
+      notReadAloud: remaining,
+      shortScriptLines: hasOwnShortScript ? filmShortLines : undefined,
+    });
+  }, [baseDecks, restoredSkippedIds, hasOwnShortScript, filmShortLines]);
+
+  const longDeck = useMemo(() => effectiveDecks?.longDeck ?? [], [effectiveDecks]);
+  const shortDeck = useMemo(() => {
+    if (!effectiveDecks) return [];
+    if (hasOwnShortScript) return effectiveDecks.shortDeck;
+    return longDeck
+      .filter((_, idx) => selectedShortIndices.has(idx))
+      .map((line, pos) => ({ ...line, id: `short-${pos + 1}` }));
+  }, [effectiveDecks, hasOwnShortScript, longDeck, selectedShortIndices]);
+
+  const longStats = useMemo(() => deckTiming(longDeck), [longDeck]);
+  const shortStats = useMemo(() => deckTiming(shortDeck), [shortDeck]);
+  const notReadAloud = effectiveDecks?.notReadAloud ?? [];
+
   const activeTakeKind: "long" | "short" = step === "record-short" || step === "preview-short" ? "short" : "long";
   const activeDeck: TeleprompterLine[] = useMemo(
-    () => (activeTakeKind === "short" ? (decks?.shortDeck ?? []) : (decks?.longDeck ?? [])),
-    [activeTakeKind, decks],
+    () => (activeTakeKind === "short" ? shortDeck : longDeck),
+    [activeTakeKind, shortDeck, longDeck],
   );
+  const longReadScript = useMemo(
+    () => (restoredSkippedIds.size > 0 ? deckAsTaggedScript(longDeck) : scriptText),
+    [restoredSkippedIds.size, longDeck, scriptText],
+  );
+  const shortReadScript = useMemo(
+    () => deckAsTaggedScript(shortDeck),
+    [shortDeck],
+  );
+
   const following = useBoothVoiceFollowing(open, step === "record-long" || step === "record-short" ? step : null, activeDeck);
   const { microphone, trackingMode, startVoiceTracking, setCadencePaused, resetPosition } = following;
   const { isRecording, roomNoiseMode, setMicError, startCapture, stopRecording } = microphone;
 
   const takes = useBoothTakes({
-    filmId, filmName, primaryScript, shortScript, scriptText, activeDeck, roomNoiseMode, setStep, onNotify, onClose,
+    filmId,
+    filmName,
+    primaryScript,
+    shortScript,
+    longReadScript,
+    shortReadScript,
+    activeDeck,
+    roomNoiseMode,
+    setStep,
+    onAttached: (kind) => {
+      if (kind === "short") setShortVoiced(true);
+      else setLongVoiced(true);
+      onAttached?.(kind);
+    },
+    onNotify,
+    onClose,
   });
   const {
     processing, restoring, longTake, setLongTake, shortTake, setCompareMode,
@@ -86,10 +171,22 @@ export function VoiceBoothModal({
     uploadAndProcessTake, cleanCurrentNarration, attachTake,
   } = takes;
 
-  // Sync script text when opening the modal for a film.
+  // Apply parsed decks and seed default Short line selections.
+  const applyParsedDecks = useCallback((text: string, ownShort: string[]) => {
+    const parsed = text.trim() || ownShort.length > 0
+      ? splitScriptIntoDecks(text, { shortScriptLines: ownShort.length > 0 ? ownShort : undefined })
+      : null;
+    setBaseDecks(parsed);
+    setRestoredSkippedIds(new Set());
+    setSelectedShortIndices(new Set(parsed?.shortIndices ?? []));
+    return parsed;
+  }, []);
+
+  // Sync script text and film voice status when opening the modal for a film.
   useEffect(() => {
     if (!open) return;
     setStep("setup");
+    setRecordChoice("long");
     resetPosition();
     setMicError(null);
     setCompareMode("master");
@@ -97,25 +194,53 @@ export function VoiceBoothModal({
     setLinesToRecord([]);
     setFirstTime(null);
     let here = true;
-    // The hosted preview has no Booth routes: there the whole page stands as for a film with a voice.
     const lines = fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(filmId)}`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean }>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean; shortLines?: string[] }>) : null))
       .catch(() => null);
     const script = fetch(`/api/scripts/${encodeURIComponent(filmId)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ script?: string }>) : null))
       .then((data) => (typeof data?.script === "string" ? data.script : ""))
-      // Without a script from the Studio the owner can still paste one.
       .catch(() => "");
     void Promise.all([lines, script]).then(([film, text]) => {
       if (!here) return;
-      const read = text.trim() ? splitScriptIntoDecks(text) : null;
+      const ownShort = Array.isArray(film?.shortLines) ? film.shortLines : [];
+      setFilmShortLines(ownShort);
       setLinesToRecord(film?.linesToRecord ?? []);
+      setLongVoiced(film?.voiced === true);
+      setShortVoiced(film?.shortVoiced === true);
       setScriptText(text);
-      setDecks(read);
-      setFirstTime(film?.voiced === false && Boolean(read?.longDeck.length));
+      const read = applyParsedDecks(text, ownShort);
+      setFirstTime(film?.voiced === false && film?.shortVoiced !== true && Boolean(read?.longDeck.length));
     });
     return () => { here = false; };
-  }, [open, filmId, resetPosition, setMicError, setCadencePaused, setCompareMode, setLinesToRecord]);
+  }, [open, filmId, applyParsedDecks, resetPosition, setMicError, setCadencePaused, setCompareMode, setLinesToRecord]);
+
+  const handleScriptChange = useCallback((text: string) => {
+    setScriptText(text);
+    applyParsedDecks(text, filmShortLines);
+  }, [applyParsedDecks, filmShortLines]);
+
+  const handlePutBackSkipped = useCallback((id: string) => {
+    setRestoredSkippedIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      if (baseDecks && !hasOwnShortScript) {
+        const { blocks } = blocksWithRestored(baseDecks.spokenBlocks, baseDecks.notReadAloud, next);
+        const updated = decksFromSpokenBlocks(blocks);
+        setSelectedShortIndices(new Set(updated.shortIndices));
+      }
+      return next;
+    });
+  }, [baseDecks, hasOwnShortScript]);
+
+  const handleToggleShortLine = useCallback((index: number) => {
+    setSelectedShortIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }, []);
 
   // Starts reading a deck from its first word on the teleprompter.
   const beginReading = useCallback((target: "record-long" | "record-short") => {
@@ -125,12 +250,12 @@ export function VoiceBoothModal({
 
   // Puts only the lines that still need the owner's voice on the teleprompter.
   const recordOnly = useCallback((lines: LineToRecord[]) => {
-    const script = lines.map(({ text }) => `[NARRATION] ${text}`).join("\n\n");
+    const script = lines.map(({ text }) => `[NARRATION]\n${text}`).join("\n\n");
     setScriptText(script);
-    setDecks(splitScriptIntoDecks(script));
+    applyParsedDecks(script, []);
     setLongTake(null);
     beginReading("record-long");
-  }, [beginReading, setLongTake]);
+  }, [applyParsedDecks, beginReading, setLongTake]);
 
   // A recording follows the selected deck and becomes a take of that kind.
   const startRecording = useCallback(() => {
@@ -168,31 +293,36 @@ export function VoiceBoothModal({
   if (!open || firstTime === null) return null;
 
   const previewTake = step === "preview-short" ? shortTake : longTake;
-  // The one step after a recording: the film takes it, and then the Booth is through.
   const useOrLeave = !previewTake ? null : attachedByTake[previewTake.takeId] ? (
     <Button tone="primary" onClick={onClose}>Return to Studio</Button>
   ) : (
     <Button tone="primary" disabled={processing || attachingTakeId !== null} onClick={() => void attachTake(previewTake)}>
       {attachingTakeId === previewTake.takeId ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
-      <span>{teamWaits && previewTake.takeKind === "long" ? "Use it, the team goes on" : `Use for ${filmName}`}</span>
+      <span>{teamWaits ? "Use it, the team goes on" : `Use for ${filmName}`}</span>
     </Button>
   );
   const stepIndex =
     step === "setup" ? 1
-    : step === "record-long" ? 2
-    : step === "preview-long" ? 3
-    : 4;
+    : step === "record-long" || step === "record-short" ? 2
+    : 3;
+
+  const setupTarget: "record-long" | "record-short" = withShort && recordChoice === "short" ? "record-short" : "record-long";
+  const setupDeck = setupTarget === "record-short" ? shortDeck : longDeck;
+  const setupEstSec = setupTarget === "record-short" ? shortStats.estimatedSec : longStats.estimatedSec;
+  const startLabel = withShort
+    ? recordChoice === "short" ? "Start Short" : "Start Full film"
+    : firstVoice ? "Start" : `Start (${primaryFormat})`;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Guided Voice Booth"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-matte/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-matte/80 p-2 backdrop-blur-sm sm:p-4"
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-paper text-ink shadow-xl">
-        {/* Header with explicit flex separation so step pills and X close button never collide */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-5 py-3.5">
+      <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-line bg-paper text-ink shadow-xl">
+        {/* Header */}
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-paper-2 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-select-tint text-select">
               <Mic className="h-5 w-5" />
@@ -202,7 +332,9 @@ export function VoiceBoothModal({
                 Voice Booth - {filmTitle || filmId}
               </h2>
               <p className="truncate text-xs text-ink-soft">
-                {firstVoice ? "Read your lines, and the film gets your voice" : `${primaryFormat} script and recording`}
+                {withShort
+                  ? "Record the Full film, the Short, or both in any order"
+                  : firstVoice ? "Read your lines, and the film gets your voice" : `${primaryFormat} script and recording`}
               </p>
             </div>
           </div>
@@ -213,7 +345,6 @@ export function VoiceBoothModal({
                 { n: 1, label: "1. Script" },
                 { n: 2, label: "2. Record" },
                 { n: 3, label: "3. Polish" },
-                ...(!withShort ? [] : [{ n: 4, label: "4. Short" }]),
               ].map((item) => (
                 <Badge
                   key={item.n}
@@ -239,44 +370,50 @@ export function VoiceBoothModal({
           </div>
         </header>
 
-        {/* Open-film strip: shown on every step of a film that has a voice, so it is clear which film a take could be attached to, and that recording alone changes nothing */}
-        {firstVoice ? null : <div
-          data-testid="vb-open-film"
-          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-sunken px-6 py-2 text-xs text-ink"
-        >
-          <span className="font-semibold">Open film: {filmName}</span>
-          {filmName !== filmId && <span className="font-mono text-ink-soft">{filmId}</span>}
-          <span className="text-ink-soft">
-            Recording never changes this film's narration. Every take is kept under its own name until you choose Use for {filmName}.
-          </span>
-          {step === "setup" && (
-            <span className="ml-auto flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                tone="ghost"
-                data-testid="vb-clean-narration"
-                disabled={processing}
-                onClick={() => void cleanCurrentNarration("long")}
-                title="Make a cleaned copy of the narration this film already uses: room tone instead of digital silence, quieter breaths, less noise, same timing"
-              >
-                {processing ? <Spinner /> : <Sparkles className="h-4 w-4" />}
-                <span>Clean current narration</span>
-              </Button>
-              {withShort && (<Button
-                size="sm"
-                tone="ghost"
-                disabled={processing}
-                onClick={() => void cleanCurrentNarration("short")}
-                title="Make a cleaned copy of this film's reel narration (reel/voiceover.wav), same timing"
-              >
-                <span>Clean reel narration</span>
-              </Button>)}
+        {/* Open-film strip: shown when the film already has a voice */}
+        {firstVoice ? null : (
+          <div
+            data-testid="vb-open-film"
+            className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-sunken px-4 py-2 text-xs text-ink sm:px-6"
+          >
+            <span className="font-semibold">Open film: {filmName}</span>
+            {filmName !== filmId && <span className="font-mono text-ink-soft">{filmId}</span>}
+            <span className="text-ink-soft">
+              Recording never changes this film's narration. Every take is kept under its own name until you choose Use for {filmName}.
             </span>
-          )}
-        </div>}
+            {step === "setup" && (longVoiced || shortVoiced) && (
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                {longVoiced && (
+                  <Button
+                    size="sm"
+                    tone="ghost"
+                    data-testid="vb-clean-narration"
+                    disabled={processing}
+                    onClick={() => void cleanCurrentNarration("long")}
+                    title="Make a cleaned copy of the narration this film already uses, same timing"
+                  >
+                    {processing ? <Spinner /> : <Sparkles className="h-4 w-4" />}
+                    <span>Clean current narration</span>
+                  </Button>
+                )}
+                {withShort && shortVoiced && (
+                  <Button
+                    size="sm"
+                    tone="ghost"
+                    disabled={processing}
+                    onClick={() => void cleanCurrentNarration("short")}
+                    title="Make a cleaned copy of this film's Short narration (reel/voiceover.wav), same timing"
+                  >
+                    <span>Clean Short narration</span>
+                  </Button>
+                )}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           {linesToRecord.length > 0 && step !== "record-long" && step !== "record-short" && (
             <div data-testid="vb-lines-to-record" className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-paper-2 p-4">
               <div className="min-w-0 flex-1 basis-64">
@@ -297,19 +434,28 @@ export function VoiceBoothModal({
               </Button>
             </div>
           )}
+
           {step === "setup" && !processing && (
             <BoothSetup
               firstVoice={firstVoice}
               scriptText={scriptText}
-              decks={decks}
               primaryScript={primaryScript}
               primaryFormat={primaryFormat}
-              shortScript={shortScript}
               withShort={withShort}
-              onScriptChange={(text) => {
-                setScriptText(text);
-                setDecks(splitScriptIntoDecks(text));
-              }}
+              recordChoice={recordChoice}
+              onRecordChoice={setRecordChoice}
+              longDeck={longDeck}
+              shortDeck={shortDeck}
+              longStats={longStats}
+              shortStats={shortStats}
+              hasOwnShortScript={hasOwnShortScript}
+              selectedShortIndices={selectedShortIndices}
+              onToggleShortLine={handleToggleShortLine}
+              notReadAloud={notReadAloud}
+              onPutBackSkipped={handlePutBackSkipped}
+              longVoiced={longVoiced}
+              shortVoiced={shortVoiced}
+              onScriptChange={handleScriptChange}
             />
           )}
 
@@ -348,65 +494,54 @@ export function VoiceBoothModal({
         </div>
 
         {/* Footer actions */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-paper-2 px-6 py-4">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-paper-2 px-4 py-3 sm:px-6 sm:py-4">
           {step === "setup" && (
             <>
               <span className="text-xs text-ink-soft">
-                {firstVoice && decks ? `About ${formatSec(decks.stats.estimatedLongSec)} to read.` : "Your recording is saved as a separate take."}
+                {setupDeck.length > 0
+                  ? `About ${formatSec(setupEstSec)} to read.`
+                  : "Your recording is saved as a separate take."}
               </span>
               <Button
                 tone="primary"
-                disabled={!decks || decks.longDeck.length === 0}
-                onClick={() => beginReading("record-long")}
+                data-testid="vb-start-recording"
+                disabled={setupDeck.length === 0}
+                onClick={() => beginReading(setupTarget)}
               >
-                <span>{firstVoice ? "Start" : `Start Take 1 (${primaryFormat})`}</span>
+                <span>{startLabel}</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </>
           )}
 
-          {step === "record-long" && (
-            <>
-              <Button tone="ghost" disabled={isRecording || processing} onClick={() => setStep("setup")}>
-                Back to script
-              </Button>
-            </>
+          {(step === "record-long" || step === "record-short") && (
+            <Button tone="ghost" disabled={isRecording || processing} onClick={() => setStep("setup")}>
+              Back to script
+            </Button>
           )}
 
-          {restoring !== null && <span role="status" className="text-sm text-ink-soft">Restoring the reading at {restoring.toFixed(1)}s in a new take...</span>}
+          {restoring !== null && (
+            <span role="status" className="text-sm text-ink-soft">
+              Restoring the reading at {restoring.toFixed(1)}s in a new take...
+            </span>
+          )}
+
           {step === "preview-long" && !processing && (
             <>
-              <Button
-                tone="ghost"
-                onClick={() => beginReading("record-long")}
-              >
+              <Button tone="ghost" onClick={() => beginReading("record-long")}>
                 <RotateCcw className="h-4 w-4" />
-                <span>{firstVoice ? "Record again" : shortOnly ? "Re-record Short" : "Re-record Long film"}</span>
+                <span>{firstVoice ? "Record again" : shortOnly ? "Re-record Short" : "Re-record Full film"}</span>
               </Button>
-              {!withShort ? null : (<Button
-                tone="ghost"
-                onClick={() => beginReading("record-short")}
-              >
-                <span>Record Short</span>
-                <ArrowRight className="h-4 w-4" />
-              </Button>)}
+              {withShort && (
+                <Button tone="ghost" onClick={() => beginReading("record-short")}>
+                  <span>Record Short</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              )}
               {useOrLeave}
             </>
           )}
 
-          {step === "record-short" && (
-            <>
-              <Button
-                tone="ghost"
-                disabled={isRecording || processing}
-                onClick={() => setStep(longTake ? "preview-long" : "setup")}
-              >
-                Back
-              </Button>
-            </>
-          )}
-
-          {/* Always in view, however small the window: Record or Stop, and a file instead of the microphone */}
           {(step === "record-long" || step === "record-short") && !processing && (
             <BoothRecordingControls
               isRecording={isRecording}
@@ -418,14 +553,19 @@ export function VoiceBoothModal({
 
           {step === "preview-short" && !processing && (
             <>
-              <Button
-                tone="ghost"
-                onClick={() => beginReading("record-short")}
-              >
+              <Button tone="ghost" onClick={() => beginReading("record-short")}>
                 <RotateCcw className="h-4 w-4" />
                 <span>Record Short again</span>
               </Button>
-              <Button tone="ghost" onClick={() => setStep("done")}>All takes</Button>
+              {withShort && (
+                <Button tone="ghost" onClick={() => beginReading("record-long")}>
+                  <span>Record Full film</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              )}
+              {(longTake || shortTake) && (
+                <Button tone="ghost" onClick={() => setStep("done")}>All takes</Button>
+              )}
               {useOrLeave}
             </>
           )}

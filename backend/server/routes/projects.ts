@@ -14,7 +14,9 @@ import { askedFormat } from "../../../src/vision";
 import { decideSave } from "../../filmRevision";
 import { slugify } from "../../scriptIntake";
 import { readActiveFilmId, setActiveFilm, hasFilm, readFilm, readPackageRevision, readStoredFilm, StaleFilmError, writtenFilmFilePath } from "../../pipeline/filmStore";
-import { getVideosDir, listVideoPackages } from "../../videoPackageLoader";
+import { ownVoiceState } from "../../ownVoice";
+import { readReelFilm } from "../../reelCut/store";
+import { getVideosDir, listVideoPackages, resolvePackageDir } from "../../videoPackageLoader";
 import { checkVision, saveVision } from "../../vision/store";
 import { listChannelProfiles } from "../../channels/store";
 import { settleFilm } from "../../filmSettings";
@@ -190,7 +192,10 @@ export function handleFilmsRoute(req: IncomingMessage, res: ServerResponse, url:
       sendJson(res, 404, { error: `Film "${id}" not found` });
       return true;
     }
-    sendJson(res, 200, { ok: true, film: stored.film, rev: stored.rev, order: traceBus.getFilmUpdateOrder(id) });
+    const pkgDir = resolvePackageDir(id);
+    const reelFilm = readReelFilm(id);
+    const longOwnVoice = ownVoiceState(pkgDir, "film") !== null;
+    sendJson(res, 200, { ok: true, film: stored.film, reelFilm, longOwnVoice, rev: stored.rev, order: traceBus.getFilmUpdateOrder(id) });
     return true;
   }
 

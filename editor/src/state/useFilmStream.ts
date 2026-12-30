@@ -19,6 +19,7 @@ interface UseFilmStreamInput {
   filmRef: RefObject<Film>;
   dispatchSync: (event: SyncEvent<Film>) => Transition<Film>;
   retryFailedSave: () => void;
+  onAuxState?: (aux: { reelFilm: Film | null; longOwnVoice: boolean }) => void;
 }
 
 /** Subscribes to live film_updated SSE events for the active film and refreshes on every reconnect. */
@@ -28,6 +29,7 @@ export function useFilmStream({
   filmRef,
   dispatchSync,
   retryFailedSave,
+  onAuxState,
 }: UseFilmStreamInput): void {
   // Live studio hot-reload: subscribe to film_updated events over the SSE trace transport. Every
   // (re)connection also reads the film from disk, because events missed while disconnected are not replayed.
@@ -62,7 +64,10 @@ export function useFilmStream({
           if (filmRef.current === initialFilm) return;
           void fetchFilm(activeId)
             .then((remote) => {
-              if (remote) deliver(remote.rev, remote.order, parseFilm(remote.film));
+              if (remote) {
+                deliver(remote.rev, remote.order, parseFilm(remote.film));
+                if (isMounted) onAuxState?.({ reelFilm: remote.reelFilm, longOwnVoice: remote.longOwnVoice });
+              }
               if (isMounted) retryFailedSave();
             })
             .catch((error) => {
@@ -100,5 +105,5 @@ export function useFilmStream({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [dispatchSync, filmId, filmRef, initialFilm, retryFailedSave]);
+  }, [dispatchSync, filmId, filmRef, initialFilm, onAuxState, retryFailedSave]);
 }

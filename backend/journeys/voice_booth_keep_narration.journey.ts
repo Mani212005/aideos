@@ -85,8 +85,8 @@ async function openRecordingStep(page: StudioPage, url: string): Promise<string 
   await page.focus("#vb-script-input");
   await page.eval('document.querySelector("#vb-script-input").select()');
   await page.typeText(SCRIPT);
-  await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Take 1") && !b.disabled)`, "the Start Take 1 button");
-  await page.clickButton("Start Take 1");
+  await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Full film") && !b.disabled)`, "the Start Full film button");
+  await page.clickButton("Start Full film");
   await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the take 1 recording step");
   return banner;
 }
@@ -102,6 +102,7 @@ journey("Voice Booth microphone records the selected deck and releases the strea
   try {
     page = await StudioPage.open(chrome);
     await openRecordingStep(page, server.url);
+    await page.clickButton("Settings");
     await page.clickButton("Scroll at a set speed");
     // Supply a synthetic microphone and constant room readings during the first 18 frames.
     await page.eval(`(() => {
@@ -178,7 +179,7 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
     const firstMaster = sha(path.join(takes, first, "master.wav"));
 
     // Retake: a second take must land under its own name and leave take 1 byte for byte.
-    await page.clickButton("Re-record Long");
+    await page.clickButton("Re-record Full film");
     await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the retake recording step");
     await uploadTake(page, syntheticTake(440), "take-two.wav");
     const second = await waitForPreviewTake(page, first);

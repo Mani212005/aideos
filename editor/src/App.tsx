@@ -5,6 +5,7 @@
  */
 
 import { filmHasTiming } from "../../src/dl/productionControls";
+import { reelIsLongFilm } from "../../src/dl/delivery";
 import { useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
@@ -82,17 +83,37 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const handleReject = useCallback((message: string) => notify("warn", message), [notify]);
 
   const timelineApi = useLayeredTimeline({ film, commit, onReject: handleReject });
+  const filmShortOnly = film.production?.formats?.length === 1
+    ? film.production.formats[0] === "reel"
+    : film.soundtrack?.defaultScore?.format === "reel";
+  const longReady = filmHasTiming(film);
+  const hasOwnShort = Boolean(project.reelFilm && filmHasTiming(project.reelFilm));
+  const shortReady = filmShortOnly
+    ? (longReady || hasOwnShort)
+    : hasOwnShort
+      ? true
+      : !longReady
+        ? false
+        : project.longOwnVoice
+          ? false
+          : reelIsLongFilm(film);
   const {
     shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
     currentFrame, isPlaying, preview, deliveredFrames,
     seekFrame, showScene, lookAt, watchFrom, scene, selection, atSec,
   } = useStudioPlayback({
     film,
+    reelFilm: hasOwnShort ? project.reelFilm : null,
+    longReady,
+    shortReady,
     durationFrames: project.durationFrames,
     clips: timelineApi.layered.clips,
     stage,
     setStage,
   });
+  const activeFormatReady = format === "long" ? longReady : shortReady;
+  const otherFormatReady = format === "long" ? shortReady : longReady;
+  const activeRenderFilm = format === "reel" && hasOwnShort ? project.reelFilm! : timelineApi.renderFilm;
 
   const accent = previewAccent(film);
 
@@ -139,7 +160,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  const made = filmHasTiming(film);
+  const made = longReady || shortReady;
+  const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
 
   /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
@@ -272,6 +294,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     {stage === "cut" && !waitingScript && (
                       <EditStage
                         film={film}
+                        reelFilm={hasOwnShort ? project.reelFilm : null}
+                        formatReady={activeFormatReady}
+                        otherFormatReady={otherFormatReady}
+                        onSelectFormat={selectFormat}
                         project={project}
                         api={timelineApi}
                         format={format}
@@ -313,14 +339,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     )}
                     {stage === "review" && (
                       <CheckStage
-                        film={film}
-                        renderFilm={timelineApi.renderFilm}
+                        film={format === "reel" && hasOwnShort ? project.reelFilm! : film}
+                        renderFilm={activeRenderFilm}
                         format={format}
+                        formatReady={activeFormatReady}
                         durationInFrames={deliveredFrames}
                         validation={project.validation}
                         hasVisibleVisuals={timelineApi.hasVisibleVisuals}
                         exportJob={exportJob}
                         onGoTo={setStage}
+                        onRecord={openBooth}
                       />
                     )}
                   </>
@@ -333,11 +361,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             key={film.id}
             open={boothFilm === film.id && !project.isLoading && !readOnly}
             shortOnly={shortOnly}
-            withShort={made && !shortOnly && film.production?.formats?.length !== 1}
+            withShort={bothShapes}
             filmId={film.id}
             filmTitle={film.title}
             teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
-            onClose={() => { setBoothFilm(null); setStage(stage); chat.refresh(); }}
+            onAttached={(takeKind) => {
+              void project.refreshFilm();
+              selectFormat(takeKind === "short" ? "reel" : "long");
+              setStage("cut");
+            }}
+            onClose={() => { setBoothFilm(null); void project.refreshFilm(); chat.refresh(); }}
             onNotify={notify}
           />
 

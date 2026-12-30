@@ -38,6 +38,7 @@ export function useScriptLoading(
   const [story, setStory] = useState<StorySection[]>([]);
   const [dirty, setDirty] = useState<boolean>(false);
   const [narration, setNarration] = useState<NarrationState | null>(null);
+  const [narrationStatus, setNarrationStatus] = useState<"loading" | "loaded" | "none">("loading");
   const [diskChanged, setDiskChanged] = useState<boolean>(false);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState<boolean>(true);
@@ -60,6 +61,8 @@ export function useScriptLoading(
     setLoading(true);
     setLoadError("");
     setStory([]);
+    setNarration(null);
+    setNarrationStatus("loading");
     const currentFilm = filmRef.current;
     userPickedVoiceRef.current = false;
     setSelectedVoice(voiceOf(currentFilm));
@@ -120,9 +123,14 @@ export function useScriptLoading(
    */
   const syncNarration = async (adopt: boolean) => {
     const res = await reply<NarrationState>(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
-    if (res.status === 404) return;
+    if (res.status === 404) {
+      setNarration(null);
+      setNarrationStatus("none");
+      return;
+    }
     const data = answerOf(res, (status) => `Narration request failed (${status})`);
     setNarration(data);
+    setNarrationStatus("loaded");
     if (
       !userPickedVoiceRef.current &&
       !filmRef.current.voiceover?.voice &&
@@ -202,7 +210,7 @@ export function useScriptLoading(
 
   return {
     selectedVoice, setSelectedVoice, userPickedVoiceRef,
-    story, setStory, dirty, setDirty, narration, diskChanged, setDiskChanged,
+    story, setStory, dirty, setDirty, narration, narrationStatus, diskChanged, setDiskChanged,
     loadError, loading, statusMsg, setStatusMsg, refreshNarration, reloadFromDisk,
   };
 }

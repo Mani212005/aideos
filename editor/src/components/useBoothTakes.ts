@@ -68,16 +68,18 @@ interface BoothTakeOptions {
   filmName: string;
   primaryScript: string;
   shortScript: string;
-  scriptText: string;
+  longReadScript: string;
+  shortReadScript: string;
   activeDeck: TeleprompterLine[];
   roomNoiseMode: "quiet" | "busy";
   setStep: (step: "preview-long" | "preview-short") => void;
+  onAttached?: (takeKind: "long" | "short") => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
   onClose: () => void;
 }
 
 export function useBoothTakes({
-  filmId, filmName, primaryScript, shortScript, scriptText, activeDeck, roomNoiseMode, setStep, onNotify, onClose,
+  filmId, filmName, primaryScript, shortScript, longReadScript, shortReadScript, activeDeck, roomNoiseMode, setStep, onAttached, onNotify, onClose,
 }: BoothTakeOptions) {
   const [processing, setProcessing] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
@@ -166,13 +168,19 @@ export function useBoothTakes({
     async (take: ProcessedTake) => {
       setAttachingTakeId(take.takeId);
       try {
-        const data = await takeRecording(filmId, take.takeId, take.takeKind === "long" && take.source === "recording" ? { readScript: scriptText } : { asSpoken: false });
+        const readScript = take.takeKind === "short" ? shortReadScript : longReadScript;
+        const data = await takeRecording(
+          filmId,
+          take.takeId,
+          take.source === "recording" ? { readScript, asSpoken: true } : { asSpoken: false },
+        );
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         if (take.takeKind === "long") setLinesToRecord(data.linesToRecord ?? []);
         if (data.linesToRecord?.length) {
           onNotify("warn", `${filmName} keeps its voice for now: ${data.linesToRecord.length === 1 ? "one line still needs" : `${data.linesToRecord.length} lines still need`} your recording.`);
           return;
         }
+        onAttached?.(take.takeKind);
         if (data.teamGoesOn) {
           onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
           onClose();
@@ -183,7 +191,9 @@ export function useBoothTakes({
         onNotify(
           timed ? "success" : "warn",
           data.captions.status === "retimed"
-            ? `${filmName} now speaks in your recording and is timed to it.`
+            ? take.takeKind === "short"
+              ? `${filmName}'s Short now speaks in your recording and is ready to preview and export.`
+              : `${filmName} now speaks in your recording and is timed to it.`
             : data.captions.status === "kept"
             ? `${filmName} now uses the cleaned narration. Its timing is unchanged, so captions still match.`
             : data.captions.status === "saved"
@@ -196,11 +206,11 @@ export function useBoothTakes({
         setAttachingTakeId(null);
       }
     },
-    [filmId, filmName, onNotify, onClose, scriptText],
+    [filmId, filmName, onAttached, onNotify, onClose, longReadScript, shortReadScript],
   );
 
   return {
-    processing, restoring, longTake, setLongTake, shortTake, compareMode, setCompareMode,
+    processing, restoring, longTake, setLongTake, shortTake, setShortTake, compareMode, setCompareMode,
     attachedByTake, inUse, linesToRecord, setLinesToRecord, attachingTakeId,
     uploadAndProcessTake, cleanCurrentNarration, attachTake,
   };

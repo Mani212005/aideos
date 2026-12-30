@@ -56,13 +56,19 @@ export class FilmReadError extends Error {
   }
 }
 
-/** Fetch a film and the revision it has on disk, or null when there is none; throws FilmReadError when the server cannot read it. */
-export async function fetchFilm(id: string): Promise<{ rev: string | null; order: number; film: Film } | null> {
-  const res = await reply<{ ok?: boolean; film?: Film; rev?: string; order?: number }>(`/api/films/${id}`);
+/** Fetch a film, its derived Short manifest (when present), and the revision it has on disk, or null when there is none; throws FilmReadError when the server cannot read it. */
+export async function fetchFilm(id: string): Promise<{ rev: string | null; order: number; film: Film; reelFilm: Film | null; longOwnVoice: boolean } | null> {
+  const res = await reply<{ ok?: boolean; film?: Film; reelFilm?: Film | null; longOwnVoice?: boolean; rev?: string; order?: number }>(`/api/films/${id}`);
   const data = res.data;
   if (res.status >= 500) throw new FilmReadError(id, data?.error || `the server answered ${res.status}`);
   if (res.ok && data === null) throw new FilmReadError(id, noAnswerSentence(res.status, null));
   if (!data?.ok || !data.film) return null;
-  return { rev: data.rev ?? null, order: data.order ?? 0, film: data.film };
+  return {
+    rev: data.rev ?? null,
+    order: data.order ?? 0,
+    film: data.film,
+    reelFilm: data.reelFilm ? parseFilm(data.reelFilm) : null,
+    longOwnVoice: data.longOwnVoice === true,
+  };
 }
 

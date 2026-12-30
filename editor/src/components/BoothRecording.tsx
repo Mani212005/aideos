@@ -1,15 +1,15 @@
 /**
- * File Description: Shows the Voice Booth microphone meter, tracking controls, teleprompter and recording actions for either deck.
+ * File Description: Calm Voice Booth recording screen: the script is the main thing (large, one breath per line, current line clear, the rest quiet), while microphone level, recording time and stop stay in view and follow mode and room noise live behind one Settings control.
  * Inputs and outputs: Deck, voice following state and recording callbacks -> live reading display and record, stop and upload controls.
  * Used by: editor/src/components/VoiceBoothModal.tsx.
  */
 
-import { useRef } from "react";
-import { Mic, Pause, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import { Mic, Pause, Play, RotateCcw, Settings, Square, Upload } from "lucide-react";
 import type { TeleprompterLine } from "../../../backend/audio/voiceBooth/teleprompterDecks";
 import type { TrackingMode, useBoothVoiceFollowing } from "./useBoothVoiceFollowing";
-import { cueBadgeTone, formatSec } from "./boothDisplay";
-import { Badge, Button } from "./ui";
+import { formatSec } from "./boothDisplay";
+import { Badge, Button, cn } from "./ui";
 
 /** The choices as the page names them, each with a plain statement of where the voice goes. */
 const TRACKING_CHOICES: Array<{ mode: TrackingMode; label: string; privacy: string }> = [
@@ -29,6 +29,7 @@ interface BoothRecordingProps {
 export function BoothRecording({
   activeTakeKind, activeDeck, primaryScript, shortScript, following,
 }: BoothRecordingProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const {
     microphone, speechSupported, trackingMode, followStatus, followError, voiceTrackActive,
     chooseTracking, cadenceWpm, setCadenceWpm, cadencePaused, setCadencePaused,
@@ -37,99 +38,135 @@ export function BoothRecording({
   const { isRecording, recordElapsedSec, micLevel, roomNoiseMode, setRoomNoiseMode, micError } = microphone;
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Top status strip: Take indicator + Room Noise + Tracking Mode + Live VU Meter */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3">
+    <div className="flex flex-col gap-3">
+      {/* Compact top bar: shape + Settings toggle on left; live mic level + time always in view on right */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-paper-2 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={activeTakeKind === "long" ? "select" : "warn"}>
             {activeTakeKind === "long" ? primaryScript : shortScript}
           </Badge>
-          <button
-            type="button"
-            onClick={() => setRoomNoiseMode((m) => (m === "quiet" ? "busy" : "quiet"))}
-            className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
-            title="Click to toggle room noise cleanup mode"
+          <Button
+            size="sm"
+            tone={settingsOpen ? "select" : "ghost"}
+            aria-expanded={settingsOpen}
+            aria-controls="vb-recording-settings"
+            data-testid="vb-settings-toggle"
+            onClick={() => setSettingsOpen((open) => !open)}
           >
-            {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
-          </button>
+            <Settings className="h-3.5 w-3.5" aria-hidden />
+            <span>Settings</span>
+          </Button>
+          {isRecording && trackingMode !== "cadence" && (
+            <Badge tone={voiceTrackActive ? "success" : "quiet"}>
+              {voiceTrackActive ? "Listening" : "Getting ready"}
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-xs font-medium text-ink-soft">Mic</span>
-          <div className="h-2.5 w-28 overflow-hidden rounded-full bg-sunken-2">
-            <div
-              className="h-full rounded-full bg-success transition-all duration-75"
-              style={{ width: `${Math.round(micLevel * 100)}%` }}
-            />
+          <div className="flex items-center gap-2" aria-label="Microphone level">
+            <span className="text-xs font-medium text-ink-soft">Mic</span>
+            <div className="h-2.5 w-24 overflow-hidden rounded-full bg-sunken-2 sm:w-28">
+              <div
+                className="h-full rounded-full bg-success transition-all duration-75"
+                style={{ width: `${Math.round(micLevel * 100)}%` }}
+              />
+            </div>
           </div>
-          {isRecording && (
-            <span className="font-mono text-xs font-semibold text-danger tabular-nums">
-              REC {formatSec(recordElapsedSec)}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* How the script moves, and where the voice goes for it */}
-      <div data-testid="vb-follow" className="flex flex-col gap-2 rounded-lg border border-line bg-paper-2 px-4 py-3">
-        <div role="group" aria-label="How the script follows you" className="flex flex-wrap items-center gap-2">
-          {TRACKING_CHOICES.map((choice) => {
-            const unavailable = (choice.mode === "device" && !followStatus?.available) || (choice.mode === "browser" && !speechSupported);
-            return (
-              <Button
-                key={choice.mode}
-                size="sm"
-                tone={trackingMode === choice.mode ? "select" : "ghost"}
-                aria-pressed={trackingMode === choice.mode}
-                disabled={unavailable}
-                onClick={() => chooseTracking(choice.mode)}
-              >
-                <span>{choice.label}</span>
-              </Button>
-            );
-          })}
-          {isRecording && trackingMode !== "cadence" && (
-            <Badge tone={voiceTrackActive ? "success" : "quiet"}>{voiceTrackActive ? "Listening" : "Getting ready"}</Badge>
-          )}
-        </div>
-        <p data-testid="vb-follow-privacy" className="text-xs text-ink">
-          {TRACKING_CHOICES.find((choice) => choice.mode === trackingMode)?.privacy}
-        </p>
-        {followStatus && !followStatus.available && (
-          <p className="text-xs text-ink-soft">
-            Following on this computer is not available{followStatus.reason ? `: ${followStatus.reason}` : ""}.
-          </p>
-        )}
-        {followError && <p role="alert" className="text-xs font-semibold text-warn">{followError}</p>}
-      </div>
-
-      {/* Scroll speed, when the script scrolls at a set speed */}
-      {trackingMode === "cadence" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-sunken px-4 py-2 text-xs text-ink">
-          <div className="flex items-center gap-3">
-            <span className="font-medium text-ink-soft">Scroll Speed</span>
-            <input
-              type="range"
-              min={110}
-              max={220}
-              step={5}
-              value={cadenceWpm}
-              onChange={(ev) => setCadenceWpm(Number(ev.target.value))}
-              aria-label="Teleprompter WPM speed"
-              className="w-32 accent-primary"
-            />
-            <span className="font-mono tabular-nums">{cadenceWpm} WPM</span>
-          </div>
-          <Button
-            size="sm"
-            tone="ghost"
-            onClick={() => setCadencePaused((p) => !p)}
-            disabled={!isRecording}
+          <span
+            data-testid="vb-rec-timer"
+            className={cn(
+              "font-mono text-xs font-semibold tabular-nums",
+              isRecording ? "text-danger" : "text-ink-soft",
+            )}
           >
-            {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            <span>{cadencePaused ? "Resume (Space)" : "Pause (Space)"}</span>
-          </Button>
+            {isRecording ? `REC ${formatSec(recordElapsedSec)}` : formatSec(recordElapsedSec)}
+          </span>
         </div>
+      </div>
+
+      {/* Follow mode and room noise live behind one Settings control */}
+      {settingsOpen && (
+        <div
+          id="vb-recording-settings"
+          data-testid="vb-follow"
+          className="flex flex-col gap-3 rounded-lg border border-line bg-paper-2 px-4 py-3"
+        >
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-semibold text-ink">How the script follows you</span>
+            <div role="group" aria-label="How the script follows you" className="flex flex-wrap items-center gap-2">
+              {TRACKING_CHOICES.map((choice) => {
+                const unavailable = (choice.mode === "device" && !followStatus?.available) || (choice.mode === "browser" && !speechSupported);
+                return (
+                  <Button
+                    key={choice.mode}
+                    size="sm"
+                    tone={trackingMode === choice.mode ? "select" : "ghost"}
+                    aria-pressed={trackingMode === choice.mode}
+                    disabled={unavailable}
+                    onClick={() => chooseTracking(choice.mode)}
+                  >
+                    <span>{choice.label}</span>
+                  </Button>
+                );
+              })}
+            </div>
+            <p data-testid="vb-follow-privacy" className="text-xs text-ink-soft">
+              {TRACKING_CHOICES.find((choice) => choice.mode === trackingMode)?.privacy}
+            </p>
+            {followStatus && !followStatus.available && (
+              <p className="text-xs text-ink-soft">
+                Following on this computer is not available{followStatus.reason ? `: ${followStatus.reason}` : ""}.
+              </p>
+            )}
+          </div>
+
+          {trackingMode === "cadence" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-xs text-ink">
+              <div className="flex items-center gap-3">
+                <span className="font-medium text-ink-soft">Scroll speed</span>
+                <input
+                  type="range"
+                  min={110}
+                  max={220}
+                  step={5}
+                  value={cadenceWpm}
+                  onChange={(ev) => setCadenceWpm(Number(ev.target.value))}
+                  aria-label="Teleprompter WPM speed"
+                  className="w-32 accent-primary"
+                />
+                <span className="font-mono tabular-nums">{cadenceWpm} WPM</span>
+              </div>
+              <Button
+                size="sm"
+                tone="ghost"
+                onClick={() => setCadencePaused((p) => !p)}
+                disabled={!isRecording}
+              >
+                {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                <span>{cadencePaused ? "Resume (Space)" : "Pause (Space)"}</span>
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+            <span className="text-xs font-semibold text-ink">Room noise</span>
+            <button
+              type="button"
+              onClick={() => setRoomNoiseMode((m) => (m === "quiet" ? "busy" : "quiet"))}
+              className="rounded-md border border-line bg-sunken px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sunken-2"
+              title="Click to toggle room noise cleanup mode"
+            >
+              {roomNoiseMode === "quiet" ? "Quiet Room" : "Busy Room - Adaptive Cleanup Ready"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {followError && (
+        <p role="alert" className="rounded-lg border border-warn/40 bg-warn/10 px-4 py-2 text-xs font-semibold text-warn">
+          {followError}
+        </p>
       )}
 
       {micError && (
@@ -138,16 +175,17 @@ export function BoothRecording({
         </div>
       )}
 
-      {/* Continuous full-script hands-free karaoke teleprompter */}
+      {/* Main reading canvas: large, calm, one breath per line, current line clear, the rest quiet */}
       <div
         aria-label="Continuous teleprompter script"
-        className="h-[340px] overflow-y-auto scroll-smooth rounded-xl bg-matte px-8 py-12 text-matte-text sm:h-[380px]"
+        className="h-[44vh] min-h-[260px] max-h-[520px] overflow-y-auto scroll-smooth rounded-xl bg-matte px-5 py-10 text-matte-text sm:h-[52vh] sm:px-10 sm:py-14"
       >
         {activeDeck.length > 0 ? (
-          <div className="mx-auto flex max-w-2xl flex-col gap-8">
+          <div className="mx-auto flex max-w-3xl flex-col gap-6 sm:gap-8">
             {activeDeck.map((line, lIdx) => {
               const lineTokens = tokensByLine[lIdx] ?? [];
               const isCurrentLine = lIdx === activeLineIndex;
+              const isNextLine = lIdx === activeLineIndex + 1;
               const isPastLine = lIdx < activeLineIndex;
               return (
                 <div
@@ -155,14 +193,25 @@ export function BoothRecording({
                   ref={(el) => {
                     lineRefs.current[lIdx] = el;
                   }}
-                  className={`flex flex-col gap-2 rounded-lg px-4 py-3 transition-opacity duration-200 ${
-                    isCurrentLine ? "bg-matte-text/5" : isPastLine ? "opacity-55" : "opacity-95"
-                  }`}
+                  className={cn(
+                    "rounded-lg px-4 py-3 transition-opacity duration-200 sm:px-6 sm:py-4",
+                    isCurrentLine
+                      ? "bg-matte-text/[0.08] opacity-100 ring-1 ring-matte-text/15"
+                      : isPastLine
+                        ? "opacity-20"
+                        : isNextLine
+                          ? "opacity-50"
+                          : "opacity-30",
+                  )}
                 >
-                  <div>
-                    <Badge tone={cueBadgeTone(line.cue)}>{line.cue}</Badge>
-                  </div>
-                  <p className="font-title text-2xl font-medium leading-loose tracking-normal sm:text-3xl sm:leading-loose">
+                  <p
+                    className={cn(
+                      "font-title font-medium tracking-normal",
+                      isCurrentLine
+                        ? "text-xl leading-[1.45] sm:text-[36px] sm:leading-[1.4]"
+                        : "text-lg leading-[1.45]",
+                    )}
+                  >
                     {lineTokens.map((tok) => {
                       const isCurrentWord = tok.globalIndex === activeWordIndex;
                       const isSpoken = tok.globalIndex < activeWordIndex;
@@ -172,13 +221,15 @@ export function BoothRecording({
                           onClick={() => {
                             if (!isRecording) setActiveWordIndex(tok.globalIndex);
                           }}
-                          className={`mr-2 inline-block rounded px-1 transition-colors duration-150 ${
+                          className={cn(
+                            "mr-2 inline-block rounded px-1 transition-colors duration-150",
                             isCurrentWord
                               ? "bg-primary text-primary-ink shadow-sm"
                               : isSpoken
-                                ? "text-matte-text/35"
-                                : "text-matte-text"
-                          } ${isRecording ? "" : "cursor-pointer hover:bg-matte-text/10"}`}
+                                ? "text-matte-text/45"
+                                : "text-matte-text",
+                            !isRecording && "cursor-pointer hover:bg-matte-text/10",
+                          )}
                         >
                           {tok.display}
                         </span>
@@ -194,20 +245,28 @@ export function BoothRecording({
         )}
       </div>
 
-      {/* Reassuring hands-free hint + reset-to-top button */}
+      {/* Quiet bottom helper row */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
         <p>
-          Hands-free mode: just speak naturally - no clicking needed. Stumbled? Pause half a second and repeat the line.
+          Speak naturally. Stumbled? Pause half a second and say the line again.
         </p>
-        <Button
-          size="sm"
-          tone="ghost"
-          disabled={activeWordIndex === 0}
-          onClick={resetPosition}
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset to Top</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          {trackingMode === "cadence" && isRecording && (
+            <Button size="sm" tone="ghost" onClick={() => setCadencePaused((p) => !p)}>
+              {cadencePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              <span>{cadencePaused ? "Resume" : "Pause"}</span>
+            </Button>
+          )}
+          <Button
+            size="sm"
+            tone="ghost"
+            disabled={activeWordIndex === 0}
+            onClick={resetPosition}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset to Top</span>
+          </Button>
+        </div>
       </div>
     </div>
   );

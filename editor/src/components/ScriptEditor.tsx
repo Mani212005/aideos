@@ -165,7 +165,7 @@ export function ScriptEditor({
   const loaded = useScriptLoading(film, player);
   const draft = useScriptSaving(film, onUpdateFilm, loaded);
   const {
-    story, dirty, narration, diskChanged, loadError, loading, statusMsg, setStatusMsg, reloadFromDisk,
+    story, dirty, narration, narrationStatus, diskChanged, loadError, loading, statusMsg, setStatusMsg, reloadFromDisk,
   } = loaded;
   const {
     script, spokenWords, paragraphCount, silentCount, spokenByParagraph, recordedLines,
@@ -574,11 +574,13 @@ export function ScriptEditor({
               <History size={15} className="text-select-text" /> Narration changes
             </h3>
             <p className="text-xs text-ink-soft">
-              {narration
-                ? silentCount === 0
-                  ? "Every narration line has a recording."
-                  : `${silentCount} of ${narration.lines.length} line${narration.lines.length === 1 ? "" : "s"} need recording.`
-                : "Loading..."}
+              {narrationStatus === "loading"
+                ? "Loading..."
+                : !narration || narration.lines.length === 0 || (silentCount === narration.lines.length && !audioUrl && voiceSec === 0)
+                  ? "No narration yet."
+                  : silentCount === 0
+                    ? "Every narration line has a recording."
+                    : `${silentCount} of ${narration.lines.length} line${narration.lines.length === 1 ? "" : "s"} need recording.`}
             </p>
             {narration && narration.entries.length === 0 && (
               <p className="text-xs text-ink-soft border-t border-line pt-2">

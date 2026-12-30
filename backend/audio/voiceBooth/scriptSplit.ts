@@ -8,7 +8,6 @@ import { extractSpokenBlocks } from "../../scriptIntake";
 
 export interface ReadingLine {
   text: string;
-  cue: "CURIOUS - LEAN IN" | "CONVERSATIONAL" | "SHORT PAUSE" | "PUNCHLINE" | "HOOK - LEAN IN";
   estimatedDurationSec: number;
 }
 
@@ -70,12 +69,10 @@ function reelSentences(sentences: string[]): string[] {
 }
 
 // Estimate speech at 150 words per minute plus a short breath at each line ending.
-function deck(sentences: string[], short: boolean): ReadingLine[] {
+function deck(sentences: string[]): ReadingLine[] {
   const lines = sentences.flatMap(breaths);
-  return lines.map((text, i) => ({
+  return lines.map((text) => ({
     text,
-    cue: short && i === 0 ? "HOOK - LEAN IN" : i === lines.length - 1 ? "PUNCHLINE"
-      : /\?$/.test(text) ? "CURIOUS - LEAN IN" : /[,;:]$/.test(text) ? "SHORT PAUSE" : "CONVERSATIONAL",
     estimatedDurationSec: Number((text.split(/\s+/).length * 0.4 + 0.15).toFixed(2)),
   }));
 }
@@ -83,5 +80,5 @@ function deck(sentences: string[], short: boolean): ReadingLine[] {
 // Keep short scripts intact rather than padding them with invented narration.
 export function scriptSplit(script: string): ReadingDecks {
   const sentences = spokenText(script).flatMap(splitIntoSentences);
-  return { longDeck: deck(sentences, false), shortDeck: deck(reelSentences(sentences), true) };
+  return { longDeck: deck(sentences), shortDeck: deck(reelSentences(sentences)) };
 }

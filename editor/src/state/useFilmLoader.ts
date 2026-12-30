@@ -52,6 +52,7 @@ interface UseFilmLoaderInput {
   writeHistory: (entries: HistoryEntry[]) => void;
   settleBeforeLeaving: () => Promise<boolean>;
   notify: NotifyFn;
+  onAuxState?: (aux: { reelFilm: Film | null; longOwnVoice: boolean }) => void;
 }
 
 /** Owns the project list, initial film restore on mount, film switching and new-film registration. */
@@ -63,19 +64,21 @@ export function useFilmLoader({
   writeHistory,
   settleBeforeLeaving,
   notify,
+  onAuxState,
 }: UseFilmLoaderInput) {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const loadSeq = useRef(0);
 
   /** Make the open film another writer's film (project switch or registration): history restarts, the machine is told the revision. */
   const openFilmState = useCallback(
-    (next: Film, rev: string | null, order: number, seq: number) => {
+    (next: Film, rev: string | null, order: number, seq: number, aux: { reelFilm: Film | null; longOwnVoice: boolean } = { reelFilm: null, longOwnVoice: false }) => {
       const result = dispatchSync({ type: "loaded", seq, rev, order });
       if (result.rejected) return false;
       writeHistory([{ film: next, label: "Opened project", at: Date.now() }]);
+      onAuxState?.(aux);
       return true;
     },
-    [dispatchSync, writeHistory],
+    [dispatchSync, onAuxState, writeHistory],
   );
 
   /** Load a project from the server into the open film, with the revision it has on disk. */
@@ -86,7 +89,7 @@ export function useFilmLoader({
       if (started.rejected) return false;
       try {
         const loaded = await fetchFilm(id);
-        if (loaded) return openFilmState(loaded.film, loaded.rev, loaded.order, seq);
+        if (loaded) return openFilmState(loaded.film, loaded.rev, loaded.order, seq, { reelFilm: loaded.reelFilm, longOwnVoice: loaded.longOwnVoice });
         if (fallback) return openFilmState(fallback, null, 0, seq);
         dispatchSync({ type: "load_failed", seq });
         notify("danger", `Could not open ${id}`);
@@ -174,7 +177,7 @@ export function useFilmLoader({
           if (unknown) linkFilm(activeId);
           // Only a user pick (selectFilm, registerFilm) writes the pointer: a late write here would
           // overwrite a pointer set while this load was in flight.
-          opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq);
+          opened = openFilmState(loaded.film, loaded.rev, loaded.order, seq, { reelFilm: loaded.reelFilm, longOwnVoice: loaded.longOwnVoice });
         }
       } catch (err) {
         // A film the server cannot read is named with its reason; offline or server-less, the bundled film stays open.

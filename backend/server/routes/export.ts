@@ -114,10 +114,14 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
         return;
       }
       if (format === 'reel') {
-        const reelInputs = formatInputs(id, 'reel');
-        if (path.resolve(reelInputs.film) !== path.resolve(writtenFilmFilePath(id))) {
-          sendJson(res, 200, { check: acceptanceCheck(path.join(videosDir, id), format, hashFileOrNull(reelInputs.film)) });
-          return;
+        try {
+          const reelInputs = formatInputs(id, 'reel');
+          if (path.resolve(reelInputs.film) !== path.resolve(writtenFilmFilePath(id))) {
+            sendJson(res, 200, { check: acceptanceCheck(path.join(videosDir, id), format, hashFileOrNull(reelInputs.film)) });
+            return;
+          }
+        } catch {
+          // No derived reel film exists yet; check the posted film cleanly instead of failing the page.
         }
       }
       sendJson(res, 200, { check: acceptanceCheckForFilm(path.join(videosDir, id), format, postedFilm) });
