@@ -33,6 +33,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "node_graph_native.journey.ts": 116,
   "footage_stages.journey.ts": 99,
   "anchor_inset.journey.ts": 89,
+  "test_swim.journey.ts": 85,
   "j13_caption_placement.journey.ts": 83,
   "multi_block.journey.ts": 82,
   "own_voice.journey.ts": 42,
