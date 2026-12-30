@@ -90,13 +90,23 @@ const waitFor = async (sel, ms = 12000) => {
   throw new Error("Timed out waiting for " + sel);
 };
 
-// 1. Wait for Studio header and hold briefly on the film page.
+// 1. Wait for Studio to render, dismiss First-start onboarding ("Later") once it appears, then hold briefly on the film page.
 await waitFor('button[aria-label="Settings"]');
-await sleep(2200);
+for (let i = 0; i < 20; i++) {
+  const clicked = await evalJs(`(() => {
+    const laterBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Later');
+    if (laterBtn) { laterBtn.click(); return true; }
+    return false;
+  })()`);
+  if (clicked) break;
+  await sleep(150);
+}
+await sleep(1200);
 
-// 2. Open Studio Settings -> show Ear-check on cuts OFF by default with its plain notice.
+// 2. Open Studio Settings -> scroll Voice ear-check into full view, show Ear-check on cuts OFF by default with its plain notice.
 await evalJs(`document.querySelector('button[aria-label="Settings"]').click()`);
 await waitFor('[data-testid="settings-ear-check-switch"]');
+await evalJs(`document.querySelector('[data-testid="settings-ear-check-switch"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
 await sleep(2800);
 
 // 3. Turn Ear-check on cuts ON and hold so the saved state is clear.
@@ -120,11 +130,17 @@ await evalJs(`[...document.querySelectorAll('[aria-label="Pages of this film"] b
 await waitFor('[data-testid="pp-settings-btn"]');
 await sleep(1600);
 
-// 5. Open Paper Settings popover -> show Ear-check on cuts synced ON, then turn it back OFF.
+// 5. Open Paper Settings popover -> scroll ear-check row into full view, show synced ON state, then turn it back OFF.
 await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
 await waitFor('[data-testid="pp-ear-check-switch"]');
-await sleep(2500);
+await evalJs(`
+  const sw = document.querySelector('[data-testid="pp-ear-check-switch"]');
+  sw?.scrollIntoView({ block: 'end', behavior: 'instant' });
+  const pop = document.querySelector('[data-testid="pp-settings-popover"]');
+  if (pop) pop.scrollTop = pop.scrollHeight;
+`);
+await sleep(2800);
 await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
-await sleep(2500);
+await sleep(2800);
 ws.close();
 EOF
