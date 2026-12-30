@@ -24,7 +24,7 @@ import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
 import { SCENE_SIZE } from "../../src/dl/scene/projection";
 import { PICTURE_ASPECTS } from "../pictures/policy";
-import { exhibitIdSchema } from "../../src/dl/scene/schema";
+import { exhibitIdSchema, STAGE_OBJECT_MOTION_PROPERTIES, STAGE_OBJECT_SHAPES } from "../../src/dl/scene/schema";
 
 /** File the build writes when a spec has no background: the plain canvas colour. */
 export const DEFAULT_BACKGROUND_FILE = "visuals/canvas.svg";
@@ -63,6 +63,7 @@ export const specAssetSchema = z.object({
   position: vec2,
   scale: z.number().positive().max(20).default(1),
   layer: z.number().int().min(0).max(50).optional(),
+  plane: z.enum(["background", "foreground"]).optional(),
   rotation: z.number().default(0),
   opacity: z.number().min(0).max(1).default(1),
 });
@@ -110,7 +111,7 @@ export const specPictureAssetSchema = z.strictObject({
   picture: pictureId,
   /** The one beat this picture belongs to: the build shows it from the first frame of that beat to its last. */
   shot: z.string().min(1).optional(),
-  ...specAssetSchema.pick({ position: true, scale: true, layer: true, rotation: true, opacity: true }).shape,
+  ...specAssetSchema.pick({ position: true, scale: true, layer: true, plane: true, rotation: true, opacity: true }).shape,
 });
 
 /** A rectangle in an exhibit's own source pixels, measured from the original image's top left. */
@@ -202,6 +203,40 @@ export const specSoundtrackSchema = z.object({
   quiet: z.array(z.strictObject({ at: cue, why: z.string().trim().min(3).max(200) })).optional(),
 });
 
+/** One cue-timed motion clip on a 3D stage object. */
+const specStage3dMotionSchema = z.strictObject({
+  property: z.enum(STAGE_OBJECT_MOTION_PROPERTIES),
+  from: z.number(),
+  to: z.number(),
+  start: cue,
+  end: cue,
+  easing: z.enum(["linear", "expoOut", "expoIn", "expoInOut", "hold"]).optional(),
+});
+
+/** One simple real 3D object placed on the 3D stage. */
+const specStage3dObjectSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]+$/, "stage3d object ids are lowercase letters, digits and dashes"),
+  shape: z.enum(STAGE_OBJECT_SHAPES),
+  /** Size in scene units: one number (all shapes), [diameter, height] (cylinder/cone), [diameter, tube] (torus), or [width, height, depth] (box). */
+  size: z.union([
+    z.number().positive().max(1920),
+    z.tuple([z.number().positive().max(1920), z.number().positive().max(1920)]),
+    z.tuple([z.number().positive().max(1920), z.number().positive().max(1920), z.number().positive().max(1920)]),
+  ]),
+  color: hex,
+  /** Centre in the 1920 x 1920 scene (`[x, y]` or `[x, y, z]`; z defaults to 0). */
+  position: z.union([vec2, z.tuple([z.number(), z.number(), z.number()])]),
+  /** Starting Euler rotation in degrees `[rx, ry, rz]`. */
+  rotation: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  motion: z.array(specStage3dMotionSchema).max(40).optional(),
+});
+
+/** Optional 3D stage: simple real 3D objects rendered with the cel, dots or lit look. */
+const specStage3dSchema = z.strictObject({
+  look: z.enum(["cel", "dots", "lit"]).default("cel"),
+  objects: z.array(specStage3dObjectSchema).min(1).max(24),
+});
+
 /** The design of a film drawn in SVG and pictures. */
 export const designSpecSchema = z.object({
   brief: z.object({
@@ -228,6 +263,8 @@ export const designSpecSchema = z.object({
     z.strictObject({ plain: groundReason }),
   ]).optional(),
   assets: z.array(z.union([specPictureAssetSchema, specAssetSchema])).max(40),
+  /** Optional 3D stage placing simple real objects under the cel, dots or lit look. */
+  stage3d: specStage3dSchema.optional(),
   /** The illustrated stage's generated pictures. Omit for an SVG-only film. */
   pictures: specPicturesSchema.optional(),
   exhibits: z.array(specExhibitSchema).max(12).optional(),
@@ -267,3 +304,4 @@ export type SpecSoundtrackSfx = z.infer<typeof specSoundtrackSfxSchema>;
 export type SpecSoundtrack = z.infer<typeof specSoundtrackSchema>;
 export type SpecPictures = z.infer<typeof specPicturesSchema>;
 export type SpecPictureAsset = z.infer<typeof specPictureAssetSchema>;
+export type SpecStage3d = z.infer<typeof specStage3dSchema>;

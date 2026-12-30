@@ -495,6 +495,50 @@ fn wgpu_lit_look_only_darkens_the_ground_behind_the_cast() {
             render(&variant(true, false, &second)) == lit,
             "independent lavapipe devices drew the lit look differently"
         );
+        // The CPU lit path must agree closely with Lavapipe so Mac (CPU) and Linux (Vulkan) stay visually equal.
+        let mut cpu_doc = doc.clone();
+        let stage = cpu_doc["stage"]
+            .as_array_mut()
+            .and_then(|nodes| nodes.iter_mut().find(|n| n["kind"] == "stage3d"))
+            .expect("the film has a Three stage");
+        stage["lit"] = json!({"shadow": {"catcherZ": -30, "softness": 10, "strength": 0.5}, "toneMapping": "aces-filmic", "exposure": 1});
+        cpu_doc["schema"] = json!("aideos.render/13");
+        cpu_doc["underlay"] = json!([]);
+        let cpu_ir = aideos_render_ir::load_from_str(&cpu_doc.to_string()).expect("cpu IR loads");
+        let cpu_lit = Renderer::new(cpu_ir, &package)
+            .expect("cpu package loads")
+            .render_frame(Format::Long, 1)
+            .expect("cpu lit renders")
+            .rgba;
+        let (mut sum, mut max_diff, mut over_8) = (0u64, 0u8, 0usize);
+        let pixels = lit.len() / 4;
+        for (g, c) in lit.chunks_exact(4).zip(cpu_lit.chunks_exact(4)) {
+            let mut px_max = 0u8;
+            for k in 0..4 {
+                let d = g[k].abs_diff(c[k]);
+                sum += u64::from(d);
+                px_max = px_max.max(d);
+            }
+            max_diff = max_diff.max(px_max);
+            if px_max > 8 {
+                over_8 += 1;
+            }
+        }
+        let mean = sum as f64 / lit.len() as f64;
+        let over_share = over_8 as f64 / pixels as f64;
+        eprintln!(
+            "lit cpu vs lavapipe: mean {:.4}/255, max {}, over 8: {:.4}%",
+            mean,
+            max_diff,
+            over_share * 100.0
+        );
+        assert!(
+            mean <= 1.0 && over_share <= 0.01,
+            "cpu lit diverged from lavapipe: mean {:.4}/255, max {}, over 8: {:.4}%",
+            mean,
+            max_diff,
+            over_share * 100.0
+        );
     }
 }
 

@@ -7,8 +7,13 @@
 import {
   AmbientLight,
   BackSide,
+  BoxGeometry,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  Float32BufferAttribute,
   FrontSide,
   Group,
   LineBasicMaterial,
@@ -18,17 +23,19 @@ import {
   MeshToonMaterial,
   Points,
   ShaderMaterial,
+  SphereGeometry,
+  TorusGeometry,
   type BufferGeometry,
-  type Color,
   type Material,
   type Object3D,
   type Side,
 } from "three";
-import { addCelLights } from "../../src/dl/scene/stageMaterials";
+import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
 import { buildDots, type DotsArt } from "../../src/dl/scene/materials/dots";
 import { CEL_TREATMENT } from "../../src/dl/scene/rigs/registry";
 import { STAGE_CAMERA_DEPTH, STAGE_CAMERA_FAR, STAGE_CAMERA_NEAR } from "../../src/dl/scene/projection";
-import type { Scene } from "../../src/dl/scene/types";
+import { applySvgEasing } from "../../src/dl/scene/svgAnimation";
+import type { Scene, StageObject, StageObjectMotionClip } from "../../src/dl/scene/types";
 import { encodeMesh, type MeshPartData } from "./mesh";
 import { ID_PATTERN, type MeshAsset, type Stage3dNode, type StageMaterial } from "./schema";
 
@@ -68,6 +75,13 @@ export interface EmitStage3dOptions {
   lit?: Scene["lit"];
 }
 
+/** Options for `emitStage3d`, including optional per-frame visibility (e.g. hidden shot lanes). */
+export interface EmitStage3dSceneOptions {
+  id?: string;
+  /** Returns false on frames whose shot lane is hidden so all 3D stage objects stay hidden on those frames. */
+  frameVisible?: (frame: number) => boolean;
+}
+
 /** Lists every treatment the scene uses anywhere: the scene default and its spans. */
 export function stageTreatments(scene: Scene): string[] {
   return [...new Set([scene.treatment ?? "cel-v1", ...(scene.treatments ?? []).map((s) => s.treatment)])];
@@ -82,7 +96,7 @@ export function stage3dCarryReasons(scene: Scene): string[] {
   if (scene.lit && stageTreatments(scene).includes("dots-v1")) {
     reasons.push("the lit look draws only cel-v1 stages; this stage uses dots-v1");
   }
-  if (!reasons.length) {
+  if (!reasons.length && !(scene.stageObjects?.length)) {
     reasons.push("a Three stage with no 3D prop objects has nothing to draw");
   }
   return reasons;
@@ -287,11 +301,171 @@ export function emitStage3dObjects(entries: readonly StageObjectEntry[], sampleF
   }
 }
 
-/** Emits a validated Three-stage scene; character stages are refused clearly because characters were removed. */
-export function emitStage3d(scene: Scene, _sampleFrames: number, _id = "stage3d"): EmittedStage3d {
-  void _sampleFrames;
-  void _id;
-  throw new Error(stage3dCarryReasons(scene).join("; "));
+/** Consistent ink outline thickness in scene units (about 4.5 px at 1080p). */
+const STAGE_OBJECT_OUTLINE_SCENE_UNITS = 4.5;
+/** Dark ink colour used for cel outlines (inverted to white automatically by dots-v1). */
+const STAGE_OBJECT_INK_COLOR = 0x101018;
+
+// Builds a normalized unit-scale BufferGeometry for one primitive stage object shape.
+function buildShapeGeometry(shape: StageObject["shape"], size: StageObject["size"], unitScale: number): BufferGeometry {
+  let geo: BufferGeometry;
+  switch (shape) {
+    case "box":
+      geo = new BoxGeometry(size[0] / unitScale, size[1] / unitScale, size[2] / unitScale);
+      break;
+    case "sphere":
+      geo = new SphereGeometry((size[0] / 2) / unitScale, 32, 24);
+      break;
+    case "cylinder":
+      geo = new CylinderGeometry((size[0] / 2) / unitScale, (size[0] / 2) / unitScale, size[1] / unitScale, 32);
+      break;
+    case "cone":
+      geo = new ConeGeometry((size[0] / 2) / unitScale, size[1] / unitScale, 32);
+      break;
+    case "torus": {
+      const tubeRadius = (size[1] / 2) / unitScale;
+      const majorRadius = Math.max(tubeRadius * 0.25, ((size[0] - size[1]) / 2) / unitScale);
+      geo = new TorusGeometry(majorRadius, tubeRadius, 20, 40);
+      break;
+    }
+  }
+  geo.clearGroups();
+  return geo;
+}
+
+// Clones a mesh geometry with normals averaged across coincident vertices so inverted-hull ink outlines close cleanly at sharp corners.
+function smoothOutlineGeometry(source: BufferGeometry): BufferGeometry {
+  const clone = source.clone();
+  clone.clearGroups();
+  const pos = clone.getAttribute("position");
+  const norm = clone.getAttribute("normal");
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+    const list = groups.get(key);
+    if (list) list.push(i);
+    else groups.set(key, [i]);
+  }
+  const averaged = new Float32Array(pos.count * 3);
+  for (const indices of groups.values()) {
+    let nx = 0, ny = 0, nz = 0;
+    for (const i of indices) {
+      nx += norm.getX(i);
+      ny += norm.getY(i);
+      nz += norm.getZ(i);
+    }
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-8) {
+      nx /= len;
+      ny /= len;
+      nz /= len;
+    } else {
+      nx = norm.getX(indices[0]);
+      ny = norm.getY(indices[0]);
+      nz = norm.getZ(indices[0]);
+    }
+    for (const i of indices) {
+      averaged[i * 3] = nx;
+      averaged[i * 3 + 1] = ny;
+      averaged[i * 3 + 2] = nz;
+    }
+  }
+  clone.setAttribute("normal", new Float32BufferAttribute(averaged, 3));
+  return clone;
+}
+
+// Evaluates one animated property of a stage object at frame `frame`.
+function evaluateStageMotion(clips: readonly StageObjectMotionClip[] | undefined, property: StageObjectMotionClip["property"], frame: number, fallback: number): number {
+  const matching = (clips ?? []).filter((c) => c.property === property).sort((a, b) => a.startFrame - b.startFrame);
+  if (!matching.length) return fallback;
+  let value = matching[0].from;
+  for (const clip of matching) {
+    if (frame < clip.startFrame) break;
+    const endFrame = clip.startFrame + clip.durationFrames;
+    if (frame >= endFrame) {
+      value = clip.to;
+    } else {
+      const t = (frame - clip.startFrame) / clip.durationFrames;
+      value = clip.from + (clip.to - clip.from) * applySvgEasing(clip.easing, t);
+      break;
+    }
+  }
+  return value;
+}
+
+/** Emits a validated Three-stage scene from its `stageObjects`; empty or removed-character stages are refused clearly. */
+export function emitStage3d(scene: Scene, sampleFrames: number, idOrOptions: string | EmitStage3dSceneOptions = "stage3d"): EmittedStage3d {
+  const reasons = stage3dCarryReasons(scene);
+  if (reasons.length) throw new Error(reasons.join("; "));
+
+  const options = typeof idOrOptions === "string" ? { id: idOrOptions } : idOrOptions;
+  const id = options.id ?? "stage3d";
+  const frameVisible = options.frameVisible;
+  // Place hidden-frame objects well beyond both the far plane and any lit backdrop plane so neither camera nor shadows draw them.
+  const hiddenZ = Math.min(STAGE_CAMERA_DEPTH - STAGE_CAMERA_FAR, -(scene.lit?.backdropDepth ?? 0)) - 10_000;
+  const HIDDEN_SCALE = 1e-9;
+
+  const halfW = scene.sceneSize.w / 2;
+  const halfH = scene.sceneSize.h / 2;
+  const degToRad = Math.PI / 180;
+  const ramp = celRamp();
+  const disposables: Array<{ dispose: () => void }> = [ramp];
+
+  try {
+    const entries: StageObjectEntry[] = (scene.stageObjects ?? []).map((obj) => {
+      const maxExtent = Math.max(obj.size[0], obj.size[1], obj.size[2]);
+      // Keep local geometry <= 1.5 units so dots-v1 Poisson sampling stays evenly spaced under its sample cap and LOD stays sharp.
+      const unitScale = Math.max(120, maxExtent / 1.5);
+      const bodyGeo = buildShapeGeometry(obj.shape, obj.size, unitScale);
+      const outlineGeo = smoothOutlineGeometry(bodyGeo);
+      const bodyMat = new MeshToonMaterial({ color: new Color(obj.color), gradientMap: ramp });
+      const outlineMat = inkMaterial(STAGE_OBJECT_OUTLINE_SCENE_UNITS / unitScale, STAGE_OBJECT_INK_COLOR);
+      disposables.push(bodyGeo, outlineGeo, bodyMat, outlineMat);
+
+      const root = new Group();
+      root.name = "root";
+      const body = new Mesh(bodyGeo, bodyMat);
+      body.name = "body";
+      const outline = new Mesh(outlineGeo, outlineMat);
+      outline.name = "outline";
+      body.add(outline);
+      root.add(body);
+
+      const setVisiblePose = (frame: number) => {
+        const tx = evaluateStageMotion(obj.motion, "translateX", frame, 0);
+        const ty = evaluateStageMotion(obj.motion, "translateY", frame, 0);
+        const tz = evaluateStageMotion(obj.motion, "translateZ", frame, 0);
+        const rx = obj.rotation.x + evaluateStageMotion(obj.motion, "rotateX", frame, 0);
+        const ry = obj.rotation.y + evaluateStageMotion(obj.motion, "rotateY", frame, 0);
+        const rz = obj.rotation.z + evaluateStageMotion(obj.motion, "rotateZ", frame, 0);
+        const sc = evaluateStageMotion(obj.motion, "scale", frame, 1);
+        root.position.set(obj.position.x + tx - halfW, halfH - (obj.position.y + ty), obj.position.z + tz);
+        root.rotation.set(rx * degToRad, ry * degToRad, rz * degToRad);
+        root.scale.setScalar(unitScale * sc);
+      };
+      const poseAt = (frame: number) => {
+        if (frameVisible && !frameVisible(frame)) {
+          root.position.set(0, 0, hiddenZ);
+          root.rotation.set(0, 0, 0);
+          root.scale.setScalar(HIDDEN_SCALE);
+          return;
+        }
+        setVisiblePose(frame);
+      };
+      // Initialize at the visible pose before dots-v1 samples the mesh; emitStage3dObjects poses each sampled frame.
+      setVisiblePose(0);
+      return { id: obj.id, root, propEdges: true, poseAt };
+    });
+
+    return emitStage3dObjects(entries, sampleFrames, {
+      id,
+      treatment: scene.treatment ?? "cel-v1",
+      ...(scene.treatments?.length ? { spans: scene.treatments } : {}),
+      ...(scene.lit ? { lit: scene.lit } : {}),
+    });
+  } finally {
+    for (const item of disposables) item.dispose();
+  }
 }
 
 // Reads one mesh's dots-v1 look from three's own objects (the dots art is switched on): its paper or ink material, its sort key, its sample field and its edge lines.
