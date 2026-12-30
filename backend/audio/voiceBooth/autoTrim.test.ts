@@ -13,10 +13,11 @@ import { execFileSyncBounded } from "../../proc";
 import { analyzeRoom } from "./analyzeRoom";
 import { autoTrim, cleanBoothTake } from "./autoTrim";
 import { saidInstead } from "../../narrationLines";
-import { cachedModel, pieces as soundPieces, whisperWords } from "./localWhisper";
+import { cachedModel, pieces as soundPieces, utteranceIslands, whisperWords } from "./localWhisper";
 import { scriptSplit } from "./scriptSplit";
 import { falseStarts } from "./falseStarts";
-import { addFalseStarts, detectRetakes, planTrim, RATE, transcriptWords } from "./trimPlan";
+import { alignWordsToAcousticPauses, findPauses, findQuietValleys, snapSpeechCutsToPauses } from "./speechPauses";
+import { addFalseStarts, detectRetakes, detectUnscriptedRetakes, mergeVerbatimIslands, planTrim, RATE, transcriptWords } from "./trimPlan";
 
 test("reading decks preserve narration and give a 45 to 60 second cut with hook and payoff", () => {
   const prose = Array.from({ length: 32 }, (_, i) => `This is the detail for example ${i}.`).join(" ");
@@ -310,4 +311,435 @@ test("a second hearing in short pieces adds the repeats the first one wrote only
 test("a line that is put down as it was said has no doubled word, no 'not' said twice and no broken number", () => {
   assert.equal(saidInstead("Room one one four is dark.", "Room one of the four is very dark indeed today.".split(" ")), "Room one one four is very dark indeed today.");
   assert.equal(saidInstead("It doesn't only burn. The lamp is old.", "It doesn't not only burn, and I think that the lamp is old.".split(" ")), "It doesn't only burn, and I think that the lamp is old.");
+});
+
+test("acoustic alignment fixes 0.4 s early word ends without splitting stop-consonant closures", () => {
+  // Build two voiced phrases (0.2..2.0 s with a 50 ms stop closure at 1.0..1.05 s, pause 2.0..2.5 s, phrase 2.5..4.2 s).
+  const samples = new Float32Array(5 * RATE);
+  const addTone = (from: number, to: number) => {
+    for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+      const t = i / RATE;
+      samples[i] = 0.2 * (Math.sin(2 * Math.PI * 180 * t) + 0.5 * Math.sin(2 * Math.PI * 360 * t));
+    }
+  };
+  addTone(0.2, 1.0);
+  addTone(1.05, 2.0);
+  addTone(2.5, 4.2);
+  const pauses = findPauses(samples, RATE, 1);
+  const valleys = findQuietValleys(samples, RATE, 1);
+  // 50 ms stop closure inside phrase 1 must not be treated as an inter-phrase valley.
+  assert.ok(!valleys.some((v) => v.start >= 0.95 && v.end <= 1.1), `stop closure leaked into valleys: ${JSON.stringify(valleys)}`);
+  // Simulate ASR ending word 2 ("slowly") 0.42 s too early (at 1.58 s instead of ~2.0 s).
+  const rawWords = [
+    { word: "loses", start: 0.2, end: 1.02 },
+    { word: "slowly.", start: 1.02, end: 1.58 },
+    { word: "Next", start: 2.35, end: 3.1 },
+    { word: "line.", start: 3.1, end: 3.78 },
+  ];
+  const aligned = alignWordsToAcousticPauses(rawWords, pauses, valleys, 5);
+  assert.ok(aligned[1].end >= 1.95 && aligned[1].end <= 2.12, `expected word end extended to pause near 2.0 s, got ${aligned[1].end}`);
+  assert.ok(aligned[2].start >= 2.4 && aligned[2].start <= 2.55, `expected next word start snapped to onset near 2.5 s, got ${aligned[2].start}`);
+  assert.ok(aligned[3].end >= 4.15 && aligned[3].end <= 4.32, `expected final word end extended near 4.2 s, got ${aligned[3].end}`);
+});
+
+test("pause-only snapping never slices inside a word, never eats a short kept word, and reports only cuts that really ran", () => {
+  // Phrase 1 (retake): 0.3..1.6 s, tight 140 ms pause 1.6..1.74 s, Phrase 2 (kept): 1.74..3.2 s.
+  const samples = new Float32Array(3.6 * RATE);
+  const fillPhrase = (from: number, to: number) => {
+    for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+      samples[i] = 0.22 * Math.sin(2 * Math.PI * 195 * i / RATE);
+    }
+  };
+  fillPhrase(0.3, 1.6);
+  fillPhrase(1.74, 3.2);
+  const pauses = findPauses(samples, RATE, 1);
+  const valleys = findQuietValleys(samples, RATE, 1);
+  // ASR overshot the retake end 80 ms INTO Phrase 2 (1.82 s).
+  const snapped = snapSpeechCutsToPauses([{ start: 0.3, end: 1.82 }], pauses, valleys, 3.6);
+  assert.equal(snapped.heldBack.length, 0);
+  assert.equal(snapped.safe.length, 1);
+  assert.ok(snapped.safe[0].end >= 1.6 && snapped.safe[0].end <= 1.74,
+    `expected cut end inside quiet valley [1.60..1.74], got ${snapped.safe[0].end}`);
+
+  // Short kept word ("not", 80 ms at 1.48..1.56 s) sits between a proposed cut (1.20..1.46 s) and the pause (1.60..1.74 s).
+  // Snapping 0.14 s forward would cross "not" and delete it; snapSpeechCutsToPauses must hold the cut back instead.
+  const shortKeptWords = [
+    { word: "Wait", start: 0.3, end: 1.2 },
+    { word: "um", start: 1.2, end: 1.46 },
+    { word: "not", start: 1.48, end: 1.56 },
+    { word: "that.", start: 1.74, end: 2.6 },
+  ];
+  const crossCheck = snapSpeechCutsToPauses([{ start: 1.2, end: 1.46 }], pauses, valleys, 3.6, shortKeptWords);
+  assert.equal(crossCheck.safe.length, 0);
+  assert.equal(crossCheck.heldBack.length, 1);
+
+  // Fused single-word stutter/filler buried inside continuous speech must be held back AND NOT clutter flaggedCuts for the ear.
+  const fused = snapSpeechCutsToPauses([{ start: 2.1, end: 2.6 }], pauses, valleys, 3.6);
+  assert.equal(fused.safe.length, 0);
+  assert.equal(fused.heldBack.length, 1);
+  const singleHeld = planTrim(
+    3.6,
+    [
+      { word: "um", start: 1.9, end: 2.1 },
+      { word: "that,", start: 2.1, end: 2.35 },
+      { word: "that,", start: 2.35, end: 2.6 },
+      { word: "pin.", start: 2.6, end: 3.2 },
+    ],
+    [],
+    [],
+    pauses,
+    [],
+    valleys,
+  );
+  assert.equal(singleHeld.removedRetakes, 0);
+  assert.equal(singleHeld.removedFillers, 0);
+  assert.deepEqual(singleHeld.retakeCuts, []);
+  assert.equal(singleHeld.flaggedCuts, undefined);
+
+  // Multi-word retake fused inside continuous speech is held back (removedRetakes = 0) and shown in flaggedCuts WITH keptText.
+  const multiHeld = planTrim(
+    3.6,
+    [
+      { word: "the", start: 1.9, end: 2.1 },
+      { word: "brass", start: 2.1, end: 2.35 },
+      { word: "the", start: 2.35, end: 2.6 },
+      { word: "brass", start: 2.6, end: 2.85 },
+      { word: "pin.", start: 2.85, end: 3.2 },
+    ],
+    [],
+    [],
+    pauses,
+    [],
+    valleys,
+  );
+  assert.equal(multiHeld.removedRetakes, 0);
+  assert.deepEqual(multiHeld.retakeCuts, []);
+  assert.equal(multiHeld.flaggedCuts?.length, 1);
+  assert.equal(multiHeld.flaggedCuts?.[0].text, "the brass");
+  assert.equal(multiHeld.flaggedCuts?.[0].keptText, "the brass pin.");
+});
+
+test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephrased retries kept for ear", () => {
+  const mk = (clauses: string[]) => {
+    const out: Array<{ word: string; start: number; end: number }> = [];
+    let t = 0.2;
+    for (const clause of clauses) {
+      const ws = clause.split(" ");
+      for (const word of ws) {
+        out.push({ word, start: t, end: t + 0.25 });
+        t += 0.25;
+      }
+      t += 0.35; // pause between clauses
+    }
+    return out;
+  };
+
+  // 24 meant repetitions (lists, contrasts, numbers, months, names, questions, "not X, not Y", Indian English):
+  // ZERO may be auto-removed!
+  const meantPairs: Array<[string, string[]]> = [
+    ["months contrast", ["We sold ten in May.", "We sold ten in June."]],
+    ["parallel condition list", ["If you want speed,", "if you want quality,", "you pay for it."]],
+    ["no more list", ["No more waiting in line,", "no more waiting for the bus."]],
+    ["payment options", ["You can pay with cash,", "you can pay with your phone."]],
+    ["errands sequence", ["I went to the shop,", "I went to the bank and then home."]],
+    ["not X not Y", ["Not the phone,", "not the satellite,", "the clock."]],
+    ["not just contrast", ["Not just faster,", "not just cheaper,", "actually simpler."]],
+    ["numbers contrast", ["We got 10 in May.", "We got 20 in May."]],
+    ["word-number contrast", ["Step one is heat,", "step two is pressure."]],
+    ["time contrast", ["Give it five minutes,", "give it ten minutes if it is cold."]],
+    ["negation contrast", ["It is not a bug,", "it is a feature."]],
+    ["polarity flip", ["We can test it today,", "we cannot ship it today."]],
+    ["direction contrast", ["We go north.", "We go south."]],
+    ["people contrast", ["Some people save it,", "some people spend it."]],
+    ["names contrast", ["Talk to Priya first.", "Talk to Arjun next."]],
+    ["city contrast (Indian English)", ["Same thing happened in Delhi,", "same thing happened in Pune."]],
+    ["question pair 1", ["Why does it fail?", "Why does it pass on Monday?"]],
+    ["question pair 2", ["Do you want coffee,", "do you want tea?"]],
+    ["question pair 3", ["Is it the wire,", "is it the plug?"]],
+    ["Indian English emphasis 1", ["Only one thing,", "only this button works."]],
+    ["Indian English emphasis 2", ["Do one thing,", "do this after lunch."]],
+    ["Indian English emphasis 3", ["Actually it is small,", "actually it is very light."]],
+    ["short sentence elaboration", ["We sold ten.", "We sold ten in June."]],
+    ["rhetorical opening", ["First we clean the lens.", "First we check the light."]],
+  ];
+  let meantLost = 0;
+  let meantFlagged = 0;
+  for (const [label, clauses] of meantPairs) {
+    const words = mk(clauses);
+    const totalDur = words[words.length - 1].end + 0.3;
+    const report = planTrim(totalDur, words, []);
+    if (report.removedRetakes > 0) {
+      meantLost++;
+      assert.fail(`meant sentence lost on "${label}": cut ${JSON.stringify(report.retakeCuts)}`);
+    }
+    if ((report.flaggedCuts?.length ?? 0) > 0) meantFlagged++;
+  }
+  assert.equal(meantLost, 0);
+  // High-overlap contrast pairs (e.g. "We sold ten in May." / "June.") may be flagged for ear, never removed; most meant pairs stay unflagged.
+  assert.ok(meantFlagged <= 6, `expected <= 6 meant pairs flagged for ear, got ${meantFlagged}`);
+
+  // 16 clear lossless restarts (pure beginnings, dangling starts with all payload repeated, exact full retakes):
+  // ALL 16 auto-removed with zero lost payload.
+  const clearRestarts: Array<[string, string[]]> = [
+    ["pure start 1", ["Inside the metal stem", "Inside the metal stem sits a tiny brass pin."]],
+    ["pure start 2", ["When the pump pushes harder", "When the pump pushes harder than the tire, it opens."]],
+    ["pure start 3", ["The air inside snaps", "The air inside snaps the door shut again."]],
+    ["pure start 4", ["Every bike tire loses air", "Every bike tire loses air slowly over time."]],
+    ["pure start 5", ["You can open the valve", "You can open the valve with one thumb."]],
+    ["dangling start 1", ["Inside the metal stem sits a", "Inside the metal stem sits a tiny brass pin."]],
+    ["dangling start 2", ["So when you press the", "so when you press the brass pin down, air escapes."]],
+    ["dangling start 3", ["In this video we will", "in this video we will test the old pump."]],
+    ["dangling start 4 (Indian English)", ["So basically we put the", "so basically we put the pin inside the stem."]],
+    ["dangling start 5 (Indian English)", ["Let me tell you one", "let me tell you one quick trick for tires."]],
+    ["dangling start 6", ["That happens because the", "that happens because the rubber is slightly porous."]],
+    ["full retake 1", ["That is why your tires hold air for weeks.", "That is why your tires hold air for weeks."]],
+    ["full retake 2", ["Now check the seal before riding home.", "Now check the seal before riding home."]],
+    ["full retake 3", ["The little spring pushes the cap shut.", "The little spring pushes the cap shut."]],
+    ["full retake 4", ["A good pump saves half your effort.", "A good pump saves half your effort."]],
+    ["chained pure start", ["When the pump pushes", "When the pump pushes harder", "When the pump pushes harder, the valve opens."]],
+  ];
+  let clearRemoved = 0;
+  for (const [label, clauses] of clearRestarts) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    assert.ok(res.autoCuts.length >= 1, `expected clear restart auto-cut on "${label}"`);
+    clearRemoved++;
+  }
+  assert.equal(clearRemoved, 16);
+
+  // 8 rephrased retries (different content words in first try):
+  // 0 auto-removed, ALL 8 kept in audio and marked "Needs your ear" in reviewCuts / flaggedCuts!
+  const rephrasedRetries: Array<[string, string[]]> = [
+    ["rephrase dangling 1", ["Every bike tire goes flat because", "Every bike tire loses air slowly, even without a hole."]],
+    ["rephrase dangling 2", ["So the metal pin keeps air from", "So the metal pin blocks air on the way out."]],
+    ["rephrase dangling 3", ["When the tube loses pressure and", "When the tube leaks slowly over a week."]],
+    ["rephrase dangling 4", ["If your bike sits in the garage for", "If your bike stands idle all winter long."]],
+    ["rephrase thematic 1", ["When you push air in from the pump", "When the pump pushes harder than the tire, it opens."]],
+    ["rephrase thematic 2", ["Inside the valve the spring holds", "Inside the valve the inner pressure seals the cap."]],
+    ["rephrase thematic 3", ["Before you pump the front wheel", "Before you pump the tire, unscrew the tiny brass nut."]],
+    ["rephrase thematic 4 (Indian English)", ["So basically the rubber leaks slowly because", "So basically the rubber lets tiny air molecules pass through."]],
+  ];
+  let rephraseAutoCut = 0;
+  let rephraseFlagged = 0;
+  for (const [label, clauses] of rephrasedRetries) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    if (res.autoCuts.length > 0) rephraseAutoCut++;
+    if (res.reviewCuts.length >= 1) rephraseFlagged++;
+    else assert.fail(`expected rephrased retry flagged for ear on "${label}"`);
+    const totalDur = words[words.length - 1].end + 0.3;
+    const report = planTrim(totalDur, words, []);
+    assert.equal(report.removedRetakes, 0, `rephrased retry must not auto-cut on "${label}"`);
+    assert.ok((report.flaggedCuts?.length ?? 0) >= 1, `expected flaggedCuts entry on "${label}"`);
+  }
+  assert.equal(rephraseAutoCut, 0);
+  assert.equal(rephraseFlagged, 8);
+
+  // Real-speech retake shapes (a-e): near-identical complete sentences, changed small word, multi-clause pause-split repeat, changed number, three tries.
+  const fiveShapes: Array<[string, string[], "auto" | "flag"]> = [
+    ["shape (a) ASR word split mishear", ["Check what happened to you or valve.", "Check what happened to your valve."], "flag"],
+    ["shape (a) wrong final word", ["The lamp points to the wrong spot in the room.", "The lamp points to the wrong spot in the hall."], "flag"],
+    ["shape (b) changed small word", ["Pump checks if own seal when air enters.", "Pump checks its own seal when air enters."], "flag"],
+    ["shape (c) pause-split multi-clause repeat", ["Out", "in winter, even", "though", "out", "in winter, even though the rubber cools.", "Out in winter, even though the rubber cools."], "auto"],
+    ["shape (c) pause-split with added tail", ["It locks", "all four rings tight.", "It locks all four brass rings tight until morning."], "flag"],
+    ["shape (d) number heard differently", ["The gauge drops by the sixth each week.", "The gauge drops by about 38 millionth each week."], "flag"],
+    ["shape (e) three tries of one line", ["The tiny spring seals the brass stem.", "The tiny spring seals the metal stem.", "The tiny spring seals the brass stem shut."], "flag"],
+  ];
+  for (const [label, clauses, expectKind] of fiveShapes) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    if (expectKind === "auto") {
+      assert.ok(res.autoCuts.length >= 2, `expected multi-clause auto-cuts on "${label}", got ${JSON.stringify(res)}`);
+    } else {
+      assert.equal(res.autoCuts.length, 0, `expected "${label}" to stay in audio (flagged, not auto-removed)`);
+      assert.ok(res.reviewCuts.length >= 1, `expected "${label}" to be flagged with both texts, got ${JSON.stringify(res)}`);
+      assert.ok(res.reviewCuts[0].keptText.length > 0, `expected keptText on "${label}"`);
+      if (label.includes("three tries")) {
+        assert.ok(res.reviewCuts.length >= 2, `expected both earlier tries flagged on "${label}", got ${res.reviewCuts.length}`);
+      }
+    }
+  }
+
+  // Boundary alignment & single-entry checks from real-speech failure shapes (synthetic sentences only):
+  // 1) Unique sentence right before a repeat must never be pulled into a cut or flagged span.
+  const rainWords = mk(["Rain wins.", "Without the coat they get", "Without the coat they get wet by about ten minutes."]);
+  const rainReport = planTrim(rainWords[rainWords.length - 1].end + 0.3, rainWords, []);
+  const rainRemovedSpans = [...(rainReport.retakeCuts ?? []), ...(rainReport.flaggedCuts ?? [])];
+  const rainSurviving = rainWords.filter((w) => !rainRemovedSpans.some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01));
+  assert.equal(rainSurviving.map((w) => w.word).join(" "), "Rain wins. Without the coat they get wet by about ten minutes.");
+
+  // 2) Half-sentence shift: pause-split earlier sentence + intervening unique sentence must align strictly to sentence start/end.
+  const shiftWords = mk([
+    "The old clock runs",
+    "fast.",
+    "So a phone soon checks the wrong spot",
+    "in the time.",
+    "Each satellite flies fast.",
+    "So a phone soon checks the wrong spot in the sky.",
+  ]);
+  const shiftReport = planTrim(shiftWords[shiftWords.length - 1].end + 0.3, shiftWords, []);
+  assert.equal(shiftReport.removedRetakes, 0);
+  assert.equal(shiftReport.flaggedCuts?.length, 1);
+  assert.equal(shiftReport.flaggedCuts?.[0].text, "So a phone soon checks the wrong spot in the time.");
+  assert.equal(shiftReport.flaggedCuts?.[0].keptText, "So a phone soon checks the wrong spot in the sky.");
+  const shiftAfterAllRemoved = shiftWords.filter((w) =>
+    !(shiftReport.flaggedCuts ?? []).some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01),
+  );
+  assert.equal(
+    shiftAfterAllRemoved.map((w) => w.word).join(" "),
+    "The old clock runs fast. Each satellite flies fast. So a phone soon checks the wrong spot in the sky.",
+  );
+
+  // 3) One flagged line per multi-clause retry (never split one try across two adjacent flagged entries).
+  const oneTryWords = mk([
+    "Rain wins.",
+    "It's the week after that pull",
+    "starts pulling things to things off.",
+    "It's the weak gravity that",
+    "starts pulling things off.",
+    "Sunlight returns.",
+  ]);
+  const oneTryReport = planTrim(oneTryWords[oneTryWords.length - 1].end + 0.3, oneTryWords, []);
+  assert.equal(oneTryReport.removedRetakes, 0);
+  assert.equal(oneTryReport.flaggedCuts?.length, 1, `expected 1 merged flagged entry, got ${JSON.stringify(oneTryReport.flaggedCuts)}`);
+  assert.equal(oneTryReport.flaggedCuts?.[0].text, "It's the week after that pull starts pulling things to things off.");
+  assert.equal(oneTryReport.flaggedCuts?.[0].keptText, "It's the weak gravity that starts pulling things off.");
+
+  // 4) Damage & content-coverage proof across ALL 48 pairs + ALL 7 shapes wrapped in unique single-take sentences:
+  //    removing EVERY auto-cut AND EVERY flagged span must NEVER damage any sentence said only once or the final reading.
+  const FN_WORDS = new Set([
+    "a", "an", "the", "and", "or", "but", "so", "if", "of", "to", "in", "on", "at", "by", "for", "from", "with",
+    "is", "are", "was", "were", "be", "been", "being", "it", "its", "this", "that", "these", "those",
+    "i", "you", "we", "they", "he", "she", "my", "your", "our", "their", "as", "just", "very", "basically", "actually",
+    "can", "could", "will", "would", "should", "do", "does", "did", "have", "has", "had",
+    "some", "more", "why", "how", "what", "when", "where", "who", "no", "not",
+  ]);
+  const normTok = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+  const stemTok = (s: string) => (s.length > 4 ? s.replace(/(?:ing|ed|es|s)$/, "") : s);
+  const allCases: Array<[string, string[]]> = [
+    ...meantPairs,
+    ...clearRestarts,
+    ...rephrasedRetries,
+    ...fiveShapes.map(([label, clauses]): [string, string[]] => [label, clauses]),
+  ];
+  for (const [label, clauses] of allCases) {
+    const beforeLine = "Rain wins today.";
+    const afterLine = "Sunlight returns tomorrow.";
+    const finalClause = clauses[clauses.length - 1];
+    const wrapped = mk([beforeLine, ...clauses, afterLine]);
+    const rep = planTrim(wrapped[wrapped.length - 1].end + 0.3, wrapped, []);
+    // Every flagged cut must be multi-word, have keptText, and have every content word accounted for in keptText (or counterpart).
+    for (const flag of rep.flaggedCuts ?? []) {
+      const fToks = flag.text.split(/\s+/).map(normTok).filter(Boolean);
+      const kToks = (flag.keptText ?? "").split(/\s+/).map(normTok).filter(Boolean);
+      assert.ok(fToks.length >= 2, `${label}: single-word flagged item "${flag.text}"`);
+      assert.ok(kToks.length >= 2, `${label}: missing keptText on "${flag.text}"`);
+      const kStems = new Set(kToks.map(stemTok));
+      const fContent = fToks.filter((w) => !FN_WORDS.has(w));
+      const kContent = kToks.filter((w) => !FN_WORDS.has(w));
+      const unmatchedInF = fContent.filter((w) => !kToks.includes(w) && !kStems.has(stemTok(w)));
+      const unmatchedInK = kContent.filter((w) => !fToks.includes(w) && !fToks.map(stemTok).includes(stemTok(w)));
+      if (unmatchedInF.length > 0) {
+        assert.ok(unmatchedInK.length > 0, `${label}: flagged "${flag.text}" has unmatched content ${JSON.stringify(unmatchedInF)} with no counterpart in "${flag.keptText}"`);
+      }
+    }
+    // Simulate removing EVERY executed retake cut AND EVERY flagged span.
+    const drop = [...(rep.retakeCuts ?? []), ...(rep.flaggedCuts ?? [])];
+    const leftText = wrapped
+      .filter((w) => !drop.some((s) => (w.start + w.end) / 2 >= s.start - 0.01 && (w.start + w.end) / 2 <= s.end + 0.01))
+      .map((w) => w.word)
+      .join(" ");
+    assert.ok(leftText.startsWith(beforeLine), `${label}: unique opener damaged -> "${leftText}"`);
+    assert.ok(leftText.endsWith(afterLine), `${label}: unique closer damaged -> "${leftText}"`);
+    assert.ok(leftText.includes(finalClause), `${label}: final kept reading "${finalClause}" damaged -> "${leftText}"`);
+  }
+
+  // Script-free verbatim island merge recovers a clear repeat that whole-file ASR smoothed away.
+  const smoothed = [
+    { word: "Inside", start: 0.2, end: 0.5 },
+    { word: "the", start: 0.5, end: 0.7 },
+    { word: "stem", start: 0.7, end: 1.2 },
+    { word: "sits", start: 1.2, end: 1.6 },
+    { word: "a", start: 1.6, end: 1.7 },
+    { word: "pin.", start: 1.7, end: 2.1 },
+  ];
+  const verbatim = [
+    { word: "Inside", start: 0.2, end: 0.45 },
+    { word: "the", start: 0.45, end: 0.6 },
+    { word: "stem", start: 0.6, end: 0.85 },
+    { word: "Inside", start: 1.05, end: 1.25 },
+    { word: "the", start: 1.25, end: 1.4 },
+    { word: "stem", start: 1.4, end: 1.6 },
+    { word: "sits", start: 1.6, end: 1.8 },
+    { word: "a", start: 1.8, end: 1.9 },
+    { word: "pin.", start: 1.9, end: 2.1 },
+  ];
+  const merged = mergeVerbatimIslands(smoothed, verbatim);
+  assert.equal(detectUnscriptedRetakes(merged).autoCuts.length, 1);
+  assert.deepEqual(
+    utteranceIslands(25, [{ start: 8.0, end: 8.5 }, { start: 17.0, end: 17.5 }]),
+    [{ start: 0, end: 8.25 }, { start: 8.25, end: 17.25 }, { start: 17.25, end: 25 }],
+  );
+});
+
+test("property: across 40 seeded takes with drifting ASR timestamps, pause-only cuts never land inside a voiced phrase, keep every kept word whole, and remove every cut word cleanly", () => {
+  let state = 1337;
+  const rand = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  for (let seed = 0; seed < 40; seed++) {
+    const gap1 = 0.14 + rand() * 0.4;
+    const gap2 = 0.5 + rand() * 1.2;
+    const p1Start = 0.3, p1End = 1.5;
+    const p2Start = p1End + gap1, p2End = p2Start + 1.4;
+    const p3Start = p2End + gap2, p3End = p3Start + 1.2;
+    const dur = p3End + 0.4;
+    const samples = new Float32Array(Math.ceil(dur * RATE));
+    const fill = (a: number, b: number) => {
+      for (let i = Math.round(a * RATE); i < Math.round(b * RATE); i++) {
+        samples[i] = 0.2 * Math.sin(2 * Math.PI * 190 * i / RATE);
+      }
+    };
+    fill(p1Start, p1End);
+    fill(p2Start, p2End);
+    fill(p3Start, p3End);
+    const pauses = findPauses(samples, RATE, 1);
+    const valleys = findQuietValleys(samples, RATE, 1);
+    // Deliberately jitter ASR retake end by -0.18 s to +0.18 s (simulating both early end and overshoot into next word).
+    const drift = (rand() - 0.5) * 0.36;
+    const retakeEnd = Math.max(p1Start + 0.2, Math.min(p2End - 0.2, p1End + drift));
+    const words = [
+      { word: "We", start: p1Start, end: (p1Start + retakeEnd) / 2 },
+      { word: "start", start: (p1Start + retakeEnd) / 2, end: retakeEnd },
+      { word: "We", start: p2Start, end: p2Start + 0.4 },
+      { word: "start", start: p2Start + 0.4, end: p2Start + 0.8 },
+      { word: "cleanly.", start: p2Start + 0.8, end: p2End - 0.35 },
+      { word: "Done.", start: p3Start, end: p3End - 0.35 },
+    ];
+    const aligned = alignWordsToAcousticPauses(words, pauses, valleys, dur);
+    const report = planTrim(dur, aligned, [], [], pauses, [], valleys);
+    assert.equal(report.removedRetakes, report.retakeCuts?.length ?? 0);
+    const phrases = [[p1Start, p1End], [p2Start, p2End], [p3Start, p3End]];
+    // 1. No cut edge inside a voiced phrase.
+    for (const seg of report.keptSegments) {
+      for (const edge of [seg.start, seg.end]) {
+        if (edge <= 0.02 || edge >= dur - 0.02) continue;
+        for (const [a, b] of phrases) {
+          assert.ok(!(edge > a + 0.025 && edge < b - 0.025),
+            `seed ${seed}: cut edge ${edge.toFixed(3)} landed inside phrase [${a.toFixed(3)}..${b.toFixed(3)}]`);
+        }
+      }
+    }
+    // 2. Every kept word (words[2..5] on phrases 2 & 3) is completely preserved in keptSegments.
+    for (const keptPhrase of [[p2Start, p2End], [p3Start, p3End]]) {
+      const covered = report.keptSegments.some((s) => s.start <= keptPhrase[0] + 0.01 && s.end >= keptPhrase[1] - 0.01);
+      assert.ok(covered, `seed ${seed}: kept phrase [${keptPhrase[0].toFixed(3)}..${keptPhrase[1].toFixed(3)}] was clipped or lost`);
+    }
+    // 3. If the retake was executed (not held back), none of the removed phrase's speech remains in keptSegments.
+    if (report.removedRetakes > 0) {
+      const leaked = report.keptSegments.some((s) => Math.min(s.end, p1End - 0.03) > Math.max(s.start, p1Start + 0.03));
+      assert.ok(!leaked, `seed ${seed}: removed retake phrase [${p1Start}..${p1End}] leaked into keptSegments`);
+    }
+  }
 });

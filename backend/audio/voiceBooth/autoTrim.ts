@@ -11,13 +11,15 @@ import { analyzeRoom, runAudio } from "./analyzeRoom";
 import { hearInPieces, localWhisper, localWhisperStatus } from "./localWhisper";
 import type { VoiceEngine } from "./neuralEnhance";
 import { readSamples, writeFloatWav } from "./sampleFiles";
-import { findPauses, hushPauses } from "./speechPauses";
+import { alignWordsToAcousticPauses, findPauses, findQuietValleys, hushPauses } from "./speechPauses";
 import { studioPolish, type PolishMode } from "./studioPolish";
-import { addFalseStarts, planTrim, RATE, transcriptWords, type CleanupStep, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
+import { addFalseStarts, mergeVerbatimIslands, planTrim, RATE, transcriptWords, type CleanupStep, type KeptSegment, type Span, type Transcript, type TrimReport } from "./trimPlan";
 import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type CleanlinessMetrics } from "./voiceContinuity";
 
 export interface TrimOptions {
   onStep?: (step: CleanupStep) => void;
+  /** Optional plain-language progress note (e.g., when running the second hearing on short pauses). */
+  onProgress?: (detail: string) => void;
   transcript?: Transcript;
   expectedLines?: string[];
   restoredStarts?: number[];
@@ -30,6 +32,8 @@ export interface TrimOptions {
   keepTiming?: boolean;
   /** Full narration treatment (Voice Booth and film narration): quiet pauses of natural length and a broadcast voice tone. */
   narration?: boolean;
+  /** Enforce Pause-Only Cut snapping on every speech cut (also enabled automatically for local ASR and narration). */
+  pauseOnly?: boolean;
 }
 
 // Retain the explicit offline Python fallback for installations without whisper.cpp.
@@ -97,19 +101,33 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const { duration, silence } = scan(source, decoded);
     const autoWhisper = options.transcript === undefined && options.whisper !== false;
     options.onStep?.("words");
+    options.onProgress?.("Hearing the full recording");
     const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     let words = transcriptWords(transcript, duration);
     const { samples, channels } = readSamples(decoded);
-    if (local && options.expectedLines?.length && !options.keepTiming) {
-      words = addFalseStarts(words, hearInPieces(decoded, duration, silence, findPauses(samples, RATE, channels, words)), options.expectedLines);
+    const acousticPauses = findPauses(samples, RATE, channels, words);
+    const valleys = findQuietValleys(samples, RATE, channels);
+    if (local && !options.keepTiming) {
+      if (options.expectedLines?.length) {
+        options.onProgress?.("Checking short pieces for repeated starts (second hearing)");
+        words = addFalseStarts(words, hearInPieces(decoded, duration, silence, acousticPauses), options.expectedLines);
+      } else if (acousticPauses.length > 0) {
+        options.onProgress?.("Checking short pauses for repeated starts (second hearing)");
+        words = mergeVerbatimIslands(words, hearInPieces(decoded, duration, silence, acousticPauses, true), acousticPauses);
+      }
+      words = alignWordsToAcousticPauses(words, acousticPauses, valleys, duration);
+    } else if (options.pauseOnly && words.length > 0) {
+      words = alignWordsToAcousticPauses(words, acousticPauses, valleys, duration);
     }
     options.onTranscript?.(words);
     options.onStep?.("cuts");
-    const pauses = options.narration ? findPauses(samples, RATE, channels, words) : [];
+    const useAcousticPauses = Boolean(options.narration || options.pauseOnly || local);
+    const pauses = useAcousticPauses ? acousticPauses : [];
+    const snapValleys = useAcousticPauses && (pauses.length > 0 || valleys.length > 0) ? valleys : undefined;
     // Cuts come from the pauses of the recording as it was; keepTiming makes none at all.
     const report = options.keepTiming ? planTrim(duration, [], [])
-      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined, options.restoredStarts);
+      : planTrim(duration, words, silence, options.expectedLines, pauses.length ? pauses : undefined, options.restoredStarts, snapValleys);
     if (options.keepTiming) report.keptTiming = true;
     report.transcriptSource = options.transcript !== undefined ? "supplied" : local ? "whisper-cli"
       : options.whisper ? "faster-whisper" : "silence-only";
@@ -166,7 +184,7 @@ export interface BoothCleanResult {
 export function cleanBoothTake(
   input: string,
   output: string,
-  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts" | "onStep"> & { room: "quiet" | "busy" },
+  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts" | "onStep" | "onProgress"> & { room: "quiet" | "busy" },
 ): BoothCleanResult {
   if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
   const target = path.resolve(output);

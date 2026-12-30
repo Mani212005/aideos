@@ -6,6 +6,7 @@
 import { biquad, section } from "./biquad";
 import { voiceLevels } from "./voiceContinuity";
 import type { Span } from "./trimPlan";
+import type { TranscribedWord } from "../../transcribe";
 
 const FRAME_SEC = 0.01;
 
@@ -168,6 +169,194 @@ export function hushPauses(
     }
   }
   return { samples: out, hushed, maxReductionDb };
+}
+
+/** A short low-energy acoustic valley between spoken words (even shorter than a full phrase pause). */
+export interface QuietValley extends Span {
+  /** Exact lowest-energy time inside the valley, guaranteed outside voiced cores. */
+  minAt: number;
+  /** Lowest 10 ms frame level inside the valley, dBFS. */
+  minDb: number;
+}
+
+/** Finds quiet acoustic valleys >= 90 ms where neither voiced low-band nor broadband energy is at speech level (long enough to exclude 40-80 ms stop-consonant closures like p/t/k). */
+export function findQuietValleys(samples: Float32Array, rate: number, channels = 1): QuietValley[] {
+  const voice = mono(samples, channels);
+  const size = Math.round(rate * FRAME_SEC);
+  const total = frameDb(voice, size);
+  const levels = voiceLevels(samples, rate, channels);
+  // Support both room-noise recordings and digitally silent pauses where voiceLevels sees only tone frames.
+  let speechDb = levels?.speechDb ?? -120;
+  let floorDb = levels?.floorDb ?? -120;
+  if (!levels || speechDb - floorDb < 12) {
+    const sorted = Array.from(total).sort((a, b) => a - b);
+    if (!sorted.length) return [];
+    speechDb = sorted[Math.floor(sorted.length * 0.9)];
+    floorDb = sorted[Math.floor(sorted.length * 0.05)];
+    if (speechDb - floorDb < 12) return [];
+  }
+  const low = frameDb(biquad(biquad(voice, section("high", 90, 0.7, rate)), section("low", 1000, 0.7, rate)), size);
+  const lowCeil = Math.max(floorDb + 8, speechDb - 22);
+  const totalCeil = Math.max(floorDb + 10, speechDb - 22);
+  const minFrames = Math.round(0.09 / FRAME_SEC);
+  const duration = voice.length / rate;
+  const valleys: QuietValley[] = [];
+  for (let f = 0; f < total.length; f++) {
+    if (low[f] >= lowCeil || total[f] >= totalCeil) continue;
+    let end = f;
+    while (end < total.length && low[end] < lowCeil && total[end] < totalCeil) end++;
+    if (end - f >= minFrames || f === 0 || end === total.length) {
+      // Prefer an interior quiet frame at least 20 ms from both edges so cuts keep clear of word attacks and tails.
+      const inset = end - f >= 6 ? 2 : 0;
+      let best = f + inset;
+      let bestDb = total[best];
+      for (let k = f + inset; k < end - inset; k++) {
+        if (total[k] < bestDb) {
+          bestDb = total[k];
+          best = k;
+        }
+      }
+      valleys.push({
+        start: f * FRAME_SEC,
+        end: Math.min(duration, end * FRAME_SEC),
+        minAt: Math.min(duration, (best + 0.5) * FRAME_SEC),
+        minDb: bestDb,
+      });
+    }
+    f = end;
+  }
+  return valleys.length === 1 && valleys[0].start === 0 && valleys[0].end >= duration ? [] : valleys;
+}
+
+/**
+ * Aligns recognizer word boundaries to real acoustic pauses and quiet valleys (>= 90 ms):
+ * - Extends phrase-final word ends outward when ASR ended early inside a spoken word (up to 0.65 s).
+ * - Pulls phrase-final word ends back out of a long silence when ASR overshot into a pause.
+ * - Pulls phrase-initial word starts to the true acoustic onset when ASR drifted into a pause.
+ * Always keeps words strictly ordered and non-overlapping.
+ */
+export function alignWordsToAcousticPauses(
+  words: TranscribedWord[],
+  pauses: Span[],
+  valleys: QuietValley[],
+  duration: number,
+): TranscribedWord[] {
+  if (!words.length || (!pauses.length && !valleys.length)) return words;
+  // Combine full pauses with non-overlapping inter-phrase valleys (>= 90 ms), sorted in time order.
+  const gaps: Array<{ start: number; end: number; minAt: number }> = [
+    ...pauses.map((p) => ({ start: p.start, end: p.end, minAt: (p.start + p.end) / 2 })),
+    ...valleys.filter((v) => v.end - v.start >= 0.09 && !pauses.some((p) => p.start < v.end && p.end > v.start)),
+  ].sort((a, b) => a.start - b.start);
+
+  const aligned = words.map((w) => ({ ...w }));
+  for (let i = 0; i < aligned.length; i++) {
+    const cur = aligned[i];
+    const next = aligned[i + 1];
+    const curMid = (cur.start + cur.end) / 2;
+    const nextMid = next ? (next.start + next.end) / 2 : duration;
+    // Pick the widest measured pause/valley sitting strictly between this word's centre and the next word's centre.
+    const candidates = gaps.filter((g) => g.minAt > curMid && g.minAt < nextMid && g.start - cur.end <= 0.65);
+    const between = candidates.sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
+    if (between) {
+      const targetEnd = Math.min(duration, Math.max(cur.start + 0.02, between.start));
+      if (between.start > cur.end + 0.02 || cur.end > between.start + 0.02) {
+        cur.end = targetEnd;
+      }
+      if (next && next.start < between.end && between.end < next.end - 0.02) {
+        next.start = Math.max(cur.end, between.end);
+      } else if (next && next.start < cur.end) {
+        next.start = cur.end;
+      }
+    }
+    if (next && cur.end > next.start) {
+      const split = Math.max(cur.start + 0.01, Math.min(next.end - 0.01, (cur.end + next.start) / 2));
+      cur.end = split;
+      next.start = split;
+    }
+  }
+  return aligned;
+}
+
+/** Result of snapping proposed speech removals strictly into real acoustic pauses or quiet valleys. */
+interface SnappedSpeechCuts {
+  safe: Span[];
+  /** Proposed cuts whose boundary fell inside voiced speech with no quiet valley nearby (never sliced automatically). */
+  heldBack: Span[];
+}
+
+/**
+ * Pause-Only Cut Rule: snaps every speech-removal boundary into a real measured pause or quiet valley.
+ * Never allows a cut start or cut end to land inside voiced speech, cross the midpoint of a kept word,
+ * or leave half of a removed word behind. Any boundary that cannot satisfy those bounds is held back
+ * for human review rather than slicing mid-word or eating a short kept word.
+ */
+export function snapSpeechCutsToPauses(
+  removed: Span[],
+  pauses: Span[],
+  valleys: QuietValley[],
+  duration: number,
+  words: TranscribedWord[] = [],
+  maxReachSec = 0.28,
+): SnappedSpeechCuts {
+  if (!removed.length) return { safe: [], heldBack: [] };
+  const safeRegions = [
+    ...pauses.map((p) => ({ start: p.start, end: p.end, anchor: (p.start + p.end) / 2, isPause: true })),
+    ...valleys.map((v) => ({ start: v.start, end: v.end, anchor: v.minAt, isPause: false })),
+  ];
+
+  // Finds a safe acoustic cut timestamp near `t` within [lowerBound, upperBound], or null when none exists.
+  const snapPoint = (t: number, side: "start" | "end", lowerBound: number, upperBound: number): number | null => {
+    if (lowerBound > upperBound) return null;
+    if (side === "start" && t <= 0.03 && 0 >= lowerBound && 0 <= upperBound) return 0;
+    if (side === "end" && t >= duration - 0.03 && duration >= lowerBound && duration <= upperBound) return duration;
+    // Already inside a full measured pause and within word bounds: safe as-is.
+    const insidePause = pauses.find((p) => t >= p.start && t <= p.end);
+    if (insidePause && t >= lowerBound && t <= upperBound) return t;
+    // Already inside a quiet valley: prefer its quietest interior frame when it stays inside word bounds.
+    const insideValley = valleys.find((v) => t >= v.start && t <= v.end);
+    if (insideValley && insideValley.minAt >= lowerBound && insideValley.minAt <= upperBound) return insideValley.minAt;
+    // Otherwise pick the nearest pause or valley whose safe cut point sits inside [lowerBound, upperBound].
+    let best: { dist: number; at: number } | null = null;
+    for (const region of safeRegions) {
+      const dist = t < region.start ? region.start - t : t > region.end ? t - region.end : 0;
+      if (dist > maxReachSec) continue;
+      const at = region.isPause
+        ? (side === "start" ? Math.max(region.start, region.end - 0.02) : Math.min(region.end, region.start + 0.02))
+        : region.anchor;
+      if (at < lowerBound || at > upperBound) continue;
+      if (!best || dist < best.dist) best = { dist, at };
+    }
+    return best ? best.at : null;
+  };
+
+  const safe: Span[] = [];
+  const heldBack: Span[] = [];
+  for (const span of removed) {
+    // Word-midpoint guards: a snap may never cross over a kept word ("so", "not", "ten") or leave half a removed word behind.
+    let keptBeforeMid = 0;
+    let keptAfterMid = duration;
+    let firstRemovedMid: number | null = null;
+    let lastRemovedMid: number | null = null;
+    for (const w of words) {
+      const mid = (w.start + w.end) / 2;
+      if (mid < span.start) keptBeforeMid = Math.max(keptBeforeMid, mid + 0.005);
+      else if (mid > span.end) keptAfterMid = Math.min(keptAfterMid, mid - 0.005);
+      else {
+        if (firstRemovedMid === null) firstRemovedMid = mid;
+        lastRemovedMid = mid;
+      }
+    }
+    const startUpper = firstRemovedMid !== null ? firstRemovedMid : span.end - 0.04;
+    const endLower = lastRemovedMid !== null ? lastRemovedMid : span.start + 0.04;
+    const start = snapPoint(span.start, "start", keptBeforeMid, startUpper);
+    const end = snapPoint(span.end, "end", Math.max(endLower, (start ?? span.start) + 0.04), keptAfterMid);
+    if (start !== null && end !== null && end > start + 0.04) {
+      safe.push({ start, end });
+    } else {
+      heldBack.push(span);
+    }
+  }
+  return { safe, heldBack };
 }
 
 // Natural length of one pause: longest after a sentence, shorter after a comma, shortest inside a phrase. Without words, only the recorded length can tell.

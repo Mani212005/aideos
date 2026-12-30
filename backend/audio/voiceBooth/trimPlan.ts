@@ -5,11 +5,12 @@
  */
 import { z } from "zod";
 import { detectFillers } from "../../editContext/detectFillers";
+import { likeness } from "../../narrationLines";
 import type { TranscribedWord } from "../../transcribe";
 
 import type { VoiceBackend } from "./neuralEnhance";
 import type { ToneReport } from "./voiceTone";
-import { pauseCuts } from "./speechPauses";
+import { pauseCuts, snapSpeechCutsToPauses, type QuietValley } from "./speechPauses";
 import type { ContinuityReport } from "./voiceContinuity";
 import { falseStarts } from "./falseStarts";
 
@@ -31,6 +32,17 @@ export interface KeptSegment extends Span {
   outputEnd: number;
   crossfadeSec: number;
 }
+/** One cut decision produced by the acoustic planner, kept reversible for the Studio and ear-check. */
+interface CutDecision extends Span {
+  kind: "pause" | "retake" | "filler";
+  text: string;
+  /** The later reading this try appears to repeat, when flagged or cut as a retake so a person sees both lines together. */
+  keptText?: string;
+  /** True when the cut was NOT auto-removed (e.g. near-identical retake with word differences or fused boundary) and waits for the person's ear. */
+  flagged?: boolean;
+  reason: string;
+}
+
 export interface TrimReport {
   polishBackend?: VoiceBackend;
   /** Cleanup strength the FFmpeg polish chose from the measured room (absent for neural polish or no polish). */
@@ -55,6 +67,10 @@ export interface TrimReport {
   removedFillers: number;
   removedRetakes: number;
   retakeCuts?: Array<Span & { text: string }>;
+  /** Proposed speech cuts held back because a boundary fell inside voiced speech with no quiet valley nearby. */
+  flaggedCuts?: CutDecision[];
+  /** Full reversible cut list (retakes, fillers, pauses, and any held-back cuts). */
+  cuts?: CutDecision[];
   trimmedSilenceSec: number;
   keptSegments: KeptSegment[];
 }
@@ -145,11 +161,608 @@ export function detectRetakes(words: TranscribedWord[], expectedLines: string[] 
   return cuts;
 }
 
-// Every restart of a reading: exact repeats, and with the script also tries that were broken off or said a little differently.
-function restarts(words: TranscribedWord[], expectedLines: string[]): Span[] {
+// Common function words & auxiliaries (still checked in opening-prefix matching; negations in NEGATION_WORDS stay exact-protected).
+const FUNCTION_WORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "so", "if", "of", "to", "in", "on", "at", "by", "for", "from", "with",
+  "is", "are", "was", "were", "be", "been", "being", "it", "its", "this", "that", "these", "those",
+  "i", "you", "we", "they", "he", "she", "my", "your", "our", "their", "as", "just", "very", "basically", "actually",
+  "can", "could", "will", "would", "should", "do", "does", "did", "have", "has", "had",
+  "some", "more", "why", "how", "what", "when", "where", "who", "no", "not",
+]);
+
+// Numbers, months, days and negations must match exactly between tries; a difference means the first try carries meant information.
+const NUMBER_WORDS = new Set([
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+  "hundred", "thousand", "million", "billion", "lakh", "crore",
+  "first", "second", "third", "fourth", "fifth", "half", "quarter", "double", "triple", "once", "twice",
+]);
+
+const MONTH_DAY_WORDS = new Set([
+  "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+  "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+]);
+
+const NEGATION_WORDS = new Set([
+  "no", "not", "never", "none", "nothing", "nobody", "neither", "nor", "without",
+  "don't", "doesn't", "didn't", "won't", "wouldn't", "can't", "cannot", "couldn't",
+  "isn't", "aren't", "wasn't", "weren't", "haven't", "hasn't", "hadn't", "shouldn't",
+]);
+
+// Words that cannot end a complete English sentence on their own (signal a broken-off false start).
+const DANGLING_END = new Set([
+  "a", "an", "the", "and", "or", "but", "so", "if", "because", "when", "while", "that", "which", "who",
+  "to", "of", "in", "on", "at", "by", "for", "from", "with", "into", "about", "like", "is", "are", "was", "were",
+  "will", "would", "can", "could", "should", "have", "has", "had",
+]);
+
+// Simple stem for matching inflected content words ("push" vs "pushes", "losing" vs "loses").
+function stem(word: string): string {
+  return word.length > 4 ? word.replace(/(?:ing|ed|es|s)$/, "") : word;
+}
+
+// Splits a word stream into spoken clauses at acoustic pauses, gaps >= 120 ms, or sentence boundaries.
+function spokenClauses(words: TranscribedWord[], pauses: Span[] = []): Array<{ from: number; to: number }> {
+  if (!words.length) return [];
+  const clauses: Array<{ from: number; to: number }> = [];
+  let start = 0;
+  for (let i = 0; i < words.length - 1; i++) {
+    const cur = words[i];
+    const next = words[i + 1];
+    const gap = next.start - cur.end;
+    const mid = (cur.end + next.start) / 2;
+    const hasPause = pauses.some((p) => p.start <= mid + 0.05 && p.end >= mid - 0.05);
+    const endsSentence = /(?:[!?]|(?<!\.)\.)$/.test(cur.word);
+    if (gap >= 0.12 || hasPause || endsSentence) {
+      clauses.push({ from: start, to: i + 1 });
+      start = i + 1;
+    }
+  }
+  clauses.push({ from: start, to: words.length });
+  return clauses;
+}
+
+// Token similarity allowing exact match, stem match, or high character likeness (for ASR mishears like "if"/"its", "you"/"your", "week"/"weak").
+function tokenSimilar(x: string, y: string): boolean {
+  return x === y || stem(x) === stem(y) || (x.length >= 3 && y.length >= 3 && likeness(x, y) >= 0.72);
+}
+
+// Character-bigram Dice similarity on space-stripped text: catches split-word ASR mishears ("you or pin" vs "your pin").
+function joinedBigramSim(a: readonly string[], b: readonly string[]): number {
+  const sa = a.join("");
+  const sb = b.join("");
+  if (sa.length < 4 || sb.length < 4) return sa === sb ? 1 : 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < sa.length - 1; i++) {
+    const bg = sa.slice(i, i + 2);
+    counts.set(bg, (counts.get(bg) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (let i = 0; i < sb.length - 1; i++) {
+    const bg = sb.slice(i, i + 2);
+    const left = counts.get(bg) ?? 0;
+    if (left > 0) {
+      overlap++;
+      counts.set(bg, left - 1);
+    }
+  }
+  return (2 * overlap) / (sa.length - 1 + sb.length - 1);
+}
+
+// Monotone token alignment mapping each index in `a` to its matched index in `b` (or -1),
+// weighting content words higher than function words and recovering 2-to-1 / 1-to-2 ASR word splits ("you or" <-> "your").
+function alignTokenSeqs(a: readonly string[], b: readonly string[]): Int16Array {
+  const m = a.length;
+  const n = b.length;
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = 1; i <= m; i++) {
+    const weight = FUNCTION_WORDS.has(a[i - 1]) ? 1 : 3;
+    for (let j = 1; j <= n; j++) {
+      let best = dp[(i - 1) * cols + j];
+      const left = dp[i * cols + (j - 1)];
+      if (left > best) best = left;
+      if (tokenSimilar(a[i - 1], b[j - 1])) {
+        const diag = dp[(i - 1) * cols + (j - 1)] + weight;
+        if (diag > best) best = diag;
+      }
+      dp[i * cols + j] = best;
+    }
+  }
+  const matchB = new Int16Array(m).fill(-1);
+  let i = m;
+  let j = n;
+  while (i > 0 && j > 0) {
+    const weight = FUNCTION_WORDS.has(a[i - 1]) ? 1 : 3;
+    if (tokenSimilar(a[i - 1], b[j - 1]) && dp[i * cols + j] === dp[(i - 1) * cols + (j - 1)] + weight) {
+      matchB[i - 1] = j - 1;
+      i--;
+      j--;
+    } else if (dp[(i - 1) * cols + j] >= dp[i * cols + (j - 1)]) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+  // Recover 2-to-1 ASR word splits ("you or" <-> "your") inside unmatched gaps.
+  for (let p = 0; p < m - 1; p++) {
+    if (matchB[p] !== -1 || matchB[p + 1] !== -1) continue;
+    let lo = 0;
+    for (let u = p - 1; u >= 0; u--) if (matchB[u] !== -1) { lo = matchB[u] + 1; break; }
+    let hi = n - 1;
+    for (let v = p + 2; v < m; v++) if (matchB[v] !== -1) { hi = matchB[v] - 1; break; }
+    for (let q = lo; q <= hi; q++) {
+      if (joinedBigramSim([a[p], a[p + 1]], [b[q]]) >= 0.78) {
+        matchB[p] = q;
+        matchB[p + 1] = q;
+        break;
+      }
+    }
+  }
+  // Recover 1-to-2 ASR word merges ("your" <-> "you or") inside unmatched gaps.
+  for (let p = 0; p < m; p++) {
+    if (matchB[p] !== -1) continue;
+    let lo = 0;
+    for (let u = p - 1; u >= 0; u--) if (matchB[u] !== -1) { lo = matchB[u] + 1; break; }
+    let hi = n - 2;
+    for (let v = p + 1; v < m; v++) if (matchB[v] !== -1) { hi = matchB[v] - 2; break; }
+    for (let q = lo; q <= hi; q++) {
+      if (joinedBigramSim([a[p]], [b[q], b[q + 1]]) >= 0.78) {
+        matchB[p] = q;
+        break;
+      }
+    }
+  }
+  return matchB;
+}
+
+/** Result of script-free retake detection: clear lossless auto-cuts vs possible retakes kept for human ear (with both texts). */
+interface UnscriptedRetakeResult {
+  autoCuts: Span[];
+  reviewCuts: Array<Span & { keptText: string; reason: string }>;
+}
+
+const MAX_WINDOW_CLAUSES = 4;
+const MAX_WINDOW_WORDS = 26;
+const MAX_WINDOW_SEC = 24;
+const INTERJECTION_RE = /^(?:sorry|wait|no|actually|oops|hold on|one sec|let me|i mean|um+|uh+|ah+|er+)$/i;
+
+interface TokenItem {
+  raw: string;
+  norm: string;
+  midClauseCap: boolean;
+  endsSentence: boolean;
+}
+
+// Verifies that a flagged span `A` starts and ends strictly on the repeated try and that every content word in `A`
+// either stands in `B` or is the aligned misheard/swapped counterpart of a word in `B` (never a leaked single-take sentence).
+function isAlignedFlaggedPair(
+  itemsA: readonly TokenItem[],
+  itemsB: readonly TokenItem[],
+  matchB: Int16Array,
+  completeA: boolean,
+): boolean {
+  const ta = itemsA.map((x) => x.norm);
+  const tb = itemsB.map((x) => x.norm);
+  if (ta.length < 2 || tb.length < 2) return false;
+  // Never start on a single-word sentence tail (e.g. "fast. So a phone...").
+  if (itemsA[0].endsSentence || itemsB[0].endsSentence) return false;
+
+  // 1. Opening alignment: both spans must open at the first matching word of the clause/sentence
+  //    (allowing at most one misheard opening word or leading discourse function word, never across a sentence break).
+  let firstMatchA = -1;
+  for (let p = 0; p < ta.length; p++) {
+    if (matchB[p] >= 0) {
+      firstMatchA = p;
+      break;
+    }
+  }
+  if (firstMatchA < 0) return false;
+  const firstMatchB = matchB[firstMatchA];
+  for (let p = 0; p < firstMatchA; p++) if (itemsA[p].endsSentence) return false;
+  for (let q = 0; q < firstMatchB; q++) if (itemsB[q].endsSentence) return false;
+  const cleanOpen =
+    (firstMatchA === 0 && firstMatchB === 0)
+    || (firstMatchA === 1 && firstMatchB === 1 && ta.length >= 4 && tb.length >= 4)
+    || (firstMatchA === 1 && firstMatchB === 0 && FUNCTION_WORDS.has(ta[0]) && ta.length >= 4)
+    || (firstMatchA === 0 && firstMatchB === 1 && FUNCTION_WORDS.has(tb[0]) && tb.length >= 4);
+  if (!cleanOpen) return false;
+  // A single stray function word ("the" matching "in the") is not a real opening alignment:
+  // require at least 2 matched tokens within the opening 3 tokens of both spans (or an immediate content-word match at index 0..1).
+  let openMatches = 0;
+  let openContentMatches = 0;
+  const openLimitA = Math.min(ta.length, firstMatchA + 3);
+  const openLimitB = Math.min(tb.length, firstMatchB + 4);
+  for (let p = firstMatchA; p < openLimitA; p++) {
+    if (matchB[p] >= firstMatchB && matchB[p] < openLimitB) {
+      openMatches++;
+      if (!FUNCTION_WORDS.has(ta[p])) openContentMatches++;
+    }
+  }
+  if (openMatches < 2 && !(openMatches >= 1 && openContentMatches >= 1 && ta.length <= 3)) return false;
+
+  // 2. Every sentence inside A (and every sentence inside B) must participate in the match (never piggyback an unrelated sentence),
+  //    and A must not lump two separate tries that both reopen the same line into a single flagged span.
+  const matchedInB = new Uint8Array(tb.length);
+  for (let p = 0; p < ta.length; p++) if (matchB[p] >= 0) matchedInB[matchB[p]] = 1;
+  const exactB = new Set(tb);
+  const stemsB = new Set(tb.map(stem));
+  let sentStart = 0;
+  for (let p = 0; p < itemsA.length; p++) {
+    if (itemsA[p].endsSentence || p === itemsA.length - 1) {
+      if (sentStart > 0 && p - sentStart + 1 >= 2 && tokenSimilar(ta[sentStart], tb[0]) && tokenSimilar(ta[sentStart + 1], tb[1])) {
+        // A later sentence inside A restarts B's opening (e.g. Try 1 + Try 2 vs Try 3): keep each try separate unless B also repeats it.
+        const bHasSecondSentence = itemsB.slice(0, -1).some((x) => x.endsSentence);
+        if (!bHasSecondSentence) return false;
+      }
+      let sentMatches = 0;
+      let sentContent = 0;
+      let sentContentMatched = 0;
+      for (let u = sentStart; u <= p; u++) {
+        const isContent = !FUNCTION_WORDS.has(ta[u]);
+        if (isContent) sentContent++;
+        if (matchB[u] >= 0) {
+          sentMatches++;
+          if (isContent) sentContentMatched++;
+        } else if (isContent && (exactB.has(ta[u]) || stemsB.has(stem(ta[u])))) {
+          sentContentMatched++;
+        }
+      }
+      if (sentMatches === 0 || (p - sentStart + 1 >= 2 && sentContentMatched === 0 && sentMatches < 2)) return false;
+      // Every complete sentence inside A (including an earlier sentence in a multi-sentence span) must keep most of its content words in B.
+      const sentComplete = itemsA[p].endsSentence && !DANGLING_END.has(ta[p]);
+      if (sentComplete && sentContent > 0 && (sentContent - sentContentMatched) > Math.max(2, Math.floor(sentContent * 0.45))) {
+        return false;
+      }
+      sentStart = p + 1;
+    }
+  }
+  sentStart = 0;
+  for (let q = 0; q < itemsB.length; q++) {
+    if (itemsB[q].endsSentence || q === itemsB.length - 1) {
+      let sentMatches = 0;
+      for (let v = sentStart; v <= q; v++) if (matchedInB[v]) sentMatches++;
+      if (sentMatches === 0) return false;
+      sentStart = q + 1;
+    }
+  }
+
+  // 3. Content-word coverage invariant: every content word in A either stands in B (exact/stem/similar)
+  //    or occupies a same-sentence counterpart slot with at least one unmatched counterpart word in B.
+  const hasInternalSentenceBreak = itemsA.slice(0, -1).some((x) => x.endsSentence);
+  let totalContentA = 0;
+  let unmatchedContentA = 0;
+  for (let p = 0; p < ta.length; p++) {
+    const w = ta[p];
+    if (FUNCTION_WORDS.has(w)) continue;
+    totalContentA++;
+    if (matchB[p] >= 0 || exactB.has(w) || stemsB.has(stem(w))) continue;
+    unmatchedContentA++;
+
+    // Find enclosing matched anchors within the same sentence, and whether this specific sentence ends with punctuation.
+    let leftA = -1;
+    for (let u = p - 1; u >= 0; u--) {
+      if (itemsA[u].endsSentence) break;
+      if (matchB[u] >= 0) { leftA = u; break; }
+    }
+    let rightA = ta.length;
+    let thisSentComplete = completeA;
+    for (let v = p + 1; v < ta.length; v++) {
+      if (matchB[v] >= 0) { rightA = v; break; }
+      if (itemsA[v].endsSentence) { thisSentComplete = true; break; }
+    }
+    if (itemsA[p].endsSentence) thisSentComplete = true;
+    if (leftA === -1 && rightA === ta.length) return false;
+
+    const leftB = leftA >= 0 ? matchB[leftA] : -1;
+    const rightB = rightA < ta.length ? matchB[rightA] : tb.length;
+    const gapB = rightB - leftB - 1;
+    const gapA = rightA - leftA - 1;
+
+    if (gapB >= 1) {
+      if (thisSentComplete) {
+        if (gapA > 4) return false;
+        let gapContent = 0;
+        for (let u = leftA + 1; u < rightA; u++) {
+          if (!FUNCTION_WORDS.has(ta[u]) && matchB[u] < 0 && !exactB.has(ta[u]) && !stemsB.has(stem(ta[u]))) {
+            gapContent++;
+          }
+        }
+        if (gapContent > 2) return false;
+      }
+      continue;
+    }
+
+    // For a short broken-off single-sentence fragment (e.g. "When you push air in from the pump" -> "When the pump pushes harder..."),
+    // allow a reworded content word only when B introduces unmatched replacement content words in the same sentence.
+    if (!completeA && !hasInternalSentenceBreak) {
+      let unmatchedContentB = 0;
+      for (let q = Math.max(0, leftB + 1); q < tb.length; q++) {
+        if (!matchedInB[q] && !FUNCTION_WORDS.has(tb[q])) unmatchedContentB++;
+      }
+      if (unmatchedContentB >= 1) continue;
+    }
+    return false;
+  }
+
+  if (completeA && unmatchedContentA > Math.max(2, Math.floor(totalContentA * 0.45))) return false;
+  return true;
+}
+
+/**
+ * Script-free "LAST complete reading" retake detector for unscripted talking clips:
+ * - Compares joined clause windows (1 to 4 clauses, within 24 s) so repeats split by small pauses
+ *   and 3-try chains are caught cleanly.
+ * - Auto-cuts ONLY when zero content words, numbers, names, months/days, or negations are lost
+ *   (pure beginning, broken-off dangling start with all payload repeated, or exact/lossless full retake).
+ * - Flags near-identical complete sentences (ASR mishears, changed small words, changed numbers),
+ *   pause-split repeats with added detail, and rephrased retries in `reviewCuts` with BOTH texts,
+ *   aligned strictly to where the repeat begins and ends so one-click removal never damages a single-take sentence.
+ */
+export function detectUnscriptedRetakes(words: TranscribedWord[], pauses: Span[] = []): UnscriptedRetakeResult {
+  const clauses = spokenClauses(words, pauses);
+  if (clauses.length < 2) return { autoCuts: [], reviewCuts: [] };
+  const autoCuts: Span[] = [];
+  const reviewEntries: Array<{
+    aFrom: number;
+    aTo: number;
+    bFrom: number;
+    bTo: number;
+    span: Span;
+    keptText: string;
+    reason: string;
+  }> = [];
+
+  const rangeItems = (from: number, to: number): TokenItem[] =>
+    words.slice(from, to).flatMap((w, wordIdx) =>
+      w.word.trim().split(/\s+/).filter(Boolean).map((raw, subIdx) => ({
+        raw,
+        norm: normalize(raw),
+        midClauseCap: (wordIdx > 0 || subIdx > 0) && /^[A-Z]/.test(raw),
+        endsSentence: /(?:[!?]|(?<!\.)\.)$/.test(raw),
+      })),
+    ).filter((item) => item.norm.length > 0);
+
+  const rangeText = (from: number, to: number) => words.slice(from, to).map((w) => w.word).join(" ");
+
+  const isProtectedExact = (item: { norm: string; midClauseCap: boolean }) =>
+    NUMBER_WORDS.has(item.norm) || /\d/.test(item.norm) || MONTH_DAY_WORDS.has(item.norm)
+    || NEGATION_WORDS.has(item.norm) || item.midClauseCap;
+
+  const isCompleteRange = (to: number, norms: string[]) => {
+    const lastWord = words[to - 1].word;
+    const lastNorm = norms[norms.length - 1] ?? "";
+    return /(?:[!?]|(?<!\.)\.)$/.test(lastWord) && !DANGLING_END.has(lastNorm);
+  };
+
+  for (let i = 0; i < clauses.length - 1; i++) {
+    let bestAuto: { endClause: number; span: Span; score: number } | null = null;
+    let bestReview: {
+      endClause: number;
+      aFrom: number;
+      aTo: number;
+      bFrom: number;
+      bTo: number;
+      span: Span;
+      keptText: string;
+      reason: string;
+      score: number;
+    } | null = null;
+
+    const aFrom = clauses[i].from;
+    for (let j = i; j < Math.min(clauses.length - 1, i + MAX_WINDOW_CLAUSES); j++) {
+      const aTo = clauses[j].to;
+      if (aTo - aFrom > MAX_WINDOW_WORDS) break;
+      const itemsA = rangeItems(aFrom, aTo);
+      const ta = itemsA.map((x) => x.norm);
+      if (ta.length < 2) continue;
+
+      const completeA = isCompleteRange(aTo, ta);
+      const lastNormA = ta[ta.length - 1] ?? "";
+      const danglingA = DANGLING_END.has(lastNormA);
+      const spanA: Span = { start: words[aFrom].start, end: words[aTo - 1].end };
+      const contentA = new Set(itemsA.filter((x) => !FUNCTION_WORDS.has(x.norm)).map((x) => stem(x.norm)));
+
+      // Always check the immediate next clause; only skip ahead when either (a) a short interjection ("sorry", "wait") sits between tries,
+      // or (b) A finished a complete sentence and 1 short complete sentence sits between A and its repeat (never abandoning an unclosed sentence tail).
+      const bStarts: number[] = [j + 1];
+      if (j + 2 < clauses.length) {
+        const skippedText = normalize(rangeText(clauses[j + 1].from, clauses[j + 1].to));
+        const skippedWords = clauses[j + 1].to - clauses[j + 1].from;
+        if (skippedWords <= 3 && INTERJECTION_RE.test(skippedText)) {
+          bStarts.push(j + 2);
+        } else if (completeA) {
+          for (let bs = j + 2; bs < Math.min(clauses.length, j + 4); bs++) {
+            const gapWords = clauses[bs].from - aTo;
+            const gapSec = words[clauses[bs].from].start - spanA.end;
+            const prevEndsSent = /(?:[!?]|(?<!\.)\.)$/.test(words[clauses[bs].from - 1].word);
+            if (gapWords <= 12 && gapSec <= 10 && prevEndsSent) bStarts.push(bs);
+          }
+        }
+      }
+
+      for (const bStart of bStarts) {
+        const bFrom = clauses[bStart].from;
+        for (let k = bStart; k < Math.min(clauses.length, bStart + MAX_WINDOW_CLAUSES); k++) {
+          const bTo = clauses[k].to;
+          if (bTo - bFrom > MAX_WINDOW_WORDS + 4) break;
+          if (words[bTo - 1].end - spanA.start > MAX_WINDOW_SEC) break;
+
+          const itemsB = rangeItems(bFrom, bTo);
+          const tb = itemsB.map((x) => x.norm);
+          if (tb.length < 2) continue;
+
+          let sharedLead = 0;
+          while (sharedLead < ta.length && sharedLead < tb.length && ta[sharedLead] === tb[sharedLead]) sharedLead++;
+
+          const exactB = new Set(tb);
+          const stemsB = new Set(tb.map(stem));
+          let lostProtected = false;
+          let lostNumber = false;
+          let lostContent = false;
+          for (const item of itemsA) {
+            if (isProtectedExact(item)) {
+              if (!exactB.has(item.norm)) {
+                lostProtected = true;
+                if (NUMBER_WORDS.has(item.norm) || /\d/.test(item.norm)) lostNumber = true;
+              }
+            } else if (!FUNCTION_WORDS.has(item.norm)) {
+              if (!exactB.has(item.norm) && !stemsB.has(stem(item.norm))) lostContent = true;
+            }
+          }
+          const allPayloadInB = !lostProtected && !lostContent;
+
+          // 1. Strict lossless auto-cut (immediately adjacent window only, zero lost payload and no changed words).
+          if (allPayloadInB && bStart === j + 1) {
+            const isPureStart = !completeA && sharedLead === ta.length && tb.length > ta.length;
+            const isDanglingLossless = !completeA && danglingA && sharedLead >= 2 && tb.length >= ta.length;
+            const isExactRepeat = ta.join(" ") === tb.join(" ");
+            const allTokensExactInB = ta.every((w) => exactB.has(w));
+            const isFullRetake = completeA && allTokensExactInB && ta.length >= 4 && tb.length >= ta.length && sharedLead >= 2 && ta.length / tb.length >= 0.85;
+            if (isPureStart || isDanglingLossless || isExactRepeat || isFullRetake) {
+              const score = ta.length * 10 + (isExactRepeat ? 5 : 0);
+              if (!bestAuto || score > bestAuto.score) {
+                bestAuto = { endClause: j, span: spanA, score };
+              }
+              continue;
+            }
+          }
+
+          // 2. Flagging ("Needs your ear", NEVER auto-removed): catches complete sentences with 1-2 misheard/changed words,
+          //    multi-clause pause-split repeats, changed numbers, and rephrased retries, strictly aligned to repeat boundaries.
+          const matchB = alignTokenSeqs(ta, tb);
+          if (!isAlignedFlaggedPair(itemsA, itemsB, matchB, completeA)) continue;
+
+          const contentB = new Set(itemsB.filter((x) => !FUNCTION_WORDS.has(x.norm)).map((x) => stem(x.norm)));
+          let sharedContent = 0;
+          for (const c of contentA) if (contentB.has(c)) sharedContent++;
+
+          let lcs = 0;
+          for (let p = 0; p < ta.length; p++) if (matchB[p] >= 0) lcs++;
+          const coverA = lcs / ta.length;
+          const coverB = lcs / tb.length;
+          const charSim = joinedBigramSim(ta, tb);
+
+          const nearSameSentence =
+            ta.length >= 4 && tb.length >= 4 && (
+              // Two+ shared content words with strong ordered overlap or joined-word similarity (catches "you or pin" / "your pin", "if own" / "its own", "...in the time" / "...in the sky").
+              (sharedContent >= 2 && ((coverA >= 0.62 && coverB >= 0.45) || (charSim >= 0.72 && coverA >= 0.52) || (sharedLead >= 2 && coverA >= 0.6)))
+              // Pause-split complete try whose words all appear in a longer following reading ("It shifts | all four together." / "It shifts all four times together until...").
+              || (allPayloadInB && sharedContent >= 2 && sharedLead >= 2 && coverA >= 0.75)
+              // Short sentence with identical 3+ word opening and a changed number ("It drifts by the sixth." / "It drifts by about 38 millionth.").
+              || (lostNumber && sharedLead >= 3 && sharedContent >= 1 && (coverA >= 0.55 || charSim >= 0.6))
+            );
+
+          const rephrasedBroken =
+            !completeA && !lostProtected && (
+              (danglingA && sharedLead >= 2)
+              || (sharedLead >= 1 && sharedContent >= 2 && ta.length <= 10)
+            );
+
+          if (nearSameSentence || rephrasedBroken) {
+            const completeB = isCompleteRange(bTo, tb);
+            const score = lcs * 4 + sharedContent * 4 + coverB * 6
+              + (completeA ? 3 : 0) + (completeB ? 2 : 0)
+              + (charSim >= 0.75 ? 4 : 0) - (bStart > j + 1 ? 3 : 0)
+              - Math.abs(tb.length - ta.length) * 0.25;
+            if (!bestReview || score > bestReview.score) {
+              bestReview = {
+                endClause: j,
+                aFrom,
+                aTo,
+                bFrom,
+                bTo,
+                span: spanA,
+                keptText: rangeText(bFrom, bTo),
+                reason: nearSameSentence
+                  ? "Possible repeated line with word or number differences; both kept for your ear."
+                  : "Possible rephrased restart: shares opening with the next line but has different words; kept for your ear.",
+                score,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    if (bestAuto) {
+      autoCuts.push(bestAuto.span);
+      i = bestAuto.endClause;
+    } else if (bestReview) {
+      reviewEntries.push({
+        aFrom: bestReview.aFrom,
+        aTo: bestReview.aTo,
+        bFrom: bestReview.bFrom,
+        bTo: bestReview.bTo,
+        span: bestReview.span,
+        keptText: bestReview.keptText,
+        reason: bestReview.reason,
+      });
+      i = bestReview.endClause;
+    }
+  }
+
+  // Merge adjacent sub-clauses belonging to ONE single repeated try (never merge distinct tries that both point to the same kept line).
+  const merged: typeof reviewEntries = [];
+  for (const entry of reviewEntries) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev
+      && entry.aFrom <= prev.aTo + 1
+      && prev.bFrom >= entry.aTo
+      && entry.bFrom > prev.bFrom
+      && entry.bFrom <= prev.bTo + 4
+    ) {
+      prev.aTo = entry.aTo;
+      prev.bTo = Math.max(prev.bTo, entry.bTo);
+      prev.span = { start: words[prev.aFrom].start, end: words[prev.aTo - 1].end };
+      prev.keptText = rangeText(prev.bFrom, prev.bTo);
+    } else {
+      merged.push({ ...entry });
+    }
+  }
+
+  // For multi-try chains (Try 1 -> Try 2 -> Final Try), point earlier tries at the final surviving reading when it still passes alignment.
+  for (let idx = merged.length - 2; idx >= 0; idx--) {
+    const cur = merged[idx];
+    const next = merged[idx + 1];
+    if (cur.bFrom < next.aTo && cur.bTo > next.aFrom) {
+      const itemsA = rangeItems(cur.aFrom, cur.aTo);
+      const itemsB = rangeItems(next.bFrom, next.bTo);
+      const ta = itemsA.map((x) => x.norm);
+      const tb = itemsB.map((x) => x.norm);
+      const matchB = alignTokenSeqs(ta, tb);
+      if (isAlignedFlaggedPair(itemsA, itemsB, matchB, isCompleteRange(cur.aTo, ta))) {
+        cur.bFrom = next.bFrom;
+        cur.bTo = next.bTo;
+        cur.keptText = next.keptText;
+      }
+    }
+  }
+
+  return {
+    autoCuts,
+    reviewCuts: merged.map((m) => ({
+      ...m.span,
+      keptText: m.keptText,
+      reason: m.reason,
+    })),
+  };
+}
+
+// Every restart of a reading: exact repeats, clear unscripted retakes, and with a script also tries that were broken off or said a little differently.
+function restarts(words: TranscribedWord[], expectedLines: string[], pauses: Span[] = []): { cuts: Span[]; review: Array<Span & { keptText: string; reason: string }> } {
   const tries = falseStarts(words, expectedLines);
   const left = words.filter((_, i) => !tries.some(({ from, to }) => i >= from && i < to));
-  const all = [...tries.map(({ from, to }) => ({ start: words[from].start, end: words[to - 1].end })), ...detectRetakes(left, expectedLines)];
+  const unscripted = expectedLines.length === 0 ? detectUnscriptedRetakes(left, pauses) : { autoCuts: [], reviewCuts: [] };
+  const all = [
+    ...tries.map(({ from, to }) => ({ start: words[from].start, end: words[to - 1].end })),
+    ...detectRetakes(left, expectedLines),
+    ...unscripted.autoCuts,
+  ];
   // A try that holds a smaller repeat is one restart; two tries after each other stay two, so each can be restored.
   const out: Span[] = [];
   for (const cut of all.sort((a, b) => a.start - b.start || b.end - a.end)) {
@@ -157,7 +770,36 @@ function restarts(words: TranscribedWord[], expectedLines: string[]): Span[] {
     if (last && cut.start < last.end) last.end = Math.max(last.end, cut.end);
     else out.push({ ...cut });
   }
-  return out;
+  const review = unscripted.reviewCuts.filter((r) => !out.some((c) => c.start < r.end && c.end > r.start));
+  return { cuts: out, review };
+}
+
+/**
+ * Merges words heard in independent utterance islands (-mc 0) back into a whole-file transcript when
+ * the whole-file recognizer smoothed away a repeated word or false start.
+ */
+export function mergeVerbatimIslands(first: TranscribedWord[], islands: TranscribedWord[], pauses: Span[] = []): TranscribedWord[] {
+  if (!islands.length) return first;
+  const known = restarts(first, [], pauses).cuts;
+  const islandRetakes = restarts(islands, [], pauses).cuts;
+  const newlyFound = islandRetakes.filter((cut) => !known.some((k) => k.start < cut.end && k.end > cut.start));
+  if (!newlyFound.length) return first;
+  // Replace the span covering both the uncovered false start and the replacement try right after it (mirroring addFalseStarts).
+  const windows = union(newlyFound.map((c) => {
+    const spanLen = Math.max(0.5, c.end - c.start);
+    return { start: Math.max(0, c.start - 0.15), end: c.end + spanLen + 0.35 };
+  }));
+  const middle = (item: Span) => (item.start + item.end) / 2;
+  const inWindow = (item: Span) => windows.some((w) => middle(item) >= w.start && middle(item) <= w.end);
+  let end = 0;
+  return [...first.filter((item) => !inWindow(item)), ...islands.filter(inWindow)]
+    .sort((a, b) => middle(a) - middle(b))
+    .flatMap((item) => {
+      const start = Math.max(end, item.start);
+      if (item.end <= start) return [];
+      end = item.end;
+      return [{ ...item, start }];
+    });
 }
 
 /**
@@ -166,7 +808,7 @@ function restarts(words: TranscribedWord[], expectedLines: string[]): Span[] {
  * whole sentence.
  */
 export function addFalseStarts(first: TranscribedWord[], pieces: TranscribedWord[], expectedLines: string[]): TranscribedWord[] {
-  const known = restarts(first, expectedLines);
+  const known = restarts(first, expectedLines).cuts;
   const middle = (item: Span) => (item.start + item.end) / 2;
   // From the earlier try to the end of the one that replaces it.
   const tries = falseStarts(pieces, expectedLines).map(({ from, to }) => ({
@@ -222,8 +864,15 @@ function compressPauses(speech: Span[], silence: Span[]): Span[] {
 
 // Compress gaps to 215 ms after the 25 ms overlap and account for each sample once.
 // With phrase pauses, each pause gets its natural length for the punctuation before it instead.
+// When `valleys` is provided, enforces the Pause-Only Cut Rule: every speech cut snaps into a real pause or quiet valley, never inside a word.
 export function planTrim(
-  duration: number, words: TranscribedWord[], silence: Span[], expectedLines: string[] = [], phrasePauses?: Span[], restoredStarts: readonly number[] = [],
+  duration: number,
+  words: TranscribedWord[],
+  silence: Span[],
+  expectedLines: string[] = [],
+  phrasePauses?: Span[],
+  restoredStarts: readonly number[] = [],
+  valleys?: QuietValley[],
 ): TrimReport {
   // Normalize drawn-out vocal hesitations without changing the shared detector's vocabulary.
   const fillers = detectFillers(words.map((item) =>
@@ -232,16 +881,90 @@ export function planTrim(
   const excluded = new Set(fillers.flatMap((item) => [item.startIndex, item.endIndex]));
   const spoken = words.filter((_, index) => !excluded.has(index));
   const restored = new Set(restoredStarts);
-  const retakes = restarts(spoken, expectedLines).filter((cut) => !restored.has(cut.start));
-  let cursorWord = 0;
-  const retakeCuts = retakes.map((cut) => {
-    while (cursorWord < spoken.length && spoken[cursorWord].start < cut.start) cursorWord++;
-    const first = cursorWord;
-    while (cursorWord < spoken.length && spoken[cursorWord].end <= cut.end) cursorWord++;
-    return { ...cut, text: spoken.slice(first, cursorWord).map((w) => w.word).join(" ") };
-  });
-  const speechCuts = union([...fillers, ...retakes]);
+  const foundRestarts = restarts(spoken, expectedLines, phrasePauses ?? []);
+  const proposedRetakes = foundRestarts.cuts.filter((cut) => !restored.has(cut.start));
+  const textIn = (span: Span, list: TranscribedWord[] = words): string =>
+    list.filter((w) => (w.start + w.end) / 2 >= span.start - 0.02 && (w.start + w.end) / 2 <= span.end + 0.02).map((w) => w.word).join(" ");
+
+  // Snap retakes and fillers individually so held-back boundaries are never miscounted as removed.
+  const snappedRetakes = valleys
+    ? snapSpeechCutsToPauses(proposedRetakes, phrasePauses ?? [], valleys, duration, words)
+    : { safe: proposedRetakes, heldBack: [] };
+  const snappedFillers = valleys
+    ? snapSpeechCutsToPauses(fillers, phrasePauses ?? [], valleys, duration, words)
+    : { safe: fillers, heldBack: [] };
+
+  const speechCuts = union([...snappedFillers.safe, ...snappedRetakes.safe]);
   const cuts = phrasePauses ? pauseCuts(phrasePauses, speechCuts, words, duration, FADE / RATE) : compressPauses(speechCuts, silence);
+
+  // Report only retakes and fillers that actually landed in an executed cut (never count held-back ones).
+  const appliedRetakes = proposedRetakes.filter((orig, idx) => {
+    const wasHeld = snappedRetakes.heldBack.includes(orig);
+    if (wasHeld) return false;
+    const safeSpan = valleys ? snappedRetakes.safe.find((s) => s.start <= orig.end && s.end >= orig.start) : snappedRetakes.safe[idx];
+    return Boolean(safeSpan && cuts.some((c) => c.start < safeSpan.end && c.end > safeSpan.start));
+  });
+  const appliedFillers = fillers.filter((orig) => {
+    if (snappedFillers.heldBack.includes(orig)) return false;
+    const safeSpan = snappedFillers.safe.find((s) => s.start <= orig.end && s.end >= orig.start);
+    return Boolean(safeSpan && cuts.some((c) => c.start < safeSpan.end && c.end > safeSpan.start));
+  });
+
+  const retakeCuts = appliedRetakes.map((cut) => ({ ...cut, text: textIn(cut, spoken) }));
+  const followingKeptText = (span: Span, wordCount: number): string => {
+    const startIdx = spoken.findIndex((w) => (w.start + w.end) / 2 > span.end + 0.02);
+    if (startIdx < 0) return "";
+    const maxEnd = Math.min(spoken.length, startIdx + Math.max(wordCount + 4, 8));
+    const picked: string[] = [];
+    for (let idx = startIdx; idx < maxEnd; idx++) {
+      picked.push(spoken[idx].word);
+      if (picked.length >= wordCount && /(?:[!?]|(?<!\.)\.)$/.test(spoken[idx].word)) break;
+    }
+    return picked.join(" ");
+  };
+  // Held-back single-word fillers/stutters (e.g. "um", "that,", "start,") stay quietly in audio instead of cluttering the ear list;
+  // only multi-word retakes with a matching kept reading are shown to the person.
+  const flaggedCuts: CutDecision[] = [
+    ...snappedRetakes.heldBack.flatMap((span): CutDecision[] => {
+      const text = textIn(span, spoken);
+      const count = normalize(text).split(" ").filter(Boolean).length;
+      if (count < 2) return [];
+      const keptText = followingKeptText(span, count);
+      if (!keptText) return [];
+      return [{
+        ...span,
+        kind: "retake",
+        text,
+        keptText,
+        flagged: true,
+        reason: "Cut boundary falls inside speech or would cross a kept word; kept for your ear.",
+      }];
+    }),
+    ...foundRestarts.review.flatMap((span): CutDecision[] => {
+      const text = textIn(span, spoken);
+      if (normalize(text).split(" ").filter(Boolean).length < 2 || !span.keptText.trim()) return [];
+      return [{
+        start: span.start,
+        end: span.end,
+        kind: "retake",
+        text,
+        keptText: span.keptText,
+        flagged: true,
+        reason: span.reason,
+      }];
+    }),
+  ].sort((a, b) => a.start - b.start);
+
+  const cutDecisions: CutDecision[] = [
+    ...cuts.map((cut): CutDecision => {
+      const retake = retakeCuts.find((r) => r.start < cut.end && r.end > cut.start);
+      if (retake) return { ...cut, kind: "retake", text: retake.text, reason: "Replaced by a later complete reading." };
+      const filler = appliedFillers.find((f) => f.start < cut.end && f.end > cut.start);
+      if (filler) return { ...cut, kind: "filler", text: textIn(filler, words), reason: "Removed hesitation inside a pause." };
+      return { ...cut, kind: "pause", text: `(${(cut.end - cut.start).toFixed(1)}s pause)`, reason: "Shortened long pause." };
+    }),
+    ...flaggedCuts,
+  ].sort((a, b) => a.start - b.start);
   const keptSegments: KeptSegment[] = [];
   let cursor = 0;
   let output = 0;
@@ -263,6 +986,15 @@ export function planTrim(
   // Count source samples independently of the crossfade overlaps.
   const removed = (ranges: Span[]) => ranges.reduce((sum, item) =>
     sum + Math.round(item.end * RATE) - Math.round(item.start * RATE), 0);
-  return { rawDurationSec: duration, cleanedDurationSec: output / RATE, removedFillers: fillers.length,
-    removedRetakes: retakes.length, retakeCuts, trimmedSilenceSec: (removed(cuts) - removed(speechCuts)) / RATE, keptSegments };
+  return {
+    rawDurationSec: duration,
+    cleanedDurationSec: output / RATE,
+    removedFillers: appliedFillers.length,
+    removedRetakes: appliedRetakes.length,
+    retakeCuts,
+    ...(flaggedCuts.length ? { flaggedCuts } : {}),
+    cuts: cutDecisions,
+    trimmedSilenceSec: (removed(cuts) - removed(speechCuts)) / RATE,
+    keptSegments,
+  };
 }
