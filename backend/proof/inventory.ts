@@ -11,7 +11,10 @@ import { designSpecSchema } from "../designSpec/spec";
 import { RENDER_IR_SCHEMAS } from "../renderIr/schema";
 
 type Schema = z.core.JSONSchema.JSONSchema;
-const formats = { film: filmSchema, design: designSpecSchema, channel: channelProfileSchema, cinema: cinemaManifestSchema };
+const formats = [
+  ["film", filmSchema], ["design", designSpecSchema],
+  ["channel", channelProfileSchema], ["cinema", cinemaManifestSchema],
+] as const;
 
 export function obligations(name: string, schema: z.ZodType, document?: unknown): Set<string> {
   const root = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
@@ -73,7 +76,7 @@ export function obligations(name: string, schema: z.ZodType, document?: unknown)
 }
 
 export function inventory() {
-  const inputs = Object.entries(formats).flatMap(([name, schema]) => [...obligations(name, schema)]);
+  const inputs = formats.flatMap(([name, schema]) => [...obligations(name, schema)]);
   const versions = RENDER_IR_SCHEMAS.map(schema => obligations("ir", schema));
   const engine = versions[versions.length - 1];
   const retired = new Set(versions.flatMap(keys => [...keys].filter(key => !engine.has(key))));
