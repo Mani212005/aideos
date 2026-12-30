@@ -4,6 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { filmHasTiming } from "../../../src/dl/productionControls";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { DEFAULT_FPS } from "../../../src/dl/defaults";
 
@@ -170,9 +171,9 @@ export function EditStage({
   const scenes = useMemo(() => comments?.scenes ?? sceneParts(film, words), [comments?.scenes, film, words]);
 
   // A voice does not repair this, so it is said before one is made.
-  const fault = useMemo(() => (film.voiceover?.src ? null : whyNotShown(film)), [film]);
+  const fault = useMemo(() => (filmHasTiming(film) ? null : whyNotShown(film)), [film]);
 
-  if (!film.voiceover?.src) {
+  if (!filmHasTiming(film)) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col bg-sunken xl:flex-row">
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
