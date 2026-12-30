@@ -10,7 +10,7 @@ You type an idea, a team of AI agents writes, draws, voices and edits the film, 
 
 </div>
 
-https://github.com/user-attachments/assets/8c3796d8-1a94-42f0-a035-9f6a768b6ac6
+https://github.com/user-attachments/assets/5ef88725-1699-4d60-b741-aa191df92abc
 
 ## Watch what happens
 
