@@ -73,6 +73,8 @@
     "render:reel": "tsx scripts/render_active.ts Reel",
     "typecheck": "node scripts/run.mjs scripts/typecheck_tracked.ts",
     "lint": "node scripts/run.mjs scripts/ci.ts static",
+    "proof:formats": "tsx backend/proof/pictures.ts",
+    "proof:inventory": "tsx backend/proof/list.ts",
     "pretest": "node scripts/run.mjs scripts/ensure_generated.ts",
     "prerender": "tsx scripts/ensure_generated.ts",
     "posttest": "node scripts/run.mjs scripts/ensure_generated.ts",

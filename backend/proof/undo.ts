@@ -22,7 +22,7 @@ export function checkUndo(root: string) {
     film.shots[0].dur = length;
     film.captions = edited ? "off" : "bottom";
     film.beatTiming = {
-      format: "long", cuts: [],
+      cuts: [],
       changed: [{ at: `shots/#${film.shots[0].id}/dur`, was: 2.5, now: 3 }],
       captions: { was: null, wrote: sha256Hex("bottom") },
     };

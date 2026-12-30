@@ -18,17 +18,23 @@ export function obligations(name: string, schema: z.ZodType, document?: unknown)
   const keys = new Set<string>();
   const definitions = new Map<string, string>();
   const observing = document !== undefined;
+  // The recursive node definition is shared by all three lists. Its first use
+  // moved from stage to underlay in /15. Give it one stable name across versions.
+  const stage = root.properties?.stage;
+  const items = typeof stage === "object" ? stage.items : undefined;
+  const nodeRef = name === "ir" && typeof items === "object" && !Array.isArray(items) ? items.$ref : undefined;
 
   function visit(node: Schema | boolean | undefined, path: string, sample: unknown) {
     if (!node || typeof node === "boolean") return;
     if (node.$ref) {
       if (!observing && definitions.has(node.$ref)) return;
-      if (!definitions.has(node.$ref)) definitions.set(node.$ref, path);
+      if (!definitions.has(node.$ref)) definitions.set(node.$ref, node.$ref === nodeRef ? "ir.nodes[]" : path);
       const target = root.$defs?.[node.$ref.replace(/^#\/\$defs\//, "")];
       if (!target) throw new Error(`${path}: unresolved schema ${node.$ref}`);
-      visit(target, definitions.get(node.$ref)!, sample);
+      return visit(target, definitions.get(node.$ref)!, sample);
     }
     const fields = sample && typeof sample === "object" ? sample as Record<string, unknown> : {};
+    if (observing && node.required?.some(field => !(field in fields))) return;
     if (observing && Object.entries(node.properties ?? {}).some(([field, v]) =>
       typeof v === "object" && "const" in v && fields[field] !== v.const)) return;
     for (const [field, child] of Object.entries(node.properties ?? {})) {
