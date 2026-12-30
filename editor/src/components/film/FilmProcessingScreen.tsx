@@ -40,7 +40,7 @@ export interface FilmProcessingScreenProps {
   onStartTeam: () => void;
   onStopTeam: (lead: Work) => void;
   onAnswer: (work: Work, text: string) => void;
-  onInstead: (job: Job, agent: AgentId) => void;
+  onInstead: (job: Job, agent: AgentId, model?: string) => void;
   onConnectMaker: () => void;
   startingTeam: boolean;
 }
@@ -213,13 +213,13 @@ export function FilmProcessingScreen({
               <div className="flex flex-wrap gap-2">
                 {view.stuck.alternatives.map((alt) => (
                   <Button
-                    key={alt.id}
+                    key={`${alt.id}:${alt.model ?? ""}`}
                     size="sm"
                     tone="primary"
                     disabled={readOnly}
-                    onClick={() => onInstead(view.stuck!.work.job, alt.id)}
+                    onClick={() => onInstead(view.stuck!.work.job, alt.id, alt.model)}
                   >
-                    Let {alt.name} do it
+                    {alt.label ?? `Let ${alt.name} do it`}
                   </Button>
                 ))}
                 <Button size="sm" tone="default" disabled={readOnly} onClick={onConnectMaker}>

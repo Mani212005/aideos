@@ -597,7 +597,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onStartTeam={() => void handleStartTeamFromFilm()}
                         onStopTeam={(lead) => void team.stop(lead.id)}
                         onAnswer={(work, text) => void team.answer(work.id, text)}
-                        onInstead={(job, chosenAgent) => void team.instead(job, chosenAgent)}
+                        onInstead={(job, chosenAgent, model) => void team.instead(job, chosenAgent, model)}
                         onConnectMaker={() => {
                           setTeamRefused(null);
                           openTank({ step: "makers" });
