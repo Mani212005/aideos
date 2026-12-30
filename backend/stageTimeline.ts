@@ -38,9 +38,9 @@ export function storyRanges(ranges: TimeRange[], storyEndSec: number): TimeRange
   return ranges.map(({ start, end }) => ({ start: Math.max(0, start), end: Math.min(end, storyEndSec) })).filter((r) => r.end > r.start);
 }
 
-/** Compiles the SVG and camera curves the timeline measures; the Three cast contract is the design check's to validate. */
+/** Compiles the SVG and camera curves the timeline measures; the Three stage objects are tracked separately. */
 export function compileStageLayer(scene: Scene): CompiledScene {
-  const { renderer: _renderer, cast: _cast, performances: _performances, treatment: _treatment, treatments: _treatments, treatmentResourceHash: _hash, ...layer } = scene;
+  const { renderer: _renderer, cast: _cast, performances: _performances, treatment: _treatment, treatments: _treatments, treatmentResourceHash: _hash, stageObjects: _stageObjects, lit: _lit, ...layer } = scene;
   return compileScene(layer, { clockMs: 0 });
 }
 
@@ -98,7 +98,12 @@ export function stageTimeline(film: Film, format: DeliveryFormat, options: { com
   };
   const assets = new Map((scene ? sceneAssets(scene) : []).map((asset) => [asset.assetId, asset]));
   const shots = buildTimeline(film, film.voiceover?.durationSec);
-  const overlays = overlayMotion(film, shots);
+  const stage3dMotion = (scene?.stageObjects ?? []).flatMap((obj) =>
+    (obj.motion ?? [])
+      .filter((clip) => clip.from !== clip.to)
+      .map((clip) => ({ from: clip.startFrame, to: clip.startFrame + clip.durationFrames })),
+  );
+  const overlays = [...overlayMotion(film, shots), ...stage3dMotion];
   const spans: StageSpan[] = [];
   for (let frame = 0; compiled && frame < delivery.storyFrames; frame++) {
     const f = Math.min(frame, compiled.durationFrames - 1), n = Math.min(frame + 1, compiled.durationFrames - 1);

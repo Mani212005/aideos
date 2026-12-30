@@ -122,14 +122,16 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
   // Tests whether a changing clip actually targets the planned cast object.
   const carries = (id: string, clip: DesignSpec["clips"][number]): boolean =>
     clip.from !== clip.to && (id === clip.asset || !!idsByAsset.get(clip.asset)?.includes(id) && clip.targets.some((target) => target === id || target === "*"));
+  const stage3dObjects = new Map((spec.stage3d?.objects ?? []).map((obj) => [obj.id, obj]));
   for (const item of plan.film.cast) {
     assess(`cast:${item.id}`, "cast", item.id, () => {
-      if (!idsByAsset.has(item.id) && ![...idsByAsset.values()].some((ids) => ids.includes(item.id))) return `look cast "${item.id}" has no asset or SVG element in design.json`;
+      if (!idsByAsset.has(item.id) && !stage3dObjects.has(item.id) && ![...idsByAsset.values()].some((ids) => ids.includes(item.id))) return `look cast "${item.id}" has no asset, 3D stage object or SVG element in design.json`;
       return undefined;
     });
     item.changes.forEach((change, index) => assess(`change:${item.id}:${index}`, "change", `${item.id} at ${change.at}`, () => {
       const hasClip = spec.clips.some((clip) => carries(item.id, clip) && resolveCue(clip.start, cues) < cues.to(change.at) && resolveCue(clip.end, cues) >= cues.from(change.at));
-      return hasClip ? undefined : `look change ${item.id} at ${change.at}: planned state "${change.state ?? change.how}" has no changing clip`;
+      const hasStage3dMotion = (stage3dObjects.get(item.id)?.motion ?? []).some((clip) => clip.from !== clip.to && resolveCue(clip.start, cues) < cues.to(change.at) && resolveCue(clip.end, cues) >= cues.from(change.at));
+      return hasClip || hasStage3dMotion ? undefined : `look change ${item.id} at ${change.at}: planned state "${change.state ?? change.how}" has no changing clip`;
     }));
   }
   for (const shot of plan.shots) {
@@ -145,7 +147,10 @@ export function bindLookContract(film: Film, spec: DesignSpec, plan: LookPlan, e
         const timely = spec.clips.some((clip) => {
           const frame = resolveCue(clip.start, cues);
           return shot.carries.some((id) => carries(id, clip)) && frame >= cues.from(shot.id) && frame < cues.to(shot.id) && Math.abs(frame - cue) / film.fps <= 0.4;
-        });
+        }) || shot.carries.some((id) => (stage3dObjects.get(id)?.motion ?? []).some((clip) => {
+          const frame = resolveCue(clip.start, cues);
+          return clip.from !== clip.to && frame >= cues.from(shot.id) && frame < cues.to(shot.id) && Math.abs(frame - cue) / film.fps <= 0.4;
+        }));
         return timely ? undefined : `look scene shot "${shot.id}" cue "${shot.cue}" needs a changing clip on a carried object starting within 0.4s of the cue`;
       });
     }

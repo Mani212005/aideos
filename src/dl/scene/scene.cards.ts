@@ -9,21 +9,21 @@ import type { ToolCard } from "../../toolbox/card";
 import { SVG_EASINGS } from "./animationProperties";
 import type { StageTreatment } from "./materials/treatment";
 
-/** One card per shading of the 3D stage. No film can put an object on that stage today. */
+/** One card per shading of the 3D stage. */
 export const TREATMENT_CARDS = {
   "cel-v1": {
     id: "light/cel", name: "Cel shading",
     does: "Flat cartoon light with ink outlines on 3D objects.",
     goodFor: "friendly objects, comics, children's stories", notFor: "realism or dread",
-    use: "the 3D stage draws it; no design file can put an object there yet", reach: "none", direction: "canvas",
-    limits: "3D stage only.",
+    use: 'stage3d { "look": "cel", "objects": [{ "id", "shape", "size", "color", "position", "rotation", "motion" }] } in design.json', reach: "film", direction: "canvas",
+    limits: "3D stage only. Shapes: box, sphere, cylinder, cone, torus.",
   },
   "dots-v1": {
     id: "light/dots", name: "Print dots",
     does: "Draws the 3D stage in halftone dots, like an old comic or newspaper.",
     goodFor: "memories, flashbacks, newsprint, a change of world for one shot", notFor: "small details or full colour",
-    use: "the 3D stage draws it; no design file can put an object there yet", reach: "none", direction: "canvas",
-    limits: "3D stage only.",
+    use: 'stage3d { "look": "dots", "objects": [{ "id", "shape", "size", "color", "position", "rotation", "motion" }] } in design.json', reach: "film", direction: "canvas",
+    limits: "3D stage only. Monochrome halftone dots with crisp white outlines and edges.",
   },
 } satisfies Record<StageTreatment, ToolCard>;
 
@@ -39,8 +39,8 @@ export const SCENE_CARDS: readonly ToolCard[] = [
     id: "light/lit-stage", name: "Lit 3D stage",
     does: "Real soft shadows and film-like light on the 3D stage.",
     goodFor: "weight, drama, evening light, tenderness", notFor: "flat graphic films",
-    use: "the 3D stage draws it from scene.lit; no design file can put an object there yet", reach: "none", direction: "canvas",
-    limits: "Needs the Vulkan renderer, and cel shading.",
+    use: 'stage3d { "look": "lit", "objects": [{ "id", "shape", "size", "color", "position", "rotation", "motion" }] } in design.json', reach: "film", direction: "canvas",
+    limits: "3D stage only. Casts soft shadows onto the ground behind the objects; most visible on a light ground.",
   },
   {
     id: "light/flat", name: "Drawn light",

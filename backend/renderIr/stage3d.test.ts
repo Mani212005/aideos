@@ -6,11 +6,25 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { decodePng } from "../pictures/png";
 import { BoxGeometry, DoubleSide, Group, type Light, Mesh, MeshBasicMaterial, MeshToonMaterial, Vector3 } from "three";
 import { addCelLights, celRamp, inkMaterial } from "../../src/dl/scene/stageMaterials";
-import { emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
+import { buildTimeline } from "../../src/dl/camera";
+import { CONVERTED_LAYER_IDS, defaultTimelineLayers } from "../../src/dl/convertFilm";
+import { emitStage3d, emitStage3dObjects, stage3dCarryReasons, type StageObjectEntry } from "./emitStage3d";
+import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
+import type { Scene } from "../../src/dl/scene/types";
+import type { Film } from "../../src/dl/schema";
 import { decodeMesh } from "./mesh";
+import { emitRenderIr } from "./emit";
 import { stageIr } from "../testSupport/stageIr";
+import { nativeSceneFilm, NATIVE_SVG_SOURCES } from "../testSupport/nativeSceneFilm";
+import { binaryMeasurer, nativeBinaryProblem, nativeRendererBinary, resolveRepoPath, stageRenderPackage } from "../nativeRenderer";
+import { createPreviewEngine } from "../preview/previewEngine";
+import { execFileSyncBounded } from "../proc";
 import { poseStage3d, worldVertices } from "./stage3d";
 import { parseRenderIr } from "./validate";
 
@@ -168,6 +182,61 @@ test("a 3D prop stage with the opt-in lit look emits a valid aideos.render/13 do
   }
 });
 
+test("emitStage3d builds all five primitive shapes with motion in cel, dots and lit looks", () => {
+  const baseScene: Scene = {
+    schemaVersion: "1.0.0",
+    sceneId: "shapes-3d",
+    fps: 30,
+    durationFrames: 30,
+    audioSource: "none",
+    audioDurationMs: 1000,
+    sceneSize: { w: 1920, h: 1920 },
+    renderer: "three",
+    treatment: "cel-v1",
+    background: { assetId: "bg", svgSource: "bg.svg", position: { x: 960, y: 960 }, scale: 1, rotation: 0, opacity: 1 },
+    props: [],
+    actors: [],
+    stageObjects: [
+      { id: "cube", shape: "box", size: [200, 160, 140], color: "#4A78B8", position: { x: 760, y: 860, z: 0 }, rotation: { x: 15, y: 20, z: 0 }, motion: [{ property: "rotateY", from: 0, to: 90, startFrame: 0, durationFrames: 10, easing: "linear" }] },
+      { id: "orb", shape: "sphere", size: [180, 180, 180], color: "#D96B43", position: { x: 960, y: 860, z: 20 }, rotation: { x: 0, y: 0, z: 0 }, motion: [{ property: "scale", from: 0.8, to: 1.1, startFrame: 0, durationFrames: 10 }] },
+      { id: "pillar", shape: "cylinder", size: [120, 220, 120], color: "#3E966C", position: { x: 1160, y: 860, z: -10 }, rotation: { x: 10, y: 0, z: 0 } },
+      { id: "spire", shape: "cone", size: [130, 200, 130], color: "#C99A2E", position: { x: 860, y: 1060, z: 0 }, rotation: { x: 0, y: 0, z: 12 } },
+      { id: "ring", shape: "torus", size: [170, 48, 48], color: "#635BFF", position: { x: 1060, y: 1060, z: 10 }, rotation: { x: 25, y: 15, z: 0 }, motion: [{ property: "translateY", from: 0, to: -40, startFrame: 2, durationFrames: 8 }] },
+    ],
+  };
+
+  assert.deepEqual(stage3dCarryReasons(baseScene), []);
+  const cel = emitStage3d(baseScene, 12);
+  const celDoc = stageIr(cel.node, cel.mesh, 12);
+  assert.ok(parseRenderIr(JSON.stringify(celDoc)).ok);
+  assert.equal(cel.node.treatment, "cel-v1");
+  assert.equal(cel.node.drawables.length, 10, "five shapes each have body + smooth ink outline");
+  assert.ok(cel.node.channels.length >= 3, "animated objects emit transform channels");
+  const celAgain = emitStage3d(baseScene, 12);
+  assert.equal(JSON.stringify(celAgain.node), JSON.stringify(cel.node));
+  assert.deepEqual(celAgain.meshBytes, cel.meshBytes);
+
+  const dotsScene: Scene = { ...baseScene, treatment: "dots-v1", treatmentResourceHash: DOT_RESOURCE_HASH };
+  assert.deepEqual(stage3dCarryReasons(dotsScene), []);
+  const dots = emitStage3d(dotsScene, 4);
+  const dotsDoc = stageIr(dots.node, dots.mesh, 4);
+  assert.ok(parseRenderIr(JSON.stringify(dotsDoc)).ok);
+  assert.equal(dots.node.treatment, "dots-v1");
+  assert.ok(dots.node.drawables.some((d) => d.dots?.samples), "dots-v1 emits Poisson sample fields");
+  assert.ok(dots.node.drawables.some((d) => d.dots?.edges), "dots-v1 emits prop edge lines");
+
+  const litScene: Scene = { ...baseScene, lit: { backdropDepth: 240, softness: 16, shadowStrength: 0.45, exposure: 1 } };
+  assert.deepEqual(stage3dCarryReasons(litScene), []);
+  const lit = emitStage3d(litScene, 4);
+  const litDoc = stageIr(lit.node, lit.mesh, 4, true);
+  assert.ok(parseRenderIr(JSON.stringify(litDoc)).ok);
+  assert.deepEqual(lit.node.lit, {
+    shadow: { catcherZ: -240, softness: 16, strength: 0.45 },
+    toneMapping: "aces-filmic",
+    exposure: 1,
+  });
+});
+
 test("a scene carrying removed character fields is refused clearly saying characters were removed", () => {
   const reasons = stage3dCarryReasons({
     schemaVersion: "1.0.0",
@@ -185,4 +254,120 @@ test("a scene carrying removed character fields is refused clearly saying charac
     actors: [],
   } as unknown as Parameters<typeof stage3dCarryReasons>[0]);
   assert.ok(reasons.some((r) => /characters were removed/i.test(r)), reasons.join("; "));
+});
+
+const nativeProblem = nativeBinaryProblem();
+
+test("hiding a shot lane hides 3D objects in both Studio preview and native export across cel, dots and lit", { skip: nativeProblem ?? false, timeout: 120_000 }, async () => {
+  const binary = nativeRendererBinary();
+  const measure = binaryMeasurer(binary);
+  const base = nativeSceneFilm({ theme: { background: "smooth-dark", accent: "#635BFF" }, captions: "off", subtitles: false });
+  const hiddenLane = "layer-hidden-shot-3d";
+  const midHiddenShots = base.shots.map((s, i) => ({
+    ...s,
+    blocks: [],
+    ...(i === 1 ? { layerId: hiddenLane } : {}),
+  }));
+  const tl = buildTimeline({ ...base, shots: midHiddenShots });
+  const visibleFrame = tl[0].from + 2;
+  const hiddenFrame = tl[1].from + 2;
+  const visibleAgainFrame = tl[2].from + 2;
+  const allHiddenLayers = [
+    ...defaultTimelineLayers().map((l) => (l.id === CONVERTED_LAYER_IDS.animation ? { ...l, hidden: true } : l)),
+    { id: hiddenLane, number: 12, label: "Hidden Shot", locked: false, hidden: true, muted: false, height: 56 },
+  ];
+  const partialHiddenLayers = [
+    ...defaultTimelineLayers(),
+    { id: hiddenLane, number: 12, label: "Hidden Shot", locked: false, hidden: true, muted: false, height: 56 },
+  ];
+
+  const fixtureBgRel = "backend/testSupport/fixtures/packages/attention-arcs/visuals/canvas.svg";
+  const fixtureSvgSources = {
+    ...NATIVE_SVG_SOURCES,
+    [fixtureBgRel]: fs.readFileSync(resolveRepoPath(fixtureBgRel), "utf8"),
+  };
+
+  const emitForTest = (film: Film, format: "long" | "reel") =>
+    emitRenderIr({ film, format, svgSources: fixtureSvgSources, measure, resolvePath: resolveRepoPath, showRail: false });
+
+  const exportFramePng = (film: Film, frame: number): Buffer => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-3d-hidden-"));
+    try {
+      const irPath = stageRenderPackage(emitForTest(film, "long"), tmp);
+      const outPng = path.join(tmp, `frame-${frame}.png`);
+      execFileSyncBounded(binary, [irPath, "--package", tmp, "--format", "long", "--frame", String(frame), "--out", outPng], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      return fs.readFileSync(outPng);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  const makeFilm = (look: "cel" | "dots" | "lit", layers: Film["layers"]): Film => ({
+    ...base,
+    shots: midHiddenShots,
+    layers,
+    scene: {
+      ...base.scene!,
+      renderer: "three",
+      treatment: look === "dots" ? "dots-v1" : "cel-v1",
+      ...(look === "dots" ? { treatmentResourceHash: DOT_RESOURCE_HASH } : {}),
+      ...(look === "lit" ? { lit: { backdropDepth: 160, softness: 14, shadowStrength: 0.45, exposure: 1 } } : {}),
+      background: { assetId: "bg-canvas", svgSource: fixtureBgRel, layer: 0, position: { x: 960, y: 960 }, scale: 1, rotation: 0, opacity: 1 },
+      props: [],
+      stageObjects: [
+        { id: "hero-cube", shape: "box", size: [340, 340, 340], color: "#4A78B8", position: { x: 960, y: 960, z: 0 }, rotation: { x: 20, y: 30, z: 0 } },
+      ],
+    },
+  });
+
+  const decodeRgba = (png: Buffer): Buffer => Buffer.from(decodePng(png).rgba);
+
+  const engine = createPreviewEngine({ binary, emit: emitForTest });
+  try {
+    // Baseline frame with the entire stage hidden (flat theme background only).
+    const emptyBaseline = decodeRgba(exportFramePng(makeFilm("cel", allHiddenLayers), hiddenFrame));
+
+    for (const look of ["cel", "dots", "lit"] as const) {
+      const film = makeFilm(look, partialHiddenLayers);
+      const session = await engine.openSession(film, "long");
+      assert.equal(session.supported, true, `${look}: preview session failed: ${JSON.stringify(session)}`);
+      if (!session.supported) continue;
+
+      const previewVisible = decodeRgba((await engine.frame(session.session, visibleFrame, { encoding: "png" })).bytes);
+      const previewHidden = decodeRgba((await engine.frame(session.session, hiddenFrame, { encoding: "png" })).bytes);
+      const previewVisibleAgain = decodeRgba((await engine.frame(session.session, visibleAgainFrame, { encoding: "png" })).bytes);
+
+      const exportVisible = decodeRgba(exportFramePng(film, visibleFrame));
+      const exportHidden = decodeRgba(exportFramePng(film, hiddenFrame));
+      const exportVisibleAgain = decodeRgba(exportFramePng(film, visibleAgainFrame));
+
+      assert.ok(previewVisible.equals(exportVisible), `${look}: visible shot 0 preview must match export pixel-for-pixel`);
+      assert.ok(previewHidden.equals(exportHidden), `${look}: hidden shot 1 preview must match export pixel-for-pixel`);
+      assert.ok(previewVisibleAgain.equals(exportVisibleAgain), `${look}: visible shot 2 preview must match export pixel-for-pixel`);
+      assert.ok(!previewVisible.equals(emptyBaseline), `${look}: visible shot 0 must draw the 3D object`);
+      assert.ok(!previewVisibleAgain.equals(emptyBaseline), `${look}: visible shot 2 must draw the 3D object`);
+      assert.ok(previewHidden.equals(emptyBaseline), `${look}: hidden shot 1 must hide 3D objects and shadows completely in preview`);
+      assert.ok(exportHidden.equals(emptyBaseline), `${look}: hidden shot 1 must hide 3D objects and shadows completely in export`);
+    }
+
+    // Contiguous leading hidden shot uses stage3d.visible and hides shot 0 in both preview and export.
+    const leadHiddenFilm: Film = {
+      ...makeFilm("lit", partialHiddenLayers),
+      shots: base.shots.map((s, i) => ({ ...s, blocks: [], ...(i === 0 ? { layerId: hiddenLane } : {}) })),
+    };
+    const leadSession = await engine.openSession(leadHiddenFilm, "long");
+    assert.equal(leadSession.supported, true, `contiguous hidden shot preview failed: ${JSON.stringify(leadSession)}`);
+    if (leadSession.supported) {
+      const previewShot0 = decodeRgba((await engine.frame(leadSession.session, visibleFrame, { encoding: "png" })).bytes);
+      const exportShot0 = decodeRgba(exportFramePng(leadHiddenFilm, visibleFrame));
+      const previewShot1 = decodeRgba((await engine.frame(leadSession.session, hiddenFrame, { encoding: "png" })).bytes);
+      const exportShot1 = decodeRgba(exportFramePng(leadHiddenFilm, hiddenFrame));
+      assert.ok(previewShot0.equals(exportShot0), "contiguous hidden shot 0 preview must match export");
+      assert.ok(previewShot0.equals(emptyBaseline), "contiguous hidden shot 0 must hide 3D objects and shadows");
+      assert.ok(previewShot1.equals(exportShot1), "contiguous visible shot 1 preview must match export");
+      assert.ok(!previewShot1.equals(emptyBaseline), "contiguous visible shot 1 must draw the 3D object");
+    }
+  } finally {
+    await engine.close();
+  }
 });
