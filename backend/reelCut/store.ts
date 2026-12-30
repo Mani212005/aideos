@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { filmHasTiming } from "../../src/dl/productionControls";
 import { resolvePackageDir } from "../videoPackageLoader";
 import { DELIVERY_CONFIG, deliveryTimeline, fitsReel, reelIsLongFilm, type DeliveryConfig, type DeliveryFormat } from "../../src/dl/delivery";
 import { withoutBeatTiming } from "../beatTiming/record";
@@ -121,6 +122,18 @@ export function readReelFilm(slug: string): Film | null {
   return readStoredReel(slug)?.film ?? null;
 }
 
+/** True when a package has its own derived Short manifest backed by an actual reel/voiceover.wav file on disk. */
+export function hasOwnShortFilm(pkg: string, slug: string): boolean {
+  const reelFile = reelFilmFilePath(pkg);
+  if (!fs.existsSync(reelFile) || !fs.existsSync(path.join(pkg, "reel", "voiceover.wav"))) return false;
+  try {
+    const reel = parseFilm(JSON.parse(fs.readFileSync(reelFile, "utf8")));
+    return reel.voiceover?.src === `videos/${slug}/reel/voiceover.wav`;
+  } catch {
+    return false;
+  }
+}
+
 // Names each format's authoritative inputs and resolved look-plan provenance, using the long words and long plan for an identity reel.
 export function formatInputs(slug: string, format: DeliveryFormat): { film: string; words: string; plan: FormatPlanSelection } {
   const pkg = resolvePackageDir(slug);
@@ -135,8 +148,9 @@ export function formatInputs(slug: string, format: DeliveryFormat): { film: stri
       plan: resolvePackageLookPlan({ packageDir: pkg, format: "long", longFilm: long }),
     };
   }
-  const identity = Boolean(long && fitsReel(long));
-  if (long && reelIsLongFilm(long)) {
+  const ownShort = hasOwnShortFilm(pkg, slug);
+  const identity = Boolean(long && filmHasTiming(long) && !ownShort && fitsReel(long));
+  if (long && filmHasTiming(long) && !ownShort && reelIsLongFilm(long)) {
     return {
       film: longFile,
       words: path.join(pkg, "voiceover_words.json"),
@@ -171,7 +185,8 @@ export function reelForRender(slug: string): Film {
   if (cinemaInputs(slug, "reel").independent) throw new ProductionError("render", "Independent Cinema reel requires aideos film --final-export");
   const pkg = resolvePackageDir(slug);
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
-  if (reelIsLongFilm(long)) return long;
+  const ownShort = hasOwnShortFilm(pkg, slug);
+  if (filmHasTiming(long) && !ownShort && reelIsLongFilm(long)) return long;
   const statusFile = path.join(pkg, "reel/status.json");
   const status: unknown = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, "utf8")) : null;
   if (status && typeof status === "object" && "stop" in status && typeof status.stop === "string") throw new ProductionError("render", status.stop);

@@ -258,3 +258,27 @@ test("a resumed film whose ask is switched off is not told to ask for anything",
     fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
   }
 });
+
+test("runDirector refuses to overwrite a pre-existing owner-saved script.md", async () => {
+  const slug = `director-keep-owner-script-${Date.now()}`;
+  const pkg = path.join(VIDEOS_DIR, slug);
+  const ownerScript = "## 0:00-0:10 - Opening\n\n[NARRATION]\nThese are the owner's own words.\n";
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "script.md"), ownerScript);
+  try {
+    await assert.rejects(
+      runDirector({
+        prompt: "Write a totally different story",
+        slug,
+        exemptFromOwnerApproval: true,
+        generateScreenplay: async () => {
+          throw new Error("generator must not be called when script.md already holds saved words");
+        },
+      }),
+      /already holds a saved script/,
+    );
+    assert.equal(fs.readFileSync(path.join(pkg, "script.md"), "utf8"), ownerScript);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});

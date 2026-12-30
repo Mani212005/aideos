@@ -28,11 +28,14 @@ export interface CheckStageProps {
   /** The film the preview plays and the export renders; the verdict is read for exactly this film. */
   renderFilm: Film;
   format: "long" | "reel";
+  /** Whether the selected format has its own voice or authored shot clock ready to export. */
+  formatReady?: boolean;
   durationInFrames: number;
   validation: ProjectValidation;
   hasVisibleVisuals: boolean;
   exportJob: ExportJobApi;
   onGoTo: (target: CheckTarget) => void;
+  onRecord?: () => void;
 }
 
 /** One line of the fix list. A blocking item refuses Export. */
@@ -93,13 +96,22 @@ function verdictHint(view: CheckView): string {
 }
 
 /** The Check lens: verdict, gates, fix list and Export. */
-export function CheckStage({ film, renderFilm, format, durationInFrames, validation, hasVisibleVisuals, exportJob, onGoTo }: CheckStageProps) {
+export function CheckStage({ film, renderFilm, format, formatReady, durationInFrames, validation, hasVisibleVisuals, exportJob, onGoTo, onRecord }: CheckStageProps) {
   const readOnly = useStudioReadOnly();
   const load = useAcceptanceCheck(renderFilm, format);
   const view = load.status === "ready" ? load.view : null;
+  const hasFormatVoice = formatReady ?? filmHasTiming(renderFilm);
 
   const items = useMemo<FixItem[]>(() => {
     const list: FixItem[] = [];
+    if (!hasFormatVoice) {
+      list.push({
+        id: "voice",
+        text: format === "long" ? "The wide film has no voice yet." : "The Short has no voice yet.",
+        blocks: true,
+        go: { target: "script", label: "Script" },
+      });
+    }
     if (!validation.ok)
       list.push({
         id: "valid",
@@ -125,13 +137,6 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         go: { target: "cut", label: "Film" },
       });
     list.push(...deliveryFixItems(renderFilm, format));
-    if (!filmHasTiming(film))
-      list.push({
-        id: "voice",
-        text: "No voice.",
-        blocks: false,
-        go: { target: "script", label: "Script" },
-      });
     const failed = (view?.gates ?? []).filter((g) => g.result === "fail");
     if (failed.length > 0) {
       list.push({
@@ -141,12 +146,12 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         detail: failed.map((g) => g.label).join(", "),
       });
     }
-    if (film.voiceover?.src && view?.voice?.checked === false)
+    if (renderFilm.voiceover?.src && view?.voice?.checked === false)
       list.push({ id: "voice-check", text: "Voice not checked against the script.", blocks: false, detail: view.voice.detail });
-    if (film.voiceover?.src && view?.voice?.listenTo)
+    if (renderFilm.voiceover?.src && view?.voice?.listenTo)
       list.push({ id: "voice-names", text: "Check this word in the voice.", blocks: false, detail: view.voice.listenTo });
     return list;
-  }, [film, renderFilm, format, hasVisibleVisuals, validation, view]);
+  }, [film, renderFilm, format, hasFormatVoice, hasVisibleVisuals, validation, view]);
 
   // Export is refused for the first blocking item, with its own words.
   const blocking = items.find((i) => i.blocks);
@@ -204,7 +209,11 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
                       <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-panel py-2 last:border-b-0">
                         <span className="font-sans text-sm font-semibold text-ink">{item.text}</span>
                         {item.detail ? <span className="min-w-0 break-words font-mono text-xs text-ink-soft">{item.detail}</span> : null}
-                        {item.go ? (
+                        {item.id === "voice" && onRecord && !readOnly ? (
+                          <Button size="xs" className="ml-auto" onClick={onRecord}>
+                            Record
+                          </Button>
+                        ) : item.go ? (
                           <Button size="xs" className="ml-auto" onClick={() => onGoTo(item.go!.target)}>
                             {item.go.label}
                           </Button>

@@ -18,6 +18,7 @@ import {
   classifyScreenplayLine,
   classifyStoryLine,
   continuedFragmentIssue,
+  matchBoldSpokenLabel,
   narrationStartsWithTitle,
   stepScreenplay,
   stepStory,
@@ -429,23 +430,222 @@ export function hasScreenplayTags(raw: string): boolean {
   return parseClaudeScript(raw).some((seg) => seg.beats.length > 0);
 }
 
-/**
- * Extracts strictly the spoken NARRATION dialogue from a Claude/legacy screenplay, one paragraph
- * per beat, guaranteed to contain zero VISUAL or ON SCREEN text.
- * If screenplay tags are detected, returns ONLY narration beats (never falls back to speaking visual/on-screen text).
- * Falls back to paragraph-splitting untagged prose only when zero screenplay tags exist in the document.
- */
-export function extractSpokenBlocks(raw: string): string[] {
-  const segments = parseClaudeScript(raw);
-  const narration = segments.flatMap((seg) => seg.beats.filter((b) => b.type === "narration").map((b) => b.text));
-  if (narration.length > 0) return narration;
+/** A line omitted from spoken narration because it was unclear whether it should be read aloud. */
+export interface SkippedSpokenLine {
+  id: string;
+  text: string;
+  reason: string;
+  /** Index in the spoken blocks array where this line appeared in the script. */
+  insertIndex: number;
+}
 
-  // If the document contains ANY screenplay tags or directions, NEVER speak the raw prose
-  if (/\[(?:VISUAL|NARRATION|ON[-\s]*SCREEN)/i.test(raw) || /^\*{0,2}(?:VISUAL|ON-SCREEN TEXT|VO)\s*:/im.test(raw)) {
-    return [];
+/** Leading keywords that mark a parenthetical as a stage, audio, camera or delivery direction rather than speech. */
+const STAGE_CUE_RE = /^(?:(?:soft|loud|gentle|slow|quick|short|long|brief|dramatic|subtle|light|heavy|quiet|slight)\s+)?(?:pause|beat|silence|breath|breathe|sighs?|laughs?|laughter|chuckles?|smiles?|nods?|shrugs?|leans?\s+in|look(?:s|ing)?\s+at\s+(?:camera|lens|viewer)|camera|cut(?:\s+to)?|fade(?:\s+in|\s+out)?|zoom(?:\s+in|\s+out)?|pan(?:\s+left|\s+right|\s+to)?|push(?:\s+in)?|pull(?:\s+back)?|tilt|track|dolly|music|sfx|sound(?:\s+effect)?|audio|b-?roll|visuals?|on[-\s]?screen|screen|graphic|graphics|title(?:\s+card)?|lower\s+third|overlay|text\s+on\s+screen|show(?:s|ing)?\b|point(?:s|ing)?\b|gesture|whispers?|whispering|softly|slowly|faster|quietly|loudly|dramatic|hold(?:\s+on)?|intro|outro|transition|end\s+card|montage|voiceover|vo)\b/i;
+
+/** Returns the inner text when a whole line is one balanced parenthetical (ignoring outer emphasis), else null. */
+function standaloneParenText(rawLine: string): string | null {
+  const trimmed = rawLine.trim().replace(/^(?:\*\*|\*|_)+/, "").replace(/(?:\*\*|\*|_)+$/, "").trim();
+  if (!trimmed.startsWith("(") || !trimmed.endsWith(")")) return null;
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === "(") depth++;
+    else if (trimmed[i] === ")") {
+      depth--;
+      if (depth === 0 && i < trimmed.length - 1) return null;
+    }
+  }
+  return depth === 0 ? trimmed.slice(1, -1).trim() : null;
+}
+
+/** Strips inline bracketed notes ([camera push 1.2x]) and parenthetical stage cues ((pause), (Music swells)) from spoken text. */
+function cleanSpokenNotes(text: string): string {
+  const withLinks = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  return withLinks
+    .replace(/\s*\[[^\]\n]{1,160}\]\s*/g, " ")
+    .replace(/\s*\(([^()\n]{1,120})\)\s*/g, (whole, inner: string) => (STAGE_CUE_RE.test(inner.trim()) ? " " : whole))
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Finds stage directions, camera cues, or non-spoken labels written inside narration text (used to guard agent script writes). */
+export function findSpokenNotes(text: string): string[] {
+  const found: string[] = [];
+  const withoutLinks = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  for (const m of withoutLinks.matchAll(/\[[^\]\n]{1,160}\]/g)) {
+    found.push(m[0]);
+  }
+  for (const m of withoutLinks.matchAll(/\(([^()\n]{1,120})\)/g)) {
+    if (STAGE_CUE_RE.test(m[1].trim())) found.push(m[0]);
+  }
+  for (const line of withoutLinks.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^\*{0,2}(?:VISUAL(?:S|\s+DIRECTION|\s+CUE)?|ON[-\s]SCREEN(?:\s+TEXT)?|SFX|AUDIO|MUSIC|CAMERA|B-?ROLL|GRAPHICS?|SCREEN|DIRECTION|STAGE\s+DIRECTION|NOTES?)\s*(?::\*{0,2}|\*{0,2}:)/i.test(trimmed)) {
+      found.push(trimmed.slice(0, 60));
+    }
+  }
+  return found;
+}
+
+/** True when the script uses explicit narration beat tags ([NARRATION], VO:, Narrator:, Voiceover:). */
+function hasExplicitNarrationTag(raw: string): boolean {
+  return /(?:^|\r?\n)\s*(?:\[(?:NARRATION|NARRATOR|VOICEOVER|VO)\b|\*{0,2}(?:VO|Voiceover|Narrator|Narration)\s*(?:\([^)]*\))?\s*(?::\*{0,2}|\*{0,2}:))/i.test(raw);
+}
+
+/**
+ * Extracts strictly the spoken narration blocks from a screenplay or plain story, plus any unclear lines
+ * omitted from speech so the Voice Booth can show them under "Not read aloud" with one click to restore them.
+ * Both the Voice Booth and TTS use this single shared rule so they always speak the same words.
+ */
+export function extractSpokenWithSkipped(raw: string): { spoken: string[]; skipped: SkippedSpokenLine[] } {
+  if (!raw || !raw.trim()) return { spoken: [], skipped: [] };
+  const spoken: string[] = [];
+  const skipped: SkippedSpokenLine[] = [];
+  let skipSeq = 0;
+  const noteSkipped = (text: string, reason: string) => {
+    const clean = text.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    skipped.push({ id: `skipped-${++skipSeq}`, text: clean, reason, insertIndex: spoken.length });
+  };
+
+  const lines = raw.split(/\r?\n/);
+
+  if (hasExplicitNarrationTag(raw)) {
+    let state = SCREENPLAY_START;
+    let beatLines: string[] = [];
+    const flushNarration = () => {
+      if (state.phase === "beat" && state.beat === "narration") {
+        const joined = cleanSpokenNotes(cleanBeatText(beatLines.join(" ")));
+        if (joined) spoken.push(joined);
+      }
+      beatLines = [];
+    };
+
+    for (let index = 0; index < lines.length; index++) {
+      if (state.phase === "ended") break;
+      const line = classifyScreenplayLine(lines[index], { next: lines[index + 1] });
+      const step = stepScreenplay(state, line);
+
+      if (step.effects.includes("flush-beat") || step.effects.includes("open-section") || step.effects.includes("end")) {
+        flushNarration();
+      }
+      if (step.effects.includes("start-beat")) {
+        beatLines = [];
+        if (line.beat === "narration" && line.inline) {
+          const paren = standaloneParenText(line.inline);
+          if (paren !== null) {
+            if (!STAGE_CUE_RE.test(paren)) noteSkipped(line.inline, "In parentheses");
+          } else {
+            beatLines.push(line.inline);
+          }
+        }
+      } else if (step.effects.includes("append-line") && step.state.beat === "narration") {
+        const paren = standaloneParenText(line.text);
+        if (paren !== null) {
+          if (!STAGE_CUE_RE.test(paren)) noteSkipped(line.text, "In parentheses");
+        } else {
+          beatLines.push(line.text);
+        }
+      } else if (line.cls === "prose" && !line.hashed && state.phase !== "beat") {
+        const paren = standaloneParenText(line.text);
+        if (paren !== null) {
+          if (!STAGE_CUE_RE.test(paren)) noteSkipped(line.text, "In parentheses");
+        } else {
+          const cleaned = cleanSpokenNotes(cleanStoryParagraph(line.text));
+          if (cleaned) noteSkipped(cleaned, "Outside a narration section");
+        }
+      }
+      state = step.state;
+    }
+    flushNarration();
+    return { spoken, skipped };
   }
 
-  return readPlainStory(raw).sections.flatMap((section) => section.paragraphs);
+  // Hybrid plain-text / lightweight-notes mode: no explicit [NARRATION]/VO: tags exist.
+  // Keep every plain-text sentence, strip visual/on-screen/stage notes, and surface unclear lines.
+  let phase = STORY_START;
+  let paragraphLines: string[] = [];
+  let inCodeFence = false;
+  let skipAttachedBlock = false;
+
+  const flushParagraph = () => {
+    const text = cleanSpokenNotes(cleanStoryParagraph(paragraphLines.join(" ")));
+    paragraphLines = [];
+    if (text) spoken.push(text);
+    phase = STORY_START;
+  };
+
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index];
+    const trimmed = rawLine.trim();
+
+    if (trimmed.startsWith("```")) {
+      flushParagraph();
+      skipAttachedBlock = false;
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence) continue;
+
+    if (!trimmed) {
+      flushParagraph();
+      skipAttachedBlock = false;
+      continue;
+    }
+
+    const sp = classifyScreenplayLine(rawLine, { next: lines[index + 1] });
+    if (sp.cls === "note") {
+      flushParagraph();
+      if (sp.note === "production-notes") break;
+      skipAttachedBlock = false;
+      continue;
+    }
+    if (sp.cls === "tag" && sp.beat !== "narration") {
+      flushParagraph();
+      // If a Visual: / [VISUAL] / [ON SCREEN] tag has no inline text, its attached lines before a blank line belong to it.
+      skipAttachedBlock = !sp.inline;
+      continue;
+    }
+
+    if (skipAttachedBlock) continue;
+
+    const paren = standaloneParenText(trimmed);
+    if (paren !== null) {
+      flushParagraph();
+      if (!STAGE_CUE_RE.test(paren)) noteSkipped(trimmed, "In parentheses");
+      continue;
+    }
+
+    const boldLabel = matchBoldSpokenLabel(trimmed);
+    if (boldLabel) {
+      flushParagraph();
+      const cleanedInline = cleanSpokenNotes(cleanStoryParagraph(boldLabel.inline));
+      if (cleanedInline) {
+        paragraphLines.push(boldLabel.inline);
+        phase = "paragraph";
+      }
+      continue;
+    }
+
+    const storyLine = classifyStoryLine(rawLine, { paragraphStart: phase === STORY_START, next: lines[index + 1] });
+    const step = stepStory(phase, storyLine);
+    for (const effect of step.effects) {
+      if (effect === "flush-paragraph") flushParagraph();
+      else if (effect === "report-heading") noteSkipped(storyLine.text, "Looks like a heading");
+      else if (effect === "append-line") paragraphLines.push(storyLine.text);
+    }
+    phase = step.phase;
+  }
+  flushParagraph();
+  return { spoken, skipped };
+}
+
+/**
+ * Extracts strictly the spoken NARRATION dialogue from a Claude/legacy screenplay or plain story,
+ * one paragraph per beat, guaranteed to contain zero VISUAL, ON SCREEN, or stage-direction text.
+ */
+export function extractSpokenBlocks(raw: string): string[] {
+  return extractSpokenWithSkipped(raw).spoken;
 }
 
 /** The most chapters a film has; more sections than this are grouped evenly into chapters. */

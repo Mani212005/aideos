@@ -14,18 +14,23 @@ import { usePreviewController } from "../preview/previewController";
 
 interface UseStudioPlaybackInput {
   film: Film;
+  /** The derived Short manifest when this film has one of its own, else null. */
+  reelFilm: Film | null;
+  longReady: boolean;
+  shortReady: boolean;
   durationFrames: number;
   clips: Parameters<typeof describeSelection>[1];
   stage: Stage | "films";
   setStage: (view: Stage | "films") => void;
 }
 
-export function useStudioPlayback({ film, durationFrames, clips, stage, setStage }: UseStudioPlaybackInput) {
+export function useStudioPlayback({ film, reelFilm, longReady, shortReady, durationFrames, clips, stage, setStage }: UseStudioPlaybackInput) {
   const shortOnly = film.production?.formats?.length === 1
     ? film.production.formats[0] === "reel"
     : film.soundtrack?.defaultScore?.format === "reel";
   const [choice, setChoice] = useState<{ id: string; format: Format }>();
-  const format = choice?.id === film.id ? choice.format : shortOnly ? "reel" : "long";
+  const defaultFormat: Format = shortOnly || (shortReady && !longReady) ? "reel" : "long";
+  const format = choice?.id === film.id ? choice.format : defaultFormat;
   const selectFormat = useCallback(
     (next: Format) => {
       setChoice({ id: film.id, format: next });
@@ -39,14 +44,16 @@ export function useStudioPlayback({ film, durationFrames, clips, stage, setStage
   // The one playhead of the open film: the native preview draws it, the timeline and the shortcuts drive it.
   const preview = usePreviewController();
 
+  const activeFilm = format === "reel" && reelFilm ? reelFilm : film;
+
   // The delivered length of the format on screen: the story plus its compulsory end card (src/dl/delivery.ts).
   const deliveredFrames = useMemo(() => {
     try {
-      return deliveryTimeline(film, format).totalFrames;
+      return deliveryTimeline(activeFilm, format).totalFrames;
     } catch {
       return durationFrames;
     }
-  }, [film, format, durationFrames]);
+  }, [activeFilm, format, durationFrames]);
 
   /** Seek the preview and keep the timeline playhead in step. */
   const seekFrame = useCallback(

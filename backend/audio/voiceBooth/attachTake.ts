@@ -8,15 +8,22 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { publishOwnNarration, writeNarrationTimings } from "../../audio";
+import { prepareDefaultSoundtrack } from "../../defaultSoundtrack";
 import { buildDesign } from "../../designSpec/build";
-import { giveVoice } from "../../filmRetime";
+import { giveShortVoice, giveVoice, type NarrationSpine } from "../../filmRetime";
 import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord, type SaidLine } from "../../ownVoice";
 import { readStoredFilm, writeFilm } from "../../pipeline/filmStore";
-import { readScriptText, writeScriptWithLog } from "../../narrationLog";
+import { hasShortScriptFile, readScriptText, readShortScriptText, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
+import { recordReelStatus } from "../../reelCut/build";
+import { snapshotShort } from "../../reelCut/shortUndo";
+import { readReelFilm, reelSourceFingerprint, writeReelFilm } from "../../reelCut/store";
 import { plainTextToTaggedScript } from "../../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../../scriptToFilm";
 import { scriptSaying } from "../../storyScript";
-import type { Film } from "../../../src/dl/schema";
+import { deliveryTimeline } from "../../../src/dl/delivery";
+import { HOUSE_PACE } from "../../../src/dl/pacingProfile";
+import { filmCaptionsOff } from "../../../src/dl/productionControls";
+import { filmSchema, filmUnderFloorMessage, MIN_SCENE_DURATION_SEC, type Film } from "../../../src/dl/schema";
 import { sameBytes, voiceBoothTakesDir } from "./attachedTake";
 import { probeAudioDurationSecAsync, type BoothChild } from "./childRun";
 import { recogniseInBackground, wordsOfTake } from "./takeWords";
@@ -35,6 +42,40 @@ import { sha256File } from "../../sha256";
 
 /** Thrown when the take to attach does not exist, so the route answers 404 instead of 400. */
 export class VoiceBoothTakeNotFoundError extends Error {}
+
+/** Thrown when rebuilding Short scenes would remove drawings/design from an already-designed Short without confirmation. */
+export class ShortDesignedError extends Error {
+  readonly code = "short_designed";
+}
+
+/**
+ * Checks before publishing any Short narration whether an existing drawn Short (reel/film.json with scene/design)
+ * has a different number of scenes than the incoming lines. Returns null when the Short may take the new voice;
+ * returns a plain one-sentence refusal so every file under reel/ stays byte-for-byte untouched until new scenes exist.
+ */
+export function drawnShortMismatch(
+  filmId: string,
+  incomingLineCount: number,
+  source: "recording" | "voice" = "recording",
+): { existingScenes: number; incomingLines: number; message: string } | null {
+  const existingReel = readReelFilm(filmId);
+  if (!existingReel || !isDesigned(existingReel)) return null;
+  if (incomingLineCount === existingReel.shots.length) return null;
+  const scenesWord = existingReel.shots.length === 1 ? "scene" : "scenes";
+  const linesWord = incomingLineCount === 1 ? "line" : "lines";
+  const message = source === "voice"
+    ? `The Short still plays with its old voice, because it has ${existingReel.shots.length} ${scenesWord} and the script has ${incomingLineCount} ${linesWord}. Ask your team for new scenes for the changed lines.`
+    : `Your recording is saved. The Short still plays with its old voice, because it has ${existingReel.shots.length} ${scenesWord} and you read ${incomingLineCount} ${linesWord}. Ask your team for new scenes for the changed lines.`;
+  return { existingScenes: existingReel.shots.length, incomingLines: incomingLineCount, message };
+}
+
+/** Result of updating or materializing a Short manifest for a new Short voice. */
+export interface MaterializeShortResult {
+  outcome: "retimed" | "built" | "kept" | "none";
+  needsScenes?: boolean;
+  plainTemplateNotice?: boolean;
+  message?: string;
+}
 
 /** The pipeline writes a narration and its timings in one run, so they are at most this far apart. */
 const TIMING_WRITE_TOLERANCE_MS = 60_000;
@@ -155,8 +196,10 @@ function keepEarlierNarration(pkgDir: string, destDir: string, takeKind: "long" 
 }
 
 // Keeps a copy of the owner's recording before another voice, chosen in the Studio, replaces it.
-export function keepOwnRecording(pkgDir: string): void {
-  if (ownVoiceState(pkgDir)) keepEarlierNarration(pkgDir, pkgDir, "long");
+export function keepOwnRecording(pkgDir: string, takeKind: "long" | "short" = "long"): void {
+  const part = takeKind === "short" ? "short" : "film";
+  const destDir = takeKind === "short" ? path.join(pkgDir, "reel") : pkgDir;
+  if (ownVoiceState(pkgDir, part)) keepEarlierNarration(pkgDir, destDir, takeKind);
 }
 
 // Times the film to its new narration and builds its design again, so the artwork, effects and cuts land on the spoken words. Says what the owner should know, or nothing.
@@ -194,35 +237,333 @@ export async function whatWasSaid(opts: Pick<AttachRequest, "filmId" | "takeId" 
   return { said, linesToRecord: refused };
 }
 
+// Scales a film's shot durations proportionally to match a target recording length.
+function scaleShotsToDuration(shots: Film["shots"], durationSec: number): Film["shots"] {
+  const total = Math.max(MIN_SCENE_DURATION_SEC, durationSec);
+  const currentTotal = shots.reduce((sum, s) => sum + s.dur, 0) || total;
+  let assigned = 0;
+  return shots.map((shot, i) => {
+    const isLast = i === shots.length - 1;
+    const raw = isLast ? Math.max(MIN_SCENE_DURATION_SEC, total - assigned) : Math.max(MIN_SCENE_DURATION_SEC, (shot.dur / currentTotal) * total);
+    const dur = Number(raw.toFixed(3));
+    assigned += dur;
+    return { ...shot, dur, start: undefined, end: undefined, position: undefined, startSec: undefined };
+  });
+}
+
+// Builds a proportional narration spine for an existing Short when only a raw recording duration is known (no per-line transcript).
+function proportionalSpineForShort(existingReel: Film, durationSec: number, linesOverride?: readonly string[]): NarrationSpine {
+  const totalSec = Math.max(MIN_SCENE_DURATION_SEC, durationSec);
+  const shots = existingReel.shots;
+  const before = shots.reduce((sum, s) => sum + (s.dur || 0), 0) || totalSec;
+  let clock = 0;
+  const startOffsets: number[] = [];
+  const shotDurations: number[] = [];
+  for (let i = 0; i < shots.length; i++) {
+    startOffsets.push(clock);
+    const dur = i === shots.length - 1 ? Math.max(0.05, totalSec - clock) : Math.max(0.05, (shots[i].dur / before) * totalSec);
+    shotDurations.push(dur);
+    clock += dur;
+  }
+  const lines = linesOverride && linesOverride.length === shots.length
+    ? linesOverride
+    : shots.map((shot) => shot.scriptText ?? "");
+  return { lines, startOffsets, shotDurations, totalSec };
+}
+
+// Writes reel/film.json from a Short script alone (even before the wide film has a voice or scenes).
+// Refuses without confirmRebuild when an already-designed Short exists, and snapshots the previous Short for Undo before writing.
+export function buildShortScenesFromScript(
+  filmId: string,
+  script: string,
+  targetDurationSec?: number,
+  options: { confirmRebuild?: boolean } = {},
+): { film: Film; parts: ReturnType<typeof buildFilmPartsFromScript>; hadBackup: boolean } {
+  const stored = readStoredFilm(filmId);
+  if (!stored) throw new Error(`Film "${filmId}" not found.`);
+  const pkgDir = resolvePackageDir(filmId);
+  const existingReel = readReelFilm(filmId);
+  if (existingReel && isDesigned(existingReel) && options.confirmRebuild !== true) {
+    throw new ShortDesignedError("This Short is already designed. Building scenes again removes its drawings and design from the Short.");
+  }
+  const base = existingReel ?? stored.film;
+  const tagged = plainTextToTaggedScript(script);
+  const parts = buildFilmPartsFromScript(tagged, targetDurationSec);
+  if (parts.shots.length === 0) {
+    throw new Error("No scenes could be created from this Short script.");
+  }
+  const hadBackup = Boolean(existingReel && snapshotShort(pkgDir, { alsoBeforeRebuild: true }));
+  const built = withBuiltScenes(base, parts);
+  const ownReelVoice = existingReel?.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`
+    ? existingReel.voiceover
+    : undefined;
+  let shortFilm: Film = {
+    ...built,
+    scene: undefined,
+    voiceover: ownReelVoice,
+    captions: ownReelVoice ? existingReel?.captions : undefined,
+  };
+  if (shortFilm.canvas && shortFilm.canvas.nodes.length < 2) {
+    shortFilm = {
+      ...shortFilm,
+      canvas: {
+        ...shortFilm.canvas,
+        nodes: [...shortFilm.canvas.nodes, { id: "end", label: "End", x: 160, y: -100, w: 230, h: 70 }],
+      },
+    };
+  }
+  const checked = filmSchema.safeParse(shortFilm);
+  if (!checked.success && checked.error.issues.every((issue) => issue.message === filmUnderFloorMessage(HOUSE_PACE.minFilmSec))) {
+    shortFilm = { ...shortFilm, production: { ...shortFilm.production, tempo: "free" } };
+  }
+  const written = writeReelFilm(filmId, shortFilm);
+  if (ownReelVoice) {
+    recordReelStatus(filmId, {
+      state: "passed",
+      mode: "cut",
+      fingerprint: reelSourceFingerprint(filmId),
+      at: new Date().toISOString(),
+      measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+      errors: [],
+      findings: [],
+    });
+  }
+  return { film: written, parts, hadBackup };
+}
+
+// Updates or creates reel/film.json and reel/status.json for an attached or synthesized Short voice without touching the wide film.json.
+// Never destroys a drawn Short: matching line counts re-time in place via giveShortVoice (retimeFilm); changed line counts keep reel/film.json untouched and ask for new scenes.
+export async function materializeShortFilm(
+  filmId: string,
+  pkgDir: string,
+  options: {
+    readScript?: string;
+    narration?: Pick<ReturnType<typeof publishOwnNarration>, "segments" | "shotDurations" | "totalAudioDuration"> & { captionsVttContent?: string };
+    durationSec?: number;
+    voice?: string;
+    language?: "en" | "hi" | "auto";
+  },
+): Promise<MaterializeShortResult> {
+  const stored = readStoredFilm(filmId);
+  if (!stored) return { outcome: "none" };
+  const wide = stored.film;
+  const existingReel = readReelFilm(filmId);
+  const reelVoicePath = path.join(pkgDir, "reel", "voiceover.wav");
+  if (!fs.existsSync(reelVoicePath)) return { outcome: "none" };
+
+  const durationSec = options.narration?.totalAudioDuration
+    ?? options.durationSec
+    ?? Math.max(MIN_SCENE_DURATION_SEC, await probeAudioDurationSecAsync(reelVoicePath));
+  const vttPath = path.join(pkgDir, "reel", "captions.vtt");
+  const captionsText = options.narration?.captionsVttContent
+    ?? (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
+  const savedShortScript = readShortScriptText(pkgDir).trim();
+  const shortScriptSource = options.readScript?.trim() || savedShortScript;
+  const voiceoverSpec = {
+    src: `videos/${filmId}/reel/voiceover.wav`,
+    volume: existingReel?.voiceover?.volume ?? wide.voiceover?.volume ?? 1,
+    speed: 1,
+    ...(options.voice ? { voice: options.voice } : {}),
+    ...(options.language ? { language: options.language } : {}),
+  };
+
+  // Case 1: An existing Short is already on disk.
+  if (existingReel) {
+    const drawn = isDesigned(existingReel);
+    const hasNarrationSegments = Boolean(options.narration && options.narration.shotDurations.length > 0);
+    const scriptLineList = shortScriptSource ? spokenLines(shortScriptSource) : [];
+    const incomingLineCount = scriptLineList.length > 0
+      ? scriptLineList.length
+      : hasNarrationSegments
+        ? options.narration!.shotDurations.length
+        : existingReel.shots.length;
+
+    // Same number of lines (same words or reworded): re-time the existing Short in place through giveShortVoice / retimeFilm.
+    if (incomingLineCount === existingReel.shots.length) {
+      const spine = hasNarrationSegments && options.narration!.shotDurations.length === existingReel.shots.length
+        ? spineOf(options.narration!.segments, options.narration!.shotDurations, durationSec)
+        : proportionalSpineForShort(existingReel, durationSec, scriptLineList.length === existingReel.shots.length ? scriptLineList : undefined);
+      const written = giveShortVoice(filmId, spine, voiceoverSpec, { captions: captionsText });
+      if (written) {
+        recordReelStatus(filmId, {
+          state: "passed",
+          mode: "cut",
+          fingerprint: reelSourceFingerprint(filmId),
+          at: new Date().toISOString(),
+          measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+          errors: [],
+          findings: [],
+        });
+        return {
+          outcome: "retimed",
+          message: drawn
+            ? "The Short is timed to your new voice, keeping its scenes and drawings."
+            : "The Short is timed to your recording and ready to preview and export.",
+        };
+      }
+    }
+
+    // Drawn Short whose line count no longer matches its scenes: save the voice, keep reel/film.json byte-for-byte untouched, and tell the owner plainly.
+    if (drawn) {
+      return {
+        outcome: "kept",
+        needsScenes: true,
+        message: `Your Short voice is saved, and the drawn Short stays as it is because the script has ${incomingLineCount} ${incomingLineCount === 1 ? "line" : "lines"} instead of ${existingReel.shots.length} scenes. Ask your team for new scenes for the changed lines.`,
+      };
+    }
+
+    // Undesigned Short with changed line count: snapshot for Undo before rebuilding template scenes.
+    snapshotShort(pkgDir);
+  }
+
+  // Case 2: No existing Short yet (or an undesigned Short whose line count changed) -> build template scenes from the Short's words.
+  const base = existingReel ?? wide;
+  let shortFilm: Film;
+  if (options.narration && options.narration.shotDurations.length > 0) {
+    const segTexts = options.narration.segments.map((s) => s.text);
+    const sourceForParts = shortScriptSource && spokenLines(shortScriptSource).length === segTexts.length
+      ? plainTextToTaggedScript(shortScriptSource)
+      : plainTextToTaggedScript(segTexts.join("\n\n"));
+    const parts = buildFilmPartsFromScript(sourceForParts, durationSec);
+    const built = withBuiltScenes(base, parts);
+    const shots = built.shots.length === options.narration.shotDurations.length
+      ? built.shots.map((shot, i) => ({
+          ...shot,
+          dur: options.narration!.shotDurations[i],
+          scriptText: segTexts[i],
+          start: undefined,
+          end: undefined,
+          position: undefined,
+          startSec: undefined,
+        }))
+      : scaleShotsToDuration(built.shots, durationSec);
+    shortFilm = { ...built, scene: undefined, shots };
+  } else if (shortScriptSource && spokenLines(shortScriptSource).length > 0) {
+    const parts = buildFilmPartsFromScript(plainTextToTaggedScript(shortScriptSource), durationSec);
+    shortFilm = { ...withBuiltScenes(base, parts), scene: undefined };
+  } else {
+    shortFilm = { ...base, scene: undefined, design: undefined, shots: scaleShotsToDuration(base.shots, durationSec) };
+  }
+
+  shortFilm = {
+    ...shortFilm,
+    voiceover: {
+      ...voiceoverSpec,
+      durationSec,
+    },
+    captions: filmCaptionsOff(base) ? "off" : (captionsText ?? base.captions),
+  };
+
+  if (shortFilm.canvas && shortFilm.canvas.nodes.length < 2) {
+    shortFilm = {
+      ...shortFilm,
+      canvas: {
+        ...shortFilm.canvas,
+        nodes: [...shortFilm.canvas.nodes, { id: "end", label: "End", x: 160, y: -100, w: 230, h: 70 }],
+      },
+    };
+  }
+
+  // A short recording under the explainer floor (e.g. a quick 4s clip) still plays and exports cleanly.
+  const checkedShort = filmSchema.safeParse(shortFilm);
+  if (!checkedShort.success && checkedShort.error.issues.every((issue) => issue.message === filmUnderFloorMessage(HOUSE_PACE.minFilmSec))) {
+    shortFilm = { ...shortFilm, production: { ...shortFilm.production, tempo: "free" } };
+  }
+
+  if (!shortFilm.soundtrack?.sections.length && !shortFilm.audioClips?.some((c) => c.channel === "music") && shortFilm.production?.music !== "off") {
+    try {
+      shortFilm = await prepareDefaultSoundtrack(shortFilm, "reel");
+    } catch {
+      // Missing local audio library cache leaves the Short playable in preview; export gate still reports missing music honestly.
+    }
+  }
+
+  const written = writeReelFilm(filmId, shortFilm);
+  recordReelStatus(filmId, {
+    state: "passed",
+    mode: "cut",
+    fingerprint: reelSourceFingerprint(filmId),
+    at: new Date().toISOString(),
+    measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+    errors: [],
+    findings: [],
+  });
+
+  if (!existingReel && isDesigned(wide)) {
+    return {
+      outcome: "built",
+      plainTemplateNotice: true,
+      needsScenes: true,
+      message: "Your Short voice is saved and plays on plain scene cards for now because this film's drawings are only on the full film. Ask your team to design the Short in the film's look.",
+    };
+  }
+  return {
+    outcome: "built",
+    message: "The Short is timed to your recording and ready to preview and export.",
+  };
+}
+
 /**
  * Makes a take part of the film's own voice when it speaks lines of the film's script. Returns what happened, or undefined when it
  * speaks none of them. The film's voice changes only when every line of the script is recorded.
  */
-async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[] } | undefined> {
+async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[]; needsScenes?: boolean; plainTemplateNotice?: boolean } | undefined> {
   const written = filmLines(pkgDir), forShort = shortLines(pkgDir);
   const isShort = opts.takeId.startsWith("short-");
-  // The Short's lines are looked for in its own takes, and in any take that was read from them.
+  // When a Short take names the script it was read from, match against those lines first; otherwise fall back to reel/script.md or reel/cut.json.
   const readFrom = spokenLines(opts.readScript);
-  const lookFor = isShort ? forShort : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
+  const shortTarget = isShort && readFrom.length > 0 ? readFrom : forShort.length > 0 ? forShort : readFrom;
+  const lookFor = isShort ? shortTarget : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
   if (lookFor.length === 0) return undefined;
   const { learned, refused, said } = await learnTake({
     pkgDir, takeId: path.basename(takeDir), texts: lookFor, words, readFrom, hearAgain: opts.align ?? hearWithBooth(opts.recogniser),
-    asSpoken: opts.asSpoken === true && lookFor.length === written.length && !isShort,
+    asSpoken: opts.asSpoken === true && (isShort || lookFor.length === written.length),
   });
   if (learned === 0) return undefined;
   if (isShort) {
-    const missing = shortLinesToRecord(pkgDir, forShort);
+    const effectiveShort = shortTarget.flatMap((line, i) => {
+      const change = said.find((entry) => entry.line === i + 1);
+      if (!change) return [line];
+      return change.said ? [change.said] : [];
+    });
+    const missing = shortLinesToRecord(pkgDir, effectiveShort);
     if (missing.length > 0) {
       return {
         captions: { status: "waiting", message: `${learned} line(s) of this take are kept for the Short, which still has its earlier voice. Record only ${describeLines(missing)}.` },
         keptDir: null, linesToRecord: missing,
       };
     }
+    // Check before publishing ANY file under reel/ so a drawn Short never plays a new voice out of step with its old scenes.
+    const mismatch = drawnShortMismatch(opts.filmId, effectiveShort.length, "recording");
+    if (mismatch) {
+      return {
+        captions: { status: "waiting", message: mismatch.message },
+        keptDir: null,
+        needsScenes: true,
+      };
+    }
     let keptShort: string | null = null;
-    const narration = publishOwnNarration(pkgDir, forShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
+    if (said.length > 0 && hasShortScriptFile(pkgDir)) {
+      try {
+        writeShortScriptWithLog(pkgDir, scriptSaying(readShortScriptText(pkgDir), said));
+      } catch {
+        // Keep the owner's reel/script.md as written if spoken substitutions do not map cleanly.
+      }
+    }
+    const narration = publishOwnNarration(pkgDir, effectiveShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
+    const mat = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
     return {
-      captions: { status: "saved", wordCount: narration.words.length, message: "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words." },
+      captions: {
+        status: mat.outcome === "retimed" || mat.outcome === "built" ? "retimed" : "saved",
+        wordCount: narration.words.length,
+        message: mat.message
+          ?? (mat.outcome === "retimed" || mat.outcome === "built"
+            ? `The Short is timed to your recording: its captions and scenes follow your ${narration.words.length} words.`
+            : "The Short's narration is your recording now. The Short has not been re-timed yet: make it again and its captions, cuts and effects follow your words."),
+      },
       keptDir: keptShort,
+      ...(mat.needsScenes ? { needsScenes: true } : {}),
+      ...(mat.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
     };
   }
   const script = said.length > 0 ? scriptSaying(readScriptText(pkgDir), said) : readScriptText(pkgDir), texts = said.length > 0 ? spokenLines(script) : written;
@@ -322,9 +663,34 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
   if (words && words.length > 0) {
     const own = await attachOwnLines(opts, pkgDir, takeDir, words);
     if (own) {
-      const result = { ...base, keptPreviousPath: own.keptDir ? rel(own.keptDir) : null, captions: own.captions, ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}), ...(own.said ? { said: own.said } : {}) };
-      // Nothing was attached while lines are missing, so the log keeps naming the voice the film has.
-      return own.linesToRecord ? result : log(result);
+      const result: VoiceBoothAttachResult = {
+        ...base,
+        keptPreviousPath: own.keptDir ? rel(own.keptDir) : null,
+        captions: own.captions,
+        ...(own.linesToRecord ? { linesToRecord: own.linesToRecord } : {}),
+        ...(own.said ? { said: own.said } : {}),
+        ...(own.needsScenes ? { needsScenes: true } : {}),
+        ...(own.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
+      };
+      // Nothing was attached while lines are missing or a drawn Short waits for new scenes, so the log keeps naming the voice the film has.
+      return own.linesToRecord || own.captions.status === "waiting" ? result : log(result);
+    }
+  }
+  // Old-style take without line matching: check drawn Short scene count BEFORE copying anything into reel/.
+  if (takeKind === "short") {
+    const readCount = spokenLines(opts.readScript).length;
+    const savedCount = shortLines(pkgDir).length;
+    const incomingCount = readCount > 0 ? readCount : savedCount;
+    if (incomingCount > 0) {
+      const mismatch = drawnShortMismatch(opts.filmId, incomingCount, "recording");
+      if (mismatch) {
+        return {
+          ...base,
+          keptPreviousPath: null,
+          captions: { status: "waiting", message: mismatch.message },
+          needsScenes: true,
+        };
+      }
     }
   }
   const keepDir = alreadyAttached ? null : keepEarlierNarration(pkgDir, destDir, takeKind);
@@ -343,6 +709,17 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
     writeNarrationTimings(destDir, words);
     captions = { status: "saved", wordCount: words.length, message: savedTimingsMessage(words.length, false) };
   }
+  let extraShort: Pick<VoiceBoothAttachResult, "needsScenes" | "plainTemplateNotice"> = {};
+  if (takeKind === "short") {
+    const mat = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript });
+    if (mat.needsScenes) extraShort = { ...extraShort, needsScenes: true };
+    if (mat.plainTemplateNotice) extraShort = { ...extraShort, plainTemplateNotice: true };
+    if (mat.outcome === "kept" && mat.message) {
+      captions = { status: "saved", ...(words?.length ? { wordCount: words.length } : {}), message: mat.message };
+    } else if ((mat.outcome === "retimed" || mat.outcome === "built") && words && words.length > 0) {
+      captions = { status: "retimed", wordCount: words.length, message: mat.message ?? `The Short is timed to your recording (${words.length} words) and ready to preview and export.` };
+    }
+  }
   const reason = failure
     ?? "No local speech recognizer (whisper-cli with a model) was found, so word timings were not made.";
   captions ??= {
@@ -350,7 +727,7 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
     message: `Captions are out of date. ${reason} The film still has to be re-timed or rebuilt before its captions match the new narration.`,
   };
 
-  return log({ ...base, keptPreviousPath: keepDir ? rel(keepDir) : null, captions });
+  return log({ ...base, keptPreviousPath: keepDir ? rel(keepDir) : null, captions, ...extraShort });
 }
 
 /** The last attach asked for on each film, so a film is only ever changed by one attach at a time. */

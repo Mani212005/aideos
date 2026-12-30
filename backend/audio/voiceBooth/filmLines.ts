@@ -27,8 +27,12 @@ export function filmLines(pkgDir: string): string[] {
   return fs.existsSync(file) ? spokenLines(fs.readFileSync(file, "utf8")) : [];
 }
 
-// The lines of the Short's own cut that are kept, or none when the Short plays the film's narration.
+// The lines of the Short's own script (reel/script.md) or cut (reel/cut.json), or none when the Short plays the film's narration.
 export function shortLines(pkgDir: string): string[] {
+  const shortScript = path.join(pkgDir, "reel", "script.md");
+  if (fs.existsSync(shortScript)) {
+    return spokenLines(fs.readFileSync(shortScript, "utf8"));
+  }
   try {
     const cut = JSON.parse(fs.readFileSync(path.join(pkgDir, "reel", "cut.json"), "utf8")) as { shots?: Array<{ narration?: string }> };
     return (cut.shots ?? []).flatMap(({ narration }) => (narration ? [narration] : []));

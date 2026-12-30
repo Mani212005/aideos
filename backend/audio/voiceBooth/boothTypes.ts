@@ -93,6 +93,10 @@ export interface VoiceBoothAttachResult {
   said?: SaidLine[];
   /** Set when the team had waited for this recording and works on. */
   teamGoesOn?: true;
+  /** Set when the voice was saved, and the Short needs the team to design scenes for changed/new lines or a designed film's look. */
+  needsScenes?: boolean;
+  /** Set when a Short was built on plain scene cards for a film whose wide version is designed. */
+  plainTemplateNotice?: boolean;
 }
 
 /** Aligns a WAV to word timings; undefined means no local recognizer is available. Injected by tests. */
