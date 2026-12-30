@@ -11,8 +11,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
-import { defaultEngineDir, ENGINE_BINARIES, installEngineBinaries, verifyEngineDir } from "./releaseEngine";
+import { defaultEngineDir, ENGINE_BINARIES, ENGINE_COMMIT_FILE, installEngineBinaries, verifyEngineDir } from "./releaseEngine";
 import { hashFile, hashTree } from "./releaseGates";
+import { SOURCE_EXCLUDED } from "./releaseGateInputs";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -402,27 +403,55 @@ function writeMockEngineBin(dir: string, name: string, tag: string): string {
   return file;
 }
 
-test("verifyEngineDir validates binaries and SHA256SUMS and refuses mismatches or symlinks", () => {
+test("verifyEngineDir validates binaries, COMMIT provenance and SHA256SUMS and refuses mismatches or symlinks", () => {
   withTempDir((tmp) => {
     const dir = path.join(tmp, "engine");
     const render = writeMockEngineBin(dir, ENGINE_BINARIES[0], "render-v1");
     const encode = writeMockEngineBin(dir, ENGINE_BINARIES[1], "encode-v1");
+    const commitSha = "a".repeat(40);
+    const otherSha = "b".repeat(40);
+    const commitPath = path.join(dir, ENGINE_COMMIT_FILE);
+    fs.writeFileSync(commitPath, `${commitSha}\n`);
     const renderHash = hashFile(render);
     const encodeHash = hashFile(encode);
+    const commitHash = hashFile(commitPath);
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${renderHash}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n${commitHash}  ${ENGINE_COMMIT_FILE}\n`,
+    );
+
+    const verified = verifyEngineDir(dir, { expectedCommit: commitSha });
+    assert.equal(verified.hashes.render, renderHash);
+    assert.equal(verified.hashes.encode, encodeHash);
+    assert.equal(verified.commit, commitSha);
+
+    // Artifact built from a different commit is refused.
+    assert.throws(
+      () => verifyEngineDir(dir, { expectedCommit: otherSha }),
+      new RegExp(`built from ${commitSha}, not release commit ${otherSha}`),
+    );
+
+    // Missing COMMIT when expectedCommit is required is refused.
+    fs.rmSync(commitPath);
+    assert.throws(
+      () => verifyEngineDir(dir, { expectedCommit: commitSha }),
+      /is missing COMMIT/,
+    );
+
+    // Tampered checksum is refused.
+    fs.writeFileSync(commitPath, `${commitSha}\n`);
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${"0".repeat(64)}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n${commitHash}  ${ENGINE_COMMIT_FILE}\n`,
+    );
+    assert.throws(() => verifyEngineDir(dir, { expectedCommit: commitSha }), /Checksum mismatch for aideos-render/);
+
+    // Missing COMMIT entry in SHA256SUMS is refused.
     fs.writeFileSync(
       path.join(dir, "SHA256SUMS"),
       `${renderHash}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n`,
     );
-
-    const verified = verifyEngineDir(dir);
-    assert.equal(verified.hashes.render, renderHash);
-    assert.equal(verified.hashes.encode, encodeHash);
-
-    fs.writeFileSync(
-      path.join(dir, "SHA256SUMS"),
-      `${"0".repeat(64)}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n`,
-    );
-    assert.throws(() => verifyEngineDir(dir), /Checksum mismatch for aideos-render/);
+    assert.throws(() => verifyEngineDir(dir, { expectedCommit: commitSha }), /does not list COMMIT/);
 
     fs.rmSync(path.join(dir, "SHA256SUMS"));
     fs.rmSync(encode);
@@ -474,15 +503,17 @@ test("promoting a throwaway stable clone keeps port 3001, updates native binarie
     runGit(mainRepo, ["fetch", ".", `${head}:refs/heads/stable`]);
     runGit(mainRepo, ["push", "--atomic", "origin", "main", "refs/tags/v0.6.0", "refs/heads/stable:refs/heads/stable"]);
 
-    // Prepare new verified engine binaries and run the exact stable promotion steps.
+    // Prepare new verified engine binaries built from `head` and run the exact stable promotion steps.
     const newEngineDir = path.join(tmp, "mac-engine-arm64");
     const newRender = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[0], "new-render-060");
     const newEncode = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[1], "new-encode-060");
+    const commitPath = path.join(newEngineDir, ENGINE_COMMIT_FILE);
+    fs.writeFileSync(commitPath, `${head}\n`);
     fs.writeFileSync(
       path.join(newEngineDir, "SHA256SUMS"),
-      `${hashFile(newRender)}  ${ENGINE_BINARIES[0]}\n${hashFile(newEncode)}  ${ENGINE_BINARIES[1]}\n`,
+      `${hashFile(newRender)}  ${ENGINE_BINARIES[0]}\n${hashFile(newEncode)}  ${ENGINE_BINARIES[1]}\n${hashFile(commitPath)}  ${ENGINE_COMMIT_FILE}\n`,
     );
-    const verified = verifyEngineDir(newEngineDir);
+    const verified = verifyEngineDir(newEngineDir, { expectedCommit: head });
 
     runGit(stableClone, ["switch", "stable"]);
     runGit(stableClone, ["fetch", "--tags", "origin"]);
@@ -495,8 +526,22 @@ test("promoting a throwaway stable clone keeps port 3001, updates native binarie
     assert.equal(channel.port, 3001);
     assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[0])), verified.hashes.render);
     assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[1])), verified.hashes.encode);
+    assert.equal(fs.readFileSync(path.join(defaultEngineDir(stableClone), ENGINE_COMMIT_FILE), "utf8").trim(), head);
     assert.equal(hashTree(path.join(stableClone, "videos")), videosBefore);
     assert.equal(hashTree(dataDir), dataBefore);
+
+    // Proves copying an acceptance package into a private evidence dir leaves the source tree byte-identical.
+    const sourceHashBefore = hashTree(filmDir);
+    const evidencePkg = path.join(tmp, "evidence", "videos", "made-up-film");
+    fs.cpSync(filmDir, evidencePkg, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+      filter: (file) => !SOURCE_EXCLUDED.includes(path.basename(file)),
+    });
+    fs.writeFileSync(path.join(evidencePkg, "film.json"), JSON.stringify({ id: "made-up-film", title: "Mutated Copy" }));
+    fs.writeFileSync(path.join(evidencePkg, "review.json"), "{\"passed\":true}\n");
+    assert.equal(hashTree(filmDir), sourceHashBefore);
 
     // Symlinked native/target is refused.
     fs.rmSync(path.join(stableClone, "native"), { recursive: true, force: true });

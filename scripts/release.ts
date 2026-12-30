@@ -18,7 +18,7 @@ import { createInterface } from "node:readline/promises";
 import { Command } from "commander";
 import { git, optionalGit, releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
 import type { AudioItem } from "../backend/audioLibrary/schema";
-import { dirEvidence, fileEvidence, GateLedger, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
+import { dirEvidence, fileEvidence, GateLedger, hashTree, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
 import { adoptProduction, ciInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
 import { defaultEngineDir, ENGINE_BINARIES, installEngineBinaries, verifyEngineDir, type VerifiedEngine } from "./releaseEngine";
 
@@ -165,6 +165,7 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
   runtimeEnvironment.AIDEOS_CHANNELS_DIR = path.join(evidence, "channels");
   runtimeEnvironment.AIDEOS_SECRETS_DIR = path.join(evidence, "secrets");
   runtimeEnvironment.AIDEOS_SETTINGS_DIR = path.join(evidence, "settings");
+  const sourceHashBefore = hashTree(source);
   const environment = (): GateEnvironment => { if (context.environment instanceof Error) throw context.environment; return context.environment; };
   const tsx = path.join(ROOT, "node_modules/.bin/tsx");
   let pkg = "";
@@ -223,8 +224,12 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
       run: () => run(tsx, ["backend/cli.ts", "review", path.basename(pkg)]),
       evidence: () => ["review.json", "review.reel.json"].map((name) => fileEvidence(path.join(pkg, name))),
     },
-    approve: context.approve,
+    approve: async () => {
+      requireThat(hashTree(source) === sourceHashBefore, `Acceptance source package changed during the run: ${source}`);
+      await context.approve();
+    },
   });
+  requireThat(hashTree(source) === sourceHashBefore, `Acceptance source package changed during the run: ${source}`);
 }
 
 /** Gates promotion on current main, full checks, complete renders and explicit captain watch approval. */
@@ -240,7 +245,7 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   if (hasStable) checkStableClone(stableDir, head);
   else requireThat(!options.stablePath && !setting(ROOT, "stablePath"), "Configured stable clone is missing; restore it before promotion.");
   const engineDir = options.engineDir ? path.resolve(options.engineDir) : defaultEngineDir(ROOT);
-  const engine = verifyEngineDir(engineDir);
+  const engine = verifyEngineDir(engineDir, { expectedCommit: head });
   runtimeEnvironment.AIDEOS_RENDER_BIN = engine.renderBin;
   const evidence = fs.mkdtempSync(path.join(os.tmpdir(), `aideos-release-${version}-`));
   console.log(`Acceptance evidence (retained): ${evidence}`);
@@ -254,7 +259,7 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   requireThat(preflightMain() === head, "main changed during acceptance; rerun the release.");
   validateVersion(version);
   if (hasStable) checkStableClone(stableDir, head);
-  const verifiedEngine = verifyEngineDir(engineDir);
+  const verifiedEngine = verifyEngineDir(engineDir, { expectedCommit: head });
   requireThat(
     verifiedEngine.hashes.render === engine.hashes.render && verifiedEngine.hashes.encode === engine.hashes.encode,
     "Native engine binaries changed during acceptance; rerun the release.",
@@ -317,9 +322,11 @@ async function setup(options: { path: string; binDir: string; engineDir?: string
   await confirm("SET UP STABLE AND SWITCH AIDEOS");
   run("git", ["clone", "--no-hardlinks", "--branch", "stable", origin, dir]);
   requireThat(releaseChannel(dir).channel === "stable", "Remote stable is not exactly a release tag.");
+  const stableHead = git(dir, ["rev-parse", "HEAD"]);
+  const verifiedForStable = engine ? verifyEngineDir(engine.dir, { expectedCommit: stableHead }) : null;
   for (const name of ["videos", "data"]) fs.mkdirSync(path.join(dir, name), { recursive: true });
   run("npm", ["ci"], dir, isolatedEnv(dir, path.join(dir, "videos")));
-  if (engine) installEngineBinaries(engine, dir);
+  if (verifiedForStable) installEngineBinaries(verifiedForStable, dir);
   else run("cargo", ["build", "--locked", "--release", "--manifest-path", "native/Cargo.toml", "-p", "aideos-render", "-p", "aideos-encode"], dir);
   git(dir, ["config", "--local", "aideos.updatingPath", ROOT]);
   const { getVideosDir } = await import("../backend/videoPackageLoader");

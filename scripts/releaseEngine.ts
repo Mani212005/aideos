@@ -12,17 +12,23 @@ import { hashFile } from "./releaseGates";
 /** The native binaries a checkout needs for preview, export and audio mixing. */
 export const ENGINE_BINARIES = ["aideos-render", "aideos-encode"] as const;
 
+/** File recording the exact 40-hex Git commit SHA the engine artifact was built from. */
+export const ENGINE_COMMIT_FILE = "COMMIT";
+
 const SHA256_LINE = /^([0-9a-f]{64})\s+\*?(.+)$/i;
+const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
 const ENGINE_BUILD_HINT =
-  "Build both with `cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode`, " +
-  "or download the `mac-engine-arm64` artifact from `gh workflow run mac-engine.yml` and pass `--engine-dir <dir>`.";
+  "Build both with `cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render -p aideos-encode` " +
+  "(and record `git rev-parse HEAD > native/target/release/COMMIT`), " +
+  "or download the `mac-engine-arm64` artifact from `gh workflow run mac-engine.yml` for the exact release commit and pass `--engine-dir <dir>`.";
 
-/** Verified paths and content hashes of the native renderer and encoder. */
+/** Verified paths, commit provenance and content hashes of the native renderer and encoder. */
 export interface VerifiedEngine {
   dir: string;
   renderBin: string;
   encodeBin: string;
+  commit: string | null;
   hashes: {
     render: string;
     encode: string;
@@ -70,8 +76,8 @@ function verifyBinary(file: string, name: string): string {
   return hashFile(file);
 }
 
-/** Verifies both native binaries in `dir`, checking SHA256SUMS when present. */
-export function verifyEngineDir(dir: string): VerifiedEngine {
+/** Verifies both native binaries in `dir`, checking COMMIT against expectedCommit and SHA256SUMS when present. */
+export function verifyEngineDir(dir: string, options: { expectedCommit?: string } = {}): VerifiedEngine {
   const resolved = path.resolve(dir);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     throw new Error(`Native engine directory not found: ${resolved}. ${ENGINE_BUILD_HINT}`);
@@ -81,18 +87,44 @@ export function verifyEngineDir(dir: string): VerifiedEngine {
   const renderHash = verifyBinary(renderBin, ENGINE_BINARIES[0]);
   const encodeHash = verifyBinary(encodeBin, ENGINE_BINARIES[1]);
 
+  const commitFile = path.join(resolved, ENGINE_COMMIT_FILE);
+  let commit: string | null = null;
+  let commitHash: string | null = null;
+  if (fs.existsSync(commitFile)) {
+    const stat = fs.lstatSync(commitFile);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`Native engine ${ENGINE_COMMIT_FILE} file ${commitFile} must be a regular file, not a symlink.`);
+    }
+    const rawCommit = fs.readFileSync(commitFile, "utf8").trim().toLowerCase();
+    if (!COMMIT_SHA.test(rawCommit)) {
+      throw new Error(`Malformed commit SHA in ${commitFile}: expected 40 hex characters.`);
+    }
+    commit = rawCommit;
+    commitHash = hashFile(commitFile);
+  }
+  if (options.expectedCommit) {
+    const wanted = options.expectedCommit.trim().toLowerCase();
+    if (!commit) {
+      throw new Error(`Native engine directory ${resolved} is missing ${ENGINE_COMMIT_FILE}; cannot verify it was built from ${wanted}. ${ENGINE_BUILD_HINT}`);
+    }
+    if (commit !== wanted) {
+      throw new Error(`Native engine artifact in ${resolved} was built from ${commit}, not release commit ${wanted}. Rebuild or re-run mac-engine.yml on ${wanted}.`);
+    }
+  }
+
   const sumsFile = path.join(resolved, "SHA256SUMS");
   if (fs.existsSync(sumsFile)) {
     const sums = parseSha256Sums(fs.readFileSync(sumsFile, "utf8"), sumsFile);
     const expected: Record<string, string> = {
       [ENGINE_BINARIES[0]]: renderHash,
       [ENGINE_BINARIES[1]]: encodeHash,
+      ...(commitHash ? { [ENGINE_COMMIT_FILE]: commitHash } : {}),
     };
-    for (const name of ENGINE_BINARIES) {
+    for (const [name, actualHash] of Object.entries(expected)) {
       const recorded = sums.get(name);
       if (!recorded) throw new Error(`${sumsFile} does not list ${name}.`);
-      if (recorded !== expected[name]) {
-        throw new Error(`Checksum mismatch for ${name} in ${sumsFile}: expected ${recorded}, got ${expected[name]}.`);
+      if (recorded !== actualHash) {
+        throw new Error(`Checksum mismatch for ${name} in ${sumsFile}: expected ${recorded}, got ${actualHash}.`);
       }
     }
   }
@@ -101,11 +133,12 @@ export function verifyEngineDir(dir: string): VerifiedEngine {
     dir: resolved,
     renderBin,
     encodeBin,
+    commit,
     hashes: { render: renderHash, encode: encodeHash },
   };
 }
 
-/** Atomically installs the verified native binaries into `<targetRoot>/native/target/release/`, refusing symlinks. */
+/** Atomically installs the verified native binaries (and COMMIT provenance file when present) into `<targetRoot>/native/target/release/`, refusing symlinks. */
 export function installEngineBinaries(verified: VerifiedEngine, targetRoot: string): void {
   const parts = ["native", path.join("native", "target"), path.join("native", "target", "release")];
   for (const rel of parts) {
@@ -118,19 +151,21 @@ export function installEngineBinaries(verified: VerifiedEngine, targetRoot: stri
   fs.mkdirSync(targetDir, { recursive: true });
   if (fs.realpathSync(targetDir) === fs.realpathSync(verified.dir)) return;
 
-  const copies: Array<[string, string, string]> = [
-    [ENGINE_BINARIES[0], verified.renderBin, verified.hashes.render],
-    [ENGINE_BINARIES[1], verified.encodeBin, verified.hashes.encode],
+  const commitFile = path.join(verified.dir, ENGINE_COMMIT_FILE);
+  const copies: Array<[string, string, string, number]> = [
+    [ENGINE_BINARIES[0], verified.renderBin, verified.hashes.render, 0o755],
+    [ENGINE_BINARIES[1], verified.encodeBin, verified.hashes.encode, 0o755],
+    ...(verified.commit && fs.existsSync(commitFile) ? [[ENGINE_COMMIT_FILE, commitFile, hashFile(commitFile), 0o644] as [string, string, string, number]] : []),
   ];
-  for (const [name, source, expectedHash] of copies) {
+  for (const [name, source, expectedHash, mode] of copies) {
     const dest = path.join(targetDir, name);
     if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) {
-      throw new Error(`Refusing to overwrite symlinked native binary: ${dest}`);
+      throw new Error(`Refusing to overwrite symlinked native file: ${dest}`);
     }
     const temp = path.join(targetDir, `.${name}.tmp-${process.pid}`);
     try {
       fs.copyFileSync(source, temp);
-      fs.chmodSync(temp, 0o755);
+      fs.chmodSync(temp, mode);
       fs.renameSync(temp, dest);
     } catch (error) {
       try { fs.rmSync(temp, { force: true }); } catch { /* best-effort cleanup */ }
@@ -138,7 +173,7 @@ export function installEngineBinaries(verified: VerifiedEngine, targetRoot: stri
     }
     const actual = hashFile(dest);
     if (actual !== expectedHash) {
-      throw new Error(`Installed native binary ${dest} failed verification after copy.`);
+      throw new Error(`Installed native file ${dest} failed verification after copy.`);
     }
   }
 }
