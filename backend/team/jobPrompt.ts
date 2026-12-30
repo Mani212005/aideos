@@ -28,10 +28,18 @@ const DUTY: Record<Job, string> = {
 
 /** The prompt that starts a piece of work. */
 export function jobPrompt(film: string, work: Work): string {
-  const title = readFilm(film)?.title ?? film;
+  const filmDoc = readFilm(film);
+  const title = filmDoc?.title ?? film;
+  const shortOnly = filmDoc?.production?.formats?.length === 1 && filmDoc.production.formats[0] === "reel";
+  const wantsShort = shortOnly || /\bshort\b/i.test(work.what);
+  const shapeRule = shortOnly
+    ? " This is a Short-only film (tall 9:16): design and check the tall Short."
+    : wantsShort
+      ? " Design and check the tall Short (9:16) in the film's look, keeping the wide film as it is."
+      : " Design and check the wide film.";
   const acceptedRule =
     work.job === "orchestrator" && work.scriptAccepted
-      ? "\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again. Go straight to pictures, flow, and review."
+      ? `\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again.${shapeRule} Go straight to pictures, flow, and review. Always run review to check the finished film before ending so the film is checked before the owner watches or exports.`
       : "";
   return `You have one job in the team that makes the film "${title}" (film id: ${film}) in the AIDeos Studio.
 

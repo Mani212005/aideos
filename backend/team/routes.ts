@@ -38,7 +38,7 @@ const words = z.string().trim().min(1).max(MAX_CHAT_TEXT);
 const usualBody = z.strictObject({ team: teamSchema });
 // `usual` as the Studio was told it may come back with the team it belongs to; only on its own does it mean "follow the usual team".
 const filmBody = z.strictObject({ team: teamSchema.optional(), usual: z.boolean().optional(), stops: stopsSchema.optional() });
-const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional() });
+const workBody = z.strictObject({ text: words, job: z.enum(JOBS).optional(), scriptAccepted: z.literal(true).optional() });
 // A plain yes comes as `done`; after a script it carries the mark of the words the owner read.
 const answerBody = z.union([z.strictObject({ text: words }), z.strictObject({ done: z.literal(true), scriptRev: z.string().optional() })]);
 
@@ -72,8 +72,16 @@ const ADDRESSES: Address[] = [
     methods: {
       GET: ({ film, runner }) => [200, { work: runner().list(film) }],
       POST: async ({ film, body, runner }) => {
-        const { text, job } = understood(workBody, await body());
-        return [200, { work: await runner().start(film, job ?? "orchestrator", text, undefined, tryUseRecordedTake) }];
+        const { text, job, scriptAccepted } = understood(workBody, await body());
+        return [
+          200,
+          {
+            work: await runner().start(film, job ?? "orchestrator", text, undefined, {
+              useRecording: tryUseRecordedTake,
+              ...(scriptAccepted ? { scriptAccepted: true } : {}),
+            }),
+          },
+        ];
       },
     },
   },

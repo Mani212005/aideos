@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# File Description: Proof demo for PR 1: accepting a silent take on the Script page goes straight to the Film page processing screen, offers Watch the rough draft with Back to progress, shows live team work without fake percentages, and finishes with Your film is ready.
+# File Description: Proof demo for the unified seamless Script-to-Film flow: reading the script, clicking Use goes straight to the Film page with zero covering toasts, the team starts working automatically (Pictures -> Movement -> Check) with only a short plain owner sentence in chat, offers Watch the rough draft with Back to progress, finishes with "Your film is ready" (checked), and opens the film on Watch.
 # Inputs and outputs: Clean runner videos folder with a fixture film and stand-in maker -> continuous 1280x720 muted browser demo on Xvfb.
-# Used by: record-proof.yml before opening the PR.
+# Used by: record-proof.yml before updating the PR.
 set -euo pipefail
 
 export PATH="$PWD/node_modules/.bin:$PATH"
@@ -22,7 +22,7 @@ cat > "$HOME/.aideos/connections.json" <<'JSON'
 {"enabled":{"claude":true,"codex":false,"agy":false,"opencode":false}}
 JSON
 
-# Install a stand-in claude CLI that drives real team MCP tools for the proof video.
+# Install a stand-in claude CLI that drives real team MCP tools (pictures -> flow -> review) for the proof video.
 cat > "$BIN_DIR/claude" <<'NODE'
 #!/usr/bin/env node
 const fs = require("node:fs");
@@ -63,23 +63,32 @@ const finish = (text) => {
   say({ type: "system", subtype: "init", session_id: session });
   const isPictures = prompt.includes("You are responsible for what is seen");
   const isFlow = prompt.includes("You are responsible for how the film moves");
+  const isReview = prompt.includes("You check the finished film with fresh eyes");
   if (isPictures) {
     await tool("aideos_write_file", { filmId: "harbor-lamp", path: "visuals/lamp.svg", content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>" });
-    await wait(3500);
+    await wait(5500);
     return finish("Painted the harbor lantern scenes.");
   }
   if (isFlow) {
     await wait(2500);
     return finish("Timed camera moves to each spoken line.");
   }
+  if (isReview) {
+    await wait(2500);
+    return finish("Checked every scene and caption. No faults found.");
+  }
+  if (prompt.includes('The job "review" you gave has ended')) {
+    return finish("Your film is checked and ready to watch and export.");
+  }
   if (prompt.includes('The job "flow" you gave has ended')) {
-    return finish("Your film is ready to watch and export.");
+    await tool("aideos_give_job", { filmId: "harbor-lamp", job: "review", what: "Check the finished film for any visual or timing faults." });
+    return finish("Gave final check to review.");
   }
   if (prompt.includes('The job "pictures" you gave has ended')) {
     await tool("aideos_give_job", { filmId: "harbor-lamp", job: "flow", what: "Add gentle camera motion across the three scenes." });
     return finish("Gave movement to flow.");
   }
-  await wait(1200);
+  await wait(800);
   await tool("aideos_give_job", { filmId: "harbor-lamp", job: "pictures", what: "Draw the harbor lantern scenes." });
   return finish("Gave scenes to pictures.");
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -175,7 +184,8 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 
-# Drive the visible Chrome window through the real Studio user flow.
+# Drive the visible Chrome window through the complete seamless user path in one go:
+# Read script -> Use take -> Film page with team already working (zero toasts) -> Rough draft & back -> Ready (checked) -> Watch.
 node -e '
 const fs = require("node:fs");
 const path = require("node:path");
@@ -208,17 +218,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const send = (method, params = {}) => new Promise((res) => { const n = ++id; pending.set(n, res); ws.send(JSON.stringify({ id: n, method, params })); });
   const evalJs = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result?.value;
-  const waitFor = async (expr, ms = 15000) => {
+  const waitFor = async (expr, ms = 25000) => {
     const end = Date.now() + ms;
-    while (Date.now() < end) { if (await evalJs(`Boolean(${expr})`)) return; await wait(150); }
+    while (Date.now() < end) { if (await evalJs(`Boolean(${expr})`)) return; await wait(120); }
     throw new Error("Timed out waiting for " + expr);
   };
 
+  // 1. Read the script on the Paper Page.
   await waitFor(`document.querySelector("[data-testid=paper-page]") && document.querySelector("textarea[aria-label=\\"Line 1\\"]")`);
   await evalJs(`document.documentElement.dataset.theme = "light"`);
   await wait(2200);
 
-  // Upload the silent take so the real inline take review bar appears with "Use for Harbor lamp".
+  // 2. Upload the silent take so the inline take review bar appears with "Use for Harbor lamp".
   const takeDir = path.join(process.env.AIDEOS_VIDEOS_DIR, "harbor-lamp/voice-booth/takes/long-20261230T120000Z-abc123");
   interceptMetrics = JSON.parse(fs.readFileSync(path.join(takeDir, "take.json"), "utf8")).metrics;
   await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/voice-booth/process", requestStage: "Request" }] });
@@ -234,28 +245,28 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
   await waitFor(`document.querySelector("[data-testid=pp-use-take]")`);
-  await wait(2500);
+  await wait(2200);
 
-  // 1. Click Use -> goes straight to Film page showing the Processing Screen.
+  // 3. Click Use -> goes straight to Film page with ZERO covering toasts and team ALREADY working by itself!
   await evalJs(`document.querySelector("[data-testid=pp-use-take]").click()`);
-  await waitFor(`location.hash === "#cut" && document.querySelector("[data-testid=film-processing-screen]")`);
-  await wait(3000);
-
-  // 2. Click Watch the rough draft -> shows rough draft banner, then Back to progress.
-  await evalJs(`document.querySelector("[data-testid=watch-rough-draft]").click()`);
-  await waitFor(`document.querySelector("[data-testid=rough-draft-banner]")`);
+  await waitFor(`location.hash === "#cut" && document.querySelector("[data-processing-kind=working]")`);
   await wait(2500);
-  await evalJs(`document.querySelector("[data-testid=back-to-progress]").click()`);
-  await waitFor(`document.querySelector("[data-testid=film-processing-screen]")`);
-  await wait(1500);
 
-  // 3. Click Make this film -> real team starts working through Pictures and Movement -> Your film is ready!
-  await evalJs(`document.querySelector("[data-testid=processing-start]").click()`);
-  await waitFor(`document.querySelector("[data-processing-kind=working]")`);
+  // 4. Peek at "Watch the rough draft" while the team works, then return with "Back to progress".
+  await evalJs(`document.querySelector("[data-testid=watch-rough-draft]")?.click()`);
+  await waitFor(`document.querySelector("[data-testid=rough-draft-banner]")`);
+  await wait(2200);
+  await evalJs(`document.querySelector("[data-testid=back-to-progress]")?.click()`);
+  await waitFor(`document.querySelector("[data-testid=film-processing-screen]")`);
+
+  // 5. Watch Pictures -> Movement -> Check finish by themselves into "Your film is ready" (all green, checked!).
+  await waitFor(`document.querySelector("[data-processing-kind=ready]")`, 30000);
   await wait(3000);
-  await evalJs(`document.documentElement.dataset.theme = "dark"`);
-  await waitFor(`document.querySelector("[data-processing-kind=ready]")`, 25000);
-  await wait(3500);
+
+  // 6. Click Watch -> opens the finished film cleanly in the Film editor.
+  await evalJs(`document.querySelector("[data-testid=processing-watch]").click()`);
+  await waitFor(`!document.querySelector("[data-testid=film-processing-screen]") && document.querySelector("[data-testid=timeline-pane]")`, 15000);
+  await wait(2500);
   ws.close();
 })().catch((e) => { console.error(e); process.exit(1); });
 '

@@ -108,10 +108,15 @@ test("attaching a take with no waiting Lead starts a Lead with scriptAccepted, b
   const [leadWork] = await until((all) => all.length > 0 && all[0].state === "working");
   assert.equal(leadWork.job, "orchestrator");
   assert.equal(leadWork.scriptAccepted, true);
+  assert.equal(leadWork.what, "Make the film from my script and my voice.");
+  assert.doesNotMatch(leadWork.what, /Do not run|script\.md|script job/i, "owner-visible chat text must stay plain and short");
+  const savedWorkJson = fs.readFileSync(path.join(folder, "work.json"), "utf8");
+  assert.doesNotMatch(savedWorkJson, /Do not run the script job/i, "persisted work.json must never store internal team orders");
 
   const leadTurn = turns[0];
   assert.match(leadTurn.prompt, /already approved the script and voice/i);
   assert.match(leadTurn.prompt, /Do not run the script job/i);
+  assert.match(leadTurn.prompt, /Always run review/i);
 
   // Attempting to dispatch a script job must be refused by TeamRunner.give().
   const refusedScript = await leadTurn.call("aideos_give_job", { filmId, job: "script", what: "rewrite script" });
@@ -191,7 +196,7 @@ test("attaching a take with no maker signed in still attaches voice safely and r
 
 test("Short-only film starts the team for tall 9:16 without requiring a wide voice or script job", async (t) => {
   const filmId = "accepted-short-only";
-  const { folder, runner, until, turns } = await teamDesk(t, filmId);
+  const { folder, runner, until, turns } = await teamDesk(t, filmId, { prompt: jobPrompt });
   const lines = LONG_LINES;
   makeUndesignedFilm(filmId, folder, lines, ["reel"]);
   const takeId = "long-20261230T120400Z-eee555";
@@ -200,8 +205,9 @@ test("Short-only film starts the team for tall 9:16 without requiring a wide voi
   const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
   assert.equal(res.status, 200);
   assert.equal(res.body.teamStarted, true);
-  await until((all) => all.length > 0 && all[0].state === "working");
-  assert.match(turns[0].prompt, /Short \(tall 9:16\)/i);
+  const [leadWork] = await until((all) => all.length > 0 && all[0].state === "working");
+  assert.equal(leadWork.what, "Make my Short from my script and my voice.");
+  assert.match(turns[0].prompt, /Short-only film \(tall 9:16\)/i);
   assert.match(turns[0].prompt, /Do not run the script job/i);
 });
 

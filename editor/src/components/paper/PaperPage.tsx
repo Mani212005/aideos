@@ -67,6 +67,7 @@ export interface PaperPageProps {
   onUpdateFilm: (next: Film) => void;
   onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
+  onBeforeAttach?: () => void;
   onAttachNotice?: (result: VoiceBoothAttachResult) => void;
   onSelectFormat: (format: "long" | "reel") => void;
   onAskForDesign: (shape?: ScriptShape) => void;
@@ -180,6 +181,7 @@ export function PaperPage({
   onUpdateFilm,
   onRefreshFilm,
   onGoToCut,
+  onBeforeAttach,
   onAttachNotice,
   onSelectFormat,
   onAskForDesign,
@@ -319,6 +321,7 @@ export function PaperPage({
       const shape: ScriptShape = take.takeKind === "short" ? "reel" : "long";
       setTakeSerialByShape((prev) => ({ ...prev, [shape]: prev[shape] + 1 }));
     },
+    onBeforeAttach,
     onAttached: (kind, result) => {
       const shape: ScriptShape = kind === "short" ? "reel" : "long";
       setLastAttachByShape((prev) => ({ ...prev, [shape]: result }));

@@ -23,7 +23,7 @@ export interface FilmTeam {
   /** The wish the team is at now, or that waits for the owner. */
   open: Wish | null;
   /** Gives the Lead a wish, or addresses one team role directly via `job`. `film` names one that was only just made. */
-  start: (text: string, film?: string, job?: Job) => Promise<string | null>;
+  start: (text: string, film?: string, job?: Job, options?: { scriptAccepted?: true }) => Promise<string | null>;
   /** Answers what a piece of work asks. */
   answer: (id: string, text: string) => Promise<string | null>;
   /** Says yes to the film as it is, or to the words with this mark. */
@@ -121,7 +121,14 @@ export function useFilmTeam(film: string | null, local: boolean, makers: string)
   const post = (path: string, body: unknown = {}) => refusalOf(ask(`${place}/work${path}`, "POST", body));
   return {
     team, wishes, open,
-    start: (text, made, job) => refusalOf(ask(`/api/films/${made ?? film}/work`, "POST", { text, ...(job ? { job } : {}) })),
+    start: (text, made, job, options) =>
+      refusalOf(
+        ask(`/api/films/${made ?? film}/work`, "POST", {
+          text,
+          ...(job ? { job } : {}),
+          ...(options?.scriptAccepted ? { scriptAccepted: true } : {}),
+        }),
+      ),
     answer: (id, text) => post(`/${id}/answer`, { text }),
     agree: (id, scriptRev) => post(`/${id}/answer`, { done: true, ...(scriptRev ? { scriptRev } : {}) }),
     stop: (id) => post(`/${id}/stop`),

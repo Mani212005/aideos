@@ -136,8 +136,8 @@ test("only a real running FilmCheck reports a measured percent", () => {
   );
 });
 
-test("finished film shows 'Your film is ready' until Watch dismisses it into the editor", () => {
-  const wish: Wish = {
+test("finished film shows 'Your film is ready' only when checked, and says so honestly when unchecked", () => {
+  const checkedWish: Wish = {
     lead: work({ state: "needs_you", readyToExport: true }),
     jobs: [
       work({ id: "w-pic", by: "w-lead", job: "pictures", state: "done" }),
@@ -146,14 +146,36 @@ test("finished film shows 'Your film is ready' until Watch dismisses it into the
     ],
   };
   const designed = simpleFilm({ design: { source: "agent" } as NonNullable<FilmProcessingInput["film"]["design"]> });
-  const ready = deriveFilmScreen(baseInput({ film: designed, openWish: wish, latestWish: wish }));
+  const ready = deriveFilmScreen(baseInput({ film: designed, openWish: checkedWish, latestWish: checkedWish }));
   assert.equal(ready.mode, "processing");
   assert.equal(ready.view.kind, "ready");
   assert.equal(ready.view.headline, "Your film is ready");
+  assert.equal(ready.view.checked, true);
 
-  const watched = deriveFilmScreen(baseInput({ film: designed, openWish: wish, latestWish: wish, readyDismissedForWishId: "w-lead" }));
+  const watched = deriveFilmScreen(baseInput({ film: designed, openWish: checkedWish, latestWish: checkedWish, readyDismissedForWishId: "w-lead" }));
   assert.equal(watched.mode, "editor");
   assert.equal(watched.roughDraftBanner, undefined);
+
+  // Clicking Watch on a finished wish enters the editor even if the film only had scene/visual edits without design metadata.
+  const watchedSimple = deriveFilmScreen(baseInput({ openWish: null, latestWish: { ...checkedWish, lead: { ...checkedWish.lead, state: "done" } }, readyDismissedForWishId: "w-lead" }));
+  assert.equal(watchedSimple.mode, "editor");
+
+  // When review did not run, never call it "Your film is ready" and never label Check "Skipped".
+  const uncheckedWish: Wish = {
+    lead: work({ state: "needs_you", readyToExport: true }),
+    jobs: [
+      work({ id: "w-pic", by: "w-lead", job: "pictures", state: "done" }),
+      work({ id: "w-flow", by: "w-lead", job: "flow", state: "done" }),
+    ],
+  };
+  const unchecked = deriveFilmScreen(baseInput({ film: designed, openWish: uncheckedWish, latestWish: uncheckedWish }));
+  assert.equal(unchecked.mode, "processing");
+  assert.equal(unchecked.view.kind, "ready");
+  assert.equal(unchecked.view.checked, false);
+  assert.match(unchecked.view.headline, /not checked yet/i);
+  const checkStep = unchecked.view.steps.find((s) => s.id === "review")!;
+  assert.equal(checkStep.detail, "Not checked yet");
+  assert.notEqual(checkStep.detail, "Skipped");
 });
 
 test("every non-working state has one clear kind and next action: no maker, lines missing, failed, disk full, stopped, Studio restarted, no voice", () => {
@@ -162,6 +184,19 @@ test("every non-working state has one clear kind and next action: no maker, line
   assert.equal(noMaker.mode, "processing");
   assert.equal(noMaker.view.kind, "no_maker");
   assert.equal(noMaker.view.canWatchRoughDraft, true);
+
+  // Maker out of allowance or balance / team refusal stands on the screen with Manage makers
+  const outOfAllowance = deriveFilmScreen(baseInput({ teamRefused: "Claude is out of allowance. Switch makers or wait until it resets." }));
+  assert.equal(outOfAllowance.mode, "processing");
+  assert.equal(outOfAllowance.view.kind, "maker_blocked");
+  assert.match(outOfAllowance.view.detail, /allowance/i);
+  assert.equal(outOfAllowance.view.canManageMakers, true);
+
+  const noMoney = deriveFilmScreen(baseInput({ makerTrouble: "No balance left on your OpenCode account." }));
+  assert.equal(noMoney.mode, "processing");
+  assert.equal(noMoney.view.kind, "maker_blocked");
+  assert.match(noMoney.view.detail, /balance/i);
+  assert.equal(noMoney.view.canManageMakers, true);
 
   // A line still needs recording
   const missingLine = deriveFilmScreen(baseInput({ linesToRecordCount: 1 }));
@@ -215,17 +250,19 @@ test("already designed film opens directly in the Film editor (does not redo des
   assert.equal(screen.roughDraftBanner, undefined);
 });
 
-test("Short-only and both-shapes prompts preserve exact words and skip the script job", () => {
+test("makeFilmWishPrompt returns a short plain owner sentence with no internal team instructions", () => {
   const shortOnlyPrompt = makeFilmWishPrompt("reel", true);
-  assert.match(shortOnlyPrompt, /Short-only/i);
-  assert.match(shortOnlyPrompt, /Do not run the script job/i);
+  assert.equal(shortOnlyPrompt, "Make my Short from my script and my voice.");
 
   const shortOfBothPrompt = makeFilmWishPrompt("reel", false);
-  assert.match(shortOfBothPrompt, /keeping the wide film as it is/i);
+  assert.equal(shortOfBothPrompt, "Make the Short from my script and my voice.");
 
   const widePrompt = makeFilmWishPrompt("long", false);
-  assert.match(widePrompt, /approved script and timed voice/i);
-  assert.match(widePrompt, /Do not run the script job/i);
+  assert.equal(widePrompt, "Make the film from my script and my voice.");
+
+  for (const text of [shortOnlyPrompt, shortOfBothPrompt, widePrompt]) {
+    assert.doesNotMatch(text, /Do not run|script\.md|script job/i);
+  }
 });
 
 test("buildProcessingSteps handles stuck maker alternatives and questions honestly", () => {

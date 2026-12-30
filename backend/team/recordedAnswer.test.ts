@@ -14,6 +14,7 @@ import { sha256File } from "../sha256";
 import { voiceWav } from "../testSupport/designedFilm";
 import { teamDesk } from "../testSupport/teamDesk";
 import { isDiskFullError, saysRecorded } from "./recordedIntent";
+import { tryUseRecordedTake } from "./recordedAnswer";
 
 const SCRIPT_LINES = [
   "The harbour is quiet before the boats come in at dawn.",
@@ -40,13 +41,19 @@ function seedSilentTake(folder: string, takeId: string, at: string, lines: strin
   fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(master), words }));
 }
 
-test("saysRecorded detects recording confirmations without falsely matching script edits or retakes", () => {
+test("saysRecorded detects recording confirmations and rejects negations, bad quality, and refusals in native and simple non-native English", () => {
   for (const yes of [
+    "I have recorded the voice process it and finish the work!",
     "I recorded it",
     "I have recorded the voice.",
     "I already recorded it, go ahead",
     "voice is recorded",
+    "voice recorded please process",
+    "i recorded voice now make video",
+    "already record voice use it",
+    "i have record the voice, please continue",
     "recording is ready",
+    "recording done go ahead",
     "use my recording",
     "Use it",
     "take the recording",
@@ -55,6 +62,21 @@ test("saysRecorded detects recording confirmations without falsely matching scri
     assert.equal(saysRecorded(yes), true, `expected true for "${yes}"`);
   }
   for (const no of [
+    "I have not recorded it",
+    "the voice recorded is bad",
+    "I recorded it but do not use it",
+    "I haven't recorded it yet",
+    "i not record voice yet",
+    "i not recorded it",
+    "not recorded the voice",
+    "voice record is bad",
+    "i recorded no good",
+    "recorded voice wrong",
+    "recorded it no use",
+    "i recorded it but bad",
+    "voice not good",
+    "my recording is noisy",
+    "i will record it later",
     "Make line 2 shorter.",
     "Can we change the ending?",
     "I recorded it?",
@@ -67,6 +89,80 @@ test("saysRecorded detects recording confirmations without falsely matching scri
   assert.equal(isDiskFullError(Object.assign(new Error("write failed"), { code: "ENOSPC" })), true);
   assert.equal(isDiskFullError(new Error("no space left on device")), true);
   assert.equal(isDiskFullError(new Error("network timeout")), false);
+});
+
+test("negative sentence does not attach waiting take, then real owner sentence attaches and advances", async (t) => {
+  const filmId = "chat-recorded-real-sentence";
+  const { folder, runner, give, giveFor, until, post, turns } = await teamDesk(t, filmId);
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, design: undefined, voiceover: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+
+  const lead = await give(undefined, "Make a lighthouse film");
+  const scriptJob = await giveFor(lead, "script", "write the script");
+  lead.turn.end("Given.");
+  await scriptJob.call("aideos_write_script", { filmId, content: scriptOf(...SCRIPT_LINES) });
+  scriptJob.turn.end("Written.");
+  await until((all) => all[0].state === "needs_you");
+
+  seedSilentTake(folder, "long-20261230T140500Z-eea111", "2026-12-30T14:05:00.000Z", SCRIPT_LINES);
+  runner.reconsider(filmId);
+  await until((all) => all[0].script?.takes?.length === 1);
+
+  // Negative sentence must NOT attach the waiting take.
+  const negRes = await post(`work/${lead.work.id}/answer`, { text: "I recorded it but do not use it" });
+  assert.equal(negRes.status, 200);
+  await until((all) => all[0].state === "working");
+  assert.equal(fs.existsSync(path.join(folder, "voiceover.wav")), false, "negative sentence must never attach take");
+
+  // Lead finishes its turn without script yes -> returns to needs_you; now owner sends the real confirmation sentence.
+  turns[turns.length - 1].end("Okay, record a new take whenever you are ready.");
+  await until((all) => all[0].state === "needs_you");
+  const yesRes = await post(`work/${lead.work.id}/answer`, { text: "I have recorded the voice process it and finish the work!" });
+  assert.equal(yesRes.status, 200);
+  await until((all) => all[0].state === "working");
+  assert.ok(fs.existsSync(path.join(folder, "voiceover.wav")), "real confirmation sentence must attach take");
+});
+
+test("real owner sentence advances immediately and a concurrent double send never attaches twice", async (t) => {
+  const filmId = "chat-recorded-double-send";
+  let attachCalls = 0;
+  const { folder, runner, give, giveFor, until } = await teamDesk(t, filmId, {
+    useRecording: async (id) => {
+      attachCalls += 1;
+      await new Promise((r) => setTimeout(r, 40));
+      return tryUseRecordedTake(id);
+    },
+  });
+  const stored = readStoredFilm(filmId)!;
+  writeFilm(filmId, { ...stored.film, scene: undefined, design: undefined, voiceover: undefined, production: { ...stored.film.production, narrator: "owner" } }, { owner: true, baseRev: stored.rev });
+
+  const lead = await give(undefined, "Make a lighthouse film");
+  const scriptJob = await giveFor(lead, "script", "write the script");
+  lead.turn.end("Given.");
+  await scriptJob.call("aideos_write_script", { filmId, content: scriptOf(...SCRIPT_LINES) });
+  scriptJob.turn.end("Written.");
+  await until((all) => all[0].state === "needs_you");
+
+  seedSilentTake(folder, "long-20261230T140600Z-ddb222", "2026-12-30T14:06:00.000Z", SCRIPT_LINES);
+  runner.reconsider(filmId);
+  await until((all) => all[0].script?.takes?.length === 1);
+
+  const realText = "I have recorded the voice process it and finish the work!";
+  const [first, second] = await Promise.all([
+    runner.answerWithRecording(filmId, lead.work.id, realText),
+    runner.answerWithRecording(filmId, lead.work.id, realText),
+  ]);
+  assert.equal(attachCalls, 1, "concurrent double send must attach strictly once");
+  assert.equal(first.id, lead.work.id);
+  assert.equal(second.id, lead.work.id);
+  assert.notEqual(first.state, "needs_you", "team must advance out of needs_you after attaching");
+
+  // A rapid sequential duplicate send right after attaching must also not attach twice or fail.
+  const third = await runner.answerWithRecording(filmId, lead.work.id, realText);
+  assert.equal(attachCalls, 1, "rapid duplicate send must not attach a second time");
+  assert.equal(third.id, lead.work.id);
+  await until((all) => all[0].state === "working");
+  assert.ok(fs.existsSync(path.join(folder, "voiceover.wav")), "voiceover.wav must be attached");
 });
 
 test("typing that the voice was recorded while a Lead waits with takes attaches the usable take and advances immediately (never repeats the question)", async (t) => {

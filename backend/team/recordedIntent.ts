@@ -10,12 +10,27 @@ import type { LineToRecord } from "../ownVoice";
 /** Plain actionable sentence returned whenever local storage runs out of space. */
 export const DISK_FULL_MESSAGE = "Your disk is full. Free up disk space, then try again.";
 
-/** Phrases that mean the owner wants to change words or re-record rather than use an existing take. */
-const REJECT_RECORDING = /\b(?:don'?t use|do not use|record again|re-?record|retake|new take|rewrite|shorten|change (?:the |line )|make it (?:shorter|longer|funnier))\b/i;
+/** Negated recording, use, or readiness phrases (including simple non-native English). */
+const NEGATED_RECORDING =
+  /\b(?:not|never|haven'?t|hasn'?t|didn'?t|don'?t|cannot|can'?t|won'?t)\s+(?:\w+\s+){0,2}(?:record(?:ed|ing)?|use|take|attach|process|finish|done|ready|good|ok|okay|fine|clear|right)\b/i;
+
+/** Bare "no ..." refusals or quality rejections (including simple non-native English like "recorded it no use" or "i recorded no good"). */
+const NO_ACTION_OR_QUALITY = /\bno\s+(?:use|good|recording|voice|take|audio|sound)\b/i;
+
+/** Quality complaints that mean the existing recording should not be used automatically. */
+const BAD_QUALITY =
+  /\b(?:bad|terrible|awful|horrible|wrong|noisy|noise|broken|corrupt(?:ed)?|distorted|muffled|clipped|glitch(?:y|ed)?|echo(?:ey|ing)?|static|ugly|mess(?:ed|y)|ruined|too\s+(?:quiet|loud|fast|slow)|sounds?\s+(?:bad|off|weird|wrong|terrible)|is\s+off|came\s+out\s+(?:bad|wrong))\b/i;
+
+/** Phrases that mean the owner wants to change words, pause, or re-record rather than use an existing take. */
+const REJECT_RECORDING =
+  /\b(?:record again|re-?record|retake|new take|redo|try again|rewrite|shorten|change (?:the |line )|make it (?:shorter|longer|funnier)|but\s+(?:wait|hold\s+on|stop|cancel|skip|leave|ignore)|hold\s+on|wait\s+a\s+(?:sec|second|minute|moment)|cancel)\b/i;
+
+/** Future-tense statements where the owner has not recorded yet. */
+const FUTURE_RECORDING = /\b(?:will|going to|gonna|about to|want to|need to|have to|let me)\s+record\b/i;
 
 /** Phrases that mean the owner has recorded their voice or wants the team to use the recording. */
 const RECORDED_CONFIRMATION =
-  /\b(?:i(?:'ve| have| already)?\s+recorded|already recorded|voice(?:over)?\s+(?:is\s+)?(?:recorded|done|ready|uploaded)|recording\s+(?:is\s+)?(?:done|ready|finished|there|uploaded)|done recording|finished recording|use (?:my |the )?(?:recording|voice|take)|take (?:my |the )?(?:recording|voice|take)|use it|go ahead with (?:my |the )?(?:recording|voice))\b/i;
+  /\b(?:i(?:'ve| have| already)?\s+(?:already\s+)?record(?:ed)?|already\s+record(?:ed)?|voice(?:over)?\s+(?:is\s+)?(?:record(?:ed)?|done|ready|uploaded|finished)|recording\s+(?:is\s+)?(?:done|ready|finished|there|uploaded)|done\s+recording|finished\s+recording|use\s+(?:my\s+|the\s+)?(?:recording|voice|take)|take\s+(?:my\s+|the\s+)?(?:recording|voice|take)|use\s+it|go\s+ahead\s+with\s+(?:my\s+|the\s+)?(?:recording|voice)|process\s+(?:my\s+|the\s+)?(?:recording|voice|take))\b/i;
 
 /** True when the error indicates the local disk is out of space. */
 export function isDiskFullError(error: unknown): boolean {
@@ -28,7 +43,15 @@ export function isDiskFullError(error: unknown): boolean {
 export function saysRecorded(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.endsWith("?")) return false;
-  if (REJECT_RECORDING.test(trimmed)) return false;
+  if (
+    NEGATED_RECORDING.test(trimmed) ||
+    NO_ACTION_OR_QUALITY.test(trimmed) ||
+    BAD_QUALITY.test(trimmed) ||
+    REJECT_RECORDING.test(trimmed) ||
+    FUTURE_RECORDING.test(trimmed)
+  ) {
+    return false;
+  }
   return RECORDED_CONFIRMATION.test(trimmed);
 }
 

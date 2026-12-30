@@ -40,6 +40,7 @@ type FilmProcessingKind =
   | "lines_missing"
   | "no_voice"
   | "no_maker"
+  | "maker_blocked"
   | "ready_to_make";
 
 interface ProcessingQuestion {
@@ -73,6 +74,10 @@ export interface FilmProcessingView {
   checkPercent?: number;
   /** Failed job names when a finished wish was incomplete. */
   incompleteJobs?: string;
+  /** For ready state: true only when the final Check step passed. */
+  checked?: boolean;
+  /** For maker_blocked state: true when the refusal is about signing in, allowance, balance, or maker settings. */
+  canManageMakers?: boolean;
   /** Error/fault text from whyNotShown or a failed run. */
   errorDetail?: string;
   /** Real question from a team job awaiting owner input. */
@@ -111,6 +116,10 @@ export interface FilmProcessingInput {
   hasMaker: boolean;
   makerMissing: boolean;
   makerConnecting: boolean;
+  /** Plain refusal sentence when the maker has no allowance, no balance, is signed out, or cannot work now. */
+  makerTrouble?: string | null;
+  /** Exact refusal sentence returned when starting the team automatically or manually failed. */
+  teamRefused?: string | null;
   fault: string | null;
   watchingRoughDraft: boolean;
   readyDismissedForWishId: string | null;
@@ -132,14 +141,11 @@ export function isStudioRestarted(work: Pick<Work, "state" | "result">): boolean
   return work.state === "stopped" && Boolean(work.result?.startsWith(STUDIO_CLOSED_PREFIX));
 }
 
-/** Prompt sent when starting or continuing production from an already-approved script and voice. */
+/** Short plain sentence shown in chat when the owner starts production from an accepted script and voice. Team instructions go in backend/team/jobPrompt.ts, never here. */
 export function makeFilmWishPrompt(format: Format, shortOnly: boolean): string {
-  const shapeNote = shortOnly
-    ? "This is a Short-only film (tall 9:16). Design the tall Short."
-    : format === "reel"
-      ? "Design the tall Short (9:16) in the film's look, keeping the wide film as it is."
-      : "Design the film from the approved script and timed voice.";
-  return `${shapeNote} The script and voice are already approved. Keep the spoken words in script.md exactly as they are. Do not run the script job. Go straight to pictures, movement, and check.`;
+  if (shortOnly) return "Make my Short from my script and my voice.";
+  if (format === "reel") return "Make the Short from my script and my voice.";
+  return "Make the film from my script and my voice.";
 }
 
 // Picks the most informative work item for a given job role.
@@ -182,7 +188,8 @@ function mapJobStep(
 ): ProcessingStep {
   if (!work) {
     if (filmHasDesign && id !== "review") return { id, label, state: "done", detail: "Done" };
-    return { id, label, state: "pending", detail: wishDone ? "Skipped" : "Left" };
+    if (id === "review" && wishDone) return { id, label, state: "pending", detail: "Not checked yet" };
+    return { id, label, state: "pending", detail: wishDone ? "Not run" : "Left" };
   }
   if (work.state === "working") {
     const percent = work.check?.state === "running" && typeof work.check.percent === "number" ? work.check.percent : undefined;
@@ -202,7 +209,15 @@ function mapJobStep(
     return { id, label, state: "pending", detail: work.now ?? "Starts soon" };
   }
   if (work.state === "done") {
-    return { id, label, state: "done", detail: work.change?.title ?? "Done" };
+    if (id === "review" && work.check && !work.check.passed) {
+      return {
+        id,
+        label,
+        state: "needs_you",
+        detail: work.check.faults.length ? `${work.check.faults.length} found` : "Needs a look",
+      };
+    }
+    return { id, label, state: "done", detail: work.change?.title ?? (id === "review" ? "Checked" : "Done") };
   }
   if (work.state === "failed") {
     return { id, label, state: "failed", detail: firstLine(work.result) || "Did not finish" };
@@ -369,6 +384,8 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
     latestWish,
     makerMissing,
     makerConnecting,
+    makerTrouble,
+    teamRefused,
     fault,
     watchingRoughDraft,
     readyDismissedForWishId,
@@ -397,18 +414,30 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         : null;
   if (readyWish && readyDismissedForWishId !== readyWish.lead.id && formatReady) {
     const incomplete = failedJobNames(readyWish);
+    const reviewWork = newestForJob(readyWish.jobs, "review");
+    const reviewPassed = Boolean(reviewWork && reviewWork.state === "done" && reviewWork.check?.passed !== false);
+    const checked = !incomplete && reviewPassed;
     const steps = buildProcessingSteps({ activeFilm, formatReady, linesToRecordCount, wish: readyWish });
+    const headline = incomplete
+      ? "Part of your film did not finish"
+      : checked
+        ? "Your film is ready"
+        : "Your film is built, not checked yet";
+    const detail = incomplete
+      ? `${incomplete} did not finish. You can watch what is ready, continue making it, or export.`
+      : checked
+        ? "Checked and ready. Watch your film or export it when you are happy with it."
+        : "The scenes are built, but the final check has not passed yet. Run the check, watch your film, or export.";
     return {
       mode: "processing",
       view: {
         ...base,
         kind: "ready",
-        headline: "Your film is ready",
-        detail: incomplete
-          ? `${incomplete} did not finish. You can watch what is ready, continue making it, or export.`
-          : "Watch your film or export it when you are happy with it.",
+        headline,
+        detail,
         steps,
         canWatchRoughDraft: false,
+        checked,
         incompleteJobs: incomplete || undefined,
         wish: readyWish,
       },
@@ -508,8 +537,8 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
     };
   }
 
-  // 5. Already designed or pipeline-built film -> straight to the Film editor.
-  if (!simpleFilm) {
+  // 5. Already designed or pipeline-built film, or the owner clicked Watch on a finished wish -> straight to the Film editor.
+  if (!simpleFilm || (latestWish?.lead.readyToExport === true && readyDismissedForWishId === latestWish.lead.id)) {
     return { mode: "editor" };
   }
 
@@ -587,9 +616,42 @@ export function deriveFilmScreen(input: FilmProcessingInput): FilmScreenState {
         ...base,
         kind: "no_maker",
         headline: "Connect a maker to finish your film",
-        detail: "Your script and voice are saved. Sign in to a maker so your team can design the scenes and movement.",
+        detail:
+          teamRefused ||
+          "Your script and voice are saved. Sign in to a maker so your team can design the scenes and movement.",
         steps,
         canWatchRoughDraft: true,
+        wish: latestWish,
+      },
+    };
+  }
+
+  const blockReason = teamRefused || makerTrouble || null;
+  if (blockReason) {
+    const canManageMakers =
+      Boolean(makerTrouble) ||
+      /\b(?:sign(?:ed)?\s*(?:in|out)|connect|allowance|limit|credit|balance|money|billing|fund|quota|maker|account|key|token|ticked|enabled|not\s+found|install|claude|chatgpt|codex|antigravity|opencode)\b/i.test(
+        blockReason,
+      );
+    if (watchingRoughDraft) {
+      return {
+        mode: "editor",
+        roughDraftBanner: {
+          status: "Rough draft - team cannot start yet",
+          working: false,
+        },
+      };
+    }
+    return {
+      mode: "processing",
+      view: {
+        ...base,
+        kind: "maker_blocked",
+        headline: "Your team cannot start yet",
+        detail: blockReason,
+        steps,
+        canWatchRoughDraft: true,
+        canManageMakers,
         wish: latestWish,
       },
     };

@@ -192,12 +192,14 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const [readyDismissedForWishId, setReadyDismissedForWishId] = useState<string | null>(null);
   const [seenWorkingWishId, setSeenWorkingWishId] = useState<string | null>(null);
   const [attachNotice, setAttachNotice] = useState<{ filmId: string; result: VoiceBoothAttachResult } | null>(null);
+  const [teamRefused, setTeamRefused] = useState<{ filmId: string; message: string } | null>(null);
   const [startingTeam, setStartingTeam] = useState(false);
 
   // Track active production wishes seen working in this session so completion transitions cleanly to "Your film is ready".
   useEffect(() => {
     if (wish && (wish.lead.state === "working" || wish.lead.state === "waiting")) {
       setSeenWorkingWishId(wish.lead.id);
+      setTeamRefused(null);
     }
   }, [wish]);
 
@@ -207,6 +209,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     setReadyDismissedForWishId(null);
     setSeenWorkingWishId(null);
     setAttachNotice((prev) => (prev?.filmId === film.id ? prev : null));
+    setTeamRefused((prev) => (prev?.filmId === film.id ? prev : null));
   }, [film.id]);
 
   // Keep lines still missing the owner's voice in sync for the Film processing screen.
@@ -243,6 +246,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     [activeFormatReady, activeRenderFilm],
   );
   const watchingRoughDraft = roughDraftFor?.filmId === film.id && roughDraftFor.format === format;
+  const activeTeamRefused = teamRefused?.filmId === film.id ? teamRefused.message : null;
   const filmScreen = useMemo(
     () =>
       deriveFilmScreen({
@@ -258,6 +262,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
         hasMaker: maker.hasMaker,
         makerMissing: maker.missing,
         makerConnecting: maker.connecting,
+        makerTrouble: trouble,
+        teamRefused: activeTeamRefused,
         fault: missingVoiceFault,
         watchingRoughDraft,
         readyDismissedForWishId,
@@ -277,6 +283,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
       maker.hasMaker,
       maker.missing,
       maker.connecting,
+      trouble,
+      activeTeamRefused,
       missingVoiceFault,
       watchingRoughDraft,
       readyDismissedForWishId,
@@ -298,17 +306,18 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     if (startingTeam || readOnly) return;
     setStartingTeam(true);
     try {
-      const refused = await team.start(makeFilmWishPrompt(format, shortOnly), film.id);
+      const refused = await team.start(makeFilmWishPrompt(format, shortOnly), film.id, undefined, { scriptAccepted: true });
       if (refused) {
-        notify("danger", refused);
+        setTeamRefused({ filmId: film.id, message: refused });
       } else {
+        setTeamRefused(null);
         setRoughDraftFor(null);
         setReadyDismissedForWishId(null);
       }
     } finally {
       setStartingTeam(false);
     }
-  }, [film.id, format, notify, readOnly, shortOnly, startingTeam, team]);
+  }, [film.id, format, readOnly, shortOnly, startingTeam, team]);
 
   const handleWatchFinished = useCallback(() => {
     const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
@@ -369,6 +378,12 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     testSwim.setMinimized(false);
     testSwim.setOpen(true);
   }, [stage, setStage, testSwim, dismissComments, swimOverlayOpen, film]);
+
+  const handleRunCheckFromProcessing = useCallback(() => {
+    const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
+    if (readyId) setReadyDismissedForWishId(readyId);
+    openTestSwim(false);
+  }, [filmScreen, openTestSwim]);
 
   const handleExportFromProcessing = useCallback(() => {
     const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
@@ -525,7 +540,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                           setRoughDraftFor(null);
                           setStage("cut");
                         }}
-                        onAttachNotice={(result) => setAttachNotice({ filmId: film.id, result })}
+                        onBeforeAttach={() => project.markOwnUpdate(10_000)}
+                        onAttachNotice={(result) => {
+                          project.markOwnUpdate(10_000);
+                          setAttachNotice({ filmId: film.id, result });
+                          if (result.teamRefused) {
+                            setTeamRefused({ filmId: film.id, message: result.teamRefused });
+                          } else if (result.teamStarted || result.teamGoesOn) {
+                            setTeamRefused(null);
+                          }
+                        }}
                         onSelectFormat={selectFormat}
                         designer={maker.hasMaker ? name : null}
                         onAskForDesign={(shape) => {
@@ -568,12 +592,16 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onSelectFormat={selectFormat}
                         onWatchRoughDraft={() => setRoughDraftFor({ filmId: film.id, format })}
                         onWatchFinished={handleWatchFinished}
+                        onRunCheck={handleRunCheckFromProcessing}
                         onExport={handleExportFromProcessing}
                         onStartTeam={() => void handleStartTeamFromFilm()}
                         onStopTeam={(lead) => void team.stop(lead.id)}
                         onAnswer={(work, text) => void team.answer(work.id, text)}
                         onInstead={(job, chosenAgent) => void team.instead(job, chosenAgent)}
-                        onConnectMaker={() => openTank({ step: "makers" })}
+                        onConnectMaker={() => {
+                          setTeamRefused(null);
+                          openTank({ step: "makers" });
+                        }}
                         startingTeam={startingTeam}
                       />
                     ) : null}

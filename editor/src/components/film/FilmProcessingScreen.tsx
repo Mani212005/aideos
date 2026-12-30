@@ -35,6 +35,7 @@ export interface FilmProcessingScreenProps {
   onSelectFormat: (format: "long" | "reel") => void;
   onWatchRoughDraft: () => void;
   onWatchFinished: () => void;
+  onRunCheck: () => void;
   onExport: () => void;
   onStartTeam: () => void;
   onStopTeam: (lead: Work) => void;
@@ -114,6 +115,7 @@ export function FilmProcessingScreen({
   onSelectFormat,
   onWatchRoughDraft,
   onWatchFinished,
+  onRunCheck,
   onExport,
   onStartTeam,
   onStopTeam,
@@ -300,34 +302,63 @@ export function FilmProcessingScreen({
           {/* One clear primary next action per state, plus quiet secondary option */}
           <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="processing-actions">
             {view.kind === "ready" ? (
-              <>
-                <Button size="lg" tone="primary" onClick={onWatchFinished} data-testid="processing-watch">
-                  <Play className="h-4 w-4" aria-hidden />
-                  Watch
-                </Button>
-                <Button
-                  size="lg"
-                  tone="default"
-                  disabled={readOnly}
-                  onClick={onExport}
-                  data-testid="processing-export"
-                >
-                  <Download className="h-4 w-4" aria-hidden />
-                  Export
-                </Button>
-                {view.incompleteJobs ? (
+              view.checked !== false ? (
+                <>
+                  <Button size="lg" tone="primary" onClick={onWatchFinished} data-testid="processing-watch">
+                    <Play className="h-4 w-4" aria-hidden />
+                    Watch
+                  </Button>
+                  <Button
+                    size="lg"
+                    tone="default"
+                    disabled={readOnly}
+                    onClick={onExport}
+                    data-testid="processing-export"
+                  >
+                    <Download className="h-4 w-4" aria-hidden />
+                    Export
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    size="lg"
+                    tone="primary"
+                    disabled={readOnly}
+                    onClick={onRunCheck}
+                    data-testid="processing-check"
+                  >
+                    <Check className="h-4 w-4" aria-hidden />
+                    Run check
+                  </Button>
+                  <Button size="lg" tone="default" onClick={onWatchFinished} data-testid="processing-watch">
+                    <Play className="h-4 w-4" aria-hidden />
+                    Watch
+                  </Button>
                   <Button
                     size="lg"
                     tone="ghost"
-                    disabled={readOnly || startingTeam}
-                    onClick={onStartTeam}
-                    data-testid="processing-continue"
+                    disabled={readOnly}
+                    onClick={onExport}
+                    data-testid="processing-export"
                   >
-                    <RotateCcw className="h-4 w-4" aria-hidden />
-                    Continue making film
+                    <Download className="h-4 w-4" aria-hidden />
+                    Export
                   </Button>
-                ) : null}
-              </>
+                  {view.incompleteJobs ? (
+                    <Button
+                      size="lg"
+                      tone="ghost"
+                      disabled={readOnly || startingTeam}
+                      onClick={onStartTeam}
+                      data-testid="processing-continue"
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden />
+                      Continue making film
+                    </Button>
+                  ) : null}
+                </>
+              )
             ) : null}
 
             {view.kind === "working" && view.wish ? (
@@ -354,6 +385,32 @@ export function FilmProcessingScreen({
                 <Plug className="h-4 w-4" aria-hidden />
                 Connect a maker
               </Button>
+            ) : null}
+
+            {view.kind === "maker_blocked" ? (
+              view.canManageMakers !== false ? (
+                <Button
+                  size="lg"
+                  tone="primary"
+                  disabled={readOnly}
+                  onClick={onConnectMaker}
+                  data-testid="processing-manage-makers"
+                >
+                  <Plug className="h-4 w-4" aria-hidden />
+                  Manage makers
+                </Button>
+              ) : (
+                <Button
+                  size="lg"
+                  tone="primary"
+                  disabled={readOnly || startingTeam}
+                  onClick={onStartTeam}
+                  data-testid="processing-retry"
+                >
+                  {startingTeam ? <Spinner /> : <RotateCcw className="h-4 w-4" aria-hidden />}
+                  Try again
+                </Button>
+              )
             ) : null}
 
             {view.kind === "lines_missing" ? (

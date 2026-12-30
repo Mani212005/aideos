@@ -19,6 +19,7 @@ export interface ScriptStageProps {
   commit: (next: Film, label: string) => void;
   onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
+  onBeforeAttach?: () => void;
   onAttachNotice?: (result: VoiceBoothAttachResult) => void;
   onSelectFormat: (format: "long" | "reel") => void;
   /** Who would design the scenes; null when nobody is connected. */
@@ -40,6 +41,7 @@ export function ScriptStage({
   commit,
   onRefreshFilm,
   onGoToCut,
+  onBeforeAttach,
   onAttachNotice,
   onSelectFormat,
   designer,
@@ -60,6 +62,7 @@ export function ScriptStage({
         onUpdateFilm={(next) => commit(next, "Update script")}
         onRefreshFilm={onRefreshFilm}
         onGoToCut={onGoToCut}
+        onBeforeAttach={onBeforeAttach}
         onAttachNotice={onAttachNotice}
         onSelectFormat={onSelectFormat}
         onAskForDesign={onAskForDesign}

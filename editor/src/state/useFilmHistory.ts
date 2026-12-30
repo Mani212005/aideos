@@ -59,6 +59,8 @@ export function useFilmHistory(initialFilm: Film, notify: NotifyFn) {
   const chatEdit = useRef<ChatEdit | null>(null);
   // The chat message that is being taken back: the film that arrives now is the one from before it.
   const undoing = useRef<string | null>(null);
+  // Suppresses "Live update" notices while the owner's own Studio action (such as clicking Use) writes film.json on the server.
+  const suppressLiveNoticeUntil = useRef<number>(0);
   const [history, setHistory] = useState<HistoryEntry[]>([
     { film: initialFilm, label: "Opened project", at: Date.now() },
   ]);
@@ -135,13 +137,19 @@ export function useFilmHistory(initialFilm: Film, notify: NotifyFn) {
         return;
       }
       pushHistory(incoming, null);
-      notify("info", `⚡ Live update: ${incoming.title || incoming.id} updated`);
+      if (Date.now() > suppressLiveNoticeUntil.current) {
+        notify("info", `⚡ Live update: ${incoming.title || incoming.id} updated`);
+      }
     },
     [notify, pushHistory, writeHistory],
   );
 
   const setChatEdit = useCallback((edit: ChatEdit | null) => {
     chatEdit.current = edit;
+  }, []);
+
+  const markOwnUpdate = useCallback((durationMs = 8000) => {
+    suppressLiveNoticeUntil.current = Math.max(suppressLiveNoticeUntil.current, Date.now() + durationMs);
   }, []);
 
   return {
@@ -154,5 +162,6 @@ export function useFilmHistory(initialFilm: Film, notify: NotifyFn) {
     pushHistory,
     applyRemoteFilm,
     setChatEdit,
+    markOwnUpdate,
   };
 }

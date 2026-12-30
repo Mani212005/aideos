@@ -11,7 +11,7 @@ import { journey } from "./harness";
 import { encodeWav } from "../pcm";
 import { sha256File } from "../sha256";
 import { boothTake } from "../testSupport/boothTake";
-import { installFakeClaude, onlyFakeClaude } from "../testSupport/fakeClaude";
+import { onlyFakeClaude } from "../testSupport/fakeClaude";
 import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 const LINES = [
@@ -19,6 +19,79 @@ const LINES = [
   "A keeper climbs the tower and lights the old lamp.",
   "Every ship at sea can read that light.",
 ];
+
+// Stand-in claude CLI that drives real team MCP jobs (pictures -> flow -> review) and waits on a gate file so the test can inspect live working state deterministically.
+function installTeamStandIn(bin: string, releaseFile: string) {
+  fs.mkdirSync(bin, { recursive: true });
+  const script = `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const after = (f) => { const i = args.indexOf(f); return i < 0 ? undefined : args[i + 1]; };
+if (args[0] === "--version") { console.log("9.9.9 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" })); process.exit(0); }
+if (args.includes("--input-format")) {
+  process.stdin.once("data", (line) => {
+    const req = JSON.parse(String(line).split("\\n")[0]);
+    console.log(JSON.stringify({ type: "control_response", response: { request_id: req.request_id, response: { models: [{ value: "opus", displayName: "Opus" }] } } }));
+  });
+  return;
+}
+const prompt = after("-p") || "";
+const mcpCfg = JSON.parse(fs.readFileSync(after("--mcp-config"), "utf8"));
+const url = mcpCfg.mcpServers.aideos.url;
+const idFile = "film-id.txt";
+const filmId = (/\\(film id: ([^)]+)\\)/.exec(prompt) || [])[1] || (fs.existsSync(idFile) ? fs.readFileSync(idFile, "utf8").trim() : "");
+if (filmId) fs.writeFileSync(idFile, filmId);
+const session = after("--resume") || "journey-session-" + process.pid;
+const say = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let seq = 0;
+const tool = async (name, input) => {
+  const id = "t-" + ++seq;
+  say({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "mcp__aideos__" + name, input }] } });
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: seq, method: "tools/call", params: { name, arguments: input } }),
+  });
+  const body = await res.json();
+  say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: Boolean(body.error || body.result?.isError) }] } });
+  return body;
+};
+const finish = (text) => {
+  say({ type: "result", subtype: "success", is_error: false, result: text, session_id: session });
+};
+(async () => {
+  say({ type: "system", subtype: "init", session_id: session });
+  const releaseFile = ${JSON.stringify(releaseFile)};
+  if (prompt.includes("You are responsible for what is seen")) {
+    await tool("aideos_write_file", { filmId, path: "visuals/lamp.svg", content: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='30' fill='#e07a5f'/></svg>" });
+    while (!fs.existsSync(releaseFile)) await wait(50);
+    return finish("Painted the harbor lantern scenes.");
+  }
+  if (prompt.includes("You are responsible for how the film moves")) {
+    return finish("Timed camera moves.");
+  }
+  if (prompt.includes("You check the finished film with fresh eyes")) {
+    return finish("Checked every scene. No faults found.");
+  }
+  if (prompt.includes('The job "review" you gave has ended')) {
+    return finish("Checked and ready.");
+  }
+  if (prompt.includes('The job "flow" you gave has ended')) {
+    await tool("aideos_give_job", { filmId, job: "review", what: "Check the finished film." });
+    return finish("Gave check to review.");
+  }
+  if (prompt.includes('The job "pictures" you gave has ended')) {
+    await tool("aideos_give_job", { filmId, job: "flow", what: "Add camera motion." });
+    return finish("Gave flow.");
+  }
+  await tool("aideos_give_job", { filmId, job: "pictures", what: "Draw the scenes." });
+  return finish("Gave pictures.");
+})().catch((e) => { console.error(e); process.exit(1); });
+`;
+  fs.writeFileSync(path.join(bin, "claude"), script, { mode: 0o755 });
+}
 
 // Creates a silent fixture take with pre-written word timings so tests never emit audible tones or call whisper.
 function seedSilentTake(pkgDir: string, takeId: string) {
@@ -55,14 +128,15 @@ function seedSilentTake(pkgDir: string, takeId: string) {
   return { metrics };
 }
 
-journey("Seamless Film Flow: Use take goes straight to Film processing screen across states, themes, phone width, keyboard, and reduced motion", async (ctx) => {
+journey("Seamless Film Flow: Use take auto-starts team with zero toasts, plain chat text, checked ready screen, and Watch", async (ctx) => {
   const chrome = chromeForJourney("the seamless film processing journey");
   if (!chrome) return;
 
   const videosDir = path.join(ctx.workDir, "videos");
   const bin = path.join(ctx.workDir, "bin");
+  const releaseFile = path.join(ctx.workDir, "release-pictures");
   fs.mkdirSync(videosDir, { recursive: true });
-  installFakeClaude(bin);
+  installTeamStandIn(bin, releaseFile);
   const restoreEnv = onlyFakeClaude(bin);
   const aideosHome = path.join(bin, "home", ".aideos");
   fs.mkdirSync(aideosHome, { recursive: true });
@@ -127,25 +201,27 @@ journey("Seamless Film Flow: Use take goes straight to Film processing screen ac
 
     await page.waitFor(`document.querySelector('[data-testid="pp-use-take"]')`, "take bar Use button");
 
-    // 2. Click Use -> MUST go straight to Film page (#cut) and show the Processing Screen (not the automatic simple film).
+    // 2. Click Use -> MUST go straight to Film page (#cut) with team ALREADY working automatically and ZERO covering toasts.
     await page.eval(`document.querySelector('[data-testid="pp-use-take"]').click()`);
     await page.waitFor(
-      `location.hash === "#cut" && document.querySelector('[data-testid="film-processing-screen"]')`,
-      "navigation to Film processing screen after Use",
+      `location.hash === "#cut" && document.querySelector('[data-processing-kind="working"]') && document.querySelector('[data-step-id="pictures"]')?.getAttribute('data-step-state') === 'active'`,
+      "automatic working state on Film page after Use",
     );
+    const toastTexts = await page.eval<string[]>(
+      `[...document.querySelectorAll('[aria-live="polite"].fixed [role="status"]')].map((el) => el.textContent?.trim() ?? "")`,
+    );
+    assert.deepEqual(toastTexts, [], `no toast may cover the screen after Use, got: ${JSON.stringify(toastTexts)}`);
+    const bodyText = await page.eval<string>(`document.body.innerText`);
+    assert.doesNotMatch(bodyText, /Live update:/i, "owner's own Use action must never produce Live update toasts");
+    assert.doesNotMatch(bodyText, /now speaks in your recording/i, "Use action must not cover screen with redundant voice toast");
+    assert.doesNotMatch(bodyText, /Do not run the script job/i, "internal team instructions must never be shown to the owner");
     assert.equal(await page.eval<boolean>(`Boolean(document.querySelector('[role="progressbar"]'))`), false, "must never show a made-up percentage");
     assert.equal(await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="timeline-pane"]'))`), false, "automatic simple film must not be presented as the result");
 
-    const stepStates = await page.eval<Array<[string, string]>>(
-      `[...document.querySelectorAll('[data-testid="processing-steps"] li')].map((li) => [li.getAttribute('data-step-id'), li.getAttribute('data-step-state')])`,
-    );
-    assert.deepEqual(stepStates, [
-      ["script", "done"],
-      ["voice", "done"],
-      ["pictures", "pending"],
-      ["flow", "pending"],
-      ["review", "pending"],
-    ]);
+    // Verify work.json persists only the short plain owner sentence.
+    const workJson = fs.readFileSync(path.join(pkgDir, "work.json"), "utf8");
+    assert.match(workJson, /Make the film from my script and my voice\./);
+    assert.doesNotMatch(workJson, /Do not run the script job/i);
 
     // 3. Keyboard navigation: focus Watch the rough draft and activate via Enter -> enters rough draft with return banner.
     await page.focus('[data-testid="watch-rough-draft"]');
@@ -159,14 +235,14 @@ journey("Seamless Film Flow: Use take goes straight to Film processing screen ac
     for (const theme of ["light", "dark"] as const) {
       await page.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
       const text = await page.eval<string>(`document.querySelector('[data-testid="film-processing-screen"]').innerText`);
-      assert.match(text, /Ready to make your film|Make this film/);
+      assert.match(text, /Pictures/i);
     }
 
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await page.waitFor(`window.innerWidth === 390`, "phone viewport width");
     const overflow = await page.eval<{ scroll: number; inner: number; buttonFits: boolean }>(`(() => {
-      const btn = document.querySelector('[data-testid="processing-start"]');
+      const btn = document.querySelector('[data-testid="processing-stop"]');
       const r = btn ? btn.getBoundingClientRect() : null;
       return {
         scroll: document.documentElement.scrollWidth,
@@ -177,11 +253,32 @@ journey("Seamless Film Flow: Use take goes straight to Film processing screen ac
     assert.ok(overflow.scroll <= overflow.inner + 1, `horizontal overflow at 390px: scrollWidth=${overflow.scroll} > innerWidth=${overflow.inner}`);
     assert.equal(overflow.buttonFits, true, "primary action button clipped at 390px phone width");
 
-    // Reset viewport for remaining state checks.
     await page.send("Emulation.clearDeviceMetricsOverride");
     await page.send("Emulation.setEmulatedMedia", { features: [] });
 
-    // 5. Verify Studio restarted state persisted in work.json after reload.
+    // 5. Release stand-in pictures -> flow -> review -> "Your film is ready" (checked!) -> Watch opens Film editor!
+    fs.writeFileSync(releaseFile, "go");
+    await page.waitFor(
+      `document.querySelector('[data-processing-kind="ready"]')`,
+      "Your film is ready after Pictures, Movement, and Check finish",
+      20_000,
+    );
+    const readyText = await page.eval<string>(`document.querySelector('[data-testid="film-processing-screen"]').innerText`);
+    assert.match(readyText, /Your film is ready/);
+    assert.doesNotMatch(readyText, /Skipped/i, "Check must run and never say Skipped");
+    assert.equal(
+      await page.eval<string>(`document.querySelector('[data-step-id="review"]')?.getAttribute('data-step-state')`),
+      "done",
+      "Check step must be done when Your film is ready",
+    );
+
+    await page.eval(`document.querySelector('[data-testid="processing-watch"]').click()`);
+    await page.waitFor(
+      `!document.querySelector('[data-testid="film-processing-screen"]') && document.querySelector('[data-testid="timeline-pane"]')`,
+      "Watch enters the finished Film editor",
+    );
+
+    // 6. Verify Studio restarted state persisted in work.json after reload.
     fs.writeFileSync(
       path.join(pkgDir, "work.json"),
       JSON.stringify([
@@ -190,7 +287,7 @@ journey("Seamless Film Flow: Use take goes straight to Film processing screen ac
           job: "orchestrator",
           seat: { agent: "claude" },
           state: "stopped",
-          what: "Design the film",
+          what: "Make the film from my script and my voice.",
           startedAt: "2026-12-30T10:00:00.000Z",
           endedAt: "2026-12-30T10:01:00.000Z",
           result: "The Studio was closed while this was not finished. What is in the film stays.",
@@ -208,7 +305,6 @@ journey("Seamless Film Flow: Use take goes straight to Film processing screen ac
         },
       ]),
     );
-    // Start a fresh server reading work.json on disk (simulating real Studio restart).
     server.stop();
     const restoreEnv2 = onlyFakeClaude(bin);
     const server2 = await startEditor(videosDir);
