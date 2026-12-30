@@ -9,9 +9,13 @@
  */
 
 @import "./styles/tokens.css";
-@import "./components/ui/motion.css";
 @import "tailwindcss" source(none);
+@import "./components/ui/motion.css" layer(components);
 
+/*
+ * The Tailwind config and source globs resolve relative to this stylesheet, not the launch
+ * directory, so the Studio keeps its styling when started outside `editor/` (J3 journey).
+ */
 @config "../tailwind.config.js";
 @source "../index.html";
 @source "./";
