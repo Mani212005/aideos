@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ensureEndCardVoice } from "../../endCard/voice";
 import { createExportJobs } from "../../exportJobs";
+import { testSwimRunner } from "../../filmCheck/testSwimRunner";
 import { acceptanceCheck, acceptanceCheckForFilm, hashFileOrNull } from "../../filmAcceptance/store";
 import { writeDescriptionCredits } from "../../masterAudio";
 import { REPO_ROOT } from "../../paths";
@@ -27,11 +28,12 @@ const exportJobs = createExportJobs();
 
 /** Kills a render still going when the dev server exits or is stopped. */
 export function stopExportsOnExit(): void {
-  process.on('exit', () => exportJobs.killAll());
+  process.on('exit', () => { exportJobs.killAll(); testSwimRunner().stopAll(); });
   // The render runs in its own process group, so Ctrl+C on the dev server never reaches it: stop it here.
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.once(signal, () => {
       exportJobs.killAll();
+      testSwimRunner().stopAll();
       process.kill(process.pid, signal);
     });
   }

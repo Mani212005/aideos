@@ -115,11 +115,14 @@ async function ocrPass(
     const rect = captionRectAt === null ? null : captionRectAt?.(t);
     const scheduledText = captionTextAt === null ? null : captionTextAt?.(t) ?? null;
     const region = captionRegion(video.width, video.height, rect);
+    const totalSamples = Math.max(1, Math.floor(video.durationSec / THRESHOLDS.captions.sampleEverySec));
     // Captions get their own pass over the caption region, so a card is read whatever the ground's tone.
     const job = ocrFrame(gray, video.width, video.height).then(async (words) => {
       const captionWords = region ? await ocrCaptionRegion(gray, video.width, video.height, region) : [];
       out.push(analyzeSample(words, gray, video.width, video.height, t, rect, captionWords, scheduledText));
-      if (index % 10 === 9) onProgress?.(`ocr ${out.length} samples`);
+      if (index % 4 === 3 || out.length === totalSamples) {
+        onProgress?.(`ocr ${out.length}/${totalSamples} @${t.toFixed(1)}s`);
+      }
     });
     const tracked = job.finally(() => inflight.delete(tracked));
     inflight.add(tracked);
