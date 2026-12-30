@@ -14,6 +14,7 @@ import { traceBus } from "../agentBridge/traceBus";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { readStoredReel, writeReelFilm } from "../reelCut/store";
 import { sha256Hex } from "../sha256";
+import { BLOBS_DIR_NAME, resolveStoredVersionFilePath, type StoredVersionFile } from "./storage";
 import {
   autoCheckpointFilm,
   buildVersionPreview,
@@ -615,40 +616,150 @@ describe("backend/filmVersions/store", () => {
     assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='before-crash'/>");
   });
 
-  it("refuses a damaged saved version with one flipped byte before touching the live film", async () => {
-    const slug = "damaged-version-film";
-    const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x11, svgText: "<svg id='v1'/>" });
+  it("refuses a damaged saved version with one flipped byte before touching the live film (both clone and shared blob storage)", async () => {
+    const cases: Array<{ label: string; forceBlob: boolean }> = [
+      { label: "native", forceBlob: false },
+      { label: "shared-blob", forceBlob: true },
+    ];
+
+    for (const c of cases) {
+      const slug = `damaged-version-${c.label}`;
+      const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x11, svgText: "<svg id='v1'/>" });
+      const deps: VersionStoreDeps = {
+        rebuildSvgSources: noopRebuildSvg,
+        storage: {
+          headroomBytes: 0,
+          ...(c.forceBlob
+            ? {
+                cloneFileForce: () => {
+                  const err = new Error("Operation not supported") as NodeJS.ErrnoException;
+                  err.code = "ENOTSUP";
+                  throw err;
+                },
+              }
+            : {}),
+        },
+      };
+      const v1 = await saveFilmVersion(slug, { ...deps, name: "Clean V1", kind: "named" });
+
+      // Move live film to V2 (with different WAV so the blob/clone belongs only to v1)
+      const cur = readStoredFilm(slug)!;
+      writeFilm(slug, { ...cur.film, title: "Untouched Live V2" }, { owner: true, baseRev: cur.rev });
+      fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), makeFakeWav(120 * 1024, 0x99));
+      fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='live-v2'/>");
+      const countBefore = listFilmVersions(slug, deps).versions.length;
+
+      // Resolve stored voiceover.wav path via meta.json (works for both files/ clones and versions/blobs/ dedup blobs)
+      const versionDir = path.join(pkgDir, "versions", v1.id);
+      const blobsDir = path.join(pkgDir, "versions", BLOBS_DIR_NAME);
+      const meta = JSON.parse(fs.readFileSync(path.join(versionDir, "meta.json"), "utf8")) as { files: StoredVersionFile[] };
+      const wavEntry = meta.files.find((f) => f.rel === "voiceover.wav");
+      assert.ok(wavEntry, `[${c.label}] voiceover.wav entry must exist in meta.json`);
+      if (c.forceBlob) assert.equal(wavEntry!.storage, "blob", "forced ENOTSUP case must store voiceover.wav as a shared blob");
+
+      const storedWav = resolveStoredVersionFilePath(versionDir, blobsDir, wavEntry!);
+      try {
+        fs.chmodSync(storedWav, 0o644);
+      } catch {
+        // Ignore on filesystems without POSIX chmod.
+      }
+      const bytes = fs.readFileSync(storedWav);
+      bytes[500] ^= 0x01;
+      fs.writeFileSync(storedWav, bytes);
+
+      await assert.rejects(
+        () => restoreFilmVersion(slug, v1.id, deps),
+        (err: unknown) =>
+          err instanceof FilmVersionError &&
+          err.code === "corrupt" &&
+          err.status === 409 &&
+          err.message.includes("damaged") &&
+          err.message.includes("voiceover.wav"),
+      );
+
+      // Zero bytes of the live film changed and no spurious safety checkpoint or journal was written
+      assert.equal(readStoredFilm(slug)!.film.title, "Untouched Live V2");
+      assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x99);
+      assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='live-v2'/>");
+      assert.equal(listFilmVersions(slug, deps).versions.length, countBefore);
+      assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")));
+    }
+  });
+
+  it("gives automatic safety versions flat names without nesting across repeated restores and undo", async () => {
+    const slug = "flat-auto-names";
+    writePackageFixture(tmpRoot, slug, { wavByte: 0x10, svgText: "<svg id='v1'/>" });
     const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
-    const v1 = await saveFilmVersion(slug, { ...deps, name: "Clean V1", kind: "named" });
+    const v1 = await saveFilmVersion(slug, { ...deps, name: "First cut", kind: "named" });
 
-    // Move live film to V2
-    const cur = readStoredFilm(slug)!;
-    writeFilm(slug, { ...cur.film, title: "Untouched Live V2" }, { owner: true, baseRev: cur.rev });
-    fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), makeFakeWav(120 * 1024, 0x99));
-    fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='live-v2'/>");
-    const countBefore = listFilmVersions(slug, deps).versions.length;
+    const r1 = await restoreFilmVersion(slug, v1.id, deps);
+    assert.match(r1.safetyVersion.name, /^Before going back, \d{2}:\d{2}$/);
 
-    // Flip ONE single byte in the stored voiceover.wav inside v1 (same file size!)
-    const storedWav = path.join(pkgDir, "versions", v1.id, "files", "voiceover.wav");
-    const bytes = fs.readFileSync(storedWav);
-    bytes[500] ^= 0x01;
-    fs.writeFileSync(storedWav, bytes);
+    const r2 = await restoreFilmVersion(slug, r1.safetyVersion.id, { ...deps, isUndo: true });
+    assert.match(r2.safetyVersion.name, /^Before undo, \d{2}:\d{2}$/);
 
-    await assert.rejects(
-      () => restoreFilmVersion(slug, v1.id, deps),
-      (err: unknown) =>
-        err instanceof FilmVersionError &&
-        err.code === "corrupt" &&
-        err.status === 409 &&
-        err.message.includes("damaged") &&
-        err.message.includes("voiceover.wav"),
-    );
+    const r3 = await restoreFilmVersion(slug, r2.safetyVersion.id, deps);
+    assert.match(r3.safetyVersion.name, /^Before going back, \d{2}:\d{2}$/);
+    assert.ok(!r3.safetyVersion.name.includes('"'), "automatic safety version names must never nest quotes");
+  });
 
-    // Zero bytes of the live film changed and no spurious safety checkpoint or journal was written
-    assert.equal(readStoredFilm(slug)!.film.title, "Untouched Live V2");
-    assert.equal(fs.readFileSync(path.join(pkgDir, "voiceover.wav"))[20], 0x99);
-    assert.equal(fs.readFileSync(path.join(pkgDir, "visuals", "mug.svg"), "utf8"), "<svg id='live-v2'/>");
-    assert.equal(listFilmVersions(slug, deps).versions.length, countBefore);
-    assert.ok(!fs.existsSync(path.join(pkgDir, "versions", ".restore-journal.json")));
+  it("reports a plain warning naming a good version and keeps listing without deleting anything when recovery safety copy is missing or damaged", async () => {
+    const modes: Array<"missing" | "damaged"> = ["missing", "damaged"];
+    for (const mode of modes) {
+      const slug = `broken-safety-${mode}`;
+      const pkgDir = writePackageFixture(tmpRoot, slug, { wavByte: 0x11, svgText: "<svg id='v1'/>" });
+      const deps: VersionStoreDeps = { rebuildSvgSources: noopRebuildSvg, storage: { headroomBytes: 0 } };
+      const goodV1 = await saveFilmVersion(slug, { ...deps, name: "Good V1", kind: "named" });
+
+      // Advance live film to V2 and simulate a crash halfway through restoring Good V1
+      const cur = readStoredFilm(slug)!;
+      writeFilm(slug, { ...cur.film, title: "Live V2" }, { owner: true, baseRev: cur.rev });
+      fs.writeFileSync(path.join(pkgDir, "visuals", "mug.svg"), "<svg id='v2'/>");
+
+      await assert.rejects(
+        () =>
+          restoreFilmVersion(slug, goodV1.id, {
+            ...deps,
+            simulateCrashWithoutRollback: true,
+            onHalfwayBeforeSwap: () => {
+              throw new Error("Simulated crash");
+            },
+          }),
+        /Simulated crash/,
+      );
+
+      const journalPath = path.join(pkgDir, "versions", ".restore-journal.json");
+      const journal = JSON.parse(fs.readFileSync(journalPath, "utf8")) as { safetyVersionId: string };
+      const safetyDir = path.join(pkgDir, "versions", journal.safetyVersionId);
+
+      if (mode === "missing") {
+        fs.rmSync(safetyDir, { recursive: true, force: true });
+      } else {
+        // Flip one byte in the safety copy's manifest so verifyVersionIntegrity fails
+        const manifestPath = path.join(safetyDir, "full-manifest.json");
+        const text = fs.readFileSync(manifestPath, "utf8");
+        fs.writeFileSync(manifestPath, text + " ");
+      }
+
+      // listFilmVersions MUST NOT throw, MUST NOT delete the journal or any version, and MUST name the good version
+      const listed = listFilmVersions(slug, deps);
+      assert.ok(listed.recoveredNotice, `[${mode}] must return a plain recovery notice`);
+      assert.ok(listed.recoveredNotice!.includes("half changed"), `[${mode}] notice must say the film may be half changed`);
+      assert.ok(listed.recoveredNotice!.includes("Good V1"), `[${mode}] notice must name a working saved version`);
+      assert.ok(fs.existsSync(journalPath), `[${mode}] journal must not be dropped silently`);
+      assert.ok(listed.versions.some((v) => v.id === goodV1.id), `[${mode}] Good V1 must still be in the list`);
+      if (mode === "damaged") {
+        assert.ok(fs.existsSync(safetyDir), "damaged safety copy must not be deleted");
+      }
+
+      // Calling listFilmVersions a second time keeps working and keeps telling the owner until resolved
+      const listedAgain = listFilmVersions(slug, deps);
+      assert.ok(listedAgain.recoveredNotice && listedAgain.recoveredNotice.includes("Good V1"));
+
+      // Owner picks the working saved version -> succeeds and clears the journal cleanly
+      await restoreFilmVersion(slug, goodV1.id, deps);
+      assert.ok(!fs.existsSync(journalPath), `[${mode}] journal cleared once a working version is restored`);
+      assert.equal(readStoredFilm(slug)!.film.title, "How Coffee Wakes You Up");
+    }
   });
 });

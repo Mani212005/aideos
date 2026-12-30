@@ -170,9 +170,10 @@ export function handleVersionsRoute(
     }
     void readBody(req)
       .then(async (body) => {
-        const raw = (body as { baseRev?: unknown } | null) ?? {};
+        const raw = (body as { baseRev?: unknown; isUndo?: unknown } | null) ?? {};
         const baseRev = typeof raw.baseRev === "string" ? raw.baseRev : undefined;
-        const receipt = await restoreFilmVersion(rawId, versionId, { ...deps, baseRev });
+        const isUndo = raw.isUndo === true;
+        const receipt = await restoreFilmVersion(rawId, versionId, { ...deps, baseRev, isUndo });
         const list = listFilmVersions(rawId, deps);
         sendJson(res, 200, { ok: true, ...receipt, versions: list.versions, disk: list.disk, suggestedName: list.suggestedName });
       })

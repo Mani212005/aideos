@@ -192,6 +192,8 @@ export interface SaveVersionOptions extends VersionStoreDeps {
 export interface RestoreVersionOptions extends VersionStoreDeps {
   /** When supplied, refuses if film.json changed on disk since the caller read it. */
   baseRev?: string | null;
+  /** True when this restore is undoing a prior restore, so the safety copy gets a flat "Before undo, HH:MM" name. */
+  isUndo?: boolean;
   /** Internal only: skip creating a safety checkpoint when recovering an interrupted restore. */
   skipSafetyCheckpoint?: boolean;
   /** Test hook invoked halfway through restoring files (after companion files are written, before film.json swap). */
@@ -586,6 +588,10 @@ function summarizeChangeFromPrevious(
   return parts.join("; ");
 }
 
+function formatClockHm(date: Date): string {
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 /** Builds a friendly prefilled name for the Save version input (time + short hint). */
 function suggestVersionName(slug: string, now: Date = new Date()): string {
   try {
@@ -593,16 +599,15 @@ function suggestVersionName(slug: string, now: Date = new Date()): string {
     const stored = readStoredFilm(slug);
     if (!stored) return "Saved version";
     const metas = readAllMetas(pkgDir);
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    if (metas.length === 0) return `First cut (${hh}:${mm})`;
+    const hm = formatClockHm(now);
+    if (metas.length === 0) return `First cut (${hm})`;
     const reel = readStoredReel(slug)?.film ?? null;
     const summary = summarizeChangeFromPrevious(pkgDir, stored.film, reel, metas[0]);
     if (summary && summary !== "No changes since previous version") {
       const shortSummary = summary.length > 34 ? `${summary.slice(0, 31).trimEnd()}...` : summary;
-      return `${hh}:${mm} - ${shortSummary}`;
+      return `${hm} - ${shortSummary}`;
     }
-    return `Saved at ${hh}:${mm}`;
+    return `Saved at ${hm}`;
   } catch {
     return "Saved version";
   }
@@ -1147,11 +1152,49 @@ function applyVersionToPackageUnlocked(
   return { film: parsedFilm, reelFilm: restoredReelFilm, rev: newRev, order, meta };
 }
 
+/** Finds a working saved version whose manifests and files pass full SHA-256 verification without deleting anything. */
+function findHealthySavedVersion(
+  pkgDir: string,
+  preferredId: string | null,
+  excludeIds: ReadonlySet<string>,
+): StoredVersionMeta | null {
+  const vDir = versionsDirOf(pkgDir);
+  const blobsDir = blobsDirOf(pkgDir);
+  const candidates: StoredVersionMeta[] = [];
+  if (preferredId && VERSION_ID_RE.test(preferredId) && !excludeIds.has(preferredId)) {
+    const preferred = readVersionMeta(path.join(vDir, preferredId));
+    if (preferred) candidates.push(preferred);
+  }
+  for (const meta of readAllMetas(pkgDir)) {
+    if (excludeIds.has(meta.id) || meta.id === preferredId) continue;
+    candidates.push(meta);
+  }
+  for (const meta of candidates) {
+    try {
+      verifyVersionIntegrity(path.join(vDir, meta.id), blobsDir, meta);
+      return meta;
+    } catch {
+      // Skip damaged candidate without deleting it.
+    }
+  }
+  return null;
+}
+
+function unrecoverableRestoreNotice(pkgDir: string, journal: RestoreJournal): string {
+  const good = findHealthySavedVersion(pkgDir, journal.targetVersionId, new Set([journal.safetyVersionId]));
+  if (good) {
+    return `An earlier restore stopped halfway and its safety copy could not be used, so your film may be half changed. Nothing was deleted. Choose a working saved version such as "${good.name}" to put your film back cleanly.`;
+  }
+  return "An earlier restore stopped halfway and its safety copy could not be used, so your film may be half changed. Nothing was deleted.";
+}
+
 /**
  * Checks for an interrupted restore (.restore-journal.json) and rolls the film back cleanly
  * to the intact automatic safety checkpoint taken before that restore started.
  * If the owner or an agent edited the film between the crash and recovery, saves those changes
  * first as a protected automatic version so no work is lost.
+ * If the safety copy is missing or damaged, never throws or deletes anything; returns a plain notice
+ * explaining the film may be half changed and naming a working saved version.
  */
 export function recoverInterruptedRestore(slug: string, deps: VersionStoreDeps = {}): string | null {
   if (!slug || !FILM_ID.test(slug)) return null;
@@ -1167,35 +1210,50 @@ export function recoverInterruptedRestore(slug: string, deps: VersionStoreDeps =
       return null;
     }
     const vDir = versionsDirOf(personalDir);
+    const blobsDir = blobsDirOf(personalDir);
     const safetyDir = path.join(vDir, journal.safetyVersionId);
     const safetyMeta = readVersionMeta(safetyDir);
-    if (!safetyMeta || !fs.existsSync(path.join(safetyDir, FULL_MANIFEST_FILE))) {
-      fs.rmSync(journalPathOf(personalDir), { force: true });
-      return null;
+    let safetyHealthy = false;
+    if (safetyMeta) {
+      try {
+        verifyVersionIntegrity(safetyDir, blobsDir, safetyMeta);
+        safetyHealthy = true;
+      } catch {
+        safetyHealthy = false;
+      }
     }
+    if (!safetyMeta || !safetyHealthy) {
+      // Keep the journal intact (never drop silently, never delete saved versions, never crash listFilmVersions).
+      return unrecoverableRestoreNotice(personalDir, journal);
+    }
+
     const targetMeta = VERSION_ID_RE.test(journal.targetVersionId)
       ? readVersionMeta(path.join(vDir, journal.targetVersionId))
       : null;
 
     let savedIntervening: FilmVersion | null = null;
-    if (liveDiffersFromBoth(slug, personalDir, safetyMeta, targetMeta)) {
-      savedIntervening = saveVersionUnlocked(slug, personalDir, {
-        name: "Saved before recovery (edited while closed)",
-        kind: "auto",
-        reason: "Edits found after an unfinished restore",
-        skipIfUnchanged: false,
-        allowDuringBusy: true,
-        protectedIds: new Set([journal.safetyVersionId, journal.targetVersionId]),
-        storage: deps.storage,
-      });
-    }
+    try {
+      if (liveDiffersFromBoth(slug, personalDir, safetyMeta, targetMeta)) {
+        savedIntervening = saveVersionUnlocked(slug, personalDir, {
+          name: "Saved before recovery (edited while closed)",
+          kind: "auto",
+          reason: "Edits found after an unfinished restore",
+          skipIfUnchanged: false,
+          allowDuringBusy: true,
+          protectedIds: new Set([journal.safetyVersionId, journal.targetVersionId]),
+          storage: deps.storage,
+        });
+      }
 
-    applyVersionToPackageUnlocked(slug, personalDir, journal.safetyVersionId, {
-      safetyVersionId: journal.safetyVersionId,
-      storage: deps.storage,
-      rebuildSvgSources: deps.rebuildSvgSources,
-      isRollback: true,
-    });
+      applyVersionToPackageUnlocked(slug, personalDir, journal.safetyVersionId, {
+        safetyVersionId: journal.safetyVersionId,
+        storage: deps.storage,
+        rebuildSvgSources: deps.rebuildSvgSources,
+        isRollback: true,
+      });
+    } catch {
+      return unrecoverableRestoreNotice(personalDir, journal);
+    }
     fs.rmSync(journalPathOf(personalDir), { force: true });
     traceBus.notifyVersionsChanged(slug, "recovered", journal.safetyVersionId);
     return savedIntervening
@@ -1328,12 +1386,16 @@ export async function restoreFilmVersion(
     }
 
     // Save automatic safety checkpoint FIRST so going back can always be undone and crash-recovered.
+    // Keep the name flat ("Before going back, HH:MM" / "Before undo, HH:MM") so repeated restores never nest quotes.
+    const nowHm = formatClockHm(new Date());
+    const safetyName = options.isUndo ? `Before undo, ${nowHm}` : `Before going back, ${nowHm}`;
+    const safetyReason = options.isUndo ? "Before undoing going back" : `Before going back to ${targetMeta.name}`;
     let safetyVersion: FilmVersion;
     try {
       safetyVersion = saveVersionUnlocked(slug, pkgDir, {
-        name: `Before "${targetMeta.name}"`,
+        name: safetyName,
         kind: "auto",
-        reason: `Before going back to ${targetMeta.name}`,
+        reason: safetyReason,
         skipIfUnchanged: false,
         allowDuringBusy: true,
         protectedIds: new Set([versionId]),
