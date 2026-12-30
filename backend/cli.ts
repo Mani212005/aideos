@@ -446,6 +446,7 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
   { id: "channel", commands: ["channel"], load: async () => (await import("./channels/cli")).registerChannelCommands },
   { id: "youtube", commands: ["youtube"], load: async () => (await import("./youtube/cli")).registerYoutubeCommands },
   { id: "approval", commands: ["approval"], load: async () => (await import("./filmApproval/cli")).registerFilmApprovalCommands },
+  { id: "trash", commands: ["delete", "restore", "deleted"], load: async () => (await import("./pipeline/filmTrashCli")).registerFilmTrashCommands },
   { id: "toolbox", commands: ["toolbox"], load: async () => (await import("./toolbox/cli")).registerToolboxCommand },
   { id: "vision", commands: ["vision"], load: async () => (await import("./vision/cli")).registerVisionCommand },
 ];

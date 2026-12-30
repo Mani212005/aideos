@@ -17,10 +17,22 @@ function linkedFilm(): string | null {
 }
 
 /** Puts the open film in the address, so the address can be kept, reloaded or sent. The lens after the # stays. */
-function linkFilm(id: string): void {
+function linkFilm(id: string | null): void {
   const url = new URL(window.location.href);
-  url.searchParams.set("film", id);
+  if (id) url.searchParams.set("film", id);
+  else url.searchParams.delete("film");
   window.history.replaceState(null, "", url);
+}
+
+// Clears the remembered active film from browser storage when it matches `id` (or unconditionally when `id` is omitted).
+function forgetLocalActiveFilm(id?: string): void {
+  try {
+    if (!id || localStorage.getItem("aideos_active_film_id") === id) {
+      localStorage.removeItem("aideos_active_film_id");
+    }
+  } catch (error) {
+    console.warn("[Studio] Could not clear the remembered film in this browser", error);
+  }
 }
 
 // The pointer is a convenience. A failed update must not discard a successfully opened project.
@@ -45,6 +57,7 @@ async function rememberActiveFilm(id: string, readOnly: boolean): Promise<void> 
 }
 
 interface UseFilmLoaderInput {
+  initialFilm: Film;
   knownFilmIds: string[];
   readOnly: boolean;
   filmRef: RefObject<Film>;
@@ -52,10 +65,12 @@ interface UseFilmLoaderInput {
   writeHistory: (entries: HistoryEntry[]) => void;
   settleBeforeLeaving: () => Promise<boolean>;
   notify: NotifyFn;
+  onActiveFilmRemoved?: (deletedId: string, replacement: Film | null) => void;
 }
 
-/** Owns the project list, initial film restore on mount, film switching and new-film registration. */
+/** Owns the project list, initial film restore on mount, film switching, new-film registration and live deletion/restoration sync. */
 export function useFilmLoader({
+  initialFilm,
   knownFilmIds,
   readOnly,
   filmRef,
@@ -63,9 +78,12 @@ export function useFilmLoader({
   writeHistory,
   settleBeforeLeaving,
   notify,
+  onActiveFilmRemoved,
 }: UseFilmLoaderInput) {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const loadSeq = useRef(0);
+  const onActiveFilmRemovedRef = useRef(onActiveFilmRemoved);
+  onActiveFilmRemovedRef.current = onActiveFilmRemoved;
 
   /** Make the open film another writer's film (project switch or registration): history restarts, the machine is told the revision. */
   const openFilmState = useCallback(
@@ -118,13 +136,55 @@ export function useFilmLoader({
   /** Add a newly created project to the switcher and open it. */
   const registerFilm = useCallback(
     async (next: Film): Promise<boolean> => {
-      setFilmIds((prev) => Array.from(new Set([next.id, ...prev])));
-      if (!(await settleBeforeLeaving())) return false;
+      setFilmIds((prev) => Array.from(new Set([next.id, ...prev])).sort());
+      if (filmRef.current !== initialFilm && !(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(next.id, next))) return false;
       await rememberActiveFilm(next.id, readOnly);
       return true;
     },
-    [loadFilm, readOnly, settleBeforeLeaving],
+    [filmRef, initialFilm, loadFilm, readOnly, settleBeforeLeaving],
+  );
+
+  /** Applies an authoritative film list after a delete, restore or reconnect, switching away cleanly if the open film disappeared. */
+  const syncFilmList = useCallback(
+    async (nextIds: string[], opts: { deletedId?: string; restoredId?: string } = {}): Promise<void> => {
+      setFilmIds(nextIds);
+      const { deletedId, restoredId } = opts;
+      if (deletedId) {
+        forgetLocalActiveFilm(deletedId);
+        if (linkedFilm() === deletedId) linkFilm(nextIds[0] ?? null);
+      }
+
+      const current = filmRef.current;
+      const currentMissing = current !== initialFilm && !nextIds.includes(current.id);
+      const needOpenFromEmpty = current === initialFilm && nextIds.length > 0;
+
+      if (currentMissing) {
+        const goneId = current.id;
+        forgetLocalActiveFilm(goneId);
+        const fallbackId = nextIds[0] ?? null;
+        if (fallbackId) {
+          const opened = await loadFilm(fallbackId, null);
+          if (opened) {
+            if (linkedFilm() === goneId) linkFilm(fallbackId);
+            onActiveFilmRemovedRef.current?.(goneId, filmRef.current);
+            return;
+          }
+        }
+        const seq = ++loadSeq.current;
+        dispatchSync({ type: "load_started", seq });
+        openFilmState(initialFilm, null, 0, seq);
+        linkFilm(null);
+        onActiveFilmRemovedRef.current?.(goneId, null);
+        return;
+      }
+
+      if (needOpenFromEmpty) {
+        const targetId = restoredId && nextIds.includes(restoredId) ? restoredId : nextIds[0];
+        await loadFilm(targetId, null);
+      }
+    },
+    [dispatchSync, filmRef, initialFilm, loadFilm, openFilmState],
   );
 
   // Restore the project list and the last active project on mount.
@@ -138,8 +198,15 @@ export function useFilmLoader({
         const res = await fetch("/api/films");
         if (!res.ok) throw new Error(`Film list request failed (${res.status})`);
         const ids = (await res.json()) as string[];
-        if (!live || !Array.isArray(ids) || ids.length === 0) return;
+        if (!live || !Array.isArray(ids)) return;
         setFilmIds(ids);
+
+        if (ids.length === 0) {
+          forgetLocalActiveFilm();
+          if (linkedFilm()) linkFilm(null);
+          opened = openFilmState(initialFilm, null, 0, seq);
+          return;
+        }
 
         // A link to one film wins over the film that was open last.
         let activeId = linkedFilm();
@@ -188,7 +255,7 @@ export function useFilmLoader({
     return () => {
       live = false;
     };
-  }, [dispatchSync, notify, openFilmState]);
+  }, [dispatchSync, initialFilm, notify, openFilmState]);
 
-  return { filmIds, selectFilm, registerFilm };
+  return { filmIds, selectFilm, registerFilm, syncFilmList };
 }
