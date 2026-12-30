@@ -11,7 +11,7 @@ export function canvasEffectProblem(film: {
   direction?: FilmDirection; production?: ProductionControls; cinema?: { manifest?: unknown; reelManifest?: unknown };
 }, effects: unknown, roll: boolean): string | undefined {
   if (filmDirection(film) !== "cinema" && !film.cinema?.manifest && !film.cinema?.reelManifest) return;
-  if (effects || roll) return "Cinema draws its own manifest. Use canvas direction for stage effects and camera roll.";
+  if (effects || roll) return "Cinema draws its own manifest. Use canvas direction for stage effects, camera cuts and camera roll.";
 }
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */

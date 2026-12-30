@@ -33,8 +33,7 @@ half4 main(float2 xy) {
         float2 face = v * float2(1.0, c) / max(0.00001, c - 0.68*v.x*sin(theta));
         float edge = max(abs(face.x), abs(face.y));
         float2 uv = param.y > 0.5 ? face.yx : face;
-        half4 back = side(0.5 + p*0.45);
-        back.rgb *= 0.28;
+        half4 back = half4(0.048, 0.054, 0.068, 1.0);
         half4 front = side(0.5 + uv);
         front.rgb *= 0.65 + 0.35*c;
         return mix(front, back, smoothstep(0.498, 0.501, edge));
