@@ -29,6 +29,7 @@ import { checkClaims } from "./claims";
 import { checkCinema } from "./cinema";
 import { checkCues } from "./cues";
 import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
+import { emitters, particles, transitions } from "./effects";
 import { grids, stage } from "./stage";
 import { raster, rasterCells, checkRaster } from "./raster";
 import { windows } from "./cuts";
@@ -38,6 +39,7 @@ import { cells, checkTitles, rowHeight, titleBatch } from "./titles";
 interface Picture {
   key: string;
   grid?: typeof grids[number];
+  transition?: typeof transitions[number];
   design?: boolean;
   slug: string;
   change: (film: Film, on: boolean) => void;
@@ -109,7 +111,19 @@ const gridPictures: Picture[] = [false, true].flatMap(design => grids.map(grid =
   frame: () => 28,
 })));
 
+const effects: Picture[] = [false, true].flatMap(design => {
+  const prefix = design ? "design.effects" : "film.effects";
+  const common = { design, slug: "code-cards", frame: () => 40 };
+  return [
+    { ...common, key: prefix + ".particles", change: particles },
+    ...transitions.map(transition => ({
+      ...common, key: prefix + ".transition." + transition.field, change: transition.change, transition,
+    })),
+  ];
+});
+
 const pictures: Picture[] = [
+  ...effects,
   ...stagePictures, ...gridPictures,
   { key: "film.scene.props[].animation", slug: "code-cards", change: raster, frame: () => 28 },
   {
@@ -213,7 +227,9 @@ async function main() {
         const film = readFilm(slug)!;
         const ir = emitFilmIr(film, "long").ir;
         report.emitted(ir);
-        if (proof.change === raster) checkRaster(ir, on);
+        if (proof.transition) proof.transition.check(ir, on);
+        else if (proof.change === particles) assert.deepEqual(ir.particles, emitters.map(e => on ? e.after : e.before), key);
+        else if (proof.change === raster) checkRaster(ir, on);
         else if (proof.grid) {
           const node = ir.stage.find(n => n.kind === "stage3d");
           assert(node?.kind === "stage3d", key);
@@ -275,6 +291,17 @@ async function main() {
           fields.add(key + "[]." + name.split(/[.=]/)[0]);
         }
         for (const field of fields) report.proved(field);
+      }
+      if (proof.transition) {
+        if (proof.transition.field === "kind") report.proved(key.slice(0, -5));
+        for (const value of proof.transition.choices) report.proved(key + "=" + JSON.stringify(value));
+      }
+      if (proof.change === particles) {
+        for (const { column, row, field } of emitters) {
+          const name = key + "[]." + field;
+          checkRegion(pair[0][0], pair[1][0], column * 80, row * 60, 80, 60, name);
+          report.proved(name);
+        }
       }
       if (proof.change === raster) {
         for (const cell of rasterCells) {
