@@ -22,6 +22,7 @@ import type { RenderIr } from "../renderIr/schema";
 import { createRenderJob } from "../renderJob";
 
 import { checkLocks, placements, sizes } from "./captions";
+import { checkArtwork } from "./artwork";
 import { checkBeatReport } from "./beatReport";
 import { checkUndo } from "./undo";
 import { initChannelProfile } from "../channels/store";
@@ -219,7 +220,9 @@ async function main() {
     if (preview) report.checkCompatibility(root);
     else console.log("IR diagnostic only. Drawing and compatibility remain unproved.");
     report.checkFixtures(root);
-    const failures = checkTrackTails();
+    const failures: Error[] = [];
+    for (const field of checkArtwork(failures)) report.proved(field);
+    failures.push(...checkTrackTails());
     for (const key of [...checkRules(), ...checkLocks(), ...checkUndo(root), ...await checkBeatReport(), ...checkCues(root), ...await checkClaims()]) report.proved(key);
     if (preview) for (const key of await checkCinema(root)) report.proved(key);
     for (const proof of pictures) {
