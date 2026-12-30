@@ -70,7 +70,6 @@ impl View {
     }
 
     /// The world (x, y) a frame pixel position shows: the inverse of `project`.
-    #[cfg(feature = "wgpu-stage")]
     pub(super) fn unproject(&self, px: f64, py: f64) -> (f64, f64) {
         let (u, v) = (
             (px - self.half_width) / self.zoom_fit,
@@ -141,12 +140,10 @@ pub(crate) struct Prepared {
     /// Unit world-space vertex normals per drawable (empty unless the drawable is toon shaded).
     pub normals: Vec<Vec<f32>>,
     /// The lit look's inputs, for a lit stage.
-    #[cfg(feature = "wgpu-stage")]
     pub lit: Option<LitInputs>,
 }
 
 /// What the lit look reads from a frame beyond the triangles.
-#[cfg(feature = "wgpu-stage")]
 pub(crate) struct LitInputs {
     /// World positions (x, y, z per vertex) of every vertex of each drawable drawn in the cel look; empty for the others.
     pub world: Vec<Vec<f32>>,
@@ -186,7 +183,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
     // The opaque draws in three's order: ascending creation id of the material in use (the dots paper, the edge line material or the cel material).
     let mut draws: Vec<Draw> = Vec::with_capacity(scene.drawables.len());
     let mut dotted: Vec<bool> = Vec::with_capacity(scene.drawables.len());
-    #[cfg(feature = "wgpu-stage")]
     let mut lit_world: Option<Vec<Vec<f32>>> = scene
         .lit
         .as_ref()
@@ -234,7 +230,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
         let count = part.positions.len() / 3;
         // Vertex stage: local position (pushed along the normal for ink), world position, screen position.
         projected.clear();
-        #[cfg(feature = "wgpu-stage")]
         let mut world_positions = match (&lit_world, draw.look) {
             (Some(_), Look::Cel) => Some(Vec::with_capacity(count * 3)),
             _ => None,
@@ -251,7 +246,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
                 }
             }
             let wp = world_vertex(m, p);
-            #[cfg(feature = "wgpu-stage")]
             if let Some(w) = world_positions.as_mut() {
                 w.extend_from_slice(&wp);
             }
@@ -259,7 +253,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
             let depth = window_depth(&camera, f64::from(wp[2]));
             projected.push(project_fixed(sx, sy, depth));
         }
-        #[cfg(feature = "wgpu-stage")]
         if let (Some(all), Some(w)) = (lit_world.as_mut(), world_positions) {
             all[draw.drawable] = w;
         }
@@ -304,7 +297,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
         }
     }
     let sprites = prepare_sprites(scene, world, view, &camera, &dotted);
-    #[cfg(feature = "wgpu-stage")]
     let lit = lit_world.map(|world| {
         let (w, h) = (f64::from(view.width), f64::from(view.height));
         let corner = |x: f64, y: f64| {
@@ -325,7 +317,6 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
         tris,
         sprites,
         normals,
-        #[cfg(feature = "wgpu-stage")]
         lit,
     }
 }
