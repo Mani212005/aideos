@@ -17,6 +17,7 @@ import { filmMark } from "../filmCheck/studioCheck";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
+import { DISK_FULL_MESSAGE, isDiskFullError, saysRecorded, type RecordedAnswerOutcome } from "./recordedIntent";
 import { recordingsNote, refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
@@ -61,6 +62,8 @@ export interface TeamRunnerDeps {
   busyWith: (film: string) => string | null;
   prompt: (film: string, work: Work) => string;
   checkFilm: typeof checkFilm;
+  /** Attaches the newest usable recording when the owner says in chat that they recorded it. */
+  useRecording?: (film: string) => Promise<RecordedAnswerOutcome>;
   tmpDir?: string;
   lookAgainMs?: number;
   changeWaitMs?: number;
@@ -167,7 +170,13 @@ export class TeamRunner {
   }
 
   /** Gives a job to the seat the owner chose for it. Refused in a sentence when that maker cannot work or somebody else works on the film. */
-  async start(film: string, job: Job, what: string, by?: string): Promise<Work> {
+  async start(
+    film: string,
+    job: Job,
+    what: string,
+    by?: string,
+    useRecording?: (film: string) => Promise<RecordedAnswerOutcome>,
+  ): Promise<Work> {
     const tasks = this.of(film);
     if (!this.deps.toolsUrl("")) throw new TeamRefusal(409, "The Studio is still starting. Try again in a moment.");
     const seat = this.deps.teams.read(film).team[job];
@@ -175,6 +184,15 @@ export class TeamRunner {
     if (refused) throw new TeamRefusal(409, refused.message);
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
+    // If the owner starts a wish saying they already recorded the film and a usable take exists, attach it first so the team never asks for it again.
+    const attach = useRecording ?? this.deps.useRecording;
+    if (job === "orchestrator" && !by && saysRecorded(what) && attach) {
+      const stop = scriptStop(film);
+      if (stop.needs !== "nothing" && stop.takes?.length) {
+        const outcome = await attach(film);
+        if (outcome.status === "disk_full") throw new TeamRefusal(507, outcome.message);
+      }
+    }
     const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}) };
     tasks.push({ film, work, seen: new Map() });
     this.changed(film);
@@ -237,6 +255,64 @@ export class TeamRunner {
     delete task.mayStay;
     task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
     this.goOn(task);
+    return { ...task.work };
+  }
+
+  /**
+   * Answers work waiting on the owner. When the work waits on a recording and the owner says in chat that they recorded it,
+   * automatically uses a usable take (newest first) and advances the team instead of repeating the same question.
+   */
+  async answerWithRecording(
+    film: string,
+    id: string,
+    text: string,
+    useRecording?: (film: string) => Promise<RecordedAnswerOutcome>,
+  ): Promise<Work> {
+    const task = this.of(film).find((one) => one.work.id === id);
+    if (!task) throw new TeamRefusal(404, "There is no such work in this film.");
+    if (task.work.state !== "needs_you") throw new TeamRefusal(409, "This work is not waiting for an answer.");
+    const attach = useRecording ?? this.deps.useRecording;
+    if (!task.work.script || !saysRecorded(text) || !attach) {
+      return this.answer(film, id, text);
+    }
+    // If the film already has its voice attached, accept immediately.
+    const before = scriptStop(film);
+    if (before.needs === "nothing") {
+      task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
+      return this.agree(film, id, before.rev);
+    }
+    const outcome = await attach(film);
+    if (outcome.status === "disk_full") {
+      throw new TeamRefusal(507, outcome.message);
+    }
+    task.work.said = [...(task.work.said ?? []), { at: new Date().toISOString(), text }];
+    if (outcome.status === "attached") {
+      const now = scriptStop(film);
+      if (now.needs === "nothing") {
+        task.next = [task.next, "The owner confirmed their recording and it is now attached to the film. Keep their spoken words exactly as written and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
+        return this.agree(film, id, now.rev);
+      }
+      task.work.script = now;
+      task.work.result = "Attached your latest recording, but some lines still need your voice before the team can go on.";
+      task.work.question = now.lines?.length
+        ? `Your latest recording is attached, and these lines still need your voice: ${now.lines.slice(0, 3).map((l) => `"${l}"`).join(", ")}.`
+        : "Your latest recording is attached, and some lines still need your voice on the Script page.";
+      this.changed(film);
+      return { ...task.work };
+    }
+    task.work.script = scriptStop(film);
+    if (outcome.status === "missing_lines") {
+      task.work.result = outcome.message;
+      task.work.question = outcome.message;
+    } else if (outcome.status === "needs_action") {
+      task.work.result = outcome.message;
+      task.work.question = outcome.message;
+    } else {
+      const noTakeMsg = "No finished recording was found for this film yet. Record your voice on the Script page and click Use.";
+      task.work.result = noTakeMsg;
+      task.work.question = noTakeMsg;
+    }
+    this.changed(film);
     return { ...task.work };
   }
 
@@ -660,7 +736,7 @@ export class TeamRunner {
     try {
       if (!signal.aborted) settle = await this.work(task, signal);
     } catch (error) {
-      settle = () => this.end(task, "failed", error instanceof Error ? error.message : String(error));
+      settle = () => this.end(task, "failed", isDiskFullError(error) ? DISK_FULL_MESSAGE : error instanceof Error ? error.message : String(error));
     } finally {
       task.checking?.stop.abort();
       await task.checking?.over;
