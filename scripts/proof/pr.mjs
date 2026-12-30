@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
+import { publicChanges } from "./definitions.mjs";
 import { isJourneysSkippable } from "../ciChanges.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -37,7 +38,7 @@ function inspect(bytes, head, base = "origin/main") {
   }
   const recorded = info.format?.tags?.comment;
   if (!currentRecording(recorded, head, base)) throw Error("Record again from the current head " + head);
-  console.log("Verified " + video.duration + "s recorded at " + recorded + " SHA256 " + digest(bytes));
+  console.log("Verified " + video.duration + "s recorded at " + recorded + "\nSHA256 " + digest(bytes));
 }
 
 // Retry transient transfer failures only. The local recording is always read-only.
@@ -73,7 +74,8 @@ async function upload(bytes, head) {
 async function verifyVideo(body, head, base) {
   const id = body.match(/^https:\/\/github\.com\/user-attachments\/assets\/([a-f0-9-]{36})\r?$/m)?.[1];
   const hash = body.match(/^SHA256 ([a-f0-9]{64})\r?$/m)?.[1];
-  if (!id || !hash) throw Error("Include the bare GitHub video URL and SHA256 from the PR opener.");
+  if (!id) throw Error("Put the bare GitHub attachment URL on its own line.");
+  if (!hash) throw Error("Missing SHA256. Run node scripts/proof/pr.mjs inspect out/proof.mp4 on the original MP4 and paste its SHA256 <digest> line below the URL. If the file is unavailable, unstamped or stale, record again using docs/PR_PROOF.md and replace the video block with the output of node scripts/proof/pr.mjs attach out/proof.mp4.");
   const html = execFileSync("gh", ["api", "/markdown", "--input", "-"], {
     input: JSON.stringify({ text: body, mode: "gfm", context: repo() }), encoding: "utf8",
   });
@@ -96,24 +98,26 @@ function automatic(files, author) {
     || (bot && /^(?:editor\/)?package(?:-lock)?\.json$|^native\/(?:[^/]+\/)?Cargo\.(toml|lock)$/.test(file)));
 }
 
-// Treat unknown changes to a public definition as visible, including removals and both sides of renames.
-function publicDefinition(file, range) {
-  if (/\.(test|journey|live)\.tsx?$/.test(file)) return false;
-  if (/^(bin\/|editor\/(src|front)\/|backend\/mcp\/|src\/dl\/|backend\/(designSpec\/spec|renderArgs|aideosConfig|editPlanner\/schema|channels\/rules)\.|aideos\.config\.json)/.test(file)
-    || /\/(schema|cli|commands)\.ts$|\.cards\.ts$/.test(file)) return true;
-  if (!/\.[cm]?[jt]sx?$/.test(file)) return false;
-  const patch = git("diff", "--no-renames", "-U0", range, "--", file);
-  return /^[+-].*(?:\.(?:command|option|requiredOption|addOption|registerTool|tool|choices|default)\s*\(|\bz\.\w+\s*\(|\binputSchema\s*:|\bon(?:Click|Change|Submit)=)/m.test(patch);
-}
-
 async function check(body, base, head, author) {
   const range = sha(base) + "..." + head;
   const files = changed(range);
   if (!files.length) throw Error("No changed files to verify.");
   if (automatic(files, author)) return console.log("Documentation, CI or dependency bot change verified from git.");
   if (/^https:\/\/github\.com\/user-attachments\/assets\//m.test(body)) return verifyVideo(body, head, base);
-  const visible = files.find(file => publicDefinition(file, range));
-  if (visible) throw Error("Video required for public changes in " + visible);
+  const { added, removed } = publicChanges(git, range);
+  if (added.length) throw Error("Video required for new or changed " + added.slice(0, 4).join(", "));
+  if (removed.length) {
+    console.log("Removed: " + removed.join(", "));
+    const claim = body.match(/^Proof: removal - (.+)$/m)?.[1]?.toLowerCase();
+    const named = name => {
+      const label = name.slice(name.indexOf(" ") + 1).split(".").pop().toLowerCase();
+      return new RegExp("(?<![\\w-])" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])").test(claim);
+    };
+    if (!claim || !removed.every(named)) {
+      throw Error("Video required unless a Proof: removal - ... line names each removed definition.");
+    }
+    return;
+  }
   if (/^Proof: speed - .+\d+(?:\.\d+)?\s*(?:ms|s|fps) to \d+(?:\.\d+)?\s*(?:ms|s|fps)\b/m.test(body)
     || /^Proof: bug - before .+ after .+/m.test(body)
     || /^Proof: invisible - .+/m.test(body) && /^Evidence: \S.+/m.test(body)) return console.log("Checked evidence category against changed definitions.");

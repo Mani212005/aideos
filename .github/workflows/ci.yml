@@ -108,13 +108,13 @@ jobs:
         uses: ./.github/actions/setup-apt
         with:
           packages: ffmpeg
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
       - name: Verify PR proof
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/proof/pr.mjs ci
-      - name: Install dependencies
-        uses: ./.github/actions/install-dependencies
       - name: Static checks
         run: |
           if [ "$AIDEOS_TOOLCHAIN" = npm ]; then

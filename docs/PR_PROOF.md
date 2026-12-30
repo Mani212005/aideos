@@ -21,4 +21,8 @@ Proof: invisible - moved a private helper
 Evidence: exported frame hashes match on the code-cards fixture
 ```
 
+For a removal alone, use `Proof: removal - Play` with the removed names printed by the check. Additions and changed definitions still need a video. The check compares declarations across the whole diff, so moving an unchanged control between files can use an invisible claim.
+
+If a video predates the check, run `node scripts/proof/pr.mjs inspect out/proof.mp4` on its original file. Paste the printed `SHA256` line below the bare attachment URL. If the recording is unavailable or fails inspection, record again and replace the video block using `attach`.
+
 Documentation-only, CI-only and dependency-bot dependency updates need no claim. Check locally with `node scripts/proof/pr.mjs check body.md` against origin/main.
