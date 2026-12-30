@@ -4,11 +4,17 @@
  * Used by: editor/src/components/paper/PaperPage.tsx.
  */
 
+import { useEffect, useState } from "react";
 import { Loader2, Sparkles, Upload, Volume2, X } from "lucide-react";
 import type { AudioInputDevice } from "../useBoothMicrophone";
 import type { TrackingMode } from "../useBoothVoiceFollowing";
 import type { FollowStatus } from "../../utils/followVoice";
+import { getEarCheck, setEarCheck } from "../../state/panelRequests";
 import { Button } from "../ui";
+
+interface EarCheckReply {
+  earCheck: { allowed: boolean; notice: string };
+}
 
 interface VoiceGroupOption {
   label: string;
@@ -94,6 +100,25 @@ export function PaperSettingsPopover({
   onSpeakScript,
   onClose,
 }: PaperSettingsPopoverProps) {
+  const [earCheck, setEarCheckState] = useState<{ allowed: boolean; notice: string } | null>(null);
+  const [savingEarCheck, setSavingEarCheck] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getEarCheck<EarCheckReply>()
+      .then((body) => { if (active) setEarCheckState(body.earCheck); })
+      .catch(() => { /* Keep default off display when Studio server is unavailable. */ });
+    return () => { active = false; };
+  }, []);
+
+  const toggleEarCheck = (allowed: boolean) => {
+    setSavingEarCheck(true);
+    void setEarCheck<EarCheckReply>(allowed)
+      .then((body) => setEarCheckState(body.earCheck))
+      .catch(() => {})
+      .finally(() => setSavingEarCheck(false));
+  };
+
   return (
     <aside
       className="pp-pop"
@@ -206,6 +231,26 @@ export function PaperSettingsPopover({
           onChange={(e) => onRoomNoiseMode(e.target.checked ? "busy" : "quiet")}
         />
       </label>
+
+      {!readOnly && (
+        <>
+          <label className="pp-setting">
+            <span>Ear-check on cuts</span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="pp-switch"
+              data-testid="pp-ear-check-switch"
+              disabled={!earCheck || savingEarCheck}
+              checked={earCheck?.allowed ?? false}
+              onChange={(e) => toggleEarCheck(e.target.checked)}
+            />
+          </label>
+          <p className="pp-tip mb-2">
+            {earCheck?.notice ?? "Off until you turn it on. Short pieces of your voice around each cut leave this computer only when on."}
+          </p>
+        </>
+      )}
 
       {!readOnly && (
         <div className="mt-1.5 flex flex-wrap gap-2">

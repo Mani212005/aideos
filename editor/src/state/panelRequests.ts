@@ -16,6 +16,16 @@ export function setAssetPreviews<T>(allowed: boolean): Promise<T> {
   return send<T>("/api/assets/previews", jsonInit("POST", { allowed }), "The switch could not be saved.");
 }
 
+/** Reads the dedicated switch for ear-checking voice cuts. */
+export function getEarCheck<T>(): Promise<T> {
+  return send<T>("/api/voice-booth/ear-check", undefined, "The ear-check setting could not be loaded.");
+}
+
+/** Turns the dedicated ear-check switch on or off. */
+export function setEarCheck<T>(allowed: boolean): Promise<T> {
+  return send<T>("/api/voice-booth/ear-check", jsonInit("POST", { allowed }), "The ear-check switch could not be saved.");
+}
+
 /** Adds one clip to the film. */
 export async function uploadAsset(filmId: string, file: File): Promise<void> {
   await send(`/api/assets/upload?film=${encodeURIComponent(filmId)}&filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file }, `${file.name} could not be added.`);

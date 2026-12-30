@@ -16,6 +16,7 @@ import { CLEANUP_STEPS, type CleanupStep, type TrimReport } from "./trimPlan";
 import type { CleanlinessMetrics } from "./voiceContinuity";
 import { filmLines } from "./filmLines";
 import { VOICE_CLEANUP_TIMEOUT_MS, type VoiceBoothCleanup, type VoiceBoothProcessMetrics, type VoiceBoothProcessResult } from "./boothTypes";
+import { runEarCheck, type EarCheckReport } from "./earCheck";
 import { isSafeId } from "../../studioRequest";
 import { teamRunner } from "../../team/studioTeam";
 import { resolvePackageDir } from "../../videoPackageLoader";
@@ -35,7 +36,7 @@ async function measureAudioLoudness(wavPath: string): Promise<{ integratedLufs: 
 }
 
 // Describes in plain sentences what the cleanup really ran, including what is missing on this machine.
-function cleanupSteps(report: TrimReport): string[] {
+function cleanupSteps(report: TrimReport, earCheck?: EarCheckReport): string[] {
   const steps: string[] = [];
   const continuity = report.continuity;
   if (continuity) {
@@ -78,11 +79,22 @@ function cleanupSteps(report: TrimReport): string[] {
     steps.push("Evened out loud words with light downward compression.");
   }
   steps.push("Mastered at constant gain with a true-peak limiter; no compressor makeup gain lifts quiet sounds.");
+  if (earCheck) {
+    if (earCheck.status === "checked") {
+      steps.push(
+        earCheck.flaggedCount === 0
+          ? `Checked ${earCheck.verdicts.length} cut(s) by ear: all sounded clean.`
+          : `Checked ${earCheck.verdicts.length} cut(s) by ear: ${earCheck.flaggedCount} need your ear.`,
+      );
+    } else if (earCheck.status === "unavailable") {
+      steps.push(`Could not check cuts by ear (${earCheck.reason ?? "unavailable"}); nothing was assumed clean.`);
+    }
+  }
   return steps;
 }
 
 // Builds the truthful cleanup record from the shared cleanup report.
-function cleanupRecord(report: TrimReport): VoiceBoothCleanup {
+function cleanupRecord(report: TrimReport, earCheck?: EarCheckReport): VoiceBoothCleanup {
   const neural = report.polishBackend === "mps" || report.polishBackend === "cpu";
   const cuts = Math.max(0, report.keptSegments.length - 1);
   return {
@@ -102,7 +114,8 @@ function cleanupRecord(report: TrimReport): VoiceBoothCleanup {
     digitalGapsFilled: report.continuity?.digitalGapsFilled ?? 0,
     roomToneFilledSec: report.continuity?.roomToneFilledSec ?? 0,
     keptTiming: report.keptTiming === true,
-    steps: cleanupSteps(report),
+    ...(earCheck ? { earCheck } : {}),
+    steps: cleanupSteps(report, earCheck),
   };
 }
 
@@ -161,6 +174,7 @@ async function cleanTake(opts: {
     fs.rmSync(masterWavPath, { force: true });
     throw err;
   });
+  const earCheck = await runEarCheck(masterWavPath, report.keptSegments);
   const metrics: VoiceBoothProcessMetrics = {
     rawDurationSec,
     masterDurationSec,
@@ -168,7 +182,7 @@ async function cleanTake(opts: {
     roomNoiseMode: opts.roomNoiseMode,
     integratedLufs: loudness.integratedLufs,
     truePeakDbtp: loudness.truePeakDbtp,
-    cleanup: cleanupRecord(report),
+    cleanup: cleanupRecord(report, earCheck),
     measured: result.measured,
   };
   await fs.promises.writeFile(

@@ -16,6 +16,7 @@ import { recogniseInBackground, setRecognitionAside } from "../audio/voiceBooth/
 import { allLinesToRecord, shortLines } from "../audio/voiceBooth/filmLines";
 import { VoiceBoothNarrationNotFoundError, cleanFilmNarration, cleaningNow, processVoiceBoothTake, restoreRestart, takeFolder } from "../audio/voiceBooth/cleanTake";
 import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSaid } from "../audio/voiceBooth/attachTake";
+import { EAR_CHECK_NOTICE, readEarCheckSetting, writeEarCheckSetting } from "../audio/voiceBooth/earCheckSetting";
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import { teamRunner } from "../team/studioTeam";
@@ -87,6 +88,29 @@ export function handleVoiceBoothRoute(
       shortLines: shortLines(pkgDir),
     });
     return true;
+  }
+
+  // The dedicated switch for sending short 3-second voice pieces around cuts to Google Gemini (off by default).
+  if (pathname === "/api/voice-booth/ear-check") {
+    if (req.method === "GET") {
+      deps.sendJson(res, 200, { ok: true, earCheck: { ...readEarCheckSetting(), notice: EAR_CHECK_NOTICE } });
+      return true;
+    }
+    if (req.method === "POST") {
+      void readJsonBody(req, 4 * 1024)
+        .then((body: unknown) => {
+          const allowed = (body as { allowed?: unknown } | null)?.allowed;
+          if (typeof allowed !== "boolean") {
+            deps.sendJson(res, 400, { error: "allowed must be true or false." });
+            return;
+          }
+          deps.sendJson(res, 200, { ok: true, earCheck: { ...writeEarCheckSetting(allowed, "studio"), notice: EAR_CHECK_NOTICE } });
+        })
+        .catch((err: unknown) => {
+          deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        });
+      return true;
+    }
   }
 
   // What the clean-up of a film's new take does now; null before it begins and once it is over.

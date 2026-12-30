@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# File Description: Show the dedicated Ear-check on cuts switch (off by default) in Studio Settings and Paper Settings, syncing on and off without leaving the existing Studio pages.
+# Inputs and outputs: Clean Linux checkout with hello-scene -> real Studio interaction recorded on Xvfb.
+# Used by: record-proof.yml for the PR 2 ear-check switch proof video.
+set -euo pipefail
+
+PORT=4179
+CDP_PORT=9233
+export AIDEOS_SETTINGS_DIR="$HOME/aideos-settings"
+mkdir -p "$AIDEOS_SETTINGS_DIR"
+
+# Start Studio on a dedicated port (never 3001 or 3003).
+(cd editor && npx vite --host 127.0.0.1 --port "$PORT" --strictPort >/tmp/studio-proof.log 2>&1) &
+STUDIO_PID=$!
+CHROME_PID=""
+cleanup() {
+  [ -n "$CHROME_PID" ] && kill "$CHROME_PID" 2>/dev/null || true
+  kill "$STUDIO_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+for _ in $(seq 1 40); do
+  if curl -sf "http://127.0.0.1:$PORT/api/voice-booth/ear-check" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+# Open muted Chrome full-frame over the Xvfb display.
+CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+"$CHROME_BIN" \
+  --no-sandbox \
+  --mute-audio \
+  --no-first-run \
+  --no-default-browser-check \
+  --disable-gpu \
+  --window-size=1280,720 \
+  --window-position=0,0 \
+  --remote-debugging-port="$CDP_PORT" \
+  --user-data-dir="$HOME/chrome-proof" \
+  "http://127.0.0.1:$PORT/?film=hello-scene" >/tmp/chrome-proof.log 2>&1 &
+CHROME_PID=$!
+
+# Drive real clicks via Chrome DevTools Protocol so every step is readable and deterministic.
+node - <<'EOF'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitCdp() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch("http://127.0.0.1:9233/json/list");
+      const list = await res.json();
+      const page = list.find((t) => t.type === "page" && t.url.includes("127.0.0.1:4179"));
+      if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+    } catch {}
+    await sleep(300);
+  }
+  throw new Error("Chrome page did not open");
+}
+
+const wsUrl = await waitCdp();
+const ws = new WebSocket(wsUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let id = 0;
+const pending = new Map();
+ws.onmessage = (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) {
+    const { res, rej } = pending.get(m.id);
+    pending.delete(m.id);
+    if (m.error) rej(new Error(m.error.message));
+    else res(m.result);
+  }
+};
+const send = (method, params = {}) => new Promise((res, rej) => {
+  const mid = ++id;
+  pending.set(mid, { res, rej });
+  ws.send(JSON.stringify({ id: mid, method, params }));
+});
+const evalJs = async (expression) => {
+  const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+  return r.result?.value;
+};
+const waitFor = async (sel, ms = 12000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await evalJs(`Boolean(document.querySelector(${JSON.stringify(sel)}))`)) return;
+    await sleep(150);
+  }
+  throw new Error("Timed out waiting for " + sel);
+};
+
+// 1. Wait for Studio header and hold briefly on the film page.
+await waitFor('button[aria-label="Settings"]');
+await sleep(2200);
+
+// 2. Open Studio Settings -> show Ear-check on cuts OFF by default with its plain notice.
+await evalJs(`document.querySelector('button[aria-label="Settings"]').click()`);
+await waitFor('[data-testid="settings-ear-check-switch"]');
+await sleep(2800);
+
+// 3. Turn Ear-check on cuts ON and hold so the saved state is clear.
+await evalJs(`document.querySelector('[data-testid="settings-ear-check-switch"]').click()`);
+await sleep(2800);
+
+// 4. Close Studio Settings and open the existing Script page.
+await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
+await sleep(1000);
+await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Script')?.click()`);
+await waitFor('[data-testid="pp-settings-btn"]');
+await sleep(1800);
+
+// 5. Open Paper Settings popover -> show Ear-check on cuts synced ON, then turn it back OFF.
+await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
+await waitFor('[data-testid="pp-ear-check-switch"]');
+await sleep(2800);
+await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
+await sleep(2600);
+ws.close();
+EOF
