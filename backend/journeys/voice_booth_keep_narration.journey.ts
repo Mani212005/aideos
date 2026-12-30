@@ -116,6 +116,13 @@ journey("Paper Page microphone records the active script and releases the stream
     });
     await page.key("r");
     await page.waitFor(`document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[1-9]/)`, "the live recording timer");
+    // While recording runs, Paper Page keeps /api/voice-booth/recording active so another window cannot delete the film mid-take.
+    const blockedDelete = await page.eval<{ status: number; body: { error?: string } }>(
+      `fetch(${JSON.stringify(`/api/films/${FILM}`)}, { method: "DELETE" }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }))`,
+    );
+    assert.equal(blockedDelete.status, 409, `DELETE during recording must be refused: ${JSON.stringify(blockedDelete)}`);
+    assert.match(blockedDelete.body.error ?? "", /being recorded/i);
+    assert.ok(fs.existsSync(path.join(film, "film.json")), "the film folder must stay intact while recording");
     await page.clickButton("Stop", { exact: true });
     await page.waitFor(`document.body.innerText.includes("Recording reached the Studio.") || document.body.innerText.includes("before any sound was captured")`, "the Studio's reply after stop");
     assert.deepEqual(await page.eval("window.micSettings"), {
@@ -130,6 +137,11 @@ journey("Paper Page microphone records the active script and releases the stream
       assert.ok(take.audioBase64.length > 0);
       assert.deepEqual(take.expectedLines, ["A short line to read aloud.", "And one more line to finish."]);
     }
+    // Once stopped, the Paper Page sends active:false to /api/voice-booth/recording so deleting the film is allowed again.
+    await page.waitFor(
+      `fetch(${JSON.stringify(`/api/films/${FILM}`)}, { method: "DELETE" }).then((r) => r.status === 200)`,
+      "recording lock release after stop",
+    );
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();

@@ -387,6 +387,14 @@ async function finishVoiceover(request: VoiceoverRequest, made: MadeNarration): 
   };
 }
 
+/** Films currently synthesizing narration via /api/generate-voiceover. */
+const generatingVoiceover = new Set<string>();
+
+/** True while /api/generate-voiceover is actively synthesizing narration for `filmId`. */
+export function isGeneratingVoiceover(filmId: string): boolean {
+  return generatingVoiceover.has(filmId);
+}
+
 /** Answers /api/generate-voiceover and returns true, or returns false when the request is for another handler. */
 export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
   // The folder is read on each request, after the Studio has loaded .env.
@@ -400,16 +408,22 @@ export function handleVoiceoverRoute(req: IncomingMessage, res: ServerResponse, 
         sendJson(res, read.answer.status, read.answer.body);
         return;
       }
+      const { projectId } = read.request;
+      generatingVoiceover.add(projectId);
       let made: MadeNarration;
       try {
-        made = await makeNarration(read.request);
-      } catch (err) {
-        const failed = answerForFailure(err);
-        sendJson(res, failed.status, failed.body);
-        return;
+        try {
+          made = await makeNarration(read.request);
+        } catch (err) {
+          const failed = answerForFailure(err);
+          sendJson(res, failed.status, failed.body);
+          return;
+        }
+        const done = await finishVoiceover(read.request, made);
+        sendJson(res, done.status, done.body);
+      } finally {
+        generatingVoiceover.delete(projectId);
       }
-      const done = await finishVoiceover(read.request, made);
-      sendJson(res, done.status, done.body);
     }).catch(err => sendJson(res, 500, { error: String(err) }));
     return true;
   }

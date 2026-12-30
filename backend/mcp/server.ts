@@ -24,7 +24,9 @@ import { runProduction } from "../pipeline/run";
 import { LEGACY_CHANNEL_DEFAULT } from "../filmApproval/constants";
 import { proposeFilmApproval } from "../filmApproval/record";
 import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
-import { FILM_ID, readFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
+import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
+import { FilmDeleteRefusalError, proposeFilmDeletion } from "../pipeline/filmTrash";
+import { getVideosDir, RESERVED_PACKAGE_NAMES } from "../videoPackageLoader";
 import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgress, type ProductionRequest, type ProductionResult } from "../pipeline/types";
 import { taskQueue, traceBus } from "../agentBridge";
 import { registerDesignTools } from "./designTools";
@@ -334,6 +336,43 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   );
 
   server.registerTool(
+    "aideos_propose_film_deletion",
+    {
+      title: "Ask the owner to delete a film",
+      description:
+        "Save a request asking the owner to delete a film. Agents can never delete a film directly: " +
+        "nothing is moved or hidden until the owner confirms on Your films in the Studio, or runs `aideos delete <slug>` in their own terminal.",
+      inputSchema: {
+        slug: z.string().regex(FILM_ID).describe("Package slug of the film to ask to delete."),
+        reason: z.string().trim().min(1).max(400).describe("Plain-English reason why you suggest deleting this film."),
+      },
+    },
+    async ({ slug, reason }) => {
+      try {
+        const running = [...runs.values()].find((r) => r.state === "running" && r.slug === slug);
+        const request = proposeFilmDeletion(slug, reason, {
+          busyReason: () =>
+            running
+              ? "This film is currently being produced. Wait for the production run to finish before deleting."
+              : null,
+        });
+        return jsonResult({
+          request,
+          message: `Proposed deleting "${request.title}" (${slug}). Nothing was deleted yet. Tell the owner to confirm on Your films in the Studio, or to run \`aideos delete ${slug}\` in their own terminal.`,
+        });
+      } catch (error) {
+        if (error instanceof FilmDeleteRefusalError) {
+          return {
+            content: [{ type: "text" as const, text: error.message }],
+            isError: true,
+          };
+        }
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
     "aideos_list_films",
     {
       title: "List video packages",
@@ -341,10 +380,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       inputSchema: {},
     },
     async () => {
-      if (!fs.existsSync(VIDEOS_DIR)) return jsonResult([]);
+      const videosDir = getVideosDir();
+      if (!fs.existsSync(videosDir)) return jsonResult([]);
       const packages = fs
-        .readdirSync(VIDEOS_DIR, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+        .readdirSync(videosDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !RESERVED_PACKAGE_NAMES.has(entry.name))
         .map((entry) => {
           // Some packages predate the lowercase-dash id rule; list them rather than
           // failing the whole call on the first one whose directory name is not a slug.
@@ -356,7 +396,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             title: film.title,
             shots: film.shots.length,
             durationSec: Number(film.shots.reduce((sum, s) => sum + s.dur, 0).toFixed(2)),
-            hasVoiceover: fs.existsSync(path.join(VIDEOS_DIR, entry.name, "voiceover.wav")),
+            hasVoiceover: fs.existsSync(path.join(videosDir, entry.name, "voiceover.wav")),
             brollShots: film.shots.filter((s) => s.blocks.some((b) => b.c === "AnalogyInset" && Boolean(b.src))).length,
           };
         });
@@ -375,7 +415,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     },
     async ({ slug }) => {
       const film = readFilm(slug);
-      if (!film) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, VIDEOS_DIR) });
+      if (!film) return jsonResult({ error: `no film found for "${slug}"`, videosDir: path.relative(ROOT, getVideosDir()) });
       return jsonResult(film);
     },
   );

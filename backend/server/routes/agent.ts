@@ -107,6 +107,11 @@ export function handleTraceRoute(req: IncomingMessage, res: ServerResponse, url:
       }
     });
 
+    // Subscribe to film list changes (delete, restore, deletion request) so every open Studio window stays in sync
+    const unsubscribeList = traceBus.onFilmListChange((change) => {
+      writeEvent(`event: films_changed\ndata: ${JSON.stringify(change)}\n\n`);
+    });
+
     // Keep connection alive with periodic heartbeat
     const heartbeat = setInterval(() => {
       writeEvent(': heartbeat\n\n');
@@ -116,6 +121,7 @@ export function handleTraceRoute(req: IncomingMessage, res: ServerResponse, url:
       clearInterval(heartbeat);
       unsubscribe();
       unsubscribeFilm();
+      unsubscribeList();
     });
     return true;
   }

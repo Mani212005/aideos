@@ -103,6 +103,98 @@
   to { transform: translateX(100%); }
 }
 
+/* Film list row fold-away and delete cross micro-interaction. */
+.nb-film-row {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.nb-film-row-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.nb-film-row-removing {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nb-film-delete {
+  color: var(--nb-ink-soft);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .nb-film-delete {
+    opacity: 0;
+  }
+
+  .nb-film-row-card:hover .nb-film-delete,
+  .nb-film-row-card:focus-within .nb-film-delete,
+  .nb-film-delete:focus-visible {
+    opacity: 1;
+  }
+
+  .nb-film-delete:enabled:hover {
+    color: var(--nb-danger);
+    background-color: color-mix(in srgb, var(--nb-danger) 12%, transparent);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .nb-film-delete {
+    opacity: 1;
+  }
+}
+
+.nb-film-delete:enabled:focus-visible {
+  color: var(--nb-danger);
+  background-color: color-mix(in srgb, var(--nb-danger) 10%, transparent);
+}
+
+.nb-film-delete:enabled:active {
+  color: var(--nb-danger);
+  background-color: color-mix(in srgb, var(--nb-danger) 18%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nb-film-row {
+    transition: grid-template-rows 200ms var(--nb-ease), opacity 180ms var(--nb-ease);
+  }
+
+  .nb-film-row-inner {
+    transition: transform 200ms var(--nb-ease);
+  }
+
+  .nb-film-row-removing > .nb-film-row-inner {
+    transform: scale(0.98);
+  }
+
+  .nb-film-delete {
+    transition: opacity var(--nb-dur) var(--nb-ease), color var(--nb-dur) var(--nb-ease),
+      background-color var(--nb-dur) var(--nb-ease), transform 140ms var(--nb-ease);
+  }
+
+  .nb-film-delete-icon {
+    transition: transform 180ms var(--nb-ease);
+  }
+
+  @media (hover: hover) {
+    .nb-film-delete:enabled:hover .nb-film-delete-icon {
+      transform: rotate(90deg);
+    }
+  }
+
+  .nb-film-delete:enabled:active {
+    transform: scale(0.86);
+  }
+
+  .nb-film-delete:enabled:active .nb-film-delete-icon {
+    transform: rotate(90deg) scale(0.9);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition: none !important;

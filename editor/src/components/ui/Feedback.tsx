@@ -8,8 +8,9 @@
  * Used by: editor/src/components/ui/index.ts.
  */
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
+import { Button } from "./Button";
 import { cn } from "./cn";
 
 export interface EmptyStateProps {
@@ -185,10 +186,21 @@ export function IconToggle({
   );
 }
 
+interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
 export interface ToastMessage {
   id: number;
   tone: NoteTone;
   text: string;
+  /** Optional secondary line under the main message (for example where a deleted film is kept). */
+  detail?: string;
+  /** Optional inline action button (for example Undo). */
+  action?: ToastAction;
+  /** Auto-dismiss duration in ms; defaults to 5200 ms. */
+  durationMs?: number;
   /** Keep the toast until it is dismissed or replaced instead of auto-expiring. */
   sticky?: boolean;
 }
@@ -218,16 +230,56 @@ interface ToastProps {
   onDismiss: (id: number) => void;
 }
 
-/** One auto-expiring status message inside the toast stack. */
+/** One auto-expiring status message inside the toast stack; pauses its timer while hovered or focused. */
 function Toast({ toast, onDismiss }: ToastProps) {
+  const duration = toast.durationMs ?? 5200;
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [acting, setActing] = useState(false);
+  const remainingRef = useRef(duration);
+  const startedAtRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (toast.sticky) return;
-    const timer = window.setTimeout(() => onDismiss(toast.id), 5200);
-    return () => window.clearTimeout(timer);
-  }, [toast.id, toast.sticky, onDismiss]);
+    remainingRef.current = duration;
+  }, [toast.id, duration]);
+
+  const paused = Boolean(toast.sticky) || hovered || focused || acting;
+
+  useEffect(() => {
+    if (paused) return;
+    const wait = Math.max(200, remainingRef.current);
+    startedAtRef.current = Date.now();
+    const timer = window.setTimeout(() => onDismiss(toast.id), wait);
+    return () => {
+      window.clearTimeout(timer);
+      if (startedAtRef.current !== null) {
+        const elapsed = Date.now() - startedAtRef.current;
+        remainingRef.current = Math.max(1000, remainingRef.current - elapsed);
+        startedAtRef.current = null;
+      }
+    };
+  }, [toast.id, paused, onDismiss]);
+
+  const runAction = async () => {
+    if (!toast.action || acting) return;
+    setActing(true);
+    try {
+      await toast.action.onClick();
+    } finally {
+      setActing(false);
+      onDismiss(toast.id);
+    }
+  };
 
   return (
     <div
+      data-toast-id={toast.id}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
       className={cn(
         "nb-enter pointer-events-auto flex items-center gap-3 rounded-lg border py-2 pl-4 pr-2 shadow-float",
         NOTE_TONE[toast.tone],
@@ -237,7 +289,17 @@ function Toast({ toast, onDismiss }: ToastProps) {
     >
       <div className="min-w-0 flex-1">
         <p className="whitespace-pre-wrap break-words font-sans text-sm leading-snug">{toast.text}</p>
+        {toast.detail ? (
+          <p className="mt-0.5 whitespace-pre-wrap break-words font-sans text-xs leading-snug text-ink-soft">
+            {toast.detail}
+          </p>
+        ) : null}
       </div>
+      {toast.action ? (
+        <Button size="sm" tone="default" disabled={acting} onClick={() => void runAction()}>
+          {toast.action.label}
+        </Button>
+      ) : null}
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}

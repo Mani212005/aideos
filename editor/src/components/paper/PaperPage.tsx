@@ -283,6 +283,26 @@ export function PaperPage({
     startCapture, stopRecording,
   } = microphone;
 
+  // Let the Studio server know while a live take is recording so another window cannot delete this film mid-take.
+  useEffect(() => {
+    if (readOnly || !isRecording) return;
+    const filmId = film.id;
+    const ping = (active: boolean) => {
+      void fetch("/api/voice-booth/recording", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filmId, active }),
+        keepalive: !active,
+      }).catch(() => {});
+    };
+    ping(true);
+    const timer = window.setInterval(() => ping(true), 25_000);
+    return () => {
+      window.clearInterval(timer);
+      ping(false);
+    };
+  }, [readOnly, isRecording, film.id]);
+
   const filmName = film.title || film.id;
   void shortOnly;
 

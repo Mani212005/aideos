@@ -6,7 +6,8 @@
 
 import { filmHasTiming } from "../../src/dl/productionControls";
 import { reelIsLongFilm } from "../../src/dl/delivery";
-import { Suspense, lazy, useCallback, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import type { Film } from "../../src/dl/schema";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
@@ -78,10 +79,30 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     setLocal((previous) => confirmed ?? previous ?? false);
   }, []);
   const readOnly = local !== true;
-  const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly);
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+  const onActiveFilmRemoved = useCallback(
+    (_deletedId: string, replacement: Film | null) => {
+      if (stageRef.current === "films") return;
+      if (replacement) {
+        setStage(filmHasTiming(replacement) ? "cut" : "script");
+      } else {
+        setStage("films");
+      }
+    },
+    [setStage],
+  );
+  const project = useFilmProject(PLACEHOLDER_FILM, bundledFilmIds, readOnly, onActiveFilmRemoved);
   const { film, commit, notify } = project;
   const [scriptUndo, setScriptUndo] = useState<PaperScriptUndo | null>(null);
   const openRecord = useCallback(() => setStage("script"), [setStage]);
+
+  // If the Studio loaded with zero films while pointed at a film stage, land cleanly on the empty start page.
+  useEffect(() => {
+    if (!project.isLoading && project.filmIds.length === 0 && stage !== "films") {
+      setStage("films");
+    }
+  }, [project.isLoading, project.filmIds.length, stage, setStage]);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
     useCallback(
@@ -347,8 +368,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                     {stage === "films" && (
                       <FilmsHome
                         filmIds={project.filmIds}
-                        openId={film.id}
+                        openId={film === PLACEHOLDER_FILM ? "" : film.id}
                         onOpen={(id) => void openFilm(id)}
+                        onSyncFilms={project.syncFilmList}
+                        filmListVersion={project.filmListVersion}
+                        notify={notify}
                         agent={seat ? name : null}
                         one={seat && { seat, trouble, connections: makers.connections ?? [], onSeat: agent.choose, onConnect: () => setConnecting(true) }}
                         onTeam={() => setChoosingTeam(true)}

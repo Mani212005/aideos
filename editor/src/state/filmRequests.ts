@@ -72,3 +72,189 @@ export async function fetchFilm(id: string): Promise<{ rev: string | null; order
   };
 }
 
+/** Token returned by DELETE /api/films/:id and sent back to POST /api/films/:id/restore on Undo. */
+export interface RestoreFilmToken {
+  trashName: string | null;
+  unhideExample: boolean;
+  wasActive: boolean;
+}
+
+export type DeleteFilmResult =
+  | {
+      kind: "deleted";
+      id: string;
+      title: string;
+      filmKind: "personal" | "example";
+      trashLocation: string;
+      restore: RestoreFilmToken;
+      filmIds: string[];
+    }
+  | { kind: "not_found"; error: string }
+  | { kind: "failed"; status: number; code?: string; error: string };
+
+export type RestoreFilmResult =
+  | { kind: "restored"; id: string; title: string; filmIds: string[] }
+  | { kind: "failed"; error: string };
+
+/** Pending agent request asking the owner to delete a film. */
+export interface PendingFilmDeletion {
+  film: string;
+  title: string;
+  revision: string;
+  reason: string;
+  proposedAt: string;
+}
+
+/** Fetches the current list of visible film ids from the server, or null on error. */
+export async function fetchFilmList(): Promise<string[] | null> {
+  try {
+    const res = await reply<string[]>("/api/films");
+    return res.ok && Array.isArray(res.data) ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Deletes a film safely via the local Studio API. */
+export async function deleteFilmRequest(id: string): Promise<DeleteFilmResult> {
+  try {
+    const res = await reply<{
+      ok?: boolean;
+      id?: string;
+      title?: string;
+      kind?: "personal" | "example";
+      trashLocation?: string;
+      restore?: RestoreFilmToken;
+      filmIds?: string[];
+      code?: string;
+      error?: string;
+    }>(`/api/films/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.status === 404) {
+      return { kind: "not_found", error: res.data?.error || `Film "${id}" was already removed.` };
+    }
+    if (!res.ok || !res.data?.ok || !res.data.restore) {
+      return {
+        kind: "failed",
+        status: res.status,
+        code: res.data?.code,
+        error: refusalSentence(res, (status) => `Could not delete this film (${status}).`),
+      };
+    }
+    return {
+      kind: "deleted",
+      id: res.data.id ?? id,
+      title: res.data.title ?? id,
+      filmKind: res.data.kind ?? "personal",
+      trashLocation: res.data.trashLocation ?? "videos/.deleted",
+      restore: res.data.restore,
+      filmIds: Array.isArray(res.data.filmIds) ? res.data.filmIds : [],
+    };
+  } catch (err) {
+    return {
+      kind: "failed",
+      status: 0,
+      error: err instanceof Error ? err.message : "Could not reach the Studio server.",
+    };
+  }
+}
+
+/** Restores a film previously deleted by deleteFilmRequest. */
+export async function restoreFilmRequest(id: string, restore: RestoreFilmToken): Promise<RestoreFilmResult> {
+  try {
+    const res = await reply<{ ok?: boolean; id?: string; title?: string; filmIds?: string[]; error?: string }>(
+      `/api/films/${encodeURIComponent(id)}/restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ restore }),
+      },
+    );
+    if (!res.ok || !res.data?.ok) {
+      return {
+        kind: "failed",
+        error: refusalSentence(res, (status) => `Could not restore this film (${status}).`),
+      };
+    }
+    return {
+      kind: "restored",
+      id: res.data.id ?? id,
+      title: res.data.title ?? id,
+      filmIds: Array.isArray(res.data.filmIds) ? res.data.filmIds : [],
+    };
+  } catch (err) {
+    return {
+      kind: "failed",
+      error: err instanceof Error ? err.message : "Could not reach the Studio server.",
+    };
+  }
+}
+
+/** Fetches pending agent film deletion requests (local Studio only). */
+export async function fetchFilmDeletionRequests(): Promise<PendingFilmDeletion[]> {
+  try {
+    const res = await reply<{ requests?: PendingFilmDeletion[] }>("/api/film-deletions");
+    return res.ok && Array.isArray(res.data?.requests) ? res.data.requests : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Confirms an agent film deletion request on Your films. */
+export async function confirmFilmDeletionApi(id: string, revision: string): Promise<DeleteFilmResult> {
+  try {
+    const res = await reply<{
+      ok?: boolean;
+      id?: string;
+      title?: string;
+      kind?: "personal" | "example";
+      trashLocation?: string;
+      restore?: RestoreFilmToken;
+      filmIds?: string[];
+      code?: string;
+      error?: string;
+    }>(`/api/film-deletions/${encodeURIComponent(id)}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision }),
+    });
+    if (res.status === 404) {
+      return { kind: "not_found", error: res.data?.error || `Film "${id}" was already removed.` };
+    }
+    if (!res.ok || !res.data?.ok || !res.data.restore) {
+      return {
+        kind: "failed",
+        status: res.status,
+        code: res.data?.code,
+        error: refusalSentence(res, (status) => `Could not delete this film (${status}).`),
+      };
+    }
+    return {
+      kind: "deleted",
+      id: res.data.id ?? id,
+      title: res.data.title ?? id,
+      filmKind: res.data.kind ?? "personal",
+      trashLocation: res.data.trashLocation ?? "videos/.deleted",
+      restore: res.data.restore,
+      filmIds: Array.isArray(res.data.filmIds) ? res.data.filmIds : [],
+    };
+  } catch (err) {
+    return {
+      kind: "failed",
+      status: 0,
+      error: err instanceof Error ? err.message : "Could not reach the Studio server.",
+    };
+  }
+}
+
+/** Dismisses an agent film deletion request without deleting the film. */
+export async function dismissFilmDeletionApi(id: string): Promise<boolean> {
+  try {
+    const res = await reply<{ ok?: boolean }>(`/api/film-deletions/${encodeURIComponent(id)}/dismiss`, {
+      method: "POST",
+    });
+    return res.ok && res.data?.ok === true;
+  } catch {
+    return false;
+  }
+}
+

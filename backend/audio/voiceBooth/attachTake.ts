@@ -577,6 +577,11 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
 /** The last attach asked for on each film, so a film is only ever changed by one attach at a time. */
 const attaching = new Map<string, Promise<VoiceBoothAttachResult>>();
 
+/** True while a processed Voice Booth take is being attached to `filmId`. */
+export function isAttachingTake(filmId: string): boolean {
+  return attaching.has(filmId);
+}
+
 /** Makes a processed take the film's narration: keeps whatever narration was there, saves word timings and captions.vtt for the new audio when a local recognizer exists, and says so when it does not. Attaches of one film run in turn. */
 export async function attachVoiceBoothTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> {
   if (!isSafeId(opts.filmId)) throw new Error("Invalid filmId");
