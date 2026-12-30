@@ -423,10 +423,11 @@ function checkCamera(scene: Scene, findings: DesignFinding[], targets: DesignChe
         findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `look plan focuses on "${target.focus}" but the design pose does not name that object as its focus.` });
       }
       const subject = scene.props.find((prop) => prop.assetId === target.focus || prop.animation?.clips.some((clip) => clip.targets.includes(target.focus!)));
-      if (!subject) {
+      const stageObject = !subject ? scene.stageObjects?.find((obj) => obj.id === target.focus) : undefined;
+      if (!subject && !stageObject) {
         findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `planned focus "${target.focus}" has no scene object to frame.` });
       } else {
-        const subjectPos = objectPositionAt(subject, target.focus, keyframe.frame);
+        const subjectPos = subject ? objectPositionAt(subject, target.focus, keyframe.frame) : stageObject!.position;
         if (Math.hypot(keyframe.center.x - subjectPos.x, keyframe.center.y - subjectPos.y) > 360) {
           findings.push({ rule: "camera", severity: "warning", where: `scene.camera keyframe ${keyframeIndex}`, message: `camera pose does not land near focused object "${target.focus}"; move the pose toward the subject.` });
         }
@@ -449,16 +450,20 @@ function checkPlannedChanges(film: Film, scene: Scene, plan: LookPlan | undefine
   }
   for (const cast of plan.film.cast) {
     const prop = scene.props.find((item) => item.assetId === cast.id || item.animation?.clips.some((clip) => clip.targets.includes(cast.id)));
+    const stageObject = !prop ? scene.stageObjects?.find((obj) => obj.id === cast.id) : undefined;
     for (const change of cast.changes) {
       const window = shotFrames.get(change.at);
       const where = `scene.camera / ${cast.id} at ${change.at}`;
-      if (!prop || !window) {
+      if ((!prop && !stageObject) || !window) {
         findings.push({ rule: "carry-over", severity: "warning", where, message: `cannot verify the planned state change "${change.state ?? change.how}" against a scene object and shot timing.` });
         continue;
       }
-      const changes = (prop.animation?.clips ?? []).some((clip) =>
-        (prop.assetId === cast.id || clip.targets.includes(cast.id)) &&
-        clip.startFrame < window.end && clip.startFrame + clip.durationFrames >= window.start && clip.to !== clip.from);
+      const changes = prop
+        ? (prop.animation?.clips ?? []).some((clip) =>
+          (prop.assetId === cast.id || clip.targets.includes(cast.id)) &&
+          clip.startFrame < window.end && clip.startFrame + clip.durationFrames >= window.start && clip.to !== clip.from)
+        : (stageObject?.motion ?? []).some((clip) =>
+          clip.startFrame < window.end && clip.startFrame + clip.durationFrames >= window.start && clip.to !== clip.from);
       if (!changes) findings.push({ rule: "carry-over", severity: "warning", where, message: `planned state "${change.state ?? change.how}" has no animation on this object during that shot.` });
     }
   }
@@ -538,6 +543,11 @@ export function checkFilmDesign(raw: unknown, context: DesignCheckContext = {}):
           if (visible) findings.push({ rule: "continuity", severity: "error", where: `shot ${collapsed.shotId} / ${asset.assetId} / ${target}`,
             message: `dropped shot collapses clip "${clip.clipId}" into a visible snap at frame ${collapsed.frame}; keep this shot condensed` });
         }
+      }
+    }
+    for (const obj of scene.stageObjects ?? []) {
+      if (defaultCaptionFormats.length && obj.position.y > CAPTION_SAFE_SQUARE.y1) {
+        findings.push({ rule: "safe-area", severity: "error", where: obj.id, message: `placed at y=${obj.position.y}, which is inside the default caption band in ${defaultCaptionFormats.join(" and ")} (y > ${CAPTION_SAFE_SQUARE.y1}); move it up to keep it readable.` });
       }
     }
     // Pictures are measured on their pixels: provenance, planned words, label contrast and resolution.

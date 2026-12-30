@@ -88,13 +88,16 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const stageOpacityTrack = someShotsHidden
     ? [{ property: "opacity" as const, keyframes: linearKeyframes((f) => (shotVisible(shotAt(timeline, frozen(f)).shot) ? 1 : 0), 0, last) }]
     : null;
+  const stage3dSpan = someShotsHidden ? stage3dVisibleSpan(total, (f) => shotVisible(shotAt(timeline, frozen(f)).shot)).visible : undefined;
   const stageNodes: Node[] = allShotsHidden
     ? []
     : stageOpacityTrack
       ? stagePart.stage.some((n) => n.kind === "stage3d")
         ? stagePart.stage.map((n, idx) =>
             n.kind === "stage3d"
-              ? n
+              ? stage3dSpan
+                ? { ...n, visible: stage3dSpan }
+                : n
               : { kind: "group", id: `stage-visibility-${idx}`, x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: [n] },
           )
         : [{ kind: "group", id: "stage-visibility", x: 0, y: 0, scale: 1, rotation: 0, tracks: stageOpacityTrack, children: stagePart.stage }]
@@ -361,6 +364,28 @@ function memoBySrc<T>(probe: (src: string) => T): (src: string) => T {
   return (src) => probes.get(src) ?? (probes.set(src, probe(src)), probes.get(src)!);
 }
 
+/** Computes the tightest `[fromFrame, toFrame)` span enclosing visible frames and whether any hidden gap sits inside it. */
+function stage3dVisibleSpan(totalFrames: number, frameVisible: (f: number) => boolean): { visible?: { fromFrame: number; toFrame: number }; hasHiddenGap: boolean } {
+  let first = -1;
+  let last = -1;
+  for (let f = 0; f < totalFrames; f++) {
+    if (frameVisible(f)) {
+      if (first < 0) first = f;
+      last = f;
+    }
+  }
+  if (first < 0) return { hasHiddenGap: false };
+  let hasHiddenGap = false;
+  for (let f = first + 1; f < last; f++) {
+    if (!frameVisible(f)) {
+      hasHiddenGap = true;
+      break;
+    }
+  }
+  const visible = first > 0 || last < totalFrames - 1 ? { fromFrame: first, toFrame: last + 1 } : undefined;
+  return { visible, hasHiddenGap };
+}
+
 /** Emits a validated Render IR for one format of a film and lists the package files it references. */
 export function emitRenderIr(input: EmitInput): EmitResult {
   const reasons = nativeSupport(input.film, input.format);
@@ -370,7 +395,23 @@ export function emitRenderIr(input: EmitInput): EmitResult {
   if (input.probeImage) input = { ...input, probeImage: memoBySrc(input.probeImage) };
   const threeScene = input.film.scene?.renderer === "three" ? input.film.scene : undefined;
   // The stage is evaluated once: both layout passes below share it.
-  const stage3d = threeScene ? emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1) : undefined;
+  let stage3d: EmittedStage3d | undefined;
+  if (threeScene) {
+    const timeline = buildTimeline(input.film);
+    const delivery = deliveryTimeline(input.film, input.format, { timeline });
+    const storyLast = Math.max(0, delivery.storyFrames - 1);
+    const lanes = filmLaneState(input.film);
+    const shotVisible = (shot: Shot) => !lanes.isHidden(shot.layerId ?? CONVERTED_LAYER_IDS.animation);
+    const allShotsHidden = timeline.length > 0 && timeline.every((t) => !shotVisible(t.shot));
+    if (!allShotsHidden) {
+      const someShotsHidden = timeline.some((t) => !shotVisible(t.shot));
+      const frameVisible = (f: number) => shotVisible(shotAt(timeline, Math.min(f, storyLast)).shot);
+      const { hasHiddenGap } = someShotsHidden ? stage3dVisibleSpan(delivery.totalFrames, frameVisible) : { hasHiddenGap: false };
+      stage3d = hasHiddenGap
+        ? emitStage3d(threeScene, storyLast + 1, { frameVisible })
+        : emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1);
+    }
+  }
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),

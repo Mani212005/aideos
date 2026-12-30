@@ -8,8 +8,8 @@
   "workers_dev": true,
   "preview_urls": true,
   "observability": { "enabled": true },
-  // A path with a file here is answered from it, free and without running the Worker. Every other path runs the Worker.
-  "assets": { "directory": "../editor/front/dist", "binding": "ASSETS", "not_found_handling": "none" },
+  // A path with a file here is answered from it, free and without running the Worker. MP4 files run through the Worker so HTTP Range seeking works everywhere.
+  "assets": { "directory": "../editor/front/dist", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/assets/*.mp4"] },
   // Previews need this block; there is nothing to set apart.
   "previews": {}
 }

@@ -18,11 +18,27 @@ export function validateStage(scene: Scene): string[] {
     if (scene.treatment || scene.treatments?.length || scene.treatmentResourceHash) {
       errors.push("Three stage treatment requires renderer three.");
     }
+    if (scene.stageObjects?.length) errors.push("scene.stageObjects: 3D stage objects require renderer three.");
     if (scene.lit) errors.push("scene.lit: the lit look lights a Three stage; it requires renderer three.");
     return errors;
   }
-  // Characters were the only thing a film could put on this stage, so a film that asks for it has nothing to show there.
-  if (!removed) errors.push("Three stage has no 3D object to draw; use the svg renderer.");
+  const stageObjects = scene.stageObjects ?? [];
+  if (!removed && stageObjects.length === 0) {
+    errors.push("Three stage has no 3D object to draw; use the svg renderer.");
+  }
+  const seenStageObjects = new Set<string>();
+  for (const obj of stageObjects) {
+    if (seenStageObjects.has(obj.id)) errors.push(`scene.stageObjects.${obj.id}: duplicate 3D stage object id.`);
+    seenStageObjects.add(obj.id);
+    for (const [i, clip] of (obj.motion ?? []).entries()) {
+      if (clip.startFrame >= scene.durationFrames) {
+        errors.push(`scene.stageObjects.${obj.id}.motion.${i}: startFrame ${clip.startFrame} is outside the film.`);
+      }
+      if (clip.property === "scale" && (clip.from <= 0 || clip.to <= 0)) {
+        errors.push(`scene.stageObjects.${obj.id}.motion.${i}: scale must be positive.`);
+      }
+    }
+  }
   if (scene.treatment !== undefined && !stageTreatmentSchema.safeParse(scene.treatment).success) {
     errors.push("scene.treatment: expected cel-v1 or dots-v1.");
   }
