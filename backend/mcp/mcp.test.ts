@@ -186,10 +186,11 @@ test("MCP set_theme refuses drawn, Cinema, and footage films without writing", a
   writeFixtureFilm(footageSlug, {
     ...base,
     id: footageSlug,
-    shots: base.shots.map((shot) => ({
-      ...shot,
+    shots: [{
+      ...base.shots[0],
+      dur: 10,
       blocks: [{ c: "AnalogyInset" as const, src: "media/clip.mp4", caption: "Clip", fullScreenHero: true as const }],
-    })),
+    }],
   });
   try {
     await withMcpClient({}, async (client) => {
