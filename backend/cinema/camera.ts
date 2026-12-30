@@ -116,7 +116,7 @@ export function resolveCameraMove(params: {
   let panX = 0;
   let panY = 0;
   let travelWidth = 0;
-  let peakSpeedWidthPerSec = 0;
+  let peakSpeedWidthPerSec: number;
   if (move.move === "push" || move.move === "pull") {
     const amount = move.amount ?? DEFAULT_CAMERA_ZOOM_AMOUNT;
     const ratio = 1 + amount;

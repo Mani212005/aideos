@@ -361,7 +361,7 @@ impl StageGpu {
         });
         device
             .poll(PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(timeout),
             })
             .map_err(|err| format!("waiting for stage readback: {err}"))?;
@@ -689,6 +689,7 @@ fn target(
         format,
         usage: TextureUsages::RENDER_ATTACHMENT | extra_usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 

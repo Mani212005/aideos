@@ -183,7 +183,7 @@ async function main(): Promise<number> {
       // voice without one at its natural rate (speed 1) unless --speed says otherwise.
       inner = await createTtsBackend({ backend: opts.backend, voice: opts.voice, speed: opts.speed ?? 1 });
     } catch (err) {
-      throw new Error(`no synthesizer: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`no synthesizer: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
     const backend = paceFixedMemo(inner);
     let spoken: ProduceAudioResult;

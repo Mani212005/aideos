@@ -90,6 +90,7 @@ function linkIfAbsent(source: string, target: string): boolean {
         `DELIVERY_VOLUME_UNSUPPORTED: the title library at ${deliveryRoot()} cannot publish ${target} without risking a replace, ` +
         `because its volume refused a hard link (${code}). Existing files and title reservations were left unchanged. ` +
         "Set AIDEOS_DELIVERY_DIR to a folder on a local volume that supports hard links (for example ext4, btrfs or APFS) and export again.",
+        { cause: error },
       );
     }
     throw error;

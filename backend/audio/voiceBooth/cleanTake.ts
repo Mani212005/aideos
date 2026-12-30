@@ -149,7 +149,7 @@ async function cleanTake(opts: {
     if (!result?.report || !result.measured || !fs.existsSync(masterWavPath)) throw new Error("Voice cleanup finished without a master take or its report.");
   } catch (err) {
     fs.rmSync(masterWavPath, { force: true });
-    throw new Error(err instanceof SyntaxError ? "Voice cleanup printed an unreadable report." : err instanceof Error ? err.message : String(err));
+    throw new Error(err instanceof SyntaxError ? "Voice cleanup printed an unreadable report." : err instanceof Error ? err.message : String(err), { cause: err });
   } finally {
     cleaningNow.delete(opts.filmId);
   }
@@ -285,7 +285,7 @@ export async function processVoiceBoothTake(opts: {
     await runAsync("ffmpeg", ["-y", "-loglevel", "error", "-i", uploadPath, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", rawWavPath],
       { timeoutMs: 120_000 }, "Decoding the recording");
   } catch (err) {
-    throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Could not decode recorded audio: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 
   return cleanTake({

@@ -43,7 +43,7 @@ export function readVision(slug: string): FilmVision | undefined {
     return record;
   } catch (error) {
     if (isFileNotFound(error)) return undefined;
-    throw new Error(`Cannot use the vision of "${slug}" at ${file}: ${errorMessage(error)}`);
+    throw new Error(`Cannot use the vision of "${slug}" at ${file}: ${errorMessage(error)}`, { cause: error });
   }
 }
 

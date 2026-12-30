@@ -99,7 +99,7 @@ function holdToShots(spec: DesignSpec, cues: Cues): DesignSpec {
     try {
       [start, end] = [cues.from(shot), cues.to(shot)];
     } catch (error) {
-      throw new Error(`Picture "${id}" in shot "${shot}": ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Picture "${id}" in shot "${shot}": ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
     const cut = { asset: id, targets: [id], property: "opacity" as const };
     if (start > 0) clips.push({ ...cut, id: `${id}-in`, from: 0, to: 1, start: start - 1, end: start });
@@ -156,7 +156,7 @@ export function prepareExhibitDesign(pkg: string, slug: string, designed: Design
         if (focus && focusFrames) clips.push(...focusClips(highlightsId, "highlights", focus, raster, ...focusFrames));
       }
     } catch (error) {
-      throw new Error(`Exhibit "${id}" in shot "${shot}": ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Exhibit "${id}" in shot "${shot}": ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
   }
   return { spec: { ...spec, assets: [...spec.assets, ...assets], clips: [...spec.clips, ...clips] } as DesignSpec, sources };
