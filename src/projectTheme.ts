@@ -10,9 +10,8 @@
  * Used by: backend/server/routes/projects.ts,
  * backend/agentBridge/contextBuilder.ts, backend/designSpec/brief.ts, backend/lookPlan/brief.ts,
  * backend/designCheck/designCheck.ts, backend/pipeline/design.ts, backend/designSpec/build.ts,
- * editor/src/components/LookChoices.tsx, editor/src/App.tsx and
  * editor/src/components/ReelPanel.tsx (filmAccent, the one accent every preview draws with), and (for
- * DEFAULT_PROJECT_ACCENT, the fallback when a film names no accent) backend/designSpec/shotTools.ts,
+ * DEFAULT_PROJECT_ACCENT, the fallback when a film names no accent)
  * backend/editPlanner/{validator,interpreter}.ts, backend/nativeRenderer.ts, backend/sceneKit/svg.ts, src/dl/convertFilm.ts,
  * editor/src/state/placeholderFilm.ts.
  */
@@ -40,7 +39,7 @@ export const PROJECT_THEMES: readonly ProjectThemeOption[] = [
   { id: "dot-grid", name: "Terminal Dots", accent: "#10B981" },
 ];
 
-/** The accents the Look lens offers, one click each. A film's own accent that is not in this list is shown beside them. */
+/** The named accents in the toolbox cards. */
 export const ACCENT_CHOICES: ReadonlyArray<{ name: string; hex: string }> = [
   { name: "Orange", hex: "#FF6B00" },
   { name: "Indigo", hex: "#635BFF" },

@@ -46,7 +46,7 @@ export function groundGaps(film: Film, format: DeliveryFormat): DeliveryGap[] {
   if (plainGroundWanted(film) && !(scene && flatGroundAllowed(film.production))) return [];
   if (!scene) {
     if (flatGroundAllowed(film.production)) {
-      return themeWasChosen(film) ? [] : [gap("stands on the default theme, and nobody chose it. Let the owner approve a style (aideos approval), pick another theme in the Studio Look lens, or design a scene with a ground of its own.")];
+      return themeWasChosen(film) ? [] : [gap("stands on the default theme, and nobody chose it. Let the owner approve a style (aideos approval), change the theme in chat, or design a scene with a ground of its own.")];
     }
     const themeId = film.theme?.background ?? "paper-white";
     const theme = BACKGROUND_THEMES[themeId];

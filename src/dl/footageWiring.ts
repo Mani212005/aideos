@@ -1,5 +1,5 @@
 /**
- * File Description: The one footage wiring rule, shared by the pipeline, the studio server and the Look lens. It puts a
+ * File Description: The one footage wiring rule, shared by the pipeline and the studio server. It puts a
  * finished clip into a shot as a full-screen AnalogyInset: an existing inset is updated in place (so wiring twice never
  * stacks a second one), and a caption is cut to the schema's AnalogyInset limit. Pure data, no Node or React imports.
  * Inputs and outputs: a film or shot, a clip path relative to public/, a caption -> a new film or shot with the clip wired in.

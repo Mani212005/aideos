@@ -11,7 +11,7 @@ import { journey, REPO_ROOT } from "./harness";
 import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 // A forwarded HTTP page exercises the same non-local decisions without exposing a server to the network.
-journey("Non-local Studio keeps Look browsable and explains how to edit locally", async ({ workDir }) => {
+journey("Non-local Studio keeps films browsable, redirects legacy #look links, and explains how to edit locally", async ({ workDir }) => {
   const chrome = chromeForJourney("the read-only Studio journey");
   if (!chrome) return;
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), path.join(workDir, "hello-scene"), { recursive: true });
@@ -23,17 +23,14 @@ journey("Non-local Studio keeps Look browsable and explains how to edit locally"
     await page.send("Network.setExtraHTTPHeaders", { headers: { "X-Forwarded-Host": "studio.example" } });
     await page.goto(server.url);
     await page.eval(`localStorage.setItem("aideos_active_film_id", "hello-scene")`);
+    // Legacy #look links fall back to the Film view cleanly.
     await page.goto(`${server.url}#look`);
     await page.reload();
-    await page.waitFor(`document.querySelector('[data-preview-state="error"], [data-preview-state="unsupported"]')`, "the refused preview");
-    assert.match(await page.eval<string>("document.body.innerText"), /Read-only/);
+    await page.waitFor(`document.body.innerText.includes("Read-only")`, "the read-only notice");
     assert.doesNotMatch(await page.eval<string>("document.body.innerText"), /Retry|Origin is not allowed/);
-    assert.equal(await page.eval(`document.querySelector('input[aria-label="Ask"]')`), null, "Look has a second box to ask in");
-    for (const label of ["Design with agent", "Export", "Saved"]) {
+    for (const label of ["Export", "Saved"]) {
       assert.ok(await page.eval(`[...document.querySelectorAll("button")].some(b => b.innerText.trim() === "${label}" && b.matches(":disabled"))`), label);
     }
-    await page.clickButton("Scene 2");
-    assert.equal(await page.eval(`document.querySelector('select[aria-label="Shot"]').value`), "beat-02");
     await page.clickButton("Agent", { exact: true });
     await page.waitFor(`document.querySelector('[role="dialog"]')`, "the Agent sheet");
     assert.match(await page.eval<string>(`document.querySelector('[role="dialog"]').innerText`), /aideos studio/);

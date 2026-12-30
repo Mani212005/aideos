@@ -34,6 +34,8 @@ export interface EditContextClipSummary {
   captionShot?: { id: string; captionPlacement?: CaptionPlacementByFormat };
 }
 
+export type FilmBackgroundSource = "drawn" | "cinema" | "footage";
+
 export interface EditContextMeta {
   fps: number;
   format?: "long" | "reel";
@@ -41,6 +43,8 @@ export interface EditContextMeta {
   accent?: string;
   theme?: ThemeConfig;
   captionPlacement?: CaptionPlacementByFormat;
+  /** Present when film.theme does not control this film's background (drawn scene, Cinema manifest, or full-bleed footage). */
+  backgroundSource?: FilmBackgroundSource;
 }
 
 export interface EditContext {

@@ -1,7 +1,7 @@
 /**
- * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, media bin, agent cancel, Cinema, Design, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
+ * File Description: The requests the Edit-stage panels send to the Studio (clips, reel, soundtrack, media bin, agent cancel, Cinema, YouTube), each one a plain function so the words a person reads can be tested. Each one says its own sentence for a refusal that says nothing; the rest (no connection, an answer that cannot be read) is said by state/ask.ts.
  * Inputs and outputs: ids, files and bodies -> the JSON the Studio answered (typed by the caller), or an Error whose message the owner can read.
- * Used by: editor/src/components/DesignView.tsx, editor/src/state/useDesignOverview.ts, editor/src/components/cinema/CinemaShotInspector.tsx, CinemaLookScout.tsx, UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
+ * Used by: editor/src/components/cinema/CinemaShotInspector.tsx, CinemaLookScout.tsx, UserAssetsPanel.tsx, ReelPanel.tsx, SoundtrackPanel.tsx, AssetBin.tsx, YouTubePanel.tsx, YouTubeAccount.tsx, shell/AgentSheet.tsx.
  */
 
 import { answerOf, jsonInit, reply, send } from "./ask";
@@ -64,18 +64,6 @@ export function uploadMedia<T>(filename: string, base64Data: string): Promise<T>
 /** Stops the task the agent is running. */
 export async function cancelAgent(): Promise<void> {
   await send("/api/agent/cancel", { method: "POST" });
-}
-
-/** What the Design view shows of one film. */
-export function designOverview<T>(filmId: string, signal: AbortSignal): Promise<T> {
-  return send<T>(`/api/design/${filmId}`, { signal });
-}
-
-/** Posts to a design action and returns its JSON body; a refusal says its reason first, then its error text. */
-export async function postDesignAction<T>(path: string, body: unknown): Promise<T> {
-  const answer = await reply<T & { reason?: string }>(`/api/design/${path}`, jsonInit("POST", body));
-  if (!answer.ok && answer.data?.reason) throw new Error(answer.data.reason);
-  return answerOf(answer);
 }
 
 /** The resolved Cinema project of a film (what it is, its timeline, its manifest). */

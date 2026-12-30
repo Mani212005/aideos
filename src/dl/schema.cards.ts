@@ -14,7 +14,7 @@ import { STYLE_RECIPES } from "../styleRecipes";
 function themeUse(theme: BackgroundPreset): Pick<ToolCard, "use" | "reach" | "direction" | "partOf"> {
   const style = STYLE_RECIPES.find((recipe) => recipe.canvasTheme === theme);
   return {
-    use: style ? `approve the style "${style.id}", or film.theme.background` : "film.theme.background. No style of the approval step has it, so set it in film.json or in the Studio Look lens",
+    use: style ? `approve the style "${style.id}", or film.theme.background` : "film.theme.background. No style of the approval step has it, so set it in film.json or ask in chat",
     reach: style ? "film" : "by-hand", direction: "canvas", partOf: "ground/themes",
   };
 }

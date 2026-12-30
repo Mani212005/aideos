@@ -23,7 +23,6 @@ const SHAPES: Record<Format, { label: string; ariaLabel: string }> = {
 const PAGES: ReadonlyArray<{ id: Stage; label: string; note: string }> = [
   { id: "cut", label: "Film", note: "Watch, comment, change" },
   { id: "script", label: "Script", note: "The words and the voice" },
-  { id: "look", label: "Look", note: "Colours, pictures, style" },
   { id: "review", label: "Check", note: "Is it ready to go out" },
 ];
 

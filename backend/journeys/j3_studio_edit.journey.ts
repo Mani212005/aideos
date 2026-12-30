@@ -89,10 +89,10 @@ async function waitForSaved(page: StudioPage): Promise<void> {
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
 }
 
-journey("J3 studio: Look keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
+journey("J3 studio: Check keeps its layout and theme when launched outside the editor directory", async ({ workDir }) => {
   await withStudio(async ({ page, url, serverLog }) => {
-    await openProject(page, url, AI_SLUG, "look");
-    await page.waitFor(`document.querySelector('select[aria-label="Shot"]')`, "the Look shot selector");
+    await openProject(page, url, AI_SLUG, "review");
+    await page.waitFor(`document.querySelector('[data-testid="check-verdict"]')`, "the Check stage");
     const nav = `document.querySelector('nav[aria-label="Production stages"]')`;
     assert.equal(await page.eval(`getComputedStyle(${nav}).display`), "flex", "stage tabs lost their row layout");
     assert.notEqual(

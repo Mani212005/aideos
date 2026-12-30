@@ -160,10 +160,6 @@ test("guardStudioApiRequest refuses non-local callers on every mutating, voiceov
     ["POST", "/api/audio-library/track-1/preview"],
     ["POST", "/api/soundtrack/demo"],
     ["POST", "/api/caption-placement/check"],
-    ["POST", "/api/design/demo/approve-look"],
-    ["POST", "/api/design/demo/shots/s1/motion"],
-    ["POST", "/api/design/demo/motion/m1/revert"],
-    ["POST", "/api/design/demo"],
     ["POST", "/api/unknown-future-mutation"],
   ];
 
