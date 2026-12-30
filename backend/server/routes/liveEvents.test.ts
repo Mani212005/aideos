@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import test from "node:test";
+import type { Film } from "../../../src/dl/schema";
 import { traceBus } from "../../agentBridge/traceBus";
 import type { TestSwimSnapshot } from "../../filmCheck/testSwimTypes";
 import type { TestSwimRunner } from "../../filmCheck/testSwimRunner";
@@ -95,7 +96,7 @@ test("GET /api/events multiplexes trace, film, team and test-swim events on loca
   assert.equal(teamListeners.size, 1);
   assert.equal(swimListeners.size, 1);
 
-  traceBus.notifyFilmUpdated("alpha", { id: "alpha" }, "rev-1", 1);
+  traceBus.notifyFilmUpdated("alpha", { id: "alpha" } as unknown as Film, "rev-1");
   traceBus.notifyFilmListChanged("deleted", "beta", ["alpha"]);
   for (const cb of teamListeners) cb("alpha", []);
   for (const cb of swimListeners) cb({ filmId: "alpha", format: "long", phase: "running" } as TestSwimSnapshot);
