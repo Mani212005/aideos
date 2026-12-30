@@ -93,7 +93,7 @@ export function LaneHeader({
               }
               e.stopPropagation();
             }}
-            className="min-w-0 flex-1 border border-select bg-paper-3 px-1 py-0.5 font-sans text-xs font-semibold text-ink outline-none"
+            className="min-w-0 flex-1 border border-select bg-paper-3 px-1 py-0.5 font-sans text-xs font-semibold text-ink outline-hidden"
           />
         ) : (
           <button

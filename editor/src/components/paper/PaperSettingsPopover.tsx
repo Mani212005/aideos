@@ -119,7 +119,7 @@ export function PaperSettingsPopover({
           disabled={isRecording}
           value={selectedDeviceId}
           onChange={(e) => onSelectDevice(e.target.value)}
-          className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink outline-none focus:border-select"
+          className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink outline-hidden focus:border-select"
         >
           <option value="">Built-in / Default mic</option>
           {devices.map((dev) => (
@@ -250,7 +250,7 @@ export function PaperSettingsPopover({
         onChange={(e) => onPickVoice(e.target.value)}
         aria-label="Narration voice"
         data-testid="voice-selector"
-        className="mb-2.5 w-full rounded-lg border border-line bg-paper px-2.5 py-2 text-xs text-ink outline-none focus:border-select"
+        className="mb-2.5 w-full rounded-lg border border-line bg-paper px-2.5 py-2 text-xs text-ink outline-hidden focus:border-select"
       >
         {voiceGroups.map(({ label, provider, voices }) => (
           <optgroup key={provider} label={label}>

@@ -4,6 +4,7 @@
  * Used by: editor/src/components/paper/PaperPage.tsx.
  */
 
+@layer components {
 .pp-shell {
   --pp-quiet: color-mix(in srgb, var(--nb-ink-soft) 84%, var(--nb-paper));
   --pp-faint: color-mix(in srgb, var(--nb-ink-soft) 64%, var(--nb-paper));
@@ -990,4 +991,5 @@
     animation: none !important;
     scroll-behavior: auto !important;
   }
+}
 }

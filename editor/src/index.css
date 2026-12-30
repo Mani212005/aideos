@@ -9,7 +9,16 @@
  */
 
 @import "./styles/tokens.css";
-@import "./components/ui/motion.css";
+@import "tailwindcss" source(none);
+@import "./components/ui/motion.css" layer(components);
+
+/*
+ * The Tailwind config and source globs resolve relative to this stylesheet, not the launch
+ * directory, so the Studio keeps its styling when started outside `editor/` (J3 journey).
+ */
+@config "../tailwind.config.js";
+@source "../index.html";
+@source "./";
 
 @font-face {
   font-family: "Geist";
@@ -25,11 +34,6 @@
   font-display: swap;
   src: url("../front/assets/fonts/newsreader.woff2") format("woff2");
 }
-
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
 @layer base {
   html,
   body,
@@ -97,23 +101,27 @@
   }
 }
 
-@layer components {
-  /* At night a painted sky lies behind the header and the start page. */
-  :root[data-theme="dark"] .nb-sky {
-    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 65%, transparent), color-mix(in srgb, var(--nb-paper-2) 85%, transparent)), url("./assets/night.webp") 50% 30% / 1600px, var(--nb-paper);
-    background-blend-mode: normal, luminosity;
-  }
-  :root[data-theme="dark"] .nb-night::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 66%;
-    pointer-events: none;
-    background: linear-gradient(color-mix(in srgb, var(--nb-paper) 62%, transparent), color-mix(in srgb, var(--nb-paper) 62%, transparent)), url("./assets/night.webp") 50% 0 / cover, var(--nb-paper);
-    background-blend-mode: normal, luminosity;
-    mask: linear-gradient(black 45%, transparent);
-  }
+/*
+ * At night a painted sky lies behind the header and the start page.
+ * Unlayered so `:root[data-theme="dark"] .nb-sky` beats the header's `bg-paper-2` utility
+ * in Tailwind 4 just as its higher selector specificity did in Tailwind 3.
+ */
+:root[data-theme="dark"] .nb-sky {
+  background: linear-gradient(color-mix(in srgb, var(--nb-paper) 65%, transparent), color-mix(in srgb, var(--nb-paper-2) 85%, transparent)), url("./assets/night.webp") 50% 30% / 1600px, var(--nb-paper);
+  background-blend-mode: normal, luminosity;
+}
+:root[data-theme="dark"] .nb-night::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 66%;
+  pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--nb-paper) 62%, transparent), color-mix(in srgb, var(--nb-paper) 62%, transparent)), url("./assets/night.webp") 50% 0 / cover, var(--nb-paper);
+  background-blend-mode: normal, luminosity;
+  mask: linear-gradient(black 45%, transparent);
+}
 
+@layer components {
   /* Range slider used by zoom, speed and numeric controls: a hairline track and a round accent thumb. */
   .nb-range {
     -webkit-appearance: none;

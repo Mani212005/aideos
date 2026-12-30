@@ -4,6 +4,7 @@
  * Used by: editor/src/components/Goldfish.tsx.
  */
 
+@layer components {
 .goldfish {
   --swim-dur: 4.2s;
   position: relative;
@@ -152,6 +153,7 @@
 
 .goldfish[data-paused] .goldfish-bubble {
   display: none;
+}
 }
 
 @keyframes gf-drift-idle {
