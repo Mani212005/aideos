@@ -320,27 +320,31 @@ pub fn draw_rail(canvas: &Canvas, ctx: &OverlayCtx, node: &RailNode) {
     });
 }
 
-/// Splits a phrase's word widths into rows: the stored breaks for a fixed card, else balanced to fit `inner`.
-fn caption_rows(widths: &[f64], fixed_breaks: Option<&[usize]>, inner: f64) -> Vec<(usize, usize)> {
-    let n = widths.len();
+/// Splits a phrase's unscaled word widths into rows: the stored breaks for a fixed card, else balanced to fit `inner`.
+fn caption_rows(
+    word_widths: &[f64],
+    fixed_breaks: Option<&[usize]>,
+    inner: f64,
+) -> Vec<(usize, usize)> {
+    let n = word_widths.len();
     let breaks: Vec<usize> = match fixed_breaks {
         Some(b) => b.to_vec(),
         None => {
-            let total: f64 = widths.iter().sum();
-            if total <= inner || n < 2 {
+            if captions::row_width(word_widths) <= inner || n < 2 {
                 Vec::new()
             } else {
                 // Two rows as even as they can be (CSS `text-wrap: balance`), else greedy rows.
                 let best = (1..n)
                     .map(|i| {
-                        let a: f64 = widths[..i].iter().sum();
-                        (i, a.max(total - a), a <= inner && total - a <= inner)
+                        let a = captions::row_width(&word_widths[..i]);
+                        let b = captions::row_width(&word_widths[i..]);
+                        (i, a.max(b), a <= inner && b <= inner)
                     })
                     .filter(|(_, _, fits)| *fits)
                     .min_by(|x, y| x.1.total_cmp(&y.1));
                 match best {
                     Some((i, _, _)) => vec![i],
-                    None => captions::greedy_breaks(widths.iter().copied(), inner),
+                    None => captions::greedy_row_breaks(word_widths, inner),
                 }
             }
         }
@@ -358,7 +362,7 @@ fn caption_rows(widths: &[f64], fixed_breaks: Option<&[usize]>, inner: f64) -> V
 
 /// Card padding in CSS pixels: vertical (SUBTITLE_CARD_PADDING_Y) and horizontal.
 const CAPTION_PAD_Y: f64 = 12.0;
-const CAPTION_PAD_X: f64 = 28.0;
+const CAPTION_PAD_X: f64 = captions::CARD_PAD_X;
 /// Caption line height as a multiple of the font size (SUBTITLE_LINE_HEIGHT).
 const CAPTION_LINE_HEIGHT: f64 = 1.35;
 
@@ -371,7 +375,6 @@ pub(crate) struct CaptionLayout {
     highlight: Rgba,
     word_widths: Vec<f64>,
     wrapped_words: Vec<String>,
-    boxes: Vec<f64>,
     rows: Vec<(usize, usize)>,
     row_widths: Vec<f64>,
     row_heights: Vec<f64>,
@@ -402,13 +405,18 @@ impl CaptionLayout {
         let content_w = self.card_w - 2.0 - 2.0 * CAPTION_PAD_X;
         let mut out = vec![(0.0, 0.0); self.cf.words.len()];
         let mut row_top = self.box_top + 1.0 + CAPTION_PAD_Y;
-        for (r, (a, b)) in self.rows.iter().enumerate() {
+        for (r, &(a, b)) in self.rows.iter().enumerate() {
             let mut x = content_left + (content_w - self.row_widths[r]) / 2.0;
             // A row keeps its fractional offset below the snapped card top; `Text::paint` rounds the baseline, as Blink does.
             let y = row_top + 4.0;
-            for i in *a..*b {
-                out[i] = (x + captions::WORD_MARGIN_X / 2.0, y);
-                x += self.boxes[i];
+            for (i, slot) in out.iter_mut().enumerate().take(b).skip(a) {
+                if i == a {
+                    x += captions::row_edge_margin(self.word_widths[i]);
+                } else {
+                    x += captions::word_gap(self.word_widths[i - 1], self.word_widths[i]);
+                }
+                *slot = (x, y);
+                x += self.word_widths[i];
             }
             row_top += self.row_heights[r];
         }
@@ -472,7 +480,7 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
             ))
         })
         .collect();
-    let max_word_width = (card.inner_width - captions::WORD_MARGIN_X).max(0.0);
+    let max_word_width = captions::max_word_width(card.inner_width);
     // The splitter isolates an oversized word. Fit that word as a whole instead of
     // breaking it between letters or letting it push the card past two lines.
     if node.fit_words && natural_word_widths.len() == 1 && natural_word_widths[0] > max_word_width {
@@ -514,15 +522,11 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
             )
         })
         .collect();
-    let boxes: Vec<f64> = word_widths
-        .iter()
-        .map(|ww| ww + captions::WORD_MARGIN_X)
-        .collect();
     let fixed_breaks = card.fixed.then_some(phrase.line_breaks.as_slice());
-    let rows = caption_rows(&boxes, fixed_breaks, card.inner_width);
+    let rows = caption_rows(&word_widths, fixed_breaks, card.inner_width);
     let row_widths: Vec<f64> = rows
         .iter()
-        .map(|(a, b)| boxes[*a..*b].iter().sum())
+        .map(|(a, b)| captions::row_width(&word_widths[*a..*b]))
         .collect();
     let base_row_h = size * CAPTION_LINE_HEIGHT + 8.0;
     let row_heights: Vec<f64> = rows
@@ -590,7 +594,6 @@ pub(crate) fn caption_layout(ctx: &OverlayCtx, node: &CaptionsNode) -> Option<Ca
         highlight,
         word_widths,
         wrapped_words,
-        boxes,
         rows,
         row_widths,
         row_heights,
@@ -750,12 +753,9 @@ pub fn draw_captions(canvas: &Canvas, ctx: &OverlayCtx, node: &CaptionsNode) {
                     (y + size * CAPTION_LINE_HEIGHT / 2.0) as f32,
                 );
                 canvas.translate((cx, cy));
-                // Keep the active word inside the card, even when it fills a wide row.
-                let scale = if node.fit_words {
-                    wf.scale.min(1.0 + 2.0 * CAPTION_PAD_X / ww)
-                } else {
-                    wf.scale
-                } as f32;
+                // Outer margins reserve any active-word expansion past `CAPTION_PAD_X`, so every word
+                // keeps its full spring scale without escaping the card.
+                let scale = wf.scale as f32;
                 canvas.scale((scale, scale));
                 canvas.translate((-cx, -cy));
                 paragraph.paint(canvas, (wx as f32, y as f32));

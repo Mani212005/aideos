@@ -22,22 +22,53 @@ export function captionPhraseAtFrame(
 ): CaptionPhrase | undefined {
   return phrases.find((phrase) => frame >= phrase.startFrame && frame <= phrase.endFrame);
 }
+const WORD_MARGIN_X = 12;
+const CARD_PAD_X = 28;
+const ACTIVE_WORD_SCALE = 1.12;
+
+const activeWordExpand = (wordWidth: number): number =>
+  (wordWidth * (ACTIVE_WORD_SCALE - 1)) / 2;
+
+const rowEdgeMargin = (wordWidth: number): number =>
+  WORD_MARGIN_X / 2 + Math.max(0, activeWordExpand(wordWidth) - CARD_PAD_X);
+
+const captionWordGap = (leftWidth: number, rightWidth: number): number =>
+  WORD_MARGIN_X + Math.max(activeWordExpand(leftWidth), activeWordExpand(rightWidth));
+
+const maxCaptionWordWidth = (innerWidth: number): number =>
+  Math.max(
+    0,
+    Math.min(
+      innerWidth - WORD_MARGIN_X,
+      (innerWidth + 2 * CARD_PAD_X - WORD_MARGIN_X) / ACTIVE_WORD_SCALE,
+    ),
+  );
+
+const captionRowWidth = (widths: number[]): number => {
+  if (widths.length === 0) return 0;
+  let total = rowEdgeMargin(widths[0]) + widths[0];
+  for (let i = 1; i < widths.length; i++) {
+    total += captionWordGap(widths[i - 1], widths[i]) + widths[i];
+  }
+  return total + rowEdgeMargin(widths[widths.length - 1]);
+};
+
 // Fits words into at most two rows without changing the font size.
 export function captionWordRows(
   words: CaptionWord[],
   innerWidth: number,
   measure: (text: string) => number,
 ): number[] {
+  const maxWidth = maxCaptionWordWidth(innerWidth);
+  const widths = words.map((word) => Math.min(measure(word.text), maxWidth));
   const breaks: number[] = [];
-  let used = 0;
-  words.forEach((word, i) => {
-    const size = fitCaptionWordToRow(word.text, innerWidth, measure).rowWidth;
-    if (used > 0 && used + size > innerWidth) {
+  let rowStart = 0;
+  for (let i = 1; i < widths.length; i++) {
+    if (captionRowWidth(widths.slice(rowStart, i + 1)) > innerWidth) {
       breaks.push(i);
-      used = 0;
+      rowStart = i;
     }
-    used += size;
-  });
+  }
   return breaks;
 }
 
@@ -49,19 +80,20 @@ export function fitCaptionWordToRow(
 ):
   | { kind: "fits"; rowWidth: number; maxWidth?: number }
   | { kind: "unfittable"; rowWidth: number; maxWidth: number } {
-  const measuredWidth = measure(text) + 12;
-  return measuredWidth <= innerWidth
-    ? { kind: "fits", rowWidth: measuredWidth }
-    : measure(text) <= Math.max(0, innerWidth - 12) * 2
+  const maxWidth = maxCaptionWordWidth(innerWidth);
+  const measured = measure(text);
+  return measured <= maxWidth
+    ? { kind: "fits", rowWidth: measured + 2 * rowEdgeMargin(measured) }
+    : measured <= maxWidth * 2
       ? {
           kind: "fits",
           rowWidth: innerWidth,
-          maxWidth: Math.max(0, innerWidth - 12),
+          maxWidth,
         }
       : {
           kind: "unfittable",
           rowWidth: innerWidth,
-          maxWidth: Math.max(0, innerWidth - 12),
+          maxWidth,
         };
 }
 // Keeps the legacy split for implicit widescreen defaults and enforces the two-line limit for saved cards and 9:16 reels.

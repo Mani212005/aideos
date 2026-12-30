@@ -260,7 +260,7 @@ fn caption_phrases_split_like_build_caption_phrases() {
     assert_eq!(
         phrase_tuples(Some(0.12)),
         vec![
-            (0, 2, 0, 29, vec![2]),
+            (0, 2, 0, 29, vec![1]),
             (3, 5, 30, 68, vec![1]),
             (6, 9, 80, 99, vec![2]),
             (10, 12, 100, 111, vec![2]),

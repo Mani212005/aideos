@@ -15,7 +15,7 @@
       "frame": 30,
       "width": 480,
       "height": 270,
-      "bytes": 11061
+      "bytes": 11079
     },
     {
       "name": "frames/hello-scene/long-150.png",
@@ -24,7 +24,7 @@
       "frame": 150,
       "width": 480,
       "height": 270,
-      "bytes": 17017
+      "bytes": 17220
     },
     {
       "name": "frames/hello-scene/long-270.png",
@@ -33,7 +33,7 @@
       "frame": 270,
       "width": 480,
       "height": 270,
-      "bytes": 13986
+      "bytes": 13152
     },
     {
       "name": "frames/hello-scene/reel-150.png",
@@ -42,7 +42,7 @@
       "frame": 150,
       "width": 270,
       "height": 480,
-      "bytes": 15628
+      "bytes": 15713
     },
     {
       "name": "frames/still-talking/long-924.png",
@@ -51,7 +51,7 @@
       "frame": 924,
       "width": 480,
       "height": 270,
-      "bytes": 46218
+      "bytes": 46390
     },
     {
       "name": "frames/still-talking/long-2773.png",
@@ -60,7 +60,7 @@
       "frame": 2773,
       "width": 480,
       "height": 270,
-      "bytes": 16301
+      "bytes": 15634
     },
     {
       "name": "frames/still-talking/reel-1848.png",
@@ -69,7 +69,7 @@
       "frame": 1848,
       "width": 270,
       "height": 480,
-      "bytes": 23602
+      "bytes": 23186
     },
     {
       "name": "frames/pictures-stage/long-45.png",
@@ -78,7 +78,7 @@
       "frame": 45,
       "width": 480,
       "height": 270,
-      "bytes": 25448
+      "bytes": 25207
     },
     {
       "name": "frames/pictures-stage/long-135.png",
@@ -87,7 +87,7 @@
       "frame": 135,
       "width": 480,
       "height": 270,
-      "bytes": 28287
+      "bytes": 27871
     },
     {
       "name": "frames/pictures-stage/long-225.png",
@@ -96,7 +96,7 @@
       "frame": 225,
       "width": 480,
       "height": 270,
-      "bytes": 29464
+      "bytes": 29417
     },
     {
       "name": "frames/pictures-stage/long-285.png",
@@ -105,7 +105,7 @@
       "frame": 285,
       "width": 480,
       "height": 270,
-      "bytes": 28337
+      "bytes": 28171
     },
     {
       "name": "frames/pictures-stage/reel-135.png",
@@ -114,7 +114,7 @@
       "frame": 135,
       "width": 270,
       "height": 480,
-      "bytes": 27915
+      "bytes": 27490
     },
     {
       "name": "frames/pictures-stage/reel-285.png",
@@ -123,7 +123,7 @@
       "frame": 285,
       "width": 270,
       "height": 480,
-      "bytes": 26224
+      "bytes": 26128
     }
   ]
 }
