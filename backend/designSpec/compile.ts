@@ -10,6 +10,7 @@
  * Used by: backend/designSpec/designer.ts, backend/designSpec/designSpec.test.ts.
  */
 
+import { cutProblem } from "../../src/dl/cameraCuts";
 import { canvasEffectProblem } from "../../src/dl/filmEffects";
 import { DEVICE_BLOCKS, type Film } from "../../src/dl/schema";
 import type { CameraTrack, EnvironmentAsset, RasterSource, Scene, StageObject, StageObjectMotionClip } from "../../src/dl/scene/types";
@@ -213,12 +214,23 @@ export function compileDesign(
   options: { collapsed?: ReadonlyMap<string, number>; format?: "long" | "reel"; splice?: SpliceOptions; pictures?: Readonly<Record<string, RasterSource>> } = {},
 ): { film?: Film; errors: string[]; collapsedClips?: Array<{ asset: string; clipId: string; shotId: string; frame: number }> } {
   const errors: string[] = [];
-  const problem = canvasEffectProblem({ ...film, direction: spec.direction ?? film.direction }, spec.effects ?? film.effects, !!spec.camera?.some(p => p.rotation));
+  const problem = canvasEffectProblem({ ...film, direction: spec.direction ?? film.direction }, spec.effects ?? film.effects ?? spec.cuts ?? film.cuts, !!spec.camera?.some(p => p.rotation));
   if (problem) return { errors: [problem] };
   const collapsedClips: Array<{ asset: string; clipId: string; shotId: string; frame: number }> = [];
   const fps = film.fps ?? FPS;
   const cues = createCues(narrationTimingForFilm(film, words), fps, options);
   const pkg = `videos/${film.id}`;
+  const cuts: Film["cuts"] = [];
+  for (const cut of spec.cuts ?? []) {
+    if (collapsedCueShot(cut.at, cues)) continue;
+    try {
+      cuts.push({ ...cut, at: resolveCue(cut.at, cues) });
+    } catch (err) {
+      errors.push(`cut "${cut.at}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const cutError = cutProblem(cuts, cues.durationFrames);
+  if (cutError) errors.push(cutError);
 
   const assetIds = new Set<string>();
   for (const a of spec.assets) {
@@ -433,6 +445,7 @@ export function compileDesign(
     film: {
       ...film,
       ...(spec.accent ? { accent: spec.accent } : {}),
+      ...(spec.cuts ? { cuts: cuts.length ? cuts : undefined } : {}),
       ...(spec.effects ? { effects: spec.effects } : {}),
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(soundtrack ? { soundtrack } : {}),

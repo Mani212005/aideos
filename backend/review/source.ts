@@ -264,11 +264,12 @@ function overlappingNodes(film: Film): string[] {
 // Derives authored declared edits from film data: explicit declaredEdits, or cut shot boundaries in cinema direction.
 function declaredEditsFromFilm(film: Film, shotBoundaries: number[]): DeclaredEdit[] | undefined {
   if (film.declaredEdits && film.declaredEdits.length > 0) return film.declaredEdits;
+  if (film.cuts) return film.cuts.map(cut => ({ timeSec: cut.at / film.fps, kind: cut.move.kind === "match-cut" ? "match-cut" : "camera-cut" }));
   if (filmDirection(film) !== "cinema") return undefined;
   const edits: DeclaredEdit[] = [];
   for (let i = 1; i < film.shots.length; i++) {
     const shot = film.shots[i];
-    if (shot.move === "cut" || shot.transition) {
+    if (shot.move === "cut") {
       edits.push({ timeSec: shotBoundaries[i - 1], kind: "cut", shotId: shot.id });
     }
   }

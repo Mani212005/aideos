@@ -5,6 +5,8 @@
  */
 
 import { z } from "zod";
+import { buildTimeline } from "./camera";
+import { cutProblem, cutsSchema } from "./cameraCuts";
 import { canvasEffectProblem, filmEffectsSchema } from "./filmEffects";
 import { filmDirectionSchema, productionControlsSchema, requiresExplainerPace } from "./productionControls";
 import { sceneSchema } from "./scene/schema";
@@ -220,7 +222,7 @@ export const LEGACY_BLOCK_KINDS = ["MetaphorViewer", "CharacterBeat"] as const;
 /** Dead legacy fields once accepted on `AnalogyInset` and ignored or refused; stripped on parse so old films still open. */
 const LEGACY_ANALOGY_INSET_FIELDS = ["framesDir", "totalFrames", "delayFrames"] as const;
 /** Removed shot-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
-const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed"] as const;
+const LEGACY_SHOT_FIELDS = ["inSec", "ground", "metaphor", "speed", "transition"] as const;
 /** Removed theme keys once saved in older films and ignored by every renderer; stripped on read and parse. */
 const LEGACY_THEME_FIELDS = ["fontFamily", "videoType", "storyStyle"] as const;
 /** Removed film-level fields once saved in older films and ignored by every renderer; stripped on read and parse. */
@@ -440,8 +442,6 @@ export const shotSchema = z.preprocess(dropLegacyBlocks, z.object({
   scriptText: z.string().optional(),
   /** Human or LLM visual direction notes for this shot. */
   visualDirection: z.string().optional(),
-  /** Per-shot transition to use when entering this shot. */
-  transition: z.enum(["paper-rip", "zoom-morph", "matrix-glitch", "whip-pan", "film-burn"]).optional(),
   /** Flag for visual pipeline B-roll generation */
   needsFootage: z.boolean().optional(),
   blocks: z.array(blockSchema).max(12).default([]),
@@ -937,6 +937,7 @@ export const filmBaseSchema = z.object({
    */
   direction: filmDirectionSchema.optional(),
   effects: filmEffectsSchema.optional(),
+  cuts: cutsSchema.optional(),
   /** Optional authored edit transition list used by review to distinguish intentional cuts from pixel-diff noise. */
   declaredEdits: z.array(declaredEditSchema).optional(),
   /** Optional relative path to a hash-verified cinema-evidence.json sidecar for this film's render. */
@@ -1043,8 +1044,12 @@ export const filmBaseSchema = z.object({
 
 // The film-level rules, with the shortest film allowed (seconds) as the one pace-dependent input.
 const refineFilm = (minFilmSec: number) => (film: z.infer<typeof filmBaseSchema>, ctx: z.core.$RefinementCtx): void => {
-    const problem = canvasEffectProblem(film, film.effects, !!film.scene?.camera?.keyframes.some(p => p.rotation));
-    if (problem) ctx.addIssue({ code: "custom", path: [film.effects ? "effects" : "scene"], message: problem });
+    const problem = canvasEffectProblem(film, film.effects ?? film.cuts, !!film.scene?.camera?.keyframes.some(p => p.rotation));
+    if (problem) ctx.addIssue({ code: "custom", path: [film.effects ? "effects" : film.cuts ? "cuts" : "scene"], message: problem });
+    if (film.cuts) {
+      const error = cutProblem(film.cuts, Math.max(...buildTimeline(film).map(shot => shot.to)));
+      if (error) ctx.addIssue({ code: "custom", path: ["cuts"], message: error });
+    }
     const ids = new Set(film.canvas.nodes.map((n) => n.id));
 
     const dupes = film.canvas.nodes

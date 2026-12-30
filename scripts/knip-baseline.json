@@ -54,7 +54,6 @@
     "export:backend/audioLibrary/schema.ts:musicSwellSchema",
     "export:backend/blocking/commands.ts:filmOfSceneFile",
     "export:backend/blocking/render.ts:BLOCKING_MANIFEST_ID",
-    "export:backend/channels/schema.ts:CHANNEL_ART_SOURCING_MODES",
     "export:backend/channels/schema.ts:CHANNEL_IDENTITY_MODES",
     "export:backend/channels/schema.ts:CHANNEL_SLUG_RE",
     "export:backend/channels/schema.ts:channelProfileSchema",

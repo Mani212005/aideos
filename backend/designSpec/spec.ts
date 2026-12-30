@@ -17,6 +17,7 @@
  */
 
 import { z } from "zod";
+import { cutSchema } from "../../src/dl/cameraCuts";
 import { filmEffectsSchema } from "../../src/dl/filmEffects";
 import { blockSchema } from "../../src/dl/schema";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
@@ -248,6 +249,7 @@ export const designSpecSchema = z.object({
   /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
   direction: filmDirectionSchema.optional(),
   effects: filmEffectsSchema.optional(),
+  cuts: z.array(cutSchema.extend({ at: cue })).min(1).max(1500).optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
    * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`
@@ -276,6 +278,7 @@ export const designSpecSchema = z.object({
     .record(
       z.string(),
       z.object({
+        transition: z.never().optional(),
         blocks: z.array(blockSchema).max(4),
         /**
          * Defaults to "frame" for text cards, "none" for no blocks, and the shot's own stage when a chart remains.

@@ -54,11 +54,10 @@ test("channel rule changes only rules, including when another tool saved extra s
 
 test("only a channel that asks for them gets the closing request, 1.2x speech and the quick tempo", () => {
   const quick = settleFilm(answers("explainers"), { cta: "off" });
-  assert.deepEqual(quick.controls, { cta: "on", tempo: "quick", narrationRate: 1.2, narrator: "cloned" });
+  assert.deepEqual(quick.controls, { cta: "on", tempo: "quick", narrationRate: 1.2, cadence: "cinema-30", narrator: "cloned" });
   assert.match(quick.notes.join(), /cta is on, not off: the ending rule of channel "explainers"/, "a rule changed the request in silence");
-  for (const channel of ["horror", "none"]) {
-    assert.deepEqual(settleFilm(answers(channel), undefined).controls, { cta: "off", tempo: "free", narrationRate: 1, narrator: "cloned" });
-  }
+  assert.deepEqual(settleFilm(answers("horror"), undefined).controls, { cta: "off", tempo: "free", narrationRate: 1, cadence: "on-2s", narrator: "cloned" });
+  assert.deepEqual(settleFilm(answers("none"), undefined).controls, { cta: "off", tempo: "free", narrationRate: 1, narrator: "cloned" });
   assert.deepEqual(settleFilm(undefined, { sfx: "off" }).controls, { sfx: "off" }, "a film from before the vision step got new settings");
 });
 

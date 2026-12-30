@@ -25,18 +25,10 @@ export interface ChannelInitOverrides {
   darkroomPreset?: ChannelProfile["visual"]["darkroomPreset"];
   voiceProvider?: ChannelProfile["audio"]["voiceProvider"];
   voiceId?: string;
-  pacingMode?: ChannelProfile["audio"]["pacingMode"];
   allowSilencePauses?: boolean;
-  musicMood?: string;
-  artSourcingMode?: ChannelProfile["artSourcing"]["mode"];
-  optionalApiProvider?: string;
   defaultAspect?: ChannelProfile["format"]["defaultAspect"];
-  targetDurationSec?: number;
   youtubeHandle?: string;
-  youtubeChannelId?: string;
-  accountLabel?: string;
   minSilenceToleranceSec?: number;
-  requireVisualBible?: boolean;
 }
 
 type TemplateBody = Omit<ChannelProfile, "schema" | "slug" | "displayName" | "publishing">;
@@ -57,20 +49,13 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     audio: {
       voiceProvider: "vcd",
       voiceId: "my-voice",
-      pacingMode: "kinetic-narration",
       allowSilencePauses: false,
-      musicMood: "kinetic-electronic",
-    },
-    artSourcing: {
-      mode: "agent-handover",
     },
     format: {
       defaultAspect: "9:16",
-      targetDurationSec: 60,
     },
     qualityRubric: {
       minSilenceToleranceSec: 0.8,
-      requireVisualBible: false,
     },
   },
   "watercolor-horror": {
@@ -87,20 +72,13 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     audio: {
       voiceProvider: "vcd",
       voiceId: "my-voice",
-      pacingMode: "atmospheric-silence",
       allowSilencePauses: true,
-      musicMood: "dark-ambient-strings",
-    },
-    artSourcing: {
-      mode: "agent-handover",
     },
     format: {
       defaultAspect: "9:16",
-      targetDurationSec: 75,
     },
     qualityRubric: {
       minSilenceToleranceSec: 4.5,
-      requireVisualBible: true,
     },
   },
   "tech-explainer": {
@@ -117,20 +95,13 @@ const CHANNEL_TEMPLATES: Record<ChannelTemplateId, TemplateBody> = {
     audio: {
       voiceProvider: "vcd",
       voiceId: "my-voice",
-      pacingMode: "kinetic-narration",
       allowSilencePauses: false,
-      musicMood: "minimal-pulse",
-    },
-    artSourcing: {
-      mode: "agent-handover",
     },
     format: {
       defaultAspect: "16:9",
-      targetDurationSec: 180,
     },
     qualityRubric: {
       minSilenceToleranceSec: 0.8,
-      requireVisualBible: false,
     },
   },
 };
@@ -195,26 +166,16 @@ export function createProfileFromTemplate(
     audio: {
       voiceProvider: overrides.voiceProvider ?? base.audio.voiceProvider,
       voiceId: overrides.voiceId ?? base.audio.voiceId,
-      pacingMode: overrides.pacingMode ?? base.audio.pacingMode,
       allowSilencePauses: overrides.allowSilencePauses ?? base.audio.allowSilencePauses,
-      musicMood: overrides.musicMood ?? base.audio.musicMood,
-    },
-    artSourcing: {
-      mode: overrides.artSourcingMode ?? base.artSourcing.mode,
-      ...(overrides.optionalApiProvider ? { optionalApiProvider: overrides.optionalApiProvider } : {}),
     },
     format: {
       defaultAspect: overrides.defaultAspect ?? base.format.defaultAspect,
-      targetDurationSec: overrides.targetDurationSec ?? base.format.targetDurationSec,
     },
     publishing: {
       ...(overrides.youtubeHandle ? { youtubeHandle: overrides.youtubeHandle } : {}),
-      ...(overrides.youtubeChannelId ? { youtubeChannelId: overrides.youtubeChannelId } : {}),
-      ...(overrides.accountLabel ? { accountLabel: overrides.accountLabel } : {}),
     },
     qualityRubric: {
       minSilenceToleranceSec: overrides.minSilenceToleranceSec ?? base.qualityRubric.minSilenceToleranceSec,
-      requireVisualBible: overrides.requireVisualBible ?? base.qualityRubric.requireVisualBible,
     },
   });
 }
