@@ -32,6 +32,7 @@ import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPack
 import { SAFE_ID as FILM_ID } from "../studioRequest";
 import { sleepSync } from "../proc";
 import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
+import { newFilmWriteProblems } from "./filmWriteRules";
 import { slugify as slugifyText } from "../scriptIntake";
 
 export { REPO_ROOT as ROOT } from "../paths";
@@ -82,6 +83,11 @@ export function hasFilm(slug: string): boolean {
 /** True when a file name ends in film.json: a package's film, or its reel film or a copy beside its design. The Studio's film watcher reacts to these. */
 export function isFilmFileName(fileName: string): boolean {
   return fileName.endsWith("film.json");
+}
+
+/** Where the long film of a package is, in the package folder given. */
+export function packageFilmFilePath(pkgDir: string): string {
+  return path.join(pkgDir, "film.json");
 }
 
 /** Where the reel film of a package is, in the package folder given (the long film's own folder, in videos/ or examples/). */
@@ -307,6 +313,10 @@ export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): 
 // Validates and writes a film that is based on the one on disk.
 function writeChecked(slug: string, film: Film, options: WriteFilmOptions, current: StoredFilm | null): Film {
   const validated = asStored(carryCaptionPlacement(current?.film ?? null, film, options), current?.film);
+  const problems = newFilmWriteProblems(validated, current?.film ?? null);
+  if (problems.length > 0) {
+    throw new Error(`Cannot save film: ${problems.join("; ")}`);
+  }
   if (options.protectHandEdits && isHandEdited(slug)) {
     if (!current || filmDifferences(parseFilm(keepEffectRules(current.film, current.film)), validated).length > 0) {
       throw new Error(`refusing to overwrite hand-edited film.json for ${slug}; move the fix into design/design.json or restore design/base-film.json before rebuilding`);
@@ -414,7 +424,7 @@ export async function changeFilm(slug: string, change: (film: Film) => Film | Pr
 /** Reads the film a package's design started from, or null when it has none. */
 export function readBaseFilm(slug: string): Film | null {
   try {
-    return parseFilm(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(slug), "design/base-film.json"), "utf8")));
+    return parseFilm(dropLegacyFilmBlocks(JSON.parse(fs.readFileSync(path.join(resolvePackageDir(slug), "design/base-film.json"), "utf8"))));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

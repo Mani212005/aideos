@@ -333,10 +333,9 @@ export async function applyBeatTiming(film: Film, format: DeliveryFormat, onNote
   const distances = await beatDistances(moved, format);
   const limit = ON_BEAT_SEC * 1000;
   const record: BeatTiming = {
-    format,
     cuts: distances.map(({ shot, offMs }, i) => {
       const { reason } = result.plan.cuts[i], onBeat = offMs !== null && Math.abs(offMs) <= limit;
-      return { shot, offMs, ...(onBeat ? {} : { why: reason ?? "no-beat" }) };
+      return { shot, ...(onBeat ? {} : { why: reason ?? "no-beat" }) };
     }),
     changed,
     ...(captions === null ? {} : { captions: { was: plain.captions ?? null, wrote: sha256Hex(captions) } }),

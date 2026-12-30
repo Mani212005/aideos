@@ -1,0 +1,11 @@
+// File Description: Cloudflare configuration of the www.aideos.dev permanent redirect Worker.
+// Inputs and outputs: deploy/cloudflare/www.ts -> one tiny Worker on the custom domain www.aideos.dev that forwards every request to https://aideos.dev.
+// Used by: wrangler deploy --config deploy/wrangler.www.jsonc and scripts/cloudflare_workers.test.ts.
+{
+  "name": "aideos-www",
+  "main": "cloudflare/www.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "www.aideos.dev", "custom_domain": true }]
+}

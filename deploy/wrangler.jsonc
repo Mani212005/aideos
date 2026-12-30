@@ -1,5 +1,5 @@
 // File Description: Cloudflare configuration of the hosted Studio: the front page, the built Studio and the pass-through Worker.
-// Inputs and outputs: editor/front/dist, deploy/cloudflare/worker.ts -> one Worker on the free workers.dev address, with a preview per pull request.
+// Inputs and outputs: editor/front/dist, deploy/cloudflare/worker.ts -> one Worker on aideos.dev and the free workers.dev address, with a preview per pull request.
 // Used by: wrangler deploy and wrangler preview, by hand or from .github/workflows/hosting.yml.
 {
   "name": "aideos",
@@ -7,6 +7,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": true,
+  "routes": [{ "pattern": "aideos.dev", "custom_domain": true }],
   "observability": { "enabled": true },
   // A path with a file here is answered from it, free and without running the Worker. MP4 files run through the Worker so HTTP Range seeking works everywhere.
   "assets": { "directory": "../editor/front/dist", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/assets/*.mp4"] },

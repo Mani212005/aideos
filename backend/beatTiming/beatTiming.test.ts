@@ -31,6 +31,7 @@ import { mapFrames, planBeats, type BeatPlanInput, type Span } from "./plan";
 import { encodeWav } from "../pcm";
 import { parseFilm } from "../../src/dl/schema";
 import { loadCinemaManifest, loadTimedWords } from "../cinema/runner";
+import { parseCinemaManifest } from "../cinema/schema";
 import { resolveCinemaTimeline } from "../cinema/cues";
 import { applyBeatTiming, beatDistances } from "./apply";
 import { applyCinemaBeatTiming, cinemaBeatDistances, withoutCinemaBeatTiming } from "./cinema";
@@ -353,8 +354,11 @@ test("Cinema: cut on the beat snaps manifest shot cuts to library music beats in
     );
     const landed = timedManifest.beatTiming.cuts.filter((c) => c.why === undefined);
     assert.ok(landed.length >= 2, `expected at least 2 Cinema cuts on the beat, got ${JSON.stringify(timedManifest.beatTiming.cuts)}`);
+    const cinemaDists = new Map((await cinemaBeatDistances({ manifest: timedManifest, words })).map((d) => [d.shot, d.offMs]));
     for (const cut of landed) {
-      assert.ok(cut.offMs !== null && Math.abs(cut.offMs) <= 45, `cut ${cut.shot} off by ${cut.offMs} ms`);
+      assert.equal("offMs" in cut, false, "retired cut.offMs is not written on new beatTiming records");
+      const offMs = cinemaDists.get(cut.shot) ?? null;
+      assert.ok(offMs !== null && Math.abs(offMs) <= 45, `cut ${cut.shot} off by ${offMs} ms`);
     }
     for (const shot of afterTl.shots.slice(1)) {
       const cutSec = shot.startFrame / longManifest.fps;
@@ -363,6 +367,18 @@ test("Cinema: cut on the beat snaps manifest shot cuts to library music beats in
     assert.deepEqual(afterTl.captions, beforeTl.captions, "Cinema captions remain locked to the voice");
     // Reversing restores the exact manifest.
     assert.deepEqual(withoutCinemaBeatTiming(timedManifest), longManifest);
+    assert.equal("offMs" in timedManifest.beatTiming.cuts[0], false);
+
+    // Older Cinema manifests carrying retired cuts[].offMs still open and undo identically.
+    const legacyCinemaManifest = parseCinemaManifest({
+      ...timedManifest,
+      beatTiming: {
+        ...timedManifest.beatTiming,
+        cuts: timedManifest.beatTiming.cuts.map((c) => ({ ...c, offMs: 12 })),
+      },
+    });
+    assert.equal("offMs" in legacyCinemaManifest.beatTiming!.cuts[0], false);
+    assert.deepEqual(withoutCinemaBeatTiming(legacyCinemaManifest), longManifest);
 
     // 2. Film-level applyBeatTiming / withoutBeatTiming / beatDistances (Studio path).
     const cinemaFilm = parseFilm({
@@ -378,6 +394,20 @@ test("Cinema: cut on the beat snaps manifest shot cuts to library music beats in
     });
     const filmNotes: string[] = [];
     const timedFilm = await applyBeatTiming(setBeatCuts(cinemaFilm, true), "long", (m) => filmNotes.push(m));
+    assert.equal("format" in (timedFilm.beatTiming ?? {}), false);
+    assert.equal("offMs" in (timedFilm.beatTiming?.cuts[0] ?? {}), false);
+    // Older films carrying retired beatTiming.format and cuts[].offMs still parse and undo identically.
+    const legacyTimedFilm = parseFilm({
+      ...timedFilm,
+      beatTiming: {
+        ...timedFilm.beatTiming!,
+        format: "long",
+        cuts: timedFilm.beatTiming!.cuts.map((c) => ({ ...c, offMs: 999 })),
+      },
+    });
+    assert.equal("format" in (legacyTimedFilm.beatTiming ?? {}), false);
+    assert.equal("offMs" in (legacyTimedFilm.beatTiming?.cuts[0] ?? {}), false);
+    assert.deepEqual(withoutBeatTiming(legacyTimedFilm), withoutBeatTiming(timedFilm));
     assert.ok(timedFilm.beatTiming, `applyBeatTiming must succeed for Cinema film (${filmNotes.join("; ")})`);
     assert.ok(timedFilm.cinema?.manifest, "applyBeatTiming stores updated Cinema manifest on film");
     const dists = await beatDistances(timedFilm, "long");

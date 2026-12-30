@@ -11,6 +11,16 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
+import { AI_FORBIDDEN_ENV } from "../backend/noAiGuard";
+import { generationCaller, screenplayCaller } from "../backend/aideosConfig";
+import { dispatchTask } from "../backend/agentBridge/dispatcher";
+import { designFilm, planFilmLook } from "../backend/designSpec/designer";
+import { judgeBuiltDesign } from "../backend/lookPlan/contract";
+import { deliverReel } from "../backend/reelCut/writer";
+import { defaultEngineDir, ENGINE_BINARIES, ENGINE_COMMIT_FILE, installEngineBinaries, stableDepsMatchLockfiles, verifyEngineDir } from "./releaseEngine";
+import { hashFile, hashTree } from "./releaseGates";
+import { preflightAcceptancePackage, SOURCE_EXCLUDED } from "./releaseGateInputs";
+import { fetchGitHubMacEngine, parseGitHubRepo, verifyGitHubCiGreen, type GhRunner } from "./releaseGithub";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -105,7 +115,7 @@ test("releaseChannel derives stable channel only for clean tagged stable branch"
     assert.equal(tagged.channel, "stable");
     assert.equal(tagged.label, "STABLE v1.0.0");
     assert.equal(tagged.tag, "v1.0.0");
-    assert.equal(tagged.port, 3002);
+    assert.equal(tagged.port, 3001);
     assert.match(tagged.description, /^AIDEOS STABLE v1\.0\.0 \(commit [0-9a-f]{7}\)$/);
 
     fs.writeFileSync(path.join(tmp, "dirty.txt"), "dirty\n");
@@ -388,5 +398,312 @@ test("scripts/release.ts release enforces ancestry between stable and main", () 
     );
     assert.equal(releaseRun.status, 1);
     assert.match(releaseRun.stderr, /main is missing commits from stable; update main before releasing\./);
+  });
+});
+
+/** Writes an executable mock native binary that succeeds on --help. */
+function writeMockEngineBin(dir: string, name: string, tag: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, `#!/usr/bin/env bash\n# ${tag}\nexit 0\n`);
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+test("verifyEngineDir validates binaries, COMMIT provenance and SHA256SUMS and refuses mismatches or symlinks", () => {
+  withTempDir((tmp) => {
+    const dir = path.join(tmp, "engine");
+    const render = writeMockEngineBin(dir, ENGINE_BINARIES[0], "render-v1");
+    const encode = writeMockEngineBin(dir, ENGINE_BINARIES[1], "encode-v1");
+    const commitSha = "a".repeat(40);
+    const otherSha = "b".repeat(40);
+    const commitPath = path.join(dir, ENGINE_COMMIT_FILE);
+    fs.writeFileSync(commitPath, `${commitSha}\n`);
+    const renderHash = hashFile(render);
+    const encodeHash = hashFile(encode);
+    const commitHash = hashFile(commitPath);
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${renderHash}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n${commitHash}  ${ENGINE_COMMIT_FILE}\n`,
+    );
+
+    const verified = verifyEngineDir(dir, { expectedCommit: commitSha });
+    assert.equal(verified.hashes.render, renderHash);
+    assert.equal(verified.hashes.encode, encodeHash);
+    assert.equal(verified.commit, commitSha);
+
+    // Artifact built from a different commit is refused.
+    assert.throws(
+      () => verifyEngineDir(dir, { expectedCommit: otherSha }),
+      new RegExp(`built from ${commitSha}, not release commit ${otherSha}`),
+    );
+
+    // Missing COMMIT when expectedCommit is required is refused.
+    fs.rmSync(commitPath);
+    assert.throws(
+      () => verifyEngineDir(dir, { expectedCommit: commitSha }),
+      /is missing COMMIT/,
+    );
+
+    // Tampered checksum is refused.
+    fs.writeFileSync(commitPath, `${commitSha}\n`);
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${"0".repeat(64)}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n${commitHash}  ${ENGINE_COMMIT_FILE}\n`,
+    );
+    assert.throws(() => verifyEngineDir(dir, { expectedCommit: commitSha }), /Checksum mismatch for aideos-render/);
+
+    // Missing COMMIT entry in SHA256SUMS is refused.
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${renderHash}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n`,
+    );
+    assert.throws(() => verifyEngineDir(dir, { expectedCommit: commitSha }), /does not list COMMIT/);
+
+    fs.rmSync(path.join(dir, "SHA256SUMS"));
+    fs.rmSync(encode);
+    fs.symlinkSync(render, encode);
+    assert.throws(() => verifyEngineDir(dir), /must be a regular file, not a symlink/);
+  });
+});
+
+test("promoting a throwaway stable clone keeps port 3001, updates native binaries, and leaves videos/ and data/ byte-identical", () => {
+  withTempDir((tmp) => {
+    const origin = path.join(tmp, "origin.git");
+    runGit(tmp, ["init", "--bare", origin]);
+
+    const mainRepo = path.join(tmp, "main");
+    initGitRepo(mainRepo, "main");
+    fs.writeFileSync(path.join(mainRepo, ".gitignore"), "/videos/*\ndata/\n/native/target\n");
+    runGit(mainRepo, ["add", ".gitignore"]);
+    runGit(mainRepo, ["commit", "-m", "ignore local data"]);
+    runGit(mainRepo, ["remote", "add", "origin", origin]);
+    runGit(mainRepo, ["branch", "stable"]);
+    runGit(mainRepo, ["tag", "-a", "v0.5.0", "-m", "release 0.5.0"]);
+    runGit(mainRepo, ["push", "origin", "main", "stable", "v0.5.0"]);
+
+    const stableClone = path.join(tmp, "aideos-stable");
+    runGit(tmp, ["clone", "--no-hardlinks", "--branch", "stable", origin, stableClone]);
+    runGit(stableClone, ["switch", "-c", "stable-next"]);
+
+    // Seed private film and settings that promotion must never alter.
+    const filmDir = path.join(stableClone, "videos", "made-up-film");
+    const dataDir = path.join(stableClone, "data");
+    fs.mkdirSync(filmDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(filmDir, "film.json"), JSON.stringify({ id: "made-up-film", title: "Made Up" }));
+    fs.writeFileSync(path.join(filmDir, "script.md"), "Private test narration.\n");
+    fs.writeFileSync(path.join(filmDir, "voiceover.wav"), Buffer.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]));
+    fs.writeFileSync(path.join(dataDir, "settings.json"), JSON.stringify({ theme: "dark" }));
+    writeMockEngineBin(defaultEngineDir(stableClone), ENGINE_BINARIES[0], "old-render");
+    writeMockEngineBin(defaultEngineDir(stableClone), ENGINE_BINARIES[1], "old-encode");
+
+    const videosBefore = hashTree(path.join(stableClone, "videos"));
+    const dataBefore = hashTree(dataDir);
+
+    // Advance main and publish v0.6.0 + stable on origin.
+    fs.writeFileSync(path.join(mainRepo, "feature.txt"), "new in 0.6.0\n");
+    runGit(mainRepo, ["add", "feature.txt"]);
+    runGit(mainRepo, ["commit", "-m", "feat: new in 0.6.0"]);
+    const head = runGit(mainRepo, ["rev-parse", "HEAD"]);
+    runGit(mainRepo, ["tag", "-a", "v0.6.0", head, "-m", "release 0.6.0"]);
+    runGit(mainRepo, ["fetch", ".", `${head}:refs/heads/stable`]);
+    runGit(mainRepo, ["push", "--atomic", "origin", "main", "refs/tags/v0.6.0", "refs/heads/stable:refs/heads/stable"]);
+
+    // Prepare new verified engine binaries built from `head` and run the exact stable promotion steps.
+    const newEngineDir = path.join(tmp, "mac-engine-arm64");
+    const newRender = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[0], "new-render-060");
+    const newEncode = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[1], "new-encode-060");
+    const commitPath = path.join(newEngineDir, ENGINE_COMMIT_FILE);
+    fs.writeFileSync(commitPath, `${head}\n`);
+    fs.writeFileSync(
+      path.join(newEngineDir, "SHA256SUMS"),
+      `${hashFile(newRender)}  ${ENGINE_BINARIES[0]}\n${hashFile(newEncode)}  ${ENGINE_BINARIES[1]}\n${hashFile(commitPath)}  ${ENGINE_COMMIT_FILE}\n`,
+    );
+    const verified = verifyEngineDir(newEngineDir, { expectedCommit: head });
+
+    runGit(stableClone, ["switch", "stable"]);
+    runGit(stableClone, ["fetch", "--tags", "origin"]);
+    runGit(stableClone, ["merge", "--ff-only", "v0.6.0"]);
+    installEngineBinaries(verified, stableClone);
+
+    const channel = releaseChannel(stableClone);
+    assert.equal(channel.channel, "stable");
+    assert.equal(channel.tag, "v0.6.0");
+    assert.equal(channel.port, 3001);
+    assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[0])), verified.hashes.render);
+    assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[1])), verified.hashes.encode);
+    assert.equal(fs.readFileSync(path.join(defaultEngineDir(stableClone), ENGINE_COMMIT_FILE), "utf8").trim(), head);
+    assert.equal(hashTree(path.join(stableClone, "videos")), videosBefore);
+    assert.equal(hashTree(dataDir), dataBefore);
+
+    // Proves copying an acceptance package into a private evidence dir leaves the source tree byte-identical.
+    const sourceHashBefore = hashTree(filmDir);
+    const evidencePkg = path.join(tmp, "evidence", "videos", "made-up-film");
+    fs.cpSync(filmDir, evidencePkg, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+      filter: (file) => !SOURCE_EXCLUDED.includes(path.basename(file)),
+    });
+    fs.writeFileSync(path.join(evidencePkg, "film.json"), JSON.stringify({ id: "made-up-film", title: "Mutated Copy" }));
+    fs.writeFileSync(path.join(evidencePkg, "review.json"), "{\"passed\":true}\n");
+    assert.equal(hashTree(filmDir), sourceHashBefore);
+
+    // Symlinked native/target is refused.
+    fs.rmSync(path.join(stableClone, "native"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(stableClone, "native"), { recursive: true });
+    fs.symlinkSync(newEngineDir, path.join(stableClone, "native", "target"));
+    assert.throws(() => installEngineBinaries(verified, stableClone), /must not be shared through a symlink/);
+  });
+});
+
+test("parseGitHubRepo and verifyGitHubCiGreen accept only full non-skipped all-green runs on main", () => {
+  assert.deepEqual(parseGitHubRepo("https://github.com/Mani212005/aideos.git"), { owner: "Mani212005", repo: "aideos" });
+  assert.deepEqual(parseGitHubRepo("git@github.com:Mani212005/aideos.git"), { owner: "Mani212005", repo: "aideos" });
+  assert.throws(() => parseGitHubRepo("/local/bare/repo.git"), /Could not parse GitHub owner\/repo/);
+
+  const sha = "c".repeat(40);
+  const fullJobs = [
+    { name: "changes", status: "completed", conclusion: "success" },
+    { name: "static", status: "completed", conclusion: "success" },
+    { name: "rust", status: "completed", conclusion: "success" },
+    { name: "lavapipe", status: "completed", conclusion: "success" },
+    { name: "unit (shard 1/2)", status: "completed", conclusion: "success" },
+    { name: "journeys (shard 1/4)", status: "completed", conclusion: "success" },
+    { name: "all-green", status: "completed", conclusion: "success" },
+  ];
+  const makeGh = (jobs: typeof fullJobs, failApi = false): GhRunner => (args) => {
+    if (failApi) return { status: 1, stdout: "", stderr: "network unreachable" };
+    if (args[1]?.includes("/workflows/ci.yml/runs")) {
+      return {
+        status: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          workflow_runs: [{ id: 4242, html_url: "https://github.com/o/r/actions/runs/4242", head_sha: sha, head_branch: "main", status: "completed", conclusion: "success" }],
+        }),
+      };
+    }
+    if (args[1]?.includes("/actions/runs/4242/jobs")) {
+      return { status: 0, stderr: "", stdout: JSON.stringify({ jobs }) };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected call: ${args.join(" ")}` };
+  };
+
+  const verified = verifyGitHubCiGreen({ owner: "o", repo: "r" }, sha, makeGh(fullJobs));
+  assert.equal(verified.runId, 4242);
+  assert.equal(verified.jobs.length, fullJobs.length);
+
+  // Skipped job (for example docs-only run) is refused.
+  const skippedJobs = fullJobs.map((job) => (job.name === "rust" ? { ...job, conclusion: "skipped" } : job));
+  assert.throws(() => verifyGitHubCiGreen({ owner: "o", repo: "r" }, sha, makeGh(skippedJobs)), /skipped jobs are refused/);
+
+  // Missing required job group is refused.
+  const missingJourneys = fullJobs.filter((job) => !job.name.startsWith("journeys"));
+  assert.throws(() => verifyGitHubCiGreen({ owner: "o", repo: "r" }, sha, makeGh(missingJourneys)), /missing required job "journeys"/);
+
+  // Unreachable GitHub is refused.
+  assert.throws(() => verifyGitHubCiGreen({ owner: "o", repo: "r" }, sha, makeGh(fullJobs, true)), /GitHub API request failed/);
+});
+
+test("fetchGitHubMacEngine downloads mac-engine-arm64 for the exact commit or refuses clearly", () => {
+  withTempDir((tmp) => {
+    const sha = "d".repeat(40);
+    const dest = path.join(tmp, "engine");
+    const gh: GhRunner = (args) => {
+      if (args[1]?.includes("/workflows/mac-engine.yml/runs")) {
+        return {
+          status: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            workflow_runs: [{ id: 777, html_url: "https://github.com/o/r/actions/runs/777", head_sha: sha, head_branch: "main", status: "completed", conclusion: "success" }],
+          }),
+        };
+      }
+      if (args[1]?.includes("/actions/runs/777/artifacts")) {
+        return { status: 0, stderr: "", stdout: JSON.stringify({ artifacts: [{ name: "mac-engine-arm64", expired: false }] }) };
+      }
+      if (args[0] === "run" && args[1] === "download") {
+        const outDir = args[args.indexOf("-D") + 1];
+        fs.writeFileSync(path.join(outDir, "COMMIT"), `${sha}\n`);
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "unexpected" };
+    };
+    const downloaded = fetchGitHubMacEngine({ owner: "o", repo: "r" }, sha, dest, gh);
+    assert.equal(downloaded.runId, 777);
+    assert.equal(fs.readFileSync(path.join(dest, "COMMIT"), "utf8").trim(), sha);
+
+    const emptyGh: GhRunner = () => ({ status: 0, stdout: JSON.stringify({ workflow_runs: [] }), stderr: "" });
+    assert.throws(() => fetchGitHubMacEngine({ owner: "o", repo: "r" }, sha, dest, emptyGh), /gh workflow run mac-engine\.yml --ref main/);
+  });
+});
+
+test("preflightAcceptancePackage lists all missing files plainly without hardcoding any film name", () => {
+  withTempDir((tmp) => {
+    const incomplete = path.join(tmp, "any-film");
+    fs.mkdirSync(incomplete, { recursive: true });
+    assert.throws(
+      () => preflightAcceptancePackage(incomplete),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return (
+          msg.includes("script (script.md)") &&
+          msg.includes("voice file (voiceover.wav)") &&
+          msg.includes("word timings (voiceover_words.json)") &&
+          msg.includes("captions (captions.vtt)") &&
+          msg.includes("narration record (narration.json)") &&
+          msg.includes("long shape (film.json)")
+        );
+      },
+    );
+  });
+});
+
+test("release.ts runs no local test suite and no AI path, and AIDEOS_FORBID_AI=1 blocks all AI/agent/design/judge calls", async () => {
+  const source = fs.readFileSync(path.join(ROOT, "scripts/release.ts"), "utf8");
+  assert.doesNotMatch(source, /run\("npm",\s*\["run",\s*"ci"\]/);
+  assert.doesNotMatch(source, /backend\/pipeline\/run/);
+  assert.doesNotMatch(source, /backend\/designSpec\/designer/);
+  assert.doesNotMatch(source, /backend\/reelCut\/writer/);
+  assert.doesNotMatch(source, /backend\/agentRun/);
+  assert.doesNotMatch(source, /backend\/agentBridge/);
+
+  const previous = process.env[AI_FORBIDDEN_ENV];
+  process.env[AI_FORBIDDEN_ENV] = "1";
+  try {
+    assert.throws(() => generationCaller(), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    assert.throws(() => screenplayCaller(), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    assert.throws(() => judgeBuiltDesign({ passed: true }), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    await assert.rejects(() => dispatchTask({ eventType: "design_film", filmId: "x" }), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    await assert.rejects(() => planFilmLook("x"), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    await assert.rejects(() => designFilm("x"), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+    await assert.rejects(() => deliverReel("x"), /AI call refused \(AIDEOS_FORBID_AI=1\)/);
+  } finally {
+    if (previous === undefined) delete process.env[AI_FORBIDDEN_ENV];
+    else process.env[AI_FORBIDDEN_ENV] = previous;
+  }
+});
+
+test("stableDepsMatchLockfiles detects matching and mismatched workspace lockfiles", () => {
+  withTempDir((tmp) => {
+    const writeWorkspace = (dir: string, version: string, installedVersion: string) => {
+      fs.mkdirSync(path.join(dir, "node_modules"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { demo: version } }));
+      fs.writeFileSync(
+        path.join(dir, "package-lock.json"),
+        JSON.stringify({ packages: { "": {}, "node_modules/demo": { version, integrity: "sha512-abc" } } }),
+      );
+      fs.writeFileSync(
+        path.join(dir, "node_modules", ".package-lock.json"),
+        JSON.stringify({ packages: { "node_modules/demo": { version: installedVersion, integrity: "sha512-abc" } } }),
+      );
+    };
+    writeWorkspace(tmp, "1.0.0", "1.0.0");
+    writeWorkspace(path.join(tmp, "editor"), "2.0.0", "2.0.0");
+    assert.equal(stableDepsMatchLockfiles(tmp), true);
+
+    writeWorkspace(path.join(tmp, "editor"), "2.1.0", "2.0.0");
+    assert.equal(stableDepsMatchLockfiles(tmp), false);
   });
 });

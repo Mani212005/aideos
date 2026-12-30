@@ -7,6 +7,7 @@
 import { escapeXmlAttr, escapeXmlText } from "../../src/dl/scene/svgDocument";
 import { EXPO } from "../../src/dl/motion";
 import { linearKeyframes } from "./irValues";
+import { unsupportedTextMessage } from "./fontCoverage";
 import type { Keyframe } from "./schema";
 
 /** The device's own units (the component's SVG viewBox) and the padding devices.tsx sets. */
@@ -40,11 +41,20 @@ export interface VectorSpaceElementTrack {
   keyframes: Keyframe[];
 }
 
-/** Whether every text the device draws is printable ASCII (the vendored faces are latin subsets). */
+/** Whether every text the device draws is covered by the shipped fonts. */
 export function vectorSpaceProblem(block: VectorSpaceBlock): string | undefined {
-  const texts = [block.xLabel, block.yLabel, block.arrow?.label, ...block.points.map((p) => p.label)].filter((t): t is string => t !== undefined);
-  const bad = texts.find((t) => !/^[\x20-\x7e]*$/.test(t));
-  return bad === undefined ? undefined : `VectorSpace label ${JSON.stringify(bad)} holds a character outside printable ASCII, which is not supported`;
+  const entries: Array<[string, string | undefined, "mono" | "serif"]> = [
+    ["VectorSpace xLabel", block.xLabel, "mono"],
+    ["VectorSpace yLabel", block.yLabel, "mono"],
+    ["VectorSpace arrow label", block.arrow?.label, "serif"],
+    ...block.points.map((p): [string, string | undefined, "serif"] => ["VectorSpace point label", p.label, "serif"]),
+  ];
+  for (const [what, text, font] of entries) {
+    if (text === undefined) continue;
+    const msg = unsupportedTextMessage(what, text, font);
+    if (msg) return msg;
+  }
+  return undefined;
 }
 
 /** A number as it prints in an SVG attribute without float noise. */
