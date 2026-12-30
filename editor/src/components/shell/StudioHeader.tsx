@@ -109,7 +109,7 @@ export function StudioHeader({
   return (
     <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
       <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex items-center gap-1.5 max-sm:shrink-0 sm:min-w-0 sm:flex-1">
         <Button tone="ghost" size="md" className={cn("px-2.5 font-medium", home && "font-semibold text-ink")} aria-current={home ? "page" : undefined} onClick={() => onOpen("films")}>Films</Button>
         {hasFilm ? (
           <>
@@ -146,7 +146,7 @@ export function StudioHeader({
           items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))} />
       ) : null}
 
-      <div tabIndex={-1} className="flex flex-1 items-center justify-end gap-0.5 outline-none sm:gap-1">
+      <div tabIndex={-1} className="flex items-center justify-end gap-0.5 outline-none max-sm:ml-auto max-sm:flex-wrap sm:flex-1 sm:gap-1">
         {talk ? (
           <Button size="md" tone="ghost" className="px-2.5" onClick={talk.onOpen} title={talk.title}>
             <MessageSquare aria-hidden className="h-4 w-4 max-sm:hidden" />
