@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio's export routes: export jobs with their stop signals (start, current, state, cancel, download), the Check lens acceptance view of a posted film, and rendered videos under /api/downloads/.
+ * File Description: The Studio's export routes: export jobs with their stop signals (start, current, state, cancel, download), the acceptance status view of a posted film, and rendered videos under /api/downloads/.
  * Inputs and outputs: Incoming HTTP requests -> JSON replies or streamed videos, or false when the request is not one of these.
  * Used by: editor/vite.config.ts (stopExportsOnExit), backend/server/studioServer.ts.
  */
@@ -109,7 +109,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
     return true;
   }
 
-  // The Check lens view (state, six hard gates, score against the bar) of the posted film: whether it is the film that was reviewed.
+  // The acceptance status view (state, six hard gates) of the posted film, used by Films home state chips.
   const acceptanceMatch = /^\/api\/acceptance\/([a-z0-9-]+)$/.exec(url.split('?')[0]);
   if (acceptanceMatch && req.method === 'POST') {
     const id = acceptanceMatch[1];
@@ -136,7 +136,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
     return true;
   }
 
-  // The export still in flight, so a reloaded page can pick the Check lens and header chip back up.
+  // The export still in flight, so a reloaded page can pick the Export panel and header chip back up.
   if (url === '/api/export/current' && req.method === 'GET') {
     sendJson(res, 200, { job: exportJobs.current() ?? null });
     return true;

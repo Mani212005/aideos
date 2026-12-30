@@ -10,8 +10,8 @@ import type { TestSwimSnapshot } from "../../../../backend/filmCheck/testSwimTyp
 import type { FilmProject } from "../../state/useFilmProject";
 import type { Undo } from "../../state/useUndo";
 import { FORMATS, type Format } from "../../formats";
+import { describeTestSwim } from "../../../../backend/filmCheck/testSwimVerdict";
 import { GoldfishMini } from "../Goldfish";
-import { formatAboutTime } from "../testSwim/TestSwimOverlay";
 import { Button, SegmentedTabs, Spinner, cn } from "../ui";
 import { Brand } from "./Brand";
 import type { Stage } from "./StudioPath";
@@ -50,23 +50,11 @@ export interface StudioHeaderProps {
   onSettings: () => void;
   exportJob: ExportJobSnapshot | null;
   exporting: boolean;
+  /** Plain reason why Export is disabled right now (for example no voice yet or script awaiting approval), or null when allowed. */
+  exportDisabledReason?: string | null;
   onExport: () => void;
   onOpen: (stage: Stage | "films") => void;
   onFrontPage: () => void;
-}
-
-function swimButtonText(snapshot: TestSwimSnapshot | null, active: boolean): string {
-  if (!snapshot) return "Test swim";
-  if (snapshot.phase === "waiting") return "Waiting...";
-  if (active) return `Swimming · ${formatAboutTime(snapshot.estimate.seconds)}`;
-  if (snapshot.phase === "problems" && snapshot.problems.length > 0) return `${snapshot.problems.length} to fix`;
-  if (snapshot.phase === "passed") {
-    const skipped = snapshot.steps.some((s) => s.key !== "agent" && s.state === "skipped");
-    if (skipped) return "Passed · skipped";
-    return snapshot.agent.status === "no-agent" ? "Checks clear" : "All clear";
-  }
-  if (snapshot.phase === "stale") return "Changed";
-  return "Test swim";
 }
 
 /** The header. */
@@ -89,6 +77,7 @@ export function StudioHeader({
   onSettings,
   exportJob,
   exporting,
+  exportDisabledReason = null,
   onExport,
   onOpen,
   onFrontPage,
@@ -101,14 +90,21 @@ export function StudioHeader({
     ? scriptUndo?.label ? `Undo "${scriptUndo.label}"` : "Undo"
     : undo.next?.name ? `Undo "${undo.next.name}"` : "Undo";
 
-  const swimHasProblems = swimSnapshot?.phase === "problems" && swimSnapshot.problems.length > 0;
-  const swimTone = swimActive
+  const verdict = describeTestSwim(swimSnapshot);
+  const swimTone = verdict.headerTone === "active"
     ? "select"
-    : swimSnapshot?.phase === "passed"
+    : verdict.headerTone === "ok"
       ? "success"
       : swimOpen
         ? "select"
         : "ghost";
+  const swimBadgeClass = verdict.headerTone === "danger"
+    ? "border border-danger/35 bg-danger/10 text-danger-text hover:bg-danger/15"
+    : verdict.headerTone === "warn"
+      ? "border border-warn/40 bg-warn/10 text-warn hover:bg-warn/15"
+      : "";
+  const exportDisabled = readOnly || !hasFilm || Boolean(exportDisabledReason);
+  const exportTitle = readOnly ? "Export requires local Studio" : (exportDisabledReason || "Export");
 
   return (
     <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
@@ -178,13 +174,13 @@ export function StudioHeader({
           <Button
             size="md"
             tone={swimTone}
-            className={cn("gap-1.5 px-2.5", swimHasProblems && "border border-danger/35 bg-danger/10 text-danger-text hover:bg-danger/15")}
+            className={cn("gap-1.5 px-2.5", swimBadgeClass)}
             onClick={onTestSwim}
             data-testid="header-test-swim"
             title={swimActive ? "Open running test swim" : "Check this film before export"}
           >
-            <GoldfishMini job={swimSnapshot?.phase === "passed" ? "flow" : "review"} className={cn("h-5 w-5", swimActive && "motion-safe:animate-pulse")} />
-            <span className="tabular-nums max-sm:hidden">{swimButtonText(swimSnapshot, swimActive)}</span>
+            <GoldfishMini job={verdict.fullyClean ? "flow" : "review"} className={cn("h-5 w-5", swimActive && "motion-safe:animate-pulse")} />
+            <span className="tabular-nums max-sm:hidden">{verdict.headerLabel}</span>
           </Button>
         ) : null}
         {!readOnly && exportJob ? (
@@ -195,7 +191,7 @@ export function StudioHeader({
             </span>
           </Button>
         ) : (
-          <Button size="md" tone="primary" className="max-sm:px-2.5" disabled={readOnly || !hasFilm} onClick={onExport} title="Export">
+          <Button size="md" tone="primary" className="max-sm:px-2.5" disabled={exportDisabled} onClick={onExport} title={exportTitle}>
             <Download className="h-4 w-4" />
             <span className="max-sm:hidden">Export</span>
           </Button>

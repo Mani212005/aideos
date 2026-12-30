@@ -15,7 +15,7 @@ aideos youtube status
 aideos youtube disconnect         # cancels the sign-in at Google and deletes it here
 ```
 
-In the Studio, the Check lens has a YouTube panel with the same numbers and the retention curve over the length of the film.
+In the Studio, open Test swim or Export and select Link YouTube video for the same numbers and retention curve over the length of the film.
 
 The numbers live in `videos/<film>/youtube.json`, which is never in git. A number that YouTube did not give stays empty. It is never shown as zero.
 
@@ -36,7 +36,7 @@ It is free, and nothing is published. Use the Google account that owns the chann
 1. Open [Google's page for personal apps](https://console.cloud.google.com/auth/overview/personal). Choose the application type **Desktop app**, accept the terms and press **Continue**.
 2. In the window **OAuth client created**, press **Download JSON**. Google shows this file only once.
 3. Open [Turn on the YouTube services](https://console.cloud.google.com/flows/enableapi?apiid=youtube.googleapis.com,youtubeanalytics.googleapis.com,youtubereporting.googleapis.com), choose the project from step 1 (Google calls it `personal-mode-app`) and press **Enable**.
-4. In the Studio, open the Check lens, press **Choose app file** and pick that file.
+4. In the Studio, open Settings (the gear icon in the header), press **Choose app file** under YouTube channel, and pick that file.
 5. Press **Connect YouTube**, sign in on Google's page, choose your channel and leave both boxes ticked.
 
 You can delete the downloaded file afterwards.

@@ -1,7 +1,7 @@
 /**
- * File Description: The YouTube connection in the Check lens: choose Google's app file once, connect on Google's own page in a new tab, see which channel is connected, and disconnect. A password or token never reaches this page.
+ * File Description: The YouTube connection in Studio Settings: choose Google's app file once, connect on Google's own page in a new tab, see which channel is connected, and disconnect. A password or token never reaches this page.
  * Inputs and outputs: /api/youtube-account -> the state of the connection and the buttons that fit it; tells its parent when the connection changes and when a sign-in just finished.
- * Used by: editor/src/components/YouTubePanel.tsx.
+ * Used by: editor/src/components/settings/StudioSettings.tsx.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";

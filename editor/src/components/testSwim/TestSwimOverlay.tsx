@@ -7,7 +7,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Eye, Flag, X } from "lucide-react";
 import { deliveryFixItems } from "../../../../backend/deliveryGate";
-import type { CheckStepKey, TestSwimProblem } from "../../../../backend/filmCheck/testSwimTypes";
+import type { CheckStepKey, TestSwimProblem, TestSwimSnapshot } from "../../../../backend/filmCheck/testSwimTypes";
+import { describeTestSwim, formatAboutTime } from "../../../../backend/filmCheck/testSwimVerdict";
 import { DEFAULT_FPS } from "../../../../src/dl/defaults";
 import { holdsAnyClip } from "../../../../src/dl/footageWiring";
 import { filmHasTiming } from "../../../../src/dl/productionControls";
@@ -38,8 +39,10 @@ export interface TestSwimOverlayProps {
   testSwim: TestSwimApi;
   /** Starts the overlay directly with Export open (when the user clicked Export in the header). */
   exportFirst?: boolean;
+  /** Increments on each header Test Swim / Export click so repeated clicks re-open the requested view. */
+  exportRequestSeq?: number;
   onSeekToSec: (sec: number) => void;
-  onSendFixToChat: (prompt: string) => void;
+  onSendFixToTeam: (problem: TestSwimProblem, prompt: string) => void;
   onOpenSettings: () => void;
   onOpenScript: () => void;
 }
@@ -58,15 +61,37 @@ const STEP_TITLE: Record<CheckStepKey, string> = {
 
 const VOICE_WAVE_HEIGHTS = [7, 14, 10, 18, 12, 16, 8, 15, 11, 17, 9, 13];
 
-/** Formats an honest duration estimate with "about" before every time. */
-export function formatAboutTime(seconds: number | null, suffix = ""): string {
-  if (seconds === null || !Number.isFinite(seconds)) return `about a minute${suffix}`;
-  const clamped = Math.max(1, Math.round(seconds));
-  if (clamped < 60) return `about ${clamped} ${clamped === 1 ? "second" : "seconds"}${suffix}`;
-  const mins = Math.floor(clamped / 60);
-  const rem = clamped % 60;
-  if (rem < 8) return `about ${mins} ${mins === 1 ? "minute" : "minutes"}${suffix}`;
-  return `about ${mins} min ${rem} sec${suffix}`;
+/** Displays skipped measured checks, failed steps, and "nobody looked at the pictures" cleanly on both Passed and Problems views. */
+function CheckCaveats({ snapshot, align = "center" }: { snapshot: TestSwimSnapshot | null; align?: "center" | "left" }) {
+  if (!snapshot) return null;
+  const skippedMeasured = snapshot.steps.filter((s) => s.key !== "agent" && s.state === "skipped");
+  const failedSteps = snapshot.steps.filter((s) => s.state === "failed");
+  const noAgent = snapshot.agent.status === "no-agent";
+  const agentFailed = snapshot.agent.status === "failed";
+  if (!noAgent && !agentFailed && skippedMeasured.length === 0 && failedSteps.length === 0) return null;
+  return (
+    <div className={cn("flex w-full max-w-md flex-col gap-1.5", align === "left" ? "items-start text-left" : "items-center text-center")}>
+      {noAgent ? (
+        <p className="text-xs text-ink-soft" data-testid="test-swim-no-agent">
+          Nobody looked at the pictures (no signed-in agent).
+        </p>
+      ) : agentFailed && snapshot.agent.note ? (
+        <p className="text-xs text-warn" data-testid="test-swim-agent-failed">
+          Pictures were not looked at: {snapshot.agent.note}
+        </p>
+      ) : null}
+      {skippedMeasured.length > 0 || failedSteps.length > 0 ? (
+        <ul className="w-full space-y-1 rounded-xl border border-line bg-paper-2 px-3.5 py-2.5 text-left text-xs text-ink-soft" data-testid="test-swim-skipped-list">
+          {skippedMeasured.map((s) => (
+            <li key={s.key}><strong className="text-ink">{s.label} skipped:</strong> {s.detail || "Could not run on this Mac"}</li>
+          ))}
+          {failedSteps.map((s) => (
+            <li key={s.key}><strong className="text-danger-text">{s.label} did not finish:</strong> {s.detail || "Check failed"}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
 }
 
 function capitalize(text: string): string {
@@ -112,8 +137,9 @@ export function TestSwimOverlay({
   exportJob,
   testSwim,
   exportFirst = false,
+  exportRequestSeq = 0,
   onSeekToSec,
-  onSendFixToChat,
+  onSendFixToTeam,
   onOpenSettings,
   onOpenScript,
 }: TestSwimOverlayProps) {
@@ -127,10 +153,11 @@ export function TestSwimOverlay({
 
   const fps = renderFilm.fps || DEFAULT_FPS;
   const phase = snapshot?.phase ?? "idle";
+  const verdict = describeTestSwim(snapshot);
 
   useEffect(() => {
     setShowExportPanel(exportFirst);
-  }, [exportFirst, open]);
+  }, [exportFirst, exportRequestSeq, open]);
 
   useEffect(() => {
     if (phase !== "running" && phase !== "waiting") setFishPop(false);
@@ -196,7 +223,8 @@ export function TestSwimOverlay({
   const boxClass = cn("ts-film-box", isWide ? "wide" : "tall");
   const percent = snapshot?.percent ?? 0;
   const ringOffset = Math.round(478 * (1 - Math.max(2, percent) / 100));
-  const estLeft = capitalize(formatAboutTime(snapshot?.estimate.seconds ?? null, " left"));
+  const rawEstLeft = formatAboutTime(snapshot?.estimate.seconds ?? null, " left");
+  const estLeft = rawEstLeft ? capitalize(rawEstLeft) : "Working out the time";
   const estStart = formatAboutTime(snapshot?.estimate.seconds ?? null);
 
   const renderLiveFilm = (showStepMark: boolean) => (
@@ -241,19 +269,17 @@ export function TestSwimOverlay({
     );
   }
 
-  // 2. Direct Export panel (when user clicked "Export without checking" or Export button)
-  if (showExportPanel && !testSwim.active) {
-    const cleanFullPass =
-      phase === "passed" &&
-      !(snapshot?.steps ?? []).some((s) => s.state === "failed" || (s.key !== "agent" && s.state === "skipped")) &&
-      snapshot?.agent.status === "done";
+  // 2. Direct Export panel (opens even while a test swim is running so owner export always goes first)
+  if (showExportPanel) {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Export film" data-testid="test-swim-overlay">
+      <div className="ts-veil" role="dialog" aria-label="Export film" data-testid="test-swim-export">
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={closeOverlay}><X className="h-4 w-4" /></Button>
-        <div className="ts-halo" data-tone={cleanFullPass ? "ok" : undefined}>
-          <Goldfish job={cleanFullPass ? "flow" : "review"} celebrating={cleanFullPass} className="h-24 w-24" />
-          <h1 className="ts-title">{cleanFullPass ? "Ready to go out" : phase === "passed" ? "Export" : "Export without checking"}</h1>
-          {noVoice ? (
+        <div className="ts-halo" data-tone={verdict.fullyClean ? "ok" : undefined}>
+          <Goldfish job={verdict.fullyClean ? "flow" : "review"} celebrating={verdict.fullyClean} className="h-24 w-24" />
+          <h1 className="ts-title">{verdict.exportHeading}</h1>
+          {testSwim.active ? (
+            <p className="ts-sub">Starting an export pauses the running test swim until the export finishes.</p>
+          ) : noVoice ? (
             <p className="ts-sub">
               This film has no voice yet. <button type="button" className="underline text-select-text" onClick={() => { setOpen(false); onOpenScript(); }}>Add voice in Script</button>
             </p>
@@ -268,7 +294,11 @@ export function TestSwimOverlay({
             )}
           </div>
           <div className="flex items-center gap-3">
-            {phase !== "passed" && !readOnly ? <Button tone="ghost" size="sm" onClick={() => { setShowExportPanel(false); void testSwim.start(); }}>Run test swim first</Button> : null}
+            {testSwim.active ? (
+              <Button tone="ghost" size="sm" onClick={() => setShowExportPanel(false)}>Back to test swim</Button>
+            ) : phase !== "passed" && !readOnly ? (
+              <Button tone="ghost" size="sm" onClick={() => { setShowExportPanel(false); void testSwim.start(); }}>Run test swim first</Button>
+            ) : null}
             <Button tone="ghost" size="sm" onClick={() => setShowYouTube((v) => !v)}>{showYouTube ? "Hide YouTube link" : "Link YouTube video"}</Button>
           </div>
           {showYouTube ? (
@@ -476,7 +506,8 @@ export function TestSwimOverlay({
 
     const handleFix = () => {
       const at = problem.momentSec !== null ? ` at ${formatTimecode(problem.momentSec)}` : "";
-      onSendFixToChat(`Fix this from Test Swim (${problem.fixJob}): ${problem.title}${at}. ${problem.detail}`);
+      const detail = problem.detail && problem.detail !== problem.title ? ` ${problem.detail}` : "";
+      onSendFixToTeam(problem, `Fix this from the test swim: ${problem.title}${at}.${detail}`);
       setOpen(false);
     };
 
@@ -523,6 +554,7 @@ export function TestSwimOverlay({
                   </div>
                 </div>
               ) : null}
+              <CheckCaveats snapshot={snapshot} align="left" />
             </div>
           </div>
         </div>
@@ -530,59 +562,22 @@ export function TestSwimOverlay({
     );
   }
 
-  // 7. Passed (never says "Ready" beside a skipped or failed check without plainly naming what was skipped/not checked)
+  // 7. Passed (uses the same single verdict as header and export panel; never says "Ready" beside skipped/failed checks)
   if (phase === "passed") {
-    const skippedMeasured = (snapshot?.steps ?? []).filter((s) => s.key !== "agent" && s.state === "skipped");
-    const failedSteps = (snapshot?.steps ?? []).filter((s) => s.state === "failed");
-    const noAgent = snapshot?.agent.status === "no-agent";
-    const agentFailed = snapshot?.agent.status === "failed";
-    const fullyChecked = skippedMeasured.length === 0 && failedSteps.length === 0 && !noAgent && !agentFailed;
-    const pillText = failedSteps.length > 0
-      ? "Incomplete check"
-      : skippedMeasured.length > 0
-        ? "Passed with skipped checks"
-        : noAgent || agentFailed
-          ? "Measured checks clear"
-          : "All clear";
-    const heading = failedSteps.length > 0
-      ? "Some checks did not finish"
-      : skippedMeasured.length > 0
-        ? "Measured checks passed, some skipped"
-        : noAgent || agentFailed
-          ? "Measured checks passed"
-          : "Ready to go out";
     return (
       <div className="ts-veil" role="dialog" aria-label="Test swim passed" data-testid="test-swim-passed">
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={() => setOpen(false)}><X className="h-4 w-4" /></Button>
-        <div className="ts-halo" data-tone={fullyChecked ? "ok" : skippedMeasured.length > 0 || failedSteps.length > 0 ? "warn" : "ok"}>
-          <Goldfish job={fullyChecked ? "flow" : "review"} celebrating={fullyChecked} className="h-28 w-28" />
-          <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold", skippedMeasured.length > 0 || failedSteps.length > 0 ? "bg-warn/15 text-warn" : "bg-success/15 text-success")}>
-            {skippedMeasured.length === 0 && failedSteps.length === 0 ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
-            {pillText}
+        <div className="ts-halo" data-tone={verdict.headerTone === "warn" ? "warn" : "ok"}>
+          <Goldfish job={verdict.fullyClean ? "flow" : "review"} celebrating={verdict.fullyClean} className="h-28 w-28" />
+          <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold", verdict.headerTone === "warn" ? "bg-warn/15 text-warn" : "bg-success/15 text-success")}>
+            {verdict.headerTone === "ok" ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
+            {verdict.pill}
           </span>
-          <h1 className="ts-title">{heading}</h1>
+          <h1 className="ts-title">{verdict.heading}</h1>
           <p className="ts-sub">
-            {format === "long" ? "Wide 16:9" : "Tall 9:16"} · {fullyChecked ? "every measured check and stills look passed." : "measured checks ran on this Mac."}
+            {format === "long" ? "Wide 16:9" : "Tall 9:16"} · {verdict.fullyClean ? "every measured check and stills look passed." : "measured checks ran on this Mac."}
           </p>
-          {noAgent ? (
-            <p className="text-xs text-ink-soft" data-testid="test-swim-no-agent">
-              Nobody looked at the pictures (no signed-in agent).
-            </p>
-          ) : agentFailed && snapshot?.agent.note ? (
-            <p className="text-xs text-warn" data-testid="test-swim-agent-failed">
-              Pictures were not looked at: {snapshot.agent.note}
-            </p>
-          ) : null}
-          {skippedMeasured.length > 0 || failedSteps.length > 0 ? (
-            <ul className="w-full max-w-md space-y-1 rounded-xl border border-line bg-paper-2 px-3.5 py-2.5 text-left text-xs text-ink-soft" data-testid="test-swim-skipped-list">
-              {skippedMeasured.map((s) => (
-                <li key={s.key}><strong className="text-ink">{s.label} skipped:</strong> {s.detail || "Could not run on this Mac"}</li>
-              ))}
-              {failedSteps.map((s) => (
-                <li key={s.key}><strong className="text-danger-text">{s.label} did not finish:</strong> {s.detail || "Check failed"}</li>
-              ))}
-            </ul>
-          ) : null}
+          <CheckCaveats snapshot={snapshot} />
           <div className="mt-2 w-full max-w-md rounded-xl border border-line bg-paper-2 p-4 text-left">
             {readOnly ? (
               <Note tone="info">Export is available in local Studio.</Note>
@@ -635,7 +630,11 @@ export function TestSwimOverlay({
         <Goldfish job="review" className="h-28 w-28" />
         {stale ? <span className="rounded-full bg-warn/15 px-3 py-1 text-xs font-semibold text-warn" data-testid="test-swim-stale-badge">Changed since the check</span> : null}
         <h1 className="ts-title">{stale ? "Take a fresh test swim?" : "Ready for a test swim?"}</h1>
-        <p className="ts-sub">{staleNote ? `${staleNote} (${estStart})` : <>Checks every cut, caption, and still · <strong>{estStart}</strong>.</>}</p>
+        <p className="ts-sub">
+          {staleNote
+            ? (estStart ? `${staleNote} (${estStart})` : staleNote)
+            : (estStart ? <>Checks every cut, caption, and still · <strong>{estStart}</strong>.</> : "Checks every cut, caption, and still.")}
+        </p>
         {busyError ? <Note tone="warn">{busyError}</Note> : null}
         <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
           {!readOnly ? (

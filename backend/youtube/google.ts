@@ -17,8 +17,8 @@ export const ENABLE_SERVICES_PAGE = "https://console.cloud.google.com/flows/enab
 const REQUEST_MS = 30_000;
 
 const PROBLEMS = {
-  "not-connected": "YouTube is not connected. Press Connect YouTube in the Studio's Check lens, or run `aideos youtube connect`.",
-  "no-client": "Google's app file is missing. Choose it in the Studio's Check lens, or run `aideos youtube connect --client <file>`; docs/YOUTUBE_NUMBERS.md says how to get it.",
+  "not-connected": "YouTube is not connected. Press Connect YouTube in Studio Settings, or run `aideos youtube connect`.",
+  "no-client": "Google's app file is missing. Choose it in Studio Settings, or run `aideos youtube connect --client <file>`; docs/YOUTUBE_NUMBERS.md says how to get it.",
   "bad-client": "This is not the file Google gives for a Desktop app. Download the JSON file of a client with the type Desktop app and choose that one.",
   "client-gone": "Google does not accept this app file any more. Download a new one from Google and choose it.",
   "still-connected": "Disconnect YouTube before choosing another app file.",

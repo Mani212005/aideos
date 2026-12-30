@@ -24,6 +24,7 @@ import { parseFilm } from "../../src/dl/schema";
 import { SHEET } from "./lines";
 import { checkFilm, filmMark, studioCheckDir, type CheckOrder, type CheckOutcome } from "./studioCheck";
 import {
+  appendFallbackAgentOutput,
   buildProblemsFromResults,
   detectSleepGap,
   estimateRemainingSec,
@@ -258,8 +259,10 @@ async function defaultRunStillsAgent(input: {
       signal,
     );
     if (lineBuffer.trim()) flushLine(lineBuffer);
+    // Fallback for drivers that only populate outcome.output after exit: parses through the exact same sanitizer and never duplicates streamed lines.
     if (messages.length === 0 && outcome.output.trim()) {
-      for (const line of outcome.output.split("\n")) flushLine(line);
+      const merged = appendFallbackAgentOutput(messages, outcome.output, MAX_AGENT_MESSAGES, onNote);
+      messages.splice(0, messages.length, ...merged);
     }
     if (!outcome.ok && !outcome.cancelled) {
       return {

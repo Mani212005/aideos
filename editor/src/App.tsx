@@ -181,12 +181,15 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const made = longReady || shortReady;
   const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [swimExportFirst, setSwimExportFirst] = useState(false);
-  const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, project.lastSavedAt);
+  const [swimOpenReq, setSwimOpenReq] = useState<{ exportFirst: boolean; seq: number }>({ exportFirst: false, seq: 0 });
+  const teamStamp = team.wishes.map(({ lead, jobs }) => [lead, ...jobs].map((w) => `${w.id}:${w.state}`).join(",")).join("|");
+  const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
+  const swimChangeStamp = `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`;
+  const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, swimChangeStamp);
 
   const openTestSwim = useCallback((exportFirst = false) => {
     setSettingsOpen(false);
-    setSwimExportFirst(exportFirst);
+    setSwimOpenReq((prev) => ({ exportFirst, seq: prev.seq + 1 }));
     if (stage !== "cut") setStage("cut");
     testSwim.setMinimized(false);
     testSwim.setOpen(true);
@@ -239,6 +242,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             onSettings={() => setSettingsOpen((prev) => !prev)}
             exportJob={exportJob.job}
             exporting={exportJob.active}
+            exportDisabledReason={!made ? "Record the film's voice before exporting" : waitingScript ? "Approve the script before exporting" : null}
             onExport={() => openTestSwim(true)}
             onOpen={(next) => {
               setSettingsOpen(false);
@@ -402,11 +406,14 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         preview={preview}
                         exportJob={exportJob}
                         testSwim={testSwim}
-                        exportFirst={swimExportFirst}
+                        exportFirst={swimOpenReq.exportFirst}
+                        exportRequestSeq={swimOpenReq.seq}
                         onSeekToSec={(sec) => lookAt(sec)}
-                        onSendFixToChat={(prompt) => {
-                          setReadyWords(prompt);
+                        onSendFixToTeam={(problem, prompt) => {
                           showChat(true);
+                          void team.start(prompt, film.id, problem.fixJob).then((refused) => {
+                            if (refused) notify("danger", refused);
+                          });
                         }}
                         onOpenSettings={() => {
                           testSwim.setOpen(false);

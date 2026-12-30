@@ -1,6 +1,6 @@
 /**
- * File Description: End-to-end Studio journey for Test Swim: opens a deliverable demo film, confirms Film | Script tabs and no Check page, starts a real Test Swim, stops it cleanly, runs a second swim to completion while opening "See the checks", checks reload persistence, and opens Settings.
- * Inputs and outputs: isolated copy of the-keeper-of-a-small with synthetic audio -> verified Studio UI, SSE progress, clean stop, full completion, and Settings view with zero browser errors.
+ * File Description: End-to-end Studio journey for Test Swim: confirms Film | Script tabs and no Check page, tests clean stop, starts an Export while a swim is running, runs with a local fake reviewer agent through "See the checks" and agent stills chat to a real visual problem, jumps via "Go to 0:18", sends the fix directly to Pictures without losing typed chat text, verifies "Changed" staleness, re-runs to "All clear", confirms reload persistence without touching acceptance.json, and opens Settings.
+ * Inputs and outputs: isolated copy of the-keeper-of-a-small with synthetic audio and fake local Claude CLI -> verified Studio UI, SSE progress, export pre-emption, agent review, team fix, stale detection, and Settings with zero browser errors.
  * Used by: The test:journeys suite and CI journey shards.
  */
 
@@ -30,7 +30,7 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
   const sfx = lib.items.find((i) => i.id === "test-sfx-card");
   assert.ok(music && sfx, "synthetic test-music-a and test-sfx-card must exist");
 
-  // Hard-link synthetic audio cache into workDir/.audio-library so the worker finds it under workDir.
+  // Copy synthetic audio cache into workDir/.audio-library so the worker finds it under workDir.
   const srcCache = path.join(path.dirname(libPath), "files");
   const dstCache = path.join(workDir, ".audio-library");
   fs.mkdirSync(dstCache, { recursive: true });
@@ -44,7 +44,8 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
     .replaceAll("videos/the-keeper-of-a-small/", `videos/${slug}/`);
   const film = JSON.parse(rawFilm) as {
     id: string;
-    soundtrack: { library: string; sections: Array<Record<string, unknown>>; sfx: Array<Record<string, unknown>> };
+    shots?: Array<Record<string, unknown>>;
+    soundtrack: { library: string; sections: Array<Record<string, unknown>>; sfx: Array<Record<string, unknown>>; [k: string]: unknown };
     voiceover: { durationSec: number };
     [k: string]: unknown;
   };
@@ -56,30 +57,110 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
     sha256: music.sha256,
     offsetSec: 0,
     sourceChannels: 1,
+    volume: 0.12,
   }));
+  film.soundtrack.narrationPeakDb = -10.5;
   film.soundtrack.sfx = film.soundtrack.sfx.map((fx) => ({
     ...fx,
     item: sfx.id,
     sha256: sfx.sha256,
   }));
-  fs.writeFileSync(path.join(pkgDir, "film.json"), JSON.stringify(film, null, 2));
+  // Align shot 1 boundary with narration so all measured checks pass cleanly, leaving the visual finding for the agent.
+  if (Array.isArray(film.shots) && film.shots.length >= 2) {
+    film.shots[0].dur = 7.729;
+    film.shots[1].dur = 9.108;
+    if (typeof film.shots[1].startSec === "number") film.shots[1].startSec = 7.729;
+  }
 
-  // Generate matching spoken-level voiceover WAV so the real native render and audio checks succeed.
+  // Generate matching spoken-level voiceover WAV (-15.5 LUFS) so native render and loudness checks pass.
   const sampleRate = 24000;
   const dur = film.voiceover.durationSec || 24.57;
   const samples = new Float32Array(Math.round(sampleRate * dur));
   for (let i = 0; i < samples.length; i += 1) {
     const t = i / sampleRate;
-    samples[i] = 0.12 * Math.sin(2 * Math.PI * 220 * t) * (0.5 + 0.5 * Math.sin(t * Math.PI * 0.5));
+    samples[i] = 0.25 * Math.sin(2 * Math.PI * 1000 * t);
   }
-  fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), encodeWav(samples, sampleRate));
+  const wavBuf = encodeWav(samples, sampleRate);
+  fs.writeFileSync(path.join(pkgDir, "voiceover.wav"), wavBuf);
+  film.soundtrack.speechSource = crypto.createHash("sha256").update(wavBuf).digest("hex");
+  fs.writeFileSync(path.join(pkgDir, "film.json"), JSON.stringify(film, null, 2));
 }
 
-journey("Test Swim: start, stop cleanly, run to completion with See the checks, survive reload, and open Settings", async ({ workDir }) => {
+function installJourneyFakeClaude(binDir: string, pkgDir: string): string {
+  const stateFile = path.join(binDir, "journey-claude-state.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ fixed: false, fixedByPictures: false }));
+  const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("--version")) {
+  console.log("2.1.0 (Claude Code)");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "status") {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "journey@example.com" }));
+  process.exit(0);
+}
+const promptIdx = args.indexOf("-p");
+const prompt = promptIdx >= 0 ? (args[promptIdx + 1] || "") : "";
+const stateFile = ${JSON.stringify(stateFile)};
+const pkgDir = ${JSON.stringify(pkgDir)};
+const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+
+function emit(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+async function say(lines) {
+  emit({ type: "system", subtype: "init", session_id: "journey-session-1" });
+  emit({ type: "stream_event", event: { type: "message_start" } });
+  for (const line of lines) {
+    await new Promise((r) => setTimeout(r, 120));
+    emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: line + "\\n" } } });
+  }
+  emit({ type: "result", is_error: false, result: lines.join("\\n") });
+}
+
+(async () => {
+  if (/Inspect the 24 stills/i.test(prompt)) {
+    if (!state.fixed) {
+      await say([
+        "OK 0:03 Lighthouse beam and caption read cleanly on the dark sea",
+        "PROBLEM 0:18 The distant ship lamp looks too dim against the thick fog",
+      ]);
+    } else {
+      await say([
+        "OK 0:03 Lighthouse beam and caption read cleanly on the dark sea",
+        "OK 0:18 The distant ship lamp now shines clearly through the fog",
+      ]);
+    }
+  } else if (/Fix this from the test swim/i.test(prompt)) {
+    const isPicturesJob = /the look and the drawings in visuals/i.test(prompt);
+    const svgPath = path.join(pkgDir, "visuals", "phantomlight.svg");
+    if (fs.existsSync(svgPath)) {
+      const cur = fs.readFileSync(svgPath, "utf8");
+      fs.writeFileSync(svgPath, cur + "\\n<!-- lamp brightened -->\\n");
+    }
+    state.fixed = true;
+    state.fixedByPictures = isPicturesJob;
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    await say([
+      "I brightened the distant ship lamp at 0:18 so it stands out clearly against the fog.",
+    ]);
+  } else {
+    await say(["Ready."]);
+  }
+})();
+`;
+  fs.writeFileSync(path.join(binDir, "claude"), script, { mode: 0o755 });
+  return stateFile;
+}
+
+journey("Test Swim: stop, export while running, agent problem, Go to, team fix, stale, All clear, reload, Settings", async ({ workDir }) => {
   const chrome = chromeForJourney("the Test Swim journey");
   if (!chrome) return;
   const slug = "swim-demo";
   seedDeliverableFilm(workDir, slug);
+
   // Isolate from real AI CLIs and user HOME while preserving ffmpeg/ffprobe for native rendering.
   const bin = path.join(workDir, "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -88,7 +169,28 @@ journey("Test Swim: start, stop cleanly, run to completion with See the checks, 
     const found = pathDirs.map((d) => path.join(d, tool)).find((f) => fs.existsSync(f));
     if (found && !fs.existsSync(path.join(bin, tool))) fs.symlinkSync(fs.realpathSync(found), path.join(bin, tool));
   }
+  const claudeStateFile = installJourneyFakeClaude(bin, path.join(workDir, slug));
   const restoreEnv = onlyFakeClaude(bin);
+
+  // Seed isolated HOME/.aideos so our fake Claude is connected for both review and pictures seats.
+  const aideosDir = path.join(process.env.HOME!, ".aideos");
+  fs.mkdirSync(aideosDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(aideosDir, "connections.json"),
+    JSON.stringify({ schema: "aideos.connections/1", enabled: { claude: true, codex: false, agy: false, opencode: false }, started: true }),
+  );
+  fs.writeFileSync(
+    path.join(aideosDir, "team.json"),
+    JSON.stringify({
+      schema: "aideos.team/1",
+      orchestrator: { agent: "claude", model: "claude-sonnet-4-6" },
+      script: { agent: "claude", model: "claude-sonnet-4-6" },
+      pictures: { agent: "claude", model: "claude-sonnet-4-6" },
+      flow: { agent: "claude", model: "claude-sonnet-4-6" },
+      review: { agent: "claude", model: "claude-sonnet-4-6" },
+    }),
+  );
+
   const server = await startEditor(workDir);
   let page: StudioPage | undefined;
   try {
@@ -108,38 +210,90 @@ journey("Test Swim: start, stop cleanly, run to completion with See the checks, 
     await page.clickButton("Stop", { exact: true });
     await page.waitFor(`document.body.innerText.includes("Test swim stopped")`, "clean stopped message", 15000);
 
-    // 3. Run a second swim to the end, opening "See the checks" via the fish along the way.
+    // 3. Export while a Test Swim is running: header Export opens the Export panel and starts an export immediately.
     await page.clickButton("Run test swim");
-    await page.waitFor(`document.querySelector('[data-testid="test-swim-running"]')`, "second running Test Swim", 15000);
-    await page.eval(`document.querySelector('.ts-fish-btn')?.click()`);
-    await page.waitFor(`document.body.innerText.includes("See the checks")`, "See the checks popover", 5000);
-    await page.clickButton("See the checks");
-    await page.waitFor(`document.querySelector('[data-testid="test-swim-inside"]')`, "See the checks view", 5000);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-running"]')`, "running Test Swim before export", 15000);
+    await page.eval(`[...document.querySelectorAll('header button')].find(b => b.textContent?.trim() === "Export")?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-export"]')`, "Export panel while Test Swim runs", 5000);
+    await page.eval(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].find(b => b.textContent?.trim() === "Export")?.click()`);
+    await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Start")`, "Export Start confirm button", 5000);
+    await page.eval(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].find(b => b.textContent?.trim() === "Start")?.click()`);
+    await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Cancel")`, "active Export Cancel button", 10000);
+    await page.eval(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].find(b => b.textContent?.trim() === "Cancel")?.click()`);
+    await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Back to test swim")`, "Back to test swim button", 10000);
+    await page.clickButton("Back to test swim");
 
-    // Wait for the real checkFilm() run to finish (passed or problems).
-    await page.waitFor(
-      `Boolean(document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]'))`,
-      "Test Swim to finish checking the film",
-      90000,
-    );
-    const finishedTestId = await page.eval<string>(
-      `document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]').getAttribute('data-testid')`,
-    );
-    assert.ok(finishedTestId === "test-swim-passed" || finishedTestId === "test-swim-problems");
-    // acceptance.json must NOT be created or modified by a Test Swim.
-    assert.equal(fs.existsSync(path.join(workDir, slug, "acceptance.json")), false, "Test Swim must never write acceptance.json");
+    // 4. Open "See the checks" via the fish, watch agent stills chat, and land on the Problems screen (0:18 lamp).
+    await page.waitFor(`Boolean(document.querySelector('[data-testid="test-swim-running"], [data-testid="test-swim-agent-chat"], [data-testid="test-swim-problems"]'))`, "active swim after export cancel", 15000);
+    const stillRunning = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="test-swim-running"]'))`);
+    if (stillRunning) {
+      await page.eval(`document.querySelector('.ts-fish-btn')?.click()`);
+      await page.waitFor(`document.body.innerText.includes("See the checks")`, "See the checks popover", 5000);
+      await page.clickButton("See the checks");
+      await page.waitFor(`document.querySelector('[data-testid="test-swim-inside"]')`, "See the checks view", 5000);
+    }
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen with agent visual finding", 90000);
+    const problemText = await page.eval<string>(`document.querySelector('[data-testid="test-swim-problems"]').innerText`);
+    assert.match(problemText, /distant ship lamp/i);
 
-    // 4. Reload the page and confirm the saved Test Swim state survives reload.
-    await page.reload();
-    await page.waitFor(`document.querySelector('[data-testid="header-test-swim"]')`, "header after reload");
+    // 5. "Go to 0:18" closes the overlay and jumps the film preview to ~18 seconds.
+    await page.clickButton("Go to 0:18");
+    await page.waitFor(`!document.querySelector('[data-testid="test-swim-problems"]')`, "overlay closed after Go to", 5000);
+    await page.waitFor(`document.body.innerText.includes("0:18")`, "preview sought to 0:18", 5000);
+
+    // 6. Type draft words in chat composer, re-open Test Swim, click "Let Pictures fix it" -> sends directly to Pictures without losing typed text.
+    const chatOpen = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="chat-field"]'))`);
+    if (!chatOpen) {
+      await page.eval(`[...document.querySelectorAll('header button')].find(b => b.getAttribute('title')?.startsWith('Talk to'))?.click()`);
+      await page.waitFor(`document.querySelector('[data-testid="chat-field"]')`, "chat composer field", 5000);
+    }
+    await page.eval(`(() => {
+      const el = document.querySelector('[data-testid="chat-field"]');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(el, 'keep my unsent note');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
     await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen re-opened", 5000);
+    await page.clickButton("Let Pictures fix it");
     await page.waitFor(
-      `Boolean(document.querySelector('[data-testid="${finishedTestId}"]'))`,
-      "restored Test Swim state after reload",
+      `document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("brightened the distant ship lamp")`,
+      "Pictures team fix reply in FilmChat",
+      25000,
+    );
+    const draftAfterFix = await page.eval<string>(`document.querySelector('[data-testid="chat-field"]')?.value ?? ""`);
+    assert.equal(draftAfterFix, "keep my unsent note", "sending a fix to the team must never overwrite typed chat words");
+    const claudeState = JSON.parse(fs.readFileSync(claudeStateFile, "utf8")) as { fixed: boolean; fixedByPictures: boolean };
+    assert.equal(claudeState.fixed, true);
+    assert.equal(claudeState.fixedByPictures, true, "fix request must go directly to the Pictures seat");
+
+    // 7. Because Pictures changed visuals/phantomlight.svg, header Test Swim says "Changed" and overlay shows "Changed since the check".
+    await page.waitFor(
+      `document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() === "Changed"`,
+      "Changed header pill after film edit",
       10000,
     );
+    await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-stale-badge"]')`, "Changed since the check badge", 5000);
 
-    // 5. Open Settings from the header gear and confirm YouTube, Team, and Appearance sections render.
+    // 8. Re-run Test Swim -> All clear / Ready to go out -> acceptance.json untouched -> survives reload.
+    await page.clickButton("Run test swim again");
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-passed"]')`, "All clear passed view", 90000);
+    const passedText = await page.eval<string>(`document.querySelector('[data-testid="test-swim-passed"]').innerText`);
+    assert.match(passedText, /Ready to go out/);
+    assert.equal(fs.existsSync(path.join(workDir, slug, "acceptance.json")), false, "Test Swim must never write acceptance.json");
+
+    await page.reload();
+    await page.waitFor(`document.querySelector('[data-testid="header-test-swim"]')`, "header after reload");
+    await page.waitFor(
+      `document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() === "All clear"`,
+      "All clear header after reload",
+      10000,
+    );
+    await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-passed"]')`, "restored passed state after reload", 10000);
+
+    // 9. Open Settings from the header gear and confirm YouTube, Team, and Appearance sections render.
     await page.clickButton("Close");
     await page.clickButton("Settings");
     await page.waitFor(`document.querySelector('[data-testid="studio-settings"]')`, "Settings page");

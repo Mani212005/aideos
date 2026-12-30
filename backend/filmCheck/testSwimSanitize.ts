@@ -223,6 +223,30 @@ export function parseAgentObservation(raw: string, id: string): TestSwimAgentNot
   return { id, momentSec, text: clean, kind: "note" };
 }
 
+/** Collects fallback final output lines through the exact same parser/sanitizer as streamed lines without duplicating already-streamed text. */
+export function appendFallbackAgentOutput(
+  existing: readonly TestSwimAgentNote[],
+  finalOutput: string,
+  maxMessages: number,
+  onAdded?: (note: TestSwimAgentNote) => void,
+): TestSwimAgentNote[] {
+  if (existing.length > 0 || !finalOutput.trim()) return [...existing];
+  const out = [...existing];
+  const seen = new Set(existing.map((m) => m.text.toLowerCase()));
+  let seq = existing.length;
+  for (const rawLine of finalOutput.split("\n")) {
+    if (out.length >= maxMessages) break;
+    const note = parseAgentObservation(rawLine, `agent-${++seq}`);
+    if (!note) continue;
+    const key = note.text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(note);
+    onAdded?.(note);
+  }
+  return out;
+}
+
 /** One summarized step from a finished measured ReviewReport; skipped stays skipped, never done. */
 export interface StepSummary {
   state: "done" | "failed" | "skipped";
