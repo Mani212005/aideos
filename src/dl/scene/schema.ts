@@ -140,10 +140,38 @@ export const cameraTrackSchema = z.object({
   holdPush: z.number().min(MIN_HOLD_PUSH).max(MAX_HOLD_PUSH).optional(),
 });
 
+/** The primitive 3D shapes a film can place on the Three stage. */
+export const STAGE_OBJECT_SHAPES = ["box", "sphere", "cylinder", "cone", "torus"] as const;
+
+/** Properties a 3D stage object's motion clip can animate. */
+export const STAGE_OBJECT_MOTION_PROPERTIES = ["translateX", "translateY", "translateZ", "rotateX", "rotateY", "rotateZ", "scale"] as const;
+
+/** One frame-timed motion clip on a 3D stage object. */
+export const stageObjectMotionClipSchema = z.strictObject({
+  property: z.enum(STAGE_OBJECT_MOTION_PROPERTIES),
+  from: z.number(),
+  to: z.number(),
+  startFrame: z.number().int().min(0),
+  durationFrames: z.number().int().min(1),
+  easing: svgEasingSchema.optional(),
+});
+
+/** One simple 3D prop placed on the Three stage, positioned in the 1920 x 1920 scene space (z defaults to 0). */
+export const stageObjectSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]+$/, "stage object ids are lowercase letters, digits and dashes"),
+  shape: z.enum(STAGE_OBJECT_SHAPES),
+  /** Scene-unit dimensions: [w, h, d] for box, [diameter, diameter, diameter] for sphere, [diameter, height, diameter] for cylinder/cone, [diameter, tube, tube] for torus. */
+  size: z.tuple([z.number().positive().max(1920), z.number().positive().max(1920), z.number().positive().max(1920)]),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "stage object color is a #rrggbb hex colour"),
+  position: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }),
+  /** Initial Euler rotation in degrees. */
+  rotation: z.strictObject({ x: z.number(), y: z.number(), z: z.number() }),
+  motion: z.array(stageObjectMotionClipSchema).max(40).optional(),
+});
+
 /**
  * The opt-in lit look of a Three stage: the stage's one directional light casts soft shadows on the cast and on a backdrop
- * behind it, and the stage's colour is tone mapped (ACES filmic). Only the native Vulkan stage draws it; absent means the
- * stage draws exactly as before.
+ * behind it, and the stage's colour is tone mapped (ACES filmic). Absent means the stage draws as flat cel shading.
  */
 export const stageLitLookSchema = z.strictObject({
   /** How far behind the stage plane (z = 0) the backdrop the shadows fall on sits, in stage units. */
@@ -165,7 +193,9 @@ export const sceneSchema = z.object({
   cast: z.array(z.unknown()).max(0, REMOVED_CHARACTERS_MESSAGE).optional(),
   /** Removed character performances: kept only so old character films fail with a clear message. */
   performances: z.array(z.unknown()).max(0, REMOVED_CHARACTERS_MESSAGE).optional(),
-  /** Opt-in lit look of the Three stage (native Vulkan stage only). */
+  /** Simple 3D objects placed on the Three stage. */
+  stageObjects: z.array(stageObjectSchema).max(24).optional(),
+  /** Opt-in lit look of the Three stage. */
   lit: stageLitLookSchema.optional(),
   /** e.g. "1.0.0". */
   schemaVersion: z.string().min(1),

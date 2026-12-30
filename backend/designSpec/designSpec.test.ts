@@ -17,7 +17,9 @@ import { checkFilmDesign } from "../designCheck/designCheck";
 import { compileDesign } from "./compile";
 import type { TimedWord } from "../pcm";
 import { resolveCue } from "./cues";
-import { designSpecSchema, type DesignSpec } from "./spec";
+import { designSpecSchema, removedCharacterDesignError, type DesignSpec } from "./spec";
+import { nativeSupport } from "../renderIr/emitSupport";
+import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { bindDesignLook } from "./build";
 import { parseLookPlan } from "../lookPlan/schema";
 
@@ -190,4 +192,76 @@ test("DesignSpec ledger: unfulfilled cast changes in omitted shots are individua
     assert.match(row.reason, /has no changing clip/);
     assert.ok(result.errors.includes(row.reason));
   }
+});
+
+test("DesignSpec stage3d: compiles cel, dots and lit looks cleanly and stays byte-identical when absent", () => {
+  const withoutStage3d = compileDesign(base(), spec(), words(), "hand-built");
+  assert.deepEqual(withoutStage3d.errors, []);
+  const baselineJson = JSON.stringify(withoutStage3d.film);
+  assert.equal(withoutStage3d.film?.scene?.renderer, undefined);
+  assert.equal(withoutStage3d.film?.scene?.stageObjects, undefined);
+  assert.equal(withoutStage3d.film?.scene?.lit, undefined);
+  assert.ok(withoutStage3d.film?.scene?.props.every((p) => p.plane === undefined));
+  // Re-compiling the exact same non-stage3d spec is byte-for-byte identical.
+  assert.equal(JSON.stringify(compileDesign(base(), spec(), words(), "hand-built").film), baselineJson);
+
+  for (const look of ["cel", "dots", "lit"] as const) {
+    const design: DesignSpec = {
+      ...spec(),
+      stage3d: {
+        look,
+        objects: [
+          {
+            id: "hero-cube",
+            shape: "box",
+            size: [220, 180, 160],
+            color: "#4B7BB5",
+            position: [960, 860, 0],
+            rotation: [18, -24, 0],
+            motion: [{ property: "rotateY", from: 0, to: 180, start: "beat-01", end: "beat-04", easing: "linear" }],
+          },
+          {
+            id: "accent-ring",
+            shape: "torus",
+            size: [180, 44],
+            color: "#D96B43",
+            position: [1180, 820],
+          },
+        ],
+      },
+    };
+    const compiled = compileDesign(base(), design, words(), "agent");
+    assert.deepEqual(compiled.errors, [], `look=${look}`);
+    const scene = compiled.film?.scene;
+    assert.ok(scene);
+    assert.equal(scene.renderer, "three");
+    assert.equal(scene.stageObjects?.length, 2);
+    assert.ok(scene.props.every((p) => p.plane === "background"));
+    assert.equal(scene.treatment, look === "dots" ? "dots-v1" : "cel-v1");
+    assert.equal(scene.treatmentResourceHash, look === "dots" ? DOT_RESOURCE_HASH : undefined);
+    assert.equal(Boolean(scene.lit), look === "lit");
+    assert.deepEqual(nativeSupport(compiled.film!, "long"), [], `look=${look} long nativeSupport`);
+    assert.deepEqual(nativeSupport(compiled.film!, "reel"), [], `look=${look} reel nativeSupport`);
+    const report = checkFilmDesign(compiled.film!);
+    assert.equal(report.ok, true, `look=${look}: ${JSON.stringify(report.findings.filter((f) => f.severity === "error"))}`);
+  }
+});
+
+test("DesignSpec stage3d: refuses bad shapes, duplicate ids, non-positive scale and removed characters", () => {
+  const badSize = compileDesign(base(), {
+    ...spec(),
+    stage3d: {
+      look: "cel",
+      objects: [
+        { id: "dup", shape: "sphere", size: [120, 120], color: "#4B7BB5", position: [960, 860] },
+        { id: "dup", shape: "box", size: 120, color: "#4B7BB5", position: [960, 860], motion: [{ property: "scale", from: 0, to: 1, start: "beat-01", end: "beat-02" }] },
+      ],
+    },
+  }, words(), "agent");
+  assert.equal(badSize.film, undefined);
+  const text = badSize.errors.join("\n");
+  assert.match(text, /sphere size must be one diameter number/);
+  assert.match(text, /stage3d object "dup" is declared twice/);
+  assert.match(text, /scale values must be positive/);
+  assert.ok(removedCharacterDesignError({ schema: "aideos.design/2", performances: [] }));
 });

@@ -13,13 +13,14 @@
 import { cutProblem } from "../../src/dl/cameraCuts";
 import { canvasEffectProblem } from "../../src/dl/filmEffects";
 import { DEVICE_BLOCKS, type Film } from "../../src/dl/schema";
-import type { CameraTrack, EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
+import type { CameraTrack, EnvironmentAsset, RasterSource, Scene, StageObject, StageObjectMotionClip } from "../../src/dl/scene/types";
+import { DOT_RESOURCE_HASH } from "../../src/dl/scene/rigs/registry";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
 import { stageViewport } from "../../src/dl/scene/projection";
 import { adjustStageCameraForFormat, INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
 import { FPS, SCENE_SIZE, Timeline, createCues, narrationTimingForFilm, type Cues } from "../sceneKit";
 import { resolveCue, collapsedCueShot } from "./cues";
-import { DEFAULT_BACKGROUND_FILE, type DesignSpec, type SpecCamera, type SpecClip } from "./spec";
+import { DEFAULT_BACKGROUND_FILE, type DesignSpec, type SpecCamera, type SpecClip, type SpecStage3d } from "./spec";
 import { resolveSoundtrack } from "./soundtrack";
 import { planSpliceWindow, spacePosesAtCuts, SPLICE_EASING, type SpliceOptions } from "../reelCut/splice";
 import { planStretchedGlides, type GlideShot } from "../reelCut/glide";
@@ -116,6 +117,92 @@ function coverPlate(plate: RasterSource, camera: CameraTrack | undefined, frames
     position: { x: (left + right) / 2, y: (top + bottom) / 2 },
     scale: Math.max((right - left) / plate.width, (bottom - top) / plate.height),
   };
+}
+
+/** Fixed defaults for the lit look of a 3D stage (`look: "lit"`). */
+const DEFAULT_LIT_LOOK = { backdropDepth: 160, softness: 14, shadowStrength: 0.45, exposure: 1 } as const;
+
+// Normalizes a design object's shape size into the canonical [a, b, c] scene-unit triple.
+function normalizeStage3dSize(id: string, shape: StageObject["shape"], size: SpecStage3d["objects"][number]["size"], errors: string[]): [number, number, number] {
+  if (typeof size === "number") {
+    if (shape === "torus") {
+      const tube = Math.max(1, size * 0.3);
+      return [size, tube, tube];
+    }
+    return [size, size, size];
+  }
+  if (shape === "box") {
+    if (size.length === 3) return [size[0], size[1], size[2]];
+    errors.push(`stage3d object "${id}": box size must be one number or [width, height, depth]`);
+    return [size[0], size[1], size[0]];
+  }
+  if (shape === "sphere") {
+    errors.push(`stage3d object "${id}": sphere size must be one diameter number`);
+    return [size[0], size[0], size[0]];
+  }
+  if (size.length === 2) {
+    return shape === "torus" ? [size[0], size[1], size[1]] : [size[0], size[1], size[0]];
+  }
+  errors.push(`stage3d object "${id}": ${shape} size must be one number or ${shape === "torus" ? "[diameter, tube]" : "[diameter, height]"}`);
+  return [size[0], size[1], size[2]];
+}
+
+// Compiles design.json's optional `stage3d` block into scene-level Three stage fields.
+function compileStage3d(stage3d: SpecStage3d, cues: Cues, errors: string[]): Pick<Scene, "renderer" | "treatment" | "treatmentResourceHash" | "lit" | "stageObjects"> {
+  const seen = new Set<string>();
+  const stageObjects: StageObject[] = stage3d.objects.map((obj) => {
+    if (seen.has(obj.id)) errors.push(`stage3d object "${obj.id}" is declared twice`);
+    seen.add(obj.id);
+    const size = normalizeStage3dSize(obj.id, obj.shape, obj.size, errors);
+    const motion: StageObjectMotionClip[] = [];
+    for (const [i, clip] of (obj.motion ?? []).entries()) {
+      try {
+        const start = resolveCue(clip.start, cues);
+        const end = resolveCue(clip.end, cues);
+        if (start < 0 || start >= cues.durationFrames) {
+          errors.push(`stage3d.${obj.id}.motion.${i}: cue "${clip.start}" resolves to frame ${start}, outside the film`);
+          continue;
+        }
+        const dropped = start === end ? collapsedCueShot(clip.start, cues) ?? collapsedCueShot(clip.end, cues) : undefined;
+        if (end <= start && !dropped) {
+          errors.push(`stage3d.${obj.id}.motion.${i}: end cue "${clip.end}" (frame ${end}) must be after start cue "${clip.start}" (frame ${start})`);
+          continue;
+        }
+        if (clip.property === "scale" && (clip.from <= 0 || clip.to <= 0)) {
+          errors.push(`stage3d.${obj.id}.motion.${i}: scale values must be positive`);
+          continue;
+        }
+        const startFrame = dropped ? Math.max(0, start - 1) : start;
+        const endFrame = dropped ? Math.max(startFrame + 1, end) : end;
+        motion.push({
+          property: clip.property,
+          from: clip.from,
+          to: clip.to,
+          startFrame,
+          durationFrames: Math.max(1, endFrame - startFrame),
+          ...(clip.easing ? { easing: clip.easing } : {}),
+        });
+      } catch (err) {
+        errors.push(`stage3d.${obj.id}.motion.${i}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return {
+      id: obj.id,
+      shape: obj.shape,
+      size,
+      color: obj.color,
+      position: { x: obj.position[0], y: obj.position[1], z: obj.position[2] ?? 0 },
+      rotation: { x: obj.rotation?.[0] ?? 0, y: obj.rotation?.[1] ?? 0, z: obj.rotation?.[2] ?? 0 },
+      ...(motion.length ? { motion } : {}),
+    };
+  });
+  if (stage3d.look === "dots") {
+    return { renderer: "three", treatment: "dots-v1", treatmentResourceHash: DOT_RESOURCE_HASH, stageObjects };
+  }
+  if (stage3d.look === "lit") {
+    return { renderer: "three", treatment: "cel-v1", lit: { ...DEFAULT_LIT_LOOK }, stageObjects };
+  }
+  return { renderer: "three", treatment: "cel-v1", stageObjects };
 }
 
 // Compiles a spec onto a film. Returns the new film, or every error found (never a partial film).
@@ -280,6 +367,7 @@ export function compileDesign(
     const raster = "picture" in a && a.picture !== undefined ? pictureSource(`asset "${a.id}"`, a.picture) : undefined;
     return {
       assetId: a.id,
+      ...(spec.stage3d ? { plane: a.plane ?? "background" } : a.plane ? { plane: a.plane } : {}),
       ...("file" in a && a.file !== undefined ? { svgSource: `${pkg}/${a.file}` } : {}),
       ...(raster ? { raster } : {}),
       ...(a.layer !== undefined ? { layer: a.layer } : {}),
@@ -290,6 +378,8 @@ export function compileDesign(
       ...(built.clips.length ? { animation: built } : {}),
     };
   });
+
+  const stage3dFields = spec.stage3d ? compileStage3d(spec.stage3d, cues, errors) : undefined;
 
   const keptShots = film.shots.filter((shot) => !cues.collapsed?.has(shot.id)).map((shot) => ({ id: shot.id, from: cues.from(shot.id), to: cues.to(shot.id) }));
   const keyframes = spec.camera ? compileCamera(spec.camera, cues, errors, options.splice, { keptShots, fps, holdPush: spec.holdPush }) : undefined;
@@ -323,6 +413,7 @@ export function compileDesign(
     audioSource: film.voiceover?.src ?? (film.production?.voice === "off" ? "none" : ""),
     audioDurationMs: Math.round((film.voiceover?.durationSec ?? cues.durationFrames / fps) * 1000),
     sceneSize: { ...SCENE_SIZE },
+    ...(stage3dFields ?? {}),
     ...(camera ? { camera } : {}),
     background,
     props,
