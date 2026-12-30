@@ -8,6 +8,7 @@ import { EXPO, MS, frames } from "../../src/dl/motion";
 import { cssColor, hexAlpha, motionTrack, snapBox, type Box } from "./irValues";
 import { blinkNormalLineHeight, flowNodes, SERIF_FONT_ID, serifFlow, serifTextProblem, type FlowCtx } from "./emitSerifFlow";
 import { chromeMonoAdvanceSize, entering, line } from "./emitCards";
+import { unsupportedTextMessage } from "./fontCoverage";
 import { wrapLabel } from "./labelWrap";
 import type { Node } from "./schema";
 import type { Block } from "../../src/dl/schema";
@@ -22,17 +23,24 @@ const TRACK_HEIGHT = 18;
 const MONO = "mono-400";
 
 /**
- * Why a Distribution is not drawn natively, or undefined when it is: text outside printable ASCII (the mono and serif faces are
- * the vendored latin subsets), a label wider than its 90 px column (it would wrap or overflow into the track), and a prompt that
- * holds a word Chrome may break inside.
+ * Why a Distribution is not drawn natively, or undefined when it is: any character no shipped font can draw.
  */
-export function distributionProblem(block: DistributionBlock, captionSize: number): string | undefined {
-  const texts = [block.prompt, block.note, ...block.items.map((item) => item.label)].filter((t): t is string => t !== undefined);
-  const ascii = texts.find((t) => !/^[\x20-\x7e]*$/.test(t));
-  if (ascii !== undefined) return `Distribution text ${JSON.stringify(ascii)} holds a character outside printable ASCII, which is not supported`;
-  const wide = block.items.find((item) => item.label.length * 0.6 * captionSize > LABEL_COLUMN);
-  if (wide) return `Distribution label ${JSON.stringify(wide.label)} is wider than its ${LABEL_COLUMN} px column`;
-  return block.prompt === undefined ? undefined : serifTextProblem("Distribution prompt", block.prompt);
+export function distributionProblem(block: DistributionBlock, _captionSize?: number): string | undefined {
+  if (block.prompt !== undefined) {
+    const promptProblem = serifTextProblem("Distribution prompt", block.prompt);
+    if (promptProblem) return promptProblem;
+  }
+  if (block.note !== undefined) {
+    const noteProblem = unsupportedTextMessage("Distribution note", block.note, "mono", { uppercase: true });
+    if (noteProblem) return noteProblem;
+  }
+  for (const item of block.items) {
+    const monoProblem = unsupportedTextMessage("Distribution label", item.label, "mono");
+    if (monoProblem) return monoProblem;
+    const serifProblem = unsupportedTextMessage("Distribution label", item.label, "serif");
+    if (serifProblem) return serifProblem;
+  }
+  return undefined;
 }
 
 /** The geometry of one Distribution at a given column width. */
@@ -69,13 +77,15 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   const baseline = Math.max(chipLabelAscent, winnerAscent);
   const innerH = baseline + Math.max(blinkNormalLineHeight(chipLabelM) - chipLabelAscent, blinkNormalLineHeight(winnerM) - winnerAscent);
   const chipH = innerH + 2 * 1.5 * g + 2;
-  // The note is a label-style block as wide as the column: one that does not fit wraps to more lines (a text with a character
-  // whose breaks are not known is `noteRefusal`, which the caller refuses).
+  const labelWidths = sorted.map((item) => ctx.width_({ text: item.label, font: MONO, size: caption, letterSpacing: 0 }));
+  const maxLabelW = labelWidths.length ? Math.max(...labelWidths) : 0;
+  const minLabelCol = px(LABEL_COLUMN);
+  const labelCol = Math.min(Math.max(minLabelCol, Math.ceil(maxLabelW)), Math.max(minLabelCol, Math.floor(width * 0.45)));
+  // The note is a label-style block as wide as the column: one that does not fit wraps to more lines.
   const noteText = block.note ? block.note.toUpperCase() : "";
   const noteMeasure = (t: string) => ctx.width_({ text: t, font: MONO, size: chromeMonoAdvanceSize(labelSize), letterSpacing: 0.14 * labelSize });
-  const wrappedNote = noteText ? wrapLabel(noteText, width, (n) => noteMeasure(noteText.slice(0, n)), noteMeasure) : [];
-  const noteLines = wrappedNote ?? [{ text: noteText, width: noteMeasure(noteText) }];
-  const noteRefusal = wrappedNote ? undefined : `the Distribution note ${JSON.stringify(noteText)} is wider than its ${Math.round(width)} px column and has a character whose line breaks are not measured`;
+  const noteLines = noteText ? wrapLabel(noteText, width, (n) => noteMeasure(noteText.slice(0, n)), noteMeasure) : [];
+  const noteRefusal: string | undefined = undefined;
   const noteLineH = block.note ? blinkNormalLineHeight(chipLabelM) : 0;
   const noteN = noteLineH * noteLines.length;
   const gap = 1.5 * g;
@@ -90,7 +100,7 @@ export function distributionLayout(ctx: FlowCtx, block: DistributionBlock, width
   y = chipTop + chipH;
   const noteTop = y + gap;
   if (block.note) y = noteTop + noteN;
-  return { g, gap, px, caption, labelSize, sorted, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
+  return { g, gap, px, caption, labelSize, sorted, labelCol, labelWidths, promptSize, serifN, flow, labelN, valueSize, valueN, rowH, rowTops, chipTop, chipH, chipBaseline: baseline, chipLabelM, winnerSize, winnerM, noteLineH, noteLines, noteRefusal, noteTop, height: y };
 }
 
 /** Why a Distribution's note cannot be wrapped natively in a column `width` wide, or undefined. */
@@ -129,8 +139,8 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
   if (L.flow && block.prompt !== undefined) {
     children.push(...flowNodes(ctx, `${id}-prompt`, L.flow, L.promptSize, L.serifN, box.x, top, { base: ctx.tokens.muted, alt: ctx.tokens.ink }));
   }
-  const trackX = box.x + px(LABEL_COLUMN) + L.gap;
-  const trackW = box.w - px(LABEL_COLUMN) - px(VALUE_COLUMN) - 2 * L.gap;
+  const trackX = box.x + L.labelCol + L.gap;
+  const trackW = box.w - L.labelCol - px(VALUE_COLUMN) - 2 * L.gap;
   const valueX = trackX + trackW + L.gap;
   const growFrom = timing.start + frames(MS.stagger * timing.index + MS.enter, ctx.fps);
   const growFrames = frames(900, ctx.fps);
@@ -141,8 +151,8 @@ export function distributionNode(ctx: FlowCtx, id: string, block: DistributionBl
     const labelY = rowTop + (L.rowH - L.labelN) / 2;
     const valueY = rowTop + (L.rowH - L.valueN) / 2;
     const label = item.label;
-    const labelW = ctx.width_({ text: label, font: MONO, size: L.caption, letterSpacing: 0 });
-    children.push(line(ctx, `${id}-r${i}-label`, label, MONO, L.caption, winner ? accent : cssColor(ctx.tokens.faint), box.x + px(LABEL_COLUMN) - labelW, labelY, L.labelN, labelW));
+    const labelW = L.labelWidths[i];
+    children.push(line(ctx, `${id}-r${i}-label`, label, MONO, L.caption, winner ? accent : cssColor(ctx.tokens.faint), box.x + L.labelCol - labelW, labelY, L.labelN, labelW));
     const valueText = item.p.toFixed(2);
     const valueW = ctx.width_({ text: valueText, font: MONO, size: L.valueSize, letterSpacing: 0 });
     children.push(line(ctx, `${id}-r${i}-value`, valueText, MONO, L.valueSize, winner ? accent : cssColor(ctx.tokens.faint), valueX, valueY, L.valueN, valueW));

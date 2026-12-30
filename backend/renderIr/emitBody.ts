@@ -6,18 +6,13 @@
 import type { DLLayout } from "../../src/dl/tokens";
 import type { Node } from "./schema";
 import { prettyLines, type WordPosition } from "./bodyWrap";
-import { breakPieces, firstUnsupportedBreakChar } from "./lineBreaks";
+import { breakPieces } from "./lineBreaks";
 import { sansId, type LayoutCtx } from "./emitCard";
 import { entering } from "./emitCards";
 
 /** Body copy with CSS white space (space, tab, newline) collapsed to single spaces and trimmed; other Unicode spaces stay inside their word. */
 function collapseCssSpace(text: string): string {
   return text.replace(/[ \t\r\n]+/g, " ").replace(/^ | $/g, "");
-}
-
-/** The first character of Body copy whose line breaks are not known (anything but printable ASCII, see lineBreaks.ts), or undefined when all are. */
-export function firstUnmeasuredBodyChar(text: string): string | undefined {
-  return firstUnsupportedBreakChar(collapseCssSpace(text));
 }
 
 /**
@@ -45,11 +40,10 @@ export function bodyLayout(ctx: LayoutCtx, block: { text: string }, rect: { x: n
   const em = parseFloat(type.letterSpacing) || 0;
   const font = sansId(type.fontWeight);
   const measure = ctx.format === "long" ? ctx.layout.px(680) : rect.w;
-  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen
-  // or before a bracket (Chrome's break table, lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
+  // CSS collapses runs of white space into one space between words. A line may end after a word, or inside one after a hyphen,
+  // slash or before a bracket (lineBreaks.ts): the paragraph is laid out in the pieces between those breaks.
   const paragraph = collapseCssSpace(block.text);
-  // (A paragraph with a character outside printable ASCII is refused by nativeSupport; here it is split at its spaces only.)
-  const pieces = firstUnsupportedBreakChar(paragraph) === undefined ? breakPieces(paragraph) : paragraph.split(" ").map((w, i, all) => ({ text: w, start: all.slice(0, i).reduce((n, v) => n + v.length + 1, 0) }));
+  const pieces = breakPieces(paragraph);
   const words = pieces.map((piece) => piece.text);
   const width = (text: string) => ctx.width_({ text, font, size: advance ?? fs, letterSpacing: em * fs });
   // Each piece's end is the paragraph's width up to it; the next piece starts where its own width ends the next prefix.

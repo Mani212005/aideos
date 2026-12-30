@@ -21,7 +21,8 @@ import { isFootageHeroShot } from "./emitFootage";
 import { videoClipLayer } from "./emitClipLanes";
 import { overlayClipLayer } from "./emitOverlayClips";
 import { resolveAudio } from "./emitAudio";
-import { MONO_WEIGHTS, SANS_WEIGHTS, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
+import { FALLBACK_FAMILY, FALLBACK_WEIGHTS, MONO_WEIGHTS, SANS_WEIGHTS, fallbackId, monoId, sansId, usesSerif, type LayoutCtx } from "./emitCard";
+import { filmNeedsFallbackFont } from "./fontCoverage";
 import { overlayTextNodes } from "./emitTextReveal";
 import { textCards } from "./emitTextCards";
 import { nodeGraphStagePart, sceneStagePart } from "./emitStageArt";
@@ -67,10 +68,12 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   };
 
   const last = total - 1;
+  const needsFallback = filmNeedsFallbackFont(film, input.svgSources);
   const fonts: Asset[] = [
     ...SANS_WEIGHTS.map((w): Asset => ({ kind: "font", id: sansId(w), path: "fonts/Geist-latin.ttf", family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w): Asset => ({ kind: "font", id: monoId(w), path: "fonts/JetBrainsMono-latin.ttf", family: "JetBrains Mono", weight: w })),
     ...(usesSerif(input) ? [{ kind: "font", id: SERIF_FONT_ID, path: "fonts/SourceSerif4-Italic-latin.ttf", family: SERIF, weight: 400 } as Asset] : []),
+    ...(needsFallback ? FALLBACK_WEIGHTS.map((w): Asset => ({ kind: "font", id: fallbackId(w), path: "fonts/NotoSansDevanagari-devanagari.ttf", family: FALLBACK_FAMILY, weight: w })) : []),
   ];
   const stagePart = scene
     ? sceneStagePart(input, scene, frozen, storyLast, last, frameScale, fonts, stage3d)
@@ -412,10 +415,12 @@ export function emitRenderIr(input: EmitInput): EmitResult {
         : emitStage3d(threeScene, sceneLastFrame(input.film, input.format, threeScene) + 1);
     }
   }
+  const needsFallback = filmNeedsFallbackFont(input.film, input.svgSources);
   const fonts: MeasureFont[] = [
     ...SANS_WEIGHTS.map((w) => ({ id: sansId(w), path: input.resolvePath(NATIVE_FONT_FILES.sans), family: "Geist", weight: w })),
     ...MONO_WEIGHTS.map((w) => ({ id: monoId(w), path: input.resolvePath(NATIVE_FONT_FILES.mono), family: "JetBrains Mono", weight: w })),
     ...(usesSerif(input) ? [{ id: SERIF_FONT_ID, path: input.resolvePath(NATIVE_FONT_FILES.serif), family: SERIF, weight: 400 }] : []),
+    ...(needsFallback ? FALLBACK_WEIGHTS.map((w) => ({ id: fallbackId(w), path: input.resolvePath(NATIVE_FONT_FILES.devanagari), family: FALLBACK_FAMILY, weight: w })) : []),
   ];
   // Layout is pure, so it runs once to collect what it measures, then again with the answers.
   const runs = new Map<string, MeasureRun>();
@@ -447,6 +452,7 @@ export function emitRenderIr(input: EmitInput): EmitResult {
     { path: "fonts/Geist-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.sans) },
     { path: "fonts/JetBrainsMono-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.mono) },
     ...(usesSerif(input) ? [{ path: "fonts/SourceSerif4-Italic-latin.ttf", from: input.resolvePath(NATIVE_FONT_FILES.serif) }] : []),
+    ...(needsFallback ? [{ path: "fonts/NotoSansDevanagari-devanagari.ttf", from: input.resolvePath(NATIVE_FONT_FILES.devanagari) }] : []),
     ...built.files,
   ];
   if (stage3d) files.push({ path: STAGE_MESH_PATH, bytes: stage3d.meshBytes });

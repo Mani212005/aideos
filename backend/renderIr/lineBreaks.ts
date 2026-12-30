@@ -1,7 +1,7 @@
 /**
- * File Description: Where Chrome may break a line inside plain Latin text with `white-space: normal`, `line-break: auto` and `word-break: normal` (Blink's break table over ICU's UAX 14 rules): for each pair of neighbouring characters, whether a line may end between them. Covers the printable ASCII characters; any other character is reported as unsupported so the caller refuses the text rather than guess. The table was read off Chrome's own layout, a 1 px wide box in which every break opportunity ends a line, over every ASCII pair and triple and 40000 longer strings, and agrees with it on all of them. Pure: no I/O.
- * Inputs and outputs: a string of single-space separated words -> for each index i, whether a line may break between character i and i + 1, or the first character not supported.
- * Used by: backend/renderIr/emitBody.ts (the Body block's measured line breaking, bodyLayout), backend/renderIr/emitTokenStrip.ts (the caption check), backend/renderIr/emitSupport.ts (nativeSupport).
+ * File Description: Where a line may break inside text with `white-space: normal`, `line-break: auto` and `word-break: normal` (Blink/UAX 14 break opportunities): for each pair of neighbouring characters, whether a line may end between them. Handles Unicode letters, combining marks, digits, currency symbols, hyphens, slashes and openers so measuring and drawing wrap at the exact same break points. Pure: no I/O.
+ * Inputs and outputs: a string of single-space separated words -> break opportunities and pieces between them (with UTF-16 start offsets).
+ * Used by: backend/renderIr/emitBody.ts (bodyLayout), backend/renderIr/emitSerifFlow.ts (serifFlow), backend/renderIr/labelWrap.ts (wrapLabel).
  */
 
 /** The characters a line may end before once it has passed a mark of BREAK_BEFORE_OPENER; letters, digits, `/`, quotes and `$` never start a line there. */
@@ -10,62 +10,75 @@ const OPENERS = "([{<";
 const BREAK_BEFORE_OPENER = ".,;:!\")]}&%#+=>*~|\\";
 /** After `?` a line may end before any character but a closing or terminal mark, a quote or `/`. */
 const NO_BREAK_AFTER_QUESTION = ".,;:!?')\"]}/";
-/** After `-` a line may end before any character but a terminal or closing mark, `/`, `$` or (see `hyphenBeforeDigit`) a digit. */
+/** After `-` a line may end before any character but a terminal or closing mark, `/`, `$` or (see `breaksBetween`) a digit. */
 const NO_BREAK_AFTER_HYPHEN = ".,;:!?)]}/$";
+/** After `/` a line may end before non-digit text (e.g. `x/y` -> `x/`, `y`), never before closing/terminal marks or `/`. */
+const NO_BREAK_AFTER_SLASH = ".,;:!?)]}/";
 
-/** Whether a character is one of the printable ASCII characters this module knows. */
-function known(ch: string): boolean {
-  return ch.length === 1 && ch >= " " && ch <= "~";
-}
+const LETTER_MARK_OR_DIGIT = /^[\p{L}\p{M}\p{N}]$/u;
+const CURRENCY_PREFIX = /^\p{Sc}$/u;
+const DIGIT = /^[0-9]$/;
 
-/** The first character of `text` whose line breaks are not known, or undefined when every one is. */
-export function firstUnsupportedBreakChar(text: string): string | undefined {
-  for (const ch of text) if (!known(ch)) return ch;
-  return undefined;
-}
-
-/** Whether a character is a letter or a digit. */
+/** Whether a character is a Unicode letter, combining mark or digit. */
 function alphanumeric(ch: string): boolean {
-  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9");
+  return LETTER_MARK_OR_DIGIT.test(ch);
 }
 
-/** Whether a line may end between the non-space characters `a` and `b`, with `x` the character before `a` (a hyphen before a digit breaks only after a letter or digit). */
+/** Whether a line may end between the non-space characters `a` and `b`, with `x` the character before `a` (a hyphen before a digit breaks only after a letter or digit; a slash breaks after a non-space prefix unless followed by a digit or closing mark). */
 function breaksBetween(x: string | undefined, a: string, b: string): boolean {
-  if (alphanumeric(a)) return false;
+  if (alphanumeric(a) || CURRENCY_PREFIX.test(a)) return false;
   if (a === "?") return !NO_BREAK_AFTER_QUESTION.includes(b);
-  if (a === "-") return b >= "0" && b <= "9" ? x !== undefined && alphanumeric(x) : !NO_BREAK_AFTER_HYPHEN.includes(b);
+  if (a === "-") return DIGIT.test(b) ? x !== undefined && alphanumeric(x) : !NO_BREAK_AFTER_HYPHEN.includes(b);
+  if (a === "/") return x !== undefined && x !== " " && !DIGIT.test(b) && !NO_BREAK_AFTER_SLASH.includes(b);
   return OPENERS.includes(b) && BREAK_BEFORE_OPENER.includes(a);
 }
 
 /**
- * Whether a line may end between each character of `text` and the next (index i is the pair i, i + 1; the text must be all
- * known characters and its white space single spaces): never before a space, always after one, and between two other
- * characters where Chrome's table allows.
+ * Splits `text` (single-spaced words) into its Unicode characters with their UTF-16 start and end indices so surrogate pairs
+ * are never split.
+ */
+function codePointOffsets(text: string): Array<{ ch: string; start: number; end: number }> {
+  const out: Array<{ ch: string; start: number; end: number }> = [];
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i)!;
+    const len = cp > 0xffff ? 2 : 1;
+    out.push({ ch: text.slice(i, i + len), start: i, end: i + len });
+    i += len;
+  }
+  return out;
+}
+
+/**
+ * Whether a line may end between each character of `text` and the next (index i is the pair i, i + 1; its white space must be
+ * single spaces): never before a space, always after one, and between two other characters where UAX 14 / Blink allows
+ * (including after `-` and `/`).
  */
 export function breakOpportunities(text: string): boolean[] {
+  const chars = codePointOffsets(text);
   const allowed: boolean[] = [];
-  for (let i = 0; i + 1 < text.length; i++) {
-    const a = text[i];
-    const b = text[i + 1];
-    allowed.push(b === " " ? false : a === " " ? true : breaksBetween(text[i - 1], a, b));
+  for (let i = 0; i + 1 < chars.length; i++) {
+    const a = chars[i].ch;
+    const b = chars[i + 1].ch;
+    allowed.push(b === " " ? false : a === " " ? true : breaksBetween(chars[i - 1]?.ch, a, b));
   }
   return allowed;
 }
 
 /**
  * Splits text (single-spaced words) into the pieces between its break opportunities, each without its trailing space, with the
- * offset it starts at: a line may end after any piece. A word with no opportunity inside (no hyphen or bracket after
- * punctuation) is one piece, so plain prose splits at its spaces exactly as before.
+ * UTF-16 offset it starts at: a line may end after any piece. A word with no opportunity inside (no hyphen, slash or bracket
+ * after punctuation) is one piece, so plain prose splits at its spaces exactly as before.
  */
 export function breakPieces(text: string): Array<{ text: string; start: number }> {
+  const chars = codePointOffsets(text);
   const allowed = breakOpportunities(text);
   const pieces: Array<{ text: string; start: number }> = [];
   let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (i === text.length - 1 || allowed[i]) {
-      const piece = text.slice(start, i + 1).trimEnd();
+  for (let i = 0; i < chars.length; i++) {
+    if (i === chars.length - 1 || allowed[i]) {
+      const piece = text.slice(start, chars[i].end).trimEnd();
       if (piece !== "") pieces.push({ text: piece, start });
-      start = i + 1;
+      start = chars[i].end;
     }
   }
   return pieces;
