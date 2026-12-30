@@ -24,7 +24,9 @@ import { environment } from "../env";
 import { initChannelProfile, resolveChannelDefaults } from "../channels/store";
 import { createProfileFromTemplate } from "../channels/templates/index";
 import { createMcpServer } from "../mcp/server";
-import { packageDir } from "../pipeline/filmStore";
+import { packageDir, readFilm } from "../pipeline/filmStore";
+import { groundGaps } from "../deliveryGround";
+import { sceneScript, writeSceneDesign } from "../journeys/sceneFilm";
 import { runProduction } from "../pipeline/run";
 import { planCinema } from "../pipeline/cinema";
 import { ProductionError } from "../pipeline/types";
@@ -250,6 +252,53 @@ test("owner rule 2026-12-30: Cinema manifests may choose their own palette freel
     const savedManifest = JSON.parse(fs.readFileSync(plan.manifestPath, "utf8")) as { palette: { cobalt: number[] } };
     assert.equal(savedManifest.palette.cobalt[1], 0.34, "custom Cinema palette is accepted without preset lock");
   }));
+});
+
+test("owner rule 2026-12-30: a new film approved without a theme and a legacy canvas-smooth-dark film both pass design and the export ground check with a drawn scene", async () => {
+  const script = sceneScript();
+
+  const runDrawnAndCheckGround = async (slug: string) => {
+    const first = await runProduction({ script, slug, ttsBackend: "vcd", skipAgent: true, stopAfter: "look" });
+    assert.equal(first.status, "needs_look", "first run stops cleanly at look brief");
+    writeSceneDesign(slug);
+    const designed = await runProduction({ script, slug, ttsBackend: "vcd", skipAgent: true, stopAfter: "design" });
+    assert.equal(designed.stoppedAfter, "design", `expected design stop, got ${designed.status}`);
+    const film = readFilm(slug);
+    assert.ok(film?.scene, "designed film carries its own drawn scene");
+    assert.deepEqual(groundGaps(film, "long"), [], "drawn scene passes the export ground check without any preset theme");
+  };
+
+  await withChannel(async (channel) => {
+    // 1. New film approved with no theme / no preset.
+    await withFilm(async (slug) => {
+      const proposed = proposeFilmApproval(slug, channel, "engine-score", {
+        direction: "canvas",
+        reason: "Hand-drawn packet flow fits the explanation.",
+        about: "How a packet travels and returns an acknowledgment.",
+      });
+      stampOwnerApproval(slug, proposed.revision, "owner");
+      await runDrawnAndCheckGround(slug);
+    });
+
+    // 2. Film with a legacy canvas-smooth-dark approval stamped before presets were removed.
+    await withFilm(async (slug) => {
+      fs.mkdirSync(packageDir(slug), { recursive: true });
+      fs.writeFileSync(
+        approvalPath(slug),
+        JSON.stringify({
+          schema: "aideos.film-approval/1",
+          film: slug,
+          revision: randomUUID(),
+          channel,
+          recipe: "canvas-smooth-dark",
+          dials: { medium: "vector-scene", color: "smooth-dark", lighting: "flat", texture: "clean", camera: "look-plan-camera" },
+          music: "engine-score",
+          approval: { by: "owner", at: "2026-12-28T10:00:00.000Z" },
+        }, null, 2),
+      );
+      await runDrawnAndCheckGround(slug);
+    });
+  });
 });
 
 test("Cinema look palettes remain available as optional toolbox material without requiring preset approval", () => {

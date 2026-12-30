@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
+import { LEGACY_RECIPE_DIRECTION } from "../../src/styleRecipes";
 import { channelRulesSchema } from "./rules";
 
 /** Version tag stamped on every channel.json profile. */
@@ -22,14 +23,6 @@ export const CHANNEL_LENSES = ["live-stage"] as const;
 
 /** Removed lens names still accepted on read from older channel.json files and normalized to live-stage. */
 const LEGACY_CHANNEL_LENSES = new Set(["expressive-2d", "miniature-set", "painters-desk", "darkroom"]);
-
-/** Removed style recipe names accepted on read from older channel.json files and mapped to their default direction. */
-const LEGACY_RECIPE_DIRECTION: Readonly<Record<string, "canvas" | "cinema">> = {
-  "swiss-poster": "cinema",
-  "obsidian-blueprint": "cinema",
-  "editorial-ivory": "cinema",
-  "canvas-smooth-dark": "canvas",
-};
 
 /** Supported animation/film frame cadences. */
 export const CHANNEL_CADENCES = ["smooth-60", "cinema-30", "on-2s", "on-3s"] as const;

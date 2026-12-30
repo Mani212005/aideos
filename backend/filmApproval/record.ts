@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 import { filmDirectionSchema, type FilmDirection } from "../../src/dl/productionControls";
-import { MUSIC_CHOICES, musicChoicesFor } from "../../src/styleRecipes";
+import { LEGACY_RECIPE_DIRECTION, MUSIC_CHOICES, musicChoicesFor } from "../../src/styleRecipes";
 import { resolveChannelDefaults } from "../channels/store";
 import { DARKROOM_PRESET_IDS } from "../cinema/darkroom/presets";
 import { writeJsonAtomic } from "../fsAtomic";
@@ -24,14 +24,6 @@ import { packageDir } from "../pipeline/filmStore";
 import { ProductionError, type ProductionRequest } from "../pipeline/types";
 import { NO_CHANNEL } from "../../src/vision";
 import { readVision } from "../vision/store";
-
-/** Maps removed style preset ids found in older approval.json files to the direction they rendered through. */
-const LEGACY_RECIPE_DIRECTION: Readonly<Record<string, FilmDirection>> = {
-  "swiss-poster": "cinema",
-  "obsidian-blueprint": "cinema",
-  "editorial-ivory": "cinema",
-  "canvas-smooth-dark": "canvas",
-};
 
 /** The aideos.film-approval/1 record: the proposed choices, and the owner's receipt once approved. */
 const recordSchema = z.strictObject({
