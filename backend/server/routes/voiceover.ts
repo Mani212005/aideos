@@ -12,7 +12,7 @@ import path from "node:path";
 import { readStoredFilm } from "../../pipeline/filmStore";
 import { isNarrationDeliveryError, type ProduceAudioResult, publishAssembledNarration } from "../../audio";
 import { DEFAULT_PRONUNCIATION_LEXICON, narrationLineNotes } from "../../narrationPronunciation";
-import { keepOwnRecording, materializeShortFilm } from "../../audio/voiceBooth/attachTake";
+import { drawnShortMismatch, keepOwnRecording, materializeShortFilm } from "../../audio/voiceBooth/attachTake";
 import { assertFilmTakes, giveVoice, VoiceNotUsedError } from "../../filmRetime";
 import { holdVoice } from "../../voiceVersions";
 import { ownVoiceState } from "../../ownVoice";
@@ -155,6 +155,23 @@ function readVoiceoverRequest(body: unknown, videosDir: string): { answer: Answe
   const pkgDir = path.join(videosDir, projectId);
   if (!fs.existsSync(pkgDir)) fs.mkdirSync(pkgDir, { recursive: true });
 
+  // Drawn Short guard: check before synthesizing or writing anything under reel/ so film and voice stay together.
+  if (format === "reel") {
+    const mismatch = drawnShortMismatch(projectId, narrationLinesToSpeak.length, "voice");
+    if (mismatch) {
+      return {
+        answer: {
+          status: 422,
+          body: {
+            code: "short_scenes_mismatch",
+            needsScenes: true,
+            error: mismatch.message,
+          },
+        },
+      };
+    }
+  }
+
   // Another voice replaces the owner's own recording only on their clear word.
   const replacesOwnRecording = ownVoiceState(pkgDir, format === "reel" ? "short" : "film") !== null;
   if (replacesOwnRecording && (body as GenerateVoiceoverBody).replaceOwnRecording !== true) {
@@ -232,6 +249,10 @@ async function makeNarration(request: VoiceoverRequest): Promise<MadeNarration> 
     MIN_SCENE_DURATION_SEC,
   );
   const lines = assembled.segments.map((segment) => segment.text);
+  if (format === "reel") {
+    const mismatch = drawnShortMismatch(projectId, assembled.segments.length, "voice");
+    if (mismatch) throw new VoiceNotUsedError(mismatch.message);
+  }
   const filmNow = format === "long" ? readStoredFilm(projectId) : null;
   if (filmNow) assertFilmTakes(filmNow.film, { lines, startOffsets: assembled.segments.map((segment) => segment.startSec), shotDurations: deriveShotDurations(assembled.segments, assembled.totalSec), totalSec: assembled.totalSec });
   const putVoiceBack = format === "long" ? holdVoice(pkgDir, filmNow?.film) : () => {};

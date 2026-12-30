@@ -507,6 +507,15 @@ export function usePaperScripts({
         setAskToReplace(data.error);
         return;
       }
+      if (status === 422 && (data.code === "short_scenes_mismatch" || data.needsScenes)) {
+        setStatusBanner({
+          type: "info",
+          text: data.error || "The Short still plays with its old voice until new scenes are made for the changed lines.",
+          design: true,
+          designShape: "reel",
+        });
+        return;
+      }
       if (data.code === "voice_not_used") {
         onNotify("danger", data.error);
         return;

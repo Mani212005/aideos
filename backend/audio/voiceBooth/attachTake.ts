@@ -48,6 +48,27 @@ export class ShortDesignedError extends Error {
   readonly code = "short_designed";
 }
 
+/**
+ * Checks before publishing any Short narration whether an existing drawn Short (reel/film.json with scene/design)
+ * has a different number of scenes than the incoming lines. Returns null when the Short may take the new voice;
+ * returns a plain one-sentence refusal so every file under reel/ stays byte-for-byte untouched until new scenes exist.
+ */
+export function drawnShortMismatch(
+  filmId: string,
+  incomingLineCount: number,
+  source: "recording" | "voice" = "recording",
+): { existingScenes: number; incomingLines: number; message: string } | null {
+  const existingReel = readReelFilm(filmId);
+  if (!existingReel || !isDesigned(existingReel)) return null;
+  if (incomingLineCount === existingReel.shots.length) return null;
+  const scenesWord = existingReel.shots.length === 1 ? "scene" : "scenes";
+  const linesWord = incomingLineCount === 1 ? "line" : "lines";
+  const message = source === "voice"
+    ? `The Short still plays with its old voice, because it has ${existingReel.shots.length} ${scenesWord} and the script has ${incomingLineCount} ${linesWord}. Ask your team for new scenes for the changed lines.`
+    : `Your recording is saved. The Short still plays with its old voice, because it has ${existingReel.shots.length} ${scenesWord} and you read ${incomingLineCount} ${linesWord}. Ask your team for new scenes for the changed lines.`;
+  return { existingScenes: existingReel.shots.length, incomingLines: incomingLineCount, message };
+}
+
 /** Result of updating or materializing a Short manifest for a new Short voice. */
 export interface MaterializeShortResult {
   outcome: "retimed" | "built" | "kept" | "none";
@@ -489,9 +510,9 @@ export async function materializeShortFilm(
 async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: string, words: TranscribedWord[]): Promise<{ captions: VoiceBoothCaptionStatus; keptDir: string | null; linesToRecord?: LineToRecord[]; said?: SaidLine[]; needsScenes?: boolean; plainTemplateNotice?: boolean } | undefined> {
   const written = filmLines(pkgDir), forShort = shortLines(pkgDir);
   const isShort = opts.takeId.startsWith("short-");
-  // The Short's lines come from reel/script.md or reel/cut.json when present, otherwise from the Short lines read in the Booth.
+  // When a Short take names the script it was read from, match against those lines first; otherwise fall back to reel/script.md or reel/cut.json.
   const readFrom = spokenLines(opts.readScript);
-  const shortTarget = forShort.length > 0 ? forShort : readFrom;
+  const shortTarget = isShort && readFrom.length > 0 ? readFrom : forShort.length > 0 ? forShort : readFrom;
   const lookFor = isShort ? shortTarget : [...written, ...forShort.filter((text) => !written.includes(text) && readFrom.includes(text))];
   if (lookFor.length === 0) return undefined;
   const { learned, refused, said } = await learnTake({
@@ -510,6 +531,15 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
       return {
         captions: { status: "waiting", message: `${learned} line(s) of this take are kept for the Short, which still has its earlier voice. Record only ${describeLines(missing)}.` },
         keptDir: null, linesToRecord: missing,
+      };
+    }
+    // Check before publishing ANY file under reel/ so a drawn Short never plays a new voice out of step with its old scenes.
+    const mismatch = drawnShortMismatch(opts.filmId, effectiveShort.length, "recording");
+    if (mismatch) {
+      return {
+        captions: { status: "waiting", message: mismatch.message },
+        keptDir: null,
+        needsScenes: true,
       };
     }
     let keptShort: string | null = null;
@@ -642,8 +672,25 @@ async function attachTake(opts: AttachRequest): Promise<VoiceBoothAttachResult> 
         ...(own.needsScenes ? { needsScenes: true } : {}),
         ...(own.plainTemplateNotice ? { plainTemplateNotice: true } : {}),
       };
-      // Nothing was attached while lines are missing, so the log keeps naming the voice the film has.
-      return own.linesToRecord ? result : log(result);
+      // Nothing was attached while lines are missing or a drawn Short waits for new scenes, so the log keeps naming the voice the film has.
+      return own.linesToRecord || own.captions.status === "waiting" ? result : log(result);
+    }
+  }
+  // Old-style take without line matching: check drawn Short scene count BEFORE copying anything into reel/.
+  if (takeKind === "short") {
+    const readCount = spokenLines(opts.readScript).length;
+    const savedCount = shortLines(pkgDir).length;
+    const incomingCount = readCount > 0 ? readCount : savedCount;
+    if (incomingCount > 0) {
+      const mismatch = drawnShortMismatch(opts.filmId, incomingCount, "recording");
+      if (mismatch) {
+        return {
+          ...base,
+          keptPreviousPath: null,
+          captions: { status: "waiting", message: mismatch.message },
+          needsScenes: true,
+        };
+      }
     }
   }
   const keepDir = alreadyAttached ? null : keepEarlierNarration(pkgDir, destDir, takeKind);

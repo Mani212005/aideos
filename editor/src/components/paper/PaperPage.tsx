@@ -319,12 +319,16 @@ export function PaperPage({
     },
     onAttached: (kind, result) => {
       const shape: ScriptShape = kind === "short" ? "reel" : "long";
+      setLastAttachByShape((prev) => ({ ...prev, [shape]: result }));
+      if (result.captions.status === "waiting") {
+        // Nothing was published yet (e.g. drawn Short waiting for new scenes): keep the take bar open with "Use for" ready.
+        return;
+      }
       setVoicedByShape((prev) => ({ ...prev, [shape]: true }));
       setSavedLabelByShape((prev) => ({
         ...prev,
         [shape]: takes.compareMode === "master" ? "Studio Master" : "Raw",
       }));
-      setLastAttachByShape((prev) => ({ ...prev, [shape]: result }));
       // Clear the active take bar back to the calm resting footer once attached cleanly.
       if (kind === "short") takes.setShortTake(null);
       else takes.setLongTake(null);

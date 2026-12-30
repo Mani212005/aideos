@@ -166,12 +166,17 @@ export function useBoothTakes({
           take.takeId,
           take.source === "recording" ? { readScript, asSpoken: true } : { asSpoken: false },
         );
-        setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         if (take.takeKind === "long") setLinesToRecord(data.linesToRecord ?? []);
         if (data.linesToRecord?.length) {
           onNotify("warn", `${filmName} keeps its voice for now: ${data.linesToRecord.length === 1 ? "one line still needs" : `${data.linesToRecord.length} lines still need`} your recording.`);
           return;
         }
+        if (data.captions.status === "waiting") {
+          // Drawn Short kept its old voice while waiting for new scenes: keep the take open so "Use for" stays ready once new scenes arrive.
+          onAttached?.(take.takeKind, data);
+          return;
+        }
+        setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         onAttached?.(take.takeKind, data);
         if (data.teamGoesOn) {
           onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
