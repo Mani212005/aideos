@@ -27,8 +27,6 @@ function createTestFilm(id: string = "test-canvas-loop"): Film {
     accent: "#635BFF",
     theme: {
       background: "dot-grid",
-      fontFamily: "geist",
-      storyStyle: "script-metaphor",
       cameraAngle: "isometric",
       accent: "#635BFF",
     },

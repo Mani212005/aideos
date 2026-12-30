@@ -7,12 +7,15 @@
  * Used by: backend/pipeline/run.ts, backend/cli.ts (produce), backend/filmContext.ts and backend/server/routes/projects.ts (/api/projects/new).
  */
 
+import fs from "node:fs";
 import { NO_CHANNEL, type VisionAnswers, type VoiceAnswer } from "../src/vision";
-import { hasOwnSettings, type Narrator, type ProductionControls } from "../src/dl/productionControls";
+import { CADENCE_SPECS, hasOwnSettings, type Cadence, type Narrator, type ProductionControls } from "../src/dl/productionControls";
 import { channelRules, ruleSettings, RULE_SETTINGS, type ChannelRules, type RuleSettings } from "./channels/rules";
 import { loadChannelProfile } from "./channels/store";
 import { readFilm } from "./pipeline/filmStore";
 import { savedProductionControls } from "./pipeline/runState";
+import type { ProductionFormat } from "./pipeline/types";
+import { cinemaInputs } from "./reelCut/store";
 
 /** What a film gets when neither its channel nor its plan says otherwise. */
 const UNFORCED = { cta: "off", tempo: "free", narrationRate: 1 } as const satisfies RuleSettings;
@@ -27,6 +30,7 @@ const NOT_ASKED: Partial<Record<keyof RuleSettings, string>> = {
   cta: "a closing request or an end card",
   tempo: "a change every few seconds, or a hit in the first three",
   narrationRate: "faster speech",
+  palette: "a single-accent colour limit",
 };
 
 // Lists what no rule asks of the film, so a general guide does not bring it back.
@@ -53,8 +57,42 @@ export function settlingAnswers(slug: string, vision: { answers: VisionAnswers }
   return !startOver && startedBefore(slug) ? undefined : vision?.answers;
 }
 
-// Completes the settings of a film. A channel rule wins over what was asked, and says so; visual.cadence is the fallback when no rule or film request sets cadence.
-export function settleFilm(answers: VisionAnswers | undefined, wanted: ProductionControls | undefined): { controls: ProductionControls | undefined; notes: string[] } {
+// Reads an explicit positive numeric fps from a Cinema manifest file on disk, or undefined when absent or unreadable.
+function readExplicitManifestFps(manifestPath: string): number | undefined {
+  if (!fs.existsSync(manifestPath)) return undefined;
+  try {
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const fps = (raw as Record<string, unknown>).fps;
+    return typeof fps === "number" && Number.isFinite(fps) && fps > 0 ? fps : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Lists distinct explicit fps values declared on existing Cinema manifests for a film package.
+export function existingCinemaManifestFps(slug: string, formats: readonly ProductionFormat[] = ["long", "reel"]): number[] {
+  const seen = new Set<number>();
+  for (const format of formats) {
+    const fps = readExplicitManifestFps(cinemaInputs(slug, format).manifestPath);
+    if (fps !== undefined) seen.add(fps);
+  }
+  return [...seen];
+}
+
+// True when a channel's visual.cadence fallback does not conflict with an existing Cinema manifest's own frame rate.
+export function canApplyFallbackCadence(cadence: Cadence, manifestFps: number | readonly number[] | undefined): boolean {
+  if (manifestFps === undefined) return true;
+  const expected = CADENCE_SPECS[cadence].fps;
+  return Array.isArray(manifestFps) ? manifestFps.every((fps) => fps === expected) : manifestFps === expected;
+}
+
+// Completes the settings of a film. A channel rule wins over what was asked, and says so; visual.cadence is the fallback when no rule or film request sets cadence and no existing manifest declares another fps.
+export function settleFilm(
+  answers: VisionAnswers | undefined,
+  wanted: ProductionControls | undefined,
+  options?: { manifestFps?: number | readonly number[] },
+): { controls: ProductionControls | undefined; notes: string[] } {
   if (!answers) return { controls: wanted, notes: [] };
   const asked: ProductionControls | undefined = answers.ground === "plain" ? { ...wanted, background: "plain" } : wanted;
   const profile = answers.channel === NO_CHANNEL ? null : loadChannelProfile(answers.channel);
@@ -63,10 +101,11 @@ export function settleFilm(answers: VisionAnswers | undefined, wanted: Productio
     .filter((key) => settings[key] !== undefined && asked?.[key] !== undefined && asked[key] !== settings[key])
     .map((key) => `${key} is ${settings[key]}, not ${typeof asked![key] === "object" ? "what this film asked" : asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
   const channelCadence = profile?.visual.cadence;
+  const fallbackCadence = channelCadence && canApplyFallbackCadence(channelCadence, options?.manifestFps) ? channelCadence : undefined;
   return {
     controls: {
       ...UNFORCED,
-      ...(channelCadence ? { cadence: channelCadence } : {}),
+      ...(fallbackCadence ? { cadence: fallbackCadence } : {}),
       ...asked,
       ...settings,
       narrator: NARRATORS[answers.voice],

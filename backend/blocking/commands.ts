@@ -17,7 +17,7 @@ function readSceneFile(file: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(absolute, "utf8"));
   } catch (err) {
-    throw new Error(`${absolute} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`${absolute} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 }
 

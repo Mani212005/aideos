@@ -293,7 +293,6 @@ export function createRenderJob(
   /** Executes the shared delivery steps exactly once for this immutable input snapshot. */
   const execute = async () => {
     let attemptDir: string | undefined;
-    let attemptRequest = request;
     try {
       checkCancelled();
       if (request.delivery && (request.profile !== "final" || request.frames)) {
@@ -319,7 +318,7 @@ export function createRenderJob(
           `.${path.basename(request.outPath)}.job-`,
         ),
       );
-      attemptRequest = {
+      const attemptRequest = {
         ...request,
         outPath: path.join(attemptDir, path.basename(request.outPath)),
       };

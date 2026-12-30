@@ -176,8 +176,8 @@ function withProductionOptions(command: Command): Command {
     .option("--design-timeout <minutes>", "how long to wait for the connected agent's design", "20");
 }
 
-// Registers `film` and `end-card` commands on the given CLI program.
-function registerFilmAndEndCardCommands(target: Command): void {
+// Registers the `film` command on the given CLI program.
+function registerFilmCommand(target: Command): void {
 withProductionOptions(target
   .command("film")
   .description(
@@ -205,26 +205,6 @@ withProductionOptions(target
       printProductionResult(result, options.stopAfter);
     },
   );
-
-target
-  .command("end-card")
-  .description("Re-stamp the legacy end-card setting. Use production controls for a per-film CTA choice.")
-  .argument("<slug>", "film package slug")
-  .argument("<state>", "on (off is no longer allowed)")
-  .action(async (slug: string, state: string) => {
-    if (state === "off") {
-      throw new Error(
-        "The end card is compulsory in the default production settings. " +
-        "Use cta: \"off\" in the film's production controls for an explicit cardless production, or change the shared wording or length in aideos.config.json (endCard).",
-      );
-    }
-    if (state !== "on") throw new Error('end-card state must be "on"; the end card cannot be turned off');
-    const { readStoredFilm, writeFilm } = await import("./pipeline/filmStore");
-    const stored = readStoredFilm(slug);
-    if (!stored) throw new Error(`film "${slug}" was not found`);
-    writeFilm(slug, { ...stored.film, endCard: { ...stored.film.endCard, enabled: true } }, { owner: true, baseRev: stored.rev });
-    console.log(`End card on for ${slug}`);
-  });
 }
 
 export interface DirectCliOptions extends Omit<FilmCliOptions, "script" | "scriptFile"> {
@@ -417,7 +397,7 @@ target
 
 // Registers all inline commands defined directly in this file.
 function registerInlineCommands(target: Command): void {
-  registerFilmAndEndCardCommands(target);
+  registerFilmCommand(target);
   registerRemainingInlineCommands(target);
 }
 
@@ -444,7 +424,7 @@ export const COMMAND_GROUPS: readonly CommandGroupEntry[] = [
   {
     id: "inline",
     commands: [
-      "film", "end-card", "direct", "mcp",
+      "film", "direct", "mcp",
       "look-brief", "look-check", "design-brief", "design-build", "design-check",
       "review",
     ],

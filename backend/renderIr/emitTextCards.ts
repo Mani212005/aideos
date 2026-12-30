@@ -4,6 +4,7 @@
  * Used by: backend/renderIr/emit.ts (build).
  */
 import { type Block, type Shot } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { type TimedShot } from "../../src/dl/camera";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
@@ -59,10 +60,12 @@ function blockColumn(ctx: LayoutCtx, blocks: Block[], rect: { x: number; y: numb
  */
 export function textCards(ctx: LayoutCtx, timeline: TimedShot[], storyFrames: number, total: number): Node[] {
   const cards: Node[] = [];
+  const lanes = filmLaneState(ctx.film);
   const rect = stageRect(ctx);
   const canvas = ctx.tokens.canvas;
   for (const t of timeline) {
     const shot: Shot = t.shot;
+    if (lanes.isHidden(shot.layerId ?? CONVERTED_LAYER_IDS.animation)) continue;
     const inset = shot.stage === "inset";
     const anchor = shot.stage === "anchor";
     const hero = isFootageHeroShot(shot);

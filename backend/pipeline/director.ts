@@ -17,7 +17,7 @@ import fs from "fs";
 import path from "path";
 import { screenplayCaller } from "../aideosConfig";
 import { savedProductionControls } from "./runState";
-import { settleFilm, settlingAnswers } from "../filmSettings";
+import { existingCinemaManifestFps, settleFilm, settlingAnswers } from "../filmSettings";
 import type { ProductionControls } from "../../src/dl/productionControls";
 import { parseClaudeScript } from "../scriptIntake";
 import { stripCodeFence } from "../modelReply";
@@ -210,7 +210,11 @@ export async function runDirector(
   const ownerNote = [gatedSlug && filmContextText(gatedSlug), channelDefaults && buildChannelDirectorNote(channelDefaults.profile)].filter(Boolean).join("\n\n");
   // A resumed run goes on with the controls it was saved with, so the draft must follow them too.
   const startOver = request.resume === false;
-  const { controls: production } = settleFilm(settlingAnswers(knownSlug, vision, startOver), request.production ?? (startOver ? undefined : savedProductionControls(knownSlug)));
+  const { controls: production } = settleFilm(
+    settlingAnswers(knownSlug, vision, startOver),
+    request.production ?? (startOver ? undefined : savedProductionControls(knownSlug)),
+    { manifestFps: existingCinemaManifestFps(knownSlug) },
+  );
   const timing = production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :
     (request.direction ?? production?.direction ?? channelDefaults?.direction) === "cinema";

@@ -78,7 +78,7 @@ export function loadSceneAssets(
       const message = `Asset "${asset.assetId}" svgSource "${asset.svgSource}" could not be loaded: ${
         err instanceof Error ? err.message : String(err)
       }`;
-      if (strict) throw new Error(`SCENE_ASSET_LOAD_FAILED: ${message}`);
+      if (strict) throw new Error(`SCENE_ASSET_LOAD_FAILED: ${message}`, { cause: err });
       problems.push({ assetId: asset.assetId, svgSource: asset.svgSource, message });
     }
   }

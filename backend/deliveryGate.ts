@@ -106,7 +106,7 @@ export interface DeliveryFixItem {
 
 /** Formats delivery gate gaps for the Studio Check lens: missing music/sfx grouped, missing end card plain, and every other gap (voice, captions, format, timing) shown as its own blocking item with its own message. */
 export function deliveryFixItems(film: Film, format: DeliveryFormat, config: DeliveryConfig = DELIVERY_CONFIG): DeliveryFixItem[] {
-  let gaps: DeliveryGap[] = [];
+  let gaps: DeliveryGap[];
   try {
     gaps = deliveryGaps(film, format, config);
   } catch {

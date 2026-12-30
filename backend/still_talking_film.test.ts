@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import "./testSupport/fixtureVideosDir";
-import { parseFilm } from "../src/dl/schema";
+import { dropLegacyFilmBlocks, parseFilm } from "../src/dl/schema";
 import type { Scene } from "../src/dl/scene/types";
 import { validateSceneWithNodeAssets } from "./scene/validateSceneNode";
 import { compileScene } from "../src/dl/scene/compile";
@@ -95,5 +95,5 @@ test("still-talking: the same frame compiles and emits identically twice", () =>
 
 test("still-talking: the renderer receives the film in the manifest", () => {
   const filmJson = fs.readFileSync(path.join(PACKAGE_DIR, "film.json"), "utf8");
-  assert.deepEqual(resolveRenderTarget("still-talking").film, JSON.parse(filmJson));
+  assert.deepEqual(resolveRenderTarget("still-talking").film, dropLegacyFilmBlocks(JSON.parse(filmJson)));
 });

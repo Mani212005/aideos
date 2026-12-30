@@ -10,7 +10,7 @@ import { CINEMA_LOOK_PRESETS } from "../../src/dl/cinemaPresets";
 import { CADENCE_SPECS, PAUSE_RESTS } from "../../src/dl/productionControls";
 import type { ToolCard } from "../../src/toolbox/card";
 import { DARKROOM_PRESETS } from "./darkroom/presets";
-import { cinemaAudioCueSchema, cinemaCameraMoveSchema } from "./schema";
+import { cinemaCameraMoveSchema } from "./schema";
 
 /** One card per Style Scout look: a palette and the grounds its shots stand on. */
 export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map((preset) => ({
@@ -24,7 +24,8 @@ export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map(
 export const DARKROOM_CARDS: readonly ToolCard[] = Object.values(DARKROOM_PRESETS).map((preset) => ({
   id: `light/${preset.id}`, name: `${preset.name} finish`, does: preset.description,
   goodFor: preset.goodFor, notFor: preset.notFor,
-  use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none", partOf: "light/darkroom",
+  use: `"darkroom": "${preset.id}" in cinema/manifest.json, aideos channel init --darkroom ${preset.id}, or Studio Cinema Shots`,
+  reach: "film", direction: "cinema", partOf: "light/darkroom",
 }));
 
 export const CINEMA_CARDS: readonly ToolCard[] = [
@@ -38,7 +39,8 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "light/darkroom", name: "Darkroom finishes",
     does: "Finishes the whole picture with grain, warmth, paper or chalk.",
     goodFor: "one mood over a whole film", notFor: "hiding a weak picture",
-    use: "applyDarkroomPass in backend/cinema/darkroom; no film render calls it yet", reach: "none",
+    use: 'darkroom in cinema/manifest.json ("none" turns off a channel default), aideos channel init --darkroom <preset>, or the Darkroom Finish picker in Studio Cinema Shots',
+    options: Object.keys(DARKROOM_PRESETS), reach: "film", direction: "cinema",
   },
   {
     id: "motion/cadence", name: "Frame cadence",
@@ -46,7 +48,7 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     goodFor: "a hand-made, stepped feel across a whole channel", notFor: "fast camera moves that should glide",
     use: "--production {\"cadence\": \"on-2s\"} for one film, channel visual.cadence (aideos channel init --cadence on-2s) as the default, or a channel rule in motion (aideos channel rule <slug> motion \"...\" --set cadence=on-2s) to lock all its films; cinema/manifest.json then needs that fps",
     options: Object.keys(CADENCE_SPECS), reach: "film", direction: "cinema",
-    limits: "A channel rule wins over what a run asks; visual.cadence is the fallback when neither a rule nor the run sets cadence. smooth-60 renders twice as many frames.",
+    limits: "A channel rule wins over what a run asks; visual.cadence is the fallback when neither a rule nor the run sets cadence and no existing manifest sets another fps. smooth-60 renders twice as many frames.",
   },
   {
     id: "silence/pauses", name: "Narration pauses",
@@ -101,21 +103,6 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     does: "Short phrases that rise into place under the shot.",
     goodFor: "every spoken Cinema film", notFor: "films meant to be read by picture alone",
     use: "captions in cinema/manifest.json", reach: "film", direction: "cinema", limits: "No word-by-word highlight.",
-  },
-  {
-    id: "music/pulse-score", name: "Made-to-measure pulse",
-    does: "An electronic score built in code at your tempo and chords.",
-    goodFor: "cuts and pauses that lock to a beat", notFor: "acoustic, orchestral or tender moods",
-    use: "score { bpm, seed, chords, dropBars, thinBars } in cinema/manifest.json", reach: "film", direction: "cinema",
-    limits: "One electronic sound. Plays only when no library track is cached.",
-  },
-  {
-    id: "effects/synth-cues", name: "Synth cues",
-    does: "Clean electronic hits and shimmers made in code.",
-    goodFor: "machines, interfaces, science fiction", notFor: "paper, nature, human stories",
-    use: "audioCues with a kind in cinema/manifest.json",
-    options: cinemaAudioCueSchema.shape.kind.options.filter((kind) => kind !== "foley"), reach: "film", direction: "cinema",
-    limits: "The owner asked for recorded sounds only (2026-12-24). Use these only when the owner says so.",
   },
   {
     id: "silence/beat-grid", name: "Pauses on the beat",

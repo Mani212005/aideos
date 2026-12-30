@@ -10,16 +10,13 @@ You type an idea, a team of AI agents writes, draws, voices and edits the film, 
 
 </div>
 
+https://github.com/user-attachments/assets/8c3796d8-1a94-42f0-a035-9f6a768b6ac6
+
 ## Watch what happens
 
 - **Say your idea.** Type what the film should explain, pick your channel and voice, and press Start.
 - **The team makes it.** A lead and four specialists write the words, draw the scenes, animate them, and check the finished frames.
 - **You finish it in the Studio.** Play the draft, click any moment to ask for a change in plain words, or adjust the timeline by hand.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/studio-dark.webp">
-  <img alt="The aideos Studio showing a film preview, the chat pane on the left, and the timeline below." src="docs/media/studio-light.webp">
-</picture>
 
 ## Why it is different
 

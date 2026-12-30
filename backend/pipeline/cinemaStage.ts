@@ -8,6 +8,7 @@
 
 import type { CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import type { ProductionControls } from "../../src/dl/productionControls";
+import type { DarkroomPresetId } from "../cinema/darkroom/presets";
 import { formatGateReport } from "../exportGate";
 import { cinemaBrief, planCinema, type CinemaPlan } from "./cinema";
 import { renderCinemaPlans } from "./renderStage";
@@ -24,6 +25,7 @@ export interface RunCinemaBranchInput {
   script: string;
   formats: ProductionFormat[];
   cinemaPreset?: CinemaLookPreset;
+  channelDarkroom?: DarkroomPresetId;
   production?: ProductionControls;
   exportCinema: boolean;
   previousOutputs: RenderedOutput[];
@@ -51,20 +53,20 @@ export interface RunCinemaBranchInput {
 /** Runs the Cinema-only pipeline stages (look, design/reel, assemble, render, verify). */
 export async function runCinemaBranch(input: RunCinemaBranchInput): Promise<ProductionResult> {
   const {
-    slug, pkgDir, outDir, customOutDir, script, formats, cinemaPreset, production,
+    slug, pkgDir, outDir, customOutDir, script, formats, cinemaPreset, channelDarkroom, production,
     exportCinema, previousOutputs, shouldStop, runStage, runPlainStage, onProgress,
     onPrimaryPlan, saveCachedOutputs, setRenderedOutputs, buildResult, finishOutputs,
   } = input;
 
-  const brief = await runPlainStage("look", stageFingerprint(formats, script, cinemaPreset?.id ?? null), () => null,
-    async () => cinemaBrief(pkgDir, formats, cinemaPreset, production));
+  const brief = await runPlainStage("look", stageFingerprint(formats, script, cinemaPreset?.id ?? null, channelDarkroom ?? null), () => null,
+    async () => cinemaBrief(pkgDir, formats, cinemaPreset, production, channelDarkroom));
   if (shouldStop("look")) return buildResult("look");
 
   const plans: CinemaPlan[] = [];
   for (const format of formats) {
     const stage = format === "long" ? "design" : "reel";
     const plan = await runStage<CinemaPlan>(stage, stageFingerprint(format, brief), () => null,
-      async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production));
+      async () => planCinema(slug, format, format === "reel" && formats.includes("long"), cinemaPreset, production, channelDarkroom));
     if (isInputNeeded(plan)) return { ...buildResult(), status: plan.status, nextSteps: plan.nextSteps };
     plans.push(plan);
     if (plans.length === 1) onPrimaryPlan(plan);

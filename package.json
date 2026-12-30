@@ -21,7 +21,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "commander": "^15.1.0",
     "culori": "4.0.2",
-    "dotenv": "^17.4.2",
+    "dotenv": "^18.0.10",
     "kokoro-js": "^1.2.1",
     "proper-lockfile": "^4.1.2",
     "react": "19.3.1",
@@ -30,7 +30,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@eslint/js": "9.19.0",
+    "@eslint/js": "10.0.1",
     "@types/culori": "^4.0.1",
     "@types/proper-lockfile": "^4.1.4",
     "@types/react": "19.3.4",
@@ -82,5 +82,9 @@
     "pretest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts",
     "pretest:live": "node scripts/run.mjs scripts/ensure_generated.ts",
     "posttest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts"
+  },
+  "overrides": {
+    "tar": "^8.2.3",
+    "sharp": "^0.35.6"
   }
 }

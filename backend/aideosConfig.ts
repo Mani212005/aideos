@@ -33,7 +33,7 @@ export interface VoiceCloneConfig {
 
 /** An agent CLI plus the model id it is run with. */
 export interface AgentModel {
-  agent: "claude" | "agy";
+  agent: "claude";
   model: string;
 }
 
@@ -96,8 +96,8 @@ export function configPath(env: NodeJS.ProcessEnv = environment): string {
 // Reads one { agent, model } entry, failing with the field name.
 function parseAgentModel(value: unknown, field: string): AgentModel {
   const v = value as Partial<AgentModel> | undefined;
-  if (!v || (v.agent !== "claude" && v.agent !== "agy") || typeof v.model !== "string" || !v.model.trim()) {
-    throw new AideosConfigError(`aideos.config.json: ${field} must be { "agent": "claude" | "agy", "model": "<model id>" }`);
+  if (!v || v.agent !== "claude" || typeof v.model !== "string" || !v.model.trim()) {
+    throw new AideosConfigError(`aideos.config.json: ${field} must be { "agent": "claude", "model": "<model id>" }`);
   }
   return { agent: v.agent, model: v.model.trim() };
 }

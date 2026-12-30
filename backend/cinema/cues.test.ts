@@ -123,7 +123,8 @@ test("rejects duplicate shot IDs and unknown word cues cleanly", () => {
       {
         id: "missing-word-cue",
         cue: { kind: "word", word: "nonexistenttoken", occurrence: 1, anchor: "start", offsetSec: 0 },
-        kind: "clack",
+        kind: "foley",
+        role: "click",
         gain: 1,
         pan: 0,
       },

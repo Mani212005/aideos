@@ -13,7 +13,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { loadVideoPackage, getVideosDir } from "./videoPackageLoader";
-import { parseFilm } from "../src/dl/schema";
+import { dropLegacyFilmBlocks, parseFilm } from "../src/dl/schema";
 import { validateFilmAudioAndAssets } from "../src/dl/validateFilm";
 import { readActiveFilmId, readFilm, setActiveFilm } from "./pipeline/filmStore";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../src/dl/convertFilm";
@@ -44,9 +44,9 @@ test("Video Package: selecting a film reads subsequent changes from film.json", 
   const edited = { ...JSON.parse(text), title: "Edited after selection" };
   try {
     setActiveFilm(SLUG);
-    assert.deepEqual(readFilm(SLUG), JSON.parse(text));
+    assert.deepEqual(readFilm(SLUG), dropLegacyFilmBlocks(JSON.parse(text)));
     fs.writeFileSync(file, JSON.stringify(edited));
-    assert.deepEqual(readFilm(readActiveFilmId()!), edited);
+    assert.deepEqual(readFilm(readActiveFilmId()!), dropLegacyFilmBlocks(edited));
   } finally {
     fs.writeFileSync(file, text);
   }

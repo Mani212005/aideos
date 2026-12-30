@@ -1048,10 +1048,10 @@ test("generationCaller: server text uses the configured Claude model and propaga
     assert.ok(calls[0].args.includes("system") && calls[0].args.includes("prompt"));
     const failing = generationCaller(file, async () => { throw new Error("CLI unavailable"); });
     await assert.rejects(() => failing("prompt", "system"), /CLI unavailable/);
-    for (const generation of [{ agent: "agy", model: "gemini-test" }, { agent: "claude", model: "gemini-test" }]) {
-      fs.writeFileSync(file, JSON.stringify({ videoModels: { generation } }));
-      assert.throws(() => generationCaller(file), /allowed Claude generation model/);
-    }
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "agy", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /videoModels\.generation must be \{ "agent": "claude"/);
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "claude", model: "gemini-test" } } }));
+    assert.throws(() => generationCaller(file), /allowed Claude generation model/);
   } finally { fs.rmSync(file, { force: true }); }
 });
 

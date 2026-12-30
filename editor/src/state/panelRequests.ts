@@ -42,7 +42,7 @@ export async function reelOf<T>(filmId: string, rebuild: boolean): Promise<T> {
   try {
     return answerOf(answer, (status) => `Reel request failed (${status}).`);
   } catch (error) {
-    throw new Error(withoutStage(error instanceof Error ? error.message : String(error)));
+    throw new Error(withoutStage(error instanceof Error ? error.message : String(error)), { cause: error });
   }
 }
 
@@ -86,6 +86,11 @@ export function cinemaProject<T>(body: unknown, signal?: AbortSignal): Promise<T
 /** Renders one Cinema shot. */
 export function cinemaShotRender<T>(body: unknown): Promise<T> {
   return send<T>("/api/cinema/shot-render", jsonInit("POST", body));
+}
+
+/** Renders or retrieves a cached real PNG still for one Cinema shot. */
+export function cinemaShotStill<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>("/api/cinema/shot-still", { ...jsonInit("POST", body), signal });
 }
 
 /** Renders the look tests of a Cinema manifest. */

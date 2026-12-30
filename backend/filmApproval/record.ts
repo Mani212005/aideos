@@ -21,6 +21,7 @@ import {
   type StyleRecipe,
 } from "../../src/styleRecipes";
 import { channelAllowedRecipes, resolveChannelDefaults } from "../channels/store";
+import { DARKROOM_PRESET_IDS } from "../cinema/darkroom/presets";
 import { writeJsonAtomic } from "../fsAtomic";
 import { packageDir } from "../pipeline/filmStore";
 import { LEGACY_CHANNEL_DEFAULT } from "./constants";
@@ -41,6 +42,8 @@ const recordSchema = z.strictObject({
   music: z.enum(MUSIC_CHOICES),
   /** The background-music file in public/ of a custom-track music choice. */
   musicFile: z.string().min(1).optional(),
+  /** The channel's Darkroom finish captured when this film was proposed; absent on older films so they stay unchanged. */
+  darkroom: z.enum(DARKROOM_PRESET_IDS).optional(),
   approval: z.strictObject({ by: z.string().trim().min(1), at: z.iso.datetime() }).optional(),
 });
 
@@ -73,7 +76,7 @@ export function readFilmApproval(slug: string): FilmApproval | undefined {
     return record;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(`Invalid approval record for "${slug}" at ${file}. ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid approval record for "${slug}" at ${file}. ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 
@@ -155,7 +158,7 @@ export function proposeFilmApproval(
   options: ProposeOptions = {},
 ): FilmApproval {
   const { musicFile } = options;
-  const { recipe } = resolveChoices(channel, recipeId, music, musicFile);
+  const { channelDefaults, recipe } = resolveChoices(channel, recipeId, music, musicFile);
   const readReplaceable = (film: string) => {
     try {
       return readFilmApproval(film);
@@ -170,6 +173,7 @@ export function proposeFilmApproval(
     return recordSchema.parse({
       schema: "aideos.film-approval/1", film: slug, revision: randomUUID(),
       channel, recipe: recipeValue, ...(recipe ? { dials: recipeDialValues(recipe) } : {}), music, ...(musicFile ? { musicFile } : {}),
+      darkroom: channelDefaults.darkroomPreset,
     });
   }, readReplaceable);
 }

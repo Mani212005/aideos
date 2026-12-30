@@ -114,7 +114,7 @@ export function parseVisionReply(raw: string, tiles: readonly TagTile[]): Vision
     parsed = replySchema.parse(JSON.parse(cleanModelJsonResponse(raw)));
   } catch (error) {
     const why = error instanceof z.ZodError ? error.issues.map((issue) => `${issue.path.join(".") || "reply"}: ${issue.message}`).join("; ") : "it is not JSON";
-    throw new Error(`the model's reply was not the description asked for (${why})`);
+    throw new Error(`the model's reply was not the description asked for (${why})`, { cause: error });
   }
   const description = plainLine(parsed.description, 240);
   if (!description) throw new Error("the model's reply had an empty description");

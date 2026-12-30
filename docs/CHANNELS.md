@@ -127,7 +127,7 @@ What `--channel` sets when the caller does not override it explicitly:
 
 - **Voice**: `audio.voiceProvider` and `audio.voiceId`
 - **Format**: `format.defaultAspect` (`9:16` -> `reel`, `16:9` -> `long`)
-- **Cadence**: `visual.cadence` (`smooth-60`, `cinema-30`, `on-2s`, or `on-3s`) sets the default Cinema frame rate and held-frame step in both Studio preview and export whenever no channel motion rule or per-film `--production` cadence overrides it; a channel `motion` rule still wins over per-film requests
+- **Cadence**: `visual.cadence` (`smooth-60`, `cinema-30`, `on-2s`, or `on-3s`) sets the default Cinema frame rate and held-frame step in both Studio preview and export whenever no channel motion rule or per-film `--production` cadence overrides it (existing Cinema manifests that already declare a different `fps` keep their own `fps` unless a channel `motion` rule or `--production` cadence locks it)
 - **Direction**: the approved style recipe fixes the direction; for a run exempt from approval (repo fixtures), a saved
   `defaultRecipe` names it, else non-`live-stage` lenses default to shot-directed `cinema` direction
 - **Director brief**: `aideos direct` appends the channel's lens, cadence, darkroom, aspect, and silence-pause brief to the LLM director system instruction

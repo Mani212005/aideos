@@ -108,7 +108,7 @@ function readPlan(file: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
   } catch (error) {
-    throw new Error(`cannot read look plan ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`cannot read look plan ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 
