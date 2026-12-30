@@ -5,8 +5,12 @@
  */
 
 import { filmHasTiming } from "../../src/dl/productionControls";
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { whyNotShown } from "../../src/dl/whyNotShown";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, X } from "lucide-react";
 import type { Film } from "../../src/dl/schema";
+import type { LineToRecord } from "../../backend/ownVoice";
+import type { VoiceBoothAttachResult } from "../../backend/audio/voiceBooth/boothTypes";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
 import { useUndo } from "./state/useUndo";
@@ -37,6 +41,8 @@ import { openFrontPage, useStudioView, type View } from "./state/useStudioNaviga
 import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { WordsPage } from "./components/team/WordsPage";
+import { FilmProcessingScreen } from "./components/film/FilmProcessingScreen";
+import { deriveFilmScreen, makeFilmWishPrompt } from "./components/film/filmProcessingState";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
 
 /**
@@ -181,6 +187,137 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
 
   const made = longReady || shortReady;
   const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
+  const [linesToRecord, setLinesToRecord] = useState<LineToRecord[]>([]);
+  const [roughDraftFor, setRoughDraftFor] = useState<{ filmId: string; format: "long" | "reel" } | null>(null);
+  const [readyDismissedForWishId, setReadyDismissedForWishId] = useState<string | null>(null);
+  const [seenWorkingWishId, setSeenWorkingWishId] = useState<string | null>(null);
+  const [attachNotice, setAttachNotice] = useState<{ filmId: string; result: VoiceBoothAttachResult } | null>(null);
+  const [startingTeam, setStartingTeam] = useState(false);
+
+  // Track active production wishes seen working in this session so completion transitions cleanly to "Your film is ready".
+  useEffect(() => {
+    if (wish && (wish.lead.state === "working" || wish.lead.state === "waiting")) {
+      setSeenWorkingWishId(wish.lead.id);
+    }
+  }, [wish]);
+
+  // Reset per-film transient overlays when switching films.
+  useEffect(() => {
+    setRoughDraftFor(null);
+    setReadyDismissedForWishId(null);
+    setSeenWorkingWishId(null);
+    setAttachNotice((prev) => (prev?.filmId === film.id ? prev : null));
+  }, [film.id]);
+
+  // Keep lines still missing the owner's voice in sync for the Film processing screen.
+  useEffect(() => {
+    if (film === PLACEHOLDER_FILM || stage !== "cut") return;
+    let alive = true;
+    void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[] }>) : null))
+      .then((data) => {
+        if (!alive) return;
+        setLinesToRecord(Array.isArray(data?.linesToRecord) ? data.linesToRecord : []);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [film, stage, project.lastSavedAt, pictureVersion, attachNotice]);
+
+  const activeFormatLinesMissing = useMemo(
+    () =>
+      format === "reel"
+        ? linesToRecord.filter((line) => line.short === true).length
+        : linesToRecord.filter((line) => !line.short).length,
+    [format, linesToRecord],
+  );
+  const showWordsPage = Boolean(
+    stage === "cut" &&
+      wish &&
+      waitingScript &&
+      !(activeFormatReady && activeFormatLinesMissing === 0) &&
+      waitingScript.needs !== "nothing",
+  );
+  const latestWish = team.wishes.length > 0 ? team.wishes[team.wishes.length - 1] : null;
+  const missingVoiceFault = useMemo(
+    () => (activeFormatReady ? null : whyNotShown(activeRenderFilm)),
+    [activeFormatReady, activeRenderFilm],
+  );
+  const watchingRoughDraft = roughDraftFor?.filmId === film.id && roughDraftFor.format === format;
+  const filmScreen = useMemo(
+    () =>
+      deriveFilmScreen({
+        film,
+        reelFilm: hasOwnShort ? project.reelFilm : null,
+        format,
+        shortOnly,
+        formatReady: activeFormatReady,
+        otherFormatReady,
+        linesToRecordCount: activeFormatLinesMissing,
+        openWish: wish,
+        latestWish,
+        hasMaker: maker.hasMaker,
+        makerMissing: maker.missing,
+        makerConnecting: maker.connecting,
+        fault: missingVoiceFault,
+        watchingRoughDraft,
+        readyDismissedForWishId,
+        seenWorkingWishId,
+      }),
+    [
+      film,
+      hasOwnShort,
+      project.reelFilm,
+      format,
+      shortOnly,
+      activeFormatReady,
+      otherFormatReady,
+      activeFormatLinesMissing,
+      wish,
+      latestWish,
+      maker.hasMaker,
+      maker.missing,
+      maker.connecting,
+      missingVoiceFault,
+      watchingRoughDraft,
+      readyDismissedForWishId,
+      seenWorkingWishId,
+    ],
+  );
+  const showProcessingScreen = stage === "cut" && !showWordsPage && filmScreen.mode === "processing";
+  const activeAttachNotice =
+    attachNotice &&
+    attachNotice.filmId === film.id &&
+    (Boolean(attachNotice.result.keptPreviousPath) ||
+      attachNotice.result.captions.status === "out-of-date" ||
+      attachNotice.result.captions.status === "saved" ||
+      attachNotice.result.needsScenes === true)
+      ? attachNotice.result
+      : null;
+
+  const handleStartTeamFromFilm = useCallback(async () => {
+    if (startingTeam || readOnly) return;
+    setStartingTeam(true);
+    try {
+      const refused = await team.start(makeFilmWishPrompt(format, shortOnly), film.id);
+      if (refused) {
+        notify("danger", refused);
+      } else {
+        setRoughDraftFor(null);
+        setReadyDismissedForWishId(null);
+      }
+    } finally {
+      setStartingTeam(false);
+    }
+  }, [film.id, format, notify, readOnly, shortOnly, startingTeam, team]);
+
+  const handleWatchFinished = useCallback(() => {
+    const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
+    if (readyId) setReadyDismissedForWishId(readyId);
+    if (wish?.lead.state === "needs_you" && wish.lead.readyToExport) {
+      void team.agree(wish.lead.id);
+    }
+  }, [filmScreen, team, wish]);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [swimOpenReq, setSwimOpenReq] = useState<{ exportFirst: boolean; seq: number }>({ exportFirst: false, seq: 0 });
   const [savedFrameBeforeSwim, setSavedFrameBeforeSwim] = useState<{ filmId: string; frame: number } | null>(null);
@@ -194,7 +331,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
   const swimChangeStamp = `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`;
   const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, swimChangeStamp);
-  const swimOverlayOpen = stage === "cut" && !waitingScript && testSwim.open && !testSwim.minimized;
+  const swimOverlayOpen = stage === "cut" && !showWordsPage && testSwim.open && !testSwim.minimized;
   const workspaceCovered = settingsOpen || swimOverlayOpen;
 
   // Opening Settings or Test Swim closes every floating workspace popup (timeline comments, marks, captions, scouts).
@@ -232,6 +369,15 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     testSwim.setMinimized(false);
     testSwim.setOpen(true);
   }, [stage, setStage, testSwim, dismissComments, swimOverlayOpen, film]);
+
+  const handleExportFromProcessing = useCallback(() => {
+    const readyId = filmScreen.mode === "processing" ? filmScreen.view.wish?.lead.id ?? null : null;
+    if (readyId) setReadyDismissedForWishId(readyId);
+    if (wish?.lead.state === "needs_you" && wish.lead.readyToExport) {
+      void team.agree(wish.lead.id);
+    }
+    openTestSwim(true);
+  }, [filmScreen, openTestSwim, team, wish]);
 
   /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
@@ -286,7 +432,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             })}
             exportJob={exportJob.job}
             exporting={exportJob.active}
-            exportDisabledReason={!made ? "Record the film's voice before exporting" : waitingScript ? "Approve the script before exporting" : null}
+            exportDisabledReason={!made ? "Record the film's voice before exporting" : showWordsPage ? "Approve the script before exporting" : null}
             onExport={() => openTestSwim(true)}
             onOpen={(next) => {
               setSettingsOpen(false);
@@ -303,7 +449,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             </div>
           ) : null}
 
-          {inFilm && !project.isLoading && !made && (stage !== "cut" || !wish) ? (
+          {inFilm && !project.isLoading && !made && !showProcessingScreen && (stage !== "cut" || !wish) ? (
             <StudioPath stage={stage} made={made} working={Boolean(chat.working)} readOnly={readOnly} onOpen={setStage} />
           ) : null}
 
@@ -375,7 +521,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         teamWaits={waitingScript !== undefined && waitingScript.needs !== "nothing"}
                         commit={commit}
                         onRefreshFilm={project.refreshFilm}
-                        onGoToCut={() => setStage("cut")}
+                        onGoToCut={() => {
+                          setRoughDraftFor(null);
+                          setStage("cut");
+                        }}
+                        onAttachNotice={(result) => setAttachNotice({ filmId: film.id, result })}
                         onSelectFormat={selectFormat}
                         designer={maker.hasMaker ? name : null}
                         onAskForDesign={(shape) => {
@@ -386,36 +536,96 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         onUndoHandle={setScriptUndo}
                       />
                     )}
-                    {stage === "cut" && wish && waitingScript ? (
+                    {showWordsPage && wish && waitingScript ? (
                       <WordsPage key={film.id} film={film} script={waitingScript} chatOpen={chatShown} onYes={(mark) => team.agree(wish.lead.id, mark)} onRecord={openRecord} />
                     ) : null}
-                    {stage === "cut" && !waitingScript && (
-                      <EditStage
-                        film={film}
-                        reelFilm={hasOwnShort ? project.reelFilm : null}
-                        formatReady={activeFormatReady}
-                        otherFormatReady={otherFormatReady}
+                    {stage === "cut" && !showWordsPage && activeAttachNotice ? (
+                      <div
+                        role="status"
+                        data-testid="vb-attached"
+                        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-2 px-4 py-2 font-sans text-xs text-ink"
+                      >
+                        <span className="min-w-0 flex-1">
+                          {activeAttachNotice.keptPreviousPath ? "Earlier narration kept. " : ""}
+                          {activeAttachNotice.captions.message}
+                        </span>
+                        <Button
+                          size="xs"
+                          tone="ghost"
+                          iconOnly
+                          aria-label="Dismiss notice"
+                          onClick={() => setAttachNotice(null)}
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden />
+                        </Button>
+                      </div>
+                    ) : null}
+                    {showProcessingScreen && filmScreen.mode === "processing" ? (
+                      <FilmProcessingScreen
+                        filmId={film.id}
+                        view={filmScreen.view}
+                        onGoToScript={openRecord}
                         onSelectFormat={selectFormat}
-                        project={project}
-                        api={timelineApi}
-                        format={format}
-                        preview={preview}
-                        currentFrame={currentFrame}
-                        isPlaying={isPlaying}
-                        onSeekFrame={seekFrame}
-                        onTogglePlay={preview.toggle}
-                        selectedClipIds={selectedClipIds}
-                        onSelectionChange={setSelectedClipIds}
-                        onReject={handleReject}
-                        onGoTo={setStage}
-                        onRecord={openRecord}
-                        changed={changed}
-                        atWork={atWork}
-                        teamMakes={wish !== null}
-                        pictureVersion={pictureVersion}
-                        comments={chatFilmId && !workspaceCovered ? comments : null}
-                        covered={workspaceCovered}
+                        onWatchRoughDraft={() => setRoughDraftFor({ filmId: film.id, format })}
+                        onWatchFinished={handleWatchFinished}
+                        onExport={handleExportFromProcessing}
+                        onStartTeam={() => void handleStartTeamFromFilm()}
+                        onStopTeam={(lead) => void team.stop(lead.id)}
+                        onAnswer={(work, text) => void team.answer(work.id, text)}
+                        onInstead={(job, chosenAgent) => void team.instead(job, chosenAgent)}
+                        onConnectMaker={() => openTank({ step: "makers" })}
+                        startingTeam={startingTeam}
                       />
+                    ) : null}
+                    {stage === "cut" && !showWordsPage && filmScreen.mode === "editor" && (
+                      <>
+                        {filmScreen.roughDraftBanner ? (
+                          <div
+                            role="status"
+                            data-testid="rough-draft-banner"
+                            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-select-tint px-4 py-2 font-sans text-xs text-ink"
+                          >
+                            <span className="min-w-0 flex-1 font-medium">
+                              {filmScreen.roughDraftBanner.status}
+                            </span>
+                            <Button
+                              size="xs"
+                              tone="default"
+                              onClick={() => setRoughDraftFor(null)}
+                              data-testid="back-to-progress"
+                            >
+                              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+                              Back to progress
+                            </Button>
+                          </div>
+                        ) : null}
+                        <EditStage
+                          film={film}
+                          reelFilm={hasOwnShort ? project.reelFilm : null}
+                          formatReady={activeFormatReady}
+                          otherFormatReady={otherFormatReady}
+                          onSelectFormat={selectFormat}
+                          project={project}
+                          api={timelineApi}
+                          format={format}
+                          preview={preview}
+                          currentFrame={currentFrame}
+                          isPlaying={isPlaying}
+                          onSeekFrame={seekFrame}
+                          onTogglePlay={preview.toggle}
+                          selectedClipIds={selectedClipIds}
+                          onSelectionChange={setSelectedClipIds}
+                          onReject={handleReject}
+                          onGoTo={setStage}
+                          onRecord={openRecord}
+                          changed={changed}
+                          atWork={atWork}
+                          teamMakes={wish !== null}
+                          pictureVersion={pictureVersion}
+                          comments={chatFilmId && !workspaceCovered ? comments : null}
+                          covered={workspaceCovered}
+                        />
+                      </>
                     )}
                     {stage === "films" && (
                       <FilmsHome
@@ -442,7 +652,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         }}
                       />
                     )}
-                    {stage === "cut" && !waitingScript && (
+                    {stage === "cut" && !showWordsPage && (
                       <TestSwimOverlay
                         film={format === "reel" && hasOwnShort ? project.reelFilm! : film}
                         renderFilm={activeRenderFilm}

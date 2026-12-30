@@ -192,15 +192,15 @@ journey("Paper Page keeps every take and never changes the open film's narration
     assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "the retake replaced the open film's narration");
     assert.match(await paperText(page), new RegExp(`Use for ${title}`), "no clear Use for <film> action in the take bar");
 
-    // Attaching is the one explicit action that changes narration, and it keeps what was there.
+    // Attaching is the one explicit action that changes narration, goes straight to the Film page, and keeps what was there.
     await page.clickButton(`Use for ${title}`);
-    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "the attach result notice");
+    await page.waitFor(`location.hash === "#cut" && document.querySelector('[data-testid="vb-attached"]')`, "the Film page with the attach result notice");
     assert.equal(sha(path.join(film, "voiceover.wav")), sha(path.join(takes, second, "master.wav")), "Use for <film> did not attach the cleaned take");
     assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "attaching the long take changed the reel narration");
     const replaced = listFiles(path.join(film, "voice-booth", "replaced"));
     assert.equal(replaced.length, 1, `the earlier narration was not kept exactly once: ${replaced.join(", ")}`);
     assert.equal(sha(path.join(film, "voice-booth", "replaced", replaced[0], "voiceover.wav")), narrationBefore, "the kept file is not the earlier narration");
-    const text = await paperText(page);
+    const text = await page.eval<string>(`document.querySelector('[data-testid="vb-attached"]')?.innerText ?? ""`);
     assert.match(text, /Earlier narration kept/i, "the page did not say the earlier narration was kept");
     assert.match(text, /Captions are out of date/i, "the page did not say captions are out of date");
     assert.match(text, /re-timed or rebuilt/i, "the page did not say the film still needs re-timing");
@@ -274,11 +274,11 @@ journey("Short with its own words, recorded alone, builds scenes for its words, 
     assert.ok(fs.readFileSync(reelScriptPath, "utf8").includes(shortLine), "Short words were not saved to reel/script.md");
     assert.equal(fs.readFileSync(path.join(film, "script.md"), "utf8"), fullScript, "editing Short modified Full film script.md");
 
-    // Upload a recording for the Short alone and apply with Use for <film>.
+    // Upload a recording for the Short alone and apply with Use for <film>; Studio goes straight to the Film page.
     await uploadTake(page, syntheticTake(330), "short-only.wav");
     await waitForTakeBar(page, null);
     await page.clickButton(`Use for ${fixture.title}`);
-    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "Short attach confirmation");
+    await page.waitFor(`location.hash === "#cut" && document.querySelector('[data-testid="film-processing-screen"]')`, "Film processing screen after Short attach");
 
     // Verify reel/voiceover.wav and reel/film.json exist with scenes for the Short's words, while wide film has NO voice.
     assert.ok(fs.existsSync(path.join(film, "reel", "voiceover.wav")), "reel/voiceover.wav was not written");
@@ -289,8 +289,8 @@ journey("Short with its own words, recorded alone, builds scenes for its words, 
     assert.equal(reelFilm.voiceover?.src, `videos/${FILM}/reel/voiceover.wav`);
     assert.ok(reelFilm.shots.some((s) => (s.scriptText ?? "").includes("One flash")), `reel/film.json shots do not match Short words: ${JSON.stringify(reelFilm.shots)}`);
 
-    // Watch in film (Tall preview) and export the Short through Studio's real export route.
-    await page.clickButton("Watch in film");
+    // Watch the rough draft (Tall preview) and export the Short through Studio's real export route.
+    await page.clickButton("Watch the rough draft");
     await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "Tall Short preview ready", 30_000);
     // Switching to Wide view must say plainly that the wide film has no voice yet instead of breaking.
     await page.clickButton("Wide", { exact: true });

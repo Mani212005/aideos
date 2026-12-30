@@ -67,6 +67,7 @@ export interface PaperPageProps {
   onUpdateFilm: (next: Film) => void;
   onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
+  onAttachNotice?: (result: VoiceBoothAttachResult) => void;
   onSelectFormat: (format: "long" | "reel") => void;
   onAskForDesign: (shape?: ScriptShape) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
@@ -179,6 +180,7 @@ export function PaperPage({
   onUpdateFilm,
   onRefreshFilm,
   onGoToCut,
+  onAttachNotice,
   onSelectFormat,
   onAskForDesign,
   onNotify,
@@ -332,9 +334,11 @@ export function PaperPage({
       // Clear the active take bar back to the calm resting footer once attached cleanly.
       if (kind === "short") takes.setShortTake(null);
       else takes.setLongTake(null);
+      onAttachNotice?.(result);
       void onRefreshFilm();
       void scripts.refreshNarration(shape, true);
       onSelectFormat(kind === "short" ? "reel" : "long");
+      onGoToCut();
     },
     onNotify,
   });

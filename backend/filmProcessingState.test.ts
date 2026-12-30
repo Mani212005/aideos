@@ -1,0 +1,253 @@
+/**
+ * File Description: Unit tests for the Film page processing screen state table: verifies every production state, honest step derivation without fake percentages, rough-draft toggling, Short-only and both-shapes handling, designed-film preservation, disk-full detection, and Studio restart recovery.
+ * Inputs and outputs: synthetic film manifests and team Work lists -> assertions on FilmScreenState mode, kind, steps, and next actions.
+ * Used by: npm test (backend/**\/*.test.ts glob).
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Work } from "./team/types";
+import type { Wish } from "../editor/src/state/useFilmTeam";
+import {
+  buildProcessingSteps,
+  deriveFilmScreen,
+  isAutomaticSimpleFilm,
+  isDiskFullError,
+  isStudioRestarted,
+  makeFilmWishPrompt,
+  type FilmProcessingInput,
+} from "../editor/src/components/film/filmProcessingState";
+
+const SEAT = { agent: "claude" as const };
+
+function simpleFilm(overrides: Partial<FilmProcessingInput["film"]> = {}): FilmProcessingInput["film"] {
+  return {
+    id: "lighthouse-story",
+    title: "Lighthouse",
+    shots: [
+      { id: "s1", dur: 5, look: "s1", move: "cut", stage: "frame", zoom: 1, drift: true, scriptText: "The harbor is quiet.", blocks: [] },
+      { id: "s2", dur: 5, look: "s2", move: "pan", stage: "frame", zoom: 1, drift: true, scriptText: "A keeper lights the lamp.", blocks: [] },
+    ],
+    voiceover: { src: "videos/lighthouse-story/voiceover.wav", volume: 1, speed: 1, durationSec: 10 },
+    ...overrides,
+  };
+}
+
+function work(overrides: Partial<Work>): Work {
+  return {
+    id: "w-lead",
+    job: "orchestrator",
+    seat: SEAT,
+    state: "working",
+    what: "Design the film",
+    startedAt: "2026-12-30T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function baseInput(overrides: Partial<FilmProcessingInput> = {}): FilmProcessingInput {
+  return {
+    film: simpleFilm(),
+    reelFilm: null,
+    format: "long",
+    shortOnly: false,
+    formatReady: true,
+    otherFormatReady: false,
+    linesToRecordCount: 0,
+    openWish: null,
+    latestWish: null,
+    hasMaker: true,
+    makerMissing: false,
+    makerConnecting: false,
+    fault: null,
+    watchingRoughDraft: false,
+    readyDismissedForWishId: null,
+    seenWorkingWishId: null,
+    ...overrides,
+  };
+}
+
+test("automatic simple film vs designed film detection", () => {
+  assert.equal(isAutomaticSimpleFilm(simpleFilm()), true);
+  assert.equal(isAutomaticSimpleFilm(simpleFilm({ scene: { schemaVersion: "1.0.0", sceneId: "x", fps: 30, durationFrames: 300, audioSource: "none", audioDurationMs: 10000, sceneSize: { w: 1920, h: 1080 }, background: { assetId: "bg", svgSource: "bg.svg", position: { x: 0, y: 0 }, scale: 1, rotation: 0, opacity: 1 }, props: [], actors: [] } })), false);
+  assert.equal(isAutomaticSimpleFilm(simpleFilm({ design: { source: "templates" } as NonNullable<FilmProcessingInput["film"]["design"]> })), false);
+});
+
+test("automatic simple film is never presented as the finished result while team works, and offers Watch the rough draft", () => {
+  const wish: Wish = {
+    lead: work({ state: "waiting", now: "Waiting for Pictures" }),
+    jobs: [
+      work({ id: "w-pic", by: "w-lead", job: "pictures", state: "working", now: "Drawing and arranging", sceneId: "s1" }),
+    ],
+  };
+  const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.kind, "working");
+  assert.equal(screen.view.headline, "Drawing and arranging");
+  assert.equal(screen.view.activeSceneId, "s1");
+  assert.equal(screen.view.checkPercent, undefined, "never invents a percentage when no measured check is running");
+  assert.equal(screen.view.canWatchRoughDraft, true);
+  assert.deepEqual(
+    screen.view.steps.map((s) => [s.id, s.state]),
+    [
+      ["script", "done"],
+      ["voice", "done"],
+      ["pictures", "active"],
+      ["flow", "pending"],
+      ["review", "pending"],
+    ],
+  );
+
+  // Clicking Watch the rough draft enters the editor with a live status banner to return.
+  const rough = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish, watchingRoughDraft: true }));
+  assert.equal(rough.mode, "editor");
+  assert.equal(rough.roughDraftBanner?.working, true);
+  assert.match(rough.roughDraftBanner?.status ?? "", /Drawing and arranging/);
+});
+
+test("only a real running FilmCheck reports a measured percent", () => {
+  const wish: Wish = {
+    lead: work({ state: "waiting", now: "Waiting for Check" }),
+    jobs: [
+      work({ id: "w-pic", by: "w-lead", job: "pictures", state: "done", change: { title: "3 scenes drawn", fromSec: 0, toSec: 10 } }),
+      work({ id: "w-flow", by: "w-lead", job: "flow", state: "done", change: { title: "Camera moves", fromSec: 0, toSec: 10 } }),
+      work({
+        id: "w-rev",
+        by: "w-lead",
+        job: "review",
+        state: "working",
+        now: "Checking the film, 45 %",
+        check: { format: "long", state: "running", percent: 45, round: 1, at: "2026-12-30T10:02:00.000Z", faults: [], looked: false, passed: false, mark: "abc" },
+      }),
+    ],
+  };
+  const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.checkPercent, 45);
+  assert.deepEqual(
+    screen.view.steps.map((s) => [s.id, s.state, s.percent]),
+    [
+      ["script", "done", undefined],
+      ["voice", "done", undefined],
+      ["pictures", "done", undefined],
+      ["flow", "done", undefined],
+      ["review", "active", 45],
+    ],
+  );
+});
+
+test("finished film shows 'Your film is ready' until Watch dismisses it into the editor", () => {
+  const wish: Wish = {
+    lead: work({ state: "needs_you", readyToExport: true }),
+    jobs: [
+      work({ id: "w-pic", by: "w-lead", job: "pictures", state: "done" }),
+      work({ id: "w-flow", by: "w-lead", job: "flow", state: "done" }),
+      work({ id: "w-rev", by: "w-lead", job: "review", state: "done" }),
+    ],
+  };
+  const designed = simpleFilm({ design: { source: "agent" } as NonNullable<FilmProcessingInput["film"]["design"]> });
+  const ready = deriveFilmScreen(baseInput({ film: designed, openWish: wish, latestWish: wish }));
+  assert.equal(ready.mode, "processing");
+  assert.equal(ready.view.kind, "ready");
+  assert.equal(ready.view.headline, "Your film is ready");
+
+  const watched = deriveFilmScreen(baseInput({ film: designed, openWish: wish, latestWish: wish, readyDismissedForWishId: "w-lead" }));
+  assert.equal(watched.mode, "editor");
+  assert.equal(watched.roughDraftBanner, undefined);
+});
+
+test("every non-working state has one clear kind and next action: no maker, lines missing, failed, disk full, stopped, Studio restarted, no voice", () => {
+  // No maker signed in
+  const noMaker = deriveFilmScreen(baseInput({ hasMaker: false, makerMissing: true }));
+  assert.equal(noMaker.mode, "processing");
+  assert.equal(noMaker.view.kind, "no_maker");
+  assert.equal(noMaker.view.canWatchRoughDraft, true);
+
+  // A line still needs recording
+  const missingLine = deriveFilmScreen(baseInput({ linesToRecordCount: 1 }));
+  assert.equal(missingLine.mode, "processing");
+  assert.equal(missingLine.view.kind, "lines_missing");
+  assert.match(missingLine.view.headline, /One line still needs your voice/);
+
+  // Work failed
+  const failedWish: Wish = { lead: work({ state: "failed", result: "Connection timed out." }), jobs: [] };
+  const failed = deriveFilmScreen(baseInput({ latestWish: failedWish }));
+  assert.equal(failed.mode, "processing");
+  assert.equal(failed.view.kind, "failed");
+  assert.equal(failed.view.errorDetail, "Connection timed out.");
+
+  // Disk full
+  assert.equal(isDiskFullError("ENOSPC: no space left on device, write"), true);
+  const diskWish: Wish = { lead: work({ state: "failed", result: "ENOSPC: no space left on device" }), jobs: [] };
+  const diskFull = deriveFilmScreen(baseInput({ latestWish: diskWish }));
+  assert.equal(diskFull.mode, "processing");
+  assert.equal(diskFull.view.kind, "disk_full");
+  assert.match(diskFull.view.headline, /disk is full/i);
+
+  // Studio restarted
+  const restartedLead = work({ state: "stopped", result: "The Studio was closed while this was not finished. What is in the film stays." });
+  assert.equal(isStudioRestarted(restartedLead), true);
+  const restarted = deriveFilmScreen(baseInput({ latestWish: { lead: restartedLead, jobs: [] } }));
+  assert.equal(restarted.mode, "processing");
+  assert.equal(restarted.view.kind, "restarted");
+
+  // Stopped by owner
+  const stopped = deriveFilmScreen(baseInput({ latestWish: { lead: work({ state: "stopped" }), jobs: [] } }));
+  assert.equal(stopped.mode, "processing");
+  assert.equal(stopped.view.kind, "stopped");
+
+  // No voice yet (both shapes: other shape ready)
+  const noWideVoice = deriveFilmScreen(baseInput({ format: "long", formatReady: false, otherFormatReady: true }));
+  assert.equal(noWideVoice.mode, "processing");
+  assert.equal(noWideVoice.view.kind, "no_voice");
+  assert.equal(noWideVoice.view.headline, "The wide film has no voice yet");
+
+  // Ready to make (maker connected, no wish started yet)
+  const readyToMake = deriveFilmScreen(baseInput());
+  assert.equal(readyToMake.mode, "processing");
+  assert.equal(readyToMake.view.kind, "ready_to_make");
+});
+
+test("already designed film opens directly in the Film editor (does not redo design)", () => {
+  const designed = simpleFilm({ design: { source: "agent" } as NonNullable<FilmProcessingInput["film"]["design"]> });
+  const screen = deriveFilmScreen(baseInput({ film: designed }));
+  assert.equal(screen.mode, "editor");
+  assert.equal(screen.roughDraftBanner, undefined);
+});
+
+test("Short-only and both-shapes prompts preserve exact words and skip the script job", () => {
+  const shortOnlyPrompt = makeFilmWishPrompt("reel", true);
+  assert.match(shortOnlyPrompt, /Short-only/i);
+  assert.match(shortOnlyPrompt, /Do not run the script job/i);
+
+  const shortOfBothPrompt = makeFilmWishPrompt("reel", false);
+  assert.match(shortOfBothPrompt, /keeping the wide film as it is/i);
+
+  const widePrompt = makeFilmWishPrompt("long", false);
+  assert.match(widePrompt, /approved script and timed voice/i);
+  assert.match(widePrompt, /Do not run the script job/i);
+});
+
+test("buildProcessingSteps handles stuck maker alternatives and questions honestly", () => {
+  const wish: Wish = {
+    lead: work({ state: "waiting", now: "Waiting for Pictures" }),
+    jobs: [
+      work({
+        id: "w-pic",
+        by: "w-lead",
+        job: "pictures",
+        state: "waiting",
+        now: "Claude is out of allowance.",
+        alternatives: [{ id: "codex", name: "ChatGPT" }],
+      }),
+    ],
+  };
+  const steps = buildProcessingSteps({ activeFilm: simpleFilm(), formatReady: true, linesToRecordCount: 0, wish });
+  const pic = steps.find((s) => s.id === "pictures")!;
+  assert.equal(pic.state, "needs_you");
+  assert.match(pic.detail, /allowance/);
+
+  const screen = deriveFilmScreen(baseInput({ openWish: wish, latestWish: wish }));
+  assert.equal(screen.mode, "processing");
+  assert.equal(screen.view.stuck?.alternatives[0]?.id, "codex");
+});
