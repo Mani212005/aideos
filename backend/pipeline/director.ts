@@ -213,7 +213,7 @@ export async function runDirector(
   const { controls: production } = settleFilm(
     settlingAnswers(knownSlug, vision, startOver),
     request.production ?? (startOver ? undefined : savedProductionControls(knownSlug)),
-    { manifestFps: existingCinemaManifestFps(knownSlug) },
+    { resumeSlug: startOver ? undefined : knownSlug, manifestFps: existingCinemaManifestFps(knownSlug) },
   );
   const timing = production?.timeSource;
   const cinema = approved ? approved.direction === "cinema" :

@@ -144,7 +144,7 @@ export async function runNarrateStage(input: RunNarrateStageInput): Promise<RunN
     }
   }
   // The end card's spoken line, once, in the voice the story was just narrated in.
-  const line = DELIVERY_CONFIG.endCard.spokenLine.trim();
+  const line = (production?.brand?.endCard?.spokenLine ?? DELIVERY_CONFIG.endCard.spokenLine).trim();
   const narrationVoice = narrationVoiceOf(result);
   if (!cinema && production?.cta !== "off" && DELIVERY_CONFIG.endCard.enabled && line && narrationVoice) {
     try {

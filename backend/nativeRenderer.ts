@@ -225,9 +225,9 @@ export interface ExternalEmitInputs {
 }
 
 /** Reads every external input outside `film.json` that `emitFilmIr` depends on for `film`. */
-export function readExternalEmitInputs(film: Pick<Film, "id">): ExternalEmitInputs {
+export function readExternalEmitInputs(film: Pick<Film, "id" | "production">): ExternalEmitInputs {
   return {
-    endCardHandle: endCardHandle(film.id),
+    endCardHandle: film.production?.brand?.endCard?.handle ?? endCardHandle(film.id),
   };
 }
 

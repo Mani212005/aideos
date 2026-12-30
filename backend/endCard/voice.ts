@@ -195,7 +195,7 @@ export async function ensureEndCardVoice(
   const film = options.film ?? readFilm(slug);
   if (!film) throw new Error(`no film for "${slug}": run the pipeline through design first`);
   const config = options.config ?? DELIVERY_CONFIG;
-  const text = config.endCard.spokenLine.trim();
+  const text = (film.production?.brand?.endCard?.spokenLine ?? config.endCard.spokenLine).trim();
 
   let outcome: EnsureEndCardVoiceResult;
   if (!endCardEnabledFor(film, config) || !text) {

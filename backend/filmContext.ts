@@ -9,6 +9,8 @@
 import { YOU_DECIDE, visionText } from "../src/vision";
 import { rulesText } from "./channels/rules";
 import { filmRules, notAskedText, startedBefore } from "./filmSettings";
+import { readFilm } from "./pipeline/filmStore";
+import { savedProductionControls } from "./pipeline/runState";
 import { readVision } from "./vision/store";
 
 /** The parts, each as plain Markdown without a heading, and empty when there is nothing to say. */
@@ -22,9 +24,10 @@ function filmContext(slug: string): FilmContext {
   const answers = readVision(slug)?.answers;
   if (!answers) return { vision: "", channelRules: "" };
   const rules = filmRules(answers);
+  const brand = (readFilm(slug)?.production ?? savedProductionControls(slug))?.brand;
   return {
     vision: `The owner's own answers for this film. Every creative choice serves them. Where one says "${YOU_DECIDE}", choose on purpose and say why.\n\n${visionText(answers)}`,
-    channelRules: [rulesText(rules) || "This channel has no rules. Everything is open.", startedBefore(slug) ? "" : notAskedText(rules)].filter(Boolean).join("\n\n"),
+    channelRules: [brand ? `Optional brand facts for this film (advisory only): ${JSON.stringify(brand)}` : "", rulesText(rules) || "This channel has no rules. Everything is open.", startedBefore(slug) ? "" : notAskedText(rules)].filter(Boolean).join("\n\n"),
   };
 }
 

@@ -91,7 +91,7 @@ export function canApplyFallbackCadence(cadence: Cadence, manifestFps: number | 
 export function settleFilm(
   answers: VisionAnswers | undefined,
   wanted: ProductionControls | undefined,
-  options?: { manifestFps?: number | readonly number[] },
+  options?: { resumeSlug?: string; manifestFps?: number | readonly number[] },
 ): { controls: ProductionControls | undefined; notes: string[] } {
   if (!answers) return { controls: wanted, notes: [] };
   const asked: ProductionControls | undefined = answers.ground === "plain" ? { ...wanted, background: "plain" } : wanted;
@@ -100,11 +100,24 @@ export function settleFilm(
   const notes = RULE_SETTINGS
     .filter((key) => settings[key] !== undefined && asked?.[key] !== undefined && asked[key] !== settings[key])
     .map((key) => `${key} is ${settings[key]}, not ${typeof asked![key] === "object" ? "what this film asked" : asked![key]}: the ${from[key]} rule of channel "${answers.channel}" says so.`);
+  const saved = options?.resumeSlug && (readFilm(options.resumeSlug) ?? savedProductionControls(options.resumeSlug));
+  const brand = wanted?.brand ?? (saved
+    ? ("id" in saved ? saved.production?.brand : saved.brand)
+    : profile?.brand && {
+      ...profile.brand, displayName: profile.displayName, slug: profile.slug,
+      endCard: {
+        handle: profile.brand.handles?.youtube ?? profile.publishing.youtubeHandle ?? "",
+        ...profile.brand.endCard,
+      },
+    });
+  const hasCard = brand?.endCard && (brand.endCard.handle || Object.keys(brand.endCard).some(key => key !== "handle"));
   const channelCadence = profile?.visual.cadence;
   const fallbackCadence = channelCadence && canApplyFallbackCadence(channelCadence, options?.manifestFps) ? channelCadence : undefined;
   return {
     controls: {
       ...UNFORCED,
+      ...(brand ? { brand } : {}),
+      ...(hasCard ? { cta: "on" as const } : {}),
       ...(fallbackCadence ? { cadence: fallbackCadence } : {}),
       ...asked,
       ...settings,

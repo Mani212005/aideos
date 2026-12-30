@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { brandFacts } from "../../src/dl/brand";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { LEGACY_RECIPE_DIRECTION } from "../../src/styleRecipes";
 import { channelRulesSchema } from "./rules";
@@ -60,6 +61,7 @@ export const channelProfileSchema = z
     slug: z
       .string()
       .regex(CHANNEL_SLUG_RE, "channel slug must use lowercase letters, digits, and single dashes"),
+    brand: brandFacts.optional(),
     displayName: z.string().trim().min(1).max(80),
     identityMode: z.enum(CHANNEL_IDENTITY_MODES),
     description: z.string().trim().max(400).default(""),
