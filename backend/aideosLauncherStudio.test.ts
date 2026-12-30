@@ -46,7 +46,7 @@ function makeSandbox(tmp: string, channel: Channel): Sandbox {
   fs.chmodSync(path.join(project, "bin/aideos"), 0o755);
   fs.writeFileSync(events, "");
 
-  const port = channel === "stable" ? 3002 : 3001;
+  const port = 3001;
   const banner = channel === "stable" ? "AIDEOS STABLE v9.9.9 (commit abc1234)" : "AIDEOS DEV main@abc1234";
   writeShim(path.join(project, "node_modules/.bin"), "tsx", `echo "${banner}" >&2\nprintf ${port}`);
   writeShim(shims, "npm", `touch "${started}"\necho "SERVER_START $*" >> "${events}"`);
@@ -92,7 +92,7 @@ for (const channel of ["dev", "stable"] as const) {
   for (const args of [[], ["studio"]]) {
     test(`${["aideos", ...args].join(" ")} (${channel}) starts Studio, then opens the browser, and starts no agent`, () => {
       withSandbox(channel, (box) => {
-        const port = channel === "stable" ? 3002 : 3001;
+        const port = 3001;
         const result = launch(box, args);
         assert.equal(result.status, 0, result.stderr + result.stdout);
         const events = eventNames(box);

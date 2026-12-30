@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
+import { defaultEngineDir, ENGINE_BINARIES, installEngineBinaries, verifyEngineDir } from "./releaseEngine";
+import { hashFile, hashTree } from "./releaseGates";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -105,7 +107,7 @@ test("releaseChannel derives stable channel only for clean tagged stable branch"
     assert.equal(tagged.channel, "stable");
     assert.equal(tagged.label, "STABLE v1.0.0");
     assert.equal(tagged.tag, "v1.0.0");
-    assert.equal(tagged.port, 3002);
+    assert.equal(tagged.port, 3001);
     assert.match(tagged.description, /^AIDEOS STABLE v1\.0\.0 \(commit [0-9a-f]{7}\)$/);
 
     fs.writeFileSync(path.join(tmp, "dirty.txt"), "dirty\n");
@@ -388,5 +390,118 @@ test("scripts/release.ts release enforces ancestry between stable and main", () 
     );
     assert.equal(releaseRun.status, 1);
     assert.match(releaseRun.stderr, /main is missing commits from stable; update main before releasing\./);
+  });
+});
+
+/** Writes an executable mock native binary that succeeds on --help. */
+function writeMockEngineBin(dir: string, name: string, tag: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, `#!/usr/bin/env bash\n# ${tag}\nexit 0\n`);
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+test("verifyEngineDir validates binaries and SHA256SUMS and refuses mismatches or symlinks", () => {
+  withTempDir((tmp) => {
+    const dir = path.join(tmp, "engine");
+    const render = writeMockEngineBin(dir, ENGINE_BINARIES[0], "render-v1");
+    const encode = writeMockEngineBin(dir, ENGINE_BINARIES[1], "encode-v1");
+    const renderHash = hashFile(render);
+    const encodeHash = hashFile(encode);
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${renderHash}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n`,
+    );
+
+    const verified = verifyEngineDir(dir);
+    assert.equal(verified.hashes.render, renderHash);
+    assert.equal(verified.hashes.encode, encodeHash);
+
+    fs.writeFileSync(
+      path.join(dir, "SHA256SUMS"),
+      `${"0".repeat(64)}  ${ENGINE_BINARIES[0]}\n${encodeHash}  ${ENGINE_BINARIES[1]}\n`,
+    );
+    assert.throws(() => verifyEngineDir(dir), /Checksum mismatch for aideos-render/);
+
+    fs.rmSync(path.join(dir, "SHA256SUMS"));
+    fs.rmSync(encode);
+    fs.symlinkSync(render, encode);
+    assert.throws(() => verifyEngineDir(dir), /must be a regular file, not a symlink/);
+  });
+});
+
+test("promoting a throwaway stable clone keeps port 3001, updates native binaries, and leaves videos/ and data/ byte-identical", () => {
+  withTempDir((tmp) => {
+    const origin = path.join(tmp, "origin.git");
+    runGit(tmp, ["init", "--bare", origin]);
+
+    const mainRepo = path.join(tmp, "main");
+    initGitRepo(mainRepo, "main");
+    fs.writeFileSync(path.join(mainRepo, ".gitignore"), "/videos/*\ndata/\n/native/target\n");
+    runGit(mainRepo, ["add", ".gitignore"]);
+    runGit(mainRepo, ["commit", "-m", "ignore local data"]);
+    runGit(mainRepo, ["remote", "add", "origin", origin]);
+    runGit(mainRepo, ["branch", "stable"]);
+    runGit(mainRepo, ["tag", "-a", "v0.5.0", "-m", "release 0.5.0"]);
+    runGit(mainRepo, ["push", "origin", "main", "stable", "v0.5.0"]);
+
+    const stableClone = path.join(tmp, "aideos-stable");
+    runGit(tmp, ["clone", "--no-hardlinks", "--branch", "stable", origin, stableClone]);
+    runGit(stableClone, ["switch", "-c", "stable-next"]);
+
+    // Seed private film and settings that promotion must never alter.
+    const filmDir = path.join(stableClone, "videos", "made-up-film");
+    const dataDir = path.join(stableClone, "data");
+    fs.mkdirSync(filmDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(filmDir, "film.json"), JSON.stringify({ id: "made-up-film", title: "Made Up" }));
+    fs.writeFileSync(path.join(filmDir, "script.md"), "Private test narration.\n");
+    fs.writeFileSync(path.join(filmDir, "voiceover.wav"), Buffer.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]));
+    fs.writeFileSync(path.join(dataDir, "settings.json"), JSON.stringify({ theme: "dark" }));
+    writeMockEngineBin(defaultEngineDir(stableClone), ENGINE_BINARIES[0], "old-render");
+    writeMockEngineBin(defaultEngineDir(stableClone), ENGINE_BINARIES[1], "old-encode");
+
+    const videosBefore = hashTree(path.join(stableClone, "videos"));
+    const dataBefore = hashTree(dataDir);
+
+    // Advance main and publish v0.6.0 + stable on origin.
+    fs.writeFileSync(path.join(mainRepo, "feature.txt"), "new in 0.6.0\n");
+    runGit(mainRepo, ["add", "feature.txt"]);
+    runGit(mainRepo, ["commit", "-m", "feat: new in 0.6.0"]);
+    const head = runGit(mainRepo, ["rev-parse", "HEAD"]);
+    runGit(mainRepo, ["tag", "-a", "v0.6.0", head, "-m", "release 0.6.0"]);
+    runGit(mainRepo, ["fetch", ".", `${head}:refs/heads/stable`]);
+    runGit(mainRepo, ["push", "--atomic", "origin", "main", "refs/tags/v0.6.0", "refs/heads/stable:refs/heads/stable"]);
+
+    // Prepare new verified engine binaries and run the exact stable promotion steps.
+    const newEngineDir = path.join(tmp, "mac-engine-arm64");
+    const newRender = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[0], "new-render-060");
+    const newEncode = writeMockEngineBin(newEngineDir, ENGINE_BINARIES[1], "new-encode-060");
+    fs.writeFileSync(
+      path.join(newEngineDir, "SHA256SUMS"),
+      `${hashFile(newRender)}  ${ENGINE_BINARIES[0]}\n${hashFile(newEncode)}  ${ENGINE_BINARIES[1]}\n`,
+    );
+    const verified = verifyEngineDir(newEngineDir);
+
+    runGit(stableClone, ["switch", "stable"]);
+    runGit(stableClone, ["fetch", "--tags", "origin"]);
+    runGit(stableClone, ["merge", "--ff-only", "v0.6.0"]);
+    installEngineBinaries(verified, stableClone);
+
+    const channel = releaseChannel(stableClone);
+    assert.equal(channel.channel, "stable");
+    assert.equal(channel.tag, "v0.6.0");
+    assert.equal(channel.port, 3001);
+    assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[0])), verified.hashes.render);
+    assert.equal(hashFile(path.join(defaultEngineDir(stableClone), ENGINE_BINARIES[1])), verified.hashes.encode);
+    assert.equal(hashTree(path.join(stableClone, "videos")), videosBefore);
+    assert.equal(hashTree(dataDir), dataBefore);
+
+    // Symlinked native/target is refused.
+    fs.rmSync(path.join(stableClone, "native"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(stableClone, "native"), { recursive: true });
+    fs.symlinkSync(newEngineDir, path.join(stableClone, "native", "target"));
+    assert.throws(() => installEngineBinaries(verified, stableClone), /must not be shared through a symlink/);
   });
 });

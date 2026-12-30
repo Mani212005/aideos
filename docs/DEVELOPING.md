@@ -73,7 +73,7 @@ bun run release:setup -- --path "$HOME/aideos-stable"           # shows the plan
 bun run release:setup -- --path "$HOME/aideos-stable" --apply
 ```
 
-`aideos` then opens the stable copy on port 3002 and `aideos-dev` your checkout on port 3001. Each has its own videos. `aideos which` says which one you are in, and `aideos-stable copy-film <slug>` copies a film over.
+`aideos` then opens the stable copy on port 3001 (set `PORT` if you run `aideos-dev` beside it). Each has its own videos. `aideos which` says which one you are in, and `aideos-stable copy-film <slug>` copies a film over.
 
 `bun run release -- <version> --acceptance <film package>` promotes `main` to stable. It runs CI, makes that film in both formats, reviews it and then waits until a person has watched both videos and typed the approval. `--dry-run` does everything but publish. To go back, stop stable and run `git switch --detach <older tag>` and `npm ci` in it.
 

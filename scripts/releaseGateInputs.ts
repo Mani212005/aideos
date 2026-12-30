@@ -10,12 +10,13 @@ import { environment } from "../backend/env";
 
 import fs from "node:fs";
 import path from "node:path";
-import { canonicalJson, hashTree, sha256, type Evidence, type GateEntry } from "./releaseGates";
+import { canonicalJson, hashFile, hashTree, sha256, type Evidence, type GateEntry } from "./releaseGates";
+import { ENGINE_BINARIES } from "./releaseEngine";
 
-/** Names left out of the source package: exactly what the acceptance copy skips (renders and earlier review output). */
-export const SOURCE_EXCLUDED: readonly string[] = ["renders", "review"];
 /** Names the measured review writes (and its evidence frames); excluded when hashing the package the review reads. */
 export const REVIEW_OUTPUTS: readonly string[] = ["review", "review.reel", "review.json", "review.reel.json"];
+/** Names left out of the source package: renders and any earlier review output. */
+export const SOURCE_EXCLUDED: readonly string[] = ["renders", ...REVIEW_OUTPUTS];
 
 /** Everything outside the film bytes that decides a gate's result. */
 export interface GateEnvironment {
@@ -24,27 +25,43 @@ export interface GateEnvironment {
   node: string;
   browser: string | null;
   ttsBackend: string;
+  /** SHA-256 of the native aideos-render binary tested by the gates, or null when absent. */
+  renderBinary: string | null;
+  /** SHA-256 of the native aideos-encode binary tested by the gates, or null when absent. */
+  encodeBinary: string | null;
   /** Hash of the committed video model policy and delivery settings file. */
   aideosConfig: string;
   /** The measured-review thresholds. */
   thresholds: unknown;
 }
 
-/** Reads the real thresholds and config file the gates run against. */
+/** Reads the real thresholds, native binaries and config file the gates run against. */
 export async function loadGateEnvironment(env: NodeJS.ProcessEnv = environment): Promise<GateEnvironment> {
   const { THRESHOLDS } = await import("../backend/review/thresholds");
   const config = await import("../backend/aideosConfig");
+  const { nativeRendererBinary } = await import("../backend/nativeRenderer");
+  const renderPath = nativeRendererBinary(env);
+  const encodePath = path.join(path.dirname(renderPath), ENGINE_BINARIES[1]);
+  const maybeHash = (file: string): string | null => (fs.existsSync(file) && fs.statSync(file).isFile() ? hashFile(file) : null);
   return {
     platform: process.platform, arch: process.arch, node: process.version, browser: env.AIDEOS_BROWSER_EXECUTABLE || null,
     ttsBackend: "vcd",
+    renderBinary: maybeHash(renderPath),
+    encodeBinary: maybeHash(encodePath),
     aideosConfig: sha256(fs.readFileSync(config.configPath(env))),
     thresholds: THRESHOLDS,
   };
 }
 
-/** Full CI reads no film bytes (it runs against an empty private videos directory); it depends on the platform and tool versions. */
+/** Full CI reads no film bytes (it runs against an empty private videos directory); it depends on the platform, native binaries and tool versions. */
 export function ciInputs(env: GateEnvironment): { film: string; config: unknown } {
-  return { film: "none", config: { gate: "ci", command: "npm run ci", platform: env.platform, arch: env.arch, node: env.node, browser: env.browser } };
+  return {
+    film: "none",
+    config: {
+      gate: "ci", command: "npm run ci", platform: env.platform, arch: env.arch, node: env.node, browser: env.browser,
+      renderBinary: env.renderBinary, encodeBinary: env.encodeBinary,
+    },
+  };
 }
 
 /** Production reads the whole source package (minus renders and review output) and the production settings. */
@@ -54,6 +71,7 @@ export function productionInputs(sourcePackage: string, env: GateEnvironment): {
     config: {
       gate: "production", formats: ["long", "reel"], resume: true, force: ["render", "verify"], skipAgent: true, design: "inline",
       ttsBackend: env.ttsBackend, browser: env.browser, platform: env.platform, aideosConfig: env.aideosConfig,
+      renderBinary: env.renderBinary, encodeBinary: env.encodeBinary,
     },
   };
 }
@@ -62,7 +80,10 @@ export function productionInputs(sourcePackage: string, env: GateEnvironment): {
 export function reviewInputs(producedPackage: string, env: GateEnvironment): { film: string; config: unknown } {
   return {
     film: hashTree(producedPackage, (name) => REVIEW_OUTPUTS.includes(name)),
-    config: { gate: "review", thresholds: sha256(canonicalJson(env.thresholds)), aideosConfig: env.aideosConfig },
+    config: {
+      gate: "review", thresholds: sha256(canonicalJson(env.thresholds)), aideosConfig: env.aideosConfig,
+      renderBinary: env.renderBinary, encodeBinary: env.encodeBinary,
+    },
   };
 }
 

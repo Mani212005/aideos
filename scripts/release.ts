@@ -20,6 +20,7 @@ import { git, optionalGit, releaseChannel, releaseVersionProblem } from "../back
 import type { AudioItem } from "../backend/audioLibrary/schema";
 import { dirEvidence, fileEvidence, GateLedger, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
 import { adoptProduction, ciInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
+import { defaultEngineDir, ENGINE_BINARIES, installEngineBinaries, verifyEngineDir, type VerifiedEngine } from "./releaseEngine";
 
 const ROOT = repositoryRoot;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -112,7 +113,7 @@ function checkStableClone(dir: string, head: string): void {
   requireThat(git(dir, ["remote", "get-url", "origin"]) === git(ROOT, ["remote", "get-url", "origin"]), "Stable and updating origins differ.");
   const stableHead = git(dir, ["rev-parse", "HEAD"]);
   requireThat(isAncestor(ROOT, stableHead, head), "Stable checkout is ahead of candidate main; merge or rebase it first.");
-  for (const name of ["videos", "data", "node_modules"]) {
+  for (const name of ["videos", "data", "node_modules", path.join("native", "target")]) {
     const target = path.join(dir, name);
     if (fs.existsSync(target)) requireThat(!fs.lstatSync(target).isSymbolicLink(), `Stable ${name} must not be shared through a symlink.`);
   }
@@ -122,14 +123,21 @@ function checkStableClone(dir: string, head: string): void {
 async function fetchAudioForPackage(
   pkg: string,
   items: AudioItem[],
-  fetchItem: (item: AudioItem) => Promise<unknown>,
+  fetchItem: (item: AudioItem, options?: { archiveCache?: Map<string, string> }) => Promise<unknown>,
 ): Promise<void> {
   const text = ["film.json", "reel/film.json", "design/design.json"]
     .map((name) => path.join(pkg, name)).filter((file) => fs.existsSync(file))
     .map((file) => fs.readFileSync(file, "utf8")).join("\n");
   const named = new Set([...text.matchAll(/"item"\s*:\s*"([^"]+)"/g)].map((match) => match[1]));
-  for (const item of items) {
-    if (item.url && (item.kind === "music" || named.has(item.id))) await fetchItem(item);
+  const archiveCache = new Map<string, string>();
+  try {
+    for (const item of items) {
+      if (item.url && (item.kind === "music" || named.has(item.id))) await fetchItem(item, { archiveCache });
+    }
+  } finally {
+    for (const zipPath of archiveCache.values()) {
+      try { fs.rmSync(zipPath, { force: true }); } catch { /* best-effort cleanup */ }
+    }
   }
 }
 
@@ -153,6 +161,10 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
   runtimeEnvironment.AIDEOS_PROJECT_ROOT = ROOT;
   runtimeEnvironment.AIDEOS_VIDEOS_DIR = videos;
   runtimeEnvironment.AIDEOS_CI_ARTIFACTS = path.join(evidence, "ci");
+  runtimeEnvironment.AIDEOS_DELIVERY_DIR = path.join(evidence, "delivery");
+  runtimeEnvironment.AIDEOS_CHANNELS_DIR = path.join(evidence, "channels");
+  runtimeEnvironment.AIDEOS_SECRETS_DIR = path.join(evidence, "secrets");
+  runtimeEnvironment.AIDEOS_SETTINGS_DIR = path.join(evidence, "settings");
   const environment = (): GateEnvironment => { if (context.environment instanceof Error) throw context.environment; return context.environment; };
   const tsx = path.join(ROOT, "node_modules/.bin/tsx");
   let pkg = "";
@@ -178,7 +190,12 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
           filter: (file) => !SOURCE_EXCLUDED.includes(path.basename(file)) });
         await fetchAudioForPackage(pkg, loadAudioLibrary().items, fetchAudioItem);
         const script = fs.readFileSync(path.join(pkg, "script.md"), "utf8");
-        requireThat(fs.existsSync(path.join(pkg, "voiceover.wav")), "Acceptance needs a real narrated package, including voiceover.wav.");
+        const missingNarration = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json"]
+          .filter((file) => !fs.existsSync(path.join(pkg, file)));
+        requireThat(
+          missingNarration.length === 0,
+          `Acceptance needs a real narrated package; missing: ${missingNarration.join(", ")}.`,
+        );
         const result = await runProduction({
           slug: film.id, title: film.title, script, formats: ["long", "reel"],
           resume: true, keepRecordedNarration: true, force: ["render", "verify"], skipAgent: true,
@@ -211,7 +228,7 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
 }
 
 /** Gates promotion on current main, full checks, complete renders and explicit captain watch approval. */
-async function release(version: string, options: { acceptance: string; dryRun?: boolean; stablePath?: string; resumeGates?: string }): Promise<void> {
+async function release(version: string, options: { acceptance: string; dryRun?: boolean; stablePath?: string; engineDir?: string; resumeGates?: string }): Promise<void> {
   const resumeDir = options.resumeGates ? path.resolve(options.resumeGates) : "";
   requireThat(!resumeDir || (fs.existsSync(resumeDir) && fs.statSync(resumeDir).isDirectory()), `--resume-gates needs an earlier release evidence directory: ${resumeDir}`);
   const head = preflightMain();
@@ -222,6 +239,9 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   const hasStable = fs.existsSync(stableDir);
   if (hasStable) checkStableClone(stableDir, head);
   else requireThat(!options.stablePath && !setting(ROOT, "stablePath"), "Configured stable clone is missing; restore it before promotion.");
+  const engineDir = options.engineDir ? path.resolve(options.engineDir) : defaultEngineDir(ROOT);
+  const engine = verifyEngineDir(engineDir);
+  runtimeEnvironment.AIDEOS_RENDER_BIN = engine.renderBin;
   const evidence = fs.mkdtempSync(path.join(os.tmpdir(), `aideos-release-${version}-`));
   console.log(`Acceptance evidence (retained): ${evidence}`);
   const ledger = new GateLedger({
@@ -234,11 +254,23 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   requireThat(preflightMain() === head, "main changed during acceptance; rerun the release.");
   validateVersion(version);
   if (hasStable) checkStableClone(stableDir, head);
+  const verifiedEngine = verifyEngineDir(engineDir);
+  requireThat(
+    verifiedEngine.hashes.render === engine.hashes.render && verifiedEngine.hashes.encode === engine.hashes.encode,
+    "Native engine binaries changed during acceptance; rerun the release.",
+  );
   const actions = [
     `git tag -a ${tag} ${head} -m ${quote(`Aideos ${tag}: full acceptance watched and approved`)}`,
     optionalGit(ROOT, ["rev-parse", "--verify", "refs/heads/stable"]) ? `git fetch . ${head}:refs/heads/stable` : `git branch stable ${head}`,
     `git push --atomic origin refs/tags/${tag} refs/heads/stable:refs/heads/stable`,
-    ...(hasStable ? [`git -C ${quote(stableDir)} fetch --tags origin`, `git -C ${quote(stableDir)} merge --ff-only ${tag}`, `npm --prefix ${quote(stableDir)} ci`] : ["First release: run npm run release:setup, inspect its plan, then repeat with --apply."]),
+    ...(hasStable
+      ? [
+          `git -C ${quote(stableDir)} fetch --tags origin`,
+          `git -C ${quote(stableDir)} merge --ff-only ${tag}`,
+          `npm --prefix ${quote(stableDir)} ci`,
+          `install native engine (${ENGINE_BINARIES.join(", ")}) from ${quote(verifiedEngine.dir)} to ${quote(defaultEngineDir(stableDir))}`,
+        ]
+      : ["First release: run npm run release:setup, inspect its plan, then repeat with --apply."]),
   ];
   console.log(`${options.dryRun ? "DRY RUN - would run" : "Promotion plan"}:\n${actions.join("\n")}`);
   if (options.dryRun) return;
@@ -250,20 +282,30 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
     run("git", ["fetch", "--tags", "origin"], stableDir);
     run("git", ["merge", "--ff-only", tag], stableDir);
     run("npm", ["ci"], stableDir, isolatedEnv(stableDir, path.join(stableDir, "videos")));
+    installEngineBinaries(verifiedEngine, stableDir);
   }
 }
 
 /** Prints setup's exact commands and applies them only after explicit typed confirmation. */
-async function setup(options: { path: string; binDir: string; apply?: boolean; dryRun?: boolean }): Promise<void> {
+async function setup(options: { path: string; binDir: string; engineDir?: string; apply?: boolean; dryRun?: boolean }): Promise<void> {
   requireThat(!(options.apply && options.dryRun), "Choose --apply or --dry-run.");
   const dir = path.resolve(options.path);
   const binDir = path.resolve(options.binDir);
   requireThat(!fs.existsSync(dir) || (!fs.lstatSync(dir).isSymbolicLink() && fs.statSync(dir).isDirectory() && fs.readdirSync(dir).length === 0), `Refusing non-empty or linked destination: ${dir}`);
   const origin = git(ROOT, ["remote", "get-url", "origin"]);
   const links = [["aideos", path.join(dir, "bin/aideos-stable")], ["aideos-stable", path.join(dir, "bin/aideos-stable")], ["aideos-dev", path.join(ROOT, "bin/aideos-dev")]];
-  console.log(`Setup plan:\ngit clone --no-hardlinks --branch stable ${quote(origin)} ${quote(dir)}\nnpm --prefix ${quote(dir)} ci\nmkdir -p ${quote(binDir)}`);
+  let engine: VerifiedEngine | null = null;
+  if (options.engineDir) {
+    engine = verifyEngineDir(options.engineDir);
+  } else if (ENGINE_BINARIES.every((name) => fs.existsSync(path.join(defaultEngineDir(ROOT), name)))) {
+    engine = verifyEngineDir(defaultEngineDir(ROOT));
+  }
+  console.log(`Setup plan:\ngit clone --no-hardlinks --branch stable ${quote(origin)} ${quote(dir)}\nnpm --prefix ${quote(dir)} ci`);
+  if (engine) console.log(`install native engine (${ENGINE_BINARIES.join(", ")}) from ${quote(engine.dir)} to ${quote(defaultEngineDir(dir))}`);
+  else console.log(`cargo build --locked --release --manifest-path ${quote(path.join(dir, "native/Cargo.toml"))} -p aideos-render -p aideos-encode`);
+  console.log(`mkdir -p ${quote(binDir)}`);
   for (const [name, target] of links) console.log(`ln -sfn ${quote(target)} ${quote(path.join(binDir, name))}`);
-  console.log(`Private videos: ${path.join(dir, "videos")}\nPrivate data: ${path.join(dir, "data")}\nAdd ${quote(binDir)} to PATH. Stable port 3002; dev port ${DEFAULT_STUDIO_PORT}.`);
+  console.log(`Private videos: ${path.join(dir, "videos")}\nPrivate data: ${path.join(dir, "data")}\nAdd ${quote(binDir)} to PATH. Studio port ${DEFAULT_STUDIO_PORT} (override with PORT).`);
   if (!options.apply) return;
   for (const [name] of links) {
     const link = path.join(binDir, name);
@@ -277,6 +319,8 @@ async function setup(options: { path: string; binDir: string; apply?: boolean; d
   requireThat(releaseChannel(dir).channel === "stable", "Remote stable is not exactly a release tag.");
   for (const name of ["videos", "data"]) fs.mkdirSync(path.join(dir, name), { recursive: true });
   run("npm", ["ci"], dir, isolatedEnv(dir, path.join(dir, "videos")));
+  if (engine) installEngineBinaries(engine, dir);
+  else run("cargo", ["build", "--locked", "--release", "--manifest-path", "native/Cargo.toml", "-p", "aideos-render", "-p", "aideos-encode"], dir);
   git(dir, ["config", "--local", "aideos.updatingPath", ROOT]);
   const { getVideosDir } = await import("../backend/videoPackageLoader");
   git(dir, ["config", "--local", "aideos.sourceVideos", getVideosDir()]);
@@ -323,11 +367,14 @@ program.command("prepare <version>").description("update package.json version an
 program.command("changelog").description("regenerate docs/CHANGELOG.md from v0.5.0 onward using git-cliff")
   .option("--tag <tag>", "label unreleased commits under this tag (for example v0.6.0)").action(changelog);
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
-  .option("--stable-path <path>", "existing stable clone override").option("--dry-run", "run all acceptance gates without promotion")
+  .option("--stable-path <path>", "existing stable clone override")
+  .option("--engine-dir <path>", "directory with verified aideos-render and aideos-encode (optional SHA256SUMS)")
+  .option("--dry-run", "run all acceptance gates without promotion")
   .option("--resume-gates <evidence-dir>", "reuse gates that PASSED in an earlier attempt of this version (same commit, film bytes and gate configuration); later gates and the approval always run")
   .action(release);
 program.command("setup").option("--path <path>", "new stable clone", path.join(os.homedir(), "aideos-stable"))
   .option("--bin-dir <path>", "launcher directory", path.join(os.homedir(), ".local/bin"))
+  .option("--engine-dir <path>", "directory with verified aideos-render and aideos-encode (optional SHA256SUMS)")
   .option("--apply", "confirm and apply the printed plan").option("--dry-run", "print setup plan only").action(setup);
 program.command("copy-film <slug>").option("--overwrite", "replace matching files in an existing package")
   .option("--dry-run", "print without copying").action(copyFilm);
