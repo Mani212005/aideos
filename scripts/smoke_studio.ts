@@ -225,9 +225,9 @@ async function main(): Promise<void> {
 
     await page.goto(server.url, 8000);
     // The bare address is the front page, and its link must lead to Films before the production stages are available.
-    await page.waitFor(`location.pathname === "/front/" && document.querySelector('a.open')?.textContent === "Explore more"`, "the front page");
+    await page.waitFor(`location.pathname === "/front/" && document.querySelector('a.open')?.textContent?.trim() === "AI Studio"`, "the front page");
     await page.eval(`document.querySelector('a.open').click()`);
-    await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
+    await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after AI Studio");
     // Films reads each film's Check state on open; leaving mid-read logs "Failed to fetch", which the server-error gate flags.
     await page.waitFor(
       `!!document.querySelector('[data-testid="films-home"] [data-film=${JSON.stringify(SLUG)}]') && document.querySelector('[data-testid="films-home"] [role="status"]')?.textContent === ""`,

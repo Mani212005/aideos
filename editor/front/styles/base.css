@@ -77,8 +77,11 @@ header a {
   text-decoration: none;
 }
 .open {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42em;
   height: 46px;
-  line-height: 46px;
+  line-height: 1;
   padding: 0 21px;
   border-radius: 99px;
   background: var(--terracotta);
@@ -86,6 +89,18 @@ header a {
   font-weight: 650;
   font-size: 15.5px;
   text-decoration: none;
+  white-space: nowrap;
+}
+.open svg {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  transition: transform 0.4s cubic-bezier(0.2, 1.6, 0.3, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .open:hover svg {
+    transform: translateX(3px);
+  }
 }
 .open:hover {
   transform: scale(1.06);
@@ -198,7 +213,9 @@ button:focus-visible {
 .ask svg,
 .ctl svg,
 .shut svg,
-.go svg {
+.open svg,
+.go svg,
+footer a svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 2.6;

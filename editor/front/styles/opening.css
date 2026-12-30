@@ -12,12 +12,15 @@
   --highlight: color-mix(in srgb, var(--terracotta) 22%, transparent);
 }
 header {
+  gap: 16px;
   padding: clamp(30px, 4.4vh, 44px) clamp(30px, 4vw, 62px);
 }
 .logo {
+  flex-shrink: 0;
   font-weight: 600;
   letter-spacing: -0.04em;
   font-size: 28px;
+  white-space: nowrap;
 }
 .open,
 .t p,
@@ -223,8 +226,10 @@ h2 i {
 }
 nav {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 22px;
+  white-space: nowrap;
 }
 .gh {
   font:
@@ -328,6 +333,7 @@ nav {
     700 20px/62px system-ui,
     sans-serif;
   text-decoration: none;
+  white-space: nowrap;
   transition: transform 0.35s cubic-bezier(0.2, 1.6, 0.3, 1);
 }
 .go:hover {
@@ -384,8 +390,7 @@ nav {
     font-size: 24px;
   }
   .open {
-    padding: 0 12px;
-    white-space: nowrap;
+    padding: 0 14px;
   }
 }
 @media (max-aspect-ratio: 1/1) {

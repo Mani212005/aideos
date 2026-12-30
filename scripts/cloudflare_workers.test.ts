@@ -149,3 +149,15 @@ test("OG image and link-preview metadata satisfy aideos.dev and /studio requirem
   assert.equal(metaContent(studioHtml, "name", "twitter:title"), "Aideos Studio");
   assert.equal(metaContent(studioHtml, "name", "twitter:image"), "https://aideos.dev/og.jpg");
 });
+
+test("front page Studio links say AI Studio with a decorative arrow", () => {
+  const frontHtml = fs.readFileSync(path.join(REPO_ROOT, "editor/front/index.html"), "utf8");
+  assert.doesNotMatch(frontHtml, /Explore more/i);
+  const studioLinks = [...frontHtml.matchAll(/<a\b[^>]*\bhref="%STUDIO%"[^>]*>([\s\S]*?)<\/a\s*>/g)];
+  assert.equal(studioLinks.length, 4, `expected 4 %STUDIO% links, found ${studioLinks.length}`);
+  for (const [, inner] of studioLinks) {
+    const label = inner.replace(/<[^>]+>/g, "").trim();
+    assert.equal(label, "AI Studio");
+    assert.match(inner, /<svg\b[^>]*\bviewBox="0 0 24 24"[^>]*\baria-hidden="true"[^>]*>[\s\S]*<path\s+d="M5 12h14M13 6l6 6-6 6"\s*\/>[\s\S]*<\/svg\s*>/);
+  }
+});
