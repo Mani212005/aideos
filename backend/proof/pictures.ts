@@ -21,6 +21,7 @@ import { difference, pixels } from "./pixels";
 import type { RenderIr } from "../renderIr/schema";
 import { createRenderJob } from "../renderJob";
 
+import { checkLocks, placements, sizes } from "./captions";
 import { checkBeatReport } from "./beatReport";
 import { checkUndo } from "./undo";
 import { initChannelProfile } from "../channels/store";
@@ -41,6 +42,8 @@ interface Picture {
   grid?: typeof grids[number];
   transition?: typeof transitions[number];
   design?: boolean;
+  format?: "long" | "reel";
+  also?: string[];
   slug: string;
   change: (film: Film, on: boolean) => void;
   present?: (ir: RenderIr) => boolean;
@@ -123,7 +126,7 @@ const effects: Picture[] = [false, true].flatMap(design => {
 });
 
 const pictures: Picture[] = [
-  ...effects,
+  ...placements, ...sizes, ...effects,
   ...stagePictures, ...gridPictures,
   { key: "film.scene.props[].animation", slug: "code-cards", change: raster, frame: () => 28 },
   {
@@ -195,11 +198,11 @@ async function main() {
     if (preview) report.checkCompatibility(root);
     else console.log("IR diagnostic only. Drawing and compatibility remain unproved.");
     report.checkFixtures(root);
-    for (const key of [...checkRules(), ...checkUndo(root), ...await checkBeatReport(), ...checkCues(root), ...await checkClaims()]) report.proved(key);
+    for (const key of [...checkRules(), ...checkLocks(), ...checkUndo(root), ...await checkBeatReport(), ...checkCues(root), ...await checkClaims()]) report.proved(key);
     if (preview) for (const key of await checkCinema(root)) report.proved(key);
     for (const proof of pictures) {
       const start = performance.now();
-      const { slug, key } = proof;
+      const { slug, key, format = "long" } = proof;
       const dir = path.join(root, slug);
       fs.rmSync(dir, { recursive: true, force: true });
       fs.cpSync(path.join(packages, slug), dir, { recursive: true });
@@ -225,7 +228,7 @@ async function main() {
         if (proof.design) buildPicture(next);
         else writeFilm(slug, next, { owner: true, baseRev: readStoredFilm(slug)!.rev });
         const film = readFilm(slug)!;
-        const ir = emitFilmIr(film, "long").ir;
+        const ir = emitFilmIr(film, format).ir;
         report.emitted(ir);
         if (proof.transition) proof.transition.check(ir, on);
         else if (proof.change === particles) assert.deepEqual(ir.particles, emitters.map(e => on ? e.after : e.before), key);
@@ -255,11 +258,11 @@ async function main() {
         if (!preview) continue;
         const disk = fs.statfsSync(root);
         assert(disk.bavail * disk.bsize >= 3.1 * 1024 ** 3, "Less than 3.1 GiB free");
-        const session = await preview.openSession(film, "long");
+        const session = await preview.openSession(film, format);
         assert(session.supported, JSON.stringify(session));
         const last = probes.at(-1)!.frame || frame;
         const outPath = path.join(root, "sample.mp4");
-        await createRenderJob({ film, format: "long", outPath, profile: "final", frames: [frame, last] }, createNativeRenderer()).run();
+        await createRenderJob({ film, format, outPath, profile: "final", frames: [frame, last] }, createNativeRenderer()).run();
         const decoded = pixels(outPath, last - frame + 1);
         fs.rmSync(outPath);
         const samples = [];
@@ -314,6 +317,7 @@ async function main() {
         }
       }
       report.proved(key);
+      for (const name of proof.also ?? []) report.proved(name);
       if (proof === spans[1]) {
         for (const suffix of ["", "[].startFrame", "[].endFrame", "[].treatment"]) report.proved("film.scene.treatments" + suffix);
       }
