@@ -1,6 +1,6 @@
 /**
  * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `4`).
- * Inputs and outputs: active stage, loading/access/Voice Booth guards, save and undo callbacks -> window keydown listener.
+ * Inputs and outputs: active stage, loading/access guards, save and undo callbacks -> window keydown listener.
  * Used by: editor/src/App.tsx.
  */
 
@@ -8,8 +8,6 @@ import { useEffect } from "react";
 import { STAGES, type View } from "./useStudioNavigation";
 
 interface UseStudioShortcutsInput {
-  filmId: string;
-  boothFilm: string | null;
   isLoading: boolean;
   readOnly: boolean;
   stage: View;
@@ -20,8 +18,6 @@ interface UseStudioShortcutsInput {
 
 /** Registers the Studio-wide keyboard shortcuts outside timeline-specific handlers. */
 export function useStudioShortcuts({
-  filmId,
-  boothFilm,
   isLoading,
   readOnly,
   stage,
@@ -30,7 +26,6 @@ export function useStudioShortcuts({
   askUndo,
 }: UseStudioShortcutsInput): void {
   useEffect(() => {
-    if (boothFilm === filmId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (isLoading) return;
@@ -41,6 +36,8 @@ export function useStudioShortcuts({
         target?.isContentEditable;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        // The Script page owns Cmd+S for saving script.md / reel/script.md.
+        if (stage === "script") return;
         e.preventDefault();
         if (!readOnly) void save();
         return;
@@ -49,8 +46,8 @@ export function useStudioShortcuts({
       // A field takes back its own words. A slider has none, so there the film is meant.
       if (typing && !(undoes && target instanceof HTMLInputElement && target.type === "range")) return;
 
-      // The one owner of undo; no lens registers its own handler for these keys.
       if (undoes) {
+        if (stage === "script") return;
         e.preventDefault();
         // A held key asks once, and with Shift it asks nothing: there is no way forward again.
         if (!e.shiftKey && !e.repeat) askUndo();
@@ -72,5 +69,5 @@ export function useStudioShortcuts({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isLoading, save, stage, setStage, readOnly, boothFilm, filmId, askUndo]);
+  }, [isLoading, save, stage, setStage, readOnly, askUndo]);
 }

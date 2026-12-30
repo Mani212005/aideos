@@ -92,7 +92,7 @@ function buildDeck(paragraphs: readonly string[], prefix: "long" | "short"): Tel
 }
 
 /** Computes word count, line count and estimated reading time for a deck. */
-export function deckTiming(deck: readonly TeleprompterLine[]): { wordCount: number; lineCount: number; estimatedSec: number } {
+function deckTiming(deck: readonly TeleprompterLine[]): { wordCount: number; lineCount: number; estimatedSec: number } {
   const wordCount = deck.reduce((sum, l) => sum + l.wordCount, 0);
   return {
     wordCount,
@@ -138,7 +138,7 @@ function condenseShortIndices(longChunks: readonly string[]): number[] {
 }
 
 /** Builds VoiceBoothDecks from already-extracted spoken blocks (plus optional film Short lines and unclear lines). */
-export function decksFromSpokenBlocks(
+function decksFromSpokenBlocks(
   spokenBlocks: readonly string[],
   options: { notReadAloud?: SkippedSpokenLine[]; shortScriptLines?: readonly string[] } = {},
 ): VoiceBoothDecks {

@@ -194,8 +194,8 @@ export function EditStage({
       ? "Your team is making it."
       : otherFormatReady
         ? format === "long"
-          ? "Your Short is ready in Tall view. Record the full film or generate a voice to see and export the wide film."
-          : "Your full film is ready in Wide view. Record the Short in the Voice Booth to preview and export it."
+          ? "Your Short is ready in Tall view. Record the full film or make a voice on the Script page to see and export the wide film."
+          : "Your full film is ready in Wide view. Record the Short on the Script page to preview and export it."
         : "No voiceover yet. The voice sets the time of the film, so it comes first.";
     return (
       <div className="relative flex min-h-0 flex-1 flex-col bg-sunken xl:flex-row">

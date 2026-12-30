@@ -21,6 +21,10 @@ import { recordedTakes } from "./audio/voiceBooth/recordedTakes";
 import { resolvePackageDir } from "./videoPackageLoader";
 import { handleVoiceBoothRoute } from "./preview/voiceBoothRoutes";
 import { attachVoiceBoothTake, whatWasSaid } from "./audio/voiceBooth/attachTake";
+import { buildShortScenesFromScript } from "./audio/voiceBooth/attachTake";
+import { writeShortScriptWithLog, readShortScriptText } from "./narrationLog";
+import { reelForRender, readReelFilm } from "./reelCut/store";
+import { extractSpokenBlocks } from "./scriptIntake";
 import { processVoiceBoothTake } from "./audio/voiceBooth/cleanTake";
 import type { VoiceBoothAttachResult, VoiceBoothProcessResult } from "./audio/voiceBooth/boothTypes";
 import { advanceWordCursor, normalizeSpokenWord, tokenizeDeck, wordsMatchFuzzy } from "../editor/src/utils/teleprompterTracker";
@@ -735,4 +739,66 @@ test("a take that was cleaned by other lines than the script's is cleaned again 
   assert.equal((await attachVoiceBoothTake({ filmId, takeId: old.takeId, align, asSpoken: true })).takeId, again.id);
   assert.equal(fs.readdirSync(takes).length, 2);
   fs.rmSync(pkg, { recursive: true, force: true });
+});
+
+test("Short with its own reel/script.md builds scenes for its own words, stays renderable after wide film changes, and never touches script.md", async () => {
+  const filmId = "voice-booth-independent-short-script";
+  const pkg = resolvePackageDir(filmId);
+  fs.rmSync(pkg, { recursive: true, force: true });
+  fs.mkdirSync(pkg, { recursive: true });
+  const baseFilm = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "examples/hello-scene/film.json"), "utf8"));
+  delete baseFilm.voiceover;
+  baseFilm.id = filmId;
+  baseFilm.production = { formats: ["long", "reel"], music: "off", sfx: "off", cta: "off" };
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  const wideScript = "[NARRATION]\nThe long harbour story begins at dawn.\n";
+  fs.writeFileSync(path.join(pkg, "script.md"), wideScript);
+
+  // Write a completely different Short script into reel/script.md and build scenes for it before any wide voice exists.
+  const shortScript = "## 0:00-0:08 - Flash\n\n[VISUAL]\nSingle beam across dark sea.\n\n[ON SCREEN]\n12 seconds\n\n[NARRATION]\nOne flash in the dark.\n";
+  writeShortScriptWithLog(pkg, shortScript);
+  assert.equal(fs.readFileSync(path.join(pkg, "script.md"), "utf8"), wideScript, "writing reel/script.md modified script.md");
+  assert.equal(readShortScriptText(pkg), shortScript);
+
+  const built = buildShortScenesFromScript(filmId, shortScript);
+  assert.ok(built.parts.shots.length >= 1);
+  assert.equal(built.film.voiceover, undefined, "building Short scenes must not invent a voiceover");
+  assert.ok(built.film.shots[0].scriptText?.includes("One flash in the dark."));
+
+  // Record and attach the Short alone.
+  const processed = await callRoute("POST", "/api/voice-booth/process", {
+    filmId,
+    takeKind: "short",
+    audioBase64: makeTestVoiceWav().toString("base64"),
+    mimeType: "audio/wav",
+  });
+  assert.equal(processed.status, 200);
+  const { takeId } = processed.body as VoiceBoothProcessResult;
+  const words = [
+    { word: "One", start: 0.2, end: 0.4 },
+    { word: "flash", start: 0.45, end: 0.7 },
+    { word: "in", start: 0.75, end: 0.9 },
+    { word: "the", start: 0.95, end: 1.1 },
+    { word: "dark.", start: 1.15, end: 1.5 },
+  ];
+  const attached = await attachVoiceBoothTake({ filmId, takeId, readScript: shortScript, asSpoken: true, align: () => words });
+  assert.equal(attached.captions.status, "retimed");
+  const reelFilm = readReelFilm(filmId);
+  assert.ok(reelFilm?.shots[0].scriptText?.includes("One flash in the dark."));
+  assert.equal(reelForRender(filmId).voiceover?.src, `videos/${filmId}/reel/voiceover.wav`);
+
+  // Editing the wide film afterwards must NOT stale the independent Short.
+  baseFilm.title = "Renamed Wide Film";
+  fs.writeFileSync(path.join(pkg, "film.json"), JSON.stringify(baseFilm, null, 2));
+  assert.equal(reelForRender(filmId).voiceover?.src, `videos/${filmId}/reel/voiceover.wav`);
+  assert.equal(readShortScriptText(pkg), shortScript);
+  fs.rmSync(pkg, { recursive: true, force: true });
+});
+
+test("existing fixture scripts keep their spoken narration blocks intact through extractSpokenBlocks", () => {
+  const fixturePath = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages/the-keeper-of-a-small/script.md");
+  const raw = fs.readFileSync(fixturePath, "utf8");
+  const blocks = extractSpokenBlocks(raw);
+  assert.ok(blocks.length >= 3, `expected at least 3 spoken blocks in keeper fixture, got ${blocks.length}`);
+  assert.ok(blocks.every((b) => !b.includes("[VISUAL]") && !b.includes("[NARRATION]") && !b.includes("[ON SCREEN]")));
 });

@@ -13,9 +13,9 @@ import { buildDesign } from "../../designSpec/build";
 import { giveVoice } from "../../filmRetime";
 import { describeLines, hearWithBooth, learnTake, linesToRecord, moveOwnLinesTo, ownVoiceState, type LineToRecord, type SaidLine } from "../../ownVoice";
 import { readStoredFilm, writeFilm } from "../../pipeline/filmStore";
-import { readScriptText, writeScriptWithLog } from "../../narrationLog";
+import { hasShortScriptFile, readScriptText, readShortScriptText, writeScriptWithLog, writeShortScriptWithLog } from "../../narrationLog";
 import { recordReelStatus } from "../../reelCut/build";
-import { reelSourceFingerprint, writeReelFilm } from "../../reelCut/store";
+import { readReelFilm, reelSourceFingerprint, writeReelFilm } from "../../reelCut/store";
 import { plainTextToTaggedScript } from "../../scriptIntake";
 import { buildFilmPartsFromScript, isDesigned, withBuiltScenes } from "../../scriptToFilm";
 import { scriptSaying } from "../../storyScript";
@@ -214,14 +214,69 @@ function scaleShotsToDuration(shots: Film["shots"], durationSec: number): Film["
   });
 }
 
-// Writes reel/film.json and reel/status.json for an attached Short recording without touching the wide film.json.
-async function materializeShortFilm(
+// Writes reel/film.json from a Short script alone (even before the wide film has a voice or scenes).
+export function buildShortScenesFromScript(
+  filmId: string,
+  script: string,
+  targetDurationSec?: number,
+): { film: Film; parts: ReturnType<typeof buildFilmPartsFromScript> } {
+  const stored = readStoredFilm(filmId);
+  if (!stored) throw new Error(`Film "${filmId}" not found.`);
+  const existingReel = readReelFilm(filmId);
+  const base = existingReel ?? stored.film;
+  const tagged = plainTextToTaggedScript(script);
+  const parts = buildFilmPartsFromScript(tagged, targetDurationSec);
+  if (parts.shots.length === 0) {
+    throw new Error("No scenes could be created from this Short script.");
+  }
+  const built = withBuiltScenes(base, parts);
+  const ownReelVoice = existingReel?.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`
+    ? existingReel.voiceover
+    : undefined;
+  let shortFilm: Film = {
+    ...built,
+    scene: undefined,
+    voiceover: ownReelVoice,
+    captions: ownReelVoice ? existingReel?.captions : undefined,
+  };
+  if (shortFilm.canvas && shortFilm.canvas.nodes.length < 2) {
+    shortFilm = {
+      ...shortFilm,
+      canvas: {
+        ...shortFilm.canvas,
+        nodes: [...shortFilm.canvas.nodes, { id: "end", label: "End", x: 160, y: -100, w: 230, h: 70 }],
+      },
+    };
+  }
+  const checked = filmSchema.safeParse(shortFilm);
+  if (!checked.success && checked.error.issues.every((issue) => issue.message === filmUnderFloorMessage(HOUSE_PACE.minFilmSec))) {
+    shortFilm = { ...shortFilm, production: { ...shortFilm.production, tempo: "free" } };
+  }
+  const written = writeReelFilm(filmId, shortFilm);
+  if (ownReelVoice) {
+    recordReelStatus(filmId, {
+      state: "passed",
+      mode: "cut",
+      fingerprint: reelSourceFingerprint(filmId),
+      at: new Date().toISOString(),
+      measuredSec: deliveryTimeline(written, "reel").totalFrames / written.fps,
+      errors: [],
+      findings: [],
+    });
+  }
+  return { film: written, parts };
+}
+
+// Writes reel/film.json and reel/status.json for an attached or synthesized Short voice without touching the wide film.json.
+export async function materializeShortFilm(
   filmId: string,
   pkgDir: string,
   options: {
     readScript?: string;
-    narration?: ReturnType<typeof publishOwnNarration>;
+    narration?: Pick<ReturnType<typeof publishOwnNarration>, "segments" | "shotDurations" | "totalAudioDuration"> & { captionsVttContent?: string };
     durationSec?: number;
+    voice?: string;
+    language?: "en" | "hi" | "auto";
   },
 ): Promise<boolean> {
   const stored = readStoredFilm(filmId);
@@ -236,12 +291,18 @@ async function materializeShortFilm(
   const vttPath = path.join(pkgDir, "reel", "captions.vtt");
   const captionsText = options.narration?.captionsVttContent
     ?? (fs.existsSync(vttPath) ? fs.readFileSync(vttPath, "utf8") : undefined);
+  const savedShortScript = readShortScriptText(pkgDir).trim();
+  const shortScriptSource = savedShortScript || options.readScript?.trim() || "";
+  const hasOwnShortScript = Boolean(savedShortScript) || Boolean(options.readScript?.trim());
 
   let shortFilm: Film;
   if (options.narration && options.narration.shotDurations.length > 0) {
     const segTexts = options.narration.segments.map((s) => s.text);
-    if (!isDesigned(base) || base.shots.length !== options.narration.shotDurations.length) {
-      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(segTexts.join("\n\n")), durationSec);
+    if (hasOwnShortScript || !isDesigned(base) || base.shots.length !== options.narration.shotDurations.length) {
+      const sourceForParts = shortScriptSource && spokenLines(shortScriptSource).length === segTexts.length
+        ? plainTextToTaggedScript(shortScriptSource)
+        : plainTextToTaggedScript(segTexts.join("\n\n"));
+      const parts = buildFilmPartsFromScript(sourceForParts, durationSec);
       const built = withBuiltScenes(base, parts);
       const shots = built.shots.length === options.narration.shotDurations.length
         ? built.shots.map((shot, i) => ({
@@ -270,9 +331,8 @@ async function materializeShortFilm(
       };
     }
   } else {
-    const readText = options.readScript?.trim();
-    if (!isDesigned(base) && readText && spokenLines(readText).length > 0) {
-      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(readText), durationSec);
+    if (shortScriptSource && spokenLines(shortScriptSource).length > 0) {
+      const parts = buildFilmPartsFromScript(plainTextToTaggedScript(shortScriptSource), durationSec);
       shortFilm = { ...withBuiltScenes(base, parts), scene: undefined };
     } else {
       shortFilm = { ...base, shots: scaleShotsToDuration(base.shots, durationSec) };
@@ -286,6 +346,8 @@ async function materializeShortFilm(
       volume: base.voiceover?.volume ?? 1,
       speed: 1,
       durationSec,
+      ...(options.voice ? { voice: options.voice } : {}),
+      ...(options.language ? { language: options.language } : {}),
     },
     captions: filmCaptionsOff(base) ? "off" : (captionsText ?? base.captions),
   };
@@ -358,6 +420,13 @@ async function attachOwnLines(opts: AttachRequest, pkgDir: string, takeDir: stri
       };
     }
     let keptShort: string | null = null;
+    if (said.length > 0 && hasShortScriptFile(pkgDir)) {
+      try {
+        writeShortScriptWithLog(pkgDir, scriptSaying(readShortScriptText(pkgDir), said));
+      } catch {
+        // Keep the owner's reel/script.md as written if spoken substitutions do not map cleanly.
+      }
+    }
     const narration = publishOwnNarration(pkgDir, effectiveShort, () => { keptShort = keepEarlierNarration(pkgDir, path.join(pkgDir, "reel"), "short"); }, "short");
     const builtShort = await materializeShortFilm(opts.filmId, pkgDir, { readScript: opts.readScript, narration });
     return {

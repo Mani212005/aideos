@@ -13,6 +13,7 @@ import { onArrows, usePopover } from "../team/usePopover";
 import { Button, SegmentedTabs, Spinner, ThemeToggle, cn } from "../ui";
 import { Brand } from "./Brand";
 import type { Stage } from "./StudioPath";
+import type { PaperScriptUndo } from "../paper/usePaperScripts";
 
 /** What each shape is called. */
 const SHAPES: Record<Format, { label: string; ariaLabel: string }> = {
@@ -29,6 +30,7 @@ const PAGES: ReadonlyArray<{ id: Stage; label: string; note: string }> = [
 export interface StudioHeaderProps {
   project: FilmProject;
   undo: Undo;
+  scriptUndo?: PaperScriptUndo | null;
   stage: Stage | "films";
   readOnly: boolean;
   format: Format;
@@ -70,8 +72,13 @@ function FilmMenu({ project, stage, onOpen }: Pick<StudioHeaderProps, "project" 
 }
 
 /** The header. */
-export function StudioHeader({ project, undo, stage, readOnly, format, hasShape, onFormat, talk, exportJob, exporting, onOpen, onFrontPage }: StudioHeaderProps) {
+export function StudioHeader({ project, undo, scriptUndo, stage, readOnly, format, hasShape, onFormat, talk, exportJob, exporting, onOpen, onFrontPage }: StudioHeaderProps) {
   const home = stage === "films";
+  const useScriptUndo = stage === "script" && Boolean(scriptUndo?.canUndo) && !readOnly;
+  const canUndoNow = useScriptUndo || Boolean(undo.next);
+  const undoTitle = useScriptUndo
+    ? scriptUndo?.label ? `Undo "${scriptUndo.label}"` : "Undo"
+    : undo.next?.name ? `Undo "${undo.next.name}"` : "Undo";
   return (
     <header className="nb-sky relative z-40 flex min-h-14 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line bg-paper-2 px-2 py-1.5 sm:flex-nowrap sm:gap-x-2 sm:px-4">
       <Button tone="ghost" aria-label="Front page" title="Front page" className="h-10 px-1.5 text-ink" onClick={onFrontPage}><Brand /></Button>
@@ -94,7 +101,7 @@ export function StudioHeader({ project, undo, stage, readOnly, format, hasShape,
             <span aria-hidden className={cn("h-2 w-2 rounded-full", talk.tone)} />
           </Button>
         ) : null}
-        <Button tone="ghost" size="md" iconOnly onClick={undo.ask} disabled={!undo.next} title={undo.next?.name ? `Undo "${undo.next.name}"` : "Undo"} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
+        <Button tone="ghost" size="md" iconOnly onClick={() => (useScriptUndo ? scriptUndo?.undo() : undo.ask())} disabled={!canUndoNow} title={undoTitle} aria-label="Undo"><Undo2 className="h-4 w-4" /></Button>
         <Button size="md" tone="ghost" className="px-2.5 font-medium max-lg:px-2 max-sm:hidden" onClick={() => void project.save()} disabled={readOnly || project.saving} title={readOnly ? "Editing requires local Studio" : "Save the project to disk (Cmd+S)"}>
           {project.saving ? <Spinner /> : <Save className={cn("h-4 w-4", !project.isDirty && "text-success")} />}
           <span className="max-lg:hidden">{project.saving ? "Saving" : project.isDirty ? "Save" : "Saved"}</span>

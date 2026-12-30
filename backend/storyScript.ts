@@ -20,7 +20,7 @@ import {
 } from "./scriptIntake";
 
 /** One narration paragraph and the notes the agent wrote beside it. */
-export interface StoryParagraph {
+interface StoryParagraph {
   /** Stable within one parse: `<section id>-<n>`. */
   id: string;
   /** What the narrator says, verbatim. */

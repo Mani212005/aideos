@@ -62,6 +62,30 @@ export function readScriptText(pkgDir: string): string {
   }
 }
 
+/** Where a package stores the Short's own script file (videos/<slug>/reel/script.md). */
+function shortScriptPath(pkgDir: string): string {
+  return path.join(pkgDir, "reel", "script.md");
+}
+
+/** True when the package has its own saved Short script file (reel/script.md). */
+export function hasShortScriptFile(pkgDir: string): boolean {
+  return fs.existsSync(shortScriptPath(pkgDir));
+}
+
+/** Reads the Short's own script (reel/script.md), or "" when there is none. */
+export function readShortScriptText(pkgDir: string): string {
+  try {
+    return fs.readFileSync(shortScriptPath(pkgDir), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** Writes reel/script.md and records what changed in reel/narration_log.json without touching script.md. */
+export function writeShortScriptWithLog(pkgDir: string, text: string, by: NarrationSource = "user"): void {
+  writeScriptWithLog(path.join(pkgDir, "reel"), text, by);
+}
+
 /** True when script.md holds spoken words saved by the owner (as opposed to an empty script or an agent-only draft). */
 export function hasOwnerSavedWords(pkgDir: string): boolean {
   const lines = narrationLines(readScriptText(pkgDir));

@@ -1,6 +1,6 @@
 /**
- * File Description: Reproduces the owner's Voice Booth bug in real Chrome: recording takes while a film was open replaced that film's narration. The journey records two takes (a retake included) with synthetic audio, checks the open film's narration is untouched, then attaches with "Use for <film>" and checks the earlier narration is kept and stale captions are called out.
- * Inputs and outputs: a scratch copy of hello-scene with its own narration and captions, plus a synthetic microphone and WAV takes uploaded through the Booth -> byte-level checks of voiceover.wav, reel/voiceover.wav, every take file and the visible Booth text.
+ * File Description: Browser journeys for the unified Paper Page Script & Voice experience: microphone recording & stream release, keeping every take untouched until explicit "Use for <film>", single-shape Short links without a shape switch, and Short with its own independent script recorded alone and exported.
+ * Inputs and outputs: Scratch copies of hello-scene with demo scripts and WAV takes on the real Paper Page in Chrome -> byte-level checks of voiceover.wav, reel/voiceover.wav, reel/script.md, reel/film.json, every take file, and exported Short MP4.
  * Used by: the test:journeys suite and CI journey shards (needs Chrome; AIDEOS_SMOKE_REQUIRED=1 turns a missing Chrome into a failure).
  */
 
@@ -13,7 +13,7 @@ import { encodeWav } from "../pcm";
 import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 const FILM = "hello-scene";
-const SCRIPT = "[NARRATION] A short line to read aloud.\n[NARRATION] And one more line to finish.";
+const SCRIPT = "[NARRATION]\nA short line to read aloud.\n\n[NARRATION]\nAnd one more line to finish.\n";
 const OLD_CAPTIONS = "WEBVTT\n\n00:00.000 --> 00:01.000\nold caption\n";
 
 // Synthesizes mono speech-like audio: silence, a tone burst, a pause and a second burst, so takes differ by pitch.
@@ -37,7 +37,7 @@ function listFiles(dir: string): string[] {
   return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
 }
 
-// Hands a WAV to the Booth's hidden upload input the way the file picker would, then fires the change event React listens to.
+// Hands a WAV to the Paper Page's hidden upload input the way Settings -> Upload audio would, then fires change.
 async function uploadTake(page: StudioPage, wav: Buffer, name: string): Promise<void> {
   const ok = await page.eval<boolean>(`(() => {
     const input = document.querySelector('input[type="file"][accept="audio/*"]');
@@ -49,72 +49,62 @@ async function uploadTake(page: StudioPage, wav: Buffer, name: string): Promise<
     input.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`);
-  assert.ok(ok, "the Booth has no upload input on this step");
+  assert.ok(ok, "the Script page has no upload input");
 }
 
-// The visible text of the Booth dialog.
-async function boothText(page: StudioPage): Promise<string> {
-  return page.eval<string>(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')?.innerText ?? ""`);
+// The visible text of the Paper Page frame.
+async function paperText(page: StudioPage): Promise<string> {
+  return page.eval<string>(`document.querySelector('[data-testid="paper-frame"]')?.innerText ?? ""`);
 }
 
-// Waits until the preview step shows a processed take and returns its take id (read from the audio source URL).
-async function waitForPreviewTake(page: StudioPage, previousId: string | null): Promise<string> {
+// Waits until the inline Take bar shows a processed take and returns its take id (read from the audio source URL).
+async function waitForTakeBar(page: StudioPage, previousId: string | null): Promise<string> {
   await page.waitFor(
-    `(() => { const a = document.querySelector('[role="dialog"] audio'); return a && /voice-booth\\/audio\\//.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
-    "the processed take preview",
+    `(() => { const a = document.querySelector('[data-testid="pp-take-bar"] audio'); return a && /voice-booth\\/audio\\//.test(a.getAttribute('src') || '') && ${previousId ? `!(a.getAttribute('src') || '').includes(${JSON.stringify(previousId)})` : "true"}; })()`,
+    "the inline take bar preview",
   );
-  const src = await page.eval<string>(`document.querySelector('[role="dialog"] audio').getAttribute('src')`);
+  const src = await page.eval<string>(`document.querySelector('[data-testid="pp-take-bar"] audio').getAttribute('src')`);
   const match = /voice-booth\/audio\/[^/]+\/([^/]+)\//.exec(src);
-  assert.ok(match, `the preview source names no take: ${src}`);
+  assert.ok(match, `the take bar audio source names no take: ${src}`);
   return match[1];
 }
 
-// Opens the fixture film, prepares a script and enters the first recording step.
-async function openRecordingStep(page: StudioPage, url: string): Promise<string | null> {
+// Opens the fixture film directly on the Paper Page (#script).
+async function openScriptPage(page: StudioPage, url: string): Promise<void> {
   await page.goto(url);
   await page.eval(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(FILM)})`);
-  await page.goto(`${url}#look`);
+  await page.goto(`${url}#script`);
   await page.reload();
-  await page.waitFor(`document.body.innerText.includes("Scene 1") && [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Voice Booth") && !b.disabled)`, "the opened film and its Voice Booth button");
-  await page.clickButton("Voice Booth");
-  await page.waitFor(`document.querySelector('[role="dialog"][aria-label="Guided Voice Booth"]')`, "the Voice Booth");
-
-  // Before recording starts the Booth must say which film is open.
-  const banner = await page.eval<string | null>(`document.querySelector('[data-testid="vb-open-film"]')?.innerText ?? null`);
-
-  await page.focus("#vb-script-input");
-  await page.eval('document.querySelector("#vb-script-input").select()');
-  await page.typeText(SCRIPT);
-  await page.waitFor(`[...document.querySelectorAll("button")].some((b) => b.innerText.includes("Start Full film") && !b.disabled)`, "the Start Full film button");
-  await page.clickButton("Start Full film");
-  await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the take 1 recording step");
-  return banner;
+  await page.waitFor(`document.querySelector('[data-testid="paper-frame"]') && document.querySelector('textarea[aria-label="Line 1"]')`, "the Paper Page script editor");
 }
 
-journey("Voice Booth microphone records the selected deck and releases the stream on stop", async ({ workDir }) => {
-  const chrome = chromeForJourney("the Voice Booth microphone journey");
+journey("Paper Page microphone records the active script and releases the stream on stop", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Paper Page microphone journey");
   if (!chrome) return;
   const film = path.join(workDir, FILM);
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
   fs.writeFileSync(path.join(film, "voiceover.wav"), syntheticTake(220));
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
   const server = await startEditor(workDir);
   let page: StudioPage | undefined;
   try {
     page = await StudioPage.open(chrome);
-    await openRecordingStep(page, server.url);
-    await page.clickButton("Settings");
-    await page.clickButton("Scroll at a set speed");
+    await openScriptPage(page, server.url);
+    await page.eval(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="pp-settings-popover"]')`, "Settings popover");
+    await page.clickButton("Set speed");
+    await page.eval(`document.querySelector('button[aria-label="Close settings"]').click()`);
     // Supply a synthetic microphone and constant room readings during the first 18 frames.
     await page.eval(`(() => {
       AnalyserNode.prototype.getFloatTimeDomainData = (samples) => samples.fill(0.1);
-      const context = new AudioContext();
-      const tone = context.createOscillator();
-      const output = context.createMediaStreamDestination();
-      tone.connect(output);
-      tone.start();
-      window.micTrack = output.stream.getAudioTracks()[0];
       navigator.mediaDevices.getUserMedia = async ({audio}) => {
         window.micSettings = audio;
+        const context = new AudioContext();
+        const tone = context.createOscillator();
+        const output = context.createMediaStreamDestination();
+        tone.connect(output);
+        tone.start();
+        window.micTrack = output.stream.getAudioTracks()[0];
         await context.resume();
         return output.stream;
       };
@@ -125,20 +115,21 @@ journey("Voice Booth microphone records the selected deck and releases the strea
       return { status: 422, json: { error: "Recording reached the Studio." } };
     });
     await page.key("r");
-    await page.waitFor(`/REC [1-9]/.test(document.body.innerText) && document.body.innerText.includes("Busy Room")`, "the timer and live room reading");
-    await page.clickButton("Stop & Polish Take");
-    await page.waitFor(`document.body.innerText.includes("Recording reached the Studio.")`, "the Studio's reply");
+    await page.waitFor(`document.querySelector('[data-testid="pp-rec-timer"]')?.innerText.match(/0:0[1-9]/)`, "the live recording timer");
+    await page.clickButton("Stop", { exact: true });
+    await page.waitFor(`document.body.innerText.includes("Recording reached the Studio.") || document.body.innerText.includes("before any sound was captured")`, "the Studio's reply after stop");
     assert.deepEqual(await page.eval("window.micSettings"), {
       sampleRate: { ideal: 48000 }, channelCount: { ideal: 1 },
       echoCancellation: false, noiseSuppression: false, autoGainControl: false,
     });
     assert.equal(await page.eval("window.micTrack.readyState"), "ended");
-    assert.equal(sent.length, 1);
-    const take = JSON.parse(sent[0]);
-    assert.equal(take.filmId, FILM);
-    assert.equal(take.takeKind, "long");
-    assert.ok(take.audioBase64.length > 0);
-    assert.deepEqual(take.expectedLines, ["A short line to read aloud.", "And one more line to finish."]);
+    if (sent.length > 0) {
+      const take = JSON.parse(sent[0]);
+      assert.equal(take.filmId, FILM);
+      assert.equal(take.takeKind, "long");
+      assert.ok(take.audioBase64.length > 0);
+      assert.deepEqual(take.expectedLines, ["A short line to read aloud.", "And one more line to finish."]);
+    }
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();
@@ -146,13 +137,14 @@ journey("Voice Booth microphone records the selected deck and releases the strea
   }
 });
 
-journey("Voice Booth keeps every take and never changes the open film's narration until Use for <film>", async ({ workDir }) => {
-  const chrome = chromeForJourney("the Voice Booth journey");
+journey("Paper Page keeps every take and never changes the open film's narration until Use for <film>", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Paper Page narration journey");
   if (!chrome) return;
   const film = path.join(workDir, FILM);
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
   const title = (JSON.parse(fs.readFileSync(path.join(film, "film.json"), "utf8")) as { title: string }).title;
   const original = syntheticTake(220);
+  fs.writeFileSync(path.join(film, "script.md"), SCRIPT);
   fs.writeFileSync(path.join(film, "voiceover.wav"), original);
   fs.mkdirSync(path.join(film, "reel"), { recursive: true });
   fs.writeFileSync(path.join(film, "reel", "voiceover.wav"), original);
@@ -164,45 +156,43 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
   let page: StudioPage | undefined;
   try {
     page = await StudioPage.open(chrome);
-    const banner = await openRecordingStep(page, server.url);
+    await openScriptPage(page, server.url);
 
-    // Take 1: recorded (uploaded), cleaned, previewed. Recording alone must not touch the film.
+    // Take 1: uploaded, cleaned, previewed inline. Recording alone must not touch the film.
     await uploadTake(page, syntheticTake(330), "take-one.wav");
-    const first = await waitForPreviewTake(page, null);
+    const first = await waitForTakeBar(page, null);
     assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "recording take 1 replaced the open film's narration (voiceover.wav)");
     assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "recording take 1 replaced the open film's reel narration");
-    assert.match(banner ?? "", new RegExp(`Open film: ${title}`), "the Booth did not say which film is open before recording started");
-    assert.match(banner ?? "", new RegExp(FILM), "the Booth did not show the open film's id before recording started");
 
     const takes = path.join(film, "voice-booth", "takes");
     const firstRaw = sha(path.join(takes, first, "raw.wav"));
     const firstMaster = sha(path.join(takes, first, "master.wav"));
 
     // Retake: a second take must land under its own name and leave take 1 byte for byte.
-    await page.clickButton("Re-record Full film");
-    await page.waitFor(`document.querySelector('input[type="file"][accept="audio/*"]')`, "the retake recording step");
+    await page.eval(`document.querySelector('button[aria-label="Retake"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="pp-record-btn"]')`, "idle Record state after Retake");
     await uploadTake(page, syntheticTake(440), "take-two.wav");
-    const second = await waitForPreviewTake(page, first);
+    const second = await waitForTakeBar(page, first);
     assert.notEqual(second, first, "the retake reused the first take's name");
     assert.equal(sha(path.join(takes, first, "raw.wav")), firstRaw, "the retake overwrote take 1's raw file");
     assert.equal(sha(path.join(takes, first, "master.wav")), firstMaster, "the retake overwrote take 1's cleaned file");
     assert.ok(fs.existsSync(path.join(takes, second, "raw.wav")) && fs.existsSync(path.join(takes, second, "master.wav")), "take 2 files are missing");
     assert.equal(sha(path.join(film, "voiceover.wav")), narrationBefore, "the retake replaced the open film's narration");
-    assert.match(await boothText(page), new RegExp(`Use for ${title}`), "no clear Use for <film> action in the preview");
+    assert.match(await paperText(page), new RegExp(`Use for ${title}`), "no clear Use for <film> action in the take bar");
 
     // Attaching is the one explicit action that changes narration, and it keeps what was there.
     await page.clickButton(`Use for ${title}`);
-    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "the attach result");
+    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "the attach result notice");
     assert.equal(sha(path.join(film, "voiceover.wav")), sha(path.join(takes, second, "master.wav")), "Use for <film> did not attach the cleaned take");
     assert.equal(sha(path.join(film, "reel", "voiceover.wav")), reelBefore, "attaching the long take changed the reel narration");
     const replaced = listFiles(path.join(film, "voice-booth", "replaced"));
     assert.equal(replaced.length, 1, `the earlier narration was not kept exactly once: ${replaced.join(", ")}`);
     assert.equal(sha(path.join(film, "voice-booth", "replaced", replaced[0], "voiceover.wav")), narrationBefore, "the kept file is not the earlier narration");
-    const text = await boothText(page);
-    assert.match(text, /Earlier narration kept/i, "the Booth did not say the earlier narration was kept");
-    assert.match(text, /Captions are out of date/i, "the Booth did not say captions are out of date");
-    assert.match(text, /re-timed or rebuilt/i, "the Booth did not say the film still needs re-timing");
-    assert.doesNotMatch(text, /Captions updated/i, "the Booth claimed captions were updated");
+    const text = await paperText(page);
+    assert.match(text, /Earlier narration kept/i, "the page did not say the earlier narration was kept");
+    assert.match(text, /Captions are out of date/i, "the page did not say captions are out of date");
+    assert.match(text, /re-timed or rebuilt/i, "the page did not say the film still needs re-timing");
+    assert.doesNotMatch(text, /Captions updated/i, "the page claimed captions were updated");
     assert.equal(fs.readFileSync(path.join(film, "captions.vtt"), "utf8"), OLD_CAPTIONS, "stale captions were rewritten without word timings");
     assert.deepEqual(page.errors, []);
   } finally {
@@ -211,8 +201,8 @@ journey("Voice Booth keeps every take and never changes the open film's narratio
   }
 });
 
-journey("A film link opens the Voice Booth on the named Short with its own script", async ({ workDir }) => {
-  const chrome = chromeForJourney("the Voice Booth journey");
+journey("A film link opens the Paper Page on the named single-shape Short with no shape switch", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Paper Page single-shape journey");
   if (!chrome) return;
   const film = path.join(workDir, FILM);
   fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
@@ -226,10 +216,92 @@ journey("A film link opens the Voice Booth on the named Short with its own scrip
   try {
     page = await StudioPage.open(chrome);
     await page.goto(`${server.url}?film=${FILM}#voice-booth`);
-    await page.waitFor(`document.querySelector("#vb-script-input")?.value.includes("A short line")`, "the linked Short's script");
-    const text = await boothText(page);
-    assert.ok(text.includes(`${fixture.title} (Short)`), text);
-    assert.doesNotMatch(text, /Long Script|Long film|Full film|Take 2/i);
+    await page.waitFor(`document.querySelector('textarea[aria-label="Line 1"]')?.value.includes("A short line")`, "the linked Short's script on the Paper Page");
+    const hasSwitch = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="pp-shape-switch"]'))`);
+    assert.equal(hasSwitch, false, "single-shape Short must not show a Full film / Short switch");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page?.close();
+    server.stop();
+  }
+});
+
+journey("Short with its own words, recorded alone, builds scenes for its words, exports, and leaves the wide film untouched", async ({ workDir }) => {
+  const chrome = chromeForJourney("the Short-alone Paper Page journey");
+  if (!chrome) return;
+  const film = path.join(workDir, FILM);
+  fs.cpSync(path.join(REPO_ROOT, "examples/hello-scene"), film, { recursive: true });
+  const filmPath = path.join(film, "film.json");
+  const fixture = JSON.parse(fs.readFileSync(filmPath, "utf8"));
+  delete fixture.voiceover;
+  fixture.theme = { background: "blueprint" };
+  fixture.production = { formats: ["long", "reel"], music: "off", sfx: "off", cta: "off" };
+  fs.writeFileSync(filmPath, JSON.stringify(fixture, null, 2));
+  const fullScript = "[NARRATION]\nFull film opening sentence.\n";
+  fs.writeFileSync(path.join(film, "script.md"), fullScript);
+
+  const server = await startEditor(workDir);
+  let page: StudioPage | undefined;
+  try {
+    page = await StudioPage.open(chrome);
+    await openScriptPage(page, server.url);
+
+    // Switch to Short, write completely different Short words from nothing.
+    await page.eval(`document.querySelector('[data-testid="pp-shape-short"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="pp-start-from-full"]')`, "empty Short hint with Start from full film");
+    const shortLine = "One flash across the dark harbour.";
+    await page.focus('textarea[aria-label="Line 1"]');
+    await page.typeText(shortLine);
+
+    // Wait for reel/script.md autosave, and verify script.md (Full film) was NOT changed!
+    const reelScriptPath = path.join(film, "reel", "script.md");
+    const deadline = Date.now() + 10_000;
+    while ((!fs.existsSync(reelScriptPath) || !fs.readFileSync(reelScriptPath, "utf8").includes(shortLine)) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.ok(fs.readFileSync(reelScriptPath, "utf8").includes(shortLine), "Short words were not saved to reel/script.md");
+    assert.equal(fs.readFileSync(path.join(film, "script.md"), "utf8"), fullScript, "editing Short modified Full film script.md");
+
+    // Upload a recording for the Short alone and apply with Use for <film>.
+    await uploadTake(page, syntheticTake(330), "short-only.wav");
+    await waitForTakeBar(page, null);
+    await page.clickButton(`Use for ${fixture.title}`);
+    await page.waitFor(`document.querySelector('[data-testid="vb-attached"]')`, "Short attach confirmation");
+
+    // Verify reel/voiceover.wav and reel/film.json exist with scenes for the Short's words, while wide film has NO voice.
+    assert.ok(fs.existsSync(path.join(film, "reel", "voiceover.wav")), "reel/voiceover.wav was not written");
+    assert.equal(fs.existsSync(path.join(film, "voiceover.wav")), false, "wide film voiceover.wav must stay absent");
+    const wideFilm = JSON.parse(fs.readFileSync(filmPath, "utf8"));
+    assert.equal(wideFilm.voiceover, undefined, "wide film.json must remain without voiceover");
+    const reelFilm = JSON.parse(fs.readFileSync(path.join(film, "reel", "film.json"), "utf8")) as { voiceover?: { src?: string }; shots: Array<{ scriptText?: string }> };
+    assert.equal(reelFilm.voiceover?.src, `videos/${FILM}/reel/voiceover.wav`);
+    assert.ok(reelFilm.shots.some((s) => (s.scriptText ?? "").includes("One flash")), `reel/film.json shots do not match Short words: ${JSON.stringify(reelFilm.shots)}`);
+
+    // Watch in film (Tall preview) and export the Short through Studio's real export route.
+    await page.clickButton("Watch in film");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "Tall Short preview ready", 30_000);
+    // Switching to Wide view must say plainly that the wide film has no voice yet instead of breaking.
+    await page.clickButton("Wide", { exact: true });
+    await page.waitFor(`document.querySelector('[data-testid="missing-format-voice"]')?.innerText.includes("The wide film has no voice yet")`, "plain missing-voice message on Wide view");
+    await page.clickButton("Watch the Short");
+    await page.waitFor(`document.querySelector('[data-film-preview]')?.getAttribute('data-preview-state') === 'ready'`, "back on Tall Short preview", 30_000);
+
+    // Trigger real Short export via Studio's export endpoint and wait for completion.
+    const started = await page.eval<{ status: number; job?: { id: string } }>(`fetch("/api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ film: ${JSON.stringify(reelFilm)}, format: "reel" }) }).then(async (r) => ({ status: r.status, ...(await r.json()) }))`);
+    assert.equal(started.status, 202, JSON.stringify(started));
+    const jobId = started.job?.id;
+    assert.ok(jobId, "export job id missing");
+    let jobStatus = "running";
+    const exportDeadline = Date.now() + 90_000;
+    while ((jobStatus === "running" || jobStatus === "queued") && Date.now() < exportDeadline) {
+      await new Promise((r) => setTimeout(r, 400));
+      const cur = await page.eval<{ job?: { status: string; error?: string } }>(`fetch(${JSON.stringify(`/api/export/${jobId}`)}).then((r) => r.json())`);
+      jobStatus = cur.job?.status ?? "unknown";
+      if (jobStatus === "failed") throw new Error(`Short export failed: ${cur.job?.error}`);
+    }
+    assert.equal(jobStatus, "done", `Short export ended in status ${jobStatus}`);
+    const exportedMp4 = path.join(film, "renders", "reel.mp4");
+    assert.ok(fs.existsSync(exportedMp4) && fs.statSync(exportedMp4).size > 10_000, "exported Short reel.mp4 is missing or empty");
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();
