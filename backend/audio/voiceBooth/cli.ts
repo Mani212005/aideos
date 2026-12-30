@@ -55,6 +55,7 @@ export function registerVoicePolish(program: Command): void {
           },
           // Plain lines before the one JSON report.
           onStep: (step) => console.log(`step ${step}`),
+          onProgress: (detail) => console.error(`[voice-clean] ${detail}`),
           room: options.boothRoom, whisper: options.whisper, keepTiming: options.keepTiming,
         });
         console.log(JSON.stringify(booth));
@@ -65,6 +66,7 @@ export function registerVoicePolish(program: Command): void {
       const report = autoTrim(path.resolve(cwd, input), output, {
         transcript, expectedLines: decks?.longDeck.map((line) => line.text), whisper: options.whisper,
         polish: options.polish, mode: options.mode, engine: options.engine, keepTiming: options.keepTiming,
+        onProgress: (detail) => console.error(`[voice-clean] ${detail}`),
       });
       if (options.report) console.log(JSON.stringify({ ...report, ...decks }, null, 2));
       else console.log(`Voice Booth ${report.rawDurationSec.toFixed(2)}s -> ${report.cleanedDurationSec.toFixed(2)}s (${output})`);

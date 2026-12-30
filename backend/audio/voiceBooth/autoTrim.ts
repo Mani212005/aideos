@@ -18,6 +18,8 @@ import { improveContinuity, mapSpansThroughEdit, measureCleanliness, type Cleanl
 
 export interface TrimOptions {
   onStep?: (step: CleanupStep) => void;
+  /** Optional plain-language progress note (e.g., when running the second hearing on short pauses). */
+  onProgress?: (detail: string) => void;
   transcript?: Transcript;
   expectedLines?: string[];
   restoredStarts?: number[];
@@ -99,6 +101,7 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const { duration, silence } = scan(source, decoded);
     const autoWhisper = options.transcript === undefined && options.whisper !== false;
     options.onStep?.("words");
+    options.onProgress?.("Hearing the full recording");
     const local = autoWhisper ? localWhisper(decoded, duration, silence) : undefined;
     const transcript = options.transcript ?? local ?? (options.whisper ? whisperTranscript(decoded) : []);
     let words = transcriptWords(transcript, duration);
@@ -107,8 +110,10 @@ export function autoTrim(input: string, output: string, options: TrimOptions = {
     const valleys = findQuietValleys(samples, RATE, channels);
     if (local && !options.keepTiming) {
       if (options.expectedLines?.length) {
+        options.onProgress?.("Checking short pieces for repeated starts (second hearing)");
         words = addFalseStarts(words, hearInPieces(decoded, duration, silence, acousticPauses), options.expectedLines);
       } else if (acousticPauses.length > 0) {
+        options.onProgress?.("Checking short pauses for repeated starts (second hearing)");
         words = mergeVerbatimIslands(words, hearInPieces(decoded, duration, silence, acousticPauses, true), acousticPauses);
       }
       words = alignWordsToAcousticPauses(words, acousticPauses, valleys, duration);
@@ -179,7 +184,7 @@ export interface BoothCleanResult {
 export function cleanBoothTake(
   input: string,
   output: string,
-  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts" | "onStep"> & { room: "quiet" | "busy" },
+  options: Pick<TrimOptions, "whisper" | "keepTiming" | "transcript" | "onTranscript" | "expectedLines" | "restoredStarts" | "onStep" | "onProgress"> & { room: "quiet" | "busy" },
 ): BoothCleanResult {
   if (path.extname(output).toLowerCase() !== ".wav") throw new Error("The Booth master must be a .wav file");
   const target = path.resolve(output);

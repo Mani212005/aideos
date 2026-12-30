@@ -123,12 +123,12 @@ export function pieces(duration: number, pauses: Span[]): Span[] {
   return cuts.map((start, i) => ({ start, end: cuts[i + 1] ?? duration }));
 }
 
-/** Splits a recording on real measured pauses (>= 250 ms) into utterance islands so each try is heard without prior-sentence smoothing. */
-export function utteranceIslands(duration: number, pauses: Span[], minIslandSec = 1.2): Span[] {
+/** Splits a recording on real measured pauses (>= 250 ms) into ~8 s utterance windows so each repeat is heard with -mc 0 without 100+ redundant 30 s Whisper padding passes. */
+export function utteranceIslands(duration: number, pauses: Span[], minIslandSec = 8): Span[] {
   const cuts = [0];
   for (const { start, end } of pauses) {
     const middle = (start + end) / 2;
-    if (end - start >= PIECE_REST_SEC && middle - cuts[cuts.length - 1] >= minIslandSec && duration - middle >= 0.6) {
+    if (end - start >= PIECE_REST_SEC && middle - cuts[cuts.length - 1] >= minIslandSec && duration - middle >= 1) {
       cuts.push(middle);
     }
   }

@@ -440,6 +440,7 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
     ["rhetorical opening", ["First we clean the lens.", "First we check the light."]],
   ];
   let meantLost = 0;
+  let meantFlagged = 0;
   for (const [label, clauses] of meantPairs) {
     const words = mk(clauses);
     const totalDur = words[words.length - 1].end + 0.3;
@@ -448,8 +449,11 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
       meantLost++;
       assert.fail(`meant sentence lost on "${label}": cut ${JSON.stringify(report.retakeCuts)}`);
     }
+    if ((report.flaggedCuts?.length ?? 0) > 0) meantFlagged++;
   }
   assert.equal(meantLost, 0);
+  // High-overlap contrast pairs (e.g. "We sold ten in May." / "June.") may be flagged for ear, never removed; most meant pairs stay unflagged.
+  assert.ok(meantFlagged <= 6, `expected <= 6 meant pairs flagged for ear, got ${meantFlagged}`);
 
   // 16 clear lossless restarts (pure beginnings, dangling starts with all payload repeated, exact full retakes):
   // ALL 16 auto-removed with zero lost payload.
@@ -508,6 +512,31 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
   assert.equal(rephraseAutoCut, 0);
   assert.equal(rephraseFlagged, 8);
 
+  // Real-speech retake shapes (a-e): near-identical complete sentences, changed small word, multi-clause pause-split repeat, changed number, three tries.
+  const fiveShapes: Array<[string, string[], "auto" | "flag"]> = [
+    ["shape (a) ASR word split mishear", ["Check what happened to you or valve.", "Check what happened to your valve."], "flag"],
+    ["shape (a) wrong final word", ["The lamp points to the wrong spot in the room.", "The lamp points to the wrong spot in the hall."], "flag"],
+    ["shape (b) changed small word", ["Pump checks if own seal when air enters.", "Pump checks its own seal when air enters."], "flag"],
+    ["shape (c) pause-split multi-clause repeat", ["Out", "in winter, even", "though", "out", "in winter, even though the rubber cools.", "Out in winter, even though the rubber cools."], "auto"],
+    ["shape (c) pause-split with added tail", ["It locks", "all four rings tight.", "It locks all four brass rings tight until morning."], "flag"],
+    ["shape (d) number heard differently", ["The gauge drops by the sixth each week.", "The gauge drops by about 38 millionth each week."], "flag"],
+    ["shape (e) three tries of one line", ["The tiny spring seals the brass stem.", "The tiny spring seals the metal stem.", "The tiny spring seals the brass stem shut."], "flag"],
+  ];
+  for (const [label, clauses, expectKind] of fiveShapes) {
+    const words = mk(clauses);
+    const res = detectUnscriptedRetakes(words);
+    if (expectKind === "auto") {
+      assert.ok(res.autoCuts.length >= 2, `expected multi-clause auto-cuts on "${label}", got ${JSON.stringify(res)}`);
+    } else {
+      assert.equal(res.autoCuts.length, 0, `expected "${label}" to stay in audio (flagged, not auto-removed)`);
+      assert.ok(res.reviewCuts.length >= 1, `expected "${label}" to be flagged with both texts, got ${JSON.stringify(res)}`);
+      assert.ok(res.reviewCuts[0].keptText.length > 0, `expected keptText on "${label}"`);
+      if (label.includes("three tries")) {
+        assert.ok(res.reviewCuts.length >= 2, `expected both earlier tries flagged on "${label}", got ${res.reviewCuts.length}`);
+      }
+    }
+  }
+
   // Script-free verbatim island merge recovers a clear repeat that whole-file ASR smoothed away.
   const smoothed = [
     { word: "Inside", start: 0.2, end: 0.5 },
@@ -531,8 +560,8 @@ test("48 spoken pairs: 0 meant repetitions lost, clear restarts auto-cut, rephra
   const merged = mergeVerbatimIslands(smoothed, verbatim);
   assert.equal(detectUnscriptedRetakes(merged).autoCuts.length, 1);
   assert.deepEqual(
-    utteranceIslands(10, [{ start: 2.0, end: 2.5 }, { start: 5.0, end: 5.5 }]),
-    [{ start: 0, end: 2.25 }, { start: 2.25, end: 5.25 }, { start: 5.25, end: 10 }],
+    utteranceIslands(25, [{ start: 8.0, end: 8.5 }, { start: 17.0, end: 17.5 }]),
+    [{ start: 0, end: 8.25 }, { start: 8.25, end: 17.25 }, { start: 17.25, end: 25 }],
   );
 });
 
