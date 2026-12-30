@@ -75,6 +75,15 @@ export function ensureRetimedAudio(film: Film, options: { cacheDir?: string } = 
   const tracks = [film.voiceover, ...(film.audioClips ?? []), ...(film.videoClips ?? []).filter((clip) => !clip.muted)];
   for (const track of tracks) {
     if (!track?.src || !track.speed || Math.abs(track.speed - 1.0) <= 0.001) continue;
+    // A track that already names an existing retimed copy does not need a second copy in .tmp_audio.
+    if ("retimedSrc" in track && track.retimedSrc) {
+      try {
+        resolveAudioSourcePath(track.retimedSrc);
+        continue;
+      } catch {
+        // Fall through to build the retimed copy if the named file is absent.
+      }
+    }
     try {
       retimeAudioSync(track.src, track.speed, options);
     } catch {

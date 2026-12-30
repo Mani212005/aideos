@@ -13,6 +13,7 @@ import type { Film } from "../src/dl/schema";
 import type { ProductionFormat, RenderedOutput } from "./pipeline/types";
 import { shotsAwaitingFootage } from "./footageReady";
 import { ensureRetimedAudio } from "./audioRetime";
+import { REPO_ROOT } from "./paths";
 import { assertVideoDeliverable, declaredPlainGround } from "./deliveryGround";
 import { masterAudio, type MasterResult } from "./masterAudio";
 import { describeVideo } from "./pipeline/render";
@@ -135,7 +136,7 @@ const SERVICES: RenderServices = {
   checkDeliverable: ({ film, format }) => assertVideoDeliverable([{ film, format }]),
   checkRights: (film) => buildRightsManifest(film.id, assertFilmRights(film)),
   checkFootage: assertFootageReady,
-  retimeAudio: ensureRetimedAudio,
+  retimeAudio: (film) => ensureRetimedAudio(film, { cacheDir: path.join(REPO_ROOT, ".tmp_audio") }),
   checkFinished: ({ film, format }, onLog) => assertFilmFinished(film, format, onLog),
   master: masterAudio,
   probe: describeVideo,

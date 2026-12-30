@@ -14,7 +14,7 @@ import { environment } from "../env";
 import { REPO_ROOT } from "../paths";
 import { ensureRetimedAudio } from "../audioRetime";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
-import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, stageRenderPackage } from "../nativeRenderer";
+import { emitFilmIr, nativeBinaryProblem, nativeRendererBinary, olderEngineReason, stageRenderPackage } from "../nativeRenderer";
 import { NativeUnsupportedError, type EmitResult, type NativeFormat } from "../renderIr/emit";
 import { getAudioLibraryCacheDir, getVideosDir, resolveRepoAssetPath } from "../videoPackageLoader";
 import { createPreviewWorker, PreviewWorkerRefusal, type PreviewWorker } from "./previewWorker";
@@ -311,10 +311,10 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       const filmKey = keyOf({ v: SESSION_VERSION, film, format, refresh });
       let whole = emittedFilms.get(filmKey);
       if (!whole || stampOf(whole.sources) !== whole.stamp) {
+        // Ensure any retimed audio copies exist in RETIMED_AUDIO_DIR before emit reads and hashes them.
+        ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
         const result = emit(film, format);
         const files = [...sceneFiles, ...result.files.flatMap((file) => ("from" in file ? [file.from] : []))];
-        // A retimed copy the film plays is written once, where the emitter reads it, as the export's render job does first.
-        if (files.some((file) => !fs.existsSync(file) && inside(RETIMED_AUDIO_DIR, path.resolve(file)))) ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
         // A film with a missing file is not kept: once the file is back, it may be read from another folder.
         for (const file of files) {
           const refused = checkSourceFile(file);
@@ -330,6 +330,12 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       stamp = whole.stamp;
     } catch (error) {
       if (error instanceof NativeUnsupportedError) return { supported: false, kind: "unsupported", reasons: error.reasons };
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        const missing = typeof (error as NodeJS.ErrnoException).path === "string"
+          ? path.basename((error as NodeJS.ErrnoException).path as string)
+          : "unknown";
+        throw new PreviewRequestError(`A file of the film does not exist: ${missing}`);
+      }
       throw error;
     }
     const id = keyOf({ base: baseId, stamp });
@@ -348,7 +354,11 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       header = (await loadOn(worker, session)).header;
     } catch (error) {
       fs.rmSync(dir, { recursive: true, force: true });
-      if (error instanceof PreviewWorkerRefusal) return { supported: false, kind: "unsupported", reasons: [error.message] };
+      if (error instanceof PreviewWorkerRefusal) {
+        const older = olderEngineReason(error.message);
+        if (older) return { supported: false, kind: "unavailable", reasons: [older] };
+        return { supported: false, kind: "unsupported", reasons: [error.message] };
+      }
       throw error;
     }
     if (closed) throw new Error("the preview engine was closed");

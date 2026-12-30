@@ -995,7 +995,7 @@ const videoNodeSchemaV15 = z.strictObject({
   id,
   asset: id,
   frames: z.array(linearKeyframeSchema).min(1),
-  tracks: z.tuple([]),
+  tracks: z.array(z.never()).max(0),
   placement: perFormat(box),
 });
 

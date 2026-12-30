@@ -86,6 +86,8 @@ export interface EmitInput {
   probeImage?: ImageProber;
   /** Computes the lowercase hex sha256 of a staged file on disk (fonts, audio); supplied by backend/nativeRenderer.ts. */
   hashFile?: (filePath: string) => string;
+  /** Whether to emit audio assets, clips and files; default true. False omits audio for picture-only stills where narration may be absent. */
+  includeAudio?: boolean;
 }
 
 export interface EmitResult {

@@ -264,7 +264,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
       }
     : rawTexture;
 
-  const audio = resolveAudio(film, delivery, input.probeFootage);
+  const audio = input.includeAudio === false
+    ? { assets: [], clips: [], sources: [] }
+    : resolveAudio(film, delivery, input.probeFootage);
   const schema = RENDER_IR_VERSION_15;
   const ir: RenderIr = {
     schema,

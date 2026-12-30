@@ -615,4 +615,18 @@ fn pinned_sha256_on_svg_font_and_audio_is_checked_and_unpinned_files_still_draw(
         .expect("unpinned older IR still loads")
         .render_frame(Format::Long, 0)
         .expect("renders");
+
+    // An aideos.render/15 document compiles its embedded JSON Schema, loads, shares verified audio, and draws cleanly.
+    ir["schema"] = serde_json::Value::String("aideos.render/15".to_string());
+    ir["underlay"] = serde_json::json!([]);
+    ir["assets"][0]["sha256"] = serde_json::Value::String(svg_hash);
+    ir["assets"][1]["sha256"] = serde_json::Value::String(audio_hash);
+    std::fs::write(dir.join("audio/voice.wav"), audio_bytes).unwrap();
+    std::fs::write(dir.join("ir.json"), ir.to_string()).unwrap();
+    let v15 = Renderer::open(dir.join("ir.json"), None).expect("v15 loads");
+    assert!(v15.verified_audio().contains_key("voice"));
+    Renderer::open_shared(dir.join("ir.json"), None, v15.shared_assets())
+        .expect("v15 opens with shared verified assets")
+        .render_frame(Format::Long, 0)
+        .expect("v15 renders");
 }

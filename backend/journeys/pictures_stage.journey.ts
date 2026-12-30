@@ -85,7 +85,7 @@ journey("pictures stage: native frames match the native goldens", async (ctx) =>
   for (const format of ["long", "reel"] as const) {
     const staged = stageNativePackage(films[format], format, path.join(ctx.workDir, `pkg-${format}`), { pictureOnly: true });
     const ir = JSON.parse(fs.readFileSync(staged.irPath, "utf8")) as { schema: string; stage: Array<{ kind: string }> };
-    assert.equal(ir.schema, "aideos.render/3", "a film with pictures is emitted as aideos.render/3");
+    assert.equal(ir.schema, "aideos.render/15", "a film with pictures is emitted as aideos.render/15");
     assert.equal(ir.stage.filter((n) => n.kind === "image").length, 3, "the plate and both objects are image nodes");
     for (const frame of goldenFrames(format)) {
       const nativePng = path.join(ctx.workDir, `native-${format}-${frame}.png`);
@@ -136,7 +136,7 @@ journey("pictures stage: a cut reel of a picture film draws its pinned pictures 
   assert.equal(reel.voiceover?.src, `videos/${slug}/reel/voiceover.wav`, "the reel is the cut build, not the long reused");
   const staged = stageNativePackage(reel, "reel", path.join(ctx.workDir, "pkg-reel-cut"), { pictureOnly: true });
   const ir = JSON.parse(fs.readFileSync(staged.irPath, "utf8")) as { schema: string; stage: Array<{ kind: string }> };
-  assert.equal(ir.schema, "aideos.render/3", "the cut reel is emitted as aideos.render/3");
+  assert.equal(ir.schema, "aideos.render/15", "the cut reel is emitted as aideos.render/15");
   assert.equal(ir.stage.filter((n) => n.kind === "image").length, 3, "the cut reel draws the plate and both objects");
   // The orb has arrived at frame 150 and the chip has joined it by frame 270 of the cut reel.
   for (const frame of [150, 270]) {

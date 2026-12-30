@@ -3614,10 +3614,11 @@
               }
             },
             "tracks": {
+              "maxItems": 0,
               "type": "array",
-              "prefixItems": [],
-              "items": false,
-              "maxItems": 0
+              "items": {
+                "not": {}
+              }
             },
             "placement": {
               "type": "object",

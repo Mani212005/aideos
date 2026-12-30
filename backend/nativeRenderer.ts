@@ -12,6 +12,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { endCardHandle } from "./channels/handle";
+import { ensureRetimedAudio } from "./audioRetime";
+import { getRetimedAudioRelPath } from "../src/dl/audio/retime";
 import { loadSceneAssets } from "./scene/loadSceneAssets";
 import { resolveRepoAssetPath } from "./videoPackageLoader";
 import type { Film } from "../src/dl/schema";
@@ -63,6 +65,18 @@ export class NativeLoadRefusal extends Error {
   }
 }
 
+/** The folder where retimed audio copies are written and resolved from (`.tmp_audio` in the repo). */
+const RETIMED_AUDIO_DIR = path.join(REPO_ROOT, path.dirname(getRetimedAudioRelPath("clip.wav", 2)));
+
+/** One plain sentence shown when the native render engine binary is older than this Studio. */
+const OLD_ENGINE_MESSAGE =
+  "The native render engine is older than this Studio; update or rebuild it with: cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render.";
+
+/** Turns a Render IR version refusal from an older engine binary into one plain sentence, or null for any other error. */
+export function olderEngineReason(message: string): string | null {
+  return /unsupported Render IR version/i.test(message) ? OLD_ENGINE_MESSAGE : null;
+}
+
 /** Asks `aideos-render check` whether the native loader accepts a staged package; null when it does, else its reason. */
 export function checkRenderPackage(irPath: string, packageDir: string, binary = nativeRendererBinary()): string | null {
   const result = spawnSyncBounded(binary, ["check", irPath, "--package", packageDir], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
@@ -70,7 +84,9 @@ export function checkRenderPackage(irPath: string, packageDir: string, binary = 
   if (result.status === 0) return null;
   const said = `${result.stderr ?? ""}`.trim().split("\n")[0]?.replace(/^aideos-render:\s*/, "") ?? "";
   // A usage error means a binary older than this checkout, which has no `check`: it cannot vouch for the film.
-  if (result.status === 2) return `the native renderer binary is older than this checkout (no \`check\`); rebuild it with: cargo build --locked --release --manifest-path native/Cargo.toml -p aideos-render`;
+  if (result.status === 2) return OLD_ENGINE_MESSAGE;
+  const older = olderEngineReason(said);
+  if (older) return older;
   return said || `aideos-render check exited with code ${result.status}`;
 }
 
@@ -115,17 +131,35 @@ export function resolveRepoPath(repoRelative: string): string {
   return direct;
 }
 
-/** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole. */
+/** Bounded LRU cache of file SHA-256 digests keyed by resolved path and validated by size + mtimeMs, so preview edits do not re-hash unchanged large WAV/video files. */
+const FILE_SHA256_CACHE = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+const MAX_FILE_SHA256_CACHE = 256;
+
+/** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole, cached by path + size + mtime. */
 function sha256File(file: string): string {
+  const resolved = path.resolve(file);
+  const stat = fs.statSync(resolved);
+  const hit = FILE_SHA256_CACHE.get(resolved);
+  if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+    FILE_SHA256_CACHE.delete(resolved);
+    FILE_SHA256_CACHE.set(resolved, hit);
+    return hit.sha256;
+  }
   const hash = crypto.createHash("sha256");
-  const fd = fs.openSync(file, "r");
+  const fd = fs.openSync(resolved, "r");
   try {
     const buf = Buffer.alloc(1 << 20);
     for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) hash.update(buf.subarray(0, n));
   } finally {
     fs.closeSync(fd);
   }
-  return hash.digest("hex");
+  const sha256 = hash.digest("hex");
+  FILE_SHA256_CACHE.delete(resolved);
+  FILE_SHA256_CACHE.set(resolved, { size: stat.size, mtimeMs: stat.mtimeMs, sha256 });
+  while (FILE_SHA256_CACHE.size > MAX_FILE_SHA256_CACHE) {
+    FILE_SHA256_CACHE.delete(FILE_SHA256_CACHE.keys().next().value as string);
+  }
+  return sha256;
 }
 
 /**
@@ -181,11 +215,32 @@ export function probeImage(repoRelative: string): ImageProbe {
   return { sha256: sha256Hex(bytes), facts: imageFacts(bytes) };
 }
 
-/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
-export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
+/** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out, and `includeAudio` false omits audio for picture-only stills. */
+export function emitFilmIr(
+  film: Film,
+  format: NativeFormat,
+  binary = nativeRendererBinary(),
+  options: { showRail?: boolean; includeAudio?: boolean } = {},
+): EmitResult {
+  if (options.includeAudio !== false) {
+    // Build any missing retimed copies (.tmp_audio) before emitting so their real bytes are hashed and pinned.
+    ensureRetimedAudio(film, { cacheDir: RETIMED_AUDIO_DIR });
+  }
   const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
-  return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage, hashFile: sha256File });
+  return emitRenderIr({
+    film,
+    format,
+    svgSources,
+    measure: binaryMeasurer(binary),
+    resolvePath: resolveRepoPath,
+    showRail: options.showRail,
+    includeAudio: options.includeAudio,
+    endCardHandle: endCardHandle(film.id),
+    probeFootage,
+    probeImage,
+    hashFile: sha256File,
+  });
 }
 
 /** Writes an emitted IR and its files into `dir` (hard links for large files where the filesystem allows). */

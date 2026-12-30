@@ -12,8 +12,11 @@ import os from "node:os";
 import path from "node:path";
 import { getVideosDir } from "./videoPackageLoader";
 import { createRenderJob, type RenderServices, type RenderState } from "./renderJob";
-import { createNativeRenderer } from "./nativeRenderer";
+import { checkRenderPackage, createNativeRenderer, emitFilmIr } from "./nativeRenderer";
 import { encodeWav } from "./pcm";
+import { getRetimedAudioRelPath } from "../src/dl/audio/retime";
+import { REPO_ROOT } from "./paths";
+import { sha256Hex } from "./sha256";
 import { parseRenderIr } from "./renderIr/validate";
 import { nativeSceneFilm, PROBE_SVG } from "./testSupport/nativeSceneFilm";
 
@@ -142,4 +145,64 @@ test("an unbuilt binary and a full disk are refused with their cause", async (t)
   );
   await assert.rejects(full.run(), /RENDER_DISK_LOW/);
   assert.ok(!fs.existsSync(s.outPath));
+});
+
+test("exporting a film with voiceover speed 1.13 and an empty .tmp_audio builds and pins the retimed WAV", async (t) => {
+  const s = setup(t);
+  const voiceSrc = "videos/native-probe/voiceover.wav";
+  const retimedFile = path.join(REPO_ROOT, getRetimedAudioRelPath(voiceSrc, 1.13));
+  fs.rmSync(retimedFile, { force: true });
+  t.after(() => fs.rmSync(retimedFile, { force: true }));
+
+  const fastFilm = { ...s.film, voiceover: { src: voiceSrc, volume: 1, speed: 1.13 } };
+  const job = createRenderJob(
+    { film: fastFilm, format: "long", outPath: s.outPath, profile: "final" },
+    createNativeRenderer({ binary: s.binary }, { statfs: () => ({ bavail: 4 * 1024 * 1024, bsize: 4096 }) }),
+    { services: s.services },
+  );
+  await job.run();
+  assert.equal(fs.existsSync(retimedFile), true, "retimed WAV was created before emit hashed it");
+  const seen = s.read();
+  const parsed = parseRenderIr(seen.ir);
+  assert.ok(parsed.ok, "the staged IR is valid");
+  assert.equal(parsed.ir.schema, "aideos.render/15");
+  const voiceAsset = parsed.ir.assets.find((a) => a.kind === "audio" && a.id === "voiceover");
+  assert.equal(voiceAsset?.sha256, sha256Hex(fs.readFileSync(retimedFile)), "export pins the exact retimed WAV bytes");
+});
+
+test("checkRenderPackage turns an older engine version refusal into one plain sentence", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-old-engine-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const oldBinary = path.join(dir, "aideos-render");
+  fs.writeFileSync(
+    oldBinary,
+    `#!/usr/bin/env node
+process.stderr.write('aideos-render: unsupported Render IR version "aideos.render/15", this build reads aideos.render/1, aideos.render/14\\n');
+process.exit(1);
+`,
+    { mode: 0o755 },
+  );
+  const refusal = checkRenderPackage(path.join(dir, "render.json"), dir, oldBinary);
+  assert.ok(refusal);
+  assert.match(refusal, /older than this Studio/);
+  assert.match(refusal, /cargo build --locked --release --manifest-path native\/Cargo\.toml -p aideos-render/);
+  assert.doesNotMatch(refusal, /aideos\.render\/15/);
+});
+
+test("emitFilmIr caches file sha256 by path, size and mtime and recomputes when bytes change", (t) => {
+  const s = setup(t);
+  const wavFile = path.join(getVideosDir(), "native-probe", "voiceover.wav");
+  const first = emitFilmIr(s.film, "long", s.binary);
+  const firstPin = first.ir.assets.find((a) => a.kind === "audio" && a.id === "voiceover")?.sha256;
+  assert.equal(firstPin, sha256Hex(fs.readFileSync(wavFile)));
+
+  const second = emitFilmIr(s.film, "long", s.binary);
+  assert.equal(second.ir.assets.find((a) => a.kind === "audio" && a.id === "voiceover")?.sha256, firstPin);
+
+  // Overwrite with different bytes (different length) and confirm cache invalidates immediately.
+  fs.writeFileSync(wavFile, encodeWav(new Float32Array(12000), 8000));
+  const third = emitFilmIr(s.film, "long", s.binary);
+  const thirdPin = third.ir.assets.find((a) => a.kind === "audio" && a.id === "voiceover")?.sha256;
+  assert.equal(thirdPin, sha256Hex(fs.readFileSync(wavFile)));
+  assert.notEqual(thirdPin, firstPin);
 });

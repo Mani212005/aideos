@@ -21,7 +21,7 @@ use crate::footage::Footage;
 use crate::raster::stage3d::Stage3dScene;
 use crate::raster::text::Fonts;
 use crate::raster::{self, Loaded};
-use crate::sha256::{sha256_file_hex, sha256_hex};
+use crate::sha256::{sha256_file_hex, sha256_hex, FileHashCache};
 use crate::svg::{self, SvgDocument};
 
 /// Why a film could not be loaded or a frame not rendered.
@@ -192,12 +192,14 @@ impl StageRaster {
     }
 }
 
-/// What renderers of one IR share instead of loading again (the video workers): the Three stage (its mesh and painted faces), the decoded pictures and the opened footage (one decoder and frame cache per clip).
+/// What renderers of one IR share instead of loading again (the video workers): the Three stage (its mesh and painted faces), the decoded pictures, the opened footage (one decoder and frame cache per clip), the verified audio paths, and an optional file-hash cache for long-lived preview workers.
 #[derive(Clone, Default)]
 pub struct SharedAssets {
     pub stage3d: Option<Arc<Stage3dScene>>,
     pub images: Option<Arc<BTreeMap<String, Image>>>,
     pub videos: Option<Arc<BTreeMap<String, Footage>>>,
+    pub audio: Option<Arc<BTreeMap<String, PathBuf>>>,
+    pub file_hashes: Option<Arc<FileHashCache>>,
 }
 
 /// A loaded film that renders frames.
@@ -443,21 +445,45 @@ impl Renderer {
                         read_asset(package_dir, asset)?,
                     ));
                 }
-                Asset::Audio(a) => {
-                    if a.sha256.is_some() {
-                        let path = resolve_asset(package_dir, asset)?;
-                        let actual = sha256_file_hex(&path).map_err(|e| RenderError::Asset {
-                            id: a.id.clone(),
-                            path: a.path.clone(),
-                            reason: e.to_string(),
-                        })?;
-                        verify_asset_sha256(asset, &actual)?;
-                    }
-                }
+                // Audio assets are verified once below (and shared across worker renderers and audio_plan).
                 // Images are decoded below for the image nodes that draw them, footage opened for video nodes, and meshes read for stage3d nodes (each checks its sha256 pin when present).
-                Asset::Image(_) | Asset::Mesh(_) | Asset::Video(_) => {}
+                Asset::Audio(_) | Asset::Image(_) | Asset::Mesh(_) | Asset::Video(_) => {}
             }
         }
+        // Verify each declared audio asset's path and pinned sha256 once per run (deduplicated by canonical path), then share with worker renderers and audio_plan.
+        let audio = match shared.audio {
+            Some(audio) => audio,
+            None => {
+                let mut verified: BTreeMap<String, PathBuf> = BTreeMap::new();
+                let mut hashed: BTreeMap<PathBuf, String> = BTreeMap::new();
+                for asset in &ir.assets {
+                    let Asset::Audio(a) = asset else { continue };
+                    let path = resolve_asset(package_dir, asset)?;
+                    if a.sha256.is_some() {
+                        let actual =
+                            match hashed.get(&path) {
+                                Some(digest) => digest.clone(),
+                                None => {
+                                    let digest = match shared.file_hashes.as_deref() {
+                                        Some(cache) => cache.sha256_file_hex(&path),
+                                        None => sha256_file_hex(&path),
+                                    }
+                                    .map_err(|e| RenderError::Asset {
+                                        id: a.id.clone(),
+                                        path: a.path.clone(),
+                                        reason: e.to_string(),
+                                    })?;
+                                    hashed.insert(path.clone(), digest.clone());
+                                    digest
+                                }
+                            };
+                        verify_asset_sha256(asset, &actual)?;
+                    }
+                    verified.insert(a.id.clone(), path);
+                }
+                Arc::new(verified)
+            }
+        };
         // Only the images an image node draws are decoded; an image asset nothing draws stays a declared file.
         let images = match shared.images {
             Some(images) => images,
@@ -505,11 +531,12 @@ impl Renderer {
                     };
                     let path = resolve_asset(package_dir, asset)?;
                     let footage =
-                        Footage::open(&path, video).map_err(|reason| RenderError::Asset {
-                            id: video.id.clone(),
-                            path: video.path.clone(),
-                            reason,
-                        })?;
+                        Footage::open_with_cache(&path, video, shared.file_hashes.as_deref())
+                            .map_err(|reason| RenderError::Asset {
+                                id: video.id.clone(),
+                                path: video.path.clone(),
+                                reason,
+                            })?;
                     videos.insert(n.asset.clone(), footage);
                 }
                 Arc::new(videos)
@@ -537,6 +564,7 @@ impl Renderer {
                 svgs,
                 images,
                 videos,
+                audio,
                 fonts,
                 phrases,
                 stage3d,
@@ -565,13 +593,20 @@ impl Renderer {
         self
     }
 
-    /// What other renderers of the same IR can reuse (`open_shared`): the Three stage and the decoded pictures.
+    /// What other renderers of the same IR can reuse (`open_shared`): the Three stage, the decoded pictures, the opened footage and the verified audio paths.
     pub fn shared_assets(&self) -> SharedAssets {
         SharedAssets {
             stage3d: self.loaded.stage3d.clone(),
             images: Some(self.loaded.images.clone()),
             videos: Some(self.loaded.videos.clone()),
+            audio: Some(self.loaded.audio.clone()),
+            file_hashes: None,
         }
+    }
+
+    /// The canonical paths of every declared audio asset, already resolved inside the package and checked against any pinned sha256.
+    pub fn verified_audio(&self) -> &BTreeMap<String, PathBuf> {
+        &self.loaded.audio
     }
 
     pub fn ir(&self) -> &RenderIr {
