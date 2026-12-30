@@ -21,22 +21,23 @@ Channel profiles live in one private local folder:
 
 AIDeos ships three repo-safe starter templates under `backend/channels/templates/`:
 
-| Template | Identity mode | Default lens | Default style recipe | Cadence | Pacing mode | Silence pauses | Default aspect |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `multi-style-lab` | `multi-style-lab` | `live-stage` | `swiss-poster` | `cinema-30` | `kinetic-narration` | `false` | `9:16` |
-| `watercolor-horror` | `signature-world` | `live-stage` | `obsidian-blueprint` | `on-2s` | `atmospheric-silence` | `true` (up to `4.5s`) | `9:16` |
-| `tech-explainer` | `series` | `live-stage` | `canvas-smooth-dark` | `cinema-30` | `kinetic-narration` | `false` | `16:9` |
+| Template | Identity mode | Default lens | Default style recipe | Cadence | Silence pauses | Default aspect |
+| --- | --- | --- | --- | --- | --- | --- |
+| `multi-style-lab` | `multi-style-lab` | `live-stage` | `swiss-poster` | `cinema-30` | `false` | `9:16` |
+| `watercolor-horror` | `signature-world` | `live-stage` | `obsidian-blueprint` | `on-2s` | `true` (up to `4.5s`) | `9:16` |
+| `tech-explainer` | `series` | `live-stage` | `canvas-smooth-dark` | `cinema-30` | `false` | `16:9` |
 
 Every built-in channel uses `live-stage`. Older `channel.json` files that still name a removed lens (`expressive-2d`,
-`miniature-set`, `painters-desk`, or `darkroom`) still open and normalize to `live-stage`.
+`miniature-set`, `painters-desk`, or `darkroom`) still open and normalize to `live-stage`. Older profiles that carry
+removed unread fields (`audio.pacingMode`, `audio.musicMood`, `artSourcing`, `format.targetDurationSec`,
+`publishing.youtubeChannelId`, `publishing.accountLabel`, `qualityRubric.requireVisualBible`) also continue to open
+without error.
 
 A channel allows the tested style recipes whose lens is in its `allowedLenses` (all four need `live-stage`), and
 `visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
 proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
 `multi-style-lab` profile gets `canvas-smooth-dark`). See
 [Film approval](MAKING_FILMS.md#approval).
-
-Every template defaults `artSourcing.mode` to `agent-handover` so agents supply artwork and clips with zero mandatory paid API keys. Channels can optionally switch to `agent-plus-api` with an explicit `optionalApiProvider`.
 
 ## Managing Channels
 
@@ -66,13 +67,12 @@ Optional overrides on `aideos channel init`:
 - `--name <displayName>`, `--description <text>`
 - `--lens <live-stage>`
 - `--recipe <swiss-poster|obsidian-blueprint|editorial-ivory|canvas-smooth-dark>` (the default tested style recipe; it needs its lens in `allowedLenses`)
-- `--cadence <smooth-60|cinema-30|on-2s|on-3s>`
+- `--cadence <smooth-60|cinema-30|on-2s|on-3s>` (default Cinema frame cadence when neither a channel motion rule nor `--production` overrides it; applied in Cinema preview and export)
 - `--darkroom <clean|35mm-warm|watercolor-paper|noir-grain|chalk-board>`
 - `--voice-provider <vcd|kokoro|say|tone>`, `--voice <voiceId>`
-- `--pacing <kinetic-narration|multi-voice-dialogue|atmospheric-silence|music-driven>`
 - `--allow-silence-pauses`
 - `--aspect <9:16|16:9>`
-- `--handle <youtubeHandle>`, `--channel-id <youtubeChannelId>`, `--account <label>` (stored privately in `~/.aideos/channels/<slug>/channel.json`)
+- `--handle <youtubeHandle>` (stored privately in `~/.aideos/channels/<slug>/channel.json`)
 - `--force` (overwrite an existing `channel.json`)
 
 ## Rules every film follows
@@ -127,7 +127,8 @@ What `--channel` sets when the caller does not override it explicitly:
 
 - **Voice**: `audio.voiceProvider` and `audio.voiceId`
 - **Format**: `format.defaultAspect` (`9:16` -> `reel`, `16:9` -> `long`)
+- **Cadence**: `visual.cadence` (`smooth-60`, `cinema-30`, `on-2s`, or `on-3s`) sets the default Cinema frame rate and held-frame step in both Studio preview and export whenever no channel motion rule or per-film `--production` cadence overrides it (existing Cinema manifests that already declare a different `fps` keep their own `fps` unless a channel `motion` rule or `--production` cadence locks it)
 - **Direction**: the approved style recipe fixes the direction; for a run exempt from approval (repo fixtures), a saved
   `defaultRecipe` names it, else non-`live-stage` lenses default to shot-directed `cinema` direction
-- **Director brief**: `aideos direct` appends the channel's lens, cadence, darkroom, pacing, and art-sourcing brief to the LLM director system instruction
+- **Director brief**: `aideos direct` appends the channel's lens, cadence, darkroom, aspect, and silence-pause brief to the LLM director system instruction
 - **Atmospheric silence tolerance**: when `audio.allowSilencePauses` is `true`, review gates (`narration-flow` and `pacing` dead-air checks) and delivered-output silence warnings widen their allowed silence window up to `qualityRubric.minSilenceToleranceSec` instead of rejecting deliberate horror or dramatic pauses. Longer stalls beyond `minSilenceToleranceSec` still fail the gate.
