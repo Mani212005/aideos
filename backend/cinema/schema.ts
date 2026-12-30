@@ -180,7 +180,6 @@ export const cinemaMusicSchema = z.object({
 const cinemaBeatTimingSchema = z.strictObject({
   cuts: z.array(z.strictObject({
     shot: z.string().min(1),
-    offMs: z.number().nullable(),
     why: z.enum(["voice", "too-far", "no-beat", "check"]).optional(),
   })),
   changed: z.array(z.strictObject({
@@ -261,9 +260,27 @@ function stripLegacySynthCues(raw: unknown): { cleaned: unknown; notices: string
   return { cleaned: { ...obj, audioCues: kept }, notices };
 }
 
+// Strips retired beatTiming.cuts[].offMs from older Cinema manifests so they still open and undo cleanly.
+function stripLegacyCinemaBeatTiming(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  const bt = obj.beatTiming;
+  if (!bt || typeof bt !== "object" || Array.isArray(bt)) return raw;
+  const btObj = bt as Record<string, unknown>;
+  if (!Array.isArray(btObj.cuts)) return raw;
+  let changed = false;
+  const cuts = btObj.cuts.map((cut) => {
+    if (!cut || typeof cut !== "object" || Array.isArray(cut) || !("offMs" in cut)) return cut;
+    changed = true;
+    const { offMs: _dropped, ...rest } = cut as Record<string, unknown>;
+    return rest;
+  });
+  return changed ? { ...obj, beatTiming: { ...btObj, cuts } } : raw;
+}
+
 // Parses and validates a raw Cinema manifest object, dropping legacy synth cues with a plain notice and enforcing unique shot IDs and valid references.
 export function parseCinemaManifest(raw: unknown, options?: { onNotice?: (notice: string) => void }): CinemaManifest {
-  const { cleaned, notices } = stripLegacySynthCues(raw);
+  const { cleaned, notices } = stripLegacySynthCues(stripLegacyCinemaBeatTiming(raw));
   for (const notice of notices) {
     if (options?.onNotice) options.onNotice(notice);
     else console.warn(notice);

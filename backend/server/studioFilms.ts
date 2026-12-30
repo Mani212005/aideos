@@ -5,7 +5,7 @@
  */
 
 import fs from "node:fs";
-import { filmSchema, type Film } from "../../src/dl/schema";
+import { dropLegacyFilmBlocks, filmSchema, type Film } from "../../src/dl/schema";
 import { traceBus } from "../agentBridge/index";
 import { shortAfterSave } from "../beatTiming/reel";
 import { persistStudioSoundtrack } from "../designSpec/soundtrackStudio";
@@ -98,7 +98,7 @@ export function startFilmWatcher(): void {
           const raw = fs.readFileSync(filmPath, 'utf8');
           const rev = filmRevision(raw);
           if (studioFilmWrites.get(slug) === rev) return;
-          const parsedJson = JSON.parse(raw);
+          const parsedJson = dropLegacyFilmBlocks(JSON.parse(raw));
           const parsed = filmSchema.safeParse(parsedJson);
           if (parsed.success) {
             traceBus.notifyFilmUpdated(slug, parsed.data, rev);

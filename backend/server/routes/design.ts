@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { applyCaptionPlacementDraft } from "../../designCheck/captionPlacement";
 import { checkCaptionPlacementDraftAsync } from "../../designCheck/captionPlacementDraft";
-import { type Film, filmSchema } from "../../../src/dl/schema";
+import { dropLegacyFilmBlocks, type Film, filmSchema } from "../../../src/dl/schema";
 import { readActiveFilmId, readFilm, reelFilmFilePath } from "../../pipeline/filmStore";
 import { getVideosDir } from "../../videoPackageLoader";
 import { readBody, sendJson } from "../http";
@@ -91,7 +91,7 @@ export function handleReelRoute(req: IncomingMessage, res: ServerResponse, url: 
       const previewFilm = filmHasTiming(film) && !ownShort && reelIsLongFilm(film)
         ? film
         : (current || ownShort) && fs.existsSync(reelFilmPath)
-          ? filmSchema.parse(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8'))) : null;
+          ? filmSchema.parse(dropLegacyFilmBlocks(JSON.parse(fs.readFileSync(reelFilmPath, 'utf8')))) : null;
       const report = identity ? null : checkReelCut(cut, loadReelContext(slug), reelBudgetFor(film));
       const durationSec = previewFilm
         ? deliveryTimeline(previewFilm, 'reel').totalFrames / previewFilm.fps

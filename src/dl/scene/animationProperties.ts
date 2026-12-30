@@ -29,6 +29,17 @@ export const SVG_ANIMATABLE_PROPERTIES = [
 ] as const;
 export type SvgAnimatableProperty = (typeof SVG_ANIMATABLE_PROPERTIES)[number];
 
+/** The properties a clip may drive on a raster picture asset (no stroke reveal or line endpoints). */
+export const RASTER_ANIMATABLE_PROPERTIES = [
+  "translateX",
+  "translateY",
+  "scale",
+  "scaleX",
+  "scaleY",
+  "rotate",
+  "opacity",
+] as const;
+
 /** The easing curves available to a clip. expoOut is the project standard (see motion.ts EXPO). */
 export const SVG_EASINGS = ["linear", "expoOut", "expoIn", "expoInOut", "hold"] as const;
 export type SvgEasing = (typeof SVG_EASINGS)[number];

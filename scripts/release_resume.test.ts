@@ -13,7 +13,10 @@ import { fileEvidence, dirEvidence, GateLedger, hashTree, loadGateRecord, RECORD
 import { adoptProduction, ciInputs, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
 
 const ENV: GateEnvironment = {
-  platform: "linux", arch: "x64", node: "v20.0.0", browser: null, ttsBackend: "vcd", aideosConfig: sha256("config-1"),
+  platform: "linux", arch: "x64", node: "v20.0.0",
+  githubCiRunId: 52720883479,
+  renderBinary: sha256("render-bin-1"), encodeBinary: sha256("encode-bin-1"),
+  aideosConfig: sha256("config-1"),
   thresholds: { persistence: 0.65 },
 };
 const ALL: GateId[] = ["ci", "production", "review"];
@@ -157,10 +160,12 @@ test("(b) one changed byte in one film file re-runs every gate that reads the fi
   assert.match(second.log.join("\n"), /RUN review: earlier gate production ran/);
 });
 
-test("(b) an old render in the source package, which is never copied, does not change any key", async () => {
+test("(b) an old render or review report in the source package, which is never copied, does not change any key", async () => {
   const world = makeWorld();
   const first = await runAttempt(world);
   fs.writeFileSync(path.join(world.source, "renders", "stale.mp4"), "a different stale render");
+  fs.writeFileSync(path.join(world.source, "review.json"), "{\"passed\":false}");
+  fs.writeFileSync(path.join(world.source, "review.reel.json"), "{\"passed\":false}");
   const second = await runAttempt(world, { resumeFrom: first.evidence });
   assert.deepEqual(reused(second), ALL);
 });
@@ -288,11 +293,17 @@ test("(e) a changed measured-review threshold re-runs the review, not CI or prod
   assert.match(second.log.join("\n"), /RUN review: inputs changed: gate configuration/);
 });
 
-test("(e) a changed platform or tool version re-runs CI and so everything", async () => {
+test("(e) a changed GitHub CI run id re-runs CI and everything after, and a changed native engine binary re-runs production and review", async () => {
   const world = makeWorld();
   const first = await runAttempt(world);
-  const second = await runAttempt(world, { resumeFrom: first.evidence, env: { node: "v22.0.0" } });
+  const second = await runAttempt(world, { resumeFrom: first.evidence, env: { githubCiRunId: 99999999999 } });
   assert.deepEqual(ran(second), ALL);
+  const third = await runAttempt(world, { resumeFrom: first.evidence, env: { renderBinary: sha256("render-bin-2") } });
+  assert.deepEqual(reused(third), ["ci"]);
+  assert.deepEqual(ran(third), ["production", "review"]);
+  const fourth = await runAttempt(world, { resumeFrom: first.evidence, env: { encodeBinary: sha256("encode-bin-2") } });
+  assert.deepEqual(reused(fourth), ["ci"]);
+  assert.deepEqual(ran(fourth), ["production", "review"]);
 });
 
 test("(e) a changed committed model policy file re-runs the gates that read it", async () => {

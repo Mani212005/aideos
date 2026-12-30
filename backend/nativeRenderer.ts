@@ -215,12 +215,28 @@ export function probeImage(repoRelative: string): ImageProbe {
   return { sha256: sha256Hex(bytes), facts: imageFacts(bytes) };
 }
 
+/**
+ * Every value read outside `film.json` (channel profiles, package approval record, delivery defaults)
+ * that affects an emitted Render IR. Export (`emitFilmIr`) and Studio preview (`previewEngine.ts`)
+ * both read this single object so preview caches stay in lockstep with export without manual refresh.
+ */
+export interface ExternalEmitInputs {
+  endCardHandle: string;
+}
+
+/** Reads every external input outside `film.json` that `emitFilmIr` depends on for `film`. */
+export function readExternalEmitInputs(film: Pick<Film, "id">): ExternalEmitInputs {
+  return {
+    endCardHandle: endCardHandle(film.id),
+  };
+}
+
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out, and `includeAudio` false omits audio for picture-only stills. */
 export function emitFilmIr(
   film: Film,
   format: NativeFormat,
   binary = nativeRendererBinary(),
-  options: { showRail?: boolean; includeAudio?: boolean } = {},
+  options: { showRail?: boolean; includeAudio?: boolean; external?: ExternalEmitInputs } = {},
 ): EmitResult {
   if (options.includeAudio !== false) {
     // Build any missing retimed copies (.tmp_audio) before emitting so their real bytes are hashed and pinned.
@@ -228,6 +244,7 @@ export function emitFilmIr(
   }
   const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
   const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
+  const external = options.external ?? readExternalEmitInputs(film);
   return emitRenderIr({
     film,
     format,
@@ -236,7 +253,7 @@ export function emitFilmIr(
     resolvePath: resolveRepoPath,
     showRail: options.showRail,
     includeAudio: options.includeAudio,
-    endCardHandle: endCardHandle(film.id),
+    endCardHandle: external.endCardHandle,
     probeFootage,
     probeImage,
     hashFile: sha256File,

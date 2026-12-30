@@ -10,6 +10,7 @@
 
 import type { Scene, EnvironmentAsset, Track } from "./types";
 import { RETIRED_SUB_GROUPS_MESSAGE } from "./schema";
+import { RASTER_ANIMATABLE_PROPERTIES } from "./animationProperties";
 import { validateSvgTimeline } from "./svgAnimation";
 import { validateStage } from "./validateStage";
 import { rasterSourceProblems, rasterElementIds } from "./raster";
@@ -214,10 +215,10 @@ export function validateScene(scene: Scene): ValidationResult {
           message: `Asset "${asset.assetId}" animation timeline "${asset.animation.timelineId}" clip "${te.clipId}": ${te.message}`,
         });
       }
-      // Phase 1 pictures are placed, scaled, turned and faded; a stroke reveal has no meaning on pixels.
+      // Pictures are placed, scaled, turned and faded; stroke reveals and line endpoints have no meaning on pixels.
       for (const clip of asset.raster ? asset.animation.clips : []) {
-        if (clip.property === "drawOn") {
-          errors.push({ rule: 20, entityId: asset.assetId, message: `Asset "${asset.assetId}" clip "${clip.clipId}": a picture cannot be drawn on; move, scale, rotate or fade it instead` });
+        if (!(RASTER_ANIMATABLE_PROPERTIES as readonly string[]).includes(clip.property)) {
+          errors.push({ rule: 20, entityId: asset.assetId, message: `Asset "${asset.assetId}" clip "${clip.clipId}": a picture's ${clip.property} cannot be animated; move, scale, rotate or fade it` });
         }
       }
     }

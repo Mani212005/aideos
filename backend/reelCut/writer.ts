@@ -8,6 +8,7 @@ import { environment } from "../env";
 import fs from "node:fs";
 import path from "node:path";
 import { generationCallerOrNull } from "../aideosConfig";
+import { assertAiAllowed } from "../noAiGuard";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
 import { taskQueue } from "../agentBridge/taskQueue";
 import type { DesignLlmCaller, ReelDeliveryMode } from "../pipeline/deliveryTypes";
@@ -62,6 +63,7 @@ function cutFileState(file: string): string | null {
 
 // Builds an existing or identity reel, then asks the selected writer to repair exact check, cap or design failures.
 export async function deliverReel(slug: string, opts: ReelWriterOptions = {}): Promise<ReelOutcome> {
+  assertAiAllowed(`deliverReel(${slug})`);
   const pkg = reelPackageDir(slug), cutFile = path.join(pkg, "reel/cut.json");
   const long = parseFilm(JSON.parse(fs.readFileSync(path.join(pkg, "film.json"), "utf8")));
   if (fitsReel(long)) {

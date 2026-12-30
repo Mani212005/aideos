@@ -1,7 +1,7 @@
 /**
- * File Description: Reads real Unicode glyph coverage directly from the shipped font files (`native/fonts/*.ttf`) by parsing their OpenType `cmap` tables (Format 4 and Format 12), with no hand-made ASCII allowlist. Provides one single list of every drawn text run in a film (`filmDrawnTextEntries`) shared by both fallback-font bundling (`filmNeedsFallbackFont`) and unsupported-character refusal (`filmUnsupportedTextReasons`, `newUnsupportedTextReasons`) so the two can never drift apart. Normalizes decomposed Unicode (NFD) to NFC before checking coverage.
- * Inputs and outputs: a Film (and optional previous Film or SVG sources) -> supported Unicode code points, the first unsupported character of a run, plain refusal messages naming the character and location, and whether the shipped fallback font must be bundled.
- * Used by: backend/pipeline/filmStore.ts (save-time refusal of newly introduced unsupported characters), backend/renderIr/emitSupport.ts, backend/renderIr/emit.ts, backend/renderIr/emitCards.ts, backend/renderIr/emitSerifFlow.ts, backend/renderIr/emitDistribution.ts, backend/renderIr/emitMatrixGrid.ts, backend/renderIr/emitVectorSpace.ts.
+ * File Description: Reads real Unicode glyph coverage directly from the shipped font files (`native/fonts/*.ttf`) by parsing their OpenType `cmap` tables (Format 4 and Format 12), with no hand-made ASCII allowlist. Provides one single list of every drawn text run in a film (`filmDrawnTextEntries`) shared by both fallback-font bundling (`filmNeedsFallbackFont`) and unsupported-character refusal (`filmUnsupportedTextReasons`, called by export and `filmWriteRules.ts`) so the two can never drift apart. Normalizes decomposed Unicode (NFD) to NFC before checking coverage.
+ * Inputs and outputs: a Film (and optional SVG sources) -> supported Unicode code points, the first unsupported character of a run, plain refusal messages naming the character and location, and whether the shipped fallback font must be bundled.
+ * Used by: backend/pipeline/filmWriteRules.ts (save-time refusal of newly introduced unsupported characters), backend/renderIr/emitSupport.ts, backend/renderIr/emit.ts, backend/renderIr/emitCards.ts, backend/renderIr/emitSerifFlow.ts, backend/renderIr/emitDistribution.ts, backend/renderIr/emitMatrixGrid.ts, backend/renderIr/emitVectorSpace.ts.
  */
 
 import fs from "node:fs";
@@ -374,17 +374,6 @@ export function filmUnsupportedTextReasons(
     }
   }
   return reasons;
-}
-
-/**
- * Returns only the authored unsupported-character refusals newly introduced by `nextFilm` compared to `previousFilm`.
- * This refuses new undrawable characters on save without locking an older saved film that already held one.
- */
-export function newUnsupportedTextReasons(nextFilm: Film, previousFilm: Film | null): string[] {
-  const nextReasons = filmUnsupportedTextReasons(nextFilm, { includeTranscript: false, drawnOnly: false });
-  if (nextReasons.length === 0 || !previousFilm) return nextReasons;
-  const existing = new Set(filmUnsupportedTextReasons(previousFilm, { includeTranscript: false, drawnOnly: false }));
-  return nextReasons.filter((reason) => !existing.has(reason));
 }
 
 /**

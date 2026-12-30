@@ -34,7 +34,7 @@ export function releaseChannel(root: string) {
   const label = stable ? `STABLE ${tag}` : "DEV";
   const description = stable ? `AIDEOS ${label} (commit ${commit})`
     : `AIDEOS DEV ${branch}@${commit}${dirty ? " + UNCOMMITTED CHANGES" : ""}${ahead ? ` (${ahead} commits ahead of stable)` : ""}`;
-  return { channel: stable ? "stable" : "dev", label, tag, commit, branch, dirty, ahead, description, root, port: stable ? 3002 : DEFAULT_STUDIO_PORT };
+  return { channel: stable ? "stable" : "dev", label, tag, commit, branch, dirty, ahead, description, root, port: DEFAULT_STUDIO_PORT };
 }
 
 /** The channel banner bin/aideos prints first on every call: green for stable, orange for dev, uncoloured under NO_COLOR. */
