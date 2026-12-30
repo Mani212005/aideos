@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { assertDiskHeadroom } from "../journeys/harness";
 import { renderNativeFrame } from "../journeys/nativeFrames";
 import { execFileSyncBounded } from "../proc";
 import { RENDER_IR_SCHEMAS } from "../renderIr/schema";
@@ -34,6 +35,7 @@ export function checkLegacy(dir: string) {
     fs.writeFileSync(irPath, JSON.stringify(doc));
     const loaded = parseRenderIr(fs.readFileSync(irPath, "utf8"));
     assert(loaded.ok, JSON.stringify(loaded));
+    assertDiskHeadroom([dir]);
     renderNativeFrame({ irPath, packageDir: dir }, "long", 0, out);
     const bytes = execFileSyncBounded("ffmpeg", [
       "-v", "error", "-i", out, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
