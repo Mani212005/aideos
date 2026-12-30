@@ -178,8 +178,8 @@ export function useBoothTakes({
         }
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
         onAttached?.(take.takeKind, data);
-        if (data.teamGoesOn) {
-          onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
+        if (data.teamGoesOn || data.teamStarted) {
+          onNotify("success", data.teamGoesOn ? `${filmName} speaks in your voice. The team goes on.` : `${filmName} speaks in your voice. Your team is making the film.`);
           return;
         }
         setInUse((prev) => ({ ...prev, [take.takeKind]: take }));

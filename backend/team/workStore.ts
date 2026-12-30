@@ -50,6 +50,7 @@ const workSchema = z.object({
     mark: z.string(),
   }).optional(),
   readyToExport: z.literal(true).optional(),
+  scriptAccepted: z.literal(true).optional(),
 });
 
 /** The folder with the copies that take a piece of work back. */
