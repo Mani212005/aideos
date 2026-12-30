@@ -120,6 +120,8 @@ export interface Work {
   check?: FilmCheck;
   /** True when the team is through with the film and only the owner's export is left. While it asks the owner, this means a plain yes ends the wish: answer { done: true }. */
   readyToExport?: true;
+  /** True when the owner already approved the script and voice for this wish, so the script job is skipped and script approval is never asked again. */
+  scriptAccepted?: true;
 }
 
 /** What the owner calls each job. */

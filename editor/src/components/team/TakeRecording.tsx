@@ -54,10 +54,12 @@ export interface TakeRecordingProps {
   /** Newest first, never empty. */
   takes: RecordedTake[];
   onRecordAgain: () => void;
+  /** Called once the recording was accepted so the Studio can show the Film page. */
+  onTaken?: () => void;
 }
 
 /** The recordings that wait, and the button that takes one. */
-export function TakeRecording({ filmId, takes, onRecordAgain }: TakeRecordingProps) {
+export function TakeRecording({ filmId, takes, onRecordAgain, onTaken }: TakeRecordingProps) {
   const [chosen, setChosen] = useState(takes[0].id);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -68,7 +70,11 @@ export function TakeRecording({ filmId, takes, onRecordAgain }: TakeRecordingPro
     setProblem(null);
     try {
       const taken = await takeRecording(filmId, take.id);
-      if (!taken.teamGoesOn) setProblem(taken.captions.message);
+      if (taken.teamGoesOn || (taken.captions.status !== "waiting" && !taken.linesToRecord?.length)) {
+        onTaken?.();
+      } else {
+        setProblem(taken.captions.message);
+      }
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
     } finally {

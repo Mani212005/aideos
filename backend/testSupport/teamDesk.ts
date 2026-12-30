@@ -13,6 +13,7 @@ import { handleMcpRequest } from "../agentRun/mcpRoute";
 import { AgentRunner } from "../agentRun/runner";
 import type { runSeat } from "../agentRun/seatRun";
 import { readBody, sendJson } from "../server/http";
+import { tryUseRecordedTake } from "../team/recordedAnswer";
 import { handleTeamRoute } from "../team/routes";
 import { TeamRunner, type TeamRunnerDeps } from "../team/teamRunner";
 import { TeamStore } from "../team/teamStore";
@@ -44,6 +45,7 @@ export async function teamDesk(t: test.TestContext, film: string, deps: Partial<
     refuseSeat: async () => null,
     busyWith: () => null,
     checkFilm: async () => ({ refused: "no film is drawn in this test" }),
+    useRecording: tryUseRecordedTake,
     prompt: (_film, work) => work.what,
     tmpDir: folder,
     changeWaitMs: 50,

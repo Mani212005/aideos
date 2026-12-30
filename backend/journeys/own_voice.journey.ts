@@ -184,6 +184,8 @@ journey("Own voice: after scenes were moved in the Studio, a whole new recording
     const { artwork, spoken } = contact(slug);
     assert.equal(artwork, spoken, "the arrival does not land on the spoken word");
 
+    // Wait for the live film_updated event from attach to reach the page via the shared SSE worker before clicking Undo.
+    await page.waitFor(`document.querySelector('header button[aria-label="Undo"]')?.title === "Undo"`, "the Studio to receive the new recording");
     await page.eval(`document.querySelector('header button[aria-label="Undo"]').click()`);
     await page.confirmUndo();
     await saved();

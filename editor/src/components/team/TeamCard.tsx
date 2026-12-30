@@ -132,7 +132,7 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
         // Words nobody has said yet are read on their own page; new ones for a spoken film stand in the conversation, each with its button.
         if (work.script?.takes) return (
           <Ask key={work.id} job="script" title="Your recording is here" text={work.result ?? work.question}>
-            <TakeRecording filmId={filmId} takes={work.script.takes} onRecordAgain={onRecord} />
+            <TakeRecording filmId={filmId} takes={work.script.takes} onRecordAgain={onRecord} onTaken={onWords} />
           </Ask>
         );
         // What the Lead last said or asked stands with the words.

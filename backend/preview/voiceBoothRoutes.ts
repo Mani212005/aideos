@@ -19,6 +19,7 @@ import { VoiceBoothTakeNotFoundError, attachVoiceBoothTake, hearTake, whatWasSai
 import { TAKE_ID } from "../audio/voiceBooth/boothTypes";
 import { isSafeId, readJsonBody, resolveInside, safeDecodeURIComponent } from "../studioRequest";
 import { teamRunner } from "../team/studioTeam";
+import type { TeamRunner } from "../team/teamRunner";
 import { resolvePackageDir } from "../videoPackageLoader";
 
 /** Shared Studio route helper callbacks injected from editor/vite.config.ts. */
@@ -27,6 +28,21 @@ export interface VoiceBoothRouteDeps {
   serveFile: (req: IncomingMessage, res: ServerResponse, filePath: string, contentType: string) => void;
   /** Replaces the local recogniser child; tests inject a stand-in. */
   recogniser?: BoothChild;
+  /** Replaces the shared team runner; tests inject a stand-in. */
+  team?: TeamRunner;
+}
+
+// Plain message and HTTP status for Voice Booth storage/attach failures (including disk full).
+function voiceBoothErrorReply(err: unknown, notFoundStatus = 404): { status: number; error: string } {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const message = err instanceof Error ? err.message : String(err);
+  if (code === "ENOSPC" || /\bENOSPC\b|no space left on device/i.test(message)) {
+    return { status: 507, error: "Your disk is full. Free up disk space, then try again." };
+  }
+  if (err instanceof VoiceBoothTakeNotFoundError || err instanceof VoiceBoothNarrationNotFoundError) {
+    return { status: notFoundStatus, error: message };
+  }
+  return { status: 400, error: message };
 }
 
 const MAX_AUDIO_JSON_BYTES = 48 * 1024 * 1024;
@@ -213,7 +229,8 @@ export function handleVoiceBoothRoute(
         hearTake(result, deps.recogniser);
       })
       .catch((err: unknown) => {
-        deps.sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        const reply = voiceBoothErrorReply(err);
+        deps.sendJson(res, reply.status, { error: reply.error });
       });
     return true;
   }
@@ -261,14 +278,22 @@ export function handleVoiceBoothRoute(
           return;
         }
         const attached = await attachVoiceBoothTake({ filmId: payload.filmId, takeId: payload.takeId, recogniser: deps.recogniser, ...(typeof payload.script === "string" ? { readScript: payload.script } : {}), asSpoken: payload.asSpoken === true });
-        const goesOn = payload.asSpoken === true && teamRunner().recorded(payload.filmId);
-        if (!goesOn) teamRunner().reconsider(payload.filmId);
-        deps.sendJson(res, 200, { ...attached, ...(goesOn ? { teamGoesOn: true } : {}) });
+        const runner = deps.team ?? teamRunner();
+        const readyForTeam = payload.asSpoken === true && attached.captions.status !== "waiting" && !attached.linesToRecord?.length;
+        const team = readyForTeam
+          ? await runner.startWithAcceptedVoice(payload.filmId, attached.takeKind)
+          : { started: false, continued: false };
+        if (!team.continued && !team.started) runner.reconsider(payload.filmId);
+        deps.sendJson(res, 200, {
+          ...attached,
+          ...(team.continued ? { teamGoesOn: true } : {}),
+          ...(team.started ? { teamStarted: true } : {}),
+          ...(team.refused ? { teamRefused: team.refused } : {}),
+        });
       })
       .catch((err: unknown) => {
-        deps.sendJson(res, err instanceof VoiceBoothTakeNotFoundError ? 404 : 400, {
-          error: err instanceof Error ? err.message : String(err),
-        });
+        const reply = voiceBoothErrorReply(err);
+        deps.sendJson(res, reply.status, { error: reply.error });
       });
     return true;
   }

@@ -96,6 +96,8 @@ export interface FilmProject {
   takeTheirs: () => void;
   /** Says which chat message the film updates that arrive now belong to; null when they are nobody's. */
   setChatEdit: (edit: ChatEdit | null) => void;
+  /** Marks incoming server updates for the next `durationMs` as caused by the owner's own Studio action so no "Live update" toast covers the screen. */
+  markOwnUpdate: (durationMs?: number) => void;
   notify: (tone: NoteTone, text: string, options?: NotifyOptions) => number;
   updateToast: (id: number, patch: Partial<Omit<ToastMessage, "id">>) => void;
   dismissToast: (id: number) => void;
@@ -109,7 +111,7 @@ export function useFilmProject(
   onActiveFilmRemoved?: (deletedId: string, replacement: Film | null) => void,
 ): FilmProject {
   const { toasts, notify, updateToast, dismissToast } = useToasts();
-  const { history, historyRef, film, filmRef, undoing, writeHistory, pushHistory, applyRemoteFilm, setChatEdit } = useFilmHistory(initialFilm, notify);
+  const { history, historyRef, film, filmRef, undoing, writeHistory, pushHistory, applyRemoteFilm, setChatEdit, markOwnUpdate } = useFilmHistory(initialFilm, notify);
   const [auxState, setAuxState] = useState<{ reelFilm: Film | null; longOwnVoice: boolean }>({ reelFilm: null, longOwnVoice: false });
   const [filmListVersion, setFilmListVersion] = useState(0);
 
@@ -271,6 +273,7 @@ export function useFilmProject(
 
   const refreshFilm = useCallback(async () => {
     const id = filmRef.current.id;
+    markOwnUpdate(4000);
     try {
       const remote = await fetchFilm(id);
       if (!remote || filmRef.current.id !== id) return;
@@ -283,7 +286,7 @@ export function useFilmProject(
     } catch (error) {
       console.warn(`[Studio] Could not refresh ${id}`, error);
     }
-  }, [dispatchSync, filmRef]);
+  }, [dispatchSync, filmRef, markOwnUpdate]);
 
   const timeline = useMemo(() => {
     try {
@@ -344,6 +347,7 @@ export function useFilmProject(
     keepMine,
     takeTheirs,
     setChatEdit,
+    markOwnUpdate,
     notify,
     updateToast,
     dismissToast,

@@ -67,6 +67,7 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "layer_stacks.journey.ts": 13,
   "scale_bars.journey.ts": 13,
   "voice_booth_keep_narration.journey.ts": 13,
+  "seamless_film_processing.journey.ts": 12, // measured ~10 s on laptop, ~12 s on GitHub runner.
   "j15_legacy_sfx_preview.journey.ts": 11,
   "studio_examples.journey.ts": 10,
   "text_cards.journey.ts": 10,

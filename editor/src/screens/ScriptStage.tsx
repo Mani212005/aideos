@@ -5,6 +5,7 @@
  */
 
 import type { Film } from "../../../src/dl/schema";
+import type { VoiceBoothAttachResult } from "../../../backend/audio/voiceBooth/boothTypes";
 import { PaperPage } from "../components/paper/PaperPage";
 import type { PaperScriptUndo, ScriptShape } from "../components/paper/usePaperScripts";
 
@@ -18,6 +19,8 @@ export interface ScriptStageProps {
   commit: (next: Film, label: string) => void;
   onRefreshFilm: () => Promise<void>;
   onGoToCut: () => void;
+  onBeforeAttach?: () => void;
+  onAttachNotice?: (result: VoiceBoothAttachResult) => void;
   onSelectFormat: (format: "long" | "reel") => void;
   /** Who would design the scenes; null when nobody is connected. */
   designer: string | null;
@@ -38,6 +41,8 @@ export function ScriptStage({
   commit,
   onRefreshFilm,
   onGoToCut,
+  onBeforeAttach,
+  onAttachNotice,
   onSelectFormat,
   designer,
   onAskForDesign,
@@ -57,6 +62,8 @@ export function ScriptStage({
         onUpdateFilm={(next) => commit(next, "Update script")}
         onRefreshFilm={onRefreshFilm}
         onGoToCut={onGoToCut}
+        onBeforeAttach={onBeforeAttach}
+        onAttachNotice={onAttachNotice}
         onSelectFormat={onSelectFormat}
         onAskForDesign={onAskForDesign}
         onNotify={onNotify}

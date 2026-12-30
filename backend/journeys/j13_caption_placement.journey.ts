@@ -236,7 +236,7 @@ journey(
       await page.goto(`${server.url}#cut`);
       await page.reload();
       await page.waitFor(
-        `/no voiceover yet/i.test(document.body.innerText)`,
+        `document.querySelector('[data-testid="missing-format-voice"]') && /record your voice/i.test(document.body.innerText) && !document.querySelector('[data-film-preview]')`,
         "empty Edit stage",
       );
       // Open the film with a voice from the Films home: the film itself opens, with its own address.

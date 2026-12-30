@@ -71,12 +71,13 @@ interface BoothTakeOptions {
   activeDeck: TeleprompterLine[];
   roomNoiseMode: "quiet" | "busy";
   onTakeReady?: (take: ProcessedTake) => void;
+  onBeforeAttach?: () => void;
   onAttached?: (takeKind: "long" | "short", result: VoiceBoothAttachResult) => void;
   onNotify: (tone: "success" | "warn" | "danger" | "info", message: string) => void;
 }
 
 export function useBoothTakes({
-  filmId, filmName, longReadScript, shortReadScript, activeDeck, roomNoiseMode, onTakeReady, onAttached, onNotify,
+  filmId, filmName, longReadScript, shortReadScript, activeDeck, roomNoiseMode, onTakeReady, onBeforeAttach, onAttached, onNotify,
 }: BoothTakeOptions) {
   const [processing, setProcessing] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
@@ -159,6 +160,7 @@ export function useBoothTakes({
   const attachTake = useCallback(
     async (take: ProcessedTake) => {
       setAttachingTakeId(take.takeId);
+      onBeforeAttach?.();
       try {
         const readScript = take.takeKind === "short" ? shortReadScript : longReadScript;
         const data = await takeRecording(
@@ -177,32 +179,18 @@ export function useBoothTakes({
           return;
         }
         setAttachedByTake((prev) => ({ ...prev, [take.takeId]: data }));
-        onAttached?.(take.takeKind, data);
-        if (data.teamGoesOn) {
-          onNotify("success", `${filmName} speaks in your voice. The team goes on.`);
-          return;
+        if (!data.teamGoesOn && !data.teamStarted) {
+          setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
         }
-        setInUse((prev) => ({ ...prev, [take.takeKind]: take }));
-        const timed = data.captions.status === "retimed" || data.captions.status === "kept";
-        onNotify(
-          timed ? "success" : "warn",
-          data.captions.status === "retimed"
-            ? take.takeKind === "short"
-              ? `${filmName}'s Short now speaks in your recording and is ready to preview and export.`
-              : `${filmName} now speaks in your recording and is timed to it.`
-            : data.captions.status === "kept"
-            ? `${filmName} now uses the cleaned narration. Its timing is unchanged, so captions still match.`
-            : data.captions.status === "saved"
-              ? `${filmName} now uses this take. Word timings saved; re-time or rebuild the film so its captions match.`
-              : `${filmName} now uses this take. Captions are out of date.`,
-        );
+        // Studio goes straight to the Film page which displays the real status itself; do not cover it with a toast.
+        onAttached?.(take.takeKind, data);
       } catch (err) {
         onNotify("danger", err instanceof Error ? err.message : "Could not attach the take.");
       } finally {
         setAttachingTakeId(null);
       }
     },
-    [filmId, filmName, onAttached, onNotify, longReadScript, shortReadScript],
+    [filmId, filmName, onAttached, onBeforeAttach, onNotify, longReadScript, shortReadScript],
   );
 
   return {
