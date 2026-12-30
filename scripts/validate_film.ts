@@ -51,7 +51,7 @@ async function loadRawFilm(arg: string | undefined): Promise<{ raw: unknown; sou
     try {
       return { raw: JSON.parse(fs.readFileSync(target, "utf8")), source: target };
     } catch (err) {
-      throw new Error(`could not parse JSON from ${target}: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`could not parse JSON from ${target}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
   }
   const loaded = (await import(pathToFileURL(target).href)) as Record<string, unknown>;

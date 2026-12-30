@@ -168,7 +168,7 @@ export async function authorDeviceData(requests: DeviceRequest[], caller: Device
   const wanted = requests.map((r) => ({ ...r, kinds: r.kinds.filter((k) => AUTHORED_DEVICES.includes(k)) })).filter((r) => r.kinds.length);
   if (!wanted.length) return { blocks, refusals };
 
-  let reply: Record<string, Record<string, unknown>> | null = null;
+  let reply: Record<string, Record<string, unknown>> | null;
   try {
     reply = parseReply(await caller(renderDevicePrompt(wanted), SYSTEM));
   } catch (err) {

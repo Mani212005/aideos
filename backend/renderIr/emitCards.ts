@@ -233,8 +233,8 @@ const DIVIDER_MAX_WIDTH = 560;
  */
 export function simpleBlockLayout(ctx: CardsCtx, block: SimpleBlock, availableW: number): SimpleLayout {
   const g = ctx.layout.grid;
-  let width = 0;
-  let height = 0;
+  let width: number;
+  let height: number;
   if (block.c === "Kicker" || block.c === "IconLabel") ({ width, height } = rowLayout(ctx, block));
   else if (block.c === "Divider") {
     width = Math.min(availableW, ctx.layout.px(DIVIDER_MAX_WIDTH));

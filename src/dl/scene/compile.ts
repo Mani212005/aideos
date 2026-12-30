@@ -149,7 +149,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
       assetElementStates.set(asset.assetId, compiledTimeline.frames);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      throw new Error(`SCENE_ANIMATION_COMPILE_FAILED: asset "${asset.assetId}": ${detail}`);
+      throw new Error(`SCENE_ANIMATION_COMPILE_FAILED: asset "${asset.assetId}": ${detail}`, { cause: err });
     }
   }
 
