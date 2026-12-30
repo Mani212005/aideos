@@ -103,18 +103,28 @@ await sleep(2800);
 await evalJs(`document.querySelector('[data-testid="settings-ear-check-switch"]').click()`);
 await sleep(2800);
 
-// 4. Close Studio Settings and open the existing Script page.
-await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
-await sleep(1000);
-await evalJs(`[...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Script')?.click()`);
+// 4. Close Studio Settings via its Back button, open hello-scene if on Films home, then open the existing Script page.
+await evalJs(`document.querySelector('[data-testid="studio-settings"] button')?.click()`);
+await sleep(800);
+await evalJs(`
+  const hasTabs = Boolean(document.querySelector('[aria-label="Pages of this film"]'));
+  if (!hasTabs) {
+    const filmBtn = document.querySelector('button[title="hello-scene"]')
+      || [...document.querySelectorAll('button')].find((b) => /hello-scene|hello/i.test(b.textContent || ''));
+    filmBtn?.click();
+  }
+`);
+await waitFor('[aria-label="Pages of this film"]');
+await sleep(700);
+await evalJs(`[...document.querySelectorAll('[aria-label="Pages of this film"] button')].find((b) => b.textContent?.trim() === 'Script')?.click()`);
 await waitFor('[data-testid="pp-settings-btn"]');
-await sleep(1800);
+await sleep(1600);
 
 // 5. Open Paper Settings popover -> show Ear-check on cuts synced ON, then turn it back OFF.
 await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
 await waitFor('[data-testid="pp-ear-check-switch"]');
-await sleep(2800);
+await sleep(2500);
 await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
-await sleep(2600);
+await sleep(2500);
 ws.close();
 EOF
