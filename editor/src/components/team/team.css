@@ -4,6 +4,7 @@
  * Used by: editor/src/components/Goldfish.tsx, editor/src/components/team/TeamCard.tsx.
  */
 
+@layer components {
 [data-job] .goldfish-swim, img[data-job] { filter: hue-rotate(var(--fish-turn, 0deg)) saturate(var(--fish-full, 1)); }
 [data-job="script"] { --fish-turn: 185deg; --fish-full: 0.8; }
 [data-job="pictures"] { --fish-turn: 300deg; }
@@ -20,3 +21,4 @@
 .team-fish[data-state="waiting"] { opacity: 0.5; }
 .team-fish[data-state="waiting"] *, .team-fish[data-state="stopped"] *, .team-fish[data-state="failed"] * { animation-play-state: paused; }
 .team-badge { position: absolute; right: -5px; top: -5px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--nb-paper-2); color: var(--nb-pin-ink); }
+}

@@ -55,7 +55,7 @@ export function TeamFrame({ title, about, children, small = false, aside, next, 
         aria-modal="true"
         aria-label={title}
         onKeyDown={(event) => { if (event.key === "Escape") onClose?.(); onTab(event); }}
-        className={cn("relative flex w-full flex-col rounded-lg border border-line bg-paper-2 text-ink outline-none", small ? "max-w-[420px]" : "max-w-[640px]")}
+        className={cn("relative flex w-full flex-col rounded-lg border border-line bg-paper-2 text-ink outline-hidden", small ? "max-w-[420px]" : "max-w-[640px]")}
       >
         {about === undefined ? null : <header className="flex shrink-0 items-start gap-4 px-6 pb-4 pt-6 max-sm:px-4">
           <div className="min-w-0 flex-1">

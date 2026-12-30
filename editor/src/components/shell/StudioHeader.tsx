@@ -146,7 +146,7 @@ export function StudioHeader({
           items={(Object.keys(FORMATS) as Format[]).map((one) => ({ value: one, ...SHAPES[one], title: `${FORMATS[one].width} by ${FORMATS[one].height}` }))} />
       ) : null}
 
-      <div tabIndex={-1} className="flex items-center justify-end gap-0.5 outline-none max-sm:ml-auto max-sm:flex-wrap sm:flex-1 sm:gap-1">
+      <div tabIndex={-1} className="flex items-center justify-end gap-0.5 outline-hidden max-sm:ml-auto max-sm:flex-wrap sm:flex-1 sm:gap-1">
         {talk ? (
           <Button size="md" tone="ghost" className="px-2.5" onClick={talk.onOpen} title={talk.title}>
             <MessageSquare aria-hidden className="h-4 w-4 max-sm:hidden" />

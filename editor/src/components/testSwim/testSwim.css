@@ -4,6 +4,7 @@
  * Used by: editor/src/components/testSwim/TestSwimOverlay.tsx, editor/src/components/settings/StudioSettings.tsx.
  */
 
+@layer components {
 .ts-veil {
   position: absolute;
   inset: 0;
@@ -394,4 +395,5 @@
   .ts-film-box.wide {
     max-width: 260px;
   }
+}
 }

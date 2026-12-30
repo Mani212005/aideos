@@ -110,7 +110,7 @@ export function WordsPage({ film, script, chatOpen, onYes, onRecord }: WordsPage
             <li key={id} className="grid grid-cols-[28px_minmax(0,1fr)] rounded-lg px-3 py-1 focus-within:bg-sunken">
               <span className="pt-2.5 font-sans text-xs tabular-nums text-ink-soft">{index + 1}</span>
               <textarea rows={1} aria-label={`Line ${index + 1}`} value={narration} readOnly={doing !== null} onChange={(event) => write(id, event.target.value)} onBlur={() => void save().catch((error: Error) => setProblem(error.message))}
-                className="min-h-10 w-full resize-none bg-transparent px-1 py-1.5 font-brand text-lg leading-snug text-ink outline-none [field-sizing:content]" />
+                className="min-h-10 w-full resize-none bg-transparent px-1 py-1.5 font-brand text-lg leading-snug text-ink outline-hidden [field-sizing:content]" />
             </li>
           ))}
         </ol>

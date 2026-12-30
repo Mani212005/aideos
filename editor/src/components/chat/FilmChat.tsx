@@ -140,7 +140,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
 
       {message.spoken && !working ? <SpokenLine spoken={message.spoken} busy={busy} onSay={onSay} onLeave={onLeave} onRecord={onRecord} onSee={onSee} /> : null}
       {change ? (
-        <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-none">
+        <div data-testid="chat-change" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 pl-3 outline-hidden">
           <div className="min-w-0 flex-1">
             <p className={cn("font-sans text-sm font-semibold", change.undone && "text-ink-soft line-through")}>{change.title}</p>
             <p className="font-sans text-xs text-ink-soft">{change.undone ? "Undone. The film is as it was before." : `Changed, ${formatTimecode(change.fromSec)} to ${formatTimecode(change.toSec)}`}</p>

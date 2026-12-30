@@ -1,22 +1,11 @@
 /**
  * File Description: Tailwind theme for the Aideos editor chrome.
- * Inputs and outputs: token definitions and content paths -> Tailwind CSS utility configuration.
+ * Inputs and outputs: token definitions -> Tailwind CSS utility configuration.
  * Used by: PostCSS and Tailwind build process.
  */
 
-// Support Tailwind opacity modifiers on CSS variables, including status tints such as bg-warn/10.
-function role(name) {
-  return ({ opacityValue }) => opacityValue === undefined
-    ? `var(--nb-${name})`
-    : `color-mix(in srgb, var(--nb-${name}) calc(${opacityValue} * 100%), transparent)`;
-}
-
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: {
-    relative: true,
-    files: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
-  },
   theme: {
     fontSize: {
       xs: ["var(--nb-text-xs)", { lineHeight: "1.4" }],
@@ -50,20 +39,20 @@ export default {
         /* The one border colour */
         line: "var(--nb-line)",
         /* The one accent, and the role colours */
-        primary: role("select"),
+        primary: "var(--nb-select)",
         "primary-ink": "var(--nb-primary-ink)",
-        select: role("select"),
+        select: "var(--nb-select)",
         "select-ink": "var(--nb-select-ink)",
         "select-tint": "var(--nb-select-tint)",
         "select-text": "var(--nb-select-text)",
         "danger-text": "var(--nb-danger-text)",
-        success: role("success"),
-        danger: role("danger"),
-        warn: role("warn"),
-        info: role("info"),
+        success: "var(--nb-success)",
+        danger: "var(--nb-danger)",
+        warn: "var(--nb-warn)",
+        info: "var(--nb-info)",
         /* The moment on screen, and a part being marked */
-        now: role("now"),
-        marking: role("marking"),
+        now: "var(--nb-now)",
+        marking: "var(--nb-marking)",
         /* A numbered comment on a picture */
         pin: "var(--nb-pin)",
         "pin-done": "var(--nb-pin-done)",
@@ -73,12 +62,12 @@ export default {
         "clip-anim": "var(--nb-clip-anim)",
         "clip-video": "var(--nb-clip-video)",
         "clip-audio": "var(--nb-clip-audio)",
-        "clip-text": "var(--nb-clip-text)",
+        "timeline-text": "var(--nb-clip-text)",
         "clip-subtitle": "var(--nb-clip-subtitle)",
         "clip-image": "var(--nb-clip-image)",
       },
       // Solid primary controls keep terracotta even when their thin edges need the lighter accent.
-      backgroundColor: { primary: role("primary") },
+      backgroundColor: { primary: "var(--nb-primary)" },
       fontFamily: {
         sans: "var(--nb-font-sans)",
         title: "var(--nb-font-title)",

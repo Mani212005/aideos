@@ -99,7 +99,7 @@ export function CinemaTextTab({
                 onDraftChange={onDraftCaptionChange}
                 onCommitCaption={onCommitCaption}
                 className={cn(
-                  "w-full rounded-[5px] border bg-paper-2 px-2 py-1.5 font-sans text-[12.5px] text-ink focus:border-select focus:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+                  "w-full rounded-[5px] border bg-paper-2 px-2 py-1.5 font-sans text-[12.5px] text-ink focus:border-select focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60",
                   isCurrent ? "border-select/60" : "border-line",
                 )}
               />

@@ -330,8 +330,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           </Button>
           <div className="flex items-baseline gap-1 border border-line bg-paper-3 px-2 py-1 font-mono text-xs font-semibold tabular-nums text-ink">
             <span>{formatFrameTimecode(playheadSec, fps)}</span>
-            <span className="text-ink-mute max-[1500px]:hidden">/</span>
-            <span className="text-ink-soft max-[1500px]:hidden">
+            <span className="text-ink-mute max-[93.75rem]:hidden">/</span>
+            <span className="text-ink-soft max-[93.75rem]:hidden">
               {formatFrameTimecode(timelineSec - RUNWAY_SEC, fps)}
             </span>
           </div>
@@ -349,7 +349,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Select and move clips (V)"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
-            <span className="max-[1500px]:sr-only">Select</span>
+            <span className="max-[93.75rem]:sr-only">Select</span>
           </Button>
           <Button
             size="sm"
@@ -360,7 +360,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Razor: click a clip to cut it there (C)"
           >
             <Scissors className="h-3.5 w-3.5" />
-            <span className="max-[1500px]:sr-only">Razor</span>
+            <span className="max-[93.75rem]:sr-only">Razor</span>
           </Button>
           <Button
             size="sm"
@@ -371,7 +371,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Snap to clip edges, the playhead and the grid (N, hold Alt to bypass)"
           >
             <Magnet className="h-3.5 w-3.5" />
-            <span className="max-[1500px]:sr-only">Snap</span>
+            <span className="max-[93.75rem]:sr-only">Snap</span>
           </Button>
           <Button
             size="sm"
@@ -382,7 +382,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Ripple mode: auto-close gaps when trimming or deleting clips (R)"
           >
             <ChevronsLeftRight className="h-3.5 w-3.5" />
-            <span className="max-[1500px]:sr-only">Ripple</span>
+            <span className="max-[93.75rem]:sr-only">Ripple</span>
           </Button>
         </ToolbarGroup>
 
@@ -428,7 +428,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             title="Add a new timeline lane"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span className="max-[1500px]:sr-only">Lane</span>
+            <span className="max-[93.75rem]:sr-only">Lane</span>
           </Button>
           <ToolbarDivider />
           <Button
@@ -455,7 +455,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           >
             <Maximize2 className="h-3.5 w-3.5" />
           </Button>
-          <Badge tone="quiet" className="font-mono max-[1500px]:hidden" title="Timeline zoom">
+          <Badge tone="quiet" className="font-mono max-[93.75rem]:hidden" title="Timeline zoom">
             {pxPerSec.toFixed(0)} px/s
           </Badge>
           <Button size="sm" tone="select" active aria-pressed onClick={onDone} title="Back to the calm timeline">

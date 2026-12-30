@@ -184,7 +184,7 @@ export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, play
       <div className="flex min-h-12 shrink-0 items-center gap-2">
         {comments ? (
           <Button size="md" tone={marking ? "danger" : "default"} className={cn("px-3", marking && "border-marking bg-marking text-pin-ink")} aria-keyshortcuts="Shift+Space" title={marking ? "Stop here and write what should change (Space)" : "Play the film and mark a part of it (Shift+Space)"} onClick={marking ? comments.stopMarking : comments.startMarking}>
-            <span aria-hidden className={cn("h-2.5 w-2.5", marking ? "rounded-sm bg-pin-ink" : "rounded-full bg-marking")} />
+            <span aria-hidden className={cn("h-2.5 w-2.5", marking ? "rounded-xs bg-pin-ink" : "rounded-full bg-marking")} />
             {marking ? "Stop and comment" : "Mark a part"}
             <kbd className={cn("rounded-md px-1.5 py-0.5 font-sans text-xs font-normal max-lg:hidden", marking ? "bg-pin-ink/20" : "bg-sunken text-ink-soft")}>{marking ? "Space" : "Shift Space"}</kbd>
           </Button>
