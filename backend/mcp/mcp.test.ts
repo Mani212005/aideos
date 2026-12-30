@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { runFixtureProduction as runProduction } from "../testSupport/fixtureProduction";
 import type { ProductionRequest } from "../pipeline/types";
-import { removeFilmPackage } from "../testSupport/writeFixtureFilm";
+import { readFilm } from "../pipeline/filmStore";
+import { removeFilmPackage, writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 
 test("MCP look tools expose an executable look-first contract and produce defaults to inline", async () => {
   await withMcpClient({}, async (client) => {
@@ -172,4 +173,53 @@ test("MCP edits the film's caption size in one step", async () => {
     assert.equal(JSON.parse(toolText(result)).applied, true);
     assert.equal((await context()).captionSize, "large");
   });
+});
+
+test("MCP set_theme refuses drawn, Cinema, and footage films without writing", async () => {
+  const base = readFilm("node-graph-paper");
+  assert.ok(base);
+  const stamp = Date.now().toString(36);
+  const cinemaSlug = `mcp-set-theme-cinema-${stamp}`;
+  const footageSlug = `mcp-set-theme-footage-${stamp}`;
+  const drawnSlug = "speculative-decoding-designed";
+  writeFixtureFilm(cinemaSlug, { ...base, id: cinemaSlug, production: { ...base.production, direction: "cinema" } });
+  writeFixtureFilm(footageSlug, {
+    ...base,
+    id: footageSlug,
+    shots: [{
+      ...base.shots[0],
+      dur: 10,
+      blocks: [{ c: "AnalogyInset" as const, src: "media/clip.mp4", caption: "Clip", fullScreenHero: true as const }],
+    }],
+  });
+  try {
+    await withMcpClient({}, async (client) => {
+      const checks: Array<{ slug: string; match: RegExp }> = [
+        { slug: drawnSlug, match: /own drawings.*design\/design\.json|visuals\/\*\.svg/i },
+        { slug: cinemaSlug, match: /manifest.*cinema\/manifest\.json/i },
+        { slug: footageSlug, match: /footage clips/i },
+      ];
+      for (const { slug, match } of checks) {
+        const filmFile = path.join(TEST_VIDEOS_DIR, slug, "film.json");
+        const beforeBytes = fs.readFileSync(filmFile, "utf8");
+        const { rev } = JSON.parse(toolText(await client.callTool({ name: "aideos_edit_context", arguments: { slug } }))) as { rev: string };
+        const res = JSON.parse(toolText(await client.callTool({
+          name: "aideos_edit_film",
+          arguments: {
+            slug,
+            rev,
+            request: "Make background paper",
+            plan: "Switch background preset.",
+            ops: [{ op: "set_theme", partialTheme: { background: "paper-white" } }],
+          },
+        }))) as { applied: boolean; problems?: string[]; error?: string };
+        assert.equal(res.applied, false, `expected set_theme to be refused for ${slug}`);
+        assert.ok((res.problems ?? []).some((p) => match.test(p)), `unexpected problems for ${slug}: ${JSON.stringify(res)}`);
+        assert.equal(fs.readFileSync(filmFile, "utf8"), beforeBytes, `expected film.json unchanged for ${slug}`);
+      }
+    });
+  } finally {
+    removeFilmPackage(cinemaSlug);
+    removeFilmPackage(footageSlug);
+  }
 });

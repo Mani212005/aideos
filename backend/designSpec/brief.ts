@@ -53,7 +53,7 @@ function colourLine(film: Film): string {
       : `- Colours in SVG and cards: any colour is allowed in SVG artwork (cards and chrome use \`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
   }
   if (!chosen) return `- Colours in SVG and cards: ${greys}, any other grey, and one accent (\`${filmAccent(film)}\` unless you set \`accent\`). Pictures may have any colour.`;
-  return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Only the owner changes it, in the Look lens of the editor. Pictures may have any colour.`;
+  return `- Colours in SVG and cards: ${greys}, any other grey, and the accent \`${chosen.accent}\` the owner chose with the theme "${boundThemeName(chosen.background)}": the build fails any other chromatic colour. Change it only when the owner asks in chat. Pictures may have any colour.`;
 }
 
 // What the export asks of the ground of this film.

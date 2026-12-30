@@ -148,3 +148,18 @@ test("validator: rejects empty edit program", () => {
   assert.equal(result.valid, false);
   assert.ok(result.errors.some((e) => e.includes("empty")));
 });
+
+test("validator: refuses set_theme on drawn, Cinema, and footage films with what to change instead", () => {
+  const film = createLinkedFixture();
+  const cases = [
+    { source: "drawn" as const, expected: /own drawings.*design\/design\.json|visuals\/\*\.svg/i },
+    { source: "cinema" as const, expected: /manifest.*cinema\/manifest\.json/i },
+    { source: "footage" as const, expected: /footage clips/i },
+  ];
+  for (const { source, expected } of cases) {
+    const context = buildEditContext(film, [], [], [], { fps: 30, durationSec: 10, backgroundSource: source });
+    const result = validateEditProgram([{ op: "set_theme", partialTheme: { background: "paper-white" } }], context);
+    assert.equal(result.valid, false, `expected set_theme to be refused on ${source} film`);
+    assert.ok(result.errors.some((e) => expected.test(e)), `unexpected error for ${source}: ${result.errors.join("; ")}`);
+  }
+});

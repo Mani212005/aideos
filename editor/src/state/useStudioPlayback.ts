@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Film } from "../../../src/dl/schema";
 import { deliveryTimeline } from "../../../src/dl/delivery";
 import type { Stage } from "../components/shell/StudioPath";
-import { describeSelection, sceneAt, sceneStart } from "../components/chat/filmWords";
+import { describeSelection, sceneAt } from "../components/chat/filmWords";
 import type { Format } from "../formats";
 import { usePreviewController } from "../preview/previewController";
 
@@ -65,17 +65,6 @@ export function useStudioPlayback({ film, reelFilm, longReady, shortReady, durat
     [deliveredFrames, preview],
   );
 
-  /** Moves the playhead to the start of a scene. */
-  const showScene = useCallback(
-    (shotId: string) => {
-      const start = sceneStart(film, shotId);
-      if (start !== null) seekFrame(start);
-      // What was chosen on the timeline is not what is spoken about any more.
-      setSelectedClipIds([]);
-    },
-    [film, seekFrame],
-  );
-
   // Keep the shell's frame and playing state in step with the preview's playhead.
   useEffect(() => {
     const offs = [
@@ -115,7 +104,6 @@ export function useStudioPlayback({ film, reelFilm, longReady, shortReady, durat
     preview,
     deliveredFrames,
     seekFrame,
-    showScene,
     lookAt,
     watchFrom,
     scene,

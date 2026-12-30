@@ -20,7 +20,7 @@ import { YouTubePanel } from "../components/YouTubePanel";
 import { Button, Note, Panel, PanelBody, PanelHeader, Skeleton, SkeletonRows, cn } from "../components/ui";
 
 /** The lens a fix item opens. */
-export type CheckTarget = "script" | "look" | "cut";
+export type CheckTarget = "script" | "cut";
 
 export interface CheckStageProps {
   /** The open film, as the shots and the voice are read from it. */
@@ -126,7 +126,7 @@ export function CheckStage({ film, renderFilm, format, formatReady, durationInFr
         text: footageText(waiting.length),
         blocks: true,
         detail: waiting.join(", "),
-        go: { target: "look", label: "Look" },
+        go: { target: "cut", label: "Film" },
       });
     }
     if (!hasVisibleVisuals)

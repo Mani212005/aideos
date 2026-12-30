@@ -232,20 +232,6 @@ async function tryServerModel(
   return lastFailure;
 }
 
-/**
- * Applies one design change with the server model (the fallback when no coding agent is connected).
- * Returns the passing build, or null when the model could not produce one.
- */
-export async function designWithServerModel(
-  filmId: string,
-  instruction: string,
-  caller: DesignLlmCaller,
-  onProgress?: (message: string) => void,
-): Promise<DesignBuildStatus | null> {
-  const status = await tryServerModel(filmId, caller, { onProgress }, instruction);
-  return status.state === "passed" ? status : null;
-}
-
 /** The server text caller for a film: its own agent session, else the explicit generation override. */
 export async function serverDesignCaller(filmId?: string): Promise<DesignLlmCaller | null> {
   return generationCallerOrNull(filmId);

@@ -1,5 +1,5 @@
 /**
- * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `4`).
+ * File Description: Global Studio keyboard shortcuts (save, undo, and stage switching with `[`, `]`, and `1` to `3`).
  * Inputs and outputs: active stage, loading/access guards, save and undo callbacks -> window keydown listener.
  * Used by: editor/src/App.tsx.
  */
@@ -62,9 +62,12 @@ export function useStudioShortcuts({
         setStage(STAGES[Math.max(0, next)]);
         return;
       }
-      if (/^[1-4]$/.test(e.key)) {
-        e.preventDefault();
-        setStage(STAGES[Number(e.key) - 1]);
+      if (/^[1-9]$/.test(e.key)) {
+        const index = Number(e.key) - 1;
+        if (index < STAGES.length) {
+          e.preventDefault();
+          setStage(STAGES[index]);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);

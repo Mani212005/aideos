@@ -1,5 +1,5 @@
 /**
- * File Description: The Studio. One page for a film: the conversation about it at the left, the film and its timeline at the right; the script, the look and the check open in the place of the film, beside the same conversation. It keeps the project, the undo stack, the timeline and the playback from page to page.
+ * File Description: The Studio. One page for a film: the conversation about it at the left, the film and its timeline at the right; the script and the check open in the place of the film, beside the same conversation. It keeps the project, the undo stack, the timeline and the playback from page to page.
  * Inputs and outputs: application props and state -> the start page with the films, or one film.
  * Used by: editor/src/main.tsx.
  */
@@ -25,7 +25,6 @@ import { FilmChat } from "./components/chat/FilmChat";
 import { formatTimecode } from "./utils/time";
 import { ScriptStage } from "./screens/ScriptStage";
 import type { PaperScriptUndo } from "./components/paper/usePaperScripts";
-import { LookStage } from "./screens/LookStage";
 import { EditStage } from "./screens/EditStage";
 import { CheckStage } from "./screens/CheckStage";
 import { useExportJob } from "./state/useExportJob";
@@ -36,7 +35,6 @@ import { useStudioPlayback } from "./state/useStudioPlayback";
 import { useStudioShortcuts } from "./state/useStudioShortcuts";
 import { WordsPage } from "./components/team/WordsPage";
 import type { ExportJobSnapshot } from "../../backend/exportJobTypes";
-import { previewAccent, withAccent } from "../../src/projectTheme";
 
 /**
  * The project list comes from the dev server at runtime. The editor deliberately does not import
@@ -130,7 +128,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const {
     shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
     currentFrame, isPlaying, preview, deliveredFrames,
-    seekFrame, showScene, lookAt, watchFrom, scene, selection, atSec,
+    seekFrame, lookAt, watchFrom, scene, selection, atSec,
   } = useStudioPlayback({
     film,
     reelFilm: hasOwnShort ? project.reelFilm : null,
@@ -144,16 +142,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const activeFormatReady = format === "long" ? longReady : shortReady;
   const otherFormatReady = format === "long" ? shortReady : longReady;
   const activeRenderFilm = format === "reel" && hasOwnShort ? project.reelFilm! : timelineApi.renderFilm;
-
-  const accent = previewAccent(film);
-
-  /** Change the accent colour on the film itself rather than holding a parallel copy in the shell. */
-  const setAccent = useCallback(
-    (next: string) => {
-      commit(withAccent(film, next), "Change accent colour");
-    },
-    [commit, film],
-  );
 
   const studioMakers = useStudioMakers({
     film,
@@ -319,17 +307,6 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         }}
                         onNotify={notify}
                         onUndoHandle={setScriptUndo}
-                      />
-                    )}
-                    {stage === "look" && (
-                      <LookStage
-                        film={film}
-                        commit={commit}
-                        accent={accent}
-                        onAccentChange={setAccent}
-                        firstScene={scene}
-                        onShowScene={showScene}
-                        pictureVersion={`${project.lastSavedAt ?? 0} ${pictureVersion}`}
                       />
                     )}
                     {stage === "cut" && wish && waitingScript ? (

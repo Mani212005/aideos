@@ -138,7 +138,7 @@ export function setupApiMiddlewares(server: StudioServer): void {
         // The channels list, a new project and the active film (backend/server/routes/projects.ts). An unanswered /api/active-film request goes on.
         if (handleProjectsRoute(req, res, url)) return;
 
-        // The soundtrack rebuild and the Look stage's design routes (backend/server/routes/design.ts).
+        // The soundtrack rebuild route (backend/server/routes/design.ts).
         if (handleDesignRoute(req, res, url)) return;
 
         // The films list, reading and saving a film (backend/server/routes/projects.ts); anything else goes to the next middleware.

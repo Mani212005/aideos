@@ -62,7 +62,7 @@ export interface EditStageProps {
   selectedClipIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onReject: (message: string) => void;
-  onGoTo: (stage: "script" | "look") => void;
+  onGoTo: (stage: "script") => void;
   /** Opens the Voice Booth. */
   onRecord: () => void;
   /** Changes when something the film file does not show changed, such as a drawing, so the picture is drawn again. */
@@ -240,7 +240,6 @@ export function EditStage({
       ...(mine ? [
         { label: "Add your own photo or clip", onChoose: () => openPanel("bin") },
         { label: "What your clips show", onChoose: () => openPanel("clips"), testId: "toggle-user-clips" },
-        { label: "Change the look", onChoose: () => onGoTo("look") },
       ] : []),
       ...(isCinemaProject ? [
         { label: "Shot by shot", onChoose: () => openPanel("cinema"), testId: "toggle-cinema-inspector" },
