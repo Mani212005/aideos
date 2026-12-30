@@ -450,7 +450,7 @@ impl Renderer {
                 Asset::Audio(_) | Asset::Image(_) | Asset::Mesh(_) | Asset::Video(_) => {}
             }
         }
-        // Verify each declared audio asset's path and pinned sha256 once per run (deduplicated by canonical path), then share with worker renderers and audio_plan.
+        // Verify each pinned audio asset's path and sha256 once per run (deduplicated by canonical path), then share with worker renderers and audio_plan. Unpinned older audio assets stay resolved on demand in audio_plan so frame-only renders of older IRs without audio on disk keep working.
         let audio = match shared.audio {
             Some(audio) => audio,
             None => {
@@ -458,27 +458,27 @@ impl Renderer {
                 let mut hashed: BTreeMap<PathBuf, String> = BTreeMap::new();
                 for asset in &ir.assets {
                     let Asset::Audio(a) = asset else { continue };
-                    let path = resolve_asset(package_dir, asset)?;
-                    if a.sha256.is_some() {
-                        let actual =
-                            match hashed.get(&path) {
-                                Some(digest) => digest.clone(),
-                                None => {
-                                    let digest = match shared.file_hashes.as_deref() {
-                                        Some(cache) => cache.sha256_file_hex(&path),
-                                        None => sha256_file_hex(&path),
-                                    }
-                                    .map_err(|e| RenderError::Asset {
-                                        id: a.id.clone(),
-                                        path: a.path.clone(),
-                                        reason: e.to_string(),
-                                    })?;
-                                    hashed.insert(path.clone(), digest.clone());
-                                    digest
-                                }
-                            };
-                        verify_asset_sha256(asset, &actual)?;
+                    if a.sha256.is_none() {
+                        continue;
                     }
+                    let path = resolve_asset(package_dir, asset)?;
+                    let actual = match hashed.get(&path) {
+                        Some(digest) => digest.clone(),
+                        None => {
+                            let digest = match shared.file_hashes.as_deref() {
+                                Some(cache) => cache.sha256_file_hex(&path),
+                                None => sha256_file_hex(&path),
+                            }
+                            .map_err(|e| RenderError::Asset {
+                                id: a.id.clone(),
+                                path: a.path.clone(),
+                                reason: e.to_string(),
+                            })?;
+                            hashed.insert(path.clone(), digest.clone());
+                            digest
+                        }
+                    };
+                    verify_asset_sha256(asset, &actual)?;
                     verified.insert(a.id.clone(), path);
                 }
                 Arc::new(verified)
