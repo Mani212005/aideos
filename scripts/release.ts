@@ -1,13 +1,16 @@
 /**
  * File Description: Local release promotion, isolated stable clone setup and explicit film copying.
- * Inputs and outputs: release/setup/copy-film arguments -> checked renders, confirmed Git promotion or isolated clone/copy.
+ * Inputs and outputs: release/setup/copy-film arguments -> GitHub CI verification, native engine verification, AI-free acceptance renders and review, confirmed Git promotion or isolated clone/copy.
  * Used by: npm run release, npm run release:setup and bin/aideos-stable.
  */
 
 import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
 
 import { environment as runtimeEnvironment } from "../backend/env";
+import { AI_FORBIDDEN_ENV } from "../backend/noAiGuard";
 import { REPO_ROOT as repositoryRoot } from "../backend/paths";
+import { estimateOutputBytes } from "../backend/nativeRenderer";
+import { RENDER_RESERVE_BYTES } from "../backend/renderProcess";
 import { generateChangelog, releaseMetadataProblems, setPackageVersion } from "./releaseChangelog";
 
 import fs from "node:fs";
@@ -19,11 +22,32 @@ import { Command } from "commander";
 import { git, optionalGit, releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
 import type { AudioItem } from "../backend/audioLibrary/schema";
 import { dirEvidence, fileEvidence, GateLedger, hashTree, loadGateRecord, RECORD_FILE, runReleaseGates } from "./releaseGates";
-import { adoptProduction, ciInputs, loadGateEnvironment, productionInputs, reviewInputs, SOURCE_EXCLUDED, type GateEnvironment, type ProducedOutput } from "./releaseGateInputs";
-import { defaultEngineDir, ENGINE_BINARIES, installEngineBinaries, verifyEngineDir, type VerifiedEngine } from "./releaseEngine";
+import {
+  adoptProduction,
+  ciInputs,
+  loadGateEnvironment,
+  preflightAcceptancePackage,
+  productionInputs,
+  reviewInputs,
+  SOURCE_EXCLUDED,
+  type GateEnvironment,
+  type PreflightFilm,
+  type ProducedOutput,
+} from "./releaseGateInputs";
+import {
+  defaultEngineDir,
+  ENGINE_BINARIES,
+  installEngineBinaries,
+  stableDepsMatchLockfiles,
+  verifyEngineDir,
+  type VerifiedEngine,
+} from "./releaseEngine";
+import { fetchGitHubMacEngine, parseGitHubRepo, verifyGitHubCiGreen, type VerifiedGitHubCi } from "./releaseGithub";
 
 const ROOT = repositoryRoot;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+/** Extra headroom above RENDER_RESERVE_BYTES + largest render estimate for package copy, audio items and review frames. */
+const ACCEPTANCE_EXTRA_BYTES = 128 * 1024 ** 2;
 
 /** Stops on a failed precondition before any promotion side effect. */
 function requireThat(condition: unknown, message: string): asserts condition {
@@ -119,20 +143,27 @@ function checkStableClone(dir: string, head: string): void {
   }
 }
 
-/** Fetches every library music track (default scoring needs them) and each sound effect the package's film or design names into the private cache. */
+/** Checks in the first seconds that the temporary volume has enough free disk for the native render reserve and outputs. */
+function preflightDisk(maxFrames: number, fps: number, targetDir: string): void {
+  const stat = fs.statfsSync(targetDir);
+  const free = Number(stat.bavail) * Number(stat.bsize);
+  const need = estimateOutputBytes(maxFrames, fps) + RENDER_RESERVE_BYTES + ACCEPTANCE_EXTRA_BYTES;
+  requireThat(
+    free >= need,
+    `Insufficient free disk under ${targetDir}: rendering up to ${maxFrames} frames needs at least ${Math.ceil(need / 1024 ** 2)} MiB free (including the 3 GiB render reserve), but only ${Math.floor(free / 1024 ** 2)} MiB is free.`,
+  );
+}
+
+/** Fetches only the library audio items referenced by the acceptance film's long or short soundtracks into the private cache. */
 async function fetchAudioForPackage(
-  pkg: string,
+  libraryItems: Set<string>,
   items: AudioItem[],
   fetchItem: (item: AudioItem, options?: { archiveCache?: Map<string, string> }) => Promise<unknown>,
 ): Promise<void> {
-  const text = ["film.json", "reel/film.json", "design/design.json"]
-    .map((name) => path.join(pkg, name)).filter((file) => fs.existsSync(file))
-    .map((file) => fs.readFileSync(file, "utf8")).join("\n");
-  const named = new Set([...text.matchAll(/"item"\s*:\s*"([^"]+)"/g)].map((match) => match[1]));
   const archiveCache = new Map<string, string>();
   try {
     for (const item of items) {
-      if (item.url && (item.kind === "music" || named.has(item.id))) await fetchItem(item, { archiveCache });
+      if (item.url && libraryItems.has(item.id)) await fetchItem(item, { archiveCache });
     }
   } finally {
     for (const zipPath of archiveCache.values()) {
@@ -141,9 +172,35 @@ async function fetchAudioForPackage(
   }
 }
 
-/** What the acceptance gates share with the release: the gate ledger, how to hash gate inputs, and the captain's approval step. */
+/** Resolves and verifies the native engine for `head`: explicit --engine-dir, local release dir matching `head`, or `mac-engine.yml` artifact from GitHub. */
+function resolveVerifiedEngine(
+  head: string,
+  originUrl: string,
+  evidence: string,
+  explicitEngineDir?: string,
+): VerifiedEngine {
+  if (explicitEngineDir) {
+    return verifyEngineDir(explicitEngineDir, { expectedCommit: head });
+  }
+  const localDir = defaultEngineDir(ROOT);
+  if (ENGINE_BINARIES.every((name) => fs.existsSync(path.join(localDir, name)))) {
+    try {
+      return verifyEngineDir(localDir, { expectedCommit: head });
+    } catch {
+      // Fall through to GitHub mac-engine.yml for `head` when local binaries are from another commit.
+    }
+  }
+  const repo = parseGitHubRepo(originUrl);
+  const downloaded = fetchGitHubMacEngine(repo, head, path.join(evidence, "engine"));
+  console.log(`[release] Downloaded mac-engine-arm64 from run ${downloaded.runId} (${downloaded.runUrl})`);
+  return verifyEngineDir(downloaded.dir, { expectedCommit: head });
+}
+
+/** What the acceptance gates share with the release: the gate ledger, verified GitHub CI, preflight film, gate inputs and approval step. */
 interface AcceptanceContext {
   ledger: GateLedger;
+  githubCi: VerifiedGitHubCi;
+  preflight: PreflightFilm;
   /** Thresholds and config the gates run against; an Error makes every gate run unkeyed, as before. */
   environment: GateEnvironment | Error;
   approve: () => Promise<void>;
@@ -154,10 +211,11 @@ function printWatchLines(outputs: ProducedOutput[]): void {
   for (const output of outputs) console.log(`WATCH ${output.format}: ${output.path} (${output.durationSec.toFixed(2)} seconds)`);
 }
 
-/** Runs full CI and a complete, music-backed production on a private copy of the chosen film, then the reviews and the captain's approval, each gate through the ledger. */
+/** Records GitHub CI, draws wide and tall on a private copy of the chosen film with zero AI calls, measures both with `review`, and waits for typed approval. */
 async function acceptance(source: string, evidence: string, context: AcceptanceContext): Promise<void> {
   const videos = path.join(evidence, "videos");
   fs.mkdirSync(videos);
+  runtimeEnvironment[AI_FORBIDDEN_ENV] = "1";
   runtimeEnvironment.AIDEOS_PROJECT_ROOT = ROOT;
   runtimeEnvironment.AIDEOS_VIDEOS_DIR = videos;
   runtimeEnvironment.AIDEOS_CI_ARTIFACTS = path.join(evidence, "ci");
@@ -168,52 +226,73 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
   const sourceHashBefore = hashTree(source);
   const environment = (): GateEnvironment => { if (context.environment instanceof Error) throw context.environment; return context.environment; };
   const tsx = path.join(ROOT, "node_modules/.bin/tsx");
+  const ciEvidenceFile = path.join(evidence, "ci-github.json");
   let pkg = "";
   let outputs: ProducedOutput[] = [];
   await runReleaseGates(context.ledger, {
     ci: {
       inputs: () => ciInputs(environment()),
-      run: () => run("npm", ["run", "ci"]),
-      evidence: () => (fs.existsSync(runtimeEnvironment.AIDEOS_CI_ARTIFACTS as string) ? [dirEvidence(runtimeEnvironment.AIDEOS_CI_ARTIFACTS as string)] : []),
+      run: () => {
+        fs.writeFileSync(ciEvidenceFile, `${JSON.stringify(context.githubCi, null, 2)}\n`);
+        console.log(`[acceptance] GitHub CI verified: run ${context.githubCi.runId} (${context.githubCi.runUrl}), ${context.githubCi.jobs.length} green jobs.`);
+      },
+      evidence: () => [fileEvidence(ciEvidenceFile)],
     },
     production: {
       inputs: () => productionInputs(source, environment()),
       run: async () => {
         const { getVideosDir } = await import("../backend/videoPackageLoader");
-        const { parseFilm } = await import("../src/dl/schema");
-        const { runProduction } = await import("../backend/pipeline/run");
-        const { readFilm } = await import("../backend/pipeline/filmStore");
         const { fetchAudioItem, loadAudioLibrary } = await import("../backend/audioLibrary/library");
-        checkCopyTree(source);
-        const film = parseFilm(JSON.parse(fs.readFileSync(path.join(source, "film.json"), "utf8")));
-        pkg = path.join(getVideosDir(), film.id);
-        fs.cpSync(source, pkg, { recursive: true, errorOnExist: true, force: false,
-          filter: (file) => !SOURCE_EXCLUDED.includes(path.basename(file)) });
-        await fetchAudioForPackage(pkg, loadAudioLibrary().items, fetchAudioItem);
-        const script = fs.readFileSync(path.join(pkg, "script.md"), "utf8");
-        const missingNarration = ["voiceover.wav", "voiceover_words.json", "captions.vtt", "narration.json"]
-          .filter((file) => !fs.existsSync(path.join(pkg, file)));
+        const { renderFilmOutputs } = await import("../backend/pipeline/renderStage");
+        const { verifyOutputs } = await import("../backend/pipeline/verifyStage");
+        const { longFilm, reelFilm, libraryItems } = context.preflight;
+        pkg = path.join(getVideosDir(), longFilm.id);
+        fs.cpSync(source, pkg, {
+          recursive: true,
+          errorOnExist: true,
+          force: false,
+          filter: (file) => !SOURCE_EXCLUDED.includes(path.basename(file)),
+        });
+        await fetchAudioForPackage(libraryItems, loadAudioLibrary().items, fetchAudioItem);
+        const rendered = await renderFilmOutputs({
+          slug: longFilm.id,
+          pkgDir: pkg,
+          assembled: longFilm,
+          reelFilm,
+          formats: ["long", "reel"],
+          outDir: path.join(pkg, "renders"),
+          customOutDir: false,
+          deliver: false,
+          previousOutputs: [],
+          onProgress: (message) => console.log(`[acceptance] render: ${message}`),
+        });
+        const verifyWarnings = await verifyOutputs({
+          outputs: rendered.outputs.map((output) => {
+            const film = output.format === "reel" && reelFilm ? reelFilm : longFilm;
+            const storySec = film.voiceover?.durationSec ?? film.shots.reduce((sum, shot) => sum + shot.dur, 0);
+            return { output, film, gated: rendered.gated.includes(output.format), storySec };
+          }),
+          pkgDir: pkg,
+          onProgress: (message) => console.log(`[acceptance] verify: ${message}`),
+        });
+        const warnings = [...rendered.warnings, ...verifyWarnings];
+        const record = {
+          status: "completed" as const,
+          slug: longFilm.id,
+          title: longFilm.title,
+          outputs: rendered.outputs,
+          warnings,
+        };
+        fs.writeFileSync(path.join(evidence, "production.json"), `${JSON.stringify(record, null, 2)}\n`);
         requireThat(
-          missingNarration.length === 0,
-          `Acceptance needs a real narrated package; missing: ${missingNarration.join(", ")}.`,
+          rendered.outputs.length === 2 &&
+          rendered.outputs.some((output) => output.format === "long") &&
+          rendered.outputs.some((output) => output.format === "reel"),
+          "Both full formats are required.",
         );
-        const result = await runProduction({
-          slug: film.id, title: film.title, script, formats: ["long", "reel"],
-          resume: true, keepRecordedNarration: true, force: ["render", "verify"], skipAgent: true,
-          design: "inline", deviceCaller: null,
-          ttsBackend: "vcd",
-          // The acceptance film is a prepared release package re-rendered by this gate, not a film the owner authors.
-          exemptFromOwnerApproval: true,
-        }, (event) => console.log(`[acceptance] ${event.stage}: ${event.message}`));
-        fs.writeFileSync(path.join(evidence, "production.json"), JSON.stringify(result, null, 2));
-        requireThat(result.status === "completed", `Acceptance stopped at ${result.status}: ${result.nextSteps?.join("\n") || "see production.json"}. Prepare the film before retrying.`);
-        requireThat(result.outputs.length === 2 && result.outputs.some((output) => output.format === "long") && result.outputs.some((output) => output.format === "reel"), "Both full formats are required.");
-        const produced = readFilm(film.id);
-        const reelPath = path.join(pkg, "reel/film.json");
-        const reel = fs.existsSync(reelPath) ? parseFilm(JSON.parse(fs.readFileSync(reelPath, "utf8"))) : produced;
-        for (const delivered of [produced, reel]) requireThat(delivered?.soundtrack?.sections.length || delivered?.music, "Both acceptance formats must have music. Prepare a scored package before release.");
-        requireThat(result.warnings.length === 0, `Acceptance warnings block release:\n${result.warnings.join("\n")}`);
-        outputs = result.outputs as ProducedOutput[];
+        requireThat(warnings.length === 0, `Acceptance warnings block release:\n${warnings.join("\n")}`);
+        requireThat(hashTree(source) === sourceHashBefore, `Acceptance source package changed during production: ${source}`);
+        outputs = rendered.outputs as ProducedOutput[];
         printWatchLines(outputs);
       },
       evidence: () => [dirEvidence(pkg), fileEvidence(path.join(evidence, "production.json")), ...outputs.map((output) => fileEvidence(output.path))],
@@ -232,10 +311,22 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
   requireThat(hashTree(source) === sourceHashBefore, `Acceptance source package changed during the run: ${source}`);
 }
 
-/** Gates promotion on current main, full checks, complete renders and explicit captain watch approval. */
+/** Updates stable checkout dependencies: runs `npm ci` only when lockfiles changed, otherwise refreshes generated files. */
+function syncStableDependencies(stableDir: string, env: NodeJS.ProcessEnv): void {
+  if (stableDepsMatchLockfiles(stableDir)) {
+    console.log(`[release] Stable node_modules already match lockfiles; skipping npm ci and refreshing generated files.`);
+    run(path.join(stableDir, "node_modules/.bin/tsx"), ["scripts/ensure_generated.ts"], stableDir, env);
+    return;
+  }
+  run("npm", ["ci"], stableDir, env);
+}
+
+/** Gates promotion on current main, GitHub all-green CI, verified engine, AI-free renders + review and explicit captain watch approval. */
 async function release(version: string, options: { acceptance: string; dryRun?: boolean; stablePath?: string; engineDir?: string; resumeGates?: string }): Promise<void> {
   const resumeDir = options.resumeGates ? path.resolve(options.resumeGates) : "";
   requireThat(!resumeDir || (fs.existsSync(resumeDir) && fs.statSync(resumeDir).isDirectory()), `--resume-gates needs an earlier release evidence directory: ${resumeDir}`);
+
+  // Fail-fast preflight: everything cheap is checked in the first seconds, before drawing a single frame.
   const head = preflightMain();
   const tag = validateVersion(version);
   const metadataProblems = releaseMetadataProblems(version, ROOT);
@@ -244,22 +335,38 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   const hasStable = fs.existsSync(stableDir);
   if (hasStable) checkStableClone(stableDir, head);
   else requireThat(!options.stablePath && !setting(ROOT, "stablePath"), "Configured stable clone is missing; restore it before promotion.");
-  const engineDir = options.engineDir ? path.resolve(options.engineDir) : defaultEngineDir(ROOT);
-  const engine = verifyEngineDir(engineDir, { expectedCommit: head });
-  runtimeEnvironment.AIDEOS_RENDER_BIN = engine.renderBin;
+
+  const sourceDir = path.resolve(options.acceptance);
+  const preflight = preflightAcceptancePackage(sourceDir);
+  preflightDisk(preflight.maxFrames, preflight.fps, os.tmpdir());
+
+  const originUrl = git(ROOT, ["remote", "get-url", "origin"]);
+  const repo = parseGitHubRepo(originUrl);
+  const githubCi = verifyGitHubCiGreen(repo, head);
+
   const evidence = fs.mkdtempSync(path.join(os.tmpdir(), `aideos-release-${version}-`));
   console.log(`Acceptance evidence (retained): ${evidence}`);
+  const engine = resolveVerifiedEngine(head, originUrl, evidence, options.engineDir);
+  runtimeEnvironment.AIDEOS_RENDER_BIN = engine.renderBin;
+
   const ledger = new GateLedger({
     version, commit: head, recordFile: path.join(evidence, RECORD_FILE), resume: Boolean(resumeDir),
     previous: resumeDir ? loadGateRecord(path.join(resumeDir, RECORD_FILE), version) : null,
     log: console.log, warn: (line) => console.error(`[release] ${line}`),
   });
-  const environment = await loadGateEnvironment().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
-  await acceptance(path.resolve(options.acceptance), evidence, { ledger, environment, approve: () => confirm(`WATCHED AND APPROVE ${tag}`) });
+  const environment = await loadGateEnvironment(githubCi.runId).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  await acceptance(sourceDir, evidence, {
+    ledger,
+    githubCi,
+    preflight,
+    environment,
+    approve: () => confirm(`WATCHED AND APPROVE ${tag}`),
+  });
+
   requireThat(preflightMain() === head, "main changed during acceptance; rerun the release.");
   validateVersion(version);
   if (hasStable) checkStableClone(stableDir, head);
-  const verifiedEngine = verifyEngineDir(engineDir, { expectedCommit: head });
+  const verifiedEngine = verifyEngineDir(engine.dir, { expectedCommit: head });
   requireThat(
     verifiedEngine.hashes.render === engine.hashes.render && verifiedEngine.hashes.encode === engine.hashes.encode,
     "Native engine binaries changed during acceptance; rerun the release.",
@@ -272,7 +379,7 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
       ? [
           `git -C ${quote(stableDir)} fetch --tags origin`,
           `git -C ${quote(stableDir)} merge --ff-only ${tag}`,
-          `npm --prefix ${quote(stableDir)} ci`,
+          `sync dependencies in ${quote(stableDir)} (npm ci only if lockfiles changed, else ensure_generated.ts)`,
           `install native engine (${ENGINE_BINARIES.join(", ")}) from ${quote(verifiedEngine.dir)} to ${quote(defaultEngineDir(stableDir))}`,
         ]
       : ["First release: run npm run release:setup, inspect its plan, then repeat with --apply."]),
@@ -286,7 +393,7 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
   if (hasStable) {
     run("git", ["fetch", "--tags", "origin"], stableDir);
     run("git", ["merge", "--ff-only", tag], stableDir);
-    run("npm", ["ci"], stableDir, isolatedEnv(stableDir, path.join(stableDir, "videos")));
+    syncStableDependencies(stableDir, isolatedEnv(stableDir, path.join(stableDir, "videos")));
     installEngineBinaries(verifiedEngine, stableDir);
   }
 }
@@ -307,7 +414,7 @@ async function setup(options: { path: string; binDir: string; engineDir?: string
   }
   console.log(`Setup plan:\ngit clone --no-hardlinks --branch stable ${quote(origin)} ${quote(dir)}\nnpm --prefix ${quote(dir)} ci`);
   if (engine) console.log(`install native engine (${ENGINE_BINARIES.join(", ")}) from ${quote(engine.dir)} to ${quote(defaultEngineDir(dir))}`);
-  else console.log(`cargo build --locked --release --manifest-path ${quote(path.join(dir, "native/Cargo.toml"))} -p aideos-render -p aideos-encode`);
+  else console.log(`download mac-engine-arm64 from GitHub mac-engine.yml for stable (or build with cargo)`);
   console.log(`mkdir -p ${quote(binDir)}`);
   for (const [name, target] of links) console.log(`ln -sfn ${quote(target)} ${quote(path.join(binDir, name))}`);
   console.log(`Private videos: ${path.join(dir, "videos")}\nPrivate data: ${path.join(dir, "data")}\nAdd ${quote(binDir)} to PATH. Studio port ${DEFAULT_STUDIO_PORT} (override with PORT).`);
@@ -323,11 +430,22 @@ async function setup(options: { path: string; binDir: string; engineDir?: string
   run("git", ["clone", "--no-hardlinks", "--branch", "stable", origin, dir]);
   requireThat(releaseChannel(dir).channel === "stable", "Remote stable is not exactly a release tag.");
   const stableHead = git(dir, ["rev-parse", "HEAD"]);
-  const verifiedForStable = engine ? verifyEngineDir(engine.dir, { expectedCommit: stableHead }) : null;
+  let verifiedForStable: VerifiedEngine;
+  if (engine) {
+    verifiedForStable = verifyEngineDir(engine.dir, { expectedCommit: stableHead });
+  } else {
+    const tempEngine = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-setup-engine-"));
+    try {
+      const downloaded = fetchGitHubMacEngine(parseGitHubRepo(origin), stableHead, tempEngine);
+      verifiedForStable = verifyEngineDir(downloaded.dir, { expectedCommit: stableHead });
+      installEngineBinaries(verifiedForStable, dir);
+    } finally {
+      fs.rmSync(tempEngine, { recursive: true, force: true });
+    }
+  }
   for (const name of ["videos", "data"]) fs.mkdirSync(path.join(dir, name), { recursive: true });
   run("npm", ["ci"], dir, isolatedEnv(dir, path.join(dir, "videos")));
-  if (verifiedForStable) installEngineBinaries(verifiedForStable, dir);
-  else run("cargo", ["build", "--locked", "--release", "--manifest-path", "native/Cargo.toml", "-p", "aideos-render", "-p", "aideos-encode"], dir);
+  if (engine) installEngineBinaries(verifiedForStable, dir);
   git(dir, ["config", "--local", "aideos.updatingPath", ROOT]);
   const { getVideosDir } = await import("../backend/videoPackageLoader");
   git(dir, ["config", "--local", "aideos.sourceVideos", getVideosDir()]);
@@ -375,13 +493,13 @@ program.command("changelog").description("regenerate docs/CHANGELOG.md from v0.5
   .option("--tag <tag>", "label unreleased commits under this tag (for example v0.6.0)").action(changelog);
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
   .option("--stable-path <path>", "existing stable clone override")
-  .option("--engine-dir <path>", "directory with verified aideos-render and aideos-encode (optional SHA256SUMS)")
+  .option("--engine-dir <path>", "directory with verified aideos-render, aideos-encode, COMMIT and optional SHA256SUMS")
   .option("--dry-run", "run all acceptance gates without promotion")
   .option("--resume-gates <evidence-dir>", "reuse gates that PASSED in an earlier attempt of this version (same commit, film bytes and gate configuration); later gates and the approval always run")
   .action(release);
 program.command("setup").option("--path <path>", "new stable clone", path.join(os.homedir(), "aideos-stable"))
   .option("--bin-dir <path>", "launcher directory", path.join(os.homedir(), ".local/bin"))
-  .option("--engine-dir <path>", "directory with verified aideos-render and aideos-encode (optional SHA256SUMS)")
+  .option("--engine-dir <path>", "directory with verified aideos-render, aideos-encode, COMMIT and optional SHA256SUMS")
   .option("--apply", "confirm and apply the printed plan").option("--dry-run", "print setup plan only").action(setup);
 program.command("copy-film <slug>").option("--overwrite", "replace matching files in an existing package")
   .option("--dry-run", "print without copying").action(copyFilm);

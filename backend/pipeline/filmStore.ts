@@ -85,6 +85,11 @@ export function isFilmFileName(fileName: string): boolean {
   return fileName.endsWith("film.json");
 }
 
+/** Where the long film of a package is, in the package folder given. */
+export function packageFilmFilePath(pkgDir: string): string {
+  return path.join(pkgDir, "film.json");
+}
+
 /** Where the reel film of a package is, in the package folder given (the long film's own folder, in videos/ or examples/). */
 export function reelFilmFilePath(packageDir: string): string {
   return path.join(packageDir, "reel/film.json");

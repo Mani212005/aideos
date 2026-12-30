@@ -138,6 +138,53 @@ export function verifyEngineDir(dir: string, options: { expectedCommit?: string 
   };
 }
 
+interface LockEntry {
+  version?: string;
+  integrity?: string;
+  optional?: boolean;
+}
+
+/** True when one workspace's installed `node_modules/.package-lock.json` matches every required dependency in `package.json` and `package-lock.json`. */
+function workspaceDepsMatchLockfile(dir: string): boolean {
+  const pkgFile = path.join(dir, "package.json");
+  const lockFile = path.join(dir, "package-lock.json");
+  const installedFile = path.join(dir, "node_modules", ".package-lock.json");
+  if (!fs.existsSync(pkgFile) || !fs.existsSync(lockFile) || !fs.existsSync(installedFile)) return false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgFile, "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const lock = (JSON.parse(fs.readFileSync(lockFile, "utf8")) as { packages?: Record<string, LockEntry> }).packages ?? {};
+    const inst = (JSON.parse(fs.readFileSync(installedFile, "utf8")) as { packages?: Record<string, LockEntry> }).packages ?? {};
+    for (const [key, entry] of Object.entries(inst)) {
+      if (!key) continue;
+      const expected = lock[key];
+      if (!expected || expected.version !== entry.version || expected.integrity !== entry.integrity) return false;
+    }
+    for (const [key, entry] of Object.entries(lock)) {
+      if (!key || entry.optional) continue;
+      const actual = inst[key];
+      if (!actual || actual.version !== entry.version || actual.integrity !== entry.integrity) return false;
+    }
+    const direct = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+    for (const dep of direct) {
+      const key = `node_modules/${dep}`;
+      const expected = lock[key];
+      const actual = inst[key];
+      if (!expected || !actual || actual.version !== expected.version || actual.integrity !== expected.integrity) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when both root and editor `node_modules` already match their lockfiles so promotion can skip a full `npm ci`. */
+export function stableDepsMatchLockfiles(root: string): boolean {
+  return workspaceDepsMatchLockfile(root) && workspaceDepsMatchLockfile(path.join(root, "editor"));
+}
+
 /** Atomically installs the verified native binaries (and COMMIT provenance file when present) into `<targetRoot>/native/target/release/`, refusing symlinks. */
 export function installEngineBinaries(verified: VerifiedEngine, targetRoot: string): void {
   const parts = ["native", path.join("native", "target"), path.join("native", "target", "release")];

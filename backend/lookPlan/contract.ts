@@ -6,6 +6,7 @@
 
 
 import type { Film } from "../../src/dl/schema";
+import { assertAiAllowed } from "../noAiGuard";
 import type { DesignSpec } from "../designSpec/spec";
 import type { LookPlan } from "./schema";
 import type { Cues } from "../sceneKit/timing";
@@ -91,6 +92,7 @@ export type DesignJudgeRunner = (filmId: string) => Promise<DesignJudgeResult>;
 
 // Turns the evidence of a visual judge into a ruling: skipped when it has no verdict, otherwise passed or failed.
 export function judgeBuiltDesign(evidence: { passed: boolean | null; skipped?: string }): { judge: JudgeState; reason: string } {
+  assertAiAllowed("judgeBuiltDesign");
   const judge: JudgeState = evidence.skipped || evidence.passed === null ? "skipped" : evidence.passed ? "passed" : "failed";
   return { judge, reason: evidence.skipped ?? (judge === "skipped" ? "visual judgment unavailable" : `design judge ${judge}`) };
 }

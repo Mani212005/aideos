@@ -19,6 +19,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { parseDeliveryConfig, type DeliveryConfig } from "../src/dl/delivery";
 import { detectOriginSession, readOriginSession, type OriginSession } from "./agentSession/originSession";
+import { assertAiAllowed } from "./noAiGuard";
 import { assertLoopbackVcdUrl, DEFAULT_VCD_URL, type VcdLanguagePreference } from "./vcdClient";
 
 /** Local cloned-voice (`vcd`) configuration stored in aideos.config.json. */
@@ -251,6 +252,7 @@ function runGeneration(command: string, args: string[]): Promise<string> {
 // Creates the server text caller for a film: the film's recorded originating session (agent and model) when
 // there is one, else the explicit videoModels.generation override, else a clear refusal.
 export function generationCaller(file?: string, runner: GenerationRunner = runGeneration, filmId?: string): (prompt: string, system: string) => Promise<string> {
+  assertAiAllowed("generationCaller");
   const policy = loadAideosConfig(file).videoModels;
   const origin = filmId ? readOriginSession(filmId) : null;
   const chosen: { agent: string; model: string | null } | undefined = origin ?? policy.generation;
@@ -292,6 +294,7 @@ export function screenplayCaller(
   session: Pick<OriginSession, "agent" | "model"> | null = detectOriginSession(),
   runner: GenerationRunner = runGeneration,
 ): (prompt: string, system: string) => Promise<string> {
+  assertAiAllowed("screenplayCaller");
   const policy = loadAideosConfig().videoModels;
   const chosen = session ?? policy.generation ?? { agent: "claude", model: null };
   if (!canGenerate(chosen, policy)) {

@@ -64,18 +64,30 @@ bun run goldens:native:ir && AIDEOS_NATIVE_GOLDEN_UPDATE=1 cargo test --locked -
 
 `bun run editor` serves it on port 3001. `editor/src/state/useFilmProject.ts` owns the open film, the undo history and saving. Timeline changes go through `backend/timeline/`, pure functions that know nothing of React. Colours and spacing are tokens in `editor/src/styles/tokens.css`; restart Vite after you add one. The API answers writes only to a page opened on the same machine ([Hosting](HOSTING.md#studio-api-access)).
 
-## Two copies on one machine
+## Stable copy and releases
 
-If you depend on aideos for your own films, keep a stable copy beside the one you change:
+Keep one stable copy for real films (`~/aideos-stable`, opened by `aideos` or `aideos studio` on port 3001; set `PORT` if you run `aideos-dev` beside it). Each copy keeps its own `videos/` and `data/`. `aideos which` shows which copy you are in, and `aideos-stable copy-film <slug>` copies a film over.
+
+To set up a fresh stable copy:
 
 ```bash
 bun run release:setup -- --path "$HOME/aideos-stable"           # shows the plan
 bun run release:setup -- --path "$HOME/aideos-stable" --apply
 ```
 
-`aideos` then opens the stable copy on port 3001 (set `PORT` if you run `aideos-dev` beside it). Each has its own videos. `aideos which` says which one you are in, and `aideos-stable copy-film <slug>` copies a film over.
+To release a new version from `main`:
 
-`bun run release -- <version> --acceptance <film package>` promotes `main` to stable. It runs CI, makes that film in both formats, reviews it and then waits until a person has watched both videos and typed the approval. `--dry-run` does everything but publish. To go back, stop stable and run `git switch --detach <older tag>` and `npm ci` in it.
+1. On a branch, run `bun scripts/release.ts prepare <version>` (updates `package.json`, `package-lock.json`, and `docs/CHANGELOG.md`), open a PR, and merge it to `main`.
+2. Wait for GitHub CI (`all-green`, full run with no skipped jobs) on that exact `main` commit, and run `gh workflow run mac-engine.yml --ref main` to build the Mac binaries (`aideos-render`, `aideos-encode`, `COMMIT`, `SHA256SUMS`).
+3. Make sure your stable copy is clean and on branch `stable`, then run one command from clean `main`:
+
+```bash
+bun run release -- <version> --acceptance <prepared-film-package>
+```
+
+In the first seconds, the tool checks version metadata, clean `main` and `stable` checkouts, disk space, the acceptance package (voice, words, captions, `narration.json`, music, both shapes, endcard), GitHub `all-green` on `main` (it never repeats the full test suite locally), and the verified `mac-engine.yml` binaries for that exact commit (downloading `mac-engine-arm64` automatically unless `--engine-dir` is given). It then draws both 16:9 and 9:16 from a private copy with zero AI calls (`AIDEOS_FORBID_AI=1`), runs the measured `review`, verifies the source package stayed byte-identical, and waits for you to watch both videos and type the approval. After approval it tags `v<version>`, moves `stable`, fast-forwards your stable copy (skipping `npm ci` when lockfiles match), and installs the verified native binaries atomically without touching `videos/` or `data/`.
+
+Pass `--dry-run` to run everything without promoting, or `--resume-gates <evidence-dir>` to resume a stopped run from the failed gate. To roll back, stop Studio and run `git switch --detach <older tag>` in your stable copy.
 
 ## Many machines
 

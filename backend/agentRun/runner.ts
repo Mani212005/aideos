@@ -18,6 +18,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
+import { assertAiAllowed } from "../noAiGuard";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
 import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
@@ -270,6 +271,7 @@ export class AgentRunner {
 
   /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
+    assertAiAllowed(`agentRunner.enqueue(${task.eventType})`);
     if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
     if (!this.mcpUrl()) return false;
     if (!this.decide && !this.agentFor(task)) return false;
