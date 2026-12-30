@@ -130,15 +130,10 @@ await evalJs(`[...document.querySelectorAll('[aria-label="Pages of this film"] b
 await waitFor('[data-testid="pp-settings-btn"]');
 await sleep(1600);
 
-// 5. Open Paper Settings popover -> scroll ear-check row into full view, show synced ON state, then turn it back OFF.
+// 5. Open Paper Settings popover -> center ear-check row inside the popover, show synced ON state, then turn it back OFF.
 await evalJs(`document.querySelector('[data-testid="pp-settings-btn"]').click()`);
 await waitFor('[data-testid="pp-ear-check-switch"]');
-await evalJs(`
-  const sw = document.querySelector('[data-testid="pp-ear-check-switch"]');
-  sw?.scrollIntoView({ block: 'end', behavior: 'instant' });
-  const pop = document.querySelector('[data-testid="pp-settings-popover"]');
-  if (pop) pop.scrollTop = pop.scrollHeight;
-`);
+await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
 await sleep(2800);
 await evalJs(`document.querySelector('[data-testid="pp-ear-check-switch"]').click()`);
 await sleep(2800);
