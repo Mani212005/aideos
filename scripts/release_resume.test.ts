@@ -17,6 +17,7 @@ const ENV: GateEnvironment = {
   githubCiRunId: 52720883479,
   renderBinary: sha256("render-bin-1"), encodeBinary: sha256("encode-bin-1"),
   aideosConfig: sha256("config-1"),
+  endCardHandle: "@test_channel",
   thresholds: { persistence: 0.65 },
 };
 const ALL: GateId[] = ["ci", "production", "review"];
@@ -158,6 +159,15 @@ test("(b) one changed byte in one film file re-runs every gate that reads the fi
   assert.deepEqual(ran(second), ["production", "review"]);
   assert.match(second.log.join("\n"), /RUN production: inputs changed: film bytes/);
   assert.match(second.log.join("\n"), /RUN review: earlier gate production ran/);
+});
+
+test("(b) changing the carried end-card handle re-runs production and review on resume", async () => {
+  const world = makeWorld();
+  const first = await runAttempt(world);
+  const second = await runAttempt(world, { resumeFrom: first.evidence, env: { endCardHandle: "@other_channel" } });
+  assert.deepEqual(reused(second), ["ci"]);
+  assert.deepEqual(ran(second), ["production", "review"]);
+  assert.match(second.log.join("\n"), /RUN production: inputs changed: gate configuration/);
 });
 
 test("(b) an old render or review report in the source package, which is never copied, does not change any key", async () => {

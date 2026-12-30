@@ -12,7 +12,7 @@ import test, { afterEach } from "node:test";
 import { emitRenderIr } from "../renderIr/emit";
 import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "../testSupport/nativeSceneFilm";
 import { getVideosDir } from "../videoPackageLoader";
-import { endCardHandle } from "./handle";
+import { END_CARD_HANDLE_ENV, endCardHandle } from "./handle";
 import { getChannelsDir, initChannelProfile } from "./store";
 
 afterEach(() => fs.rmSync(getChannelsDir(), { recursive: true, force: true }));
@@ -55,4 +55,19 @@ test("an end card without a handle leaves the line out and is shorter", () => {
   assert.equal(named.handle, "@lab");
   assert.equal(unnamed.handle, "");
   assert.ok(unnamed.height < named.height);
+});
+
+test("AIDEOS_END_CARD_HANDLE carries an explicit handle into an isolated run with no channels", () => {
+  const film = packageOn("handle-isolated", "missing-channel");
+  assert.equal(endCardHandle(film), "");
+  const previous = process.env[END_CARD_HANDLE_ENV];
+  try {
+    process.env[END_CARD_HANDLE_ENV] = " @real_channel ";
+    assert.equal(endCardHandle(film), "@real_channel");
+    process.env[END_CARD_HANDLE_ENV] = "";
+    assert.equal(endCardHandle(film), "");
+  } finally {
+    if (previous === undefined) delete process.env[END_CARD_HANDLE_ENV];
+    else process.env[END_CARD_HANDLE_ENV] = previous;
+  }
 });

@@ -6,8 +6,8 @@
 
 import { DEFAULT_STUDIO_PORT } from "../src/dl/defaults";
 
+import { endCardHandleForDir } from "../backend/channels/handle";
 import { environment as runtimeEnvironment } from "../backend/env";
-import { AI_FORBIDDEN_ENV } from "../backend/noAiGuard";
 import { REPO_ROOT as repositoryRoot } from "../backend/paths";
 import { estimateOutputBytes } from "../backend/nativeRenderer";
 import { RENDER_RESERVE_BYTES } from "../backend/renderProcess";
@@ -25,6 +25,7 @@ import { dirEvidence, fileEvidence, GateLedger, hashTree, loadGateRecord, RECORD
 import {
   adoptProduction,
   ciInputs,
+  isolateAcceptanceEnv,
   loadGateEnvironment,
   preflightAcceptancePackage,
   productionInputs,
@@ -196,11 +197,13 @@ function resolveVerifiedEngine(
   return verifyEngineDir(downloaded.dir, { expectedCommit: head });
 }
 
-/** What the acceptance gates share with the release: the gate ledger, verified GitHub CI, preflight film, gate inputs and approval step. */
+/** What the acceptance gates share with the release: the gate ledger, verified GitHub CI, preflight film, end-card handle, gate inputs and approval step. */
 interface AcceptanceContext {
   ledger: GateLedger;
   githubCi: VerifiedGitHubCi;
   preflight: PreflightFilm;
+  /** Handle resolved from the source film's channel before isolating AIDEOS_CHANNELS_DIR (empty when none). */
+  endCardHandle: string;
   /** Thresholds and config the gates run against; an Error makes every gate run unkeyed, as before. */
   environment: GateEnvironment | Error;
   approve: () => Promise<void>;
@@ -215,14 +218,12 @@ function printWatchLines(outputs: ProducedOutput[]): void {
 async function acceptance(source: string, evidence: string, context: AcceptanceContext): Promise<void> {
   const videos = path.join(evidence, "videos");
   fs.mkdirSync(videos);
-  runtimeEnvironment[AI_FORBIDDEN_ENV] = "1";
-  runtimeEnvironment.AIDEOS_PROJECT_ROOT = ROOT;
-  runtimeEnvironment.AIDEOS_VIDEOS_DIR = videos;
-  runtimeEnvironment.AIDEOS_CI_ARTIFACTS = path.join(evidence, "ci");
-  runtimeEnvironment.AIDEOS_DELIVERY_DIR = path.join(evidence, "delivery");
-  runtimeEnvironment.AIDEOS_CHANNELS_DIR = path.join(evidence, "channels");
-  runtimeEnvironment.AIDEOS_SECRETS_DIR = path.join(evidence, "secrets");
-  runtimeEnvironment.AIDEOS_SETTINGS_DIR = path.join(evidence, "settings");
+  isolateAcceptanceEnv(runtimeEnvironment, {
+    root: ROOT,
+    videos,
+    evidence,
+    endCardHandle: context.endCardHandle,
+  });
   const sourceHashBefore = hashTree(source);
   const environment = (): GateEnvironment => { if (context.environment instanceof Error) throw context.environment; return context.environment; };
   const tsx = path.join(ROOT, "node_modules/.bin/tsx");
@@ -354,11 +355,15 @@ async function release(version: string, options: { acceptance: string; dryRun?: 
     previous: resumeDir ? loadGateRecord(path.join(resumeDir, RECORD_FILE), version) : null,
     log: console.log, warn: (line) => console.error(`[release] ${line}`),
   });
-  const environment = await loadGateEnvironment(githubCi.runId).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  // Resolve only the public end-card handle from the host channel before acceptance isolates AIDEOS_CHANNELS_DIR.
+  const acceptanceHandle = endCardHandleForDir(sourceDir);
+  const environment = await loadGateEnvironment(githubCi.runId, runtimeEnvironment, acceptanceHandle)
+    .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
   await acceptance(sourceDir, evidence, {
     ledger,
     githubCi,
     preflight,
+    endCardHandle: acceptanceHandle,
     environment,
     approve: () => confirm(`WATCHED AND APPROVE ${tag}`),
   });

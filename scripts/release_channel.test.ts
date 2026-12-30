@@ -11,7 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { releaseChannel, releaseVersionProblem } from "../backend/releaseChannel";
+import { END_CARD_HANDLE_ENV, endCardHandleForDir } from "../backend/channels/handle";
+import { initChannelProfile, listChannelProfiles } from "../backend/channels/store";
+import { environment } from "../backend/env";
 import { AI_FORBIDDEN_ENV } from "../backend/noAiGuard";
+import { reelSourceFingerprintForDir } from "../backend/reelCut/keptLook";
+import { reelForRender } from "../backend/reelCut/store";
+import { emitRenderIr } from "../backend/renderIr/emit";
+import { fakeMeasurer, nativeSceneFilm, NATIVE_SVG_SOURCES } from "../backend/testSupport/nativeSceneFilm";
 import { generationCaller, screenplayCaller } from "../backend/aideosConfig";
 import { dispatchTask } from "../backend/agentBridge/dispatcher";
 import { designFilm, planFilmLook } from "../backend/designSpec/designer";
@@ -19,7 +26,7 @@ import { judgeBuiltDesign } from "../backend/lookPlan/contract";
 import { deliverReel } from "../backend/reelCut/writer";
 import { defaultEngineDir, ENGINE_BINARIES, ENGINE_COMMIT_FILE, installEngineBinaries, stableDepsMatchLockfiles, verifyEngineDir } from "./releaseEngine";
 import { hashFile, hashTree } from "./releaseGates";
-import { preflightAcceptancePackage, SOURCE_EXCLUDED } from "./releaseGateInputs";
+import { isolateAcceptanceEnv, preflightAcceptancePackage, SOURCE_EXCLUDED } from "./releaseGateInputs";
 import { fetchGitHubMacEngine, parseGitHubRepo, verifyGitHubCiGreen, type GhRunner } from "./releaseGithub";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -705,5 +712,95 @@ test("stableDepsMatchLockfiles detects matching and mismatched workspace lockfil
 
     writeWorkspace(path.join(tmp, "editor"), "2.1.0", "2.0.0");
     assert.equal(stableDepsMatchLockfiles(tmp), false);
+  });
+});
+
+test("isolated acceptance carries the source film's end-card handle without copying private channel data and keeps own Short current", () => {
+  withTempDir((tmp) => {
+    const hostChannels = path.join(tmp, "host-channels");
+    const hostVideos = path.join(tmp, "host-videos");
+    const evidence = path.join(tmp, "evidence");
+    const isoVideos = path.join(evidence, "videos");
+    const savedEnv: Record<string, string | undefined> = {};
+    const keys = [
+      AI_FORBIDDEN_ENV,
+      END_CARD_HANDLE_ENV,
+      "AIDEOS_PROJECT_ROOT",
+      "AIDEOS_VIDEOS_DIR",
+      "AIDEOS_CI_ARTIFACTS",
+      "AIDEOS_DELIVERY_DIR",
+      "AIDEOS_CHANNELS_DIR",
+      "AIDEOS_SECRETS_DIR",
+      "AIDEOS_SETTINGS_DIR",
+    ];
+    for (const key of keys) savedEnv[key] = environment[key];
+
+    try {
+      environment.AIDEOS_CHANNELS_DIR = hostChannels;
+      environment.AIDEOS_VIDEOS_DIR = hostVideos;
+      delete environment[END_CARD_HANDLE_ENV];
+
+      // Host has a private channel with a handle and private channel files.
+      initChannelProfile("my-channel", "tech-explainer", { youtubeHandle: "@real_channel" });
+      fs.writeFileSync(path.join(hostChannels, "my-channel", "visual-bible", "private-note.txt"), "secret");
+
+      const slug = "own-short-film";
+      const srcPkg = path.join(hostVideos, slug);
+      fs.mkdirSync(path.join(srcPkg, "reel"), { recursive: true });
+      const film = { ...nativeSceneFilm(), id: slug };
+      fs.writeFileSync(path.join(srcPkg, "film.json"), JSON.stringify(film, null, 2));
+      fs.writeFileSync(path.join(srcPkg, "approval.json"), JSON.stringify({ film: slug, channel: "my-channel" }));
+      fs.writeFileSync(path.join(srcPkg, "reel", "script.md"), "Own short narration.\n");
+      fs.writeFileSync(path.join(srcPkg, "reel", "film.json"), JSON.stringify(film, null, 2));
+      const hostFp = reelSourceFingerprintForDir(srcPkg);
+      fs.writeFileSync(
+        path.join(srcPkg, "reel", "status.json"),
+        JSON.stringify({ state: "passed", mode: "own-script", fingerprint: hostFp }),
+      );
+      const sourceHashBefore = hashTree(srcPkg);
+
+      // Resolve ONLY the handle before isolating AIDEOS_CHANNELS_DIR, just as scripts/release.ts does.
+      const carriedHandle = endCardHandleForDir(srcPkg);
+      assert.equal(carriedHandle, "@real_channel");
+
+      fs.mkdirSync(isoVideos, { recursive: true });
+      const copiedPkg = path.join(isoVideos, slug);
+      fs.cpSync(srcPkg, copiedPkg, { recursive: true });
+      isolateAcceptanceEnv(environment, {
+        root: ROOT,
+        videos: isoVideos,
+        evidence,
+        endCardHandle: carriedHandle,
+      });
+
+      // Private channel data is never copied or visible inside the isolated run.
+      assert.deepEqual(listChannelProfiles(), []);
+      assert.equal(fs.existsSync(path.join(evidence, "channels", "my-channel")), false);
+
+      // The copied package still resolves the real handle, renders the real end card, and keeps the own Short current.
+      assert.equal(endCardHandleForDir(copiedPkg), "@real_channel");
+      assert.equal(reelForRender(slug).id, slug);
+      const { ir } = emitRenderIr({
+        film,
+        format: "long",
+        svgSources: NATIVE_SVG_SOURCES,
+        measure: fakeMeasurer(),
+        resolvePath: (p) => `/repo/${p}`,
+        endCardHandle: endCardHandleForDir(copiedPkg),
+      });
+      const endCard = ir.overlay.find((n) => n.kind === "endCard");
+      assert.ok(endCard?.kind === "endCard");
+      assert.equal(endCard.copy.handle.trim(), "@real_channel");
+
+      // No gate weakened: genuinely editing the Short's script still marks it stale.
+      fs.writeFileSync(path.join(copiedPkg, "reel", "script.md"), "Changed short script.\n");
+      assert.throws(() => reelForRender(slug), /stale/);
+      assert.equal(hashTree(srcPkg), sourceHashBefore, "source film stays untouched");
+    } finally {
+      for (const key of keys) {
+        if (savedEnv[key] === undefined) delete environment[key];
+        else environment[key] = savedEnv[key];
+      }
+    }
   });
 });
