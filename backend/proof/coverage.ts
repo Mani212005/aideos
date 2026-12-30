@@ -15,6 +15,7 @@ import { packageDir, readFilm, readStoredFilm, writeFilm } from "../pipeline/fil
 import { nativeSupport } from "../renderIr/emitSupport";
 import { RENDER_IR_SCHEMAS, type RenderIr } from "../renderIr/schema";
 import { inventory, obligations } from "./inventory";
+import { checkOldRefusals } from "./refusals";
 import { checkLegacy } from "./legacy";
 
 export const packages = path.join(REPO_ROOT, "backend/testSupport/fixtures/packages");
@@ -31,6 +32,7 @@ function missingFamilies(keys: Set<string>) {
 
 export function coverage() {
   const { inputs, engine, retired } = inventory();
+  const live = new Set(engine);
   const pending = new Set(inputs);
   assert.equal(inputs.length, pending.size, "duplicate input paths");
   function emitted(ir: RenderIr) {
@@ -47,6 +49,10 @@ export function coverage() {
       for (const key of checkLegacy(root)) retired.delete(key);
     },
     checkFixtures(root: string) {
+      const refused = checkOldRefusals(root, live);
+      assert.equal(new Set(refused).size, 5, "Exactly five frozen /14 refusals");
+      for (const key of refused) assert(retired.delete(key), key);
+      console.log("Refused by design, old format", refused.length, refused.join(", "));
       for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const slug = entry.name;
