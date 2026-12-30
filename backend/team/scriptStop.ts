@@ -37,10 +37,14 @@ export function scriptStop(filmId: string): ScriptStop {
   // Without a film there is only an idea, and a film that asked for no voice waits for none.
   if (!film || film.production?.voice === "off") return { rev, needs: "nothing", hasDesign, spoken: false };
   const waiting = recordedTakes(pkgDir), takes = waiting.length ? { takes: waiting } : {};
-  const shortRecorded = ownVoiceState(pkgDir, "short") !== null && Boolean(readReelFilm(filmId)?.voiceover?.src);
+  const reelFilm = readReelFilm(filmId);
+  const shortOnly = film.production?.formats?.length === 1 && film.production.formats[0] === "reel";
+  const shortRecorded = Boolean(reelFilm?.voiceover?.src) && (ownVoiceState(pkgDir, "short") !== null || shortOnly);
+  const shortHasDesign = Boolean(reelFilm && isDesigned(reelFilm));
   const voiced = hasVoice(filmId), unspoken = voiced ? unspokenLines(filmId) : [], spoken = voiced && unspoken.length === 0;
+  if (shortOnly && shortRecorded) return { rev, needs: "nothing", hasDesign: shortHasDesign, spoken: true };
   if (ownVoiceState(pkgDir) || ownVoiceState(pkgDir, "short") || film.production?.narrator === "owner") {
-    if (shortRecorded) return { rev, needs: "nothing", hasDesign, spoken: true };
+    if (shortRecorded) return { rev, needs: "nothing", hasDesign: shortOnly ? shortHasDesign : hasDesign, spoken: true };
     const lines = linesToRecord(pkgDir, scriptLines(script)).map(({ text }) => text);
     if (spoken && lines.length === 0) return { rev, needs: "nothing", hasDesign, spoken };
     return { rev, needs: "recording", hasDesign, spoken, ...(lines.length ? { lines } : {}), ...takes };

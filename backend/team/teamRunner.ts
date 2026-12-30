@@ -17,6 +17,8 @@ import { filmMark } from "../filmCheck/studioCheck";
 import { AgentWrites, takeBackAfterKill } from "../filmWatch/agentWrites";
 import { VOICED, WorkRecord } from "../filmWatch/workRecord";
 import { readPackageFilm } from "../pipeline/filmStore";
+import { readReelFilm } from "../reelCut/store";
+import { isDesigned } from "../scriptToFilm";
 import { recordingsNote, refuseYes, scriptQuestion, scriptStop } from "./scriptStop";
 import { earlierFaults, LEAVE_THEM, leaveQuestion, noteSeen, openLines, ownerLeaves, type Seen, type SeenFault } from "./seenFaults";
 import { TeamRefusal, type TeamStore } from "./teamStore";
@@ -176,7 +178,7 @@ export class TeamRunner {
   }
 
   /** Gives a job to the seat the owner chose for it. Refused in a sentence when that maker cannot work or somebody else works on the film. */
-  async start(film: string, job: Job, what: string, by?: string): Promise<Work> {
+  async start(film: string, job: Job, what: string, by?: string, options?: { scriptAccepted?: true }): Promise<Work> {
     const tasks = this.of(film);
     if (!this.deps.toolsUrl("")) throw new TeamRefusal(409, "The Studio is still starting. Try again in a moment.");
     const seat = this.deps.teams.read(film).team[job];
@@ -184,7 +186,7 @@ export class TeamRunner {
     if (refused) throw new TeamRefusal(409, refused.message);
     const busy = this.deps.busyWith(film);
     if (busy) throw new TeamRefusal(409, busy);
-    const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}) };
+    const work: Work = { id: crypto.randomUUID(), job, seat, state: "waiting", what, ...(by ? { by } : {}), ...(options?.scriptAccepted ? { scriptAccepted: true } : {}) };
     tasks.push({ film, work, seen: new Map() });
     this.changed(film);
     this.pump();
@@ -195,6 +197,7 @@ export class TeamRunner {
   async give(leadId: string, job: Exclude<Job, "orchestrator">, what: string): Promise<Work> {
     const lead = this.find(leadId);
     if (!lead?.abort || lead.abort.signal.aborted) throw new TeamRefusal(409, "Your work is over.");
+    if (job === "script" && lead.work.scriptAccepted) throw new TeamRefusal(409, "The owner already approved the script and voice. Keep their spoken words exactly as written and give pictures, flow, or review jobs instead.");
     if (job !== "script" && (lead.scriptOpen || scriptStop(lead.film).takes)) throw new TeamRefusal(409, "The owner reads the script and says yes to it with a button before anybody goes on with it. End your turn; they are asked, and you are called again.");
     if ((lead.given ?? 0) >= JOBS_PER_WISH) throw new TeamRefusal(409, `You have given ${JOBS_PER_WISH} jobs for this wish. Ask the owner whether the team should go on.`);
     // Noted before the start waits for the maker, so that several calls at once are held to the same limits.
@@ -261,7 +264,8 @@ export class TeamRunner {
         throw new TeamRefusal(409, refused);
       }
       task.scriptOpen = task.scriptAsked = false;
-      task.next = [task.next, "The owner has read the script and says yes. Go on with it."].filter(Boolean).join("\n\n");
+      if (scriptStop(film).needs === "nothing") task.work.scriptAccepted = true;
+      task.next = [task.next, "The owner has read the script and says yes. Keep their spoken words in script.md exactly as written, skip the script job, and go on with pictures, flow, and review."].filter(Boolean).join("\n\n");
       this.goOn(task);
       return { ...task.work };
     }
@@ -271,13 +275,61 @@ export class TeamRunner {
     return { ...task.work };
   }
 
-  /** Takes the owner's recording as their yes to the words they spoke: a Lead that waited for it goes on. False when none did, or when the film does not say all of the script yet. */
+  /** Takes the owner's recording as their yes to the words they spoke: a Lead that waited for it (or was still running the script job) goes on. False when none did, or when the film does not say all of the script yet. */
   recorded(film: string): boolean {
-    const waiting = this.of(film).find(({ work }) => work.state === "needs_you" && work.script && work.script.needs !== "nothing");
     const { needs, rev } = scriptStop(film);
-    if (!waiting || needs !== "nothing") return false;
-    this.agree(film, waiting.work.id, rev);
+    if (needs !== "nothing") return false;
+    const tasks = this.of(film);
+    const waiting = tasks.find(({ work }) => work.state === "needs_you" && work.script && !(work.script.needs === "nothing" && work.script.spoken));
+    if (waiting) {
+      this.agree(film, waiting.work.id, rev);
+      return true;
+    }
+    // If a Lead is currently running or awaiting a script job while the owner accepted script and voice directly, stop the script job and move on.
+    const runningLead = tasks.find((task) => task.work.job === "orchestrator" && isUnfinished(task.work) && (task.scriptOpen || this.jobsOf(task.work.id).some((job) => job.work.job === "script" && isUnfinished(job.work))));
+    if (!runningLead) return false;
+    runningLead.work.scriptAccepted = true;
+    runningLead.scriptOpen = runningLead.scriptAsked = false;
+    runningLead.next = [runningLead.next, "The owner has already approved the script and recorded the voice. Keep their spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review."].filter(Boolean).join("\n\n");
+    for (const job of this.jobsOf(runningLead.work.id)) {
+      if (job.work.job === "script" && isUnfinished(job.work)) this.stop(film, job.work.id);
+    }
+    this.changed(film);
+    this.pump();
     return true;
+  }
+
+  /** Continues a waiting team, or starts one for an undesigned film with the owner's accepted script and voice (skipping the script writer). Keeps already-designed films untouched. */
+  async startWithAcceptedVoice(
+    film: string,
+    takeKind: "long" | "short" = "long",
+  ): Promise<{ started: boolean; continued: boolean; refused?: string; work?: Work }> {
+    if (this.recorded(film)) return { started: false, continued: true };
+    if (this.of(film).some(({ work }) => work.job === "orchestrator" && isUnfinished(work))) {
+      return { started: false, continued: false };
+    }
+    const filmDoc = readPackageFilm(film);
+    const reelDoc = takeKind === "short" ? readReelFilm(film) : null;
+    if (takeKind === "short") {
+      if (!reelDoc?.voiceover?.src || isDesigned(reelDoc)) return { started: false, continued: false };
+    } else {
+      if (!filmDoc || isDesigned(filmDoc) || scriptStop(film).needs !== "nothing") {
+        return { started: false, continued: false };
+      }
+    }
+    const shortOnly = filmDoc?.production?.formats?.length === 1 && filmDoc.production.formats[0] === "reel";
+    const what = shortOnly
+      ? "Make the Short (tall 9:16) from the approved script and timed voice. Keep the owner's spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review."
+      : takeKind === "short"
+        ? "Design the tall Short (9:16) from the approved Short script and timed voice, keeping the wide film as it is. Keep the owner's spoken words exactly as written. Do not run the script job. Go straight to pictures, flow, and review."
+        : "Make the film from the approved script and timed voice. Keep the owner's spoken words in script.md exactly as written. Do not run the script job. Go straight to pictures, flow, and review.";
+    try {
+      const work = await this.start(film, "orchestrator", what, undefined, { scriptAccepted: true });
+      return { started: true, continued: false, work };
+    } catch (error) {
+      if (error instanceof TeamRefusal) return { started: false, continued: false, refused: error.message };
+      throw error;
+    }
   }
 
   // Lets work go on after the owner said something.
@@ -300,6 +352,7 @@ export class TeamRunner {
 
   // Whether a Lead cannot end without the words: the owner was asked about them, or their recording waits to be used.
   private waitsForWords({ film, work, scriptAsked }: Task): boolean {
+    if (work.scriptAccepted && scriptStop(film).needs === "nothing") return false;
     return work.job === "orchestrator" && (scriptAsked === true || scriptStop(film).takes !== undefined);
   }
 
@@ -788,7 +841,8 @@ export class TeamRunner {
       delete lead.awaits;
       const script = jobs.some((job) => !job.told && job.work.job === "script" && job.work.state === "done");
       // A voice is only made or recorded by the owner, so without one the team stops here also when the owner wants no stop.
-      if (script && (lead.scriptOpen || scriptStop(lead.film).needs !== "nothing")) return this.askAboutScript(lead);
+      const acceptedAlready = lead.work.scriptAccepted && scriptStop(lead.film).needs === "nothing";
+      if (!acceptedAlready && script && (lead.scriptOpen || scriptStop(lead.film).needs !== "nothing")) return this.askAboutScript(lead);
       if (!lead.scriptAsked) lead.scriptOpen = false;
     }
     this.changed(lead.film);

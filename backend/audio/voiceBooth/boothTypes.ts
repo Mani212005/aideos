@@ -93,6 +93,10 @@ export interface VoiceBoothAttachResult {
   said?: SaidLine[];
   /** Set when the team had waited for this recording and works on. */
   teamGoesOn?: true;
+  /** Set when attaching this recording started the team on an undesigned film with the accepted script and voice. */
+  teamStarted?: true;
+  /** Plain sentence when the team could not start after attaching (for example no maker signed in). */
+  teamRefused?: string;
   /** Set when the voice was saved, and the Short needs the team to design scenes for changed/new lines or a designed film's look. */
   needsScenes?: boolean;
   /** Set when a Short was built on plain scene cards for a film whose wide version is designed. */

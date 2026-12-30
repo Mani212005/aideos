@@ -29,10 +29,14 @@ const DUTY: Record<Job, string> = {
 /** The prompt that starts a piece of work. */
 export function jobPrompt(film: string, work: Work): string {
   const title = readFilm(film)?.title ?? film;
+  const acceptedRule =
+    work.job === "orchestrator" && work.scriptAccepted
+      ? "\n- The owner has already approved the script and voice. Keep their spoken words in script.md exactly as written. Do not run the script job and do not ask for script approval again. Go straight to pictures, flow, and review."
+      : "";
   return `You have one job in the team that makes the film "${title}" (film id: ${film}) in the AIDeos Studio.
 
 YOUR JOB
-${DUTY[work.job]}
+${DUTY[work.job]}${acceptedRule}
 
 HOW YOU WORK
 - You have only the aideos tools, and only for this film. Always pass filmId (or slug) "${film}".

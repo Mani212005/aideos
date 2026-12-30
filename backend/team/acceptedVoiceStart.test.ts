@@ -1,0 +1,222 @@
+/**
+ * File Description: Tests for starting and continuing the team directly from an owner-accepted script and voice recording without running the script writer or asking for script approval again, while preserving already-designed films and handling no-maker, Short-only, and missing-line states.
+ * Inputs and outputs: real /api/voice-booth/attach HTTP calls paired with TeamRunner and stand-in makers -> assertions on team work list, refused script jobs, preserved script.md and design, and response flags.
+ * Used by: npm test (backend/**\/*.test.ts glob).
+ */
+
+import "../testSupport/fixtureVideosDir";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { Readable } from "node:stream";
+import test from "node:test";
+import { handleVoiceBoothRoute } from "../preview/voiceBoothRoutes";
+import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
+import { sha256File } from "../sha256";
+import { designedFilm, voiceWav } from "../testSupport/designedFilm";
+import { teamDesk } from "../testSupport/teamDesk";
+import { jobPrompt } from "./jobPrompt";
+import type { TeamRunner } from "./teamRunner";
+import type { VoiceBoothAttachResult } from "../audio/voiceBooth/boothTypes";
+
+const scriptOf = (...lines: string[]) =>
+  lines.map((line, i) => `## Scene ${i + 1}\n\n[NARRATION]\n${line}\n`).join("\n").trim() + "\n";
+
+// Writes a finished silent recording take with known word timings into voice-booth/takes/<takeId>/.
+function seedSilentTake(folder: string, takeId: string, lines: string[]) {
+  let clock = 0.3;
+  const words = lines.flatMap((line) => {
+    const out = line.split(" ").map((word, i) => ({ word, start: clock + i * 0.5, end: clock + i * 0.5 + 0.45 }));
+    clock = out[out.length - 1].end + 0.6;
+    return out;
+  });
+  const dir = path.join(folder, "voice-booth", "takes", takeId);
+  const master = path.join(dir, "master.wav");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(master, voiceWav(clock));
+  fs.writeFileSync(path.join(dir, "take.json"), JSON.stringify({ takeId, source: "recording", createdAt: new Date().toISOString(), metrics: { masterDurationSec: clock } }));
+  fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify({ masterSha256: sha256File(master), words }));
+}
+
+// Calls POST /api/voice-booth/attach with a given TeamRunner instance.
+function callAttach(
+  body: Record<string, unknown>,
+  team: TeamRunner,
+): Promise<{ status: number; body: VoiceBoothAttachResult & { error?: string } }> {
+  const req = Readable.from([Buffer.from(JSON.stringify(body), "utf8")]) as unknown as IncomingMessage;
+  req.method = "POST";
+  req.url = "/api/voice-booth/attach";
+  req.headers = {};
+  return new Promise((resolve) => {
+    const res = {} as ServerResponse;
+    handleVoiceBoothRoute(req, res, "/api/voice-booth/attach", {
+      sendJson: (_res, status, replyBody) => resolve({ status, body: replyBody as VoiceBoothAttachResult & { error?: string } }),
+      serveFile: () => resolve({ status: 500, body: { error: "unexpected file serve" } as VoiceBoothAttachResult & { error?: string } }),
+      team,
+    });
+  });
+}
+
+// Strips design/scene/voiceover from a fixture film so it represents a fresh undesigned Studio film.
+function makeUndesignedFilm(filmId: string, folder: string, lines: string[], formats?: Array<"long" | "reel">) {
+  const stored = readStoredFilm(filmId)!;
+  const { scene: _s, design: _d, voiceover: _v, ...plain } = stored.film;
+  writeFilm(
+    filmId,
+    {
+      ...plain,
+      production: { ...plain.production, narrator: "owner", ...(formats ? { formats } : {}) },
+      shots: lines.map((text, i) => ({
+        id: `shot-${i + 1}`,
+        dur: 5,
+        look: plain.canvas.nodes[0]?.id ?? "intro",
+        move: i === 0 ? "cut" : "pan",
+        stage: "frame",
+        zoom: 1,
+        drift: true,
+        scriptText: text,
+        blocks: [{ c: "TextReveal", text, size: "headline" }],
+      })),
+    },
+    { owner: false, baseRev: stored.rev },
+  );
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...lines));
+}
+
+const LONG_LINES = [
+  "The harbor is quiet before dawn arrives over the bay.",
+  "A keeper climbs the stone tower and lights the old brass lamp.",
+  "Every ship out at sea can read that steady warm light.",
+];
+
+test("attaching a take with no waiting Lead starts a Lead with scriptAccepted, blocks script jobs, and preserves exact words", async (t) => {
+  const filmId = "accepted-voice-start";
+  const { folder, runner, until, turns } = await teamDesk(t, filmId, { prompt: jobPrompt });
+  const lines = LONG_LINES;
+  makeUndesignedFilm(filmId, folder, lines);
+  const scriptBefore = fs.readFileSync(path.join(folder, "script.md"), "utf8");
+  const takeId = "long-20261230T120000Z-aaa111";
+  seedSilentTake(folder, takeId, lines);
+
+  const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.captions.status, "retimed");
+  assert.equal(res.body.teamStarted, true);
+  assert.equal(res.body.teamGoesOn, undefined);
+
+  const [leadWork] = await until((all) => all.length > 0 && all[0].state === "working");
+  assert.equal(leadWork.job, "orchestrator");
+  assert.equal(leadWork.scriptAccepted, true);
+
+  const leadTurn = turns[0];
+  assert.match(leadTurn.prompt, /already approved the script and voice/i);
+  assert.match(leadTurn.prompt, /Do not run the script job/i);
+
+  // Attempting to dispatch a script job must be refused by TeamRunner.give().
+  const refusedScript = await leadTurn.call("aideos_give_job", { filmId, job: "script", what: "rewrite script" });
+  assert.equal(refusedScript.isError, true);
+  assert.match(refusedScript.text, /already approved the script and voice/i);
+
+  // Dispatching pictures succeeds immediately without any script approval stop.
+  const givenPic = await leadTurn.call("aideos_give_job", { filmId, job: "pictures", what: "draw the harbor" });
+  assert.equal(givenPic.isError, false, givenPic.text);
+  leadTurn.end("Pictures started.");
+  await until((all) => all.some((w) => w.job === "pictures" && w.state === "working"));
+
+  assert.equal(fs.readFileSync(path.join(folder, "script.md"), "utf8"), scriptBefore, "owner's spoken words must stay exact");
+});
+
+test("attaching a take while a Lead is still running a script job stops the script job and advances without script approval", async (t) => {
+  const filmId = "accepted-stops-script";
+  const { folder, runner, give, giveFor, until, turns } = await teamDesk(t, filmId);
+  const lines = LONG_LINES;
+  makeUndesignedFilm(filmId, folder, lines);
+  const takeId = "long-20261230T120100Z-bbb222";
+  seedSilentTake(folder, takeId, lines);
+
+  const lead = await give(undefined, "Make a film from this");
+  const scriptJob = await giveFor(lead, "script", "write the words");
+  lead.turn.end("Gave script.");
+  await until((all) => all.some((w) => w.id === scriptJob.work.id && w.state === "working"));
+
+  const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.teamGoesOn, true);
+  assert.equal(res.body.teamStarted, undefined);
+
+  const workAfter = await until((all) => all[0].state === "working" && all.some((w) => w.id === scriptJob.work.id && w.state === "stopped"));
+  assert.equal(workAfter[0].scriptAccepted, true);
+  assert.equal(workAfter[0].script, undefined, "must not ask for script approval again");
+  const resumedLead = turns[turns.length - 1];
+  assert.match(resumedLead.prompt, /Do not run the script job/i);
+});
+
+test("an already-designed film that gets a new voice keeps its design and does not auto-start a team", async (t) => {
+  const { film: filmId } = designedFilm(t);
+  const { folder, runner } = await teamDesk(t, filmId);
+  const before = readStoredFilm(filmId)!;
+  assert.ok(before.film.scene, "fixture must be designed");
+  const lines = before.film.shots.map((s) => s.scriptText!);
+  fs.writeFileSync(path.join(folder, "script.md"), scriptOf(...lines));
+  const takeId = "long-20261230T120200Z-ccc333";
+  seedSilentTake(folder, takeId, lines);
+
+  const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.captions.status, "retimed");
+  assert.equal(res.body.teamStarted, undefined, "must not auto-start team to redo an already-designed film");
+  assert.equal(res.body.teamGoesOn, undefined);
+  assert.equal(runner.list(filmId).length, 0);
+  assert.ok(readStoredFilm(filmId)!.film.scene, "existing design/scene must be preserved");
+});
+
+test("attaching a take with no maker signed in still attaches voice safely and returns teamRefused", async (t) => {
+  const filmId = "accepted-no-maker";
+  const { folder, runner } = await teamDesk(t, filmId, {
+    refuseSeat: async () => ({ message: "Claude is not signed in. Sign in to start your team.", alternatives: [] }),
+  });
+  const lines = LONG_LINES;
+  makeUndesignedFilm(filmId, folder, lines);
+  const takeId = "long-20261230T120300Z-ddd444";
+  seedSilentTake(folder, takeId, lines);
+
+  const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.captions.status, "retimed");
+  assert.equal(res.body.teamStarted, undefined);
+  assert.match(res.body.teamRefused ?? "", /not signed in/i);
+  assert.ok(fs.existsSync(path.join(folder, "voiceover.wav")), "voiceover must still be attached");
+});
+
+test("Short-only film starts the team for tall 9:16 without requiring a wide voice or script job", async (t) => {
+  const filmId = "accepted-short-only";
+  const { folder, runner, until, turns } = await teamDesk(t, filmId);
+  const lines = LONG_LINES;
+  makeUndesignedFilm(filmId, folder, lines, ["reel"]);
+  const takeId = "long-20261230T120400Z-eee555";
+  seedSilentTake(folder, takeId, lines);
+
+  const res = await callAttach({ filmId, takeId, asSpoken: true }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.teamStarted, true);
+  await until((all) => all.length > 0 && all[0].state === "working");
+  assert.match(turns[0].prompt, /Short \(tall 9:16\)/i);
+  assert.match(turns[0].prompt, /Do not run the script job/i);
+});
+
+test("missing lines still refuse to start the team and return linesToRecord", async (t) => {
+  const filmId = "accepted-missing-line";
+  const { folder, runner } = await teamDesk(t, filmId);
+  const lines = LONG_LINES;
+  makeUndesignedFilm(filmId, folder, lines);
+  const takeId = "long-20261230T120500Z-fff666";
+  seedSilentTake(folder, takeId, [lines[0]]);
+
+  const res = await callAttach({ filmId, takeId, asSpoken: false }, runner);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.teamStarted, undefined);
+  assert.equal(res.body.teamGoesOn, undefined);
+  assert.equal(res.body.linesToRecord?.length, 2);
+  assert.equal(runner.list(filmId).length, 0);
+});
