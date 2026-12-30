@@ -35,6 +35,7 @@ export function coverage() {
   const emptyOnly: string[] = [];
   const live = new Set(engine);
   const pending = new Set(inputs);
+  const scheduled = new Set<string>();
   assert.equal(inputs.length, pending.size, "duplicate input paths");
   function emitted(ir: RenderIr) {
     const schema = RENDER_IR_SCHEMAS.find(s => s.shape.schema.value === ir.schema);
@@ -43,6 +44,10 @@ export function coverage() {
   }
   return {
     emitted,
+    scheduled(key: string) {
+      assert(pending.has(key) && !scheduled.has(key), `Duplicate or stale drawing: ${key}`);
+      scheduled.add(key);
+    },
     retiredArray(key: string, snapshot: string) {
       assert(pending.delete(key) && pending.delete(snapshot), key);
       emptyOnly.push(key);
@@ -102,11 +107,15 @@ export function coverage() {
     },
     finish(failures: Error[]) {
       console.log("Retired, refused on purpose", emptyOnly.length, emptyOnly.join(", "));
-      console.log("Missing by family", missingFamilies(pending));
+      const waiting = new Set([...pending].filter(key => scheduled.has(key)));
+      const missingInput = new Set([...pending].filter(key => !scheduled.has(key)));
+      console.log("Awaiting drawing", waiting.size, missingFamilies(waiting));
+      console.log("Missing by family", missingInput.size, missingFamilies(missingInput));
       console.log("Unemitted by family", missingFamilies(engine));
       const missing = [
         ...failures.map(error => error.message),
-        ...[...pending].map(k => `Missing input proof: ${k}`),
+        ...[...waiting].map(k => `Awaiting drawing: ${k}`),
+        ...[...missingInput].map(k => `Missing input proof: ${k}`),
         ...[...engine].map(k => `No film emitted: ${k}`),
         ...[...retired].map(k => `Missing compatibility read: ${k}`),
       ];

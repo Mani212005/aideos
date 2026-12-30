@@ -210,6 +210,82 @@ function checkRegion(before: Sample, after: Sample, left: number, top: number, w
   assert(signal > 10000 && agreement > 0.7 * signal, field + " signal " + signal + " agreement " + agreement);
 }
 
+function expectations(proof: Picture) {
+  const { key } = proof;
+  const cuts = cutPictures.includes(proof);
+  const fields: string[] = [];
+  const regions: { x: number; y: number; w: number; h: number; name: string }[] = [];
+  const add = (field: string) => fields.push(field);
+  const region = (x: number, y: number, w: number, h: number, name: string) => regions.push({ x, y, w, h, name });
+  if (proof.grid) {
+    const fields = new Set<string>();
+    for (const cell of proof.grid.cells) {
+      const name = proof.design ? cell.field.replace(/\.[xyz]$/, "").replace("startFrame", "start").replace("durationFrames", "end") : cell.field;
+      const field = key + "[]." + name;
+      region(cell.x - 36, cell.y - 21, 72, 42, field);
+      fields.add(field);
+      fields.add(key + "[]." + name.split(/[.=]/)[0]);
+    }
+    for (const field of fields) add(field);
+  }
+  if (proof.transition) {
+    if (proof.transition.field === "kind") add(key.slice(0, -5));
+    for (const value of proof.transition.choices) add(key + "=" + JSON.stringify(value));
+  }
+  if (proof.change === particles) {
+    for (const { column, row, field } of emitters) {
+      const name = key + "[]." + field;
+      region(column * 80, row * 60, 80, 60, name);
+      add(name);
+    }
+  }
+  if (proof.change === raster || proof.change === svg) {
+    for (const cell of proof.change === raster ? rasterCells : svgCells) {
+      const name = "film.scene.props[]." + cell.key;
+      region(cell.x - 39, cell.y - 17, 78, 34, name);
+      if (!cell.key.includes("trackId=")) add(name);
+    }
+    if (proof.change === raster) for (const field of ["tracks", "tracks[].trackId", "tracks[].keyframes", "animation.clips", "animation.clips[].property", "animation.clips[].easing"]) {
+      add("film.scene.props[]." + field);
+    }
+  }
+  add(key);
+  for (const name of proof.also ?? []) add(name);
+  if (proof === spans[1]) {
+    for (const suffix of ["", "[].startFrame", "[].endFrame", "[].treatment"]) add("film.scene.treatments" + suffix);
+  }
+  if (key === 'film.scene.treatment="dots-v1"') {
+    add("film.scene.treatment");
+    add('film.scene.treatment="cel-v1"');
+  }
+  if (key === 'design.stage3d.look="dots"') {
+    add("design.stage3d");
+    add("design.stage3d.look");
+    add('design.stage3d.look="cel"');
+  }
+  if (key === "channel.publishing.youtubeHandle") add("channel.publishing");
+  if (cuts) {
+    const all = windows.flatMap(w => w.before ? [w.before, w.after] : [w.after]);
+    for (const field of obligations(key, cutsSchema, all)) add(field);
+  }
+  if (key === "film.production.cta") {
+    add(key + '="on"');
+    add(key + '="off"');
+  }
+  if (proof.change === titleBatch) {
+    for (const path of ["glyphTracks", "glyphTracks[].property", "glyphTracks[].keyframes", "glyphTracks[].keyframes[].ease"]) {
+      add(key + "[]." + path);
+    }
+    for (const cell of cells) {
+      const field = cell.key.replace("film.effects.titles", key);
+      region(cell.column * 80, cell.row * rowHeight, 80, rowHeight, field);
+      add(field);
+    }
+  }
+  if (proof.snapshot) add(proof.snapshot);
+  return { fields, regions };
+}
+
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-proof-"));
   environment.AIDEOS_VIDEOS_DIR = root;
@@ -229,6 +305,8 @@ async function main() {
     if (preview) for (const key of await checkCinema(root)) report.proved(key);
     for (const proof of pictures) {
       const start = performance.now();
+      const expected = expectations(proof);
+      for (const field of expected.fields) report.scheduled(field);
       const { slug, key, format = "long" } = proof;
       const dir = path.join(root, slug);
       fs.rmSync(dir, { recursive: true, force: true });
@@ -322,72 +400,9 @@ async function main() {
         const b = difference(before.video, after.video);
         assert(a > 0 && b > 0, `${key}: ${probe.key} did not change (preview ${a}, export ${b})`);
       }
-      if (proof.grid) {
-        const fields = new Set<string>();
-        for (const cell of proof.grid.cells) {
-          const name = proof.design ? cell.field.replace(/\.[xyz]$/, "").replace("startFrame", "start").replace("durationFrames", "end") : cell.field;
-          const field = key + "[]." + name;
-          checkRegion(pair[0][0], pair[1][0], cell.x - 36, cell.y - 21, 72, 42, field);
-          fields.add(field);
-          fields.add(key + "[]." + name.split(/[.=]/)[0]);
-        }
-        for (const field of fields) report.proved(field);
-      }
-      if (proof.transition) {
-        if (proof.transition.field === "kind") report.proved(key.slice(0, -5));
-        for (const value of proof.transition.choices) report.proved(key + "=" + JSON.stringify(value));
-      }
-      if (proof.change === particles) {
-        for (const { column, row, field } of emitters) {
-          const name = key + "[]." + field;
-          checkRegion(pair[0][0], pair[1][0], column * 80, row * 60, 80, 60, name);
-          report.proved(name);
-        }
-      }
-      if (proof.change === raster || proof.change === svg) {
-        for (const cell of proof.change === raster ? rasterCells : svgCells) {
-          const name = "film.scene.props[]." + cell.key;
-          checkRegion(pair[0][0], pair[1][0], cell.x - 39, cell.y - 17, 78, 34, name);
-          if (!cell.key.includes("trackId=")) report.proved(name);
-        }
-        if (proof.change === raster) for (const field of ["tracks", "tracks[].trackId", "tracks[].keyframes", "animation.clips", "animation.clips[].property", "animation.clips[].easing"]) {
-          report.proved("film.scene.props[]." + field);
-        }
-      }
-      report.proved(key);
-      for (const name of proof.also ?? []) report.proved(name);
-      if (proof === spans[1]) {
-        for (const suffix of ["", "[].startFrame", "[].endFrame", "[].treatment"]) report.proved("film.scene.treatments" + suffix);
-      }
-      if (key === 'film.scene.treatment="dots-v1"') {
-        report.proved("film.scene.treatment");
-        report.proved('film.scene.treatment="cel-v1"');
-      }
-      if (key === 'design.stage3d.look="dots"') {
-        report.proved("design.stage3d");
-        report.proved("design.stage3d.look");
-        report.proved('design.stage3d.look="cel"');
-      }
-      if (key === "channel.publishing.youtubeHandle") report.proved("channel.publishing");
-      if (cuts) {
-        const all = windows.flatMap(w => w.before ? [w.before, w.after] : [w.after]);
-        for (const field of obligations(key, cutsSchema, all)) report.proved(field);
-      }
-      if (key === "film.production.cta") {
-        report.proved(key + '="on"');
-        report.proved(key + '="off"');
-      }
+      for (const { x, y, w, h, name } of expected.regions) checkRegion(pair[0][0], pair[1][0], x, y, w, h, name);
+      for (const field of expected.fields) report.proved(field);
       console.log(key, Math.round(performance.now() - start), "ms");
-      if (proof.change === titleBatch) {
-        for (const path of ["glyphTracks", "glyphTracks[].property", "glyphTracks[].keyframes", "glyphTracks[].keyframes[].ease"]) {
-          report.proved(key + "[]." + path);
-        }
-        for (const cell of cells) {
-          const field = cell.key.replace("film.effects.titles", key);
-          checkRegion(pair[0][0], pair[1][0], cell.column * 80, cell.row * rowHeight, 80, rowHeight, field);
-          report.proved(field);
-        }
-      }
     }
     report.finish(failures);
   } finally {
