@@ -9,6 +9,7 @@
 import { environment } from "../env";
 
 import { generationCallerOrNull } from "../aideosConfig";
+import { assertAiAllowed } from "../noAiGuard";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
@@ -125,6 +126,7 @@ export interface LookOutcome { plan?: LookPlan; note: string; errors: string[] }
 
 // Writes the look brief and obtains a valid plan through the requested delivery policy.
 export async function planFilmLook(filmId: string, opts: DesignFilmOptions = {}): Promise<LookOutcome> {
+  assertAiAllowed(`planFilmLook(${filmId})`);
   writeLookBrief(filmId);
   const film = readFilm(filmId);
   if (!film) throw new Error(`no film for look planning: ${filmId}`);
@@ -282,6 +284,7 @@ async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignF
 
 // Builds existing authoring data, or requests it through the explicit mode without silent templates.
 export async function designFilm(filmId: string, opts: DesignFilmOptions = {}): Promise<DesignOutcome> {
+  assertAiAllowed(`designFilm(${filmId})`);
   const mode = opts.mode ?? "inline";
   if (mode === "templates") {
     const note = "template design explicitly requested";

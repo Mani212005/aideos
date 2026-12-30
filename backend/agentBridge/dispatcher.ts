@@ -7,6 +7,7 @@
 import { buildDirectingPrompt, buildTaskContext } from "./contextBuilder";
 import { taskQueue } from "./taskQueue";
 import { agentRunner } from "../agentRun/runner";
+import { assertAiAllowed } from "../noAiGuard";
 import { runTaskPrompt } from "../agentRun/prompt";
 import type { DispatchChannel, DispatchOptions, DispatchResult } from "./types";
 
@@ -17,6 +18,7 @@ export function reachedAgent(channels: readonly string[]): boolean {
 
 /** Queues a task and hands it to one agent, never to two. */
 export async function dispatchTask(opts: DispatchOptions): Promise<DispatchResult> {
+  assertAiAllowed(`dispatchTask(${opts.eventType})`);
   const context = buildTaskContext(opts);
   const prompt = buildDirectingPrompt(opts, context);
   const channels: DispatchChannel[] = ["mcp_queue"];
