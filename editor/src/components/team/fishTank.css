@@ -168,9 +168,18 @@
   overflow-wrap: anywhere;
 }
 
-/* Keep the fish calm in the picker so ambient bubbles never cross labels above them. */
+/* Keep the fish calm in the picker and tint each bubble's water to match its vivid job colour. */
 .ft-dialog .goldfish-bubble {
   display: none;
+}
+
+.ft-dialog .goldfish[data-job] .goldfish-ball {
+  background: var(--nb-fish-water);
+  filter: hue-rotate(var(--fish-turn, 0deg)) saturate(var(--fish-full, 1));
+}
+
+.ft-dialog .goldfish[data-job] .goldfish-swim {
+  filter: none;
 }
 
 /* Segmented Team / One agent switch */
@@ -260,13 +269,13 @@
 .ft-fish-lead .ft-fish-art {
   width: 138px;
   height: 138px;
-  margin-bottom: 6px;
+  margin-bottom: 12px;
 }
 
 .ft-fish-art {
   width: 80px;
   height: 80px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
   display: grid;
   place-items: center;
 }
@@ -355,14 +364,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin: 2px auto 14px;
+  margin: 2px auto 16px;
   max-width: 100%;
 }
 
 .ft-hero-art {
   width: 112px;
   height: 112px;
-  margin-bottom: 6px;
+  margin-bottom: 14px;
   display: grid;
   place-items: center;
 }
@@ -395,28 +404,37 @@
 
 .ft-bubble {
   position: relative;
-  flex: 0 1 142px;
+  flex: 0 1 150px;
   min-width: 0;
   aspect-ratio: 1;
   border-radius: 999px;
   border: 1px solid transparent;
   background: var(--nb-sunken);
   color: var(--nb-ink);
-  padding: 12px 10px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   box-shadow: inset 2px 3px 9px color-mix(in srgb, var(--nb-ink) 7%, transparent), var(--nb-shadow-frame);
 }
 
 .ft-bubble-wide {
-  flex-basis: 170px;
+  flex-basis: 176px;
   aspect-ratio: auto;
-  min-height: 138px;
+  min-height: 142px;
   border-radius: 76px;
-  padding: 14px 16px;
+  padding: 14px 18px;
+}
+
+.ft-bubble-check {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: color-mix(in srgb, var(--ft-tone, var(--nb-select)) 78%, var(--nb-ink));
+  margin-bottom: 1px;
 }
 
 .ft-bubbles .ft-bubble:nth-child(2) {
@@ -436,7 +454,7 @@
   display: block;
   max-width: 100%;
   font-family: var(--nb-font-title);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
@@ -744,18 +762,18 @@
 
   .ft-bubble {
     flex: 1 1 0;
-    max-width: 118px;
+    max-width: 120px;
     aspect-ratio: auto;
-    min-height: 98px;
+    min-height: 100px;
     border-radius: 44px;
-    padding: 10px 5px;
+    padding: 10px 8px;
   }
 
   .ft-bubble-wide {
-    max-width: 140px;
-    min-height: 98px;
+    max-width: 144px;
+    min-height: 100px;
     border-radius: 44px;
-    padding: 10px 6px;
+    padding: 10px 10px;
   }
 
   .ft-bubbles .ft-bubble:nth-child(2) {

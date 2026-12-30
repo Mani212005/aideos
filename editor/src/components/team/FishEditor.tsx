@@ -266,10 +266,8 @@ export function FishEditor({ job, solo, seat, team, connections, originRect, onS
                     onClick={() => pickModel(choice.id)}
                     className={cn("ft-bubble nb-interactive", wide && "ft-bubble-wide", isChosen && "ft-bubble-chosen")}
                   >
-                    <span className="ft-bubble-name">
-                      {isChosen ? "\u2713 " : ""}
-                      {choice.shortName}
-                    </span>
+                    {isChosen ? <span aria-hidden className="ft-bubble-check">{"\u2713"}</span> : null}
+                    <span className="ft-bubble-name">{choice.shortName}</span>
                     {renderHint(choice, isChosen)}
                   </button>
                 );
