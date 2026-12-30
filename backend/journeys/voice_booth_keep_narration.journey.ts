@@ -291,17 +291,21 @@ journey("Short with its own words, recorded alone, builds scenes for its words, 
     assert.equal(started.status, 202, JSON.stringify(started));
     const jobId = started.job?.id;
     assert.ok(jobId, "export job id missing");
-    let jobStatus = "running";
+    let jobStatus = "queued";
+    let deliveredPath: string | null = null;
     const exportDeadline = Date.now() + 90_000;
-    while ((jobStatus === "running" || jobStatus === "queued") && Date.now() < exportDeadline) {
+    while (jobStatus !== "done" && jobStatus !== "failed" && jobStatus !== "cancelled" && Date.now() < exportDeadline) {
       await new Promise((r) => setTimeout(r, 400));
-      const cur = await page.eval<{ job?: { status: string; error?: string } }>(`fetch(${JSON.stringify(`/api/export/${jobId}`)}).then((r) => r.json())`);
+      const cur = await page.eval<{ job?: { status: string; error?: string; delivery?: { path?: string } } }>(`fetch(${JSON.stringify(`/api/export/${jobId}`)}).then((r) => r.json())`);
       jobStatus = cur.job?.status ?? "unknown";
+      deliveredPath = cur.job?.delivery?.path ?? null;
       if (jobStatus === "failed") throw new Error(`Short export failed: ${cur.job?.error}`);
     }
     assert.equal(jobStatus, "done", `Short export ended in status ${jobStatus}`);
-    const exportedMp4 = path.join(film, "renders", "reel.mp4");
-    assert.ok(fs.existsSync(exportedMp4) && fs.statSync(exportedMp4).size > 10_000, "exported Short reel.mp4 is missing or empty");
+    const exportedMp4 = deliveredPath ?? path.join(film, "renders", "reel.mp4");
+    assert.ok(fs.existsSync(exportedMp4) && fs.statSync(exportedMp4).size > 10_000, `exported Short MP4 is missing or empty at ${exportedMp4}`);
+    const dlStatus = await page.eval<number>(`fetch(${JSON.stringify(`/api/export/${jobId}/download`)}, { method: "HEAD" }).then((r) => r.status)`);
+    assert.equal(dlStatus, 200, "exported Short download endpoint did not answer 200");
     assert.deepEqual(page.errors, []);
   } finally {
     await page?.close();
