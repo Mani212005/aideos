@@ -1,8 +1,8 @@
 /**
  * File Description: Preflights narration-bound Cinema drafts and independent reel programs, records the film's music
- * choice in its manifest, and holds a manifest to the Style Scout look preset of the film's approved style recipe and to
- * the frame rate of the film's cadence; the film's pauses re-time the narration before the timeline is resolved.
- * Inputs and outputs: package inputs, requested format and approved look preset -> authoring instructions or validated
+ * choice in its manifest, and holds a manifest to the frame rate of the film's cadence without locking it to any fixed
+ * style palette; the film's pauses re-time the narration before the timeline is resolved.
+ * Inputs and outputs: package inputs and requested format -> authoring instructions or validated
  * timeline identity, hashed with the cache-verified sound plan (the manifest gains the default scorer's library track when it named none).
  * Used by: backend/pipeline/run.ts and backend/pipeline/render.ts.
  */
@@ -12,7 +12,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DELIVERY_CONFIG } from "../../src/dl/delivery";
-import type { CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import { loadAudioLibrary, verifyAudioItem } from "../audioLibrary/library";
 import { applyCinemaBeatTiming, saveCinemaManifestAtomic, withoutCinemaBeatTiming } from "../beatTiming/cinema";
 import { resolveCinemaTimeline, type ResolvedCinemaTimeline } from "../cinema/cues";
@@ -38,39 +37,6 @@ import type { ProductionFormat } from "./types";
  * and raises it until the gate hears it against the voice at that instant.
  */
 export const CINEMA_MIX_VERSION = "cinema-mix/4";
-
-// Describes the approved look preset for the brief: the exact palette and the ground each shot takes in turn.
-function presetBriefSection(preset: CinemaLookPreset): string {
-  return `
-## Approved style: ${preset.name}
-
-The owner approved this look. Use exactly this palette (no other keys) and give
-shot N the ground groundSequence[N mod ${preset.groundSequence.length}]. The draft check refuses anything else.
-palette: ${JSON.stringify(preset.palette)}
-groundSequence: ${JSON.stringify(preset.groundSequence)}
-`;
-}
-
-// Checks that a manifest uses the approved preset's palette exactly and cycles its ground sequence shot by shot.
-export function cinemaPresetIssues(
-  manifest: { palette: Record<string, unknown>; shots: Array<{ id: string; ground: string }> },
-  preset: CinemaLookPreset,
-): string[] {
-  const issues: string[] = [];
-  const same = (a: unknown, b: readonly number[]) =>
-    Array.isArray(a) && a.length === b.length && a.every((value, index) => typeof value === "number" && Math.abs(value - b[index]) < 1e-6);
-  for (const [key, rgb] of Object.entries(preset.palette)) {
-    if (!same(manifest.palette[key], rgb)) issues.push(`palette.${key} must be ${JSON.stringify(rgb)}`);
-  }
-  for (const key of Object.keys(manifest.palette)) {
-    if (!(key in preset.palette)) issues.push(`palette.${key} is not in the approved palette`);
-  }
-  manifest.shots.forEach((shot, index) => {
-    const ground = preset.groundSequence[index % preset.groundSequence.length];
-    if (shot.ground !== ground) issues.push(`shot ${shot.id} must use ground "${ground}", not "${shot.ground}"`);
-  });
-  return issues;
-}
 
 // Returns the frame rate and picture hold of the film's cadence (a channel rule's, or the run's), or undefined without one.
 export function filmCadence(controls: ProductionControls | undefined): { id: Cadence; fps: number; holdFrames: number } | undefined {
@@ -117,7 +83,7 @@ function darkroomSection(channelDarkroom: DarkroomPresetId | undefined): string 
 }
 
 // Writes cinema/BRIEF.md. It shows no sample manifest, because agents copy the look of a sample, and names no file a confined agent cannot read.
-export function cinemaBrief(pkg: string, formats: ProductionFormat[], preset?: CinemaLookPreset, controls?: ProductionControls, channelDarkroom?: DarkroomPresetId) {
+export function cinemaBrief(pkg: string, formats: ProductionFormat[], controls?: ProductionControls, channelDarkroom?: DarkroomPresetId) {
   const file = path.join(pkg, "cinema/BRIEF.md");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, withFilmContext(path.basename(pkg), `# Cinema brief
@@ -131,7 +97,8 @@ This film is cut from shots on a 3D stage. Read \`script.md\` and \`voiceover_wo
 - Formats: ${formats.join(", ")}. Long is 1920x1080, reel is 1080x1920.
 - A tall film with its own shots has its own manifest, \`reel/cinema/manifest.json\`. For its own narration, put \`words.json\` and \`voiceover.wav\` beside it, both together.
 - Every number on screen is said in the narration.
-${preset ? presetBriefSection(preset) : ""}${cadenceSection(controls)}${pausesSection(controls)}${darkroomSection(channelDarkroom)}
+- Colours and look are yours to choose freely for the story (there is no fixed style menu or locked palette; keep text readable and high-contrast).
+${cadenceSection(controls)}${pausesSection(controls)}${darkroomSection(channelDarkroom)}
 ## Every tool there is
 
 ${shortToolList()}
@@ -169,7 +136,6 @@ export async function planCinema(
   slug: string,
   format: ProductionFormat,
   requireIndependent = false,
-  preset?: CinemaLookPreset,
   controls?: ProductionControls,
   channelDarkroom?: DarkroomPresetId,
 ) {
@@ -186,10 +152,6 @@ export async function planCinema(
   const cadence = filmCadence(controls);
   if (cadence && manifest.fps !== cadence.fps) {
     throw new Error(`${manifestPath} sets fps ${manifest.fps}, but this film's cadence is ${cadence.id}, which renders at ${cadence.fps} fps. Set "fps": ${cadence.fps}.`);
-  }
-  const presetIssues = preset ? cinemaPresetIssues(manifest, preset) : [];
-  if (presetIssues.length) {
-    throw new Error(`${manifestPath} leaves the approved "${preset!.name}" look: ${presetIssues.join("; ")}. See the approved style in cinema/BRIEF.md.`);
   }
   if (inputs.independent) {
     const source = cinemaInputs(slug, "long").manifestPath;

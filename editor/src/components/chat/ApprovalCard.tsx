@@ -1,5 +1,5 @@
 /**
- * File Description: The card with which the owner approves what a film is made with before it is made: its style, its music and its channel. The music can be heard first, Approve takes one click, and Change lets the owner choose something else. A film that is not open can be put aside until its proposal changes; one line keeps it in reach.
+ * File Description: The card with which the owner approves what a film is made with before it is made: what it is about, the proposed approach (drawn or 3D stage with a plain-word reason), its music and its channel. The music can be heard first, Approve takes one click, and Change lets the owner pick another channel or music. A film that is not open can be put aside until its proposal changes; one line keeps it in reach.
  * Inputs and outputs: /api/approvals -> the first film that waits, and the owner's answer to it.
  * Used by: editor/src/components/chat/FilmChat.tsx.
  */
@@ -74,7 +74,7 @@ export function ApprovalCard({ filmId }: { filmId: string }) {
 
 /** One film that waits. Only a film that is not the open one can be put aside. */
 function Waiting({ approval, send, onNotNow }: { approval: WaitingApproval; send: (method: "POST" | "PUT", body: unknown) => Promise<string | null>; onNotNow?: () => void }) {
-  const { revision, style, music, channelName, title } = approval;
+  const { revision, about, approach, music, channelName, title } = approval;
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -92,7 +92,12 @@ function Waiting({ approval, send, onNotNow }: { approval: WaitingApproval; send
       ) : (
         <>
           <dl className="flex flex-col gap-2">
-            <div><dt className="text-xs text-ink-soft">Style</dt><dd className="text-ink">{style.name}</dd><dd className="text-xs text-ink-soft">{style.summary}</dd></div>
+            {about ? <div><dt className="text-xs text-ink-soft">About</dt><dd className="text-ink">{about}</dd></div> : null}
+            <div>
+              <dt className="text-xs text-ink-soft">Approach</dt>
+              <dd className="text-ink">{approach.label}</dd>
+              {approach.reason ? <dd className="text-xs text-ink-soft">{approach.reason}</dd> : null}
+            </div>
             <div>
               <dt className="text-xs text-ink-soft">Music</dt>
               <dd className="text-ink">{music.name}</dd>
@@ -169,25 +174,19 @@ function Tracks({ tracks, onProblem }: { tracks: ApprovalTrack[]; onProblem: (pr
   );
 }
 
-/** The choices of the owner's channels. A choice that another one does not allow falls back to the first that is allowed. */
+/** The channel and music choices of the owner's channels. */
 function Change({ approval: { channels, choice }, busy, onBack, onChoose }: { approval: WaitingApproval; busy: boolean; onBack: () => void; onChoose: (choice: ApprovalChoice) => void }) {
   const [picked, setPicked] = useState(choice);
   const channel = channels.find(({ id }) => id === picked.channel) ?? channels[0];
   if (!channel) return <p className="text-ink-soft">There is no channel to choose from.</p>;
-  const style = channel.styles.find(({ id }) => id === picked.style) ?? channel.styles[0];
-  const music = style.music.find(({ id }) => id === picked.music) ?? style.music[0];
-  const chosen: ApprovalChoice = { channel: channel.id, style: style.id, music: music.id };
-  const same = chosen.channel === choice.channel && chosen.style === choice.style && chosen.music === choice.music;
+  const music = channel.music.find(({ id }) => id === picked.music) ?? channel.music[0];
+  const chosen: ApprovalChoice = { channel: channel.id, music: music.id };
+  const same = chosen.channel === choice.channel && chosen.music === choice.music;
   return (
     <>
-      <Field label="Style" htmlFor="approval-style" hint={style.summary}>
-        <Select id="approval-style" value={style.id ?? ""} onChange={(e) => setPicked({ ...chosen, style: channel.styles.find(({ id }) => (id ?? "") === e.target.value)!.id })}>
-          {channel.styles.map(({ id, name }) => <option key={id ?? ""} value={id ?? ""}>{name}</option>)}
-        </Select>
-      </Field>
       <Field label="Music" htmlFor="approval-music">
-        <Select id="approval-music" value={music.id} onChange={(e) => setPicked({ ...chosen, music: style.music.find(({ id }) => id === e.target.value)!.id })}>
-          {style.music.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        <Select id="approval-music" value={music.id} onChange={(e) => setPicked({ ...chosen, music: channel.music.find(({ id }) => id === e.target.value)!.id })}>
+          {channel.music.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </Select>
       </Field>
       <Field label="Channel" htmlFor="approval-channel">

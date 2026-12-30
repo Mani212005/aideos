@@ -113,6 +113,7 @@ ${captionLine(film)}
 - An SVG is still. Movement lives in clips, so there are no scripts, CSS animation, \`foreignObject\`, web links or images inside it.
 - A picture is its own asset, at one unit per pixel, centred on its position. Its clips can move, scale, turn and fade it.
 - For 3D objects, add \`stage3d\` with \`look\` (\`"cel"\`, \`"dots"\` or \`"lit"\`) and \`objects\` (\`box\`, \`sphere\`, \`cylinder\`, \`cone\`, \`torus\`, placed in the same 1920 x 1920 scene coordinates, with optional \`rotation\` and cue-timed \`motion\`). Set \`plane\` (\`"background"\` or \`"foreground"\`) on SVG or picture assets to place them behind or in front of the 3D stage.
+- There is no fixed style menu: inside one film, any painted pictures, SVG drawings, and 3D scenes (\`stage3d\`) may mix freely whenever the story calls for it.
 ${groundLine(film)}
 - Fonts that ship: ${TYPEFACES.join(", ")} (italic by itself, one weight). Leave \`font-style\` out. Other lettering is drawn as shapes.
 ${colourLine(film)}

@@ -1,5 +1,5 @@
 /**
- * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers, the lens a channel really uses (never a stub), and the tested style recipes a channel allows and proposes by default.
+ * File Description: Local private channel profile store rooted at ~/.aideos/channels/ (with AIDEOS_CHANNELS_DIR override) plus pipeline/review default resolvers and the lens a channel really uses (never a stub).
  * Inputs and outputs: Channel slugs and template options -> stored channel.json files, ChannelProfile listings, and resolved pipeline/review defaults.
  * Used by: backend/channels/cli.ts, backend/pipeline/run.ts, backend/pipeline/director.ts, backend/review/review.ts, scripts/render_active.ts, backend/filmApproval/record.ts, backend/server/routes/projects.ts.
  */
@@ -12,7 +12,6 @@ import { writeJsonAtomic } from "../fsAtomic";
 import { environment } from "../env";
 import type { ProductionFormat } from "../pipeline/types";
 import type { TtsBackendName } from "../tts";
-import { STYLE_RECIPES, findStyleRecipe, type StyleRecipe } from "../../src/styleRecipes";
 import {
   CHANNEL_TEMPLATE_IDS,
   assertValidChannelSlug,
@@ -42,8 +41,6 @@ export interface ResolvedChannelDefaults {
   lens: ChannelLens;
   /** The channel's default Darkroom finishing preset for Cinema renders when a manifest does not set its own. */
   darkroomPreset: ChannelProfile["visual"]["darkroomPreset"];
-  /** The tested recipe a film on this channel is proposed with by default, or null when the channel allows none (the legacy channel default). */
-  defaultRecipe: StyleRecipe | null;
   /** Plain-language notices about the profile (for example a saved stub default lens that was replaced). */
   notices: string[];
 }
@@ -157,28 +154,8 @@ export function initChannelProfile(
 }
 
 // Returns the lens a channel uses (always live-stage after removed lenses are normalized on read).
-export function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
+function effectiveChannelLens(profile: ChannelProfile): { lens: ChannelLens; notice?: string } {
   return { lens: profile.visual.defaultLens };
-}
-
-// Lists the tested recipes a channel allows: those whose lens is in the channel's allowed lenses.
-export function channelAllowedRecipes(profile: ChannelProfile): StyleRecipe[] {
-  return STYLE_RECIPES.filter((recipe) => profile.visual.allowedLenses.includes(recipe.channelLens));
-}
-
-// Returns the direction a lens renders through: the live stage is canvas, every other visual world is shot-directed Cinema.
-function lensDirection(lens: ChannelLens): FilmDirection {
-  return lens === "live-stage" ? "canvas" : "cinema";
-}
-
-// Returns the channel's default recipe: its saved default when allowed, else the first allowed recipe in the direction
-// of the channel's effective lens, else the first allowed recipe, else null (the channel allows none).
-export function channelDefaultRecipe(profile: ChannelProfile): StyleRecipe | null {
-  const allowed = channelAllowedRecipes(profile);
-  const saved = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
-  if (saved && allowed.includes(saved)) return saved;
-  const direction = lensDirection(effectiveChannelLens(profile).lens);
-  return allowed.find((recipe) => recipe.direction === direction) ?? allowed[0] ?? null;
 }
 
 // Resolves a channel slug into concrete defaults for production, rendering, and review silence gates.
@@ -188,13 +165,7 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
   const visualBiblePath = path.join(channelDir, profile.visual.visualBibleDir ?? "visual-bible");
   const defaultFormat: ProductionFormat = profile.format.defaultAspect === "9:16" ? "reel" : "long";
   const { lens, notice } = effectiveChannelLens(profile);
-  const savedRecipe = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
-
-  // A saved default recipe names its own direction; otherwise non-live-stage visual worlds opt into shot-directed
-  // Cinema direction by default unless the caller overrides.
-  const direction: FilmDirection | undefined = savedRecipe
-    ? savedRecipe.direction === "cinema" ? "cinema" : undefined
-    : lensDirection(lens) === "cinema" ? "cinema" : undefined;
+  const direction: FilmDirection | undefined = profile.visual.defaultDirection;
 
   const { settings } = ruleSettings(channelRules(profile));
   const cadence: ChannelCadence = settings.cadence ?? profile.visual.cadence;
@@ -212,7 +183,6 @@ export function resolveChannelDefaults(slug: string): ResolvedChannelDefaults {
     silenceToleranceSec: profile.qualityRubric.minSilenceToleranceSec,
     lens,
     darkroomPreset: profile.visual.darkroomPreset,
-    defaultRecipe: channelDefaultRecipe(profile),
     notices: notice ? [notice] : [],
   };
 }
@@ -238,9 +208,8 @@ export function formatChannelDetail(profile: ChannelProfile, profilePath: string
     `${profile.displayName} (${profile.slug})`,
     `  path: ${profilePath}`,
     `  identity: ${profile.identityMode}${profile.description ? ` - ${profile.description}` : ""}`,
-    `  visual: lens=${profile.visual.defaultLens} (allowed: ${profile.visual.allowedLenses.join(", ")}), cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}`,
+    `  visual: lens=${profile.visual.defaultLens} (allowed: ${profile.visual.allowedLenses.join(", ")}), cadence=${profile.visual.cadence}, darkroom=${profile.visual.darkroomPreset}${profile.visual.defaultDirection ? `, direction=${profile.visual.defaultDirection}` : ""}`,
     ...(effectiveChannelLens(profile).notice ? [`  warning: ${effectiveChannelLens(profile).notice}`] : []),
-    `  style recipes: default=${channelDefaultRecipe(profile)?.id ?? "legacy channel default"} (allowed: ${channelAllowedRecipes(profile).map((r) => r.id).join(", ") || "none of the tested recipes"})`,
     "  rules every film follows:",
     rulesText(channelRules(profile)).replace(/^(?=.)/gm, "    ") || "    none",
     `  audio: ${profile.audio.voiceProvider}:${profile.audio.voiceId}, allowSilencePauses=${profile.audio.allowSilencePauses}`,

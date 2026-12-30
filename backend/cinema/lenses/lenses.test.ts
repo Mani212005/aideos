@@ -166,12 +166,12 @@ test("Darkroom finishes reach real Cinema export, single-shot clip, Studio previ
     }
 
     // New film proposed on noir-lab captures the channel's Darkroom finish in approval.json.
-    const proposed = proposeFilmApproval(slug, "noir-lab", "swiss-poster", "engine-score");
+    const proposed = proposeFilmApproval(slug, "noir-lab", "engine-score", { direction: "cinema", reason: "3D hardware cutaway" });
     assert.equal(proposed.darkroom, "noir-grain");
     stampOwnerApproval(slug, proposed.revision, "owner");
 
     // Plain manifest without darkroom inherits channel darkroom in planCinema and Studio inspect/preview.
-    const channelPlan = await planCinema(slug, "long", false, undefined, undefined, readFilmApproval(slug)?.darkroom);
+    const channelPlan = await planCinema(slug, "long", false, undefined, readFilmApproval(slug)?.darkroom);
     if ("kind" in channelPlan) throw new Error("expected CinemaPlan, got InputNeeded");
     assert.equal(channelPlan.darkroom, "noir-grain", "new film inherits channel darkroomPreset in planCinema");
 
@@ -208,7 +208,7 @@ test("Darkroom finishes reach real Cinema export, single-shot clip, Studio previ
     // Explicit "darkroom": "none" wins over the channel finish in Studio inspect, Studio preview, planCinema, and export.
     const noneManifest = { ...baseManifest, id: slug, width: 1920, height: 1080, darkroom: "none" as const };
     fs.writeFileSync(path.join(pkg, "cinema/manifest.json"), JSON.stringify(noneManifest, null, 2));
-    const nonePlan = await planCinema(slug, "long", false, undefined, undefined, readFilmApproval(slug)?.darkroom);
+    const nonePlan = await planCinema(slug, "long", false, undefined, readFilmApproval(slug)?.darkroom);
     if ("kind" in nonePlan) throw new Error("expected CinemaPlan, got InputNeeded");
     assert.equal(nonePlan.darkroom, undefined, 'explicit "none" overrides channel finish in planCinema');
 
@@ -229,21 +229,21 @@ test("Darkroom finishes reach real Cinema export, single-shot clip, Studio previ
     const noneStillRgba = decodeFirstFrameRgba(noneStillPng, 320, 180);
     assert.ok(meanChroma(noneStillRgba) > 100, `explicit "none" shot still must stay vivid raw (chroma=${meanChroma(noneStillRgba).toFixed(1)})`);
 
-    // Legacy saved film (pre-Darkroom approval.json without darkroom field) on the SAME noir-lab channel stays untouched.
+    // Legacy saved film (pre-Darkroom approval.json with legacy preset and without darkroom field) on the SAME noir-lab channel stays untouched.
     const legacyApproval = {
       schema: "aideos.film-approval/1",
       film: legacySlug,
       revision: proposed.revision,
       channel: "noir-lab",
       recipe: "swiss-poster",
-      dials: proposed.dials,
+      dials: { medium: "live-stage", color: "swiss-industrial", lighting: "studio-key", texture: "stage-grain", camera: "scene-program" },
       music: "engine-score",
       approval: { by: "owner", at: "2026-12-28T00:00:00.000Z" },
     };
     fs.writeFileSync(approvalPath(legacySlug), JSON.stringify(legacyApproval, null, 2));
     assert.equal(readFilmApproval(legacySlug)?.darkroom, undefined, "older approval.json reads with no darkroom");
 
-    const legacyPlan = await planCinema(legacySlug, "long", false, undefined, undefined, readFilmApproval(legacySlug)?.darkroom);
+    const legacyPlan = await planCinema(legacySlug, "long", false, undefined, readFilmApproval(legacySlug)?.darkroom);
     if ("kind" in legacyPlan) throw new Error("expected CinemaPlan, got InputNeeded");
     assert.equal(legacyPlan.darkroom, undefined, "existing film without approval.darkroom stays unchanged in planCinema");
 

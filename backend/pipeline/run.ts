@@ -4,7 +4,7 @@
  * reel, assembly, render and verification. Each stage records a fingerprint of its inputs in the
  * package's run state. Render inputs include the selected native stage backend. A failure resumes from
  * the last good stage and is reported with the stage that produced it.
- * Intake refuses to start until the owner approved the film's channel, style recipe and music
+ * Intake refuses to start until the owner approved the film's channel, approach and music
  * (backend/filmApproval/record.ts); the approved recipe then fixes the direction, the music and the canvas theme or
  * the Cinema look preset.
  * Inputs and outputs: ProductionRequest -> executed pipeline stages and ProductionResult.
@@ -76,8 +76,8 @@ export async function runProduction(
   const startedAt = Date.now();
   const {
     title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
-    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
-    recipeTheme, musicFile, intakeScript, cinema, formats, exportCinema, independent,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom,
+    musicFile, intakeScript, cinema, formats, exportCinema, independent,
     production, stageControls, authoredTiming, effectiveTtsBackend, effectiveVoice,
     warnings,
   } = settleProductionRequest(request);
@@ -319,7 +319,7 @@ export async function runProduction(
     if (cinema || (independent && formats.length === 1)) {
       return await runCinemaBranch({
         slug, pkgDir, outDir, customOutDir: Boolean(request.outDir), script, formats,
-        cinemaPreset, channelDarkroom, production, exportCinema, previousOutputs,
+        channelDarkroom, production, exportCinema, previousOutputs,
         shouldStop, runStage, runPlainStage,
         onProgress: (stage, message) => emit(stage, "running", message),
         onPrimaryPlan: (plan) => { primaryPlan = plan; },
@@ -332,8 +332,8 @@ export async function runProduction(
     const narrationSegments = narrationResult?.segments ?? [];
 
     // ---- look: measured beats are available before the first picture is authored -------------
-    // The approved canvas recipe binds the theme; otherwise a studio project keeps the theme the user chose.
-    const chosenTheme = recipeTheme ?? boundTheme(readPackageFilm(slug));
+    // A project whose owner explicitly bound a theme keeps it; no preset forces a theme or palette.
+    const chosenTheme = boundTheme(readPackageFilm(slug));
     const compileOptions = {
       title, slug,
       production,
@@ -405,7 +405,7 @@ export async function runProduction(
     }
 
     // ---- reel: same picture and voice, separate condensed narration when the long does not fit.
-    const reelPlan = independent ? await planCinema(slug, "reel", true, cinemaPreset, production, channelDarkroom) : undefined;
+    const reelPlan = independent ? await planCinema(slug, "reel", true, production, channelDarkroom) : undefined;
     if (isInputNeeded(reelPlan)) return haltForInput(reelPlan);
     const reelTarget = { slug, includesReel: formats.includes("reel"), hasCinemaReelPlan: Boolean(reelPlan) };
     // Cinema edits affect the render, never the Canvas long assembly or its audio.

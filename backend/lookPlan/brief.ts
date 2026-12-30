@@ -59,6 +59,7 @@ ${filmGuide()}
 
 - Length: ${formatDurationSec(t)}${film.production?.formats ? `, for ${film.production.formats.join(" and ")}` : ""}.
 ${colourLine(film)}
+- Style: there is no fixed style menu. Inside one film, any painted pictures, SVG drawings, and 3D scenes may mix freely to serve the story.
 - Captions: ${productionCaptionsOff(film.production) ? "off" : "on, in the bottom band"}.
 ${cinema ? "- It is cut from shots: set `film.direction` to `\"cinema\"`.\n" : ""}
 ## What is said, and when

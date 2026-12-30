@@ -1,5 +1,5 @@
 /**
- * File Description: Tests for the owner's rule of 2026-12-27: a film's style and music can be approved with a click in the Studio's own page, and with nothing an agent has. The click writes the same record as the owner's terminal command, for exactly the choices that were shown.
+ * File Description: Tests for the owner's rule of 2026-12-27: a film's channel, approach and music can be approved with a click in the Studio's own page, and with nothing an agent has. The click writes the same record as the owner's terminal command, for exactly the choices that were shown.
  * Inputs and outputs: requests as a browser and as other programs send them, on scratch films and channels -> assertions on the answers and on approval.json.
  * Used by: npm test (backend/**\/*.test.ts glob).
  */
@@ -34,6 +34,7 @@ async function studio(t: test.TestContext, film: string) {
   const before = environment.AIDEOS_CHANNELS_DIR;
   environment.AIDEOS_CHANNELS_DIR = channels;
   initChannelProfile("lab", "multi-style-lab");
+  initChannelProfile("explainers", "tech-explainer");
   const server = http.createServer((req, res) => {
     if (!handleTeamRoute(req, res, req.url!, { readBody, sendJson, isLocal: () => true })) sendJson(res, 418, {});
   });
@@ -55,13 +56,26 @@ async function studio(t: test.TestContext, film: string) {
     req.on("error", reject).end(body === undefined ? undefined : JSON.stringify(body));
   });
   const page: Headers = { Origin: origin, "Sec-Fetch-Site": "same-origin" };
-  return { send, page, origin, address: `/api/approvals/${film}`, record: proposeFilmApproval(film, "lab", "canvas-smooth-dark") };
+  return {
+    send,
+    page,
+    origin,
+    address: `/api/approvals/${film}`,
+    record: proposeFilmApproval(film, "lab", "engine-score", {
+      direction: "canvas",
+      reason: "Hand-drawn diagrams mixed with a 3D hardware inset fit the story.",
+      about: "How CPU caches hide memory latency.",
+    }),
+  };
 }
 
 test("a click in the Studio's page writes the record of the terminal command, and the film may be made", async (t) => {
   const { send, page, address, record } = await studio(t, "approve-click");
   const [waiting] = (await send("GET", "/api/approvals", {})).body.waiting;
-  assert.deepEqual([waiting.film, waiting.revision, waiting.started, waiting.choice], ["approve-click", record.revision, false, { channel: "lab", style: "canvas-smooth-dark", music: "engine-score" }]);
+  assert.deepEqual([waiting.film, waiting.revision, waiting.started, waiting.choice], ["approve-click", record.revision, false, { channel: "lab", music: "engine-score" }]);
+  assert.equal(waiting.about, "How CPU caches hide memory latency.");
+  assert.equal(waiting.approach.direction, "canvas");
+  assert.equal(waiting.approach.reason, "Hand-drawn diagrams mixed with a 3D hardware inset fit the story.");
   assert.deepEqual([waiting.music.exact, waiting.music.tracks.map(({ part }) => part)], [false, ["Start", "Middle", "End"]], "before a film has scenes there are examples to hear");
 
   assert.throws(() => requireFilmApproval("approve-click", {}), /approves it beside the chat/);
@@ -86,7 +100,7 @@ test("only the Studio's own page can approve or change: every other request is r
     "a Studio under another name": { ...page, Host: "studio.example.com" },
   };
   for (const [who, headers] of Object.entries(others)) for (const method of ["POST", "PUT"]) {
-    const { status } = await send(method, address, headers, { revision: record.revision, ...(method === "PUT" ? { channel: "lab", style: "canvas-smooth-dark", music: "off" } : {}) });
+    const { status } = await send(method, address, headers, { revision: record.revision, ...(method === "PUT" ? { channel: "lab", music: "off" } : {}) });
     assert.equal(status, 403, `${method} from ${who}`);
   }
   assert.equal(isSameMachineAgentRequest({ headers: { origin }, socket: { remoteAddress: "127.0.0.1" } } as unknown as http.IncomingMessage), false, "what may approve may not use the agents' address");
@@ -96,7 +110,7 @@ test("only the Studio's own page can approve or change: every other request is r
 test("no tool of an agent approves a film, also not by writing the record", async (t) => {
   const { record } = await studio(t, "approve-none");
   for (const make of [() => createMcpServer(), () => createChatMcpServer("approve-none")] as Array<() => McpServer>) {
-    const server = make(), client = new Client({ name: "approve", version: "1" });
+    const server = make(), client = new Client({ name: "approve", version: "1.0.0" });
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(far), client.connect(near)]);
     const names = (await client.listTools()).tools.map(({ name }) => name).filter((name) => /approv/.test(name));
@@ -112,17 +126,19 @@ test("no tool of an agent approves a film, also not by writing the record", asyn
 
 test("an approval lands only on the choices that were shown, and a change waits for a new one", async (t) => {
   const { send, page, address, record } = await studio(t, "approve-change");
-  const changed = await send("PUT", address, page, { revision: record.revision, channel: "lab", style: "obsidian-blueprint", music: "engine-score" });
+  const changed = await send("PUT", address, page, { revision: record.revision, channel: "explainers", music: "off" });
   assert.equal(changed.status, 200, changed.body.error);
   const [now] = changed.body.waiting;
-  assert.deepEqual([now.style.name, now.revision === record.revision], ["Obsidian Blueprint", false]);
+  assert.deepEqual([now.choice.channel, now.choice.music, now.revision === record.revision], ["explainers", "off", false]);
+  assert.equal(now.approach.reason, record.reason, "changing channel or music keeps the proposed approach and reason");
+  assert.equal(now.about, record.about, "changing channel or music keeps what the film is about");
   const late = await send("POST", address, page, { revision: record.revision });
   assert.deepEqual([late.status, late.body.error], [409, "The proposal changed in the meantime. Look at the new one first."]);
   assert.equal(readFilmApproval("approve-change")?.approval, undefined);
   // Every choice on offer is one the record takes.
-  for (const channel of now.channels) for (const style of channel.styles) for (const music of style.music) {
+  for (const channel of now.channels) for (const music of channel.music) {
     const { revision } = readFilmApproval("approve-change")!;
-    const { status, body } = await send("PUT", address, page, { revision, channel: channel.id, style: style.id, music: music.id });
+    const { status, body } = await send("PUT", address, page, { revision, channel: channel.id, music: music.id });
     assert.equal(status, 200, body.error);
   }
 });

@@ -156,6 +156,7 @@ test("channels schema validates built-in templates and enforces invariants", () 
       cadence: "on-2s",
       darkroomPreset: "watercolor-paper",
       visualBibleDir: "visual-bible",
+      defaultRecipe: "obsidian-blueprint",
     },
     audio: {
       voiceProvider: "vcd",
@@ -185,6 +186,8 @@ test("channels schema validates built-in templates and enforces invariants", () 
   const parsedLegacy = parseChannelProfile(legacySaved);
   assert.equal(parsedLegacy.visual.defaultLens, "live-stage");
   assert.deepEqual(parsedLegacy.visual.allowedLenses, ["live-stage"]);
+  assert.equal(parsedLegacy.visual.defaultDirection, "cinema");
+  assert.equal("defaultRecipe" in parsedLegacy.visual, false);
   assert.equal(parsedLegacy.visual.cadence, "on-2s");
   assert.equal(parsedLegacy.audio.allowSilencePauses, true);
   assert.equal(parsedLegacy.publishing.youtubeHandle, "@legacy_horror");
