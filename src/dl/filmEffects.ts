@@ -11,7 +11,7 @@ export function canvasEffectProblem(film: {
   direction?: FilmDirection; production?: ProductionControls; cinema?: { manifest?: unknown; reelManifest?: unknown };
 }, effects: unknown, roll: boolean): string | undefined {
   if (filmDirection(film) !== "cinema" && !film.cinema?.manifest && !film.cinema?.reelManifest) return;
-  if (effects || roll) return "Cinema draws its own manifest. Use canvas direction for stage effects and camera roll.";
+  if (effects || roll) return "Cinema draws its own manifest. Use canvas direction for stage effects, camera cuts and camera roll.";
 }
 
 /** Largest frame index or count a document may carry (about 10 days at 30 fps), so integers stay exact. */
@@ -50,7 +50,7 @@ const title = z.strictObject({
   glyphTracks: z.array(glyphTrackSchema).min(1),
 }).refine(t => t.toFrame > t.fromFrame, "a title must end after it starts");
 
-export const filmEffectsSchema = z.strictObject({
+export const stageEffectsSchema = z.strictObject({
   shutter: z.strictObject({ samples: z.number().int().min(2).max(16), angle: z.number().gt(0).max(360) }).optional(),
   transition: z.strictObject({
     kind: z.enum(["fade", "wipe"]), direction: z.enum(["in", "out"]),
@@ -65,4 +65,9 @@ export const filmEffectsSchema = z.strictObject({
     radius: z.number().gt(0).max(1000), color,
   })).max(16).optional(),
   titles: z.array(title).max(128).optional(),
+});
+
+/** Older render documents can only cover the stage. */
+export const filmEffectsSchema = stageEffectsSchema.extend({
+  transition: stageEffectsSchema.shape.transition.unwrap().extend({ coverTitles: z.boolean().optional() }).optional(),
 });

@@ -4,6 +4,7 @@
  * Used by: editor/src/main.tsx.
  */
 
+import { filmHasTiming } from "../../src/dl/productionControls";
 import { useCallback, useState } from "react";
 import { PLACEHOLDER_FILM } from "./state/placeholderFilm";
 import { useFilmProject } from "./state/useFilmProject";
@@ -138,13 +139,13 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
     onSend: () => showChat(true),
   });
 
-  const made = Boolean(film.voiceover?.src);
+  const made = filmHasTiming(film);
 
-  /** Opens a film from the Films home: the film itself when it has a voice, else its words, where the voice is made. */
+  /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
     async (id: string) => {
       const opened = await project.selectFilm(id);
-      if (opened) setStage(opened.voiceover?.src ? "cut" : "script");
+      if (opened) setStage(filmHasTiming(opened) ? "cut" : "script");
     },
     [project, setStage],
   );

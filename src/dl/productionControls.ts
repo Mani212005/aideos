@@ -137,6 +137,11 @@ export const productionControlsSchema = z.strictObject({
 
 export type ProductionControls = z.infer<typeof productionControlsSchema>;
 
+/** Studio can show the picture once it has either a recording or an authored shot clock. */
+export function filmHasTiming(film: { voiceover?: { src?: string }; production?: ProductionControls }): boolean {
+  return Boolean(film.voiceover?.src) || (film.production?.voice === "off" && film.production.timeSource?.kind === "shots");
+}
+
 // Returns whether this production explicitly disables narration captions.
 export function productionCaptionsOff(controls: ProductionControls | undefined): boolean {
   return controls?.captions === "off" || controls?.voice === "off";
