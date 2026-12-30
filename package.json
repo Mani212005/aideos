@@ -82,5 +82,9 @@
     "pretest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts",
     "pretest:live": "node scripts/run.mjs scripts/ensure_generated.ts",
     "posttest:journeys": "node scripts/run.mjs scripts/ensure_generated.ts"
+  },
+  "overrides": {
+    "tar": "^8.2.3",
+    "sharp": "^0.35.6"
   }
 }
