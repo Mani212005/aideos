@@ -73,6 +73,7 @@ export function FishTank({
   const [originRect, setOriginRect] = useState<DOMRect | null>(null);
   const [seatProblem, setSeatProblem] = useState<string | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  const focusRafRef = useRef<number | null>(null);
 
   const solo = mode === "alone";
   const activeSeats: Seat[] = solo
@@ -115,12 +116,19 @@ export function FishTank({
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [first, step, editingJob, onClose]);
 
-  // Keep focus inside the dialog when switching steps.
+  // Keep focus inside the dialog when switching steps, without stealing focus from an already-focused input.
   const focusSoon = (selector: string) => {
-    requestAnimationFrame(() => {
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+    focusRafRef.current = requestAnimationFrame(() => {
+      focusRafRef.current = null;
+      if (dialogRef.current?.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select")) return;
       (dialogRef.current?.querySelector<HTMLElement>(selector) ?? dialogRef.current)?.focus({ preventScroll: true });
     });
   };
+
+  useEffect(() => () => {
+    if (focusRafRef.current !== null) cancelAnimationFrame(focusRafRef.current);
+  }, []);
 
   const goBackToTeam = (focusJob?: Job) => {
     setSeatProblem(null);

@@ -85,9 +85,10 @@ export function TeamButton({ who, seat, trouble = null, connections, compact = f
 
 /** Small shared maker-and-model label with full name on hover/focus and for screen readers. */
 export function SeatTag({ seat, connections = [], className }: { seat: Seat; connections?: readonly Connection[]; className?: string }) {
-  const { makerName, shortModel, fullModel, effort } = displaySeat(seat, connections);
-  const shown = shortModel ? `${makerName} \u00b7 ${shortModel}` : makerName;
-  const full = [makerName, fullModel, effort ? effortWord(effort) : ""].filter(Boolean).join(" \u00b7 ");
+  const { makerName, shortModel, fullModel, effort, free } = displaySeat(seat, connections);
+  const freeSuffix = free && !/\bfree\b/i.test(shortModel) ? " \u00b7 Free" : "";
+  const shown = shortModel ? `${makerName} \u00b7 ${shortModel}${freeSuffix}` : makerName;
+  const full = [makerName, fullModel, free && !/\bfree\b/i.test(fullModel) ? "Free" : "", effort ? effortWord(effort) : ""].filter(Boolean).join(" \u00b7 ");
   return (
     <span className={cn("text-xs text-ink-soft", className)} title={full} aria-label={full}>
       {shown}

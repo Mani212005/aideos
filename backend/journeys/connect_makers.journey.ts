@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getVideosDir } from "../videoPackageLoader";
 import { findChromeBinary } from "../scene/chromeBinary";
-import { installFakeClaude, installFakeCodex, onlyFakeClaude } from "../testSupport/fakeClaude";
+import { installFakeClaude, installFakeCodex, installFakeOpencode, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { startEditor, StudioPage } from "../testSupport/studioDriver";
 import { journey, REPO_ROOT } from "./harness";
 
@@ -323,6 +323,7 @@ journey("Fish tank: same window and 0 px size change from top right, Start box a
     await page.eval(`${dialog}.querySelector('[data-fish-job="orchestrator"]').click()`);
     await page.eval(`[...${dialog}.querySelectorAll('[role="tab"]')].find((t) => t.innerText.startsWith("Claude")).click()`);
     await press(page, '[role="dialog"]', "Another model...");
+    await page.waitFor(`document.activeElement?.getAttribute("aria-label") === "Exact name of the model"`, "exact model input focused");
     await page.typeText("claude-opus-5-6");
     await page.key("Enter");
     await page.waitFor(`${dialog}.innerText.includes("claude-opus-5-6")`, "typed model selected");
@@ -335,6 +336,72 @@ journey("Fish tank: same window and 0 px size change from top right, Start box a
     const { args } = claudeRuns().slice(-1)[0];
     assert.equal(args[args.indexOf("--model") + 1], "claude-opus-5-6");
     assert.equal(args.includes("--effort"), false, "no effort was sent for custom unlisted model");
+  } finally {
+    await page.close();
+    server.stop();
+    choiceBack();
+  }
+});
+
+journey("OpenCode free models: Free badge, privacy link, paid no-money recovers via Use a free model, and choice survives refresh", async (ctx) => {
+  const chrome = findChromeBinary();
+  if (!chrome) throw new Error("Chrome is needed for this journey");
+  const bin = path.join(ctx.workDir, "bin");
+  installFakeClaude(bin);
+  const opencodeRuns = installFakeOpencode(bin);
+  const realMakersBack = onlyFakeClaude(bin);
+  fs.mkdirSync(path.join(bin, "home/.aideos"), { recursive: true });
+  fs.writeFileSync(path.join(bin, "home/.aideos/connections.json"), JSON.stringify({ enabled: { claude: true, opencode: true } }));
+  const choiceBack = withoutChoice();
+  const server = await startEditor(getVideosDir());
+  realMakersBack();
+  const page = await StudioPage.open(chrome);
+  const dialog = `document.querySelector('[data-testid="fish-tank"] [role="dialog"]')`;
+  const chat = '[data-testid="film-chat"]';
+
+  try {
+    await page.goto(`${server.url}#films`);
+    await page.eval(`localStorage.setItem("aideos_active_film_id", "code-cards")`);
+    await page.goto(`${server.url}#cut`);
+    await page.reload();
+    await page.waitFor(`document.querySelector('${chat} [data-testid="team-button"]')`, "chat maker button");
+
+    // Open Fish Tank from chat, pick OpenCode tab: free models come first, marked Free, with honest privacy notice + link.
+    await page.eval(`document.querySelector('${chat} [data-testid="team-button"]').click()`);
+    await page.waitFor(`${dialog}?.querySelector('[data-fish-job="orchestrator"]')`, "Fish Tank opened");
+    await page.eval(`${dialog}.querySelector('[data-fish-job="orchestrator"]').click()`);
+    await page.waitFor(`[...${dialog}.querySelectorAll('[role="tab"]')].some((t) => t.innerText.startsWith("OpenCode"))`, "OpenCode tab");
+    await page.eval(`[...${dialog}.querySelectorAll('[role="tab"]')].find((t) => t.innerText.startsWith("OpenCode")).click()`);
+    await page.waitFor(`${dialog}?.querySelector('[data-testid="opencode-privacy-note"] a[href="https://opencode.ai/docs/zen/#privacy"]')`, "OpenCode privacy notice with link");
+    const firstOptionText = await page.eval<string>(`${dialog}.querySelector('[role="option"]')?.innerText ?? ""`);
+    assert.match(firstOptionText, /DeepSeek V4\.1 Flash/i, "DeepSeek V4.1 Flash Free is first");
+    assert.match(firstOptionText, /\bFree\b/, "free model is marked Free");
+
+    // Pick paid deepseek/deepseek-flash from All models, close Fish Tank.
+    await press(page, '[role="dialog"]', "All 4 models");
+    await page.waitFor(`${dialog}?.querySelector('[role="option"][title*="DeepSeek V4.1 Flash 1214"]:not([title*="Free"])')`, "paid model option");
+    await page.eval(`${dialog}.querySelector('[role="option"][title*="DeepSeek V4.1 Flash 1214"]:not([title*="Free"])').click()`);
+    await press(page, '[role="dialog"]', "Done");
+    await press(page, '[role="dialog"]', "Done");
+    await page.waitFor(`!${dialog}`, "Fish Tank closed");
+
+    // Send a message that hits Insufficient Balance on the paid model -> shows plain message, "Use a free model" first, plus Claude.
+    await send(page, "broke, make it orange");
+    await page.waitFor(`document.querySelector('${chat}').innerText.includes("This model costs money")`, "paid balance error shown");
+    const buttons = await page.eval<string[]>(`[...document.querySelectorAll('${chat} [data-chat-state="failed"] > div:last-child button')].map((b) => b.innerText.trim())`);
+    assert.equal(buttons[0], "Use a free model", "Use a free model is the first button");
+    assert.ok(buttons.includes("Use Claude instead"), "Claude stays as another button");
+
+    // Click "Use a free model" -> resends the same message on DeepSeek V4.1 Flash Free and edits the film through MCP tools.
+    await press(page, `${chat} [data-chat-state="failed"]`, "Use a free model");
+    await page.waitFor(`document.querySelector('${chat}').innerText.includes("The colour is orange now.")`, "free model edited film");
+    const promptModels = opencodeRuns().filter((c) => c.method === "session/prompt").map((c) => c.model);
+    assert.deepEqual(promptModels, ["deepseek/deepseek-flash", "opencode/deepseek-v4.1-flash-free"]);
+
+    // Choice persists after a full page reload, and OpenCode stays connected.
+    await page.reload();
+    await page.waitFor(`document.querySelector('${chat} [data-testid="team-button"]')?.innerText.includes("DeepSeek V4.1 Flash Free")`, "free model kept after refresh");
+    assert.equal(await page.eval<boolean>(`document.querySelector('${chat}').innerText.includes("OpenCode, ready")`), true, "OpenCode stays ready, not empty");
   } finally {
     await page.close();
     server.stop();

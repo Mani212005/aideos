@@ -237,7 +237,7 @@ function finish(filmId: string, messageId: string, runner: AgentRunner, result: 
       ...(result.ok ? { answer: text } : {}),
       ...(change ? { change } : {}),
       ...(!result.ok && !result.cancelled ? { error: result.hint ?? result.summary } : {}),
-      ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 2) } : {}),
+      ...(result.alternatives?.length ? { alternatives: result.alternatives.slice(0, 4) } : {}),
     } satisfies Partial<ChatMessage>);
     writeConversation(filmId, conversation);
   } catch (error) {

@@ -4,7 +4,7 @@
  * MCP entry. Adding an ACP agent is adding a row. Antigravity is the first row; its quirks
  * (HTTP MCP accepted, session mode kept at "default", the stored sign-in loaded with `oauth-personal`, a login left to
  * the Connect screen) are fields, not branches in the driver. OpenCode is the second: it reads its own sign-in, keeps its sessions for
- * a chat to resume, offers some models only inside its own app, and obeys a permission file the driver writes for each run.
+ * a chat to resume, serves both its free-tier chat models and any configured providers over ACP, and obeys a permission file the driver writes for each run.
  * Inputs and outputs: an agent id -> its launch row, or undefined when the agent is not driven over ACP.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/acpDriver.ts.
  */
@@ -33,8 +33,6 @@ export interface AcpLaunch {
   quotaNotice?: RegExp;
   /** True when a chat message continues the agent's own session with `session/resume` (which replays nothing), and a session the agent no longer has starts the conversation anew. */
   resumesSession?: boolean;
-  /** Matches the models the agent offers only inside its own app; a run that would use one is refused before anything is asked of it. */
-  refusedModel?: RegExp;
   /**
    * What the agent obeys instead of the owner's own settings: a file the driver writes into an empty temp folder for each run, the
    * variable that names the file, and the variables that move the agent's config folder there, so the owner's global servers and
@@ -66,8 +64,6 @@ const ACP_LAUNCH: Partial<Record<RunAgent, AcpLaunch>> = {
     aideosServerName: /^aideos$/,
     sessionMode: "build",
     resumesSession: true,
-    // Its own free models (opencode/...) answer only inside its own app.
-    refusedModel: /^opencode\//,
     config: {
       fileName: "opencode.json",
       fileVariable: "OPENCODE_CONFIG",

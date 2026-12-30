@@ -8,9 +8,8 @@
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.
  */
 
-import type { RunStop } from "./connectionTypes";
+import type { ClaudeAuthMode, ConnectionModel, RunStop } from "./connectionTypes";
 import type { RunAgent } from "./agents";
-import type { ClaudeAuthMode } from "./connectionTypes";
 
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
@@ -35,6 +34,10 @@ export interface RunOutcome {
   hint?: string;
   /** The saved conversation is gone. A fresh turn needs the previous messages. */
   sessionLost?: boolean;
+  /** The actual model id this run used (or attempted), when known from the agent session. */
+  actualModel?: string;
+  /** The live chat model list reported by the agent session, when available. */
+  sessionModels?: ConnectionModel[];
 }
 
 /** What one run needs. */

@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 import { agentCommand, agentEnvironment } from "./agents";
 import {
   formatRefillTime,
+  isNonChatModel,
   isOpencodeFreeModel,
   parseAcpConfigOptions,
   parseClaudeAuthStatus,
@@ -157,7 +158,11 @@ while read -r line; do
 done`);
       const { state, models } = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 8000 });
       assert.equal(state, "connected", "a missing answer about levels made the maker look broken");
-      assert.deepEqual(models.map(({ id, efforts }) => [id, efforts]), [["a/one", ["max"]], ["a/two", []]]);
+      assert.deepEqual(models.map(({ id, efforts, free }) => [id, efforts, Boolean(free)]), [
+        ["opencode/free", ["low"], true],
+        ["a/one", ["max"], false],
+        ["a/two", [], false],
+      ]);
     });
   });
 
@@ -247,7 +252,7 @@ done`);
     assert.equal(formatRefillTime(otherDay.toISOString(), now), "Tuesday 05:30");
   });
 
-  it("parses separate Antigravity configOptions and drops all opencode/* provider models", () => {
+  it("parses separate Antigravity configOptions, identifies free OpenCode models, and excludes non-chat models", () => {
     const agyConfig = [
       {
         id: "model",
@@ -275,10 +280,15 @@ done`);
     assert.deepEqual(parsedAgy.efforts, ["low", "medium", "high", "xhigh"]);
     assert.deepEqual(parsedAgy.models[0].efforts, ["low", "medium", "high", "xhigh"]);
 
-    // The models opencode/big-pickle and opencode/*-free are all filtered out.
     assert.equal(isOpencodeFreeModel("opencode/glm-4.5-free"), true);
     assert.equal(isOpencodeFreeModel("opencode/big-pickle"), true);
+    assert.equal(isOpencodeFreeModel("opencode/gpt-6-astra"), false);
     assert.equal(isOpencodeFreeModel("deepseek/deepseek-v4-pro"), false);
+    assert.equal(isNonChatModel("opencode/gpt-image-2.5-sunburst", "GPT Image 2.5 Sunburst"), true);
+    assert.equal(isNonChatModel("opencode/whisper-large-v3", "Whisper 3 Large"), true);
+    assert.equal(isNonChatModel("opencode/kokoro-82m", "Kokoro 82M"), true);
+    assert.equal(isNonChatModel("opencode/nemotron-3.5-super-vl-free", "OpenCode / Nemotron 3.5 Super VL Free"), false);
+    assert.equal(isNonChatModel("opencode/deepseek-v4.1-flash-free", "OpenCode / DeepSeek V4.1 Flash 1214 Free"), false);
     assert.deepEqual(parseOpencodeAuthList("DeepSeek  API key                     stored\n"), ["DeepSeek key"]);
   });
 
@@ -319,23 +329,32 @@ done`,
     }
   });
 
-  it("drops opencode/big-pickle when probing OpenCode ACP", async () => {
+  it("keeps OpenCode free chat models first, excludes non-chat models, and connects even without stored keys", async () => {
     await withTempDir(async (dir) => {
       writeExecutable(
         dir,
         "opencode",
-        `if [[ "$1" == "auth" ]]; then echo "DeepSeek  API key                     stored"; exit 0; fi
+        `if [[ "$1" == "auth" ]]; then echo "No credentials stored"; exit 0; fi
 while IFS= read -r line; do
   if [[ "$line" == *'"method":"initialize"'* ]]; then
     echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
   elif [[ "$line" == *'"method":"session/new"'* ]]; then
-    echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","type":"select","options":[{"value":"deepseek/deepseek-v4-pro","name":"DeepSeek V4 Pro"},{"value":"opencode/big-pickle","name":"Big Pickle"},{"value":"opencode/glm-free","name":"GLM Free"}]}]}}'
+    echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"opencode/big-pickle","options":[{"value":"deepseek/deepseek-v4-pro","name":"DeepSeek V4 Pro"},{"value":"opencode/big-pickle","name":"Big Pickle"},{"value":"opencode/deepseek-v4.1-flash-free","name":"OpenCode / DeepSeek V4.1 Flash 1214 Free"},{"value":"opencode/gpt-image-2.5-sunburst","name":"GPT Image"},{"value":"opencode/whisper-large-v3","name":"Whisper Large"}]}]}}'
   fi
 done`,
       );
       const res = await probeAgent("opencode", { env: { PATH: `${dir}:${process.env.PATH}` }, timeoutMs: 3000 });
       assert.equal(res.state, "connected");
-      assert.deepEqual(res.models.map((m) => m.id), ["deepseek/deepseek-v4-pro"]);
+      assert.deepEqual(
+        res.models.map((m) => [m.id, Boolean(m.free), Boolean(m.usual)]),
+        [
+          ["opencode/deepseek-v4.1-flash-free", true, true],
+          ["opencode/big-pickle", true, false],
+          ["deepseek/deepseek-v4-pro", false, false],
+        ],
+      );
+      assert.match(res.models.find((m) => m.id === "opencode/big-pickle")?.privacyNote ?? "", /2026-12-30/);
+      assert.equal(res.models.find((m) => m.id === "opencode/deepseek-v4.1-flash-free")?.privacyNote, undefined);
     });
   });
 });
@@ -594,7 +613,72 @@ describe("ConnectionManager and routes", () => {
     });
   });
 
-  it("counts an OpenCode account with no money as empty, says so plainly and offers the other ticked makers", async () => {
+  it("keeps OpenCode connected when a paid model has no money if free models exist, offering Use a free model first plus Claude and Gemini", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => ({
+          state: "connected",
+          models:
+            id === "opencode"
+              ? [
+                  { id: "deepseek/deepseek-flash", name: "DeepSeek / DeepSeek V4.1 Flash 1214", efforts: [] },
+                  { id: "opencode/big-pickle", name: "OpenCode / Big Pickle", efforts: [] },
+                  { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash 1214 Free", efforts: [] },
+                ]
+              : [],
+        }),
+      });
+      await manager.list();
+      for (const id of ["claude", "agy", "opencode"] as const) await manager.setEnabled(id, true);
+      const advice = manager.recordRunFailure(
+        "opencode",
+        "error",
+        "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)",
+        { model: "deepseek/deepseek-flash" },
+      );
+      assert.equal(manager.blockedNow("opencode"), undefined, "OpenCode stays connected because its free models still work");
+      assert.equal((await manager.list()).find((c) => c.id === "opencode")?.state, "connected");
+      assert.match(advice?.message ?? "", /This model costs money/);
+      assert.deepEqual(advice?.alternatives, [
+        { id: "opencode", name: "OpenCode", model: "opencode/deepseek-v4.1-flash-free", label: "Use a free model" },
+        { id: "claude", name: "Claude" },
+        { id: "agy", name: "Gemini" },
+      ]);
+    });
+  });
+
+  it("marks a tool-incapable OpenCode free model as noTools without hiding it and offers another free model", async () => {
+    await withTempDir(async (dir) => {
+      const manager = new ConnectionManager({
+        configFile: path.join(dir, "connections.json"),
+        env: { PATH: dir },
+        probe: async (id) => ({
+          state: "connected",
+          models:
+            id === "opencode"
+              ? [
+                  { id: "opencode/big-pickle", name: "OpenCode / Big Pickle", efforts: [] },
+                  { id: "opencode/deepseek-v4.1-flash-free", name: "OpenCode / DeepSeek V4.1 Flash 1214 Free", efforts: [] },
+                ]
+              : [],
+        }),
+      });
+      await manager.list();
+      await manager.setEnabled("opencode", true);
+      const advice = manager.recordRunFailure("opencode", "error", "This model does not support tool calling", {
+        model: "opencode/big-pickle",
+      });
+      assert.match(advice?.message ?? "", /Big Pickle cannot use the aideos tools/);
+      assert.equal(advice?.alternatives[0]?.model, "opencode/deepseek-v4.1-flash-free");
+      const models = (await manager.list()).find((c) => c.id === "opencode")?.models ?? [];
+      const pickle = models.find((m) => m.id === "opencode/big-pickle");
+      assert.equal(pickle?.noTools, true, "kept visible and marked noTools instead of hidden");
+    });
+  });
+
+  it("counts a paid-only OpenCode account with no money as empty, says so plainly and offers the other ticked makers", async () => {
     await withTempDir(async (dir) => {
       const manager = new ConnectionManager({
         configFile: path.join(dir, "connections.json"),

@@ -32,7 +32,7 @@ export interface TeamCardProps {
   onUndo: (work: Work) => void;
   /** Plays the film from where it changed. */
   onWatch: (atSec: number) => void;
-  onInstead: (job: Job, agent: AgentId) => void;
+  onInstead: (job: Job, agent: AgentId, model?: string) => void;
   /** Goes on with the wish: with the named jobs that did not work, or with all of it when none is named. */
   onAgain: (missing: string) => void;
   /** Shows the words that wait for a yes. */
@@ -115,7 +115,11 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
       )}
       {stuck.map((work) => (
         <Ask key={work.id} job={work.job} warn title={`${JOB_LABEL[work.job]} has to wait`} text={work.now}>
-          {work.alternatives!.map(({ id, name }) => <Button key={id} size="sm" tone="primary" onClick={() => onInstead(work.job, id)}>Let {name} do it</Button>)}
+          {work.alternatives!.map((other) => (
+            <Button key={`${other.id}:${other.model ?? ""}`} size="sm" tone="primary" onClick={() => onInstead(work.job, other.id, other.model)}>
+              {other.label ?? `Let ${other.name} do it`}
+            </Button>
+          ))}
         </Ask>
       ))}
       {asks.map((work) => {

@@ -21,10 +21,17 @@ const FEATURED_MODEL_COUNT = 3;
 /** Maximum readable length before compacting a "LongWord (Variant)" display name. */
 const COMPACT_PAREN_MIN_LEN = 16;
 
-// Strips the maker's own name when it repeats at the start of a model name (e.g. "Gemini Neon" -> "Neon").
+// Strips the maker's own name when it repeats at the start of a model name (e.g. "Gemini Neon" -> "Neon", "OpenCode / Big Pickle" -> "Big Pickle").
 function stripMakerPrefix(name: string, makerName: string): string {
-  const prefix = `${makerName} `;
-  return name.toLowerCase().startsWith(prefix.toLowerCase()) ? name.slice(prefix.length).trim() : name.trim();
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  const lowerMaker = makerName.toLowerCase();
+  if (lower.startsWith(lowerMaker)) {
+    const afterSlash = /^\s*\/\s*(.+)$/.exec(trimmed.slice(makerName.length));
+    if (afterSlash) return afterSlash[1].trim();
+  }
+  const prefix = `${lowerMaker} `;
+  return lower.startsWith(prefix) ? trimmed.slice(prefix.length).trim() : trimmed;
 }
 
 // Strips leading provider slash paths (e.g. "DeepSeek / DeepSeek V4 Pro" -> "V4 Pro").
@@ -39,9 +46,11 @@ function stripProviderPath(name: string): string {
   return leaf;
 }
 
-// Strips trailing date or build stamps such as " 1214", "-20251001" or " (20250219)" when a clear name remains.
+// Strips trailing date or build stamps such as " 1214", "-20251001" or " (20250219)" (including before a trailing " Free") when a clear name remains.
 function stripBuildStamp(name: string): string {
-  let out = name.replace(/\s*\(\d{8}\)$/, "").replace(/[-\s]\d{8}$/, "").trim();
+  const freeSuffix = /\s+free$/i.exec(name);
+  const stem = freeSuffix ? name.slice(0, freeSuffix.index) : name;
+  let out = stem.replace(/\s*\(\d{8}\)$/, "").replace(/[-\s]\d{8}$/, "").trim();
   const four = /^(.+\S)\s+(\d{4})$/.exec(out);
   if (four) {
     const [, head, digits] = four;
@@ -51,7 +60,7 @@ function stripBuildStamp(name: string): string {
     const isStamp = (month >= 1 && month <= 12 && day >= 1 && day <= 31) || (num >= 2020 && num <= 2039);
     if (isStamp && head.length >= 3) out = head.trim();
   }
-  return out || name;
+  return (out ? `${out}${freeSuffix ? freeSuffix[0] : ""}` : name);
 }
 
 // Compacts long "LongWord (Variant)" labels (e.g. "Orchestrator (Neon)" -> "Neon · Orch.") without a lookup table.
@@ -134,6 +143,9 @@ export interface ModelChoice {
   efforts: string[];
   defaultEffort?: string;
   older?: true;
+  free?: true;
+  privacyNote?: string;
+  noTools?: true;
   custom?: true;
 }
 
@@ -157,6 +169,9 @@ export function modelChoicesFor(maker: Connection, currentModelId?: string): { f
     efforts: model.efforts,
     ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
     ...(model.older ? { older: true as const } : {}),
+    ...(model.free ? { free: true as const } : {}),
+    ...(model.privacyNote ? { privacyNote: model.privacyNote } : {}),
+    ...(model.noTools ? { noTools: true as const } : {}),
     ...(custom ? { custom: true as const } : {}),
   });
 
@@ -239,6 +254,8 @@ export interface SeatDisplay {
   shortModel: string;
   fullModel: string;
   effort?: string;
+  free?: true;
+  noTools?: true;
   /** True when the short name was shortened from a longer full model name. */
   shortened: boolean;
 }
@@ -261,6 +278,8 @@ export function displaySeat(seat: Seat, connections: readonly Connection[]): Sea
     shortModel,
     fullModel: rawFull,
     ...(effort ? { effort } : {}),
+    ...(entry?.free ? { free: true as const } : {}),
+    ...(entry?.noTools ? { noTools: true as const } : {}),
     shortened: Boolean(rawFull && shortModel !== rawFull),
   };
 }

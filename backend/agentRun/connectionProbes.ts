@@ -13,7 +13,21 @@ import os from "node:os";
 import path from "node:path";
 import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, installedAgents } from "./agents";
-import { claudeDocumentedDefaultEffort, CONNECTION_LABEL, EFFORT_ORDER, MAKERS_OWN, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import {
+  claudeDocumentedDefaultEffort,
+  CONNECTION_LABEL,
+  EFFORT_ORDER,
+  isNonChatModel,
+  isOpencodeFreeModel,
+  MAKERS_OWN,
+  orderOpencodeModels,
+  withNewMakerNote,
+  type AgentId,
+  type ClaudeAuthMode,
+  type ConnectionAllowance,
+  type ConnectionModel,
+  type ConnectionState,
+} from "./connectionTypes";
 import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
@@ -395,10 +409,7 @@ export function parseOpencodeAuthList(stdout: string): string[] {
   return labels;
 }
 
-/** True for OpenCode's own free/app-bound provider models (`opencode/*`, including `opencode/big-pickle` and `opencode/*-free`). */
-export function isOpencodeFreeModel(id: string): boolean {
-  return id.startsWith("opencode/");
-}
+export { isNonChatModel, isOpencodeFreeModel };
 
 // Probes Claude using `claude auth status --json` and (only when missing or version changed) a zero-prompt `initialize` control request.
 async function probeClaude(options: ProbeOptions): Promise<ProbeResult> {
@@ -527,7 +538,7 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   return { ...acpResult, ...(version ? { version } : {}) };
 }
 
-// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new` under the permission file a run gets, filtering out the models that work only inside its own app.
+// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new` under the permission file a run gets, keeping all chat models (free models marked and placed first) while excluding non-chat models.
 async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const env = withoutBrowserEnv(agentEnvironment("opencode", options.env));
@@ -553,22 +564,26 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
           return { state: "sign_in_needed" as const, message: "Sign in to OpenCode to continue.", models: [] };
         }
         const result = sess.result as { sessionId?: unknown; configOptions?: unknown } | undefined;
-        const { models: allModels, efforts } = parseAcpConfigOptions(result?.configOptions);
-        const usable = allModels.filter((m) => !isOpencodeFreeModel(m.id));
-        if (usable.length === 0) {
+        const { models: allModels } = parseAcpConfigOptions(result?.configOptions);
+        const initialCurrentId = allModels.find((m) => m.usual)?.id;
+        const chatModels = allModels.filter((m) => !isNonChatModel(m.id, m.name));
+        if (chatModels.length === 0) {
           return {
             state: "sign_in_needed" as const,
-            message: storedLabels.length > 0 ? `${storedLabels.join(", ")} found, but no usable models were returned.` : "Sign in to OpenCode to continue.",
+            message: storedLabels.length > 0 ? `${storedLabels.join(", ")} found, but no chat models were returned.` : "Sign in to OpenCode to continue.",
             models: [],
           };
         }
-        if (efforts.length > 0) {
-          // The session tells the levels of its current model only, so one model after the other is made the current one. No prompt is sent.
+        if (typeof result?.sessionId === "string") {
+          // The session tells the levels of its current model only, so each other model is made current in turn (no prompt is sent).
           // A model whose answer is missing stands there without levels; the maker is connected all the same.
-          const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), LEVELS_WAIT_MS).unref(); });
-          for (const [at, model] of usable.entries()) {
-            const id = 10 + at;
-            send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId: result?.sessionId, configId: "model", value: model.id } });
+          const levelsBudgetMs = Math.min(LEVELS_WAIT_MS, Math.max(200, Math.floor(timeoutMs / 2)));
+          const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), levelsBudgetMs).unref(); });
+          let reqId = 10;
+          for (const model of chatModels) {
+            if (model.id === initialCurrentId) continue;
+            const id = reqId++;
+            send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId: result.sessionId, configId: "model", value: model.id } });
             const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
             if (!answer) break;
             const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
@@ -577,8 +592,16 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
             if (parsed?.defaultEffort) model.defaultEffort = parsed.defaultEffort;
           }
         }
-        const label = withNewMakerNote("opencode", storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.");
-        return { state: "connected" as const, message: label, models: usable, ...(typeof version === "string" ? { version } : {}) };
+        const ordered = orderOpencodeModels(chatModels);
+        const hasFree = ordered.some((m) => m.free);
+        const baseLabel =
+          storedLabels.length > 0
+            ? `Connected: ${storedLabels.join(", ")}.`
+            : hasFree
+              ? "Connected (free models)."
+              : "Connected.";
+        const label = withNewMakerNote("opencode", baseLabel);
+        return { state: "connected" as const, message: label, models: ordered, ...(typeof version === "string" ? { version } : {}) };
       });
     });
   } catch (err) {

@@ -20,6 +20,9 @@ import {
   CONNECTION_LABEL,
   effortsFor,
   INSTALL_URLS,
+  isOpencodeFreeModel,
+  orderOpencodeModels,
+  preferredOpencodeFreeModel,
   SIGN_IN_COMMANDS,
   withNewMakerNote,
   type AgentAlternative,
@@ -39,9 +42,37 @@ const SIGN_IN_KILL_GRACE_MS = 1000;
 const PROBE_HARD_MARGIN_MS = 500;
 const SIGN_IN_ERROR_PATTERN = /unauthorized|invalid api key|authentication|not logged in|please run .*login/i;
 const BALANCE_ERROR_PATTERN = /insufficient (?:balance|funds|credits?)/i;
-const ALLOWANCE_ERROR_PATTERN = /usage limit|rate limit|quota|allowance|resets at/i;
+const ALLOWANCE_ERROR_PATTERN = /free\s+usage\s+limit|usage limit|rate ?limit|too many requests|quota|allowance|resets at|\b429\b/i;
+const NO_TOOLS_ERROR_PATTERN = /does not support tool|tools? (?:are |is )?not supported|function calling (?:is )?not supported|tool[_ ]?(?:use|calling) (?:is )?not supported/i;
+const REGION_ERROR_PATTERN = /not available in (?:your|this) (?:region|country|location)|unsupported (?:region|country|location)|country not supported|geo[- ]?block|restricted in (?:your|this) (?:region|country)/i;
+const MODEL_GONE_ERROR_PATTERN = /model not found|no such model|unknown model|does not exist|deprecated|retired|not offered by this agent|providermodelnotfound/i;
+const BUSY_ERROR_PATTERN = /overloaded|at capacity|too busy|temporarily unavailable|service unavailable|server is busy|\b503\b|\b529\b/i;
 const RESETS_IN_PATTERN = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/;
+
+/** Extra details passed when recording a real run failure. */
+export interface RunFailureContext {
+  model?: string;
+  models?: readonly ConnectionModel[];
+}
+
+/** Model-level recovery guidance returned when one model failed while the maker itself can still work. */
+export interface RunFailureAdvice {
+  message: string;
+  alternatives: AgentAlternative[];
+}
+
+// Plain label for an OpenCode model id, stripping the leading "OpenCode / " vendor prefix.
+function opencodeModelLabel(models: readonly ConnectionModel[], id: string): string {
+  const raw = models.find((m) => m.id === id)?.name ?? id.split("/").pop() ?? id;
+  return raw.replace(/^OpenCode\s*\/\s*/i, "").trim() || raw;
+}
+
+// Short button label for trying another free OpenCode model.
+function tryFreeButtonLabel(model: ConnectionModel): string {
+  const label = opencodeModelLabel([model], model.id);
+  return /\bfree\b/i.test(label) ? `Try ${label}` : `Try ${label} (Free)`;
+}
 
 /** Persisted non-secret settings for connections. Never holds any API key, token, or email. */
 interface ConnectionsConfig {
@@ -107,6 +138,7 @@ export class ConnectionManager {
   private lastProbeAt = new Map<AgentId, number>();
   private refilledCheckedFor = new Map<AgentId, string>();
   private claudeModelsCache: { version: string; models: ConnectionModel[] } | undefined;
+  private noToolsModels = new Set<string>();
   private signIns = new Map<AgentId, ActiveSignIn>();
   private startingSignIns = new Set<AgentId>();
   private recheckingAfterSignIn = new Set<AgentId>();
@@ -291,6 +323,8 @@ export class ConnectionManager {
   private buildConnection(id: AgentId, result: ProbeResult): Connection {
     const signingIn = this.signIns.has(id);
     const enabled = this.config.enabled !== undefined ? Boolean(this.config.enabled[id]) : this.firstTickId() === id;
+    const rawModels = result.models.map((m) => (this.noToolsModels.has(`${id}:${m.id}`) ? { ...m, noTools: true as const } : m));
+    const models = id === "opencode" ? orderOpencodeModels(rawModels) : rawModels;
     return {
       id,
       name: CONNECTION_LABEL[id],
@@ -303,7 +337,7 @@ export class ConnectionManager {
       enabled,
       installUrl: INSTALL_URLS[id],
       ...(id === "claude" ? { authMode: result.authMode ?? this.claudeAuthMode() } : {}),
-      models: result.models,
+      models,
       ...(acpLaunchFor(id) ? {} : { anyModel: true as const }),
       can: [...AGENT_JOBS[id]],
       paints: AGENT_PAINTS[id],
@@ -573,23 +607,103 @@ export class ConnectionManager {
     return next;
   }
 
-  /** Updates cached state when a real run fails for sign-in or allowance limit reasons. */
-  recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string): void {
+  /**
+   * Updates cached state when a real run fails for sign-in, balance, or allowance limit reasons.
+   * For OpenCode, a paid model with no money or a single unavailable free model keeps OpenCode connected
+   * when free alternatives exist, and returns model-level recovery advice instead of blocking the whole maker.
+   */
+  recordRunFailure(id: AgentId, stop: RunStop | undefined, output: string, context?: RunFailureContext): RunFailureAdvice | undefined {
     const current = this.cache.get(id) ?? this.placeholder(id);
+    const mergedRaw = context?.models && context.models.length > 0 ? context.models : current.models;
+    const knownModels: ConnectionModel[] =
+      id === "opencode"
+        ? orderOpencodeModels(mergedRaw.map((m) => (this.noToolsModels.has(`${id}:${m.id}`) ? { ...m, noTools: true as const } : m)))
+        : [...mergedRaw];
+    if (id === "opencode" && current.models.length === 0 && knownModels.length > 0) {
+      this.cache.set(id, { ...current, models: knownModels });
+    }
+    const all = this.withEnabled(RUN_AGENTS.map((agent) => this.cache.get(agent)).filter((c): c is Connection => Boolean(c)));
+    const otherMakers = this.alternativesFrom(all, id);
+    const failedModel = context?.model;
+
     if (stop === "needs_sign_in" || SIGN_IN_ERROR_PATTERN.test(output)) {
       this.markRun(id, current, "sign_in_needed", `Sign in to ${CONNECTION_LABEL[id]} to continue.`);
-      return;
+      return undefined;
     }
     if (BALANCE_ERROR_PATTERN.test(output)) {
+      if (id === "opencode" && (!failedModel || !isOpencodeFreeModel(failedModel))) {
+        const free = preferredOpencodeFreeModel(knownModels);
+        if (free) {
+          // A paid model with no money must not mark the whole of OpenCode as empty: its free models still work.
+          if (current.state === "allowance_empty") {
+            this.markRun(id, { ...current, models: knownModels }, "connected", withNewMakerNote(id, "Connected (free models)."));
+          }
+          return {
+            message: "This model costs money and your OpenCode account has no money left. Use a free model, add credit there, or choose another maker.",
+            alternatives: [
+              { id: "opencode", name: CONNECTION_LABEL.opencode, model: free.id, label: "Use a free model" },
+              ...otherMakers,
+            ],
+          };
+        }
+      }
       // The account has no money left: it counts as empty like a used-up allowance, and nothing says when it will be back.
       this.markRun(id, current, "allowance_empty", `Your ${CONNECTION_LABEL[id]} account has no money left. Add some there, or choose another one.`);
-      return;
+      return undefined;
+    }
+    if (id === "opencode" && failedModel && isOpencodeFreeModel(failedModel)) {
+      const label = opencodeModelLabel(knownModels, failedModel);
+      const otherFree = preferredOpencodeFreeModel(knownModels, failedModel);
+      const freeAlt: AgentAlternative[] = otherFree
+        ? [{ id: "opencode", name: CONNECTION_LABEL.opencode, model: otherFree.id, label: tryFreeButtonLabel(otherFree) }]
+        : [];
+      const fallbackText = otherFree ? "Try another free model, or choose another maker." : "Choose another model or maker.";
+
+      if (NO_TOOLS_ERROR_PATTERN.test(output)) {
+        this.noToolsModels.add(`${id}:${failedModel}`);
+        const updatedModels = orderOpencodeModels(
+          knownModels.map((m) => (m.id === failedModel ? { ...m, noTools: true as const } : m)),
+        );
+        this.cache.set(id, { ...current, models: updatedModels });
+        return {
+          message: `${label} cannot use the aideos tools. ${fallbackText}`,
+          alternatives: [...freeAlt, ...otherMakers],
+        };
+      }
+      if (REGION_ERROR_PATTERN.test(output)) {
+        return {
+          message: `${label} is not offered in your region. ${fallbackText}`,
+          alternatives: [...freeAlt, ...otherMakers],
+        };
+      }
+      if (MODEL_GONE_ERROR_PATTERN.test(output)) {
+        return {
+          message: `${label} is no longer available on OpenCode. ${fallbackText}`,
+          alternatives: [...freeAlt, ...otherMakers],
+        };
+      }
+      if (BUSY_ERROR_PATTERN.test(output)) {
+        return {
+          message: `${label} is busy right now. ${fallbackText}`,
+          alternatives: [...freeAlt, ...otherMakers],
+        };
+      }
+      if (ALLOWANCE_ERROR_PATTERN.test(output)) {
+        const message = /free\s+usage\s+limit/i.test(output)
+          ? `OpenCode's free usage limit was reached on ${label}. ${otherFree ? "Try another free model, connect a provider, or choose another maker." : "Connect a provider, or choose another maker."}`
+          : `${label} hit its rate limit right now. ${fallbackText}`;
+        return {
+          message,
+          alternatives: [...freeAlt, ...otherMakers],
+        };
+      }
     }
     if (ALLOWANCE_ERROR_PATTERN.test(output)) {
       const refillsAt = extractRefillsAt(output, this.nowMs());
       const message = refillsAt ? `Allowance empty, back at ${formatRefillTime(refillsAt, new Date(this.nowMs()))}.` : "Allowance empty.";
       this.markRun(id, current, "allowance_empty", message, refillsAt);
     }
+    return undefined;
   }
 
   /** Clears allowance_empty or sign_in_needed after a successful run. */

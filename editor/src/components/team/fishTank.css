@@ -422,7 +422,7 @@
 }
 
 .ft-bubble-wide {
-  flex-basis: 176px;
+  flex-basis: 196px;
   aspect-ratio: auto;
   min-height: 142px;
   border-radius: 76px;
@@ -481,6 +481,38 @@
   width: 18px;
   height: 18px;
   flex: none;
+}
+
+.ft-free-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--nb-select-tint);
+  color: var(--nb-select-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex: none;
+}
+
+.ft-privacy-note {
+  margin-top: 4px;
+  max-width: 520px;
+  font-family: var(--nb-font-title);
+  font-size: var(--nb-text-xs);
+  line-height: 1.4;
+  color: var(--nb-ink-soft);
+}
+
+.ft-privacy-link {
+  color: var(--nb-select-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ft-privacy-link:hover {
+  color: var(--nb-ink);
 }
 
 /* All models scrollable grid */

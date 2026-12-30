@@ -1,5 +1,5 @@
 /**
- * File Description: Exercises the OpenCode film chat against a local stand-in of its ACP server: a conversation that is continued and, when OpenCode has lost it, started anew once; its own free models refused before a question is asked; a shell request refused; Stop; an old version; and the permission file written for each run and removed after it.
+ * File Description: Exercises the OpenCode film chat against a local stand-in of its ACP server: a conversation that is continued and, when OpenCode has lost it, started anew once; free models working by default (preferring DeepSeek V4.1 Flash Free); shell and file-read requests refused on free models too; Stop; an old version; paid no-money recovery to a free model without marking OpenCode empty; free-model error recovery (gone, busy, rate limited, region, no tools); and the permission file written for each run and removed after it.
  * Inputs and outputs: a stand-in `opencode` on a temporary PATH and a fixture film -> the stored conversation, the driver's outcome and what the stand-in was asked.
  * Used by: the backend unit suite.
  */
@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readPackageFilm } from "../pipeline/filmStore";
-import { sendMessage, viewChat } from "../studioChat/chat";
+import { resendMessage, sendMessage, viewChat } from "../studioChat/chat";
 import { installFakeOpencode, onlyFakeClaude } from "../testSupport/fakeClaude";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
 import { acpDriver } from "./acpDriver";
@@ -79,32 +79,50 @@ test("an OpenCode chat whose session is gone starts a new one once, with the ear
   assert.match(calls[calls.length - 1].prompt ?? "", /remember apricot[\s\S]*which fruit/);
 });
 
-test("OpenCode's own free model is refused before anything is asked of it", async (t) => {
+test("OpenCode defaults to DeepSeek V4.1 Flash Free when no model is chosen and answers over ACP", async (t) => {
   const { asked, film, runner } = setup(t, "free", null);
-  const refused = await say(film, runner, "make the title red");
-  assert.equal(refused.state, "failed");
-  assert.match(refused.error ?? "", /opencode\/free-model, which works only inside its own app/);
-  assert.match(refused.error ?? "", /opencode models/);
-  assert.ok(!asked().some((call) => call.method === "session/prompt"), "no question was asked, so nothing was spent");
+  const reply = await say(film, runner, "make the title red");
+  assert.equal(reply.state, "answered", reply.error ?? "");
+  assert.match(reply.answer ?? "", /OpenCode heard: make the title red/);
+  const promptCall = asked().find((call) => call.method === "session/prompt");
+  assert.equal(promptCall?.model, "opencode/deepseek-v4.1-flash-free", "prefers DeepSeek V4.1 Flash Free while offered");
 });
 
 // Runs the stand-in OpenCode once with the model, tool address and limits every run test here uses; only the prompt, the environment, the event sink and the stop signal differ.
-function runOpencode(dir: string, prompt: string, env: Record<string, string>, onEvent: (event: RunEvent) => void = () => undefined, signal: AbortSignal = new AbortController().signal) {
+function runOpencode(
+  dir: string,
+  prompt: string,
+  env: Record<string, string>,
+  onEvent: (event: RunEvent) => void = () => undefined,
+  signal: AbortSignal = new AbortController().signal,
+  model = "deepseek/deepseek-flash",
+) {
   return acpDriver.run(
-    { agent: "opencode", prompt, scratch: dir, model: "deepseek/deepseek-flash", env, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
+    { agent: "opencode", prompt, scratch: dir, model, env, mcpUrl: "http://127.0.0.1:1/api/mcp?film=x", timeoutMs: 8000, idleTimeoutMs: 6000, killGraceMs: 200, cancelWaitMs: 500 },
     onEvent,
     signal,
   );
 }
 
-test("a shell request of OpenCode is refused and shown, and Stop ends a running turn at once", async (t) => {
+test("shell and file-read requests on a free OpenCode model are refused under the strict permission file, and Stop ends a turn at once", async (t) => {
   const { dir, asked } = setup(t, "shell");
   const events: RunEvent[] = [];
-  const run = (prompt: string, signal: AbortSignal) => runOpencode(dir, prompt, { PATH: dir }, (event) => events.push(event), signal);
-  const done = await run("shell, list the files", new AbortController().signal);
-  assert.equal(done.ok, true, done.output);
+  const freeModel = "opencode/deepseek-v4.1-flash-free";
+  const run = (prompt: string, signal: AbortSignal) => runOpencode(dir, prompt, { PATH: dir }, (event) => events.push(event), signal, freeModel);
+  const shellDone = await run("shell, list the files", new AbortController().signal);
+  assert.equal(shellDone.ok, true, shellDone.output);
   assert.deepEqual(events.filter((event) => event.type === "blocked"), [{ type: "blocked", title: "shell" }]);
   assert.equal(asked().find((call) => call.shellAnswer)?.shellAnswer?.optionId, "reject");
+
+  const readDone = await run("readfile, inspect /etc/passwd", new AbortController().signal);
+  assert.equal(readDone.ok, true, readDone.output);
+  assert.ok(events.some((event) => event.type === "blocked" && event.title === "read_file"), "file read was refused too");
+  assert.equal(asked().find((call) => call.readAnswer)?.readAnswer?.optionId, "reject");
+  assert.deepEqual(
+    asked().find((call) => call.method === "session/new")?.config,
+    { permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "aideos_*", resource: "*", effect: "allow" }] },
+    "strict permission file stays intact for free models",
+  );
 
   const controller = new AbortController();
   const started = Date.now();
@@ -114,11 +132,55 @@ test("a shell request of OpenCode is refused and shown, and Stop ends a running 
   assert.ok(Date.now() - started < 2000, `Stop took ${Date.now() - started} ms`);
 });
 
-test("an OpenCode account with no money left says so in plain words", async (t) => {
-  const { film, runner } = setup(t, "broke");
+test("no money on a paid OpenCode model offers Use a free model and resends the same message with it", async (t) => {
+  const { asked, film, runner } = setup(t, "broke", "deepseek/deepseek-flash");
   const failed = await say(film, runner, "broke, change the title");
   assert.equal(failed.state, "failed");
-  assert.equal(failed.error, "Your OpenCode account has no money left. Add some there, or choose another one.");
+  assert.match(failed.error ?? "", /This model costs money/);
+  assert.equal(failed.alternatives?.[0]?.label, "Use a free model");
+  assert.equal(failed.alternatives?.[0]?.id, "opencode");
+  assert.equal(failed.alternatives?.[0]?.model, "opencode/deepseek-v4.1-flash-free");
+
+  // Choosing the offered free model and resending sends the exact same message on the free model and succeeds.
+  runner.choose("opencode", failed.alternatives![0].model);
+  resendMessage(film, failed.id, runner);
+  await runner.whenIdle();
+  const retried = viewChat(film, runner).messages.find((m) => m.id === failed.id)!;
+  assert.equal(retried.state, "answered", retried.error ?? "");
+  assert.match(retried.answer ?? "", /OpenCode heard: broke, change the title/);
+  const prompts = asked().filter((call) => call.method === "session/prompt");
+  assert.equal(prompts[0]?.model, "deepseek/deepseek-flash");
+  assert.equal(prompts[1]?.model, "opencode/deepseek-v4.1-flash-free");
+});
+
+test("a free OpenCode model that is gone, busy, rate limited, region-blocked or lacks tools explains plainly and offers another free one", async (t) => {
+  const { film, runner } = setup(t, "free-errors", "opencode/deepseek-v4.1-flash-free");
+  for (const [prompt, expected] of [
+    ["region check", /not offered in your region/i],
+    ["busy check", /busy right now/i],
+    ["ratelimit check", /free usage limit/i],
+  ] as const) {
+    const failed = await say(film, runner, prompt);
+    assert.equal(failed.state, "failed", prompt);
+    assert.match(failed.error ?? "", expected, prompt);
+    assert.equal(failed.alternatives?.[0]?.id, "opencode", prompt);
+    assert.ok(failed.alternatives?.[0]?.model && failed.alternatives[0].model !== "opencode/deepseek-v4.1-flash-free", `offers another free model for ${prompt}`);
+  }
+
+  // A model that cannot use tools says so plainly and offers another working free model.
+  runner.choose("opencode", "opencode/big-pickle");
+  const noTools = await say(film, runner, "notools check");
+  assert.equal(noTools.state, "failed");
+  assert.match(noTools.error ?? "", /cannot use the aideos tools/i);
+  assert.equal(noTools.alternatives?.[0]?.model, "opencode/deepseek-v4.1-flash-free");
+
+  // A gone free model fails plainly without silently falling back to a paid model.
+  runner.choose("opencode", "opencode/vanished-free");
+  const gone = await say(film, runner, "hello");
+  assert.equal(gone.state, "failed");
+  assert.match(gone.error ?? "", /no longer available on OpenCode/i);
+  assert.equal(gone.alternatives?.[0]?.id, "opencode");
+  assert.equal(gone.alternatives?.[0]?.model, "opencode/deepseek-v4.1-flash-free");
 });
 
 test("the owner's own OpenCode config variables never reach a run or a check", async (t) => {
@@ -138,11 +200,19 @@ test("an OpenCode older than the one the permission file was checked against is 
   assert.ok(!asked().some((call) => call.method === "session/prompt"));
 });
 
-test("the Connect check offers only the models OpenCode runs outside its own app, and says when OpenCode is too old", async (t) => {
+test("the Connect check offers all OpenCode chat models with free ones first, and says when OpenCode is too old", async (t) => {
   const { dir } = setup(t, "connect");
   const connected = await probeAgent("opencode", { env: { PATH: dir }, timeoutMs: 5000 });
   assert.equal(connected.state, "connected");
-  assert.deepEqual(connected.models.map((model) => model.id), ["deepseek/deepseek-flash"]);
+  assert.deepEqual(
+    connected.models.map((model) => [model.id, Boolean(model.free), Boolean(model.usual)]),
+    [
+      ["opencode/deepseek-v4.1-flash-free", true, true],
+      ["opencode/free-model", true, false],
+      ["opencode/big-pickle", true, false],
+      ["deepseek/deepseek-flash", false, false],
+    ],
+  );
   assert.match(connected.message ?? "", /New here and little tested\.$/);
   const old = await probeAgent("opencode", { env: { PATH: dir, FAKE_OPENCODE_VERSION: "2.4.0" }, timeoutMs: 5000 });
   assert.equal(old.state, "problem");

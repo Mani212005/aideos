@@ -150,19 +150,24 @@ export function installedAgents(pathValue: string | undefined = environment.PATH
 }
 
 /**
- * Explains a failed run in actionable terms, or null when its output shows no known cause. The common case: OpenCode's
- * free-tier default model refuses headless runs, so the owner picks another model.
+ * Explains a failed run in actionable terms, or null when its output shows no known cause.
  */
 export function runFailureHint(agent: RunAgent, output: string, model: string | undefined): string | null {
-  if (/free tier|can only be used from within/i.test(output)) {
-    const list = agent === "agy" ? "agy models" : agent === "opencode" ? "opencode models" : null;
-    return (
-      `the ${RUN_AGENT_LABEL[agent]} model${model ? ` ${model}` : ""} refused a headless run: free-tier models only work inside the agent's own app. ` +
-      `Choose another model${list ? ` (see \`${list}\`)` : ""}.`
-    );
+  if (/insufficient (?:balance|funds|credits?)/i.test(output)) {
+    return agent === "opencode"
+      ? `This model${model ? ` (${model})` : ""} costs money and your OpenCode account has no money left. Use a free model, add credit there, or choose another maker.`
+      : `Your ${RUN_AGENT_LABEL[agent]} account has no money left. Add credit there, or choose another maker.`;
   }
-  if (/usage limit|rate limit|quota/i.test(output)) {
-    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or choose another maker.`;
+  if (/free\s+usage\s+limit|usage limit|rate ?limit|quota|\b429\b/i.test(output)) {
+    return agent === "opencode"
+      ? `${model ?? RUN_AGENT_LABEL[agent]} hit its rate limit right now. Try another free model, or choose another maker.`
+      : `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or choose another maker.`;
+  }
+  if (/not available in (?:your|this) (?:region|country|location)|unsupported (?:region|country|location)|country not supported|geo[- ]?block/i.test(output)) {
+    return `${model ?? RUN_AGENT_LABEL[agent]} is not offered in your region. Try another free model, or choose another maker.`;
+  }
+  if (/overloaded|at capacity|too busy|temporarily unavailable|service unavailable|server is busy|\b503\b|\b529\b/i.test(output)) {
+    return `${model ?? RUN_AGENT_LABEL[agent]} is busy right now. Try another free model, or choose another maker.`;
   }
   if (/unauthorized|invalid api key|authentication|not logged in|no model|model not found/i.test(output)) {
     return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or choose another model.`;
