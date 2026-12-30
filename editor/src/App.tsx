@@ -105,6 +105,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   }, [project.isLoading, project.filmIds.length, stage, setStage]);
   // A finished render is announced, never downloaded: the user presses Download in the export dialog.
   const exportJob = useExportJob(
+    film === PLACEHOLDER_FILM ? null : film.id,
     useCallback(
       (job: ExportJobSnapshot) => {
         if (job.status === "done") notify("success", `Export ready: ${job.filename}`);

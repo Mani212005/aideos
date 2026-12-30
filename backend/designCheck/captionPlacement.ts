@@ -26,16 +26,16 @@ import { getInsetRegion, subtitleFontSize } from "../../src/dl/fullScreenHeroLay
 import { filmDisplayPath } from "../pipeline/filmStore";
 import { prepareSvgProjection } from "./insetRegion";
 import type { DesignFinding } from "./types";
-// Applies draft placement fields to the active disk film without accepting request-owned scene data.
-export function applyCaptionPlacementDraft(requestedFilm: Film, activeFilm: Film): Film {
-  if (requestedFilm.id !== activeFilm.id)
-    throw new Error("Caption placement check must match the studio's active film.");
+// Applies draft placement fields to the stored disk film without accepting request-owned scene data.
+export function applyCaptionPlacementDraft(requestedFilm: Film, storedFilm: Film): Film {
+  if (requestedFilm.id !== storedFilm.id)
+    throw new Error("Caption placement check must match the stored film.");
   const requestedShots = new Map(requestedFilm.shots.map((shot) => [shot.id, shot]));
   return {
-    ...activeFilm,
+    ...storedFilm,
     captionSize: requestedFilm.captionSize,
     captionPlacement: requestedFilm.captionPlacement,
-    shots: activeFilm.shots.map((shot) => {
+    shots: storedFilm.shots.map((shot) => {
       const requested = requestedShots.get(shot.id);
       return requested
         ? { ...shot, captionPlacement: requested.captionPlacement }

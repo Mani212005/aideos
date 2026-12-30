@@ -45,7 +45,12 @@ export function exportingFilmId(): string | null {
 }
 
 /** Answers one export, acceptance or download request and returns true, or returns false when the request is for another handler. */
-export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
+export function handleExportRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: string,
+  jobs: ReturnType<typeof createExportJobs> = exportJobs,
+): boolean {
   // The folders are read on each request, after the Studio has loaded .env.
   const videosDir = getVideosDir();
   const examplesDir = getExamplesDir();
@@ -72,7 +77,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
         let renderedFilm: Film = postedFilm;
         let endCardNotice: string | undefined;
 
-        const { job, busy } = exportJobs.start({
+        const { job, busy } = jobs.start({
           film: postedFilm,
           filmId: postedFilm.id,
           format: outFormat,
@@ -101,7 +106,15 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
             return endCardNotice;
           },
         });
-        sendJson(res, busy ? 409 : 202, busy ? { error: 'Another export is already running.', job } : { job });
+        if (busy) {
+          const sameFilm = job.filmId === postedFilm.id;
+          const error = sameFilm
+            ? 'This film is already exporting.'
+            : `Another export is already running (${job.filmTitle}).`;
+          sendJson(res, 409, { error, job: sameFilm ? job : null });
+        } else {
+          sendJson(res, 202, { job });
+        }
       })
       .catch((err) => {
         sendJson(res, 500, { error: String(err) });
@@ -136,9 +149,16 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
     return true;
   }
 
-  // The export still in flight, so a reloaded page can pick the Export panel and header chip back up.
+  // The export still in flight, scoped to the requested filmId when given so another open tab never adopts a different film's job.
   if (url === '/api/export/current' && req.method === 'GET') {
-    sendJson(res, 200, { job: exportJobs.current() ?? null });
+    const requestedFilmId = new URL(req.url ?? url, 'http://localhost').searchParams.get('filmId');
+    if (requestedFilmId !== null && !FILM_ID.test(requestedFilmId)) {
+      sendJson(res, 400, { error: 'Invalid filmId.' });
+      return true;
+    }
+    const current = jobs.current() ?? null;
+    const job = requestedFilmId ? (current && current.filmId === requestedFilmId ? current : null) : current;
+    sendJson(res, 200, { job });
     return true;
   }
 
@@ -147,7 +167,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
   if (exportJobMatch) {
     const [, jobId, action] = exportJobMatch;
     if (action === '/cancel' && req.method === 'POST') {
-      void exportJobs.cancel(jobId).then((job) => {
+      void jobs.cancel(jobId).then((job) => {
         if (!job) sendJson(res, 404, { error: 'Unknown export' });
         else sendJson(res, 200, { job });
       });
@@ -158,7 +178,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
         sendJson(res, 403, { error: 'Delivered videos are available from local Studio.' });
         return true;
       }
-      const job = exportJobs.get(jobId);
+      const job = jobs.get(jobId);
       if (job?.status === 'done' && job.delivery && fs.existsSync(job.delivery.path) && fs.lstatSync(job.delivery.path).isFile()) {
         serveFileWithRange(req, res, job.delivery.path);
       } else {
@@ -167,7 +187,7 @@ export function handleExportRoute(req: IncomingMessage, res: ServerResponse, url
       return true;
     }
     if (!action && req.method === 'GET') {
-      const job = exportJobs.get(jobId);
+      const job = jobs.get(jobId);
       if (!job) sendJson(res, 404, { error: 'Unknown export' });
       else sendJson(res, 200, { job });
       return true;
