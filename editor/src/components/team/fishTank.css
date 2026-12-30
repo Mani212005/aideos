@@ -4,6 +4,7 @@
  * Used by: editor/src/components/team/{FishTank,FishTankGrid,FishEditor,MakersGrid,TeamButton}.tsx.
  */
 
+@layer components {
 /* Content-sized team button used in StartBox and FilmChat */
 .ft-trigger {
   display: inline-flex;
@@ -849,4 +850,5 @@
     transition: none !important;
     animation: none !important;
   }
+}
 }

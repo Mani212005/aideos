@@ -4,6 +4,7 @@
  * Used by: editor/src/components/Goldfish.tsx.
  */
 
+@layer components {
 .goldfish { position: relative; display: block; flex: none; animation: goldfish-float 6s ease-in-out infinite alternate; }
 .goldfish-ball { position: absolute; inset: 0; border-radius: 50%; background: var(--nb-glass); }
 .goldfish-ball img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; }
@@ -26,6 +27,7 @@
 .goldfish[data-working] .goldfish-tail { animation-duration: 400ms; }
 .goldfish[data-working] .goldfish-swim { animation: goldfish-seek 2.8s ease-in-out infinite; }
 .goldfish[data-working] .goldfish-bubble { animation-duration: 2.4s; }
+}
 
 @keyframes goldfish-float { from { transform: translateY(4%); } to { transform: translateY(-6%); } }
 @keyframes goldfish-tail { from { transform: scaleX(1.04) rotate(3deg); } to { transform: scaleX(0.8) rotate(-4deg); } }
