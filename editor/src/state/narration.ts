@@ -64,7 +64,7 @@ export async function buildScenes(
   if (res.status === 409 && res.data?.code === "short_designed") {
     return { film, scenes: 0, needsConfirm: true, error: res.data.error };
   }
-  const data = answerOf(res, (status) => `Failed to parse scenes (${status})`);
+  const data = answerOf(res, "Failed to parse scenes");
   if (!data.ok) throw new Error(data.error || "Failed to parse scenes");
   return {
     film: format === "reel" ? film : withBuiltScenes(film, data),

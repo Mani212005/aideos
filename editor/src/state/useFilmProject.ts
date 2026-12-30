@@ -224,7 +224,7 @@ export function useFilmProject(
     [dispatchSync, historyRef, filmRef, settle, undoing, writeHistory],
   );
 
-  const { filmIds, selectFilm, registerFilm, syncFilmList } = useFilmLoader({
+  const { filmIds, selectFilm, registerFilm, syncFilmList, currentListEpoch } = useFilmLoader({
     initialFilm,
     knownFilmIds,
     readOnly,
@@ -250,9 +250,9 @@ export function useFilmProject(
   );
 
   const handleFilmListSynced = useCallback(
-    (ids: string[]) => {
+    (ids: string[], expectedEpoch: number) => {
       setFilmListVersion((v) => v + 1);
-      void syncFilmList(ids);
+      void syncFilmList(ids, { expectedEpoch });
     },
     [syncFilmList],
   );
@@ -264,6 +264,7 @@ export function useFilmProject(
     dispatchSync,
     retryFailedSave,
     onAuxState: setAuxState,
+    getListEpoch: currentListEpoch,
     onFilmListChanged: handleFilmListChanged,
     onFilmListSynced: handleFilmListSynced,
   });

@@ -84,9 +84,11 @@ export function useFilmLoader({
 }: UseFilmLoaderInput) {
   const [filmIds, setFilmIds] = useState<string[]>(knownFilmIds);
   const loadSeq = useRef(0);
+  const listEpoch = useRef(0);
   const initialLoadDone = useRef(false);
   const onActiveFilmRemovedRef = useRef(onActiveFilmRemoved);
   onActiveFilmRemovedRef.current = onActiveFilmRemoved;
+  const currentListEpoch = useCallback(() => listEpoch.current, []);
 
   /** Make the open film another writer's film (project switch or registration): history restarts, the machine is told the revision. */
   const openFilmState = useCallback(
@@ -140,6 +142,7 @@ export function useFilmLoader({
   /** Add a newly created project to the switcher and open it. */
   const registerFilm = useCallback(
     async (next: Film): Promise<boolean> => {
+      listEpoch.current += 1;
       setFilmIds((prev) => Array.from(new Set([next.id, ...prev])).sort());
       if (filmRef.current !== initialFilm && !(await settleBeforeLeaving())) return false;
       if (!(await loadFilm(next.id, next))) return false;
@@ -151,9 +154,12 @@ export function useFilmLoader({
 
   /** Applies an authoritative film list after a delete, restore or reconnect, switching away cleanly if the open film disappeared. */
   const syncFilmList = useCallback(
-    async (nextIds: string[], opts: { deletedId?: string; restoredId?: string } = {}): Promise<void> => {
+    async (nextIds: string[], opts: { deletedId?: string; restoredId?: string; expectedEpoch?: number } = {}): Promise<void> => {
       // Never race the initial mount restore (which resolves ?film=, localStorage and /api/active-film).
       if (!initialLoadDone.current) return;
+      // Drop a stale reconnect list snapshot if a delete, restore or register already advanced the list.
+      if (opts.expectedEpoch !== undefined && opts.expectedEpoch !== listEpoch.current) return;
+      listEpoch.current += 1;
       setFilmIds(nextIds);
       const { deletedId, restoredId } = opts;
       if (deletedId) {
@@ -266,5 +272,5 @@ export function useFilmLoader({
     };
   }, [dispatchSync, initialFilm, notify, openFilmState]);
 
-  return { filmIds, selectFilm, registerFilm, syncFilmList };
+  return { filmIds, selectFilm, registerFilm, syncFilmList, currentListEpoch };
 }

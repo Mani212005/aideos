@@ -430,10 +430,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
           <UndoWindow undo={undo} />
 
           <AgentSheet agent={agent} open={agentSheetOpen} onClose={() => setAgentSheetOpen(false)} />
-
-          <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
         </div>
       </fieldset>
+      <ToastStack toasts={project.toasts} onDismiss={project.dismissToast} />
     </FilmSaveContext.Provider>
     </StudioReadOnly.Provider>
   );
