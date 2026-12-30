@@ -898,7 +898,7 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         assets: HashMap::new(),
         ids: HashSet::new(),
         stage3d_count: 0,
-        shutter: ir.shutter.is_some(),
+        shutter: ir.shutter.is_some() || ir.cuts.is_some(),
         overlay_svg: crate::load::version_at_least(&ir.schema, crate::VERSION_8),
         overlay_image: crate::load::version_at_least(&ir.schema, crate::VERSION_11),
     };
@@ -1001,7 +1001,21 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         }
     }
 
-    if ir.shutter.is_some() {
+    let mut end = 0;
+    for cut in ir.cuts.iter().flatten() {
+        let radius = cut.radius_frames.0;
+        if cut.at.0 < end + cut.lead_frames() || cut.at.0 + radius > c.duration {
+            c.add(
+                "cut_window",
+                "/cuts".into(),
+                "cut windows must fit in the film and must not overlap".into(),
+            );
+            break;
+        }
+        end = cut.at.0 + radius;
+    }
+
+    if c.shutter || ir.transition.as_ref().and_then(|t| t.cover_titles) == Some(true) {
         let mut chrome_seen = false;
         for (i, node) in ir.overlay.iter().enumerate() {
             let chrome = matches!(node, Node::Rail(_) | Node::Captions(_) | Node::EndCard(_));

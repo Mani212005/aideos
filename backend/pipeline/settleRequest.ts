@@ -18,12 +18,13 @@ import {
 } from "../../src/dl/productionControls";
 import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { wantsBeatCuts } from "../beatTiming/record";
+import { channelRules, ruleSettings } from "../channels/rules";
 import { resolveChannelDefaults } from "../channels/store";
 import type { DarkroomPresetId } from "../cinema/darkroom/presets";
 import type { DesignFilmOptions } from "../designSpec/designer";
 import { environment } from "../env";
 import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
-import { settleFilm, settlingAnswers } from "../filmSettings";
+import { canApplyFallbackCadence, existingCinemaManifestFps, settleFilm, settlingAnswers } from "../filmSettings";
 import { cinemaInputs } from "../reelCut/store";
 import { readScriptSettings } from "../scriptIntake";
 import type { TtsBackendName } from "../tts";
@@ -145,9 +146,26 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
       formats: request.production?.formats ?? request.formats ?? savedControls?.formats ?? channelDefaults?.formats,
     });
   const answers = settlingAnswers(slug, vision, !resume);
+  const manifestFormats: readonly ProductionFormat[] =
+    request.formats?.filter((f): f is ProductionFormat => f === "long" || f === "reel") ??
+    askedControls?.formats ??
+    channelDefaults?.formats ??
+    ["long", "reel"];
+  const manifestFps = existingCinemaManifestFps(slug, manifestFormats.length ? manifestFormats : ["long", "reel"]);
+  const ruleCadence = channelDefaults ? ruleSettings(channelRules(channelDefaults.profile)).settings.cadence : undefined;
+  const fallbackCadence = channelDefaults?.profile.visual.cadence;
+  const exemptCadence = !answers && request.exemptFromOwnerApproval === true && askedControls?.cadence === undefined
+    ? (ruleCadence ?? (fallbackCadence && canApplyFallbackCadence(fallbackCadence, manifestFps) ? fallbackCadence : undefined))
+    : undefined;
+  const settledInput = exemptCadence ? { ...askedControls, cadence: exemptCadence } : askedControls;
   // A film with settings of its own keeps a named speed there too, where a channel rule can win over it.
-  const { controls, notes: ruleNotes } = settleFilm(answers, answers && request.speed !== undefined
-    ? productionControlsSchema.parse({ ...askedControls, narrationRate: request.speed }) : askedControls);
+  const { controls, notes: ruleNotes } = settleFilm(
+    answers,
+    answers && request.speed !== undefined
+      ? productionControlsSchema.parse({ ...settledInput, narrationRate: request.speed })
+      : settledInput,
+    { manifestFps },
+  );
   warnings.push(...ruleNotes);
   if (request.production?.narrator && !(answers && request.production.narrator === controls?.narrator)) {
     throw new ProductionError("intake", `the narrator is the owner's answer, not a setting. Save it with: aideos vision ${slug} --voice <answer>.`);

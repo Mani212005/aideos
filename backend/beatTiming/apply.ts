@@ -5,6 +5,7 @@
  */
 
 import path from "node:path";
+import { cutProblem } from "../../src/dl/cameraCuts";
 import { buildTimeline } from "../../src/dl/camera";
 import { captionWordsToVtt, generateWordsFromFilm } from "../../src/dl/captionsParser";
 import { deliveryTimeline, type DeliveryFormat } from "../../src/dl/delivery";
@@ -146,6 +147,15 @@ function momentsOf(film: Film): { moments: Moment[]; changes: number[] } {
   const whole = (at: string, frame: number) => moments.push({ at, frame, write: (to) => to });
   const seconds = (at: string, sec: number) => moments.push({ at, frame: Math.round(sec * fps), write: (to) => Number((to / fps).toFixed(3)) });
   for (const { clips } of clipsOf(film)) changes.push(...clips.map((clip) => clip.startFrame));
+  film.cuts?.forEach((cut, i) => { whole(`cuts/${i}/at`, cut.at); changes.push(cut.at); });
+  if (film.effects?.transition) whole("effects/transition/startFrame", film.effects.transition.startFrame);
+  film.effects?.particles?.forEach((emitter, i) => whole(`effects/particles/${i}/startFrame`, emitter.startFrame));
+  film.effects?.titles?.forEach((title, i) => {
+    const key = `effects/titles/${i}`;
+    whole(`${key}/fromFrame`, title.fromFrame);
+    whole(`${key}/toFrame`, title.toFrame);
+    title.glyphTracks.forEach((track, j) => track.keyframes.forEach((pose, k) => whole(`${key}/glyphTracks/${j}/keyframes/${k}/frame`, pose.frame)));
+  });
   film.scene?.camera?.keyframes.forEach((pose, i) => { whole(`scene/camera/keyframes/${i}/frame`, pose.frame); changes.push(pose.frame); });
   film.scene?.treatments?.forEach((span, i) => { whole(`scene/treatments/${i}/startFrame`, span.startFrame); whole(`scene/treatments/${i}/endFrame`, span.endFrame); });
   film.soundtrack?.sfx.forEach((effect, i) => seconds(`soundtrack/sfx/${i}/timeSec`, effect.timeSec));
@@ -189,6 +199,8 @@ function moveCuts(film: Film, plan: ReturnType<typeof planBeats>, input: BeatPla
     const to = map.get(moment.frame)!;
     if (to !== moment.frame) write(moment.at, moment.write(to));
   }
+
+  if (next.cuts && cutProblem(next.cuts, input.end)) return null;
 
   // A shot's length is written in seconds; a moved cut lands exactly on its frame and every other cut keeps its own time to the last digit.
   const timeline = buildTimeline(film, film.voiceover?.durationSec);

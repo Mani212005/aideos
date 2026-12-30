@@ -27,6 +27,7 @@ import {
   listChannelProfiles,
   loadChannelProfile,
   resolveChannelDefaults,
+  updateChannelRules,
 } from "./store";
 import { createProfileFromTemplate } from "./templates/index";
 
@@ -114,9 +115,7 @@ test("channels schema validates built-in templates and enforces invariants", () 
   for (const templateId of CHANNEL_TEMPLATE_IDS) {
     const profile = createProfileFromTemplate(`sample-${templateId}`, templateId);
     assert.equal(profile.schema, "aideos.channel/1");
-    assert.equal(profile.artSourcing.mode, "agent-handover");
     assert.equal(profile.publishing.youtubeHandle, undefined);
-    assert.equal(profile.publishing.youtubeChannelId, undefined);
     assert.ok(profile.visual.allowedLenses.includes(profile.visual.defaultLens));
   }
 
@@ -144,15 +143,59 @@ test("channels schema validates built-in templates and enforces invariants", () 
     assert.deepEqual(parsed.visual.allowedLenses, ["live-stage"]);
   }
 
-  const badApi = createProfileFromTemplate("bad-api", "tech-explainer");
-  assert.throws(
-    () =>
-      parseChannelProfile({
-        ...badApi,
-        artSourcing: { mode: "agent-plus-api" },
-      }),
-    /optionalApiProvider is required/,
-  );
+  // Legacy saved channel files carrying removed fields and removed lenses still open cleanly.
+  const legacySaved = {
+    schema: "aideos.channel/1",
+    slug: "legacy-horror",
+    displayName: "Legacy Horror",
+    identityMode: "signature-world",
+    description: "Saved before unused fields were removed",
+    visual: {
+      defaultLens: "painters-desk",
+      allowedLenses: ["painters-desk", "darkroom"],
+      cadence: "on-2s",
+      darkroomPreset: "watercolor-paper",
+      visualBibleDir: "visual-bible",
+    },
+    audio: {
+      voiceProvider: "vcd",
+      voiceId: "my-voice",
+      pacingMode: "atmospheric-silence",
+      allowSilencePauses: true,
+      musicMood: "dark-ambient-strings",
+    },
+    artSourcing: {
+      mode: "agent-plus-api",
+      optionalApiProvider: "legacy-provider",
+    },
+    format: {
+      defaultAspect: "9:16",
+      targetDurationSec: 75,
+    },
+    publishing: {
+      youtubeHandle: "@legacy_horror",
+      youtubeChannelId: "UC_LEGACY_0001",
+      accountLabel: "legacy-account",
+    },
+    qualityRubric: {
+      minSilenceToleranceSec: 4.5,
+      requireVisualBible: true,
+    },
+  };
+  const parsedLegacy = parseChannelProfile(legacySaved);
+  assert.equal(parsedLegacy.visual.defaultLens, "live-stage");
+  assert.deepEqual(parsedLegacy.visual.allowedLenses, ["live-stage"]);
+  assert.equal(parsedLegacy.visual.cadence, "on-2s");
+  assert.equal(parsedLegacy.audio.allowSilencePauses, true);
+  assert.equal(parsedLegacy.publishing.youtubeHandle, "@legacy_horror");
+  assert.equal(parsedLegacy.qualityRubric.minSilenceToleranceSec, 4.5);
+  assert.equal("artSourcing" in parsedLegacy, false);
+  assert.equal("pacingMode" in parsedLegacy.audio, false);
+  assert.equal("musicMood" in parsedLegacy.audio, false);
+  assert.equal("targetDurationSec" in parsedLegacy.format, false);
+  assert.equal("youtubeChannelId" in parsedLegacy.publishing, false);
+  assert.equal("accountLabel" in parsedLegacy.publishing, false);
+  assert.equal("requireVisualBible" in parsedLegacy.qualityRubric, false);
 });
 
 test("channels store initializes, lists, loads, and resolves defaults in AIDEOS_CHANNELS_DIR", () => {
@@ -163,7 +206,6 @@ test("channels store initializes, lists, loads, and resolves defaults in AIDEOS_
     const lab = initChannelProfile("sample-lab", "multi-style-lab", {
       displayName: "Sample Lab",
       youtubeHandle: "@sample_lab",
-      youtubeChannelId: "UC_TEST_EXAMPLE_0001",
       voiceProvider: "vcd",
       voiceId: "my-voice",
     });
@@ -179,9 +221,7 @@ test("channels store initializes, lists, loads, and resolves defaults in AIDEOS_
     const horror = initChannelProfile("sample-horror", "watercolor-horror");
     assert.equal(horror.profile.visual.defaultLens, "live-stage");
     assert.equal(horror.profile.visual.cadence, "on-2s");
-    assert.equal(horror.profile.audio.pacingMode, "atmospheric-silence");
     assert.equal(horror.profile.audio.allowSilencePauses, true);
-    assert.equal(horror.profile.artSourcing.mode, "agent-handover");
 
     const listed = listChannelProfiles();
     assert.deepEqual(
@@ -191,17 +231,23 @@ test("channels store initializes, lists, loads, and resolves defaults in AIDEOS_
 
     const loaded = loadChannelProfile("sample-lab");
     assert.equal(loaded.publishing.youtubeHandle, "@sample_lab");
-    assert.equal(loaded.publishing.youtubeChannelId, "UC_TEST_EXAMPLE_0001");
 
     const horrorDefaults = resolveChannelDefaults("sample-horror");
     assert.equal(horrorDefaults.allowSilencePauses, true);
     assert.equal(horrorDefaults.silenceToleranceSec, 4.5);
     assert.equal(horrorDefaults.direction, "cinema");
+    assert.equal(horrorDefaults.cadence, "on-2s");
     assert.deepEqual(horrorDefaults.formats, ["reel"]);
-    assert.match(buildChannelDirectorNote(horrorDefaults.profile), /atmospheric-silence/);
+    assert.match(buildChannelDirectorNote(horrorDefaults.profile), /cadence=on-2s/);
+
+    updateChannelRules("sample-horror", () => ({
+      motion: { rule: "Smooth 60 for tests.", sets: { cadence: "smooth-60" } },
+    }));
+    assert.equal(resolveChannelDefaults("sample-horror").cadence, "smooth-60");
 
     const labDefaults = resolveChannelDefaults("sample-lab");
     assert.equal(labDefaults.allowSilencePauses, false);
+    assert.equal(labDefaults.cadence, "cinema-30");
     assert.equal(labDefaults.ttsBackend, "vcd");
     assert.equal(labDefaults.voice, "my-voice");
   });
@@ -241,14 +287,13 @@ test("CLI channel init, list, and show work end to end against AIDEOS_CHANNELS_D
       profile: {
         slug: string;
         visual: { defaultLens: string; cadence: string };
-        audio: { pacingMode: string; allowSilencePauses: boolean };
+        audio: { allowSilencePauses: boolean };
         publishing: { youtubeHandle?: string };
       };
     };
     assert.equal(parsedShow.profile.slug, "midnight-ink");
     assert.equal(parsedShow.profile.visual.defaultLens, "live-stage");
     assert.equal(parsedShow.profile.visual.cadence, "on-2s");
-    assert.equal(parsedShow.profile.audio.pacingMode, "atmospheric-silence");
     assert.equal(parsedShow.profile.audio.allowSilencePauses, true);
     assert.equal(parsedShow.profile.publishing.youtubeHandle, "@midnight_ink_test");
   });
