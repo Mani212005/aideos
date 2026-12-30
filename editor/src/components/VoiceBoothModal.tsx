@@ -80,6 +80,25 @@ export function VoiceBoothModal({
   const takes = useBoothTakes({
     filmId, filmName, primaryScript, shortScript, scriptText, activeDeck, roomNoiseMode, setStep, onNotify, onClose,
   });
+
+  // Let the Studio server know while a live take is recording so another window cannot delete this film mid-take.
+  useEffect(() => {
+    if (!open || !isRecording) return;
+    const ping = (active: boolean) => {
+      void fetch("/api/voice-booth/recording", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filmId, active }),
+        keepalive: !active,
+      }).catch(() => {});
+    };
+    ping(true);
+    const timer = window.setInterval(() => ping(true), 25_000);
+    return () => {
+      window.clearInterval(timer);
+      ping(false);
+    };
+  }, [open, isRecording, filmId]);
   const {
     processing, restoring, longTake, setLongTake, shortTake, setCompareMode,
     attachedByTake, linesToRecord, setLinesToRecord, attachingTakeId,

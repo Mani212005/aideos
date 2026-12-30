@@ -119,6 +119,16 @@ export function readFilm(slug: string): Film | null {
   return readStoredFilm(slug)?.film ?? null;
 }
 
+/** Reads only the title string from a package directory's film.json, returning null when missing or unreadable. */
+export function readFilmTitleInDir(dir: string): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, "film.json"), "utf8")) as { title?: unknown };
+    return typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export { readFilm as readPackageFilm, readStoredFilm as readPackageRevision };
 
 /** A write was based on a film that is no longer the one on disk. Nothing was written: the film on disk stays as it is. */

@@ -259,6 +259,15 @@ export class AgentRunner {
     };
   }
 
+  /** True when an agent task for `filmId` is running, deciding, or queued. */
+  hasWorkFor(filmId: string): boolean {
+    return (
+      this.current?.task.filmId === filmId ||
+      this.decidingTask?.task.filmId === filmId ||
+      this.queue.some((task) => task.filmId === filmId)
+    );
+  }
+
   /** Queues a task for the chosen agent and starts it when the agent is free. False when no agent is chosen or the confined toolset cannot finish the task's event type. */
   enqueue(task: RunTask): boolean {
     if (!CONFINED_EVENT_TYPES.has(task.eventType)) return false;
