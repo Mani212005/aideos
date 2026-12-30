@@ -182,7 +182,7 @@ async function withShotLock<T>(pkg: string, shot: string, body: () => Promise<T>
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
-      if (Date.now() > deadline) throw new Error(`shot "${shot}" is still busy with another hand-over or pin after ${SHOT_LOCK_WAIT_MS / 1000}s; try again`);
+      if (Date.now() > deadline) throw new Error(`shot "${shot}" is still busy with another hand-over or pin after ${SHOT_LOCK_WAIT_MS / 1000}s; try again`, { cause: error });
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
@@ -221,7 +221,7 @@ function readTake(pkg: string, shot: string, take: number): ClipTake | null {
   try {
     return clipTakeSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
   } catch (error) {
-    throw new Error(`Invalid clip take record ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid clip take record ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 

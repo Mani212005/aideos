@@ -76,7 +76,7 @@ export function readFilmApproval(slug: string): FilmApproval | undefined {
     return record;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(`Invalid approval record for "${slug}" at ${file}. ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid approval record for "${slug}" at ${file}. ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 

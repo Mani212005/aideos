@@ -185,7 +185,7 @@ export function finishRun(slug: string, deps: FinishDeps = REAL_FINISH_DEPS): Al
   // Reads each format's current manifest identity, including an identity reel's shared long film.
   const hashes = () => {
     const reelFile = formatInputs(slug, "reel").film;
-    let reel: string | null = null;
+    let reel: string | null;
     try {
       reelForRender(slug);
       reel = hashFileOrNull(reelFile);

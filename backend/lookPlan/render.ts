@@ -39,12 +39,9 @@ export function renderLookMd(plan: LookPlan, filmTitle?: string, shotTimings?: {
 
   const shotLines = plan.shots.map((s, idx) => {
     const timing = timingMap.get(s.id);
-    let timeStr = "";
-    if (timing) {
-      timeStr = `${formatDurationSec(timing.start)}-${formatDurationSec(timing.end)} `;
-    } else {
-      timeStr = `shot-${idx + 1} `;
-    }
+    const timeStr = timing
+      ? `${formatDurationSec(timing.start)}-${formatDurationSec(timing.end)} `
+      : `shot-${idx + 1} `;
     const carriesStr = s.carries.length > 0 ? ` [carries: ${s.carries.join(", ")}]` : "";
     const deviceStr = s.device ? ` (${s.device})` : "";
     const notes = [

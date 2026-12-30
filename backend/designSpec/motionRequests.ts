@@ -60,12 +60,12 @@ function readLog(filmId: string): MotionRequest[] {
     text = fs.readFileSync(file, "utf8");
   } catch (err) {
     if (isFileNotFound(err)) return [];
-    throw new Error(`Could not read the motion request log ${file}: ${errorMessage(err)}`);
+    throw new Error(`Could not read the motion request log ${file}: ${errorMessage(err)}`, { cause: err });
   }
   try {
     return JSON.parse(text) as MotionRequest[];
   } catch (err) {
-    throw new Error(`The motion request log ${file} is damaged (${errorMessage(err)}); fix or remove it first, so the earlier requests are not lost.`);
+    throw new Error(`The motion request log ${file} is damaged (${errorMessage(err)}); fix or remove it first, so the earlier requests are not lost.`, { cause: err });
   }
 }
 

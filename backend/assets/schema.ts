@@ -213,6 +213,6 @@ export function parseAssetRecord(json: string, where: string): AssetRecord {
   try {
     return assetRecordSchema.parse(JSON.parse(json));
   } catch (error) {
-    throw new Error(`Invalid asset record ${where}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid asset record ${where}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }

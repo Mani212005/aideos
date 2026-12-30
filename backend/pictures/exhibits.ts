@@ -44,7 +44,7 @@ function readRecord(file: string): ExhibitRecord {
   try {
     return recordSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
   } catch (error) {
-    throw new Error(`Invalid exhibit source record ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Invalid exhibit source record ${file}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
 }
 
@@ -67,7 +67,7 @@ export function storeExhibit(pkg: string, id: string, png: Uint8Array, source: E
       if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
       const stored = readRecord(path.join(pkg, files.record));
       if (JSON.stringify(stored) !== JSON.stringify(record) || sha256Hex(fs.readFileSync(path.join(pkg, files.png))) !== record.sha256) {
-        throw new Error(`Exhibit "${id}" already has different bytes or source details. Use a new exhibit id.`);
+        throw new Error(`Exhibit "${id}" already has different bytes or source details. Use a new exhibit id.`, { cause: error });
       }
     }
   } finally {

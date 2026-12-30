@@ -323,7 +323,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     return fail([`pinned clip take: ${error instanceof Error ? error.message : String(error)}`]);
   }
 
-  let cameraTargets: DesignCheckContext["cameraTargets"] = [];
+  let cameraTargets: DesignCheckContext["cameraTargets"];
   try {
     const authoredPoses = (spec.camera ?? []).map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus }));
     cameraTargets = cameraTargetsFor(lookPlan?.film.camera ?? [], authoredPoses, cues, buildFilm.fps);
@@ -370,7 +370,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // A film.json no tool wrote is a hand edit (for example a fix made in an all-check round). The rebuild starts from the
   // base film, so it would drop that edit without a word.
   if (filmEditState(pkg) === "hand-edited") {
-    let lost: string[] = [];
+    let lost: string[];
     try {
       // Both as they would be stored: what AIDeos measures in the narration and how the effects play is no edit.
       const [before, after] = [stored.film, finalFilm].map((film) => JSON.parse(JSON.stringify(asStored(film, stored.film))));

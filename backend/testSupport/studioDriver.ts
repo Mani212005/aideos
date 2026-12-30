@@ -119,7 +119,7 @@ export async function startEditor(videosDir?: string, cwd = EDITOR_DIR): Promise
   } catch (err) {
     stop();
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`${msg}${log ? `\nServer log:\n${log}` : ""}`);
+    throw new Error(`${msg}${log ? `\nServer log:\n${log}` : ""}`, { cause: err });
   } finally {
     child.off("exit", onExit);
     child.off("error", onError);
