@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { STYLE_RECIPE_IDS, findStyleRecipe } from "../../src/styleRecipes";
+import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { channelRulesSchema } from "./rules";
 
 /** Version tag stamped on every channel.json profile. */
@@ -22,6 +22,14 @@ export const CHANNEL_LENSES = ["live-stage"] as const;
 
 /** Removed lens names still accepted on read from older channel.json files and normalized to live-stage. */
 const LEGACY_CHANNEL_LENSES = new Set(["expressive-2d", "miniature-set", "painters-desk", "darkroom"]);
+
+/** Removed style recipe names accepted on read from older channel.json files and mapped to their default direction. */
+const LEGACY_RECIPE_DIRECTION: Readonly<Record<string, "canvas" | "cinema">> = {
+  "swiss-poster": "cinema",
+  "obsidian-blueprint": "cinema",
+  "editorial-ivory": "cinema",
+  "canvas-smooth-dark": "canvas",
+};
 
 /** Supported animation/film frame cadences. */
 export const CHANNEL_CADENCES = ["smooth-60", "cinema-30", "on-2s", "on-3s"] as const;
@@ -70,8 +78,8 @@ export const channelProfileSchema = z
       cadence: z.enum(CHANNEL_CADENCES).default("cinema-30"),
       darkroomPreset: z.enum(CHANNEL_DARKROOM_PRESETS),
       visualBibleDir: z.string().trim().min(1).optional(),
-      /** The tested style recipe (src/styleRecipes.ts) a film on this channel is proposed with when none is named. */
-      defaultRecipe: z.enum(STYLE_RECIPE_IDS).optional(),
+      /** Optional default engine approach for films on this channel ("canvas" for drawn/mixed, or "cinema" for 3D stage). */
+      defaultDirection: filmDirectionSchema.optional(),
     }),
     audio: z.object({
       voiceProvider: z.enum(CHANNEL_VOICE_PROVIDERS).default("vcd"),
@@ -100,19 +108,11 @@ export const channelProfileSchema = z
         message: `allowedLenses must include defaultLens "${profile.visual.defaultLens}"`,
       });
     }
-    const recipe = profile.visual.defaultRecipe ? findStyleRecipe(profile.visual.defaultRecipe) : undefined;
-    if (recipe && !profile.visual.allowedLenses.includes(recipe.channelLens)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["visual", "defaultRecipe"],
-        message: `defaultRecipe "${recipe.id}" needs the "${recipe.channelLens}" lens in allowedLenses`,
-      });
-    }
   });
 
 export type ChannelProfile = z.infer<typeof channelProfileSchema>;
 
-// Normalizes removed legacy lens names in older channel.json files to live-stage while leaving unknown values invalid.
+// Normalizes removed legacy lens names and style recipes in older channel.json files while leaving unknown values invalid.
 function normalizeLegacyLenses(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const obj = raw as Record<string, unknown>;
@@ -127,6 +127,14 @@ function normalizeLegacyLenses(raw: unknown): unknown {
   if (Array.isArray(visual.allowedLenses) && visual.allowedLenses.some((l) => typeof l === "string" && LEGACY_CHANNEL_LENSES.has(l))) {
     const mapped = visual.allowedLenses.map((l) => (typeof l === "string" && LEGACY_CHANNEL_LENSES.has(l) ? "live-stage" : l));
     nextVisual.allowedLenses = [...new Set(mapped)];
+    changed = true;
+  }
+  if ("defaultRecipe" in nextVisual) {
+    const legacyRecipe = nextVisual.defaultRecipe;
+    if (nextVisual.defaultDirection === undefined && typeof legacyRecipe === "string" && legacyRecipe in LEGACY_RECIPE_DIRECTION) {
+      nextVisual.defaultDirection = LEGACY_RECIPE_DIRECTION[legacyRecipe];
+    }
+    delete nextVisual.defaultRecipe;
     changed = true;
   }
   return changed ? { ...obj, visual: nextVisual } : raw;

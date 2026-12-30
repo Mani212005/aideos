@@ -408,7 +408,7 @@ test("Cinema: cut on the beat snaps manifest shot cuts to library music beats in
     assert.deepEqual(offDisk, longManifest);
 
     // 4. Pipeline planCinema honors production.cutOnBeat: "on".
-    const plan = await planCinema(cinemaSlug, "long", false, undefined, { direction: "cinema", cutOnBeat: "on" });
+    const plan = await planCinema(cinemaSlug, "long", false, { direction: "cinema", cutOnBeat: "on" });
     assert.ok(!("kind" in plan && plan.kind === "needs_input"), "planCinema returned a real CinemaPlan");
     const plannedDisk = loadCinemaManifest(path.join(pkg, "cinema/manifest.json"));
     assert.ok(plannedDisk.beatTiming, "planCinema with cutOnBeat: on snapped cinema/manifest.json cuts to the beat");

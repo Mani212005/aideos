@@ -1,7 +1,7 @@
 /**
  * File Description: 3-Way Look Test (5-second Style Scout) modal comparing three distinct Cinema visual directions side-by-side with live Metal frames and one-click undoable look locking.
  * Inputs and outputs: open Film, format, current Cinema manifest, and commit callback -> interactive Style Scout comparison dialog.
- * Used by: editor/src/screens/EditStage.tsx, editor/src/screens/LookStage.tsx.
+ * Used by: editor/src/screens/EditStage.tsx.
  */
 
 import { useCallback, useEffect, useState } from "react";

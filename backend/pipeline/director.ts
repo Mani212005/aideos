@@ -7,7 +7,7 @@
  * runProduction (./run.ts) unchanged, so a prompted film goes through the identical audio-first,
  * design-compiled, invariant-checked pipeline a hand-written screenplay does. The plan is always
  * model-driven: nothing here falls back to a canned or templated screenplay. The owner's approval of the film's
- * channel, style recipe and music is checked before the first draft, so no model call is spent on a film that
+ * channel, approach and music is checked before the first draft, so no model call is spent on a film that
  * cannot be authored yet.
  * Inputs and outputs: creative prompt -> drafted, validated screenplay and produced film.
  * Used by: backend/cli.ts, backend/pipeline/director.test.ts.

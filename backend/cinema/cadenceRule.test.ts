@@ -99,8 +99,8 @@ test("owner decision 2026-12-27: a film without a cadence keeps the render ident
   fs.copyFileSync(path.join(FIXTURE_DIR, "words.json"), path.join(pkg, "voiceover_words.json"));
   const wavPath = path.join(pkg, "voiceover.wav");
   fs.writeFileSync(wavPath, encodeWav(new Float32Array(12 * 48000), 48000));
-  const hashOf = async (controls: Parameters<typeof planCinema>[4]) => {
-    const plan = await planCinema(slug, "reel", false, undefined, controls);
+  const hashOf = async (controls: Parameters<typeof planCinema>[3]) => {
+    const plan = await planCinema(slug, "reel", false, controls);
     assert.ok("inputHash" in plan);
     return plan.inputHash;
   };
@@ -122,9 +122,9 @@ test("owner decision 2026-12-27: a film without a cadence keeps the render ident
 });
 
 test("owner decision 2026-12-27: the Cinema brief names the cadence only when the film has one", () => {
-  const withRule = fs.readFileSync(cinemaBrief(path.join(scratch, "with-rule"), ["reel"], undefined, { cadence: "on-2s" }), "utf8");
+  const withRule = fs.readFileSync(cinemaBrief(path.join(scratch, "with-rule"), ["reel"], { cadence: "on-2s" }), "utf8");
   assert.match(withRule, /cadence is fixed at on-2s: set `"fps": 30` in the manifest, and each drawn picture is held 2 frames/);
-  const without = fs.readFileSync(cinemaBrief(path.join(scratch, "without"), ["reel"], undefined, {}), "utf8");
+  const without = fs.readFileSync(cinemaBrief(path.join(scratch, "without"), ["reel"], {}), "utf8");
   assert.doesNotMatch(without, /cadence is fixed/);
 });
 
@@ -148,7 +148,7 @@ test("channel visual.cadence on-2s holds frames identically in both Studio previ
 
   const settled = settleFilm(answers("horror"), { direction: "cinema" });
   assert.equal(settled.controls?.cadence, "on-2s");
-  const plan = await planCinema(slug, "reel", false, undefined, settled.controls);
+  const plan = await planCinema(slug, "reel", false, settled.controls);
   assert.ok("cadence" in plan && plan.cadence);
   assert.deepEqual(plan.cadence, { id: "on-2s", fps: 30, holdFrames: 2 });
 
@@ -235,7 +235,7 @@ test("old cinema-30 channel keeps existing 24 fps and 60 fps Cinema films previe
         }),
       );
       saveVision(slug, answers("legacy-lab"), "the owner in the terminal");
-      const proposal = proposeFilmApproval(slug, "legacy-lab", "swiss-poster", "engine-score");
+      const proposal = proposeFilmApproval(slug, "legacy-lab", "engine-score", { direction: "cinema" });
       stampOwnerApproval(slug, proposal.revision, "owner");
 
       const settled = settleProductionRequest({
@@ -260,7 +260,7 @@ test("old cinema-30 channel keeps existing 24 fps and 60 fps Cinema films previe
       });
       assert.equal(exemptSettled.production?.cadence, undefined, `exempt ${fps} fps film must not inherit cinema-30 fallback`);
 
-      const plan = await planCinema(slug, "reel", false, undefined, settled.production);
+      const plan = await planCinema(slug, "reel", false, settled.production);
       assert.ok("inputHash" in plan, `${fps} fps manifest must plan without refusal`);
       assert.equal(plan.cadence, undefined);
 
@@ -312,7 +312,7 @@ test("old cinema-30 channel keeps existing 24 fps and 60 fps Cinema films previe
       const ruled = settleFilm(answers("drawn"), { direction: "cinema" }, { manifestFps: [fps] });
       assert.equal(ruled.controls?.cadence, "on-2s");
       await assert.rejects(
-        planCinema(slug, "reel", false, undefined, ruled.controls),
+        planCinema(slug, "reel", false, ruled.controls),
         new RegExp(`sets fps ${fps}, but this film's cadence is on-2s, which renders at 30 fps`),
       );
     } finally {

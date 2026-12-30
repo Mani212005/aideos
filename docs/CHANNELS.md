@@ -21,23 +21,21 @@ Channel profiles live in one private local folder:
 
 AIDeos ships three repo-safe starter templates under `backend/channels/templates/`:
 
-| Template | Identity mode | Default lens | Default style recipe | Cadence | Silence pauses | Default aspect |
+| Template | Identity mode | Default lens | Default direction | Cadence | Silence pauses | Default aspect |
 | --- | --- | --- | --- | --- | --- | --- |
-| `multi-style-lab` | `multi-style-lab` | `live-stage` | `swiss-poster` | `cinema-30` | `false` | `9:16` |
-| `watercolor-horror` | `signature-world` | `live-stage` | `obsidian-blueprint` | `on-2s` | `true` (up to `4.5s`) | `9:16` |
-| `tech-explainer` | `series` | `live-stage` | `canvas-smooth-dark` | `cinema-30` | `false` | `16:9` |
+| `multi-style-lab` | `multi-style-lab` | `live-stage` | free | `cinema-30` | `false` | `9:16` |
+| `watercolor-horror` | `signature-world` | `live-stage` | `cinema` | `on-2s` | `true` (up to `4.5s`) | `9:16` |
+| `tech-explainer` | `series` | `live-stage` | `canvas` | `cinema-30` | `false` | `16:9` |
 
 Every built-in channel uses `live-stage`. Older `channel.json` files that still name a removed lens (`expressive-2d`,
 `miniature-set`, `painters-desk`, or `darkroom`) still open and normalize to `live-stage`. Older profiles that carry
-removed unread fields (`audio.pacingMode`, `audio.musicMood`, `artSourcing`, `format.targetDurationSec`,
+removed unread fields (`visual.defaultRecipe`, `audio.pacingMode`, `audio.musicMood`, `artSourcing`, `format.targetDurationSec`,
 `publishing.youtubeChannelId`, `publishing.accountLabel`, `qualityRubric.requireVisualBible`) also continue to open
-without error.
+without error (a saved `visual.defaultRecipe` maps to its direction so existing channels keep behaving the same).
 
-A channel allows the tested style recipes whose lens is in its `allowedLenses` (all four need `live-stage`), and
-`visual.defaultRecipe` names the one a film is proposed with when none is given. Without a saved default, a film is
-proposed the first allowed recipe in the direction of the channel's lens (`live-stage` is canvas, so an older
-`multi-style-lab` profile gets `canvas-smooth-dark`). See
-[Film approval](MAKING_FILMS.md#approval).
+Channels do not lock films to fixed style presets or colour palettes. Before authoring starts, the agent freely proposes
+drawn (`canvas`, where painted pictures, SVG drawings, and 3D scenes can mix) or 3D stage (`cinema`) with a plain-word
+reason. See [Film approval](MAKING_FILMS.md#approval).
 
 ## Managing Channels
 

@@ -1,6 +1,6 @@
 /**
  * File Description: Command-line interface for producing, directing, look planning, designing (including the illustrated stage's picture cache), reviewing, rendering Aideos films and adding user assets.
- * Every authoring command (film, direct) needs the owner's approved channel, style recipe and music first;
+ * Every authoring command (film, direct) needs the owner's approved channel, approach and music first;
  * `aideos approval` proposes and confirms them.
  * Inputs and outputs: CLI arguments and subcommands -> runs production pipeline, review, or inspection commands.
  * Used by: bin/aideos (which leaves the channel banner of a backend command to this process), npm run backend (entry point), backend/pipeline/pipeline.test.ts.

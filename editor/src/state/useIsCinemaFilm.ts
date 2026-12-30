@@ -1,7 +1,7 @@
 /**
  * File Description: Reports whether a film uses the Cinema renderer in a given format by checking its own manifest metadata and probing `/api/cinema/project`.
  * Inputs and outputs: film and format -> boolean indicating whether Cinema controls should be shown.
- * Used by: editor/src/screens/EditStage.tsx, editor/src/screens/LookStage.tsx.
+ * Used by: editor/src/screens/EditStage.tsx.
  */
 
 import { useEffect, useState } from "react";

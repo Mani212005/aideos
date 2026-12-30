@@ -1,38 +1,35 @@
 /**
- * File Description: Says in plain words which films wait for the owner's approval of channel, style and music, what can be chosen instead, and which music there is to listen to first.
+ * File Description: Says in plain words which films wait for the owner's approval of channel, approach and music, what can be changed in the card, and which music there is to listen to first.
  * Inputs and outputs: the approval records of the films, the owner's channels and the audio library -> WaitingApproval entries for the Studio.
  * Used by: backend/filmApproval/routes.ts.
  */
 
 import fs from "node:fs";
-import { STYLE_RECIPES, findStyleRecipe, musicChoicesFor, type MusicChoice } from "../../src/styleRecipes";
+import type { FilmDirection } from "../../src/dl/productionControls";
+import { musicChoicesFor, type MusicChoice } from "../../src/styleRecipes";
 import type { Film } from "../../src/dl/schema";
 import { loadAudioLibrary } from "../audioLibrary/library";
-import { channelAllowedRecipes, listChannelProfiles, resolveChannelDefaults } from "../channels/store";
+import { listChannelProfiles, resolveChannelDefaults } from "../channels/store";
 import { scoreDefaultSoundtrack } from "../defaultSoundtrack";
 import { FILM_ID, readPackageFilm } from "../pipeline/filmStore";
 import { listVideoPackages } from "../videoPackageLoader";
-import { approvalPath, readFilmApproval, type FilmApproval } from "./record";
+import { approvalApproachLabel, approvalDirection, approvalPath, readFilmApproval, type FilmApproval } from "./record";
 import type { ApprovalChannel, ApprovalTrack, WaitingApproval } from "./types";
 
 const MUSIC_NAMES: Record<MusicChoice, string> = { "engine-score": "Music that AIDeos chooses", "custom-track": "Your own music", off: "No music" };
-const USUAL_STYLE = { name: "The usual look of this channel", summary: "This channel has a look of its own." };
 /** The parts of a film that have their own music, and what the owner calls them. */
 const PARTS: Record<string, string> = { hook: "Start", explain: "Middle", payoff: "End" };
 
-// The channels of the owner with every choice that would be accepted for them. Own music needs its file, so only a film that has one keeps that choice.
-function channelChoices(record: FilmApproval): ApprovalChannel[] {
-  return listChannelProfiles().map((profile) => {
-    const allowed = channelAllowedRecipes(profile);
-    const music = (direction: (typeof STYLE_RECIPES)[number]["direction"]) => musicChoicesFor(direction)
-      .filter((id) => id !== "custom-track" || record.musicFile).map((id) => ({ id, name: MUSIC_NAMES[id] }));
-    return {
-      id: profile.slug, name: profile.displayName,
-      styles: allowed.length
-        ? allowed.map(({ id, name, summary, direction }) => ({ id, name, summary, music: music(direction) }))
-        : [{ id: null, ...USUAL_STYLE, music: music(resolveChannelDefaults(profile.slug).direction ?? "canvas") }],
-    };
-  });
+// The channels of the owner with the music choices allowed for the film's proposed approach.
+function channelChoices(record: FilmApproval, direction: FilmDirection): ApprovalChannel[] {
+  const music = musicChoicesFor(direction)
+    .filter((id) => id !== "custom-track" || record.musicFile)
+    .map((id) => ({ id, name: MUSIC_NAMES[id] }));
+  return listChannelProfiles().map((profile) => ({
+    id: profile.slug,
+    name: profile.displayName,
+    music,
+  }));
 }
 
 // The music of the film itself, when it has its scenes; null when nobody can know it yet.
@@ -58,10 +55,10 @@ function exampleMusic(): ApprovalTrack[] {
 }
 
 // What there is to listen to for the chosen music.
-function musicToHear(record: FilmApproval, film: Film | null): Pick<WaitingApproval["music"], "tracks" | "exact"> {
+function musicToHear(record: FilmApproval, direction: FilmDirection, film: Film | null): Pick<WaitingApproval["music"], "tracks" | "exact"> {
   if (record.music === "off") return { tracks: [], exact: true };
   if (record.music === "custom-track") return { tracks: [{ title: record.musicFile!, src: `/${record.musicFile!.split("/").map(encodeURIComponent).join("/")}` }], exact: true };
-  const own = record.recipe && findStyleRecipe(record.recipe)?.direction === "cinema" ? null : musicOfFilm(film);
+  const own = direction === "cinema" ? null : musicOfFilm(film);
   return { tracks: own ?? exampleMusic(), exact: own !== null };
 }
 
@@ -69,16 +66,20 @@ function musicToHear(record: FilmApproval, film: Film | null): Pick<WaitingAppro
 function waitingApproval(slug: string): WaitingApproval | null {
   const record = readFilmApproval(slug);
   if (!record || record.approval) return null;
-  const film = readPackageFilm(slug), channels = channelChoices(record), recipe = record.recipe ? findStyleRecipe(record.recipe)! : null;
+  const film = readPackageFilm(slug);
+  const channelDefaults = resolveChannelDefaults(record.channel);
+  const direction = approvalDirection(record, channelDefaults.direction);
+  const channels = channelChoices(record, direction);
   return {
     film: slug,
     title: film?.title ?? slug.replace(/-/g, " "),
+    ...(record.about ? { about: record.about } : {}),
     started: film !== null,
     revision: record.revision,
-    choice: { channel: record.channel, style: record.recipe, music: record.music },
+    choice: { channel: record.channel, music: record.music },
     channelName: channels.find(({ id }) => id === record.channel)?.name ?? record.channel,
-    style: recipe ? { name: recipe.name, summary: recipe.summary } : USUAL_STYLE,
-    music: { name: MUSIC_NAMES[record.music], ...musicToHear(record, film) },
+    approach: { direction, label: approvalApproachLabel(direction), ...(record.reason ? { reason: record.reason } : {}) },
+    music: { name: MUSIC_NAMES[record.music], ...musicToHear(record, direction, film) },
     channels,
   };
 }

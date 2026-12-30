@@ -1,11 +1,10 @@
 /**
- * File Description: Commander CLI subcommands for managing private local multi-channel brand profiles (`aideos channel list|show|rule|init`), including the default lens and default style recipe.
+ * File Description: Commander CLI subcommands for managing private local multi-channel brand profiles (`aideos channel list|show|rule|init`), including the default lens and optional default direction.
  * Inputs and outputs: CLI arguments and flags -> formatted channel summaries, JSON output, or newly initialized ~/.aideos/channels/<slug>/ folders.
  * Used by: backend/cli.ts.
  */
 
 import type { Command } from "commander";
-import { STYLE_RECIPE_IDS, type StyleRecipeId } from "../../src/styleRecipes";
 import {
   CHANNEL_ASPECTS,
   CHANNEL_CADENCES,
@@ -124,7 +123,6 @@ export function registerChannelCommands(program: Command): void {
     .option("--name <displayName>", "human-readable channel display name")
     .option("--description <text>", "short description of the channel")
     .option("--lens <lens>", `override default visual lens (${CHANNEL_LENSES.join("|")})`)
-    .option("--recipe <id>", `default tested style recipe a film is proposed with (${STYLE_RECIPE_IDS.join("|")})`)
     .option("--cadence <cadence>", `override default Cinema frame cadence (${CHANNEL_CADENCES.join("|")})`)
     .option("--darkroom <preset>", `override darkroom preset (${CHANNEL_DARKROOM_PRESETS.join("|")})`)
     .option("--voice-provider <provider>", `override speech provider (${CHANNEL_VOICE_PROVIDERS.join("|")})`)
@@ -142,7 +140,6 @@ export function registerChannelCommands(program: Command): void {
           name?: string;
           description?: string;
           lens?: string;
-          recipe?: string;
           cadence?: string;
           darkroom?: string;
           voiceProvider?: string;
@@ -163,7 +160,6 @@ export function registerChannelCommands(program: Command): void {
           displayName: opts.name,
           description: opts.description,
           defaultLens: parseOptionalChoice<ChannelLens>(opts.lens, CHANNEL_LENSES, "--lens"),
-          defaultRecipe: parseOptionalChoice<StyleRecipeId>(opts.recipe, STYLE_RECIPE_IDS, "--recipe"),
           cadence: parseOptionalChoice<ChannelCadence>(opts.cadence, CHANNEL_CADENCES, "--cadence"),
           darkroomPreset: parseOptionalChoice<ChannelDarkroomPreset>(opts.darkroom, CHANNEL_DARKROOM_PRESETS, "--darkroom"),
           voiceProvider: parseOptionalChoice<ChannelVoiceProvider>(opts.voiceProvider, CHANNEL_VOICE_PROVIDERS, "--voice-provider"),

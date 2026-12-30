@@ -15,7 +15,7 @@ import path from "node:path";
 import { initChannelProfile, resolveChannelDir } from "../channels/store";
 import { environment } from "../env";
 import { proposeFilmApproval, stampOwnerApproval, type FilmApproval } from "../filmApproval/record";
-import type { StyleRecipeId } from "../../src/styleRecipes";
+import type { FilmDirection } from "../../src/dl/productionControls";
 import { runDirector, type DirectorRequest } from "../pipeline/director";
 import { runProduction, type ProgressHandler } from "../pipeline/run";
 import type { ProductionRequest } from "../pipeline/types";
@@ -43,7 +43,7 @@ const FIXTURE_CHANNEL = "fixture-lab";
 
 // Seeds the vision and an owner-approved record for a fixture film on a throwaway channel, for tests that drive the real CLI.
 // A test process with no AIDEOS_CHANNELS_DIR gets its own temporary one, so the owner's ~/.aideos is never touched.
-export function approveFixtureFilm(slug: string, recipe: StyleRecipeId = "canvas-smooth-dark"): FilmApproval {
+export function approveFixtureFilm(slug: string, direction: FilmDirection = "canvas"): FilmApproval {
   if (!environment.AIDEOS_CHANNELS_DIR) {
     environment.AIDEOS_CHANNELS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-fixture-channels-"));
   }
@@ -51,6 +51,6 @@ export function approveFixtureFilm(slug: string, recipe: StyleRecipeId = "canvas
     initChannelProfile(FIXTURE_CHANNEL, "multi-style-lab");
   }
   answerFixtureVision(slug);
-  const proposed = proposeFilmApproval(slug, FIXTURE_CHANNEL, recipe, "engine-score");
+  const proposed = proposeFilmApproval(slug, FIXTURE_CHANNEL, "engine-score", { direction });
   return stampOwnerApproval(slug, proposed.revision, "fixture-owner");
 }

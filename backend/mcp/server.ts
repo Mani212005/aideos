@@ -8,7 +8,7 @@
  * The caller polls aideos_run_status for stage-by-stage progress and collects the finished file
  * paths when the run reports "done". Nothing here blocks the protocol on a long render.
  *
- * An agent can propose a film's channel, style recipe and music (aideos_propose_film_approval) but no tool can mark
+ * An agent can propose a film's channel, approach and music (aideos_propose_film_approval) but no tool can mark
  * it approved: only the owner can, in the Studio or in their own terminal (aideos approval approve). aideos_produce_film never
  * exempts a film from that gate.
  */
@@ -21,9 +21,9 @@ import { AIDEOS_VERSION } from "../version";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
-import { LEGACY_CHANNEL_DEFAULT } from "../filmApproval/constants";
 import { proposeFilmApproval } from "../filmApproval/record";
-import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
+import { MUSIC_CHOICES } from "../../src/styleRecipes";
+import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { FILM_ID, readFilm, ROOT } from "../pipeline/filmStore";
 import { FilmDeleteRefusalError, proposeFilmDeletion } from "../pipeline/filmTrash";
 import { getVideosDir, RESERVED_PACKAGE_NAMES } from "../videoPackageLoader";
@@ -305,32 +305,38 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   server.registerTool(
     "aideos_propose_film_approval",
     {
-      title: "Propose a film's channel, style and music",
+      title: "Propose a film's channel, approach and music",
       description:
-        "Save a proposal of the channel, tested style recipe and music a film will be authored with. " +
+        "Save a proposal of the channel, engine approach (drawn or 3D stage, with a plain-word reason), what the film is about, and music. " +
+        "There are no fixed style presets or colour locks: inside a drawn film any painted pictures, SVG drawings and 3D scenes may mix freely. " +
         "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to press Approve in the Studio, beside the chat, or to run " +
         "`aideos approval approve <slug>` in their own terminal. " +
-        "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again. " +
-        `A channel that allows none of the tested recipes is proposed the ${LEGACY_CHANNEL_DEFAULT} (its own lens and defaults).`,
+        "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again.",
       inputSchema: {
         slug: z.string().regex(/^[a-z0-9-]+$/).describe("Package slug under videos/ of the film to propose for."),
         channel: z.string().min(1).describe("Local channel profile slug (~/.aideos/channels/<slug>)."),
-        recipe: z.enum(STYLE_RECIPE_IDS).optional().describe("Tested style recipe. Defaults to the channel's default recipe."),
-        music: z.enum(MUSIC_CHOICES).optional().describe("Music choice. Defaults to engine-score. custom-track (canvas styles only) needs musicFile."),
+        direction: filmDirectionSchema.optional().describe("Free per-film proposal: canvas (drawn, where painted pictures, SVG drawings and 3D scenes can mix) or cinema (3D stage shots). Defaults to the channel default or canvas."),
+        reason: z.string().trim().min(1).max(400).optional().describe("Plain-word reason why drawn or 3D fits this film."),
+        about: z.string().trim().min(1).max(400).optional().describe("Short plain-word summary of what the film is about."),
+        music: z.enum(MUSIC_CHOICES).optional().describe("Music choice. Defaults to engine-score. custom-track (canvas only) needs musicFile."),
         musicFile: z.string().min(1).optional().describe("The background-music file in public/ of a custom-track music choice."),
       },
     },
-    async ({ slug, channel, recipe, music, musicFile }) => {
+    async ({ slug, channel, direction, reason, about, music, musicFile }) => {
       let replaced: string | undefined;
-      const record = proposeFilmApproval(slug, channel, recipe, music ?? "engine-score", {
-        musicFile, onReplacedInvalid: (problem) => { replaced = problem; },
+      const record = proposeFilmApproval(slug, channel, music ?? "engine-score", {
+        direction,
+        reason,
+        about,
+        musicFile,
+        onReplacedInvalid: (problem) => { replaced = problem; },
       });
       return jsonResult({
         record,
         ...(replaced ? { replacedInvalidRecord: replaced } : {}),
         message: record.approval
           ? `Already approved by ${record.approval.by} at ${record.approval.at}.`
-          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must press Approve in the Studio, or run \`aideos approval approve ${slug}\` in their own terminal, before the film can be produced.`,
+          : `Proposed. The owner must press Approve in the Studio, or run \`aideos approval approve ${slug}\` in their own terminal, before the film can be produced.`,
       });
     },
   );

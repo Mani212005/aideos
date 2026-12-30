@@ -67,7 +67,7 @@ Only the narration is spoken.
 
 ## Approval
 
-A film is not authored before a person approved its channel, its style and its music. An agent may propose; only `aideos approval approve` in an interactive terminal confirms. `aideos approval recipes` lists the tested styles. Make a channel with `aideos channel init` ([Channels](CHANNELS.md)).
+A film is not authored before a person approved its channel, its proposed approach (drawn or 3D stage, with a plain-word reason) and its music. There is no fixed menu of styles or locked palette: inside a film, any painted pictures, SVG drawings and 3D scenes may mix freely. An agent may propose; only `aideos approval approve` in an interactive terminal or the Approve button in Studio confirms. Make a channel with `aideos channel init` ([Channels](CHANNELS.md)).
 
 ## Voice of choice
 

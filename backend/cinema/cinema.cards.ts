@@ -12,11 +12,11 @@ import type { ToolCard } from "../../src/toolbox/card";
 import { DARKROOM_PRESETS } from "./darkroom/presets";
 import { cinemaCameraMoveSchema } from "./schema";
 
-/** One card per Style Scout look: a palette and the grounds its shots stand on. */
+/** One card per Style Scout look: an optional reference palette and ground sequence you may copy or adapt freely. */
 export const CINEMA_PRESET_CARDS: readonly ToolCard[] = CINEMA_LOOK_PRESETS.map((preset) => ({
   id: `ground/${preset.id}`, name: preset.name, does: `${preset.tagline}, changing from shot to shot.`,
   goodFor: preset.goodFor, notFor: preset.notFor,
-  use: `approve its style, then copy its palette into cinema/manifest.json; ground order: ${preset.groundSequence.join(", ")}`,
+  use: `optional reference palette for cinema/manifest.json (copy or adapt freely; ground order: ${preset.groundSequence.join(", ")})`,
   direction: "cinema", partOf: "ground/cinema-palettes", reach: "film",
 }));
 
@@ -31,9 +31,9 @@ export const DARKROOM_CARDS: readonly ToolCard[] = Object.values(DARKROOM_PRESET
 export const CINEMA_CARDS: readonly ToolCard[] = [
   {
     id: "ground/cinema-palettes", name: "Ready Cinema palettes",
-    does: "Tested colour sets where the ground changes from shot to shot.",
+    does: "Optional tested colour sets where the ground changes from shot to shot.",
     goodFor: "a bold film that turns with its colours", notFor: "a subject with colours of its own",
-    use: "approve the style that has it, then copy its palette into cinema/manifest.json", reach: "film", direction: "cinema",
+    use: "copy or adapt any palette into cinema/manifest.json (never locked)", reach: "film", direction: "cinema",
   },
   {
     id: "light/darkroom", name: "Darkroom finishes",
@@ -62,8 +62,7 @@ export const CINEMA_CARDS: readonly ToolCard[] = [
     id: "ground/own-palette", name: "Your own Cinema palette",
     does: "Named colours you invent, one ground per shot.",
     goodFor: "a colour story that belongs to this film alone", notFor: "leaving to chance: check contrast",
-    use: "palette and shots[].ground in cinema/manifest.json", reach: "by-hand", direction: "cinema",
-    limits: "An approved style fixes the palette today, so an own palette is refused.",
+    use: "palette and shots[].ground in cinema/manifest.json", reach: "film", direction: "cinema",
   },
   {
     id: "light/lens-optics", name: "Lens blur, glow and shine",

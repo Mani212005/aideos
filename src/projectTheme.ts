@@ -62,7 +62,7 @@ export interface BoundTheme {
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 /** Looks up a dialog theme by id, falling back to the default theme. */
-export function projectThemeById(id: string | undefined): ProjectThemeOption {
+function projectThemeById(id: string | undefined): ProjectThemeOption {
   return PROJECT_THEMES.find((t) => t.id === id) ?? PROJECT_THEMES.find((t) => t.id === DEFAULT_PROJECT_THEME_ID)!;
 }
 

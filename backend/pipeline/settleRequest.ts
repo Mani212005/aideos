@@ -9,21 +9,19 @@
 
 import crypto from "crypto";
 import path from "path";
-import type { CinemaLookPreset } from "../../src/dl/cinemaPresets";
 import {
   hasOwnSettings,
   productionControlsSchema,
   productionFormatsSchema,
   type ProductionControls,
 } from "../../src/dl/productionControls";
-import { recipeCanvasTheme, recipeCinemaPreset } from "../../src/styleRecipes";
 import { wantsBeatCuts } from "../beatTiming/record";
 import { channelRules, ruleSettings } from "../channels/rules";
 import { resolveChannelDefaults } from "../channels/store";
 import type { DarkroomPresetId } from "../cinema/darkroom/presets";
 import type { DesignFilmOptions } from "../designSpec/designer";
 import { environment } from "../env";
-import { approvalStyleName, requireFilmApproval } from "../filmApproval/record";
+import { requireFilmApproval } from "../filmApproval/record";
 import { canApplyFallbackCadence, existingCinemaManifestFps, settleFilm, settlingAnswers } from "../filmSettings";
 import { cinemaInputs } from "../reelCut/store";
 import { readScriptSettings } from "../scriptIntake";
@@ -62,8 +60,6 @@ export interface SettledProductionRequest {
   channelDefaults?: ReturnType<typeof resolveChannelDefaults>;
   /** Channel Darkroom finish captured in this film's approval.json; absent on older films so they stay unchanged. */
   channelDarkroom?: DarkroomPresetId;
-  cinemaPreset?: CinemaLookPreset;
-  recipeTheme?: { background: string; accent: string };
   musicFile?: string;
   intakeScript: string;
   cinema: boolean;
@@ -106,7 +102,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     judgeRunner: request.designJudgeRunner,
   };
 
-  // No film is authored before the owner said what it should be and approved its channel, style recipe and music.
+  // No film is authored before the owner said what it should be and approved its channel, approach and music.
   // Checked before the run state is touched, so a refused run leaves the package exactly as it was.
   const vision = request.exemptFromOwnerApproval === true ? undefined : requireVision(slug);
   const approved = request.exemptFromOwnerApproval === true ? undefined : requireFilmApproval(slug, request);
@@ -120,9 +116,6 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
   const channelDefaults = approved?.channelDefaults ?? (request.channel ? resolveChannelDefaults(request.channel) : undefined);
   const channelDarkroom = approved?.record.darkroom;
   warnings.push(...(channelDefaults?.notices ?? []));
-  const cinemaPreset = approved?.recipe ? recipeCinemaPreset(approved.recipe) : undefined;
-  const canvasRecipe = approved?.recipe ? recipeCanvasTheme(approved.recipe) : undefined;
-  const recipeTheme = canvasRecipe ? { background: canvasRecipe.id, accent: canvasRecipe.accent } : undefined;
   // An approved custom track is the film's music file; otherwise only an unapproved (fixture) run names one.
   const musicFile = approved ? approved.musicFile : request.music;
   const settings = readScriptSettings(request.script ?? "");
@@ -135,7 +128,7 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
     throw new ProductionError("intake", "direction differs from the production controls");
   }
   if (approved && savedControls?.direction !== undefined && savedControls.direction !== approved.direction) {
-    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved style "${approvalStyleName(approved.record)}" uses "${approved.direction}". Propose and approve a style with that direction, or pass --no-resume to start the film again.`);
+    throw new ProductionError("intake", `Film "${slug}" was saved with "${savedControls.direction}" direction, but its approved approach uses "${approved.direction}". Propose and approve a different approach, or pass --no-resume to start the film again.`);
   }
   const resolvedDirection = approved ? approved.direction :
     request.direction ?? (savedControls?.direction === undefined ? channelDefaults?.direction : undefined);
@@ -204,8 +197,8 @@ export function settleProductionRequest(request: ProductionRequest): SettledProd
 
   return {
     title, slug, pkgDir, outDir, deliver, resume, forced, mode, delivery,
-    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom, cinemaPreset,
-    recipeTheme, musicFile, intakeScript: settings.script, cinema, formats, exportCinema,
+    runId, owner, state, previousOutputs, channelSlug, channelDefaults, channelDarkroom,
+    musicFile, intakeScript: settings.script, cinema, formats, exportCinema,
     independent, production, stageControls, authoredTiming, effectiveTtsBackend,
     effectiveVoice, warnings,
   };
