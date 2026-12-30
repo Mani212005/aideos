@@ -36,6 +36,7 @@ test("two tabs, wake after a reminder, prepare a verified export, edit and delet
   for (let offset = -100; offset <= 100; offset++) {
     assert.equal(calendar(Date.parse(input.at) + offset).find(p => p.id === item.id)?.state, offset > 0 ? "missed" : "reminder");
   }
+  t.diagnostic(`Calendar before deadline: ${item.state}. After wake: ${calendar(Date.parse(input.at) + 1).find(p => p.id === item.id)?.state}.`);
   const next = saveDraft(film, item.id, 1, input);
   assert.throws(() => saveDraft(film, item.id, 1, input), /changed/);
   await assert.rejects(prepare(film, next), /Export/);
@@ -51,8 +52,10 @@ test("two tabs, wake after a reminder, prepare a verified export, edit and delet
   assert.equal(fs.statSync(path.join(folder, "video.mp4")).ino, fs.statSync(file).ino);
   assert.ok(fs.statSync(path.join(folder, "cover.png")).size > 0);
   assert.match(fs.readFileSync(path.join(folder, "post.txt"), "utf8"), /Music by Example/);
+  t.diagnostic(`Prepared ${item.platform}: ${fs.readdirSync(folder).join(", ")}. Video links: ${fs.statSync(file).nlink}.`);
   writeFixtureFilm(film, { ...source, title: "Changed" });
   await assert.rejects(prepare(film, next), /Export/);
+  t.diagnostic("Changed the film. Preparation refused until a new export.");
   removeFilmPackage(film);
   assert.ok(!calendar().some(p => p.film === film));
   await assert.rejects(prepare(film, next), /not found/);
