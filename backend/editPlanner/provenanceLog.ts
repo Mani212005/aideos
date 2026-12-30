@@ -78,7 +78,7 @@ export function readEditProvenanceLog(
     text = fs.readFileSync(logPath, "utf8");
   } catch (err) {
     if (isFileNotFound(err)) return [];
-    throw new Error(`Could not read the edit log ${logPath}: ${errorMessage(err)}`);
+    throw new Error(`Could not read the edit log ${logPath}: ${errorMessage(err)}`, { cause: err });
   }
   const records: EditProvenanceRecord[] = [];
   let skipped = 0;
