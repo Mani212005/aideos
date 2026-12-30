@@ -6,7 +6,6 @@ mod common;
 
 use aideos_render::{Format, RenderedFrame, Renderer};
 use aideos_render_ir::types::{GlyphProperty, GlyphTrack, Keyframe, Node, Whole};
-use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo};
 use std::time::Instant;
 
 /// Loads the kinetic-type fixture through the public IR loader and renderer.
@@ -22,45 +21,20 @@ fn renderer(ir: aideos_render_ir::RenderIr) -> Renderer {
 
 /// Compares a full frame with a reviewed PNG at the native golden suite's strict tolerances.
 fn assert_golden(actual: &RenderedFrame, png: &[u8]) {
-    let image = Image::from_encoded(Data::new_copy(png)).expect("golden decodes");
-    assert_eq!(
-        (actual.width, actual.height),
-        (image.width() as u32, image.height() as u32)
-    );
-    let info = ImageInfo::new(
-        (image.width(), image.height()),
-        ColorType::RGBA8888,
-        AlphaType::Unpremul,
-        None,
-    );
-    let mut expected = vec![0u8; actual.rgba.len()];
-    assert!(image.read_pixels(
-        &info,
-        &mut expected,
-        actual.width as usize * 4,
-        (0, 0),
-        skia_safe::image::CachingHint::Allow
-    ));
-    let mut total = 0u64;
-    let mut changed = 0usize;
-    for (a, b) in actual.rgba.chunks_exact(4).zip(expected.chunks_exact(4)) {
-        let mut max = 0u8;
-        for c in 0..3 {
-            let d = a[c].abs_diff(b[c]);
-            total += u64::from(d);
-            max = max.max(d);
-        }
-        if max > 8 {
-            changed += 1;
-        }
-    }
-    let pixels = (actual.width * actual.height) as usize;
+    let (width, height, expected) = common::decode_png(png);
+    assert_eq!((actual.width, actual.height), (width, height));
+    let rgb: Vec<u8> = actual
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    let (mean, changed) = common::diff(&rgb, &expected);
     assert!(
-        total as f64 / (pixels * 3) as f64 <= 0.05,
+        mean <= common::GOLDEN_MEAN_ABS_MAX,
         "golden mean difference"
     );
     assert!(
-        changed as f64 / pixels as f64 <= 0.001,
+        changed <= common::GOLDEN_CHANGED_SHARE_MAX,
         "golden changed-pixel share"
     );
 }
@@ -275,4 +249,45 @@ fn malformed_hand_built_shutter_is_refused() {
         .render_frame(Format::Long, 10)
         .expect_err("zero samples must fail");
     assert!(error.to_string().contains("2 to 16 samples"), "{error}");
+}
+
+/// Checks that a hard cut between visibility spans stays hard under shutter sampling (no 50/50 ghost across the cut frame).
+#[test]
+fn shutter_keeps_hard_cut_visibility_hard() {
+    let mut ir = fixture();
+    ir.overlay = vec![
+        serde_json::from_value(serde_json::json!({
+            "kind": "rect", "id": "outgoing", "fill": "#FF0000", "radius": 0,
+            "visible": { "fromFrame": 0, "toFrame": 10 },
+            "tracks": [],
+            "placement": {
+                "long": { "x": 100, "y": 100, "w": 200, "h": 200 },
+                "reel": { "x": 100, "y": 100, "w": 200, "h": 200 }
+            }
+        }))
+        .expect("outgoing rect"),
+        serde_json::from_value(serde_json::json!({
+            "kind": "rect", "id": "incoming", "fill": "#0000FF", "radius": 0,
+            "visible": { "fromFrame": 10, "toFrame": 20 },
+            "tracks": [],
+            "placement": {
+                "long": { "x": 100, "y": 100, "w": 200, "h": 200 },
+                "reel": { "x": 100, "y": 100, "w": 200, "h": 200 }
+            }
+        }))
+        .expect("incoming rect"),
+    ];
+    let r = renderer(ir);
+    let before = r.render_frame(Format::Long, 9).unwrap();
+    let after = r.render_frame(Format::Long, 10).unwrap();
+    assert_eq!(
+        common::pixel(&before, 200, 200),
+        [255, 0, 0, 255],
+        "frame 9 must stay purely outgoing"
+    );
+    assert_eq!(
+        common::pixel(&after, 200, 200),
+        [0, 0, 255, 255],
+        "frame 10 must stay purely incoming"
+    );
 }

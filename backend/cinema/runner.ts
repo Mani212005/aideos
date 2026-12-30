@@ -1,5 +1,5 @@
 /**
- * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export.
+ * File Description: High-level Cinema orchestration runner connecting cue resolution, camera moves, atlas building, library music and layered effects, Metal/software rendering, HUD checking, and evidence export. The film's cadence holds each drawn picture for its frame count, and its pauses re-time the narration's silences.
  * Inputs and outputs: Cinema manifest path, word timings, optional narration WAV, and render options -> MP4, WAV stems, contact sheets, and cinema-evidence.json.
  * Used by: backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
@@ -9,7 +9,7 @@ import path from "node:path";
 import { decodeWav, type TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, type ResolvedCinemaTimeline } from "./cues";
 import { buildCinemaAtlas, type BuiltAtlas } from "./craft/atlas";
-import { renderCinemaSoundtrack, synthesizeCadenceNarration, type AudioMasterMetrics } from "./craft/audioSynth";
+import { renderCinemaSoundtrack, type AudioMasterMetrics } from "./craft/audioSynth";
 import { loadCinemaSoundAssets } from "./craft/libraryAudio";
 import {
   evaluateHudSafety,
@@ -20,10 +20,18 @@ import {
 } from "./craft/hudOverlay";
 import { CinemaStageBuilder, type PackedFrame, type ScreenRect } from "./craft/math3d";
 import { renderFrames, renderFramesToMp4, type CinemaRenderBackend, type RenderStageMetrics } from "./craft/metalStage";
+import { applyDarkroomToRgbaBatch } from "./darkroom";
+import {
+  buildDarkroomFiltergraph,
+  resolveDarkroomFinish,
+  type DarkroomManifestChoice,
+  type DarkroomPresetId,
+} from "./darkroom/presets";
 import { writeCinemaEvidence, type CinemaEvidence } from "./evidence";
 import { quantizeNarrationPauses } from "./rhythm";
 import { parseCinemaManifest, type CinemaManifest } from "./schema";
 import { loadCinemaScene, type CinemaSceneProgram } from "./sceneProgram";
+import { PAUSE_RESTS, type Cadence, type Pauses } from "../../src/dl/productionControls";
 
 // Reads word timings from a JSON file accepting either `{ words: [...] }` or a bare TimedWord[].
 export function loadTimedWords(wordsPath: string): TimedWord[] {
@@ -41,7 +49,6 @@ export function loadCinemaManifest(manifestPath: string): CinemaManifest {
   return parseCinemaManifest(raw);
 }
 
-/** Options for rendering a full Cinema film or subset of frames. */
 export interface CinemaRenderOptions {
   sceneProgram?: CinemaSceneProgram;
   manifestPath: string;
@@ -56,6 +63,12 @@ export interface CinemaRenderOptions {
   height?: number;
   preferSoftwareAtlas?: boolean;
   generateSheets?: boolean;
+  /** The film's cadence (a channel rule's, or the run's): frame rate and picture hold. Without it every frame is drawn. */
+  cadence?: { id: Cadence; fps: number; holdFrames: number };
+  /** The film's narration pauses (PAUSE_RESTS). Without them the manifest's score.quantizePauses decides. */
+  pauses?: Pauses;
+  /** Optional Darkroom finishing choice overriding manifest.darkroom (preset id or "none"). */
+  darkroom?: DarkroomManifestChoice;
 }
 
 /** Complete artifact bundle produced by renderCinemaFilm. */
@@ -85,12 +98,29 @@ function unionRect(a: ScreenRect | undefined, b: ScreenRect): ScreenRect {
   };
 }
 
+// Returns the frame whose picture a frame shows under a picture hold: each held picture starts on the shot's first frame,
+// so a cut lands on its own frame and never shows the previous shot's picture.
+export function heldFrame(frame: number, shotStartFrame: number, holdFrames: number): number {
+  if (holdFrames <= 1 || frame <= shotStartFrame) return frame;
+  return frame - ((frame - shotStartFrame) % holdFrames);
+}
+
+// Resolves what a frame shows under a picture hold: the context of its held frame (the frame itself without a hold).
+export function heldFrameContext(timeline: ResolvedCinemaTimeline, frameIndex: number, holdFrames: number): ReturnType<typeof resolveFrameContext> {
+  const own = resolveFrameContext(timeline, frameIndex);
+  const held = heldFrame(frameIndex, own.shot.startFrame, holdFrames);
+  return held === frameIndex ? own : resolveFrameContext(timeline, held);
+}
+
 // Evaluates a list of frame indices through the scene program and captures caption/focal screen rects.
+// A picture hold above 1 (a cadence on twos or threes) draws each frame from its held frame's context,
+// while the stage grain still changes every frame.
 export function buildPackedFrames(
   timeline: ResolvedCinemaTimeline,
   scene: CinemaSceneProgram,
   atlas: BuiltAtlas,
   frameIndices: readonly number[],
+  holdFrames = 1,
 ): {
   frames: PackedFrame[];
   captionRects: Record<string, ScreenRect>;
@@ -101,7 +131,7 @@ export function buildPackedFrames(
   const focalRects: Record<string, ScreenRect> = {};
 
   for (const frameIndex of frameIndices) {
-    const ctx = resolveFrameContext(timeline, frameIndex);
+    const ctx = heldFrameContext(timeline, frameIndex, holdFrames);
     const stage = new CinemaStageBuilder(atlas.meta, frameIndex, timeline.manifest.width, timeline.manifest.height);
     stage.setCameraMove(ctx.camera);
     scene.renderFrame(ctx, stage, atlas.meta);
@@ -137,11 +167,13 @@ export function selectRepresentativeFrames(timeline: ResolvedCinemaTimeline): nu
   return [...picks].sort((a, b) => a - b);
 }
 
-// Prepares narration PCM and optionally applies BPM grid pause quantization.
+// Prepares narration PCM and optionally applies BPM grid pause quantization. The film's pauses win over the manifest:
+// `as-spoken` keeps the recorded silences, `tight` and `long` re-place them with their own rests.
 export function prepareNarration(
   manifest: CinemaManifest,
   wordsInput: readonly TimedWord[],
   narrationWavPath?: string,
+  pauses?: Pauses,
 ): { words: TimedWord[]; mono: Float32Array; sampleRate: number } {
   let mono: Float32Array;
   let sampleRate: number;
@@ -160,24 +192,99 @@ export function prepareNarration(
   } else {
     sampleRate = manifest.sampleRate;
     const estEnd = wordsInput.length > 0 ? Math.max(...wordsInput.map((w) => w.end)) + manifest.tailPadSec + 1.0 : 5;
-    mono = synthesizeCadenceNarration(wordsInput, estEnd, sampleRate);
+    mono = new Float32Array(Math.max(1, Math.round(estEnd * sampleRate)));
+    console.warn("No narration WAV file provided; the voice stem is silent.");
   }
 
-  if (manifest.score.quantizePauses) {
+  const rests = pauses && pauses !== "as-spoken" ? PAUSE_RESTS[pauses] : undefined;
+  if (rests || (manifest.score.quantizePauses && pauses !== "as-spoken")) {
     const quantized = quantizeNarrationPauses(mono, sampleRate, wordsInput, {
       bpm: manifest.score.bpm,
       subdivision: manifest.score.pauseGridSubdivision,
       tailPadSec: manifest.tailPadSec,
       fps: manifest.fps,
+      ...(rests ? { clauseRestSec: rests.clauseSec, sentenceRestSec: rests.sentenceSec } : {}),
     });
     return { words: quantized.words, mono: quantized.samples, sampleRate };
   }
   return { words: wordsInput.map((w) => ({ ...w })), mono, sampleRate };
 }
 
+// Maps the caption and focal rects of a film into the HUD safety check at the manifest's own size.
+export function checkHud(
+  manifest: CinemaManifest,
+  captionRects: Record<string, ScreenRect>,
+  focalRects: Record<string, ScreenRect>,
+): HudCheckSummary {
+  return evaluateHudSafety(
+    manifest.width,
+    manifest.height,
+    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
+    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
+  );
+}
+
+// Renders the representative frames and writes the clean contact sheet and the HUD sheet beside them, scaling the virtual rects to the render size.
+async function writeCinemaSheets(options: {
+  manifest: CinemaManifest;
+  frames: readonly PackedFrame[];
+  sampledFrames: readonly number[];
+  atlas: BuiltAtlas;
+  width: number;
+  height: number;
+  backend?: CinemaRenderBackend;
+  outDir: string;
+  darkroom?: DarkroomPresetId;
+}): Promise<{ contactSheetPath: string; hudSheetPath: string }> {
+  const { manifest, frames, sampledFrames, atlas, width, height, backend, outDir, darkroom } = options;
+  const samplePacked = sampledFrames.map((idx) => frames[idx]);
+  const { rgbaFrames: rawRgbaFrames } = await renderFrames(samplePacked, {
+    width,
+    height,
+    atlasMeta: atlas.meta,
+    atlasRawPath: atlas.rawPath,
+    backend,
+  });
+  const rgbaFrames = darkroom
+    ? await applyDarkroomToRgbaBatch(rawRgbaFrames, width, height, darkroom)
+    : rawRgbaFrames;
+
+  const sx = width / manifest.width;
+  const sy = height / manifest.height;
+  const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
+    r
+      ? {
+          x: Math.round(r.x * sx),
+          y: Math.round(r.y * sy),
+          width: Math.round(r.width * sx),
+          height: Math.round(r.height * sy),
+        }
+      : null;
+
+  const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
+  const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => ({
+    rgba: overlayHudZonesOnFrame(rgba, width, height, {
+      captionRect: scaleRect(samplePacked[idx].captionRect),
+      focalRect: scaleRect(samplePacked[idx].focalRect),
+    }),
+    width,
+    height,
+  }));
+
+  const contactSheetPath = path.join(outDir, "contact-sheet.jpg");
+  const hudSheetPath = path.join(outDir, "hud-sheet.jpg");
+  writeContactSheetJpeg(cleanPanels, contactSheetPath);
+  writeContactSheetJpeg(hudPanels, hudSheetPath);
+  return { contactSheetPath, hudSheetPath };
+}
+
 // Runs the complete Cinema production pipeline: cues -> atlas -> audio stems -> MP4 -> contact/HUD sheets -> evidence.
 export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<CinemaRenderResult> {
   const manifest = loadCinemaManifest(options.manifestPath);
+  const cadence = options.cadence;
+  if (cadence && manifest.fps !== cadence.fps) {
+    throw new Error(`The film's cadence ${cadence.id} renders at ${cadence.fps} fps, but ${options.manifestPath} sets fps ${manifest.fps}.`);
+  }
   const wordsPath = options.wordsPath ?? path.join(path.dirname(options.manifestPath), "words.json");
   const rawWords = options.wordsOverride ?? loadTimedWords(wordsPath);
   const scene = options.sceneProgram ?? (await loadCinemaScene(options.manifestPath, manifest.scene)).program;
@@ -185,7 +292,7 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
+  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath, options.pauses);
   const timeline = resolveCinemaTimeline(manifest, words);
   fs.writeFileSync(path.join(outDir, "rendered-words.json"), JSON.stringify({ words }, null, 2) + "\n");
   const atlasSpec = scene.buildAtlasSpec(timeline);
@@ -194,21 +301,17 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
   });
 
   const allFrameIndices = Array.from({ length: timeline.frameCount }, (_, i) => i);
-  const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allFrameIndices);
+  const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allFrameIndices, cadence?.holdFrames ?? 1);
 
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
 
-  const hudCheck = evaluateHudSafety(
-    manifest.width,
-    manifest.height,
-    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-  );
+  const hudCheck = checkHud(manifest, captionRects, focalRects);
 
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
 
+  const darkroom = resolveDarkroomFinish(options.darkroom ?? manifest.darkroom).preset ?? undefined;
   const mp4Name = options.mp4Name ?? `${manifest.id}.mp4`;
   const mp4Path = path.join(outDir, mp4Name);
   const renderMetrics = await renderFramesToMp4(frames, audioMetrics.stems.masterPath, mp4Path, {
@@ -218,50 +321,15 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
+    ...(darkroom ? { videoFilter: buildDarkroomFiltergraph(darkroom) } : {}),
   });
 
   let contactSheetPath: string | null = null;
   let hudSheetPath: string | null = null;
   if (options.generateSheets !== false) {
-    const sampleIndices = selectRepresentativeFrames(timeline);
-    const samplePacked = sampleIndices.map((idx) => frames[idx]);
-    const { rgbaFrames } = await renderFrames(samplePacked, {
-      width,
-      height,
-      atlasMeta: atlas.meta,
-      atlasRawPath: atlas.rawPath,
-      backend: options.backend,
-    });
-
-    const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
-    const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => {
-      const pf = samplePacked[idx];
-      // Scale virtual rects if rendering at non-native resolution.
-      const sx = width / manifest.width;
-      const sy = height / manifest.height;
-      const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
-        r
-          ? {
-              x: Math.round(r.x * sx),
-              y: Math.round(r.y * sy),
-              width: Math.round(r.width * sx),
-              height: Math.round(r.height * sy),
-            }
-          : null;
-      return {
-        rgba: overlayHudZonesOnFrame(rgba, width, height, {
-          captionRect: scaleRect(pf.captionRect),
-          focalRect: scaleRect(pf.focalRect),
-        }),
-        width,
-        height,
-      };
-    });
-
-    contactSheetPath = path.join(outDir, "contact-sheet.jpg");
-    hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-    writeContactSheetJpeg(cleanPanels, contactSheetPath, { columns: 5, panelWidth: 320 });
-    writeContactSheetJpeg(hudPanels, hudSheetPath, { columns: 5, panelWidth: 320 });
+    ({ contactSheetPath, hudSheetPath } = await writeCinemaSheets({
+      manifest, frames, sampledFrames: selectRepresentativeFrames(timeline), atlas, width, height, backend: options.backend, outDir, darkroom,
+    }));
   }
 
   const evidencePath = path.join(outDir, options.evidenceName ?? (mp4Name.replace(/\.mp4$/i, "") === manifest.id ? "cinema-evidence.json" : `${mp4Name.replace(/\.mp4$/i, "")}.cinema-evidence.json`));
@@ -276,6 +344,9 @@ export async function renderCinemaFilm(options: CinemaRenderOptions): Promise<Ci
     audioMetrics,
     renderMetrics,
     atlasBackend: atlas.backend,
+    cadence,
+    pauses: options.pauses,
+    darkroom,
   });
 
   return {
@@ -303,6 +374,12 @@ export async function renderCinemaShot(options: {
   backend?: CinemaRenderBackend;
   width?: number;
   height?: number;
+  /** Frames each drawn picture is held (the film's cadence); 1 draws every frame. */
+  holdFrames?: number;
+  /** The film's narration pauses, applied to the source words and the recording together, as in the film. */
+  pauses?: Pauses;
+  /** Optional Darkroom finishing choice overriding manifest.darkroom (preset id or "none"). */
+  darkroom?: DarkroomManifestChoice;
 }): Promise<{
   shotId: string;
   startFrame: number;
@@ -318,7 +395,7 @@ export async function renderCinemaShot(options: {
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath);
+  const { words, mono, sampleRate } = prepareNarration(manifest, rawWords, options.narrationWavPath, options.pauses);
   const timeline = resolveCinemaTimeline(manifest, words);
   const shot = timeline.shots.find((s) => s.id === options.shotId);
   if (!shot) {
@@ -327,13 +404,14 @@ export async function renderCinemaShot(options: {
 
   const atlas = buildCinemaAtlas(scene.buildAtlasSpec(timeline), path.join(outDir, "atlas"));
   const indices = Array.from({ length: shot.frameCount }, (_, i) => shot.startFrame + i);
-  const { frames } = buildPackedFrames(timeline, scene, atlas, indices);
+  const { frames } = buildPackedFrames(timeline, scene, atlas, indices, options.holdFrames ?? 1);
 
   const stemsDir = path.join(outDir, "stems");
   const audioMetrics = renderCinemaSoundtrack(timeline, mono, sampleRate, stemsDir, loadCinemaSoundAssets(timeline));
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
   const mp4Path = path.join(outDir, `${manifest.id}-${shot.id}.mp4`);
+  const darkroom = resolveDarkroomFinish(options.darkroom ?? manifest.darkroom).preset ?? undefined;
 
   const renderMetrics = await renderFramesToMp4(frames, audioMetrics.stems.masterPath, mp4Path, {
     width,
@@ -342,6 +420,7 @@ export async function renderCinemaShot(options: {
     atlasMeta: atlas.meta,
     atlasRawPath: atlas.rawPath,
     backend: options.backend,
+    ...(darkroom ? { videoFilter: buildDarkroomFiltergraph(darkroom) } : {}),
   });
 
   return {
@@ -459,51 +538,14 @@ export async function generateCinemaHudSheet(options: {
 
   const allIndices = Array.from({ length: timeline.frameCount }, (_, i) => i);
   const { frames, captionRects, focalRects } = buildPackedFrames(timeline, scene, atlas, allIndices);
-  const hudCheck = evaluateHudSafety(
-    manifest.width,
-    manifest.height,
-    Object.entries(captionRects).map(([id, rect]) => ({ id, rect })),
-    Object.entries(focalRects).map(([id, rect]) => ({ id, rect })),
-  );
+  const hudCheck = checkHud(manifest, captionRects, focalRects);
 
   const width = options.width ?? manifest.width;
   const height = options.height ?? manifest.height;
   const sampledFrames = selectRepresentativeFrames(timeline);
-  const sampledPacked = sampledFrames.map((idx) => frames[idx]);
-  const { rgbaFrames } = await renderFrames(sampledPacked, {
-    width,
-    height,
-    atlasMeta: atlas.meta,
-    atlasRawPath: atlas.rawPath,
-    backend: options.backend,
+  const { contactSheetPath, hudSheetPath } = await writeCinemaSheets({
+    manifest, frames, sampledFrames, atlas, width, height, backend: options.backend, outDir,
   });
-
-  const sx = width / manifest.width;
-  const sy = height / manifest.height;
-  const scaleRect = (r: ScreenRect | null): ScreenRect | null =>
-    r
-      ? {
-          x: Math.round(r.x * sx),
-          y: Math.round(r.y * sy),
-          width: Math.round(r.width * sx),
-          height: Math.round(r.height * sy),
-        }
-      : null;
-
-  const cleanPanels: SheetPanel[] = rgbaFrames.map((rgba) => ({ rgba, width, height }));
-  const hudPanels: SheetPanel[] = rgbaFrames.map((rgba, idx) => ({
-    rgba: overlayHudZonesOnFrame(rgba, width, height, {
-      captionRect: scaleRect(sampledPacked[idx].captionRect),
-      focalRect: scaleRect(sampledPacked[idx].focalRect),
-    }),
-    width,
-    height,
-  }));
-
-  const contactSheetPath = path.join(outDir, "contact-sheet.jpg");
-  const hudSheetPath = path.join(outDir, "hud-sheet.jpg");
-  writeContactSheetJpeg(cleanPanels, contactSheetPath, { columns: 5, panelWidth: 320 });
-  writeContactSheetJpeg(hudPanels, hudSheetPath, { columns: 5, panelWidth: 320 });
 
   return { hudSheetPath, contactSheetPath, hudCheck, sampledFrames };
 }

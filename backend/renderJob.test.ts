@@ -13,13 +13,13 @@ import os from "node:os";
 import path from "node:path";
 import {
   createRenderJob,
-  renderFilmHash,
   RENDER_PROFILES,
   transitionRenderJob,
   type Renderer,
   type RenderServices,
   type RenderState,
 } from "./renderJob";
+import { renderFilmHash } from "./renderFilmHash";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 
 /** Provides a tiny encoder and observable domain services without rendering a real film. */
@@ -50,8 +50,8 @@ function fixture(t: test.TestContext) {
     checkDeliverable: () => {
       calls.push("deliverable");
     },
-    checkBroll: () => {
-      calls.push("broll");
+    checkFootage: () => {
+      calls.push("footage");
     },
     retimeAudio: () => {
       calls.push("retime");
@@ -108,7 +108,7 @@ test("one execution visits every phase, masters before probe and records the pre
   ]);
   assert.deepEqual(f.calls, [
     "deliverable",
-    "broll",
+    "footage",
     "retime",
     "backend-prepare",
     "disk",
@@ -414,7 +414,7 @@ test("separate render processes publish matching artifacts with a stale lock fil
       },
     };
     const services = {
-      checkDeliverable: () => {}, checkBroll: () => {}, retimeAudio: () => {}, checkFinished: () => null,
+      checkDeliverable: () => {}, checkFootage: () => {}, retimeAudio: () => {}, checkFinished: () => null,
       master: (file) => {
         fs.writeFileSync(file + ".master.json", name);
         return { status: "skipped", reason: "fixture" };
@@ -503,7 +503,7 @@ test("a publication lock left by a crashed process is reclaimed once stale", { t
 
 for (const phase of [
   "deliverable",
-  "broll",
+  "footage",
   "retime",
   "backend-prepare",
   "disk",
@@ -527,7 +527,7 @@ for (const phase of [
       };
     else if (phase === "cleanup") f.renderer.cleanup = fail;
     else if (phase === "deliverable") f.services.checkDeliverable = fail;
-    else if (phase === "broll") f.services.checkBroll = fail;
+    else if (phase === "footage") f.services.checkFootage = fail;
     else if (phase === "retime") f.services.retimeAudio = fail;
     else if (phase === "master") f.services.master = fail;
     else f.services.probe = fail;
@@ -555,13 +555,13 @@ test("missing output, pending footage and low disk are refused through the execu
   );
   await assert.rejects(job.run(), /Render failed to create output/);
   f.film.shots[0].needsFootage = true;
-  const { checkBroll: _stub, ...services } = f.services;
+  const { checkFootage: _stub, ...services } = f.services;
   job = createRenderJob(
     { film: f.film, format: "long", outPath: f.outPath, profile: "final" },
     f.renderer,
     { services },
   );
-  await assert.rejects(job.run(), /GPU B-Roll footage is still pending/);
+  await assert.rejects(job.run(), /clip footage is still missing.*aideos clips add/);
   assert.equal(f.calls.includes("encode"), false);
   f.renderer.checkDiskBudget = async () => {
     throw new Error("RENDER_DISK_LOW: synthetic full disk");

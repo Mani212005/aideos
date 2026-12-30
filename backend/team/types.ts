@@ -1,0 +1,129 @@
+/**
+ * File Description: The shapes of a film's team of agents: who has which job, where the team waits for the owner, and one piece of its work.
+ * Inputs and outputs: none -> types, and the jobs in the order a film needs them.
+ * Used by: backend/team/*.
+ */
+
+import type { AgentAlternative, AgentId, Job } from "../agentRun/connectionTypes";
+import type { ChatChange } from "../studioChat/types";
+
+/** Who does a job. Without a model or a thinking level the maker's own choice counts. */
+export interface Seat {
+  agent: AgentId;
+  model?: string;
+  effort?: string;
+}
+
+export type Team = Record<Job, Seat>;
+
+/** Where the team waits for the owner. */
+export interface Stops {
+  afterScript: boolean;
+  beforeExport: boolean;
+}
+
+/** The team of one film as the Studio shows it. */
+export interface FilmTeam {
+  team: Team;
+  /** True when this film has the owner's usual team. */
+  usual: boolean;
+  stops: Stops;
+}
+
+type WorkState = "waiting" | "working" | "needs_you" | "done" | "failed" | "stopped";
+
+/** What a piece of work changed, as the owner sees it. */
+export type WorkChange = Omit<ChatChange, "afterRev"> & {
+  /** Why it cannot be taken back alone: what others changed too while it was going on. */
+  blocked?: string[];
+};
+
+/** The whole check of the drawn film: the same one all-check makes. */
+export interface FilmCheck {
+  format: "long" | "reel";
+  /** "running": it is being drawn and measured; "done": judged; "old": the film was changed since. */
+  state: "running" | "done" | "old";
+  /** How far a running check is. */
+  percent?: number;
+  /** Why a running check has not begun yet; it begins by itself. */
+  waits?: string;
+  /** Which check of this wish it was. */
+  round: number;
+  at: string;
+  /** What the tools found, and then what the agent saw on the stills. */
+  faults: string[];
+  /** Whether somebody looked at the stills. Without that the film has not passed. */
+  looked: boolean;
+  passed: boolean;
+  /** The mark of the film that was judged. */
+  mark: string;
+}
+
+/** A recording of the owner that the film does not use yet. */
+export interface RecordedTake {
+  id: string;
+  /** When it was recorded. */
+  at: string;
+  sec: number;
+  /** How it begins, once its words were heard. */
+  heard?: string;
+  /** The take of the same recording it stands for, when that was cleaned again. */
+  cleanedFrom?: string;
+}
+
+/** What stands between a new script and the rest of the work. */
+export interface ScriptStop {
+  /** The mark of the words the owner reads. Their yes carries it back, so it never counts for other words. */
+  rev: string;
+  /** What the owner does before the yes: have a computer voice made, record the lines themselves, or nothing. */
+  needs: "voice" | "recording" | "nothing";
+  /** The film has a design: only its voice may be made anew, never its scenes, because that would replace the design. */
+  hasDesign: boolean;
+  /** The voice of the film said these words already when the owner was asked. */
+  spoken: boolean;
+  /** The lines the voice of the film, or the owner's own recording, does not say yet. */
+  lines?: string[];
+  /** The owner's recordings that wait to be used for it, newest first; only while a voice is missing. */
+  takes?: RecordedTake[];
+}
+
+/** One piece of work somebody of the team has. */
+export interface Work {
+  id: string;
+  job: Job;
+  seat: Seat;
+  state: WorkState;
+  /** What was asked for. */
+  what: string;
+  /** The Lead's work this job was given by; without it the owner gave it. */
+  by?: string;
+  /** What it does now, or why it waits. */
+  now?: string;
+  /** Who could do it instead, while its own maker cannot work. */
+  alternatives?: AgentAlternative[];
+  /** What it asks the owner, while it needs them. */
+  question?: string;
+  /** Ready answers to that question, shown as buttons; the owner can also write something else. */
+  choices?: string[];
+  /** What the owner answered in their own words, or with a ready answer, oldest first. */
+  said?: Array<{ at: string; text: string }>;
+  /** Set with the question after a script. A plain yes then is answer { done: true, scriptRev: script.rev }. */
+  script?: ScriptStop;
+  sceneId?: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** Its last words, at most 10 lines: the hand-over to the next job. */
+  result?: string;
+  /** What it changed in the film; a Lead's holds everything its jobs changed. */
+  change?: WorkChange;
+  /** The last whole check of the film this work made. */
+  check?: FilmCheck;
+  /** True when the team is through with the film and only the owner's export is left. While it asks the owner, this means a plain yes ends the wish: answer { done: true }. */
+  readyToExport?: true;
+}
+
+/** What the owner calls each job. */
+export const JOB_LABEL: Record<Job, string> = { orchestrator: "Lead", script: "Words", pictures: "Pictures", flow: "Movement", review: "Check" };
+
+/** The jobs in the order a film needs them. */
+export const JOBS = ["orchestrator", "script", "pictures", "flow", "review"] as const satisfies readonly Job[];

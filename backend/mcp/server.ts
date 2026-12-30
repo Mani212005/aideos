@@ -9,7 +9,7 @@
  * paths when the run reports "done". Nothing here blocks the protocol on a long render.
  *
  * An agent can propose a film's channel, style recipe and music (aideos_propose_film_approval) but no tool can mark
- * it approved: only the owner, in their own terminal, can (aideos approval approve). aideos_produce_film never
+ * it approved: only the owner can, in the Studio or in their own terminal (aideos approval approve). aideos_produce_film never
  * exempts a film from that gate.
  */
 
@@ -21,7 +21,8 @@ import { AIDEOS_VERSION } from "../version";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runProduction } from "../pipeline/run";
-import { LEGACY_CHANNEL_DEFAULT, proposeFilmApproval } from "../filmApproval/record";
+import { LEGACY_CHANNEL_DEFAULT } from "../filmApproval/constants";
+import { proposeFilmApproval } from "../filmApproval/record";
 import { MUSIC_CHOICES, STYLE_RECIPE_IDS } from "../../src/styleRecipes";
 import { FILM_ID, readFilm, ROOT, VIDEOS_DIR } from "../pipeline/filmStore";
 import { DESIGN_MODES, PRODUCTION_STAGES, draftStopAfter, type ProductionProgress, type ProductionRequest, type ProductionResult } from "../pipeline/types";
@@ -30,7 +31,7 @@ import { registerDesignTools } from "./designTools";
 import { registerEditTools } from "./editTools";
 import { registerReelTools } from "./reelTools";
 import { registerBlockingTools } from "./blockingTools";
-import { registerTakeTools } from "./takeTools";
+import { json as jsonResult, registerTakeTools } from "./takeTools";
 import { registerPromptPackTools } from "./promptPackTools";
 import { registerToolboxTools } from "./toolboxTools";
 import { registerVisionTools } from "./visionTools";
@@ -94,7 +95,6 @@ function startRun(request: ProductionRequest, produce: typeof runProduction): Ru
 
 /** Formats a run record as the JSON payload a polling caller reads. */
 function describeRun(record: RunRecord, eventLimit: number) {
-  const events = record.events.slice(-eventLimit);
   const latest = record.events[record.events.length - 1];
   return {
     runId: record.runId,
@@ -106,13 +106,7 @@ function describeRun(record: RunRecord, eventLimit: number) {
     currentStage: latest?.stage,
     stageProgress: latest?.progress,
     lastMessage: latest?.message,
-    events: events.map((e) => ({
-      stage: e.stage,
-      status: e.status,
-      message: e.message,
-      progress: e.progress,
-      elapsedMs: e.elapsedMs,
-    })),
+    events: record.events.slice(-eventLimit),
     ...(record.error ? { error: record.error } : {}),
     ...(record.result
       ? {
@@ -126,11 +120,6 @@ function describeRun(record: RunRecord, eventLimit: number) {
             filmPath: record.result.filmPath,
             voiceoverPath: record.result.voiceoverPath,
             captionsPath: record.result.captionsPath,
-            brollClips: record.result.brollClips.map((c) => ({
-              shotId: c.shotId,
-              path: c.path,
-              durationSec: c.durationSec,
-            })),
             outputs: record.result.outputs,
             warnings: record.result.warnings,
             stoppedAfter: record.result.stoppedAfter,
@@ -143,11 +132,6 @@ function describeRun(record: RunRecord, eventLimit: number) {
 /** The few task fields an agent needs back after claiming or completing (the full context is large). */
 function taskSummary(task: { id: string; status: string; eventType: string; filmId: string; claimedAt?: string; completedAt?: string }) {
   return { id: task.id, status: task.status, eventType: task.eventType, filmId: task.filmId, claimedAt: task.claimedAt, completedAt: task.completedAt };
-}
-
-/** Wraps a JSON payload in the content shape MCP tool results use. */
-function jsonResult(payload: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }] };
 }
 
 /** Options for building the server. */
@@ -209,8 +193,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     {
       title: "Produce an Aideos film",
       description:
-        "Start a background production run: synthesize narration from the script, compile the film " +
-        "design and optionally render GPU b-roll. It stops after the assemble stage (a draft) unless finalExport is true, " +
+        "Start a background production run: synthesize narration from the script and compile the film " +
+        "design. It stops after the assemble stage (a draft) unless finalExport is true, " +
         "which you set only when the user explicitly asked in the terminal for the final export; then it also renders the requested formats and verifies the output. " +
         "Returns a runId right away; poll aideos_run_status to follow it. The design mode defaults " +
         "to inline. For needs_look, write look.json following LOOK_BRIEF.md, call aideos_look_check, " +
@@ -239,16 +223,10 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           .optional()
           .describe("Which deliverables to render: long is 1920x1080, reel is 1080x1920. Canvas defaults to both, Cinema defaults to long."),
         design: z.enum(DESIGN_MODES).default("inline").describe("Look and design delivery policy. Defaults to inline and returns needs_look/needs_design steps when authoring is needed."),
-        broll: z
-          .boolean()
-          .optional()
-          .describe("Generate b-roll footage on the GPU engine and wire it into the film. Adds roughly ten minutes per clip."),
-        brollMaxClips: z.number().int().min(0).max(12).optional().describe("Cap on generated b-roll clips. Defaults to 4."),
-        brollSeconds: z.number().min(3).max(12).optional().describe("Length of each b-roll clip in seconds. Defaults to 8."),
         ttsBackend: z
           .enum(["vcd", "kokoro", "say", "tone"])
           .optional()
-          .describe("Pin the speech synthesizer. Defaults to vcd (My voice, the local cloned voice and the voice of choice); use another only with the captain's word."),
+          .describe("Pin the speech synthesizer. Defaults to vcd (My voice, the local cloned voice and the voice of choice); use another only when the owner says so."),
         voice: z.string().optional().describe("Voice id for the chosen synthesizer (for example an enrolled vcd voice_... id or Kokoro af_heart)."),
         language: z
           .enum(["auto", "en", "hi"])
@@ -328,8 +306,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       title: "Propose a film's channel, style and music",
       description:
         "Save a proposal of the channel, tested style recipe and music a film will be authored with. " +
-        "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to run " +
-        "`aideos approval recipes --channel <channel>` to see the tested styles and `aideos approval approve <slug>` in their own terminal. " +
+        "aideos_produce_film refuses to start until the owner approves it. You cannot approve it: tell the owner to press Approve in the Studio, beside the chat, or to run " +
+        "`aideos approval approve <slug>` in their own terminal. " +
         "Proposing different choices replaces an earlier proposal or approval, which the owner then confirms again. " +
         `A channel that allows none of the tested recipes is proposed the ${LEGACY_CHANNEL_DEFAULT} (its own lens and defaults).`,
       inputSchema: {
@@ -350,7 +328,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         ...(replaced ? { replacedInvalidRecord: replaced } : {}),
         message: record.approval
           ? `Already approved by ${record.approval.by} at ${record.approval.at}.`
-          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must run \`aideos approval approve ${slug}\` in their own terminal before the film can be produced.`,
+          : `Proposed${record.recipe === null ? ` the ${LEGACY_CHANNEL_DEFAULT}` : ""}. The owner must press Approve in the Studio, or run \`aideos approval approve ${slug}\` in their own terminal, before the film can be produced.`,
       });
     },
   );
@@ -484,7 +462,6 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             "authoring",
             "validation",
             "ai_edit",
-            "broll",
             "dispatch",
             "complete",
           ])
@@ -513,16 +490,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       },
     },
     async (input) => {
-      const step = traceBus.recordStep({
-        title: input.title,
-        description: input.description || "",
-        phase: input.phase || "authoring",
-        status: input.status || "done",
-        details: input.details,
-        source: input.source || "agent",
-        filmId: input.filmId,
-        durationMs: input.durationMs,
-      });
+      // recordStep fills the missing phase, description and status; only the source default differs here.
+      const step = traceBus.recordStep({ ...input, source: input.source || "agent" });
       return jsonResult({ ok: true, stepId: step.id, step });
     },
   );

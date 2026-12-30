@@ -1,6 +1,6 @@
 /**
  * File Description: Journey for the first slice of Phase 2 of the native renderer: SVG artwork with a filter (the glow and drop shadow the node-graph canvas draws) is drawn natively instead of falling back to Remotion, and looks the same. A fresh copy of the synthetic picture fixture gets, in its label artwork, the node-graph edge's neon glow (two Gaussian blurs merged under the source, as `CanvasGraph.tsx` defines it) on a curve and a drop shadow (blurred alpha, offset, flooded and composited) under a card; the native renderer must prepare it (its loader refused `filter` before), and the native frames must match their committed native goldens (frozen from the last Remotion parity run, where every one met the 0.995 SSIM stage bar of the native parity reports) at the strict golden tolerance.
- * Inputs and outputs: test_fixtures/packages/pictures-stage copied to a new package, the release binary and the committed goldens in backend/journeys/goldens/svg-filters/ -> pass, or a failure naming the format and frame, with the frame and its golden saved under .ci-artifacts/.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/pictures-stage copied to a new package, the release binary and the committed goldens in backend/journeys/goldens/svg-filters/ -> pass, or a failure naming the format and frame, with the frame and its golden saved under .ci-artifacts/.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
 

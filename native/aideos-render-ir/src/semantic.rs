@@ -127,49 +127,9 @@ impl<'a> Checker<'a> {
 
     /// Checks a keyframe list: strictly increasing frames inside the film, an ease on every segment, values in range.
     fn check_keyframes(&mut self, path: &str, keys: &[Keyframe], range: Option<Range>) {
-        for (i, k) in keys.iter().enumerate() {
-            let kp = at(path, &[&i]);
-            if i > 0 && k.frame.0 <= keys[i - 1].frame.0 {
-                self.add(
-                    "keyframes_unordered",
-                    at(&kp, &[&"frame"]),
-                    "keyframe frames must strictly increase".into(),
-                );
-            }
-            if k.frame.0 > self.duration {
-                self.add(
-                    "frame_out_of_range",
-                    at(&kp, &[&"frame"]),
-                    format!(
-                        "frame {} is past the film's {} frames",
-                        k.frame.0, self.duration
-                    ),
-                );
-            }
-            if i + 1 < keys.len() && k.ease.is_none() {
-                self.add(
-                    "ease_missing",
-                    kp.clone(),
-                    "every keyframe but the last names the easing of the segment after it".into(),
-                );
-            }
-            if i + 1 == keys.len() && k.ease.is_some() {
-                self.add(
-                    "ease_on_last",
-                    at(&kp, &[&"ease"]),
-                    "the last keyframe has no segment after it".into(),
-                );
-            }
-            if let Some(r) = range {
-                if k.value < r.min || k.value > r.max || (r.exclusive_min && k.value <= r.min) {
-                    self.add(
-                        "value_out_of_range",
-                        at(&kp, &[&"value"]),
-                        format!("value {} is outside the allowed range", k.value),
-                    );
-                }
-            }
-        }
+        let pairs: Vec<(u32, bool)> = keys.iter().map(|k| (k.frame.0, k.ease.is_some())).collect();
+        let values: Vec<f64> = keys.iter().map(|k| k.value).collect();
+        self.check_frame_eases(path, &pairs, range.map(|r| (values.as_slice(), r)));
     }
 
     /// Checks a node-level track list.
@@ -434,35 +394,37 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks that an element belongs to its resolved SVG asset.
+    fn need_element(&mut self, asset: Option<&Asset>, path: String, asset_id: &str, id: &str) {
+        if let Some(Asset::Svg(svg)) = asset {
+            if !svg.element_ids.iter().any(|element| element == id) {
+                self.add(
+                    "unknown_element",
+                    path,
+                    format!("asset {asset_id} declares no element {id}"),
+                );
+            }
+        }
+    }
+
     /// Checks an svg node's asset reference and element tracks.
     fn check_svg(&mut self, p: &str, n: &'a SvgNode, space: Space) {
         self.check_node_tracks(p, &n.tracks);
         let asset = self.need_asset(at(p, &[&"asset"]), &n.asset, "svg");
         for (j, t) in n.element_tracks.iter().enumerate() {
-            if let Some(Asset::Svg(a)) = asset {
-                if !a.element_ids.iter().any(|e| e == &t.target) {
-                    self.add(
-                        "unknown_element",
-                        at(p, &[&"elementTracks", &j, &"target"]),
-                        format!("asset {} declares no element {}", n.asset, t.target),
-                    );
-                }
-            }
+            self.need_element(
+                asset,
+                at(p, &[&"elementTracks", &j, &"target"]),
+                &n.asset,
+                &t.target,
+            );
         }
         self.check_element_tracks(p, &n.element_tracks);
         // Colour tracks (`/5`): each names an element the asset declares, and one paint of an element has one track.
         let mut paints = HashSet::new();
         for (j, t) in n.color_tracks.iter().flatten().enumerate() {
             let tp = at(p, &[&"colorTracks", &j]);
-            if let Some(Asset::Svg(a)) = asset {
-                if !a.element_ids.iter().any(|e| e == &t.target) {
-                    self.add(
-                        "unknown_element",
-                        at(&tp, &[&"target"]),
-                        format!("asset {} declares no element {}", n.asset, t.target),
-                    );
-                }
-            }
+            self.need_element(asset, at(&tp, &[&"target"]), &n.asset, &t.target);
             if !paints.insert((t.target.as_str(), t.property)) {
                 self.add(
                     "duplicate_track",
@@ -475,7 +437,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|k| (k.frame.0, k.ease.is_some()))
                 .collect();
-            self.check_frame_eases(&at(&tp, &[&"keyframes"]), &keys);
+            self.check_frame_eases(&at(&tp, &[&"keyframes"]), &keys, None);
         }
         // A projection (`/10`) is drawn under the stage camera, so it sits on a stage svg node; its keyframes follow the
         // keyframe rules, and each layer names a distinct element the asset declares.
@@ -496,19 +458,11 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|k| (k.frame.0, k.ease.is_some()))
                 .collect();
-            self.check_frame_eases(&at(&pp, &[&"keyframes"]), &keys);
+            self.check_frame_eases(&at(&pp, &[&"keyframes"]), &keys, None);
             let mut layered = HashSet::new();
             for (j, l) in projection.layers.iter().flatten().enumerate() {
                 let lp = at(&pp, &[&"layers", &j, &"element"]);
-                if let Some(Asset::Svg(a)) = asset {
-                    if !a.element_ids.iter().any(|e| e == &l.element) {
-                        self.add(
-                            "unknown_element",
-                            lp.clone(),
-                            format!("asset {} declares no element {}", n.asset, l.element),
-                        );
-                    }
-                }
+                self.need_element(asset, lp.clone(), &n.asset, &l.element);
                 if !layered.insert(l.element.as_str()) {
                     self.add(
                         "duplicate_layer",
@@ -530,7 +484,13 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks keyframes given as (frame, names an ease) pairs: strictly increasing frames inside the film and an ease on every segment but none after the last.
-    fn check_frame_eases(&mut self, path: &str, keys: &[(u32, bool)]) {
+    /// With `values`, each keyframe's value must also lie in the range; its issue follows that keyframe's frame and ease issues, in document order.
+    fn check_frame_eases(
+        &mut self,
+        path: &str,
+        keys: &[(u32, bool)],
+        values: Option<(&[f64], Range)>,
+    ) {
         for (i, &(frame, eased)) in keys.iter().enumerate() {
             let kp = at(path, &[&i]);
             if i > 0 && frame <= keys[i - 1].0 {
@@ -563,6 +523,16 @@ impl<'a> Checker<'a> {
                     at(&kp, &[&"ease"]),
                     "the last keyframe has no segment after it".into(),
                 );
+            }
+            if let Some((values, r)) = values {
+                let value = values[i];
+                if value < r.min || value > r.max || (r.exclusive_min && value <= r.min) {
+                    self.add(
+                        "value_out_of_range",
+                        at(&kp, &[&"value"]),
+                        format!("value {} is outside the allowed range", value),
+                    );
+                }
             }
         }
     }
@@ -796,16 +766,7 @@ impl<'a> Checker<'a> {
         }
         for (i, span) in n.spans.iter().flatten().enumerate() {
             let sp = at(p, &[&"spans", &i, &"endFrame"]);
-            if span.end_frame.0 <= span.start_frame.0 {
-                self.add("invalid_span", sp, "a span must end after it starts".into());
-            } else if span.end_frame.0 > self.duration {
-                let d = self.duration;
-                self.add(
-                    "invalid_span",
-                    sp,
-                    format!("a span may not run past the film's {d} frames"),
-                );
-            }
+            self.check_span(sp, span.start_frame.0, span.end_frame.0);
         }
         let uses_dots = n.drawables.iter().any(|d| d.dots.is_some());
         let mut drawable_ids: HashSet<&str> = HashSet::new();
@@ -938,15 +899,8 @@ pub fn check(ir: &RenderIr) -> Vec<Issue> {
         ids: HashSet::new(),
         stage3d_count: 0,
         shutter: ir.shutter.is_some(),
-        overlay_svg: ir.schema == crate::VERSION_8
-            || ir.schema == crate::VERSION_9
-            || ir.schema == crate::VERSION_10
-            || ir.schema == crate::VERSION_11
-            || ir.schema == crate::VERSION_12
-            || ir.schema == crate::VERSION_13,
-        overlay_image: ir.schema == crate::VERSION_11
-            || ir.schema == crate::VERSION_12
-            || ir.schema == crate::VERSION_13,
+        overlay_svg: crate::load::version_at_least(&ir.schema, crate::VERSION_8),
+        overlay_image: crate::load::version_at_least(&ir.schema, crate::VERSION_11),
     };
     if !c.declared_long && !c.declared_reel {
         c.add(

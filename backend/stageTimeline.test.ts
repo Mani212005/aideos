@@ -15,7 +15,7 @@ import type { SvgAnimationClip } from "../src/dl/scene/svgAnimation";
 import { elementOpacity, elementVisible } from "../src/dl/scene/visibility";
 import { checkFilmDesign } from "./designCheck/designCheck";
 import { readFilmFacts } from "./review/source";
-import { stageTimeline, stageSegments, storyRanges, transitionStage } from "./stageTimeline";
+import { stageTimeline, stageSegments, storyRanges } from "./stageTimeline";
 
 // Runs one synthetic scene with private static artwork and cleans up its public asset input.
 function withFilm(svg: string, clips: SvgAnimationClip[], run: (film: Film) => void): void {
@@ -120,9 +120,7 @@ test("stage policy: exactly two and a half seconds is allowed, a longer story ho
   });
 });
 
-test("stage policy: a card cannot transition back to story and measured runs are clipped at story end", () => {
-  assert.throws(() => transitionStage({ motion: "holding", segment: "end-card" }, { motion: "moving", segment: "story" }), /Invalid stage transition/);
-  assert.deepEqual(transitionStage({ motion: "holding", segment: "story" }, { motion: "moving", segment: "story" }), { motion: "moving", segment: "story" });
+test("stage policy: measured runs are clipped at story end", () => {
   assert.deepEqual(storyRanges([{ start: 8, end: 15 }, { start: 12, end: 18 }], 12), [{ start: 8, end: 12 }]);
   assert.equal(elementVisible(0.05), false);
   assert.equal(elementVisible(0.051), true);

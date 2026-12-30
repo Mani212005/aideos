@@ -6,7 +6,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { converter } from "culori";
 import type { Film } from "../../src/dl/schema";
 import type { EnvironmentAsset, RasterSource, Scene } from "../../src/dl/scene/types";
 import type { CompiledEntity, CompiledScene } from "../../src/dl/scene/compile";
@@ -15,6 +14,8 @@ import { parseSvgDocument, type SvgNode } from "../../src/dl/scene/svgDocument";
 import { elementOpacity, VISIBLE_OPACITY_MIN } from "../../src/dl/scene/visibility";
 import { flatGroundAllowed, plainGroundWanted } from "../../src/dl/productionControls";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
+import { INSET_FORMAT_FRAMES } from "../../src/dl/fullScreenHeroLayout";
+import { luminanceContrast, relativeLuminance } from "../../src/dl/endCardLayout";
 import { resolveRepoAssetPath } from "../videoPackageLoader";
 import type { RgbaImage } from "../pictures/png";
 import { ALPHA_FLOOR, loadPicture, pictureLocalBox } from "../pictures/bounds";
@@ -23,10 +24,11 @@ import type { PictureRecord } from "../pictures/cache";
 import { parseTsv, toPgm } from "../review/ocr";
 import { apply, IDENTITY, leafBounds, multiply, NON_DRAWING_TAGS, parseTransform, rotation, scaling, styleValue, translation, type Affine, type Box } from "./svgBounds";
 import type { DesignFinding, PictureOcr, PictureWord } from "./types";
-import { sceneToFrame, stateMatrix } from "./insetRegion";
+import { placeChain, sceneToFrame, stateMatrix } from "./insetRegion";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
 import { rasterizeSvgGround } from "./groundRaster";
 import { spawnSyncBounded } from "../proc";
+import { assetComposition, channels } from "./assetParts";
 import { checkExhibitCredits, checkExhibitSource } from "./exhibits";
 
 /** The measured limits of the picture rules. */
@@ -96,30 +98,6 @@ export function checkProvenance(asset: EnvironmentAsset & { raster: RasterSource
     for (const problem of promptProblems(text, record.words)) findings.push({ rule: "provenance", severity: "error", where, message: `picture ${label} ${problem}.` });
   }
   return findings;
-}
-
-// Linearises one sRGB channel (0 to 255), as the WCAG luminance needs.
-function linearChannel(c: number): number {
-  const s = c / 255;
-  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-}
-
-/** Relative luminance (WCAG) of an sRGB colour with 0 to 255 channels. */
-export function relativeLuminance(r: number, g: number, b: number): number {
-  return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
-}
-
-/** The WCAG contrast ratio of two relative luminances. */
-export function contrastRatio(l1: number, l2: number): number {
-  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-/** Reads a CSS colour as 0 to 255 channels, or null. */
-export function channels(css: string): [number, number, number] | null {
-  const c = converter("rgb")(css);
-  if (!c || c.r === undefined) return null;
-  return [c.r, c.g, c.b].map((v) => Math.round(Math.max(0, Math.min(1, v ?? 0)) * 255)) as [number, number, number];
 }
 
 /** The film's canvas colour (its background theme) as channels. */
@@ -242,56 +220,15 @@ export function checkPictureText(asset: EnvironmentAsset & { raster: RasterSourc
   return [{ rule: "picture-text", severity: "error", where: asset.assetId, message: `picture shows text nobody asked for (${strange.slice(0, 6).map((w) => `"${w.text}"`).join(", ")}); make it again, draw the label in SVG, or list the words it should show under words in the design.` }];
 }
 
-/** One SVG text label of an asset: its box in local units, its colour, its size and the chain that places it. */
-interface Label {
-  name: string;
-  box: Box;
-  color: [number, number, number];
-  fontSize: number;
-  chain: Array<{ id?: string; transform: Affine; opacity: number }>;
-}
-
-/** The text labels of an SVG asset document, cached per file version. */
-const LABEL_CACHE = new Map<string, Label[]>();
-
-/** Reads every visible `<text>` of an SVG asset with its fill (inherited), font size and ancestor chain. */
-function assetLabels(svgSource: string): Label[] {
-  const file = resolveRepoAssetPath(svgSource);
-  if (!fs.existsSync(file)) return [];
-  const stat = fs.statSync(file);
-  const key = `${file}:${stat.mtimeMs}:${stat.size}`;
-  const cached = LABEL_CACHE.get(key);
-  if (cached) return cached;
-  const labels: Label[] = [];
-  let doc;
-  try {
-    doc = parseSvgDocument(fs.readFileSync(file, "utf8"));
-  } catch {
-    return [];
-  }
-  const visit = (node: SvgNode, chain: Label["chain"], fill: string, nearestId: string | undefined) => {
-    if (NON_DRAWING_TAGS.has(node.tag) || node.attrs.display === "none" || node.attrs.visibility === "hidden") return;
-    const opacity = Number.parseFloat(node.attrs.opacity ?? "");
-    const here = [...chain, { id: node.attrs.id, transform: parseTransform(node.attrs.transform), opacity: Number.isFinite(opacity) ? opacity : 1 }];
-    const ownFill = styleValue(node, "fill") ?? fill;
-    const name = node.attrs.id ?? nearestId;
-    if (node.tag === "text") {
-      const box = leafBounds(node);
-      const color = ownFill === "none" ? null : channels(ownFill);
-      if (box && color) labels.push({ name: name ?? "text", box, color, fontSize: Number.parseFloat(styleValue(node, "font-size") ?? "16") || 16, chain: here });
-      return;
-    }
-    for (const child of node.children) visit(child, here, ownFill, name);
-  };
-  for (const child of doc.children) visit(child, [], "#000000", undefined);
-  LABEL_CACHE.set(key, labels);
-  return labels;
-}
-
 /** The matrix that places a compiled entity on the stage (translate, scale, rotate), before its element states. */
 export function placement(entity: CompiledEntity): Affine {
   const t = entity.transform;
   return multiply(multiply(translation(t.x, t.y), scaling(t.scale, t.scale)), rotation(t.rotation));
+}
+
+/** The opacity a compiled entity draws at: its transform opacity times its own element state. */
+export function drawnOpacity(entity: CompiledEntity): number {
+  return entity.transform.opacity * elementOpacity(entity.elementStates?.[entity.entityId], 1);
 }
 
 /** Inverts an affine matrix, or null when it is singular. */
@@ -317,7 +254,7 @@ export function drawnPictures(entities: CompiledEntity[], below: number, toPx: A
     const image = loadPicture(entity.raster);
     if (!image) continue;
     const state = entity.elementStates?.[entity.entityId];
-    const opacity = entity.transform.opacity * (state ? elementOpacity(state, 1) : 1);
+    const opacity = drawnOpacity(entity);
     if (opacity <= VISIBLE_OPACITY_MIN) continue;
     const local = multiply(multiply(toPx, placement(entity)), state ? stateMatrix(state) : IDENTITY);
     // Local units to pixels: the picture's box is centred on its origin, one unit per pixel.
@@ -362,26 +299,18 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
     const f = Math.max(0, Math.min(compiled.frames.length - 1, Math.round((timed.from + timed.to) / 2)));
     const frame = compiled.frames[f];
     for (const format of formats) {
-      const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+      const { width, height } = INSET_FORMAT_FRAMES[format];
       const toPx = sceneToFrame(frame, scene, width, height);
       frame.entities.forEach((entity, index) => {
         if (!entity.svgSource || entity.transform.opacity <= VISIBLE_OPACITY_MIN || creditIds.has(entity.entityId)) return;
         const pictures = drawnPictures(frame.entities, index, toPx);
         if (!pictures.length) return;
         const states = entity.elementStates ?? {};
-        for (const label of assetLabels(entity.svgSource)) {
+        for (const label of assetComposition(entity.svgSource).parts) {
+          if (label.kind !== "text" || !label.color || label.fontSize === undefined) continue;
           const key = `${format}:${entity.entityId}:${label.name}`;
           if (reported.has(key)) continue;
-          let m = multiply(toPx, placement(entity));
-          let opacity = entity.transform.opacity;
-          for (const link of label.chain) {
-            const state = link.id ? states[link.id] : undefined;
-            m = multiply(m, link.transform);
-            if (state) {
-              m = multiply(m, stateMatrix(state));
-              opacity *= elementOpacity(state, link.opacity);
-            } else opacity *= link.opacity;
-          }
+          const { m, opacity } = placeChain(states, label.chain, multiply(toPx, placement(entity)), entity.transform.opacity);
           if (opacity <= VISIBLE_OPACITY_MIN) continue;
           const corners = [apply(m, label.box.x0, label.box.y0), apply(m, label.box.x1, label.box.y0), apply(m, label.box.x0, label.box.y1), apply(m, label.box.x1, label.box.y1)];
           const x0 = Math.max(0, Math.min(...corners.map((c) => c[0])));
@@ -396,7 +325,7 @@ export function checkLabelContrast(film: Film, scene: Scene, compiled: CompiledS
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
               const rgb = composite(x0 + ((c + 0.5) * (x1 - x0)) / cols, y0 + ((r + 0.5) * (y1 - y0)) / rows, pictures, canvas);
-              if (rgb) ratios.push(contrastRatio(labelLum, relativeLuminance(...rgb)));
+              if (rgb) ratios.push(luminanceContrast(labelLum, relativeLuminance(...rgb)));
             }
           }
           if (ratios.length < (cols * rows) / 4) continue;
@@ -428,13 +357,13 @@ export function checkPictureResolution(scene: Scene, compiled: CompiledScene, fo
   for (let f = 0; f < compiled.frames.length; f += hasExhibits ? 1 : step) {
     const frame = compiled.frames[f];
     for (const format of formats) {
-      const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+      const { width, height } = INSET_FORMAT_FRAMES[format];
       const toPx = sceneToFrame(frame, scene, width, height);
       for (const entity of frame.entities) {
         if (!entity.raster || entity.transform.opacity <= VISIBLE_OPACITY_MIN) continue;
         const state = entity.elementStates?.[entity.entityId];
         const supplied = Boolean(entity.raster.exhibit);
-        if (supplied ? entity.transform.opacity * elementOpacity(state, 1) <= VISIBLE_OPACITY_MIN : f % step !== 0) continue;
+        if (supplied ? drawnOpacity(entity) <= VISIBLE_OPACITY_MIN : f % step !== 0) continue;
         const scaleState = state ? Math.max(Math.abs(state.scaleX), Math.abs(state.scaleY)) : 1;
         const m = multiply(toPx, placement(entity));
         const shown = Math.hypot(m.a, m.b) * scaleState;
@@ -616,12 +545,12 @@ export function checkGround(film: Film, scene: Scene, compiled: CompiledScene | 
   const step = Math.max(1, Math.round(t.compositionSampleSec * fps));
   const shots = buildTimeline(film);
   for (const format of formats) {
-    const [width, height] = format === "long" ? [1920, 1080] : [1080, 1920];
+    const { width, height } = INSET_FORMAT_FRAMES[format];
     for (let f = 0; f < compiled.frames.length; f += step) {
       const frame = compiled.frames[f];
       const entity = frame.entities.find((e) => e.entityId === ground.assetId);
       const state = entity?.elementStates?.[entity.entityId];
-      const opacity = entity ? entity.transform.opacity * (state ? elementOpacity(state, 1) : 1) : 0;
+      const opacity = entity ? drawnOpacity(entity) : 0;
       let problem: string | null = null;
       if (!entity || opacity < t.groundOpacityMin) problem = `the ground is drawn at opacity ${opacity.toFixed(2)} (at least ${t.groundOpacityMin}), so the bare canvas colour shows through it`;
       else {

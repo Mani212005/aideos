@@ -10,9 +10,9 @@ import path from "node:path";
 import { journey, REPO_ROOT } from "./harness";
 import { nativeJourneyProblem, nativeJourneysRequired } from "./nativeFrames";
 import { nativeAudioProblems, sineTone } from "./audioParity";
-import { ensureGenerated, packageDir } from "../pipeline/filmStore";
+import { packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { retimeAudioSync } from "../audio";
+import { retimeAudioSync } from "../audioRetime";
 import { nativeSupport, type NativeFormat } from "../renderIr/emit";
 import { parseFilm, type Film } from "../../src/dl/schema";
 
@@ -107,7 +107,5 @@ journey("legacy audio: timeline clips, legacy music beds, legacy effects and pat
     assert.deepEqual(problems, [], `native audio outside the parity bar:\n${problems.join("\n")}`);
   } finally {
     fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(REPO_ROOT, "src/dl/films", `${SLUG}.ts`), { force: true });
-    ensureGenerated();
   }
 });

@@ -1,12 +1,12 @@
 /**
  * File Description: Test preload that gives every test process its own throwaway videos directory,
- * seeded from test_fixtures/packages, with a tiny synthetic audio library cached in it (no network,
+ * seeded from backend/testSupport/fixtures/packages, with a tiny synthetic audio library cached in it (no network,
  * no real tracks) so the compulsory music and sound effects can be assigned. Personal videos are gitignored and absent on a fresh clone, so
  * tests must never read them, and a test that writes a package must never touch the owner's real
  * videos/ folder. Loaded with `node --import` by `npm test` and, idempotently, by any test file that
  * needs a fixture package when run on its own: it sets AIDEOS_VIDEOS_DIR before anything resolves it.
  * It also makes the owner's voice the test narrator: the default vcd address is answered by a deterministic fake voice service (backend/testSupport/fakeVcd.ts), so no test reaches a real service.
- * Inputs and outputs: test_fixtures/packages/ and audio/library.json -> isolated video packages, an isolated settings folder, title library root, synthetic audio cache and fake owner voice service.
+ * Inputs and outputs: backend/testSupport/fixtures/packages/ and src/dl/audio/library.json -> isolated video packages, an isolated settings folder, title library root, synthetic audio cache and fake owner voice service.
  * Used by: npm test (Node test preload module).
  */
 
@@ -14,13 +14,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { encodeWav } from "../pcm";
 import { installVoiceOfChoiceForTests } from "./fakeVcd";
 
-const FIXTURES = path.resolve(__dirname, "../../test_fixtures/packages");
-const REAL_LIBRARY = path.resolve(__dirname, "../../audio/library.json");
+const FIXTURES = path.resolve(__dirname, "./fixtures/packages");
+const REAL_LIBRARY = path.resolve(__dirname, "../../src/dl/audio/library.json");
 
 /** Bump when the synthetic tracks or items below change, so a stale shared copy is rebuilt. */
-const SYNTHETIC_LIBRARY_VERSION = "4";
+const SYNTHETIC_LIBRARY_VERSION = "5";
 const SAMPLE_RATE = 8000;
 /** Long enough for any fixture film's story plus its end card; never looped. */
 const MUSIC_SEC = 360;
@@ -43,25 +44,11 @@ const SYNTHETIC_ITEMS = [
   { id: "test-sfx-paper", kind: "sfx", roles: ["paper"], durationSec: 0.5, hz: 605 },
 ] as const;
 
-// Encodes a quiet 8-bit mono sine as a WAV file body.
+// Encodes a quiet 16-bit mono sine as a WAV file body.
 function syntheticWav(durationSec: number, hz: number): Buffer {
-  const samples = Math.round(durationSec * SAMPLE_RATE);
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + samples, 4);
-  header.write("WAVEfmt ", 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE, 28);
-  header.writeUInt16LE(1, 32);
-  header.writeUInt16LE(8, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(samples, 40);
-  const data = Buffer.alloc(samples);
-  for (let i = 0; i < samples; i++) data[i] = 128 + Math.round(12 * Math.sin((2 * Math.PI * hz * i) / SAMPLE_RATE));
-  return Buffer.concat([header, data]);
+  const samples = new Float32Array(Math.round(durationSec * SAMPLE_RATE));
+  for (let i = 0; i < samples.length; i++) samples[i] = (12 / 128) * Math.sin((2 * Math.PI * hz * i) / SAMPLE_RATE);
+  return encodeWav(samples, SAMPLE_RATE);
 }
 
 /** Builds (once per machine and library version) a manifest of the real library plus the synthetic items, and their audio files; returns where they live. */

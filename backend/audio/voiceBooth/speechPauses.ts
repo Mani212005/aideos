@@ -3,7 +3,8 @@
  * Inputs and outputs: Interleaved float PCM and optional word timings -> phrase and pause spans, a processed copy of the samples, and pause cuts in seconds. No I/O.
  * Used by: backend/audio/voiceBooth/autoTrim.ts.
  */
-import { voiceLevels, type TimedWord } from "./voiceContinuity";
+import { biquad, section } from "./biquad";
+import { voiceLevels } from "./voiceContinuity";
 import type { Span } from "./trimPlan";
 
 const FRAME_SEC = 0.01;
@@ -44,30 +45,6 @@ const HUSH_RAMP_SEC = 0.06;
 /** Natural pause lengths in seconds. The untouched audio around each word (about 0.13 s) and its fading tail come on top, so a sentence break sounds like half a second. */
 export const PAUSE_SEC = { sentence: 0.38, clause: 0.24, phrase: 0.14, unknownLong: 0.3 };
 
-// Filters one channel with a single biquad section.
-export function biquad(input: Float32Array, [b0, b1, b2, a1, a2]: number[]): Float32Array {
-  const out = new Float32Array(input.length);
-  let [x1, x2, y1, y2] = [0, 0, 0, 0];
-  for (let i = 0; i < input.length; i++) {
-    const x = input[i];
-    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    [x2, x1, y2, y1] = [x1, x, y1, y];
-    out[i] = y;
-  }
-  return out;
-}
-
-// Normalized band-pass, low-pass or high-pass section with the usual audio cookbook formulas.
-export function section(kind: "band" | "low" | "high", hz: number, q: number, rate: number): number[] {
-  const w = (2 * Math.PI * Math.min(hz, rate * 0.45)) / rate;
-  const alpha = Math.sin(w) / (2 * q);
-  const cos = Math.cos(w);
-  const a0 = 1 + alpha;
-  const b = kind === "band" ? [alpha, 0, -alpha]
-    : kind === "low" ? [(1 - cos) / 2, 1 - cos, (1 - cos) / 2] : [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2];
-  return [...b, -2 * cos, 1 - alpha].map((x) => x / a0);
-}
-
 // Mixes interleaved channels to mono, so one decision covers every channel.
 function mono(samples: Float32Array, channels: number): Float32Array {
   if (channels === 1) return samples;
@@ -90,7 +67,7 @@ function frameDb(samples: Float32Array, size: number): Float32Array {
 
 // Finds the pauses between spoken phrases. A pause may hold breaths, rustles and clicks; it never holds part of a word.
 // Word timings, when there are any, protect a very quiet word from being taken for a rustle.
-export function findPauses(samples: Float32Array, rate: number, channels = 1, words: TimedWord[] = []): Span[] {
+export function findPauses(samples: Float32Array, rate: number, channels = 1, words: Span[] = []): Span[] {
   const levels = voiceLevels(samples, rate, channels);
   if (!levels || levels.speechDb - levels.floorDb < 15) return [];
   const voice = mono(samples, channels);
@@ -194,7 +171,7 @@ export function hushPauses(
 }
 
 // Natural length of one pause: longest after a sentence, shorter after a comma, shortest inside a phrase. Without words, only the recorded length can tell.
-export function pauseLength(pause: Span, words: TimedWord[] & { word?: string }[]): number {
+export function pauseLength(pause: Span, words: Span[] & { word?: string }[]): number {
   const middle = (pause.start + pause.end) / 2;
   let before: { word?: string } | undefined;
   for (const item of words) {
@@ -208,7 +185,7 @@ export function pauseLength(pause: Span, words: TimedWord[] & { word?: string }[
 
 // Cuts that bring each long pause to its natural length and take out removed speech (fillers, restarts) together with the pauses around it. A cut starts and ends inside a pause wherever there is one, so the words around it keep their full attack and ending.
 export function pauseCuts(
-  pauses: Span[], removed: Span[], words: TimedWord[] & { word?: string }[], duration: number, crossfadeSec: number,
+  pauses: Span[], removed: Span[], words: Span[] & { word?: string }[], duration: number, crossfadeSec: number,
 ): Span[] {
   const spans = [...pauses, ...removed].sort((a, b) => a.start - b.start);
   const cuts: Span[] = [];

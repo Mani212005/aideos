@@ -7,14 +7,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import { z } from "zod";
-import library from "../../../audio/library.json";
+import library from "../../../src/dl/audio/library.json";
+import { filmDirection } from "../../../src/dl/productionControls";
 import { filmSchema, type Film } from "../../../src/dl/schema";
 import type { SoundtrackEdit } from "../../../backend/designSpec/soundtrackStudio";
 import { Button, Range, cn } from "./ui";
+import { changeSoundtrack, previewTrack } from "../state/panelRequests";
 import { formatTimecode } from "../utils/time";
 
 interface SoundtrackPanelProps {
   film: Film;
+  format?: "long" | "reel";
   selectedSection: { index: number } | null;
   onCommit: (film: Film, label: string) => void;
   onClose: () => void;
@@ -48,7 +51,7 @@ function beatNote(film: Film): string {
 }
 
 // Shows the soundtrack and applies one checked rebuild per owner gesture.
-export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPreview }: SoundtrackPanelProps) {
+export function SoundtrackPanel({ film, format = "long", selectedSection, onCommit, onClose, onPreview }: SoundtrackPanelProps) {
   const [swapping, setSwapping] = useState<number | null>(selectedSection?.index ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -64,6 +67,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
   const soundtrack = film.soundtrack;
   const sections = soundtrack?.sections ?? [];
   const effects = soundtrack?.sfx ?? [];
+  const isCinema = filmDirection(film) === "cinema" || Boolean(film.cinema?.manifest || film.cinema?.reelManifest);
   const music = channelLevel(sections);
   const beatOn = film.production?.cutOnBeat === "on";
   const sfx = channelLevel(effects);
@@ -83,11 +87,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
     setError("");
     const base = film;
     try {
-      const response = await fetch(`/api/soundtrack/${film.id}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ film, edit }),
-      });
-      const payload: unknown = await response.json();
-      if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(payload).error);
+      const payload = await changeSoundtrack(film.id, isCinema ? { film, edit, format } : { film, edit });
       const next = z.object({ film: filmSchema }).parse(payload).film;
       if (!mounted.current) return;
       if (currentFilm.current !== base) throw new Error("The film changed during the rebuild. Try this edit again.");
@@ -115,9 +115,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
     setPreviewLoading(item);
     setError("");
     try {
-      const response = await fetch(`/api/audio-library/${encodeURIComponent(item)}/preview`, { method: "POST" });
-      const payload: unknown = await response.json();
-      if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(payload).error);
+      const payload = await previewTrack(item);
       const { src } = z.object({ src: z.string() }).parse(payload);
       if (request !== previewRequest.current) return;
       const player = new Audio(src);
@@ -168,7 +166,7 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
         })}
         <section aria-label="Music sections" className="space-y-2">
           <h3 className="text-xs font-semibold">Music</h3>
-          {sections.length ? <div className="border border-line bg-paper-2 p-2">
+          {sections.length || isCinema ? <div className="border border-line bg-paper-2 p-2">
             <div className="flex items-center justify-between gap-2 text-xs font-semibold">
               <span id="cut-on-beat-label">Cut on the beat</span>
               <button type="button" role="switch" aria-checked={beatOn} aria-labelledby="cut-on-beat-label" disabled={busy} onClick={() => void apply({ kind: "beat", on: !beatOn })}
@@ -178,23 +176,32 @@ export function SoundtrackPanel({ film, selectedSection, onCommit, onClose, onPr
             </div>
             <p className="mt-1 text-xs leading-relaxed text-ink-mute">{beatNote(film)}</p>
           </div> : null}
-          {!sections.length ? <p className="text-xs text-ink-mute">No music sections. Ask your agent to add a soundtrack.</p> : sections.map((section, index) => {
+          {!sections.length ? <p className="text-xs text-ink-mute">{isCinema ? "Cinema music comes from the film's manifest and audio library." : "No music sections. Ask your agent to add a soundtrack."}</p> : sections.map((section, index) => {
             const title = library.items.find((item) => item.id === section.item)?.title ?? section.item;
-            const choices = library.items.filter((item) => item.kind === "music" && item.roles.includes(section.role));
+            const musicItems = library.items.filter((item) => item.kind === "music" && item.licence.attribution === null);
+            const fitting = musicItems.filter((item) => item.roles.includes(section.role));
+            const others = musicItems.filter((item) => !item.roles.includes(section.role));
+            const renderChoice = (item: (typeof musicItems)[number]) => <div key={item.id} className="flex items-start gap-1">
+              <Button size="sm" disabled={busy || previewLoading !== null} aria-label={`${previewing === item.id ? "Stop" : "Preview"} ${item.title}`} onClick={() => void preview(item.id)}>
+                {previewing === item.id ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              </Button>
+              <button type="button" disabled={busy || item.id === section.item} onClick={() => void apply({ kind: "swap", section: index, item: item.id })}
+                className="min-w-0 flex-1 break-words border border-transparent px-1 py-1 text-left text-xs leading-relaxed hover:border-line hover:bg-paper disabled:opacity-50">
+                {item.title}<span className="mt-0.5 block font-mono text-xs text-ink-mute">{previewLoading === item.id ? "Loading preview..." : item.id === section.item ? "Current track" : `${formatTimecode(item.durationSec)} / ${item.artist}`}</span>
+              </button>
+            </div>;
             return <div key={`${index}-${section.item}`} className="border border-line bg-paper-2 p-2">
               <div className="flex justify-between gap-2 font-mono text-xs"><span>{section.role}</span><span className="shrink-0">{formatTimecode(section.from)} - {formatTimecode(section.to)}</span></div>
               <p className="my-1 break-words text-xs font-semibold leading-relaxed" title={title}>{title}</p>
               <Button size="sm" disabled={busy} aria-expanded={swapping === index} onClick={() => setSwapping(swapping === index ? null : index)}>Swap track</Button>
               {swapping === index ? <div className="mt-2 space-y-2 border-t border-line pt-2">
-                {!choices.length ? <p className="text-xs text-ink-mute">No library tracks match this role.</p> : choices.map((item) => <div key={item.id} className="flex items-start gap-1">
-                  <Button size="sm" disabled={busy || previewLoading !== null} aria-label={`${previewing === item.id ? "Stop" : "Preview"} ${item.title}`} onClick={() => void preview(item.id)}>
-                    {previewing === item.id ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  </Button>
-                  <button type="button" disabled={busy || item.id === section.item} onClick={() => void apply({ kind: "swap", section: index, item: item.id })}
-                    className="min-w-0 flex-1 break-words border border-transparent px-1 py-1 text-left text-xs leading-relaxed hover:border-line hover:bg-paper disabled:opacity-50">
-                    {item.title}<span className="mt-0.5 block font-mono text-xs text-ink-mute">{previewLoading === item.id ? "Loading preview..." : item.id === section.item ? "Current track" : `${formatTimecode(item.durationSec)} / ${item.artist}`}</span>
-                  </button>
-                </div>)}
+                {!musicItems.length ? <p className="text-xs text-ink-mute">No library music tracks available.</p> : <>
+                  {fitting.map(renderChoice)}
+                  {others.length ? <>
+                    {fitting.length ? <p className="border-t border-line pt-1.5 text-xs text-ink-mute">Other tracks</p> : null}
+                    {others.map(renderChoice)}
+                  </> : null}
+                </>}
               </div> : null}
             </div>;
           })}

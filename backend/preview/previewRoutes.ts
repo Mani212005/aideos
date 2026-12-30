@@ -1,18 +1,18 @@
 /**
  * File Description: The Studio's native preview routes. `POST /api/preview/session` opens a preview session of the film as the editor shows it (or answers why the native renderer cannot draw it yet), `GET /api/preview/frame` returns one frame as PNG (lossless, the export's pixels) or a scaled JPEG with the drawn caption cards in the `X-Aideos-Frame` header, `GET /api/preview/frames` draws a run of frames in parallel for playback (a 4-byte length, a JSON index, then the images back to back), `GET /api/preview/audio` streams a session's mixed soundtrack (keyed by its audio content, so visual edits never reload it) with range support, `GET /api/preview/picture` returns a small still of a saved film, or with `scene` of one scene (204 when it cannot be drawn here), only to the Studio on the owner's own machine, and `POST /api/preview/caption-widths` measures caption words in the font that draws them. One preview engine (and one native worker) serves the whole server process and is removed when it exits.
  * Inputs and outputs: an HTTP request on /api/preview/* -> JSON, image bytes or audio bytes; any other URL -> false (not handled).
- * Used by: editor/vite.config.ts (the Studio server's API middleware, local and hosted).
+ * Used by: backend/server/studioServer.ts (the Studio server's API middleware, local and hosted).
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { parseFilm } from "../../src/dl/schema";
+import { whyNotShown } from "../../src/dl/whyNotShown";
 import { sharedCinemaPreviewEngine, type CinemaPreviewEngine } from "./cinemaPreview";
 import { createPreviewEngine, PreviewRequestError, PreviewSessionGone, type PreviewEngine } from "./previewEngine";
 import { PreviewWorkerRefusal } from "./previewWorker";
 import { filmPicture } from "./filmPicture";
-import { readStoredFilm } from "../pipeline/filmStore";
-import { FILM_ID } from "../pipeline/generatedFiles";
+import { FILM_ID, readStoredFilm } from "../pipeline/filmStore";
 import { isLocalStudioPage } from "../studioApiGuard";
 
 /** What the routes borrow from the Studio server. */
@@ -36,7 +36,6 @@ const sessionRequest = z.object({
   film: z.unknown(),
   format: z.enum(["long", "reel"]),
   refresh: z.string().max(64).optional(),
-  visibility: z.object({ prop: z.string().max(200).optional() }).strict().optional(),
 });
 const widthsRequest = z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), texts: z.array(z.string().max(500)).max(MAX_WIDTH_TEXTS) });
 const SESSION_ID = /^[0-9a-f]{32}$/;
@@ -100,7 +99,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
         try {
           film = parseFilm(parsed.data.film);
         } catch (error) {
-          deps.sendJson(res, 400, { error: `The film is not valid: ${error instanceof Error ? error.message : String(error)}` });
+          deps.sendJson(res, 400, { error: whyNotShown(parsed.data.film) ?? (error instanceof Error ? error.message : String(error)) });
           return;
         }
         const cinemaApi = cinema();
@@ -108,7 +107,7 @@ export function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, ur
           deps.sendJson(res, 200, await cinemaApi.openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
           return;
         }
-        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { visibility: parsed.data.visibility, refresh: parsed.data.refresh }));
+        deps.sendJson(res, 200, await engine().openSession(film, parsed.data.format, { refresh: parsed.data.refresh }));
       })
       .catch((error) => sendFailure(res, deps, error));
     return true;

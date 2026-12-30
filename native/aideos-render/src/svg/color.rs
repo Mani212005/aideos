@@ -215,22 +215,13 @@ fn parse_hex(hex: &str) -> Option<Rgba> {
     Some(Rgba::from_u8(r, g, b, a))
 }
 
-/// Parses one `rgb()` channel: a number 0 to 255 or a percentage.
-fn rgb_channel(s: &str) -> Option<f32> {
+/// Parses a colour component as a percentage or a number from 0 to full scale (255 for RGB, 1 for alpha).
+fn channel(s: &str, full_scale: f32) -> Option<f32> {
     let s = s.trim();
     if let Some(p) = s.strip_suffix('%') {
         return Some((p.trim().parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0));
     }
-    Some((s.parse::<f32>().ok()? / 255.0).clamp(0.0, 1.0))
-}
-
-/// Parses an alpha component: a number 0 to 1 or a percentage.
-fn alpha_channel(s: &str) -> Option<f32> {
-    let s = s.trim();
-    if let Some(p) = s.strip_suffix('%') {
-        return Some((p.trim().parse::<f32>().ok()? / 100.0).clamp(0.0, 1.0));
-    }
-    Some(s.parse::<f32>().ok()?.clamp(0.0, 1.0))
+    Some((s.parse::<f32>().ok()? / full_scale).clamp(0.0, 1.0))
 }
 
 /// Parses `rgb(r, g, b)`, `rgba(r, g, b, a)` and the space-separated `rgb(r g b / a)` form.
@@ -250,14 +241,27 @@ fn parse_rgb_function(body: &str) -> Option<Rgba> {
         _ => return None,
     };
     Some(Rgba {
-        r: rgb_channel(rgb[0])?,
-        g: rgb_channel(rgb[1])?,
-        b: rgb_channel(rgb[2])?,
+        r: channel(rgb[0], 255.0)?,
+        g: channel(rgb[1], 255.0)?,
+        b: channel(rgb[2], 255.0)?,
         a: match alpha {
-            Some(a) => alpha_channel(a)?,
+            Some(a) => channel(a, 1.0)?,
             None => 1.0,
         },
     })
+}
+
+/// Opaque black: the colour of an empty colour track and of an IR colour that does not parse.
+pub const OPAQUE_BLACK: Rgba = Rgba {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 1.0,
+};
+
+/// Reads an IR colour (`#RRGGBB` or `#RRGGBBAA`). The loader's schema guarantees that format for every colour field of a loaded IR, so a parse failure is unreachable there: no silent black fallback and no panic on bad input. The opaque black fallback only keeps this a total function for hand-built IR that skipped the loader.
+pub fn ir_color(s: &str) -> Rgba {
+    parse_color(s).unwrap_or(OPAQUE_BLACK)
 }
 
 /// Parses a CSS colour, or None when the string is not one this renderer supports.

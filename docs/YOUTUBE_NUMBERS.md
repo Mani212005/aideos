@@ -59,4 +59,4 @@ You can delete the downloaded file afterwards.
 
 1. The first refresh asks YouTube to start the daily click-rate file. It is a setting of the reporting service and changes nothing viewers can see.
 2. YouTube then needs up to 48 hours for the first file. It deletes each file after 60 days (the first ones, about the days before you connected, after 30), so refresh at least once a month. Days already read are kept here.
-3. The samples in `test_fixtures/youtube/` were written from Google's documentation. They were not recorded from a real account. Compare the first real answers with them, by column names and units only: real numbers never go into this public repository. A click rate outside 0 to 1 is refused, because it would mean another unit.
+3. The samples in `backend/testSupport/fixtures/youtube/` were written from Google's documentation. They were not recorded from a real account. Compare the first real answers with them, by column names and units only: real numbers never go into this public repository. A click rate outside 0 to 1 is refused, because it would mean another unit.

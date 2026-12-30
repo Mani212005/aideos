@@ -1,5 +1,5 @@
 /**
- * File Description: Validates that a pull request title follows the repository's Conventional Commit format (feat, fix, perf, ...) used to build CHANGELOG.md.
+ * File Description: Validates that a pull request title follows the repository's Conventional Commit format (feat, fix, perf, ...) used to build docs/CHANGELOG.md.
  * Inputs and outputs: PR title from PR_TITLE env var or CLI argument -> exit code 0 if valid, exit code 1 with an actionable message otherwise.
  * Used by: .github/workflows/pr-title.yml, scripts/check_pr_title.test.ts.
  */
@@ -7,7 +7,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Allowed Conventional Commit types matching the repository's commit history and cliff.toml. */
+/** Allowed Conventional Commit types matching the repository's commit history and config/cliff.toml. */
 export const ALLOWED_PR_TYPES = [
   "feat",
   "fix",

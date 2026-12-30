@@ -12,7 +12,8 @@
 
 import { blockSchema, type Block } from "../../src/dl/schema";
 import { parseModelJson } from "../modelReply";
-import { SHOT_COMPLEX_VISUALS, type ShotVisual } from "../shotVisualHeuristic";
+import { SHOT_COMPLEX_VISUALS } from "../shotVisualHeuristic";
+import type { ShotVisual } from "../shotVisualTypes";
 import { numbersIn } from "../shotVisualCues";
 
 /** Chart devices whose contents are authored (StatCounter is read straight from the narration). */

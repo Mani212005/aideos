@@ -1,22 +1,17 @@
 /**
- * File Description: Reads and writes video packages for the backend and the studio server. A film lives in two places -
- * videos/<slug>/film.json (authoritative, what the editor's Player and the package loader read)
- * and src/dl/films/<slug>.ts (the generated shadow made for Remotion's CLI bundle; no renderer reads it since Remotion's
- * removal, and src/dl/activeFilm.ts still names the active film through it). AGENTS.md
- * requires the two never be written independently, so every film write goes through writeFilm here.
+ * File Description: Reads video packages from film.json and writes them for the backend and Studio.
  * Every write names the revision it started from. When the film on disk has moved on, the write is refused and the film
  * on disk stays; changeFilm then makes the same change again on the newer film, unless both touched the same place.
  * Beside a designed film lies design/unedited-film.json: the film as AIDeos would have it if nobody had edited it. A
  * rebuild and a pipeline rerun make the film anew and go through remakeFilm, which puts the edits back in by comparing with it.
- * A film.json that exists but does not parse is an error (CorruptFilmError), never a silent read of the older shadow.
- * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json and src/dl/films shadow, or StaleFilmError; slug -> Film and its revision.
- * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, editor/vite.config.ts.
+ * A film.json that exists but does not parse is an error (CorruptFilmError).
+ * Inputs and outputs: slug, Film manifest and the revision it was based on -> writes film.json, or StaleFilmError; slug -> Film and its revision.
+ * Used by: every writer of a film: backend/pipeline/run.ts, backend/designSpec/, backend/endCard/voice.ts, backend/mcp/server.ts, backend/allCheck/best.ts, backend/cli.ts, backend/server/studioFilms.ts, backend/server/routes/export.ts, backend/server/studioVoice.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/design.ts, backend/server/routes/projects.ts.
  *
- * Neither location is committed: videos/ (or AIDEOS_VIDEOS_DIR) holds the owner's personal videos
- * and src/dl/films/ plus src/dl/activeFilm.ts are generated, so a fresh clone starts with only
- * examples/. `ensureGenerated` rebuilds every generated file from whatever packages are on disk.
+ * Personal packages live in videos/ (or AIDEOS_VIDEOS_DIR), with examples/ as a read-only fallback.
  */
 
+import { environment } from "../env";
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import { prepareSoundtrack } from "../soundtrack";
 import fs from "fs";
@@ -26,30 +21,28 @@ import lockfile from "proper-lockfile";
 import type { Film } from "../../src/dl/schema";
 import { dropLegacyFilmBlocks, keepEffectRules, parseFilm } from "../../src/dl/schema";
 import { withFootage } from "../../src/dl/footageWiring";
-import { decideSave, filmRevision, revisionOfFilm } from "../filmRevision";
+import { decideSave, filmRevision } from "../filmRevision";
 import { traceBus } from "../agentBridge/traceBus";
 import { filmEditState, noteFilmWrite } from "../filmAcceptance/store";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { withoutBeatTiming } from "../beatTiming/record";
 import { followVoiceVersion } from "../voiceVersions";
-import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, type KeptEdits, type WrittenDesign } from "../filmEdits";
-import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
-import { ROOT, FILMS_DIR, FILM_ID, filmFromModule, filmModule, ensureGenerated, setActiveFilm } from "./generatedFiles";
+import { asDesigned, EditClashError, guessUnedited, keepEdits, replacedByDesign, uneditedAfterOwnWork, uneditedAfterScript, withoutGenerated, withUncutArtwork, type KeptEdits, type WrittenDesign } from "../filmEdits";
+import { getVideosDir, listVideoPackages, resolvePackageDir } from "../videoPackageLoader";
+import { SAFE_ID as FILM_ID } from "../studioRequest";
+import { sleepSync } from "../proc";
+import { writeFileAtomic, writeJsonAtomic } from "../fsAtomic";
+import { slugify as slugifyText } from "../scriptIntake";
 
-export { ROOT, FILMS_DIR, FILM_ID, ensureGenerated, setActiveFilm };
+export { REPO_ROOT as ROOT } from "../paths";
+export { FILM_ID };
 
 /** Where new packages are written: AIDEOS_VIDEOS_DIR, else <root>/videos (gitignored), as it was when this module loaded; `packageDir` follows the live value. */
 export const VIDEOS_DIR = getVideosDir();
 
 /** Turns arbitrary text into a film id: lowercase letters, digits and dashes only. */
 export function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "film"
-  );
+  return slugifyText(text).slice(0, 48) || "film";
 }
 
 /** Absolute path of a package directory for a slug, where it is written (read live, so a process that moves AIDEOS_VIDEOS_DIR between runs writes where the studio and the design stage read). */
@@ -58,14 +51,14 @@ export function packageDir(slug: string): string {
   return path.join(getVideosDir(), slug);
 }
 
-/** A package's film.json exists but is not valid JSON. Readers refuse it rather than serve the older generated shadow. */
+/** A package's film.json exists but is not valid JSON. */
 export class CorruptFilmError extends Error {
   readonly slug: string;
   readonly file: string;
 
   // Names the package and the file so the message tells the owner exactly what to repair.
   constructor(slug: string, file: string, cause: unknown) {
-    super(`film.json for "${slug}" is not valid JSON (${file}): ${cause instanceof Error ? cause.message : String(cause)}. Fix or restore the file; Aideos will not fall back to the older generated shadow.`);
+    super(`film.json for "${slug}" is not valid JSON (${file}): ${cause instanceof Error ? cause.message : String(cause)}. Fix or restore the file.`);
     this.name = "CorruptFilmError";
     this.slug = slug;
     this.file = file;
@@ -76,9 +69,9 @@ export class CorruptFilmError extends Error {
 export interface StoredFilm {
   film: Film;
   rev: string;
-  source: "package" | "shadow";
-  /** The film.json as it is on disk, byte for byte; a shadow has none. */
-  text?: string;
+  source: "package";
+  /** The film.json as it is on disk, byte for byte. */
+  text: string;
 }
 
 /** True when a package has a film, readable or not. */
@@ -91,43 +84,34 @@ export function isFilmFileName(fileName: string): boolean {
   return fileName.endsWith("film.json");
 }
 
+/** Where the reel film of a package is, in the package folder given (the long film's own folder, in videos/ or examples/). */
+export function reelFilmFilePath(packageDir: string): string {
+  return path.join(packageDir, "reel/film.json");
+}
+
 /** Where a package's film is written in the videos folder, whether it exists or not. Unlike filmFilePath it never falls back to examples/. */
 export function writtenFilmFilePath(slug: string): string {
   return path.join(packageDir(slug), "film.json");
 }
 
-/**
- * Loads a film and its revision: the authoritative film.json when the package has one, else the generated shadow module.
- * Returns null when neither exists, and throws CorruptFilmError when film.json exists but does not parse.
- */
+/** Reads the package manifest and its exact revision, returning null only for a missing film. */
 export function readStoredFilm(slug: string): StoredFilm | null {
   if (!FILM_ID.test(slug)) throw new Error(`invalid film id "${slug}": lowercase letters, digits and dashes only`);
-  const pkgFilmPath = filmFilePath(slug);
-  let raw: string | null = null;
+  const file = filmFilePath(slug);
+  let text: string;
   try {
-    raw = fs.readFileSync(pkgFilmPath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (raw !== null) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (error) {
-      throw new CorruptFilmError(slug, pkgFilmPath, error);
-    }
-    return { film: dropLegacyFilmBlocks(parsed as Film), rev: filmRevision(raw), source: "package", text: raw };
-  }
-  const shadowPath = path.join(FILMS_DIR, `${slug}.ts`);
-  let shadow: string;
-  try {
-    shadow = fs.readFileSync(shadowPath, "utf8");
+    text = fs.readFileSync(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-  const film = filmFromModule(shadow);
-  return { film, rev: revisionOfFilm(film), source: "shadow" };
+  let film: Film;
+  try {
+    film = JSON.parse(text) as Film;
+  } catch (error) {
+    throw new CorruptFilmError(slug, file, error);
+  }
+  return { film: dropLegacyFilmBlocks(film), rev: filmRevision(text), source: "package", text };
 }
 
 /** Loads a film (see readStoredFilm): null when the package has none, CorruptFilmError when its film.json is broken. */
@@ -135,11 +119,7 @@ export function readFilm(slug: string): Film | null {
   return readStoredFilm(slug)?.film ?? null;
 }
 
-/** Loads the film that is in its folder. The generated copy outlives a deleted folder, and what was edited in a deleted film is gone with it. */
-export function readPackageFilm(slug: string): Film | null {
-  const stored = readStoredFilm(slug);
-  return stored?.source === "package" ? stored.film : null;
-}
+export { readFilm as readPackageFilm, readStoredFilm as readPackageRevision };
 
 /** A write was based on a film that is no longer the one on disk. Nothing was written: the film on disk stays as it is. */
 export class StaleFilmError extends Error {
@@ -148,9 +128,11 @@ export class StaleFilmError extends Error {
   readonly both: string[];
 
   // Says in plain words what happened, that nothing was lost, and what to do.
-  constructor(name: string, both: string[] = []) {
-    super(
-      (both.length > 0
+  constructor(name: string, reason: string[] | "missing" = []) {
+    const both = reason === "missing" ? [] : reason;
+    super(reason === "missing"
+      ? `film.json for "${name}" is missing. Nothing was written. If the file or its folder moved, put it back or reopen the film in its new location.`
+      : (both.length > 0
         ? `"${name}" was changed by someone else while this edit was being made, and both changed the same thing: ${both.join(", ")}.`
         : `"${name}" was changed by someone else while this edit was being made.`) +
       " Nothing was written, so the other change is safe. Read the film again, and make this edit again if it is still wanted.",
@@ -158,6 +140,11 @@ export class StaleFilmError extends Error {
     this.name = "StaleFilmError";
     this.both = both;
   }
+}
+
+// A missing revision after a read means the file disappeared, not that somebody edited it.
+function checkRevision(name: string, base: string | null, current: string | null): void {
+  if (decideSave(base, current) === "stale") throw new StaleFilmError(name, current === null ? "missing" : []);
 }
 
 /** How a film write is attributed and guarded. */
@@ -183,8 +170,8 @@ export interface WriteFilmOptions {
 /** How long a write waits for another process that is replacing the same film.json at this moment. */
 const FILM_LOCK_WAIT_MS = 15_000;
 
-// Runs one check and replace of a film.json while no other process can do the same.
-function withFilmLock<T>(dir: string, body: () => T): T {
+/** Runs one check and replace of a file in a film's folder while no other process can do the same. */
+export function withFilmLock<T>(dir: string, body: () => T): T {
   const deadline = Date.now() + FILM_LOCK_WAIT_MS;
   let release: () => void;
   for (;;) {
@@ -193,7 +180,7 @@ function withFilmLock<T>(dir: string, body: () => T): T {
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED" || Date.now() > deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      sleepSync(20);
     }
   }
   try {
@@ -224,9 +211,10 @@ export function replaceFilmFile(
   { name = file, currentRev = () => filmFileRevision(file), beforeWrite, afterWrite }: { name?: string; currentRev?: () => string | null; beforeWrite?: () => void; afterWrite?: () => void } = {},
 ): void {
   const dir = path.dirname(file);
+  if (!fs.existsSync(dir)) checkRevision(name, baseRev, currentRev());
   fs.mkdirSync(dir, { recursive: true });
   withFilmLock(dir, () => {
-    if (decideSave(baseRev, currentRev()) === "stale") throw new StaleFilmError(name);
+    checkRevision(name, baseRev, currentRev());
     beforeWrite?.();
     const temp = path.join(dir, `.film.${process.pid}.${Date.now().toString(36)}.tmp`);
     try {
@@ -259,24 +247,21 @@ export function readUneditedFilm(slug: string): Film | null {
   }
 }
 
-// Replaces a film kept beside the design in one step.
-function writeBesideDesign(file: string, film: Film): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(temp, JSON.stringify(film, null, 2), "utf8");
-  fs.renameSync(temp, file);
-}
-
 // Brings the record of the film without edits up to date after a write: a remade film replaces it, a part AIDeos made goes into it, and an edit leaves it alone.
 function recordUnedited(slug: string, before: Film | null, written: Film, { generated, uneditedFilm }: WriteFilmOptions): void {
   const known = uneditedFilm || !generated ? null : readUneditedFilm(slug);
   const next = uneditedFilm ? asStored(uneditedFilm, written) : known && before ? uneditedAfterOwnWork(known, before, written) : null;
-  if (next) writeBesideDesign(uneditedFilmPath(slug), next);
+  if (next) writeJsonAtomic(uneditedFilmPath(slug), next);
 }
 
 /** Where a package's film.json is read, to report it or to hash its bytes. */
 export function filmFilePath(slug: string): string {
   return path.join(resolvePackageDir(slug), "film.json");
+}
+
+/** Human-readable relative label for a package's film.json in diagnostics. */
+export function filmDisplayPath(slug: string): string {
+  return `videos/${slug}/film.json`;
 }
 
 /** Copies a package's film.json byte for byte, as the film a design starts from. */
@@ -298,8 +283,8 @@ export function restoreFilmFile(slug: string, contents: string, baseRev: string 
  */
 export function writeFilm(slug: string, film: Film, options: WriteFilmOptions): Film {
   const current = readStoredFilm(slug);
-  if (decideSave(options.baseRev, current?.rev ?? null) === "stale") throw new StaleFilmError(slug);
-  // Undo and Redo in the Studio save an earlier film: its own narration comes back with it, before the film is measured against it.
+  checkRevision(slug, options.baseRev, current?.rev ?? null);
+  // Undo in the Studio saves an earlier film: its own narration comes back with it, before the film is measured against it.
   const takeVoiceBack = options.owner && current ? followVoiceVersion(packageDir(slug), current.film, film) : null;
   try {
     return writeChecked(slug, film, options, current);
@@ -321,23 +306,16 @@ function writeChecked(slug: string, film: Film, options: WriteFilmOptions, curre
   const contents = JSON.stringify(validated, null, 2);
   replaceFilmFile(path.join(dir, "film.json"), contents, options.baseRev, {
     name: slug,
-    currentRev: () => readStoredFilm(slug)?.rev ?? null,
+    currentRev: () => filmFileRevision(filmFilePath(slug)),
     beforeWrite: () => options.beforeWrite?.(validated),
     afterWrite: () => {
       noteFilmWrite(dir, contents);
-      writeGeneratedFilm(slug, validated);
       recordUnedited(slug, current?.film ?? null, validated, options);
-      if (options.baseFilm) writeBesideDesign(path.join(dir, "design/base-film.json"), options.baseFilm);
+      if (options.baseFilm) writeJsonAtomic(path.join(dir, "design/base-film.json"), options.baseFilm);
     },
   });
   traceBus.notifyFilmUpdated(slug, validated);
   return validated;
-}
-
-// Refreshes the generated copy used by the renderer.
-function writeGeneratedFilm(slug: string, film: Film): void {
-  fs.mkdirSync(FILMS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(FILMS_DIR, `${slug}.ts`), filmModule(film), "utf8");
 }
 
 /**
@@ -354,7 +332,6 @@ export function undoFilm(slug: string, earlier: { text: string; handEdited: bool
     throw error;
   }
   if (!earlier.handEdited) noteFilmWrite(packageDir(slug), earlier.text);
-  writeGeneratedFilm(slug, film);
   traceBus.notifyFilmUpdated(slug, film);
 }
 
@@ -463,17 +440,17 @@ function replacedIn(slug: string, now: Film, made: Film, undesigned: boolean): s
 
 /**
  * Puts the edits made to the film on disk into a film AIDeos made anew. `undesigned`: the new film comes from the script
- * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit.
+ * alone and a design follows. `sameInputs`: it was made from exactly what the last one was made from, so any difference is an edit. `replace`: the parts whose new version was chosen over the edit.
  */
-export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false }: { undesigned?: boolean; sameInputs?: boolean } = {}): RemadeFilm {
+export function withEdits(slug: string, current: Film, remade: Film, { undesigned = false, sameInputs = false, replace }: { undesigned?: boolean; sameInputs?: boolean; replace?: ReadonlySet<string> } = {}): RemadeFilm {
   // Music and effects AIDeos chose itself, and cuts it moved to the beat, are worked out again for the new film.
-  const now = withoutGenerated(withoutBeatTiming(current));
+  const { film: owners, uncut } = withUncutArtwork(current), now = withoutGenerated(withoutBeatTiming(owners));
   const next = asStored(remade, current), recorded = readUneditedFilm(slug), base = recorded ? null : readBaseFilm(slug);
   // Putting the first film back by hand is how somebody starts over on purpose.
   const startOver = isDeepStrictEqual(now, readBaseFilm(slug));
   const unedited = startOver ? now : withoutGenerated(recorded ?? guessUnedited(now, base, next, sameInputs));
-  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned });
-  return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, made.film, undesigned) : [] };
+  const guessed = !recorded && !startOver && Boolean(now.design), made = keepEdits(unedited, now, next, { undesigned, followCut: true, uncut, replace });
+  return { ...made, current: now, unedited, guessed, replaced: guessed ? replacedIn(slug, now, { ...made.film, scene: made.film.artworkBeforeCut?.scene ?? made.film.scene }, undesigned) : [] };
 }
 
 /**
@@ -483,7 +460,7 @@ export function withEdits(slug: string, current: Film, remade: Film, { undesigne
 export function remakeFilm(slug: string, compiled: Film): RemadeFilm {
   for (let attempt = 1; ; attempt++) {
     const stored = readStoredFilm(slug);
-    const edited = stored?.source === "package" ? stored.film : null;
+    const edited = stored?.film ?? null;
     const made = edited ? withEdits(slug, edited, compiled, { undesigned: true }) : { film: compiled, current: compiled, unedited: compiled, kept: [], clashes: [], guessed: false, replaced: [] };
     if (made.clashes.length > 0) {
       throw new EditClashError(slug, made.clashes, "Put the version you want into the script or the settings of this run, or undo the edit in the Studio, and run it again.");
@@ -493,20 +470,61 @@ export function remakeFilm(slug: string, compiled: Film): RemadeFilm {
     try {
       return { ...made, film: writeFilm(slug, made.film, { owner: false, protectHandEdits: true, baseRev: stored?.rev ?? null, uneditedFilm }) };
     } catch (error) {
-      if (!(error instanceof StaleFilmError) || attempt === CHANGE_ATTEMPTS) throw error;
+      if (!(error instanceof StaleFilmError) || attempt === CHANGE_ATTEMPTS || !hasFilm(slug)) throw error;
     }
   }
 }
 
-/** Reads the slug src/dl/activeFilm.ts currently points at, so a run can restore it. */
-export function readActiveFilmSource(): string {
-  ensureGenerated();
-  return fs.readFileSync(path.join(ROOT, "src/dl/activeFilm.ts"), "utf8");
+// An unscoped command cannot overwrite a Studio selection, even when both use the default folder.
+function selectionFile(): string {
+  return path.join(getVideosDir(), environment.AIDEOS_VIDEOS_DIR ? ".active-film" : ".active-film-local");
 }
 
-/** Restores a previously captured activeFilm.ts body verbatim. */
-export function restoreActiveFilmSource(contents: string): void {
-  fs.writeFileSync(path.join(ROOT, "src/dl/activeFilm.ts"), contents, "utf8");
+/** Captures only an explicit selection. A default chosen while reading must never become a write. */
+export function readActiveFilmSource(): string {
+  try {
+    const id = fs.readFileSync(selectionFile(), "utf8").trim();
+    return FILM_ID.test(id) ? id : "";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+/** Saves only the id. The film itself always comes from its package. */
+export function setActiveFilm(slug: string): void {
+  if (!FILM_ID.test(slug)) throw new Error(`invalid film id "${slug}"`);
+  writeFileAtomic(selectionFile(), slug + "\n");
+}
+
+/** Restores a selection, including the absence of one. */
+export function restoreActiveFilmSource(id: string): void {
+  if (id) setActiveFilm(id);
+  else fs.rmSync(selectionFile(), { force: true });
+}
+
+// Skip broken packages when choosing a default, as the old package scanner did.
+function selectable(slug: string): boolean {
+  if (!FILM_ID.test(slug)) return false;
+  try {
+    return readFilm(slug)?.id === slug;
+  } catch (error) {
+    if (error instanceof CorruptFilmError) return false;
+    throw error;
+  }
+}
+
+/** Resolves the selection, then the first personal film, then the first example. */
+export function readActiveFilmId(): string | null {
+  const selected = readActiveFilmSource();
+  if (selected && selectable(selected)) return selected;
+  let example: string | null = null;
+  for (const slug of listVideoPackages()) {
+    if (!selectable(slug)) continue;
+    if (resolvePackageDir(slug) === packageDir(slug)) return slug;
+    example ??= slug;
+  }
+  return example;
 }
 
 /**

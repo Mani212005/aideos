@@ -6,6 +6,8 @@
 
 import { z } from "zod";
 
+/** The rights classes of an asset, in the order the rights log and the record name them. */
+export const RIGHTS_CLASSES = ["own", "green", "unknown", "blocked"] as const;
 /** The green-list bases a source record may cite: an open licence, or a public release or chart the owner credits (stills only); kept here so the CLI can name them without loading the rights store. */
 export const GREEN_BASES = ["open-license", "public-release-chart"] as const;
 
@@ -21,7 +23,7 @@ export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "webm", "mkv"] as const;
 /** Extensions of still images intake accepts (HEIC and AVIF only when the host's ffmpeg decodes them). */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "avif"] as const;
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
+export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
 
 /** The id of an asset: `a-` and 12 lowercase hex digits. */
 export const assetIdSchema = z.string().regex(/^a-[0-9a-f]{12}$/, "an asset id is a- and 12 lowercase hex digits");
@@ -200,8 +202,8 @@ export const assetRecordSchema = z.strictObject({
   visionAttempt: visionAttemptSchema.optional(),
   /** The owner's consent note, required before use whenever the previews show a face. */
   facesConsent: facesConsentSchema.optional(),
-  /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`, which never renders. */
-  rights: z.strictObject({ class: z.enum(["own", "green", "unknown", "blocked"]), seq: z.number().int().min(1).optional() }),
+  /** The rights state, copied from the head of `assets/rights-log.jsonl` (the log is the authority; this copy is for cards and listings). Every asset starts `unknown`. */
+  rights: z.strictObject({ class: z.enum(RIGHTS_CLASSES), seq: z.number().int().min(1).optional() }),
 });
 
 export type AssetRecord = z.infer<typeof assetRecordSchema>;

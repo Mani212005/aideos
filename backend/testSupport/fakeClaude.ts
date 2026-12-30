@@ -1,7 +1,8 @@
 /**
  * File Description: A stand-in for the claude command line in the film chat's tests: it speaks Claude Code's stream format, keeps a session in its folder, and does what the owner's message says through the real aideos tools of the chat's endpoint.
+ * It also holds the stand-ins of the other makers' programs (codex, opencode), which speak their own protocols.
  * Inputs and outputs: a folder -> an executable named claude in it, and the command lines it was started with.
- * Used by: backend/studioChat/chat.test.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
+ * Used by: backend/agentRun/opencodeDriver.test.ts, backend/testSupport/chatDesk.ts, backend/journeys/j3_studio_edit.journey.ts, backend/journeys/chat_spoken_words.journey.ts, backend/journeys/film_comments.journey.ts.
  */
 
 import fs from "node:fs";
@@ -77,13 +78,16 @@ const finish = (answer, failed) => {
   if (/dots bigger, the other one/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-b" cx="0" cy="0" r="26"', new: 'id="node-b" cx="0" cy="0" r="40"' }] }); return finish("The middle dot is bigger too."); }
   if (/make the dots bigger/.test(words)) { await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: 'id="node-a" cx="-180" cy="0" r="26"', new: 'id="node-a" cx="-180" cy="0" r="40"' }] }); const mine = /Comment (\\d+) at [^:]+:\\d+: make the dots/.exec(words); if (mine) await tool("aideos_comments_done", { filmId: film, numbers: [Number(mine[1])] }); return finish("The left dot is bigger."); }
   if (/break the drawing/.test(words)) { const got = await tool("aideos_change_file", { filmId: film, path: "visuals/nodes.svg", changes: [{ old: '<g id="nodes">', new: "<g>" }] }); return finish("The tool said: " + JSON.stringify(got.refused)); }
-  if (/build it again/.test(words)) {
-    const answers = [
-      await tool("aideos_write_file", { filmId: film, path: "design/design.json", content: "{}" }),
-      await tool("aideos_write_file", { filmId: film, path: "visuals/new.svg", content: "<svg/>" }),
-      await tool("aideos_design_build", { filmId: film }),
-    ];
-    return finish(answers.map((one) => (JSON.stringify(one.refused || "") .includes("your own changes could be lost") ? "refused" : "done")).join(" "));
+  // Any calls a test names, one after the other; "wait for" holds until the test puts a file of that name beside this program.
+  const steps = /^(?:Comment \\d+ at \\d+:\\d+: )?use the tools (.+)$/s.exec(words.trim());
+  if (steps) {
+    const replies = [];
+    for (const [name, input] of JSON.parse(steps[1])) {
+      if (name === "wait for") { fs.writeFileSync(path.join(__dirname, "waiting-for-" + input), ""); while (!fs.existsSync(path.join(__dirname, input))) await wait(20); continue; }
+      const got = await tool(name, { filmId: film, ...input });
+      replies.push((got.refused ? "refused: " : "done: ") + (got.refused ? (got.refused.content || []).map((part) => part.text).join(" ") || got.refused.message : got.text));
+    }
+    return finish(replies.join("\\n"));
   }
   const line = /^change "(.+)" to "(.+)"$/.exec(words.trim());
   if (line) { const got = await tool("aideos_change_spoken_line", { filmId: film, line: line[1], newLine: line[2] }); return finish(got.refused ? "The tool said: " + JSON.stringify(got.refused) : "Read the new line and decide."); }
@@ -94,19 +98,97 @@ const finish = (answer, failed) => {
 })().catch((error) => { console.error(String(error)); process.exit(2); });
 `;
 
-// The second maker: what the Connect screen asks of codex, and an answer that repeats the message.
+// The second maker: what the Connect screen asks of codex, and a chat turn through its app-server that repeats the message.
 const CODEX = `
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-if (args[0] === "app-server") {
-  const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT" }] }, "account/rateLimits/read": {} };
-  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => { const { id, method } = JSON.parse(line); if (id) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] })); });
-} else {
-  const prompt = args[args.length - 1];
-  fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd() }) + "\\n");
-  console.log("ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop());
-}
+if (args[0] !== "app-server") process.exit(1);
+const answers = { initialize: {}, "account/read": { account: { type: "chatgpt", planType: "plus" } }, "model/list": { data: [{ id: "gpt", displayName: "GPT", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] }] }, "account/rateLimits/read": {} };
+const threads = path.join(__dirname, "codex-threads.txt");
+const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
+let thread = "";
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "mcpServerStatus/list") return say({ id, result: { data: [{ name: "other", runtimeStatus: params && params.threadId ? "disabled" : "connected", tools: {} }, { name: "aideos", runtimeStatus: "connected", tools: { aideos_edit_film: {} } }] } });
+  if (method === "thread/start" || method === "thread/resume") {
+    const known = fs.existsSync(threads) ? fs.readFileSync(threads, "utf8") : "";
+    if (method === "thread/resume" && !known.includes(params.threadId + "\\n")) return say({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } });
+    thread = params.threadId || "thread-" + Date.now() + "-" + process.pid;
+    fs.appendFileSync(threads, thread + "\\n");
+    return say({ id, result: { thread: { id: thread } } });
+  }
+  if (method === "turn/start") {
+    const prompt = params.input[0].text;
+    fs.appendFileSync(path.join(__dirname, "codex-calls.jsonl"), JSON.stringify({ args, prompt, cwd: process.cwd(), model: params.model, effort: params.effort }) + "\\n");
+    say({ id, result: { turn: { id: "turn-1" } } });
+    const answer = "ChatGPT heard: " + prompt.split("THE OWNER WRITES\\n").pop();
+    const at = { threadId: thread, turnId: "turn-1" };
+    say({ method: "item/agentMessage/delta", params: { ...at, itemId: "message", delta: answer } });
+    say({ method: "item/completed", params: { ...at, item: { id: "message", type: "agentMessage", text: answer } } });
+    return say({ method: "turn/completed", params: { ...at, turn: { status: "completed" } } });
+  }
+  say({ id, result: answers[method] });
+});
+`;
+
+// The third maker: what the Connect screen asks of opencode, and a chat turn through its ACP server. It keeps the sessions it
+// made in its folder (a session it does not know is refused the way OpenCode refuses it), starts on a free model of its own
+// app, and answers "OpenCode heard: ..." unless the owner's words start with "shell" (it then asks to run a command and writes
+// down the answer), "hang" (it stays silent until it is asked to cancel) or "broke" (its provider says the account has no money left).
+const OPENCODE = `
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "auth") { console.log("DeepSeek  API key  stored"); process.exit(0); }
+if (args[0] !== "acp") process.exit(1);
+const sessions = path.join(__dirname, "opencode-sessions.txt");
+const say = (packet) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\\n");
+const models = ["deepseek/deepseek-flash", "opencode/free-model"];
+let model = "opencode/free-model";
+let pending = null;
+const options = () => [
+  { id: "model", category: "model", type: "select", currentValue: model, options: models.map((value) => ({ value, name: value })) },
+  { id: "mode", category: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "build" }, { value: "plan", name: "plan" }] },
+];
+const note = (entry) => fs.appendFileSync(path.join(__dirname, "opencode-calls.jsonl"), JSON.stringify(entry) + "\\n");
+const config = () => (process.env.OPENCODE_CONFIG && fs.existsSync(process.env.OPENCODE_CONFIG) ? JSON.parse(fs.readFileSync(process.env.OPENCODE_CONFIG, "utf8")) : null);
+const known = () => (fs.existsSync(sessions) ? fs.readFileSync(sessions, "utf8").split("\\n") : []);
+const waiting = new Map();
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params, result } = JSON.parse(line);
+  if (method === undefined) { const done = waiting.get(id); waiting.delete(id); if (done) done(result); return; }
+  if (method === "initialize") return say({ id, result: { protocolVersion: 1, agentInfo: { name: "OpenCode", version: process.env.FAKE_OPENCODE_VERSION || "2.5.1" }, authMethods: [{ id: "opencode-login", name: "Login with opencode" }], agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: false }, sessionCapabilities: { resume: {}, close: {} } } } });
+  if (method === "session/new") {
+    const sessionId = "ses_" + Date.now() + "_" + process.pid;
+    fs.appendFileSync(sessions, sessionId + "\\n");
+    note({ method, cwd: process.cwd(), mcp: params.mcpServers, config: config(), folder: process.env.OPENCODE_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME, configFile: process.env.OPENCODE_CONFIG, inline: [process.env.OPENCODE_CONFIG_CONTENT, process.env.OPENCODE_PERMISSION].filter(Boolean) });
+    return say({ id, result: { sessionId, configOptions: options() } });
+  }
+  if (method === "session/resume") {
+    note({ method, sessionId: params.sessionId, cwd: process.cwd(), mcp: params.mcpServers, config: config() });
+    if (!known().includes(params.sessionId)) return say({ id, error: { code: -32602, message: "Invalid params: session not found: " + params.sessionId, data: { sessionId: params.sessionId } } });
+    return say({ id, result: { configOptions: options() } });
+  }
+  if (method === "session/set_config_option") { if (params.configId === "model") model = params.value; return say({ id, result: { configOptions: options() } }); }
+  if (method === "session/cancel") { if (pending !== null) say({ id: pending, result: { stopReason: "cancelled" } }); pending = null; return; }
+  if (method === "session/prompt") {
+    const prompt = params.prompt[0].text;
+    const sessionId = params.sessionId;
+    const words = prompt.split("THE OWNER WRITES\\n").pop();
+    note({ method, sessionId, prompt, model });
+    const chunk = (text) => say({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } } } });
+    if (words.startsWith("broke")) return say({ id, error: { code: -32603, message: "Internal error: Insufficient Balance (request_id: aa71adb0-e058-4f44-8501-05d7e6c74b76)" } });
+    if (words.startsWith("hang")) { pending = id; return chunk("working"); }
+    const finish = () => { chunk("OpenCode heard: " + words); say({ id, result: { stopReason: "end_turn" } }); };
+    if (!words.startsWith("shell")) return finish();
+    const ask = 500;
+    waiting.set(ask, (answer) => { note({ shellAnswer: answer.outcome }); finish(); });
+    return say({ id: ask, method: "session/request_permission", params: { sessionId, options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }], toolCall: { toolCallId: "call-1", title: "shell", kind: "execute", rawInput: { command: "ls" } } } });
+  }
+  say({ id, result: {} });
+});
 `;
 
 /** One start of the stand-in. */
@@ -114,25 +196,53 @@ export interface FakeClaudeCall {
   args: string[];
   prompt: string;
   cwd: string;
+  /** What the stand-in codex was asked to answer with; claude is told on its command line. */
+  model?: string;
+  effort?: string;
 }
 
 /** Puts the stand-in into a folder and returns a reader of the times it was started. The first line names the runtime of this process, so no other one is needed. */
 export function installFakeClaude(bin: string): () => FakeClaudeCall[] {
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}${BODY}`, { mode: 0o755 });
-  return readerOf(path.join(bin, "calls.jsonl"));
+  return install<FakeClaudeCall>(bin, "claude", BODY, "calls.jsonl");
 }
 
 /** Puts a stand-in for codex, the program of ChatGPT, beside it and returns a reader of its runs. */
 export function installFakeCodex(bin: string): () => FakeClaudeCall[] {
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "codex"), `#!${process.execPath}${CODEX}`, { mode: 0o755 });
-  return readerOf(path.join(bin, "codex-calls.jsonl"));
+  return install<FakeClaudeCall>(bin, "codex", CODEX, "codex-calls.jsonl");
 }
 
-// Reads the runs a stand-in wrote down.
-function readerOf(log: string): () => FakeClaudeCall[] {
-  return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []);
+/** One thing the opencode stand-in was asked or answered; the fields depend on the ACP method. */
+interface FakeOpencodeCall {
+  method?: string;
+  sessionId?: string;
+  prompt?: string;
+  model?: string;
+  cwd?: string;
+  /** The MCP servers handed over in session/new or session/resume. */
+  mcp?: Array<{ type: string; name: string }>;
+  /** The permission file as it was when the session opened. */
+  config?: unknown;
+  /** The variables that point the program at its permission file and config folder. */
+  configFile?: string;
+  folder?: string;
+  xdg?: string;
+  /** Inline config or permission variables the program was started with; the studio removes them. */
+  inline?: string[];
+  /** How the studio answered the stand-in's request to run a shell command. */
+  shellAnswer?: { outcome: string; optionId?: string };
+}
+
+/** Puts a stand-in for opencode beside it and returns a reader of what it was asked. */
+export function installFakeOpencode(bin: string): () => FakeOpencodeCall[] {
+  return install<FakeOpencodeCall>(bin, "opencode", OPENCODE, "opencode-calls.jsonl");
+}
+
+// Writes one stand-in program into `bin`, started by this process's runtime, and returns a reader of the runs it writes down in `log`.
+function install<T>(bin: string, name: string, body: string, log: string): () => T[] {
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, name), `#!${process.execPath}${body}`, { mode: 0o755 });
+  const file = path.join(bin, log);
+  return () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as T) : []);
 }
 
 /**

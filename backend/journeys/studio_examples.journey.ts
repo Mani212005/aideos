@@ -11,8 +11,7 @@ import { journey, REPO_ROOT } from "./harness";
 import { encodeWav } from "../pcm";
 import { readFilm, packageDir } from "../pipeline/filmStore";
 import { writeFixtureFilm } from "../testSupport/writeFixtureFilm";
-import { findChromeBinary } from "../scene/renderStill";
-import { startEditor, StudioPage } from "../testSupport/studioDriver";
+import { chromeForJourney, startEditor, StudioPage } from "../testSupport/studioDriver";
 
 // Opens a listed film through the same Films card and Look tab a viewer uses.
 async function openLook(page: StudioPage, slug: string): Promise<void> {
@@ -25,11 +24,8 @@ async function openLook(page: StudioPage, slug: string): Promise<void> {
 
 // Reproduces the hosted deployment where Films listed examples that Look could not read.
 journey("Studio opens both shipped examples in Look without a personal package", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Studio examples journey");
-    return;
-  }
+  const chrome = chromeForJourney("the Studio examples journey");
+  if (!chrome) return;
   const server = await startEditor(workDir);
   let page: StudioPage | undefined;
   try {
@@ -53,11 +49,8 @@ journey("Studio opens both shipped examples in Look without a personal package",
 
 // Reproduces the broken thumbnails, wrapped times and raw validator output in the Look panel.
 journey("Look shows example artwork, single-line shot times and a short invalid plan message", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the Studio artwork journey");
-    return;
-  }
+  const chrome = chromeForJourney("the Studio artwork journey");
+  if (!chrome) return;
   const film = path.join(workDir, "hello-scene");
   fs.cpSync(path.join(REPO_ROOT, "examples", "hello-scene"), film, { recursive: true });
   fs.mkdirSync(path.join(film, "design"), { recursive: true });
@@ -98,11 +91,8 @@ journey("Look shows example artwork, single-line shot times and a short invalid 
 });
 
 journey("Studio opens a portrait-only film in Cut at 9:16", async ({ workDir }) => {
-  const chrome = findChromeBinary();
-  if (!chrome) {
-    if (process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error("Chrome required for the portrait journey");
-    return;
-  }
+  const chrome = chromeForJourney("the portrait journey");
+  if (!chrome) return;
   const example = readFilm("hello-scene");
   assert.ok(example);
   const id = "portrait-only";

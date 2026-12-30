@@ -225,16 +225,20 @@ test("DesignCheck: camera arrival warnings report the matched keyframe index, no
   assert.equal(arrival.where, "scene.camera keyframe 2");
 });
 
+// A look plan that promises one major change of the probe prop, at the shot `at`.
+function carryPlan(film: any, at: string): any {
+  return {
+    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at, how: "moves right", state: "probe on right", magnitude: "major" }] }] },
+    shots: film.shots.map((shot: any) => ({ id: shot.id })),
+  };
+}
+
 // Owner decision of 2026-12-25: how long a change holds and how large it is belong to the author; that it happens is what the plan promised.
 test("DesignCheck: a planned change may be brief or late, and warns only when it never happens", () => {
   const film = stillTalking();
   const prop = film.scene.props.find((item: any) => item.assetId === "probe");
   const original = prop.animation.clips[0];
-  const lastShot = film.shots[film.shots.length - 1];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: lastShot.id, how: "moves right", state: "probe on right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
+  const plan = carryPlan(film, film.shots[film.shots.length - 1].id);
   const carryOver = () => checkFilmDesign(film, { lookPlan: plan }).findings.filter((f) => f.rule === "carry-over");
   prop.animation.clips = [{ ...original, clipId: "late-change", targets: [original.targets[0]], property: "translateX", from: 0, to: 140, startFrame: film.scene.durationFrames - 41, durationFrames: 1 }];
   assert.deepEqual(carryOver(), []);
@@ -410,6 +414,15 @@ function validSoundtrack(): any {
   };
 }
 
+// Returns a valid three-section score (hook, explain, outro) for the long cut of a still-talking film.
+function threeSections(film: any): any[] {
+  return [
+    { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 3, offsetSec: 0 },
+    { role: "explain", item: "mk-554", from: 36.6, to: 118.8, crossfadeSec: 3, offsetSec: 0 },
+    { role: "outro", item: "mk-1023", from: 118.8, to: deliveryTimeline(film, "long").totalFrames / film.fps, crossfadeSec: 3, offsetSec: 0 },
+  ];
+}
+
 // Returns only the soundtrack error messages for a film.
 function soundtrackErrors(film: unknown, context?: any): string[] {
   return checkFilmDesign(film, context)
@@ -420,11 +433,7 @@ function soundtrackErrors(film: unknown, context?: any): string[] {
 test("DesignCheck (D6): a valid soundtrack passes design check with no soundtrack findings", () => {
   const film = stillTalking();
   const soundtrack = validSoundtrack();
-  soundtrack.sections = [
-    { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 3, offsetSec: 0 },
-    { role: "explain", item: "mk-554", from: 36.6, to: 118.8, crossfadeSec: 3, offsetSec: 0 },
-    { role: "outro", item: "mk-1023", from: 118.8, to: deliveryTimeline(film, "long").totalFrames / film.fps, crossfadeSec: 3, offsetSec: 0 },
-  ];
+  soundtrack.sections = threeSections(film);
   film.soundtrack = soundtrack;
   const errors = soundtrackErrors(film);
   assert.deepEqual(errors, []);
@@ -512,11 +521,7 @@ test("DesignCheck (D6): explicit long format overrides reel-like film ids", () =
   const film = stillTalking();
   film.id = "reel-explainer";
   const soundtrack = validSoundtrack();
-  soundtrack.sections = [
-    { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 3, offsetSec: 0 },
-    { role: "explain", item: "mk-554", from: 36.6, to: 118.8, crossfadeSec: 3, offsetSec: 0 },
-    { role: "outro", item: "mk-1023", from: 118.8, to: deliveryTimeline(film, "long").totalFrames / film.fps, crossfadeSec: 3, offsetSec: 0 },
-  ];
+  soundtrack.sections = threeSections(film);
   film.soundtrack = soundtrack;
   assert.deepEqual(soundtrackErrors(film, { formats: ["long"] }), []);
 });
@@ -533,15 +538,7 @@ test("DesignCheck (D6): odd-frame reel crossfades require the entire rounded sou
 
 test("DesignCheck (D6): the final source span is back-timed including the incoming crossfade", () => {
   const film = stillTalking();
-  const totalSec = deliveryTimeline(film, "long").totalFrames / film.fps;
-  film.soundtrack = {
-    sections: [
-      { role: "hook", item: "mk-556", from: 0, to: 36.6, crossfadeSec: 3, offsetSec: 0 },
-      { role: "explain", item: "mk-554", from: 36.6, to: 118.8, crossfadeSec: 3, offsetSec: 0 },
-      { role: "outro", item: "mk-1023", from: 118.8, to: totalSec, crossfadeSec: 3, offsetSec: 0 },
-    ],
-    sfx: [],
-  };
+  film.soundtrack = { sections: threeSections(film), sfx: [] };
   const final = film.soundtrack.sections[2];
   final.offsetSec = 139.68 - (final.to - final.from + 1.5);
   assert.deepEqual(soundtrackErrors(film), []);
@@ -582,10 +579,7 @@ test("DesignCheck: a carried change still counts as held while the camera slowly
   const film = stillTalking();
   const prop = film.scene.props.find((item: any) => item.assetId === "probe");
   const original = prop.animation.clips[0];
-  const plan: any = {
-    film: { cast: [{ id: "probe", what: "probe", enters: film.shots[0].id, changes: [{ at: film.shots[0].id, how: "moves 600px right", state: "probe on far right", magnitude: "major" }] }] },
-    shots: film.shots.map((shot: any) => ({ id: shot.id })),
-  };
+  const plan = carryPlan(film, film.shots[0].id);
   const end = film.scene.durationFrames - 1;
   prop.animation.clips = [{ ...original, clipId: "test-large-move", targets: [original.targets[0]], property: "translateX", from: 0, to: 600, startFrame: 10, durationFrames: 10 }];
   const center = { x: prop.position.x + 600, y: prop.position.y };

@@ -3,7 +3,6 @@
  * Inputs and outputs: Film, optional shared design and look plan -> ordered shot constraints and hashes.
  * Used by: backend/reelCut/check.ts and brief.ts.
  */
-import { createHash } from "node:crypto";
 import type { Block, Film, OverlayClip, VideoClip } from "../../src/dl/schema";
 import type { DesignSpec } from "../designSpec/spec";
 import type { LookPlan } from "../lookPlan/schema";
@@ -12,8 +11,9 @@ import type { Cues } from "../sceneKit/timing";
 import { spokenNumbers } from "../review/speech";
 import { buildTimeline } from "../../src/dl/camera";
 import { easeExpo, frames, MS } from "../../src/dl/motion";
-import { compactNumber } from "../../src/dl/numberFormat";
+import { counterNumberText } from "../../src/dl/numberFormat";
 import { minimumShotSeconds } from "./motion";
+import { sha256Hex } from "../sha256";
 
 export interface ReelPhraseLock {
   phrase: string;
@@ -68,7 +68,7 @@ const DIGIT_WORDS: Record<string, string> = {
 
 // Hashes the exact long line so edits, including punctuation changes, invalidate its reel counterpart.
 export function narrationHash(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+  return sha256Hex(text);
 }
 
 // Counts the same whitespace-delimited spoken tokens the cue matcher consumes.
@@ -114,18 +114,10 @@ function progressSamples(
 // Formats one counter tick with the same visible compact notation as StatCounter.
 function statCounterText(
   value: number,
-  to: number,
   format: "plain" | "compact",
   suffix?: string,
 ): string {
-  let text: string;
-  if (format === "compact") {
-    text = compactNumber(value);
-  } else {
-    text = (to >= 1900 && to <= 2100) || format === "plain"
-      ? String(value)
-      : value.toLocaleString("en-US");
-  }
+  const text = counterNumberText(value, format);
   return suffix ? `${text} ${suffix}` : text;
 }
 
@@ -148,7 +140,6 @@ function blockText(
         ...progressSamples(durationInFrames, fps, 900, MS.stagger * index, (p) =>
           statCounterText(
             Math.round(block.to * p),
-            block.to,
             block.format,
             block.suffix,
           ),

@@ -1,11 +1,11 @@
 /**
  * File Description: The coding agents the studio can run for a task, and how to run each one-shot agent headless and confined
  * to the studio's aideos MCP tools: which of them are installed, the exact command line for one task, and a plain hint when a
- * run fails for a model or credential reason. Antigravity does not run as a command line: its launch row is in launchTable.ts.
+ * run fails for a model or credential reason. Antigravity and OpenCode do not run as a command line: their launch rows are in launchTable.ts.
  * Inputs and outputs: agent id, task prompt, studio MCP url, scratch folder, optional model, PATH -> spawnable command lines,
  * filtered child environments, the installed agent list and failure hints.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/launchTable.ts,
- * backend/agentRun/acpDriver.ts, backend/agentRun/agentRun.test.ts.
+ * backend/agentRun/acpDriver.ts, backend/server/routes/agent.ts, backend/agentRun/agentRun.test.ts.
  */
 
 import { environment } from "../env";
@@ -53,7 +53,21 @@ const CREDENTIAL_OVERRIDES: Record<RunAgent, readonly string[]> = {
     // Auth mode switch: moves Antigravity from the CLI login to Vertex AI.
     "GOOGLE_GENAI_USE_VERTEXAI",
   ],
-  opencode: [],
+  opencode: [
+    // Config: inline configuration that is merged over the permission file the studio writes for the run.
+    "OPENCODE_CONFIG_CONTENT",
+    // Config: inline configuration set by a command line wrapper, merged the same way.
+    "OPENCODE_CLI_CONFIG_CONTENT",
+    // Config: the older name for an inline permission override.
+    "OPENCODE_PERMISSION",
+    // Config: extra startup flags the program reads from its environment.
+    "OPENCODE_FLAGS",
+    // Secret: an OpenCode service key that replaces the owner's own sign-in.
+    "OPENCODE_API_KEY",
+    // Config: where the program takes its list of models from.
+    "OPENCODE_MODELS_PATH",
+    "OPENCODE_MODELS_URL",
+  ],
 };
 
 /** Copies the child environment without the chosen agent's credential overrides (unless Claude API key mode is chosen). */
@@ -66,7 +80,7 @@ export function agentEnvironment(agent: RunAgent, env: NodeJS.ProcessEnv, option
 }
 
 /** The agents run as one headless command (the rest are driven over ACP, see launchTable.ts). */
-export type OneShotAgent = Exclude<RunAgent, "agy">;
+export type OneShotAgent = Exclude<RunAgent, "agy" | "opencode">;
 
 /** True for a known agent id. */
 export function isRunAgent(value: unknown): value is RunAgent {
@@ -88,7 +102,7 @@ export interface AgentCommandOptions {
   scratch: string;
   /** provider/model or model id; the agent's own default applies when omitted. */
   model?: string;
-  /** Thinking / reasoning effort level (passed as `--effort` for Claude). */
+  /** Thinking / reasoning effort level (passed as `--effort` for Claude and as `model_reasoning_effort` for Codex). */
   effort?: string;
 }
 
@@ -113,18 +127,11 @@ export function agentCommand(agent: OneShotAgent, prompt: string, options: Agent
       env: {},
     };
   }
-  if (agent === "codex") {
-    return {
-      cmd: "codex",
-      args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...modelArgs, prompt],
-      env: {},
-    };
-  }
-  const config = writeConfig(scratch, "opencode.json", {
-    mcp: { aideos: { type: "remote", url: mcpUrl, enabled: true } },
-    permission: { edit: "deny", bash: "deny", webfetch: "deny" },
-  });
-  return { cmd: "opencode", args: ["run", ...modelArgs, "--dir", scratch, prompt], env: { OPENCODE_CONFIG: config } };
+  return {
+    cmd: "codex",
+    args: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `mcp_servers.aideos.url=${JSON.stringify(mcpUrl)}`, ...(effort ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`] : []), ...modelArgs, prompt],
+    env: {},
+  };
 }
 
 /** The agents whose program is on PATH, in the studio's display order. */
@@ -144,21 +151,21 @@ export function installedAgents(pathValue: string | undefined = environment.PATH
 
 /**
  * Explains a failed run in actionable terms, or null when its output shows no known cause. The common case: OpenCode's
- * free-tier default model refuses headless runs, so the owner picks a usable model in the Agent sheet.
+ * free-tier default model refuses headless runs, so the owner picks another model.
  */
 export function runFailureHint(agent: RunAgent, output: string, model: string | undefined): string | null {
   if (/free tier|can only be used from within/i.test(output)) {
     const list = agent === "agy" ? "agy models" : agent === "opencode" ? "opencode models" : null;
     return (
       `the ${RUN_AGENT_LABEL[agent]} model${model ? ` ${model}` : ""} refused a headless run: free-tier models only work inside the agent's own app. ` +
-      `Set a usable model in the Agent sheet${list ? ` (see \`${list}\`)` : ""}.`
+      `Choose another model${list ? ` (see \`${list}\`)` : ""}.`
     );
   }
   if (/usage limit|rate limit|quota/i.test(output)) {
-    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or pick another agent in the Agent sheet.`;
+    return `${RUN_AGENT_LABEL[agent]} hit its account's usage limit. Wait for it to reset, or choose another maker.`;
   }
   if (/unauthorized|invalid api key|authentication|not logged in|no model|model not found/i.test(output)) {
-    return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or set a usable model in the Agent sheet.`;
+    return `this looks like a model or login problem with ${RUN_AGENT_LABEL[agent]}. Check that it is logged in, or choose another model.`;
   }
   return null;
 }

@@ -9,8 +9,7 @@ import { calculateDuckingVolume } from "../src/dl/audio/ducking";
 import { speechGain } from "../src/dl/audio/sectionMixer";
 import { soundtrackMixDefault } from "../src/dl/schema";
 import {
-  HOLD_SEC, VoiceActivityError, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags,
-  transitionVoiceState, voiceStateAt, type VoiceEvent, type VoiceState,
+  HOLD_SEC, activeRunsFromLevels, buildVoiceTimeline, speechWindowFlags, voiceContextAt,
 } from "../src/dl/audio/voiceActivity";
 import { compareStemFrames } from "./review/music";
 
@@ -19,30 +18,19 @@ function frames(...blocks: Array<[number, number]>): number[] {
   return blocks.flatMap(([count, db]) => Array<number>(count).fill(db));
 }
 
-test("voice activity transitions: every row of the table, and impossible events throw", () => {
-  const table: Array<[VoiceState, VoiceEvent, VoiceState]> = [
-    ["gap", "active", "speech"], ["gap", "quiet", "gap"],
-    ["speech", "active", "speech"], ["speech", "quiet", "pause"],
-    ["pause", "active", "speech"], ["pause", "quiet", "pause"], ["pause", "hold-expired", "gap"],
-  ];
-  for (const [from, event, to] of table) assert.equal(transitionVoiceState(from, event), to, `${from} + ${event}`);
-  assert.throws(() => transitionVoiceState("gap", "hold-expired"), VoiceActivityError);
-  assert.throws(() => transitionVoiceState("speech", "hold-expired"), /Impossible voice activity transition: "hold-expired" while in "speech"/);
-});
-
 test("voice timeline: a short silence is a pause inside one phrase, a long one is a gap between phrases", () => {
   const timeline = buildVoiceTimeline([
     { startSec: 1, endSec: 2 }, { startSec: 2.3, endSec: 3 }, { startSec: 4, endSec: 5 },
   ]);
   assert.deepEqual(timeline.phrases, [{ startSec: 1, endSec: 3 }, { startSec: 4, endSec: 5 }]);
   assert.deepEqual(timeline.segments.map((s) => s.state), ["speech", "pause", "speech", "speech"]);
-  assert.equal(voiceStateAt(timeline, 0.5), "gap", "lead-in");
-  assert.equal(voiceStateAt(timeline, 1.5), "speech");
-  assert.equal(voiceStateAt(timeline, 2), "speech", "a word edge is still speech");
-  assert.equal(voiceStateAt(timeline, 2.15), "pause");
-  assert.equal(voiceStateAt(timeline, 3.5), "gap", "a 1 s silence is a gap");
-  assert.equal(voiceStateAt(timeline, 4.5), "speech");
-  assert.equal(voiceStateAt(timeline, 9), "gap", "tail");
+  assert.equal(voiceContextAt(timeline, 0.5).state, "gap", "lead-in");
+  assert.equal(voiceContextAt(timeline, 1.5).state, "speech");
+  assert.equal(voiceContextAt(timeline, 2).state, "speech", "a word edge is still speech");
+  assert.equal(voiceContextAt(timeline, 2.15).state, "pause");
+  assert.equal(voiceContextAt(timeline, 3.5).state, "gap", "a 1 s silence is a gap");
+  assert.equal(voiceContextAt(timeline, 4.5).state, "speech");
+  assert.equal(voiceContextAt(timeline, 9).state, "gap", "tail");
   assert.deepEqual(buildVoiceTimeline([]).phrases, []);
   const exact = buildVoiceTimeline([{ startSec: 0, endSec: 1 }, { startSec: 1 + HOLD_SEC, endSec: 3 }]);
   assert.equal(exact.phrases.length, 2, "a silence of exactly the hold time is a gap");
@@ -98,7 +86,7 @@ test("checker flags every speech-overlapping window and the ducker follows the s
   flags.forEach((isSpeech, i) => {
     if (!isSpeech) return;
     for (const t of [i * 0.4 + 0.05, i * 0.4 + 0.2, i * 0.4 + 0.35]) {
-      const state = voiceStateAt(timeline, t);
+      const state = voiceContextAt(timeline, t).state;
       const volume = calculateDuckingVolume({
         frame: Math.round(t * 100), fps: 100, totalFrames: 100000, musicVolume: 1, speechIntervals: runs,
       });

@@ -11,6 +11,8 @@
 import { z } from "zod";
 import {
   captionPlacementByFormatSchema,
+  captionSizeSchema,
+  normalizedBoxSchema,
   nodeSchema,
   edgeSchema,
   themeSchema,
@@ -23,13 +25,12 @@ import {
   textPayloadSchema,
   imagePayloadSchema,
   subtitlePayloadSchema,
-  metaphorSchema,
   timelineLayerSchema,
 } from "./schema";
-import type { TextPayload, ImagePayload, SubtitlePayload } from "./schema";
+import type { ImagePayload, SubtitlePayload } from "./schema";
 
 export { textPayloadSchema, imagePayloadSchema, subtitlePayloadSchema };
-export type { TextPayload, ImagePayload, SubtitlePayload };
+export type { ImagePayload, SubtitlePayload };
 
 /** A user-created track. Pure ordering and display state: the film schema's timeline lane, defined once there. */
 export const layerSchema = timelineLayerSchema;
@@ -47,10 +48,8 @@ export const animationPayloadSchema = z.preprocess(dropLegacyBlocks, z.object({
   cameraAngle: cameraAngleSchema.optional(),
   drift: z.boolean().default(false),
   zoom: z.number().min(0.4).max(2.5).default(1),
-  speed: z.number().min(0.25).max(4).default(1).optional(),
   scriptText: z.string().optional(),
   visualDirection: z.string().optional(),
-  metaphor: metaphorSchema.optional(),
   blocks: z.array(blockSchema).max(12).default([]),
 }));
 
@@ -59,6 +58,9 @@ export const videoPayloadSchema = z.object({
   src: z.string().min(1),
   width: z.number().positive().optional(),
   height: z.number().positive().optional(),
+  fit: z.enum(["cover", "contain"]).optional(),
+  crop: normalizedBoxSchema.optional(),
+  frame: normalizedBoxSchema.optional(),
   fps: z.number().positive().optional(),
   speed: z.number().min(0.25).max(4).default(1).optional(),
 });
@@ -121,6 +123,7 @@ export type Clip = z.infer<typeof clipSchema>;
 
 /** Layered Film Schema */
 export const layeredFilmSchema = z.object({
+  captionSize: captionSizeSchema.optional(),
   captionPlacement: captionPlacementByFormatSchema.optional(),
   id: z.string().regex(/^[a-z0-9-]+$/),
   title: z.string().min(1),

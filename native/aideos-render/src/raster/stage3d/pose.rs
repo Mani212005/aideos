@@ -121,6 +121,20 @@ pub fn normal_matrix(m: &Matrix) -> Option<[[f64; 3]; 3]> {
     ])
 }
 
+/// The normal of vertex `i` (three floats per vertex in `normals`) through the normal matrix `nm`, not normalized.
+pub fn transform_normal(nm: &[[f64; 3]; 3], normals: &[f32], i: usize) -> [f64; 3] {
+    let n = [
+        f64::from(normals[i * 3]),
+        f64::from(normals[i * 3 + 1]),
+        f64::from(normals[i * 3 + 2]),
+    ];
+    [
+        nm[0][0] * n[0] + nm[0][1] * n[1] + nm[0][2] * n[2],
+        nm[1][0] * n[0] + nm[1][1] * n[1] + nm[1][2] * n[2],
+        nm[2][0] * n[0] + nm[2][1] * n[1] + nm[2][2] * n[2],
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

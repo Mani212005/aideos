@@ -1,0 +1,69 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "exclude": ["binaries"],
+  "ignore": [
+    "src/dl/activeFilm.ts",
+    "src/dl/films/**",
+    "src/dl/scene/assets/svgSources.generated.ts",
+    "videos/**",
+    "public/**",
+    "native/**"
+  ],
+  "workspaces": {
+    ".": {
+      "eslint": { "config": ["config/eslint.config.mjs"] },
+      "ignoreDependencies": ["git-cliff"],
+      "entry": [
+        "backend/cli.ts",
+        "backend/sceneKit/reviewFrames.ts",
+        "backend/testSupport/bunTestEnv.ts",
+        "backend/eval/*.ts",
+        "backend/kokoroWorker.mjs",
+        "backend/filmCheck/worker.ts",
+        "backend/blocking/page.ts",
+        "backend/cinema/craft/math3d.ts",
+        "backend/scene/buildSvgSources.ts",
+        "backend/testSupport/fixtureVideosDir.ts",
+        "backend/testSupport/fakeKokoroPreload.mjs",
+        "backend/testSupport/fakeKokoroModel.mjs",
+        "backend/testSupport/fakeVcdPreload.ts",
+        "backend/testSupport/fakeGoogle.ts",
+        "backend/**/*.cards.ts",
+        "src/**/*.cards.ts",
+        "backend/**/*.test.ts",
+        "backend/journeys/**/*.journey.ts",
+        "backend/live/**/*.live.ts",
+        "scripts/**/*.{ts,mjs,cjs}",
+        "deploy/cloudflare/worker.ts",
+        "config/eslint.config.mjs",
+        "backend/testSupport/fixtures/stillTalking/{buildFilm,produceVoiceover,writeAssets}.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,js,mjs,cjs}",
+        "backend/**/*.{ts,tsx,js,mjs,cjs}",
+        "scripts/**/*.{ts,tsx,js,mjs,cjs}",
+        "deploy/cloudflare/**/*.{ts,tsx,js,mjs,cjs}"
+      ]
+    },
+    "editor": {
+      "entry": [
+        "src/main.tsx",
+        "journeys/player.tsx",
+        "vite.config.ts",
+        "vite.front.config.ts",
+        "front/src/opening.js",
+        "postcss.config.js",
+        "tailwind.config.js"
+      ],
+      "project": [
+        "front/src/**/*.js",
+        "src/**/*.{ts,tsx,js,jsx}",
+        "journeys/**/*.{ts,tsx}",
+        "vite.config.ts",
+        "postcss.config.js",
+        "tailwind.config.js"
+      ],
+      "ignore": ["dist/**", "front/dist/**"]
+    }
+  }
+}

@@ -6,7 +6,7 @@
  * voiceover regression tests can assert on sample counts and boundary amplitudes directly,
  * which is the only way to prove there is no click, gap or drift at a stitch point.
  * Inputs and outputs: raw Float32 PCM samples and WAV buffers -> trimmed, re-paced, normalized, concatenated audio samples and WAV files.
- * Used by: backend/audio.ts, backend/tts.ts, backend/pipeline/design.ts, editor/vite.config.ts; TimedWord by the design compile, review, reel cut and end card modules.
+ * Used by: backend/audio.ts, backend/tts.ts, backend/pipeline/design.ts, backend/server/routes/voiceover.ts; TimedWord by the design compile, review, reel cut and end card modules.
  */
 
 import { HOUSE_PACE } from "../src/dl/pacingProfile";
@@ -60,20 +60,12 @@ export interface TimedWord {
 /** A word as distributeWordTimings produces it: it always carries its punctuated spelling. */
 export type PunctuatedWord = Required<TimedWord>;
 
-/** One stretch of the transcript a narration segment speaks. */
-export interface UtteranceInfo {
-  start: number;
-  end: number;
-  transcript: string;
-}
-
 /** A narration segment as narration.json records it, with word timings relative to the segment start. */
 export interface SegmentAudioInfo {
   text: string;
   duration: number;
   startOffset: number;
   words: TimedWord[];
-  utterances: UtteranceInfo[];
 }
 
 /**
@@ -358,6 +350,33 @@ export function deriveShotDurations(segments: AssembledSegment[], totalSec: numb
 }
 
 /**
+ * Gives every line whose scene would come out shorter than `minSec` just enough silence after it to reach that length, so no scene is too short and lines, scenes, words and captions stay one to one.
+ * A scene runs from the start of its line to the start of the next one (the last one to the end of the audio), and one millisecond more than `minSec` is
+ * asked for so that rounding the scene lengths to the millisecond can never take one below the minimum. When no scene is short the audio is returned as it is.
+ */
+export function padShortScenes(audio: AssembledAudio, minSec: number): AssembledAudio {
+  const { samples, sampleRate, segments } = audio;
+  const wanted = Math.ceil((minSec + 0.001) * sampleRate);
+  const extra = segments.map((segment, i) => Math.max(0, wanted - ((segments[i + 1]?.startSample ?? samples.length) - segment.startSample)));
+  if (extra.every((silence) => silence === 0)) return audio;
+  const padded = new Float32Array(samples.length + extra.reduce((sum, silence) => sum + silence, 0));
+  let shift = 0;
+  const moved = segments.map((segment, i) => {
+    const end = segments[i + 1]?.startSample ?? samples.length;
+    padded.set(samples.subarray(segment.startSample, end), segment.startSample + shift);
+    const by = shift;
+    shift += extra[i];
+    return {
+      ...segment,
+      startSample: segment.startSample + by,
+      startSec: (segment.startSample + by) / sampleRate,
+      ...(segment.chunks ? { chunks: segment.chunks.map((chunk) => ({ ...chunk, startSample: chunk.startSample + by, startSec: (chunk.startSample + by) / sampleRate })) } : {}),
+    };
+  });
+  return { samples: padded, sampleRate, segments: moved, totalSec: padded.length / sampleRate };
+}
+
+/**
  * Rounds shot durations to whole milliseconds without letting the rounding accumulate.
  *
  * Rounding each duration on its own adds up to half a millisecond of error per shot, so a film of
@@ -471,7 +490,6 @@ export function narrationWordTimings(segments: AssembledSegment[]): { words: Pun
       duration: seg.durationSec,
       startOffset: seg.startSec,
       words: relativeWords,
-      utterances: [{ start: 0, end: seg.durationSec, transcript: seg.text }],
     };
   });
   return { words, segments: records };

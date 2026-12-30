@@ -10,11 +10,7 @@ import { FILM_ID } from "../pipeline/filmStore";
 import { sceneHash } from "../blocking/hash";
 import { renderBlockingScene } from "../blocking/render";
 import { BLOCKING_LIMITS, BLOCKING_SCHEMA_ID, formatBlockingIssues, parseBlockingScene } from "../blocking/schema";
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
-}
+import { reply } from "./reply";
 
 /** What the scene looks like, written once for both tool descriptions. */
 const SCENE_HELP =
@@ -36,8 +32,8 @@ export function registerBlockingTools(server: McpServer): void {
     },
     async ({ scene }) => {
       const parsed = parseBlockingScene(scene);
-      if (!parsed.ok) return text(`FAIL\n${formatBlockingIssues(parsed.issues)}`, true);
-      return text(`PASS ${parsed.scene.name} (scene hash ${sceneHash(parsed.scene)}, ${parsed.scene.shots.length} shot(s))`);
+      if (!parsed.ok) return reply(`FAIL\n${formatBlockingIssues(parsed.issues)}`, true);
+      return reply(`PASS ${parsed.scene.name} (scene hash ${sceneHash(parsed.scene)}, ${parsed.scene.shots.length} shot(s))`);
     },
   );
 
@@ -57,23 +53,19 @@ export function registerBlockingTools(server: McpServer): void {
       },
     },
     async ({ filmId, scene }) => {
-      if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      try {
-        const result = await renderBlockingScene(scene, { film: filmId });
-        return text(JSON.stringify({
-          film: result.film,
-          dir: result.dir,
-          sceneHash: result.sceneHash,
-          outputHash: result.outputHash,
-          manifestFile: result.manifestFile,
-          references: result.references,
-          sequenceFrameCount: result.sequenceFrameCount,
-          cast: result.manifest.cast,
-          next: "Give each reference frame to your own image tool as the composition guide for that shot's start frame; the cast colours say which figure is who.",
-        }, null, 2));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
+      const result = await renderBlockingScene(scene, { film: filmId });
+      return reply(JSON.stringify({
+        film: result.film,
+        dir: result.dir,
+        sceneHash: result.sceneHash,
+        outputHash: result.outputHash,
+        manifestFile: result.manifestFile,
+        references: result.references,
+        sequenceFrameCount: result.sequenceFrameCount,
+        cast: result.manifest.cast,
+        next: "Give each reference frame to your own image tool as the composition guide for that shot's start frame; the cast colours say which figure is who.",
+      }, null, 2));
     },
   );
 }

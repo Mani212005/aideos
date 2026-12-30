@@ -4,15 +4,13 @@
  * Used by: backend/beatTiming/apply.ts.
  */
 
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
+import { writeJsonAtomic } from "../fsAtomic";
 import { getAudioItemCachePath, verifyAudioItem } from "./library";
+import { decodeMono } from "./musicProfile";
 import type { AudioItem } from "./schema";
-
-const execute = promisify(execFile);
 
 /** Sample rate the track is analysed at. */
 export const BEAT_SAMPLE_RATE = 22050;
@@ -42,10 +40,6 @@ const HEARD_BEATS = 8;
 export interface TrackBeat {
   bpm: number;
   firstBeatSec: number;
-  /** How far the regular hits stand out from the rest of the track, in standard deviations. */
-  strength: number;
-  /** Share of the track (in 12 s stretches with clear hits) that keeps to the same time. */
-  agreement: number;
   /** Where the beat can be heard, in source seconds. Quiet openings, breaks and endings keep the time without playing it. */
   heard: Array<[from: number, to: number]>;
 }
@@ -54,7 +48,7 @@ const beatFileSchema = z.strictObject({
   schema: z.literal("aideos.track-beat/1"),
   item: z.string(),
   sha256: z.string(),
-  beat: z.strictObject({ bpm: z.number().positive(), firstBeatSec: z.number().nonnegative(), strength: z.number(), agreement: z.number(), heard: z.array(z.tuple([z.number(), z.number()])) }).nullable(),
+  beat: z.strictObject({ bpm: z.number().positive(), firstBeatSec: z.number().nonnegative(), heard: z.array(z.tuple([z.number(), z.number()])) }).nullable(),
 });
 
 // Replaces a complex signal (length a power of two) with its Fourier transform, in place.
@@ -228,7 +222,6 @@ function heardSpans(curves: { whole: Float64Array; bass: Float64Array }, periodS
   return spans;
 }
 
-// Returns the middle value of a list.
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
@@ -277,19 +270,8 @@ export function findBeat(samples: Float32Array): TrackBeat | null {
   return {
     bpm: Number(bpm.toFixed(3)),
     firstBeatSec: Number(first.toFixed(4)),
-    strength: Number(any.score.toFixed(2)),
-    agreement: Number(agreement.toFixed(2)),
     heard,
   };
-}
-
-// Decodes a music file to mono samples at the analysis rate.
-async function decode(file: string): Promise<Float32Array> {
-  const { stdout } = await execute("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(BEAT_SAMPLE_RATE), "-f", "f32le", "-"],
-    { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
-  const samples = new Float32Array(Math.floor(stdout.length / 4));
-  for (let i = 0; i < samples.length; i++) samples[i] = stdout.readFloatLE(i * 4);
-  return samples;
 }
 
 /** Returns where the beat of a cached track is kept: beside the track itself. */
@@ -298,10 +280,10 @@ export function beatFilePath(item: Pick<AudioItem, "id" | "url" | "archivePath">
 }
 
 /** Returns the steady beat of a cached track (null when it has none), finding it once and keeping it beside the track. */
-export async function trackBeat(item: AudioItem, options: { force?: boolean } = {}): Promise<TrackBeat | null> {
+export async function trackBeat(item: AudioItem): Promise<TrackBeat | null> {
   if (item.kind !== "music") throw new Error(`${item.id} is a sound effect, not music`);
   const file = beatFilePath(item);
-  if (!options.force && fs.existsSync(file)) {
+  if (fs.existsSync(file)) {
     // A record of other bytes, or one a newer version wrote, is simply worked out again.
     try {
       const kept = beatFileSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -310,9 +292,7 @@ export async function trackBeat(item: AudioItem, options: { force?: boolean } = 
   }
   const cached = verifyAudioItem(item);
   if (cached.status !== "valid") throw new Error(`${item.id} is not in the audio cache; run "aideos audio fetch --item ${item.id}"`);
-  const beat = findBeat(await decode(getAudioItemCachePath(item)));
-  const staged = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staged, `${JSON.stringify({ schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat }, null, 2)}\n`);
-  fs.renameSync(staged, file);
+  const beat = findBeat(await decodeMono(getAudioItemCachePath(item), BEAT_SAMPLE_RATE));
+  writeJsonAtomic(file, { schema: "aideos.track-beat/1", item: item.id, sha256: item.sha256, beat });
   return beat;
 }

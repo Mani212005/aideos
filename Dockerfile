@@ -1,4 +1,4 @@
-# File Description: Container for the hosted studio API and renderer, with ffmpeg, the native renderer (`aideos-render`), which draws the Studio preview and the exports, and Chromium for the headless-Chrome stills (`backend/scene/renderStill.ts`, found at /usr/bin/chromium).
+# File Description: Container for the hosted studio API and renderer, with ffmpeg, the native renderer (`aideos-render`), which draws the Studio preview and the exports, and Chromium for headless-Chrome browser tooling (found at /usr/bin/chromium).
 # Inputs and outputs: repository source -> image that serves the editor and its API on port 8080.
 # Used by: render.yaml (Render web service).
 
@@ -21,16 +21,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-color-emoji \
     fonts-ipafont-gothic \
     fonts-wqy-zenhei \
-    libnss3 \
-    libatk1.0-0 \
-    libatk-bridge2.0-0 \
-    libcups2 \
-    libdrm2 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxrandr2 \
-    libgbm1 \
-    libasound2 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

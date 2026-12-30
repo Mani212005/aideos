@@ -1,5 +1,7 @@
 /**
  * File Description: The one runner for blocking child processes (execFileSync and spawnSync) that gives every call a time limit. A call that sets its own `timeout` keeps it; any other call gets a default picked by the program: a short limit for quick tools (ffprobe, git, lsof, ps, unzip, open, osascript) and a long ceiling for heavy media and analysis work. A hung child is killed with SIGKILL, so a stalled tool can never freeze a render, a review or the Studio server.
+ * Also sleeps the calling thread for a few milliseconds, answers whether a process id is still alive (signal 0), for the run and lock files that record one, and quotes a value for a
+ * POSIX shell.
  * Inputs and outputs: a program, its arguments and the usual node child_process options -> the same result node gives (stdout text or Buffer for execFileSyncBounded, a SpawnSyncReturns for spawnSyncBounded), or a failure once the time limit passes.
  * Used by: backend/ (render, audio, review, study, media, allCheck, sceneKit and other tool callers), scripts/, backend/server/routes/media.ts.
  */
@@ -69,4 +71,24 @@ export function spawnSyncBounded(file: string, args: readonly string[], options:
 export function spawnSyncBounded(file: string, args?: readonly string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer>;
 export function spawnSyncBounded(file: string, args?: readonly string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer> {
   return spawnSync(file, args, withDeadline(file, options));
+}
+
+/** Blocks the calling thread for the given number of milliseconds without spinning the CPU. */
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// True when a process with this id is alive (a permission error still means it exists).
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// Quotes an arbitrary value (a path, an argument) for a POSIX shell, single-quoted.
+export function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }

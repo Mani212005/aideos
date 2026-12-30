@@ -399,9 +399,10 @@ export interface CameraAnalysis {
   moves: MoveRecord[];
 }
 
-// Builds the camera metrics from the two methods' speed series; `minPairs` pairs must be measured by each method.
-export function analyzeCamera(seriesA: SpeedSeries, seriesB: SpeedSeries, fps: number, minPairs = 10): CameraAnalysis {
+// Builds the camera metrics from the two methods' speed series; STUDY.camera.minPairs pairs must be measured by each method.
+export function analyzeCamera(seriesA: SpeedSeries, seriesB: SpeedSeries, fps: number): CameraAnalysis {
   const tol = STUDY.camera.tolerance;
+  const minPairs = STUDY.camera.minPairs;
   const a = summarizeMoves(seriesA, fps);
   const b = summarizeMoves(seriesB, fps);
   const nameA = `tile Lucas-Kanade, ${STUDY.camera.tiles.cols}x${STUDY.camera.tiles.rows} tiles, bottom ${Math.round(STUDY.camera.tiles.maskBottomShare * 100)}% masked, robust similarity fit`;

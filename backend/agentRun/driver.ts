@@ -1,28 +1,25 @@
 /**
  * File Description: The seam between the studio's agent runner and the way one coding agent is driven. The runner owns the
- * queue, the scratch folder, the task states and the trace; a driver owns one agent process and what is said to it. Today a
- * driver is the one-shot headless command (Claude, Codex, OpenCode) or the ACP driver (Antigravity). Sign-in probes and model
- * lists join this interface with the Agent sheet work.
+ * queue, the scratch folder, the task states and the trace; a driver owns one agent process and what is said to it. The
+ * drivers are the one-shot headless command (oneShotDriver.ts), the chat drivers for Claude and Codex (claudeChatDriver.ts,
+ * codexChatDriver.ts) and the ACP driver (acpDriver.ts: Antigravity, OpenCode).
  * Inputs and outputs: a prompt, the studio MCP url, a scratch folder, an environment and an abort signal -> streamed run
  * events and one outcome.
  * Used by: backend/agentRun/runner.ts, backend/agentRun/oneShotDriver.ts, backend/agentRun/claudeChatDriver.ts, backend/agentRun/acpDriver.ts.
  */
 
+import type { RunStop } from "./connectionTypes";
 import type { RunAgent } from "./agents";
 import type { ClaudeAuthMode } from "./connectionTypes";
 
 /** Something the agent did while it ran, in the terms the studio shows. */
 export type RunEvent =
   | { type: "text"; text: string }
-  | { type: "thought"; text: string }
   | { type: "tool"; id: string; title: string; status: "pending" | "in_progress" | "completed" | "failed"; input?: Record<string, unknown> }
   | { type: "blocked"; title: string }
   | { type: "note"; text: string }
   /** The id the agent gives this conversation, so a later message can continue it. */
   | { type: "session"; id: string };
-
-/** Why a run ended. */
-export type RunStop = "end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests" | "error" | "needs_sign_in" | "timeout";
 
 /** How a run ended. */
 export interface RunOutcome {
@@ -36,6 +33,8 @@ export interface RunOutcome {
   errorText?: string;
   /** What to do about it, when the driver knows (a sign-in command, a version to install). */
   hint?: string;
+  /** The saved conversation is gone. A fresh turn needs the previous messages. */
+  sessionLost?: boolean;
 }
 
 /** What one run needs. */

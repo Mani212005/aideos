@@ -36,6 +36,8 @@ export const claudeChatDriver: AgentDriver = {
     command.env = { ...command.env, MAX_MCP_OUTPUT_TOKENS: TOOL_ANSWER_TOKENS, MCP_TOOL_TIMEOUT: TOOL_TIMEOUT_MS };
 
     let final: StreamLine | undefined;
+    // What Claude prints beside its stream, such as why it cannot start.
+    const plain: string[] = [];
     const titles = new Map<string, string>();
     // Reports what one line of the stream says; a line that is not JSON is not part of the stream.
     const read = (line: string): void => {
@@ -43,6 +45,7 @@ export const claudeChatDriver: AgentDriver = {
       try {
         said = JSON.parse(line) as StreamLine;
       } catch {
+        if (line.trim()) plain.push(line);
         return;
       }
       if (said.type === "system" && said.subtype === "init" && said.session_id) onEvent({ type: "session", id: said.session_id });
@@ -62,8 +65,11 @@ export const claudeChatDriver: AgentDriver = {
 
     const cancelled = signal.aborted;
     const ok = ran.code === 0 && final?.is_error !== true && !cancelled;
+    // Without an answer only plain words count, never the lines of the stream. The last line of a run that took too long says so.
+    const instead = [...plain, ran.timedOut ? ran.output.split("\n").pop() : ran.stderr.trim()].filter(Boolean).join("\n");
     const errorText = ok || cancelled ? undefined : final?.is_error ? (final.result ?? ran.stderr) : ran.stderr;
-    return { ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : ran.output), ...(errorText ? { errorText } : {}) };
+    const lost = session && errorText && /no conversation found/i.test(errorText);
+    return { ...(lost ? { sessionLost: true } : {}), ok, stop: cancelled ? "cancelled" : ran.timedOut ? "timeout" : ok ? "end_turn" : "error", exitCode: ran.code, output: final?.result ?? (ok ? "" : instead), ...(errorText ? { errorText } : {}) };
   },
 };
 

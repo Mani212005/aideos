@@ -16,8 +16,8 @@ export const MAX_COMMENT_TEXT = 2_000;
 /** The most comments one message carries, so the agent can look at the picture of each. */
 export const MAX_COMMENTS_SENT = 20;
 
-/** Where in the picture a comment is, in shares of its width and height, so it holds at every size. More kinds, such as an area, stand beside the point. */
-export type CommentSpot = { kind: "point"; x: number; y: number };
+/** Where in the picture a comment is, in shares of its width and height, so it holds at every size; "whole" is about the whole picture. */
+export type CommentSpot = { kind: "point"; x: number; y: number } | { kind: "whole" };
 
 /** One comment of the owner on the film. */
 export interface FilmComment {
@@ -27,6 +27,8 @@ export interface FilmComment {
   at: string;
   text: string;
   atSec: number;
+  /** Where the marked part of the film ends; missing for a comment on one moment. */
+  toSec?: number;
   format: "long" | "reel";
   spot: CommentSpot;
   /** The scene it was placed in, as counted then, and the second inside that scene. */
@@ -42,7 +44,7 @@ export interface FilmComment {
 }
 
 /** A comment as a message carries it: a copy, so a later edit does not change what was asked. */
-export type SentComment = Pick<FilmComment, "id" | "number" | "text" | "atSec" | "format" | "spot" | "scene" | "picture" | "filmChanged">;
+export type SentComment = Pick<FilmComment, "id" | "number" | "text" | "atSec" | "toSec" | "format" | "spot" | "scene" | "picture" | "filmChanged">;
 
 /** Where the owner was in the film when they wrote. */
 export interface ChatMoment {
@@ -112,7 +114,11 @@ export interface ChatMessage {
   id: string;
   at: string;
   text: string;
+  /** The piece of the team's work that wrote this message; without it the owner did. */
+  team?: string;
   moment?: ChatMoment;
+  /** What the owner wrote beside the comments of this message; its text holds it too. */
+  words?: string;
   /** The comments on the film this message carries; its text lists them too. */
   comments?: SentComment[];
   /** The numbers of the comments the agent says it carried out. Only its word: a comment is done only when the film changed at its moment too. */
@@ -129,6 +135,8 @@ export interface ChatMessage {
   answer?: string;
   /** Answers the agent offers to its own question, shown as buttons. */
   choices?: string[];
+  /** The parts of the film where its change met an edit of the owner, who was asked which version they want. */
+  clashes?: string[];
   change?: ChatChange;
   spoken?: SpokenProposal;
   /** Why it failed, and what to do about it. */

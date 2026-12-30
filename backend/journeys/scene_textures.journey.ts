@@ -1,5 +1,5 @@
 /**
- * File Description: Checks native selection and the native goldens of 2D scenes on textured themes (frozen from the last Remotion parity run, where every frame met the 0.995 SSIM stage bar of the native parity reports). Two SVG scenes exercise the inset counter and end card. Two captioned raster scenes hold the ground, exposed canvas and Reel caption card on light and dark themes, and a Reel frame with captions off must fail against its captioned golden.
+ * File Description: Checks native selection and the native goldens of 2D scenes on textured themes: paper-white and charcoal scenes carry real paper grain at the base of the overlay (so both the scene and exposed canvas have paper tooth, while blueprint stays without a grid over the scene). Two SVG scenes exercise the inset counter and end card. Two captioned raster scenes hold the ground, exposed grained canvas and Reel caption card on light and dark themes, and a Reel frame with captions off must fail against its captioned golden.
  * Inputs and outputs: scene-paper-white and scene-blueprint fixture packages, synthetic landscape rasters, the release binary and the committed goldens in backend/journeys/goldens/scene-textures/ -> every sampled frame matches its golden at the strict golden tolerance, with the frames and goldens saved under .ci-artifacts/ on failure.
  * Used by: npm run test:journeys and the CI journeys job (which builds the binary first). Skips when the binary is not built unless CI or AIDEOS_NATIVE_TESTS_REQUIRED=1.
  */
@@ -12,11 +12,12 @@ import { boxAverage, nativeJourneyProblem, nativeJourneysRequired, renderNativeF
 import { TOLERANCE, assertNativePrepares, goldenFile, matchNativeGolden } from "./nativeGoldens";
 import { readFilm } from "../pipeline/filmStore";
 import { writeFixtureFilm as writeFilm } from "../testSupport/writeFixtureFilm";
-import { encodePng, sha256Hex } from "../pictures/png";
+import { encodePng } from "../pictures/png";
 import { paint } from "../testSupport/pictureFixtures";
 import { resolvePackageDir } from "../videoPackageLoader";
 import type { Film } from "../../src/dl/schema";
 import { BACKGROUND_THEMES } from "../../src/dl/tokens";
+import { sha256Hex } from "../sha256";
 import type { NativeFormat } from "../renderIr/emit";
 
 /** The SVG fixture frames cover the rack, the inset counter and the end card. */
@@ -75,25 +76,55 @@ function rasterFixture(base: Film, theme: RasterTheme): Film {
   });
 }
 
-/** Checks that both the authored ground and the exposed theme canvas are visible within the crop. */
+/** Parses a #rrggbb hex string into [r, g, b]. */
+function hexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace(/^#/, "");
+  return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
+}
+
+/** Checks that both the authored ground and the exposed theme canvas are visible within the crop and carry real paper grain. */
 function checkRasterEdge(file: string, format: NativeFormat, theme: RasterTheme): void {
   const rgb = decodeFrame(file);
   const probes = RASTER_PROBES[format];
-  // Reads a single RGB pixel as hex.
-  const pixelAt = ([x, y]: readonly [number, number]) => {
-    const offset = (y * rgb.width + x) * 3;
-    return rgb.data.subarray(offset, offset + 3).toString("hex");
+  const patchStats = ([cx, cy]: readonly [number, number], halfW: number, halfH: number) => {
+    const x0 = Math.max(0, cx - halfW);
+    const y0 = Math.max(0, cy - halfH);
+    const x1 = Math.min(rgb.width - 1, cx + halfW);
+    const y1 = Math.min(rgb.height - 1, cy + halfH);
+    let r = 0, g = 0, b = 0, count = 0, diffSum = 0, diffCount = 0;
+    const distinct = new Set<number>();
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const o = (y * rgb.width + x) * 3;
+        const pr = rgb.data[o], pg = rgb.data[o + 1], pb = rgb.data[o + 2];
+        r += pr; g += pg; b += pb; count++;
+        distinct.add((pr << 16) | (pg << 8) | pb);
+        if (x < x1) {
+          const n = o + 3;
+          diffSum += (Math.abs(pr - rgb.data[n]) + Math.abs(pg - rgb.data[n + 1]) + Math.abs(pb - rgb.data[n + 2])) / 3;
+          diffCount++;
+        }
+      }
+    }
+    return { mean: [r / count, g / count, b / count] as const, distinct: distinct.size, neighborDiff: diffSum / Math.max(1, diffCount) };
   };
-  const canvas = BACKGROUND_THEMES[theme].canvas.slice(1).toLowerCase();
-  assert.equal(pixelAt(probes.canvas), canvas, `${path.basename(file)} exposes the plain ${theme} canvas`);
-  const plate = Buffer.from(RASTER_COLORS[theme]).toString("hex");
-  assert.equal(pixelAt(probes.plate), plate, `${path.basename(file)} shows the authored raster inside the crop`);
+  const canvasStats = patchStats(probes.canvas, 16, 20);
+  const wantCanvas = hexRgb(BACKGROUND_THEMES[theme].canvas);
+  for (let c = 0; c < 3; c++) {
+    assert.ok(Math.abs(canvasStats.mean[c] - wantCanvas[c]) <= 12, `${path.basename(file)} exposed ${theme} canvas channel ${c}: got ${canvasStats.mean[c].toFixed(1)}, want ~${wantCanvas[c]}`);
+  }
+  assert.ok(canvasStats.distinct >= 8 && canvasStats.neighborDiff >= 0.4, `${path.basename(file)} exposed ${theme} canvas carries real paper grain (distinct=${canvasStats.distinct}, neighborDiff=${canvasStats.neighborDiff.toFixed(2)})`);
+  const plateStats = patchStats(probes.plate, 16, 20);
+  const wantPlate = RASTER_COLORS[theme];
+  for (let c = 0; c < 3; c++) {
+    assert.ok(Math.abs(plateStats.mean[c] - wantPlate[c]) <= 12, `${path.basename(file)} authored raster channel ${c}: got ${plateStats.mean[c].toFixed(1)}, want ~${wantPlate[c]}`);
+  }
 }
 
 const problem = nativeJourneyProblem();
 const skip = problem && !nativeJourneysRequired() ? problem : false;
 
-journey("scene textures: vector scene films on the textured paper-white and blueprint themes are drawn natively without a texture underlay, as Chrome draws them, and match their native goldens at every measured frame", async (ctx) => {
+journey("scene textures: vector and raster scene films on paper-white and charcoal carry real paper grain (and blueprint stays grid-free) and match their native goldens at every measured frame", async (ctx) => {
   if (skip) return;
   const changed: string[] = [];
   const paper = readFilm("scene-paper-white");

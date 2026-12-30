@@ -177,9 +177,8 @@ fn render_gpu(
     format: Format,
     frame: u32,
 ) -> Result<aideos_render::RenderedFrame, String> {
-    let mut gpu = aideos_render::gpu::GpuContext::new().map_err(|e| e.to_string())?;
+    let mut gpu = aideos_render::gpu::GpuContext::new()?;
     gpu.render_frame(renderer, format, frame)
-        .map_err(|e| e.to_string())
 }
 
 /// Refuses `--gpu` in a build without the GPU path.
@@ -430,25 +429,5 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    let args = match parse_args(raw) {
-        Ok(a) => a,
-        Err(message) => {
-            if message.is_empty() {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            eprintln!("aideos-render: {message}\n\n{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
-    match run(args) {
-        Ok(line) => {
-            println!("{line}");
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("aideos-render: {message}");
-            ExitCode::from(1)
-        }
-    }
+    finish(parse_args(raw).map(run))
 }

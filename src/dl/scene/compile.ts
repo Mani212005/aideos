@@ -4,7 +4,7 @@
  * layering (D5), and camera tracks into dense execution data. The legacy 2D actors and SVG sub-group rotation are retired
  * (the scene schema refuses both).
  * Inputs and outputs: raw Scene data and animation tracks -> compiled dense per-frame animation state.
- * Used by: backend/renderIr/emit.ts, backend/scene/renderStill.ts, backend/stageTimeline.ts, backend/designCheck, backend/deliveryGround.ts, backend/scene/compile.test.ts.
+ * Used by: backend/renderIr/emitStageArt.ts, backend/stageTimeline.ts, backend/designCheck, backend/deliveryGround.ts, backend/scene/compile.test.ts.
  */
 
 import { DEFAULT_FPS } from "../defaults";
@@ -12,9 +12,10 @@ import { DEFAULT_FPS } from "../defaults";
 import type { Scene, EnvironmentAsset, RasterSource, SchemaVersion } from "./types";
 import type { SvgElementState } from "./svgAnimation";
 import { compileSvgTimeline } from "./svgAnimation";
-import { compileCameraTrack, type CompiledCameraState } from "./cameraTrack";
+import { compileCameraTrack } from "./cameraTrack";
+import type { StageCameraPose } from "./projection";
 import { validateScene } from "./validateScene";
-import { evaluateCatmullRomSpline } from "../motion/spline";
+import { evaluateCatmullRomSpline, paddedKnots } from "../motion/spline";
 import { rasterElementIds } from "./raster";
 
 export interface CompiledEntityTransform {
@@ -40,7 +41,7 @@ export interface CompiledEntity {
 
 export interface CompiledFrame {
   frame: number;
-  camera?: CompiledCameraState;
+  camera?: StageCameraPose;
   entities: CompiledEntity[]; // sorted ascending by resolvedLayer
 }
 
@@ -80,7 +81,6 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
   const pinnedClock = typeof options.clockMs === "number";
   const startTime = pinnedClock ? options.clockMs! : Date.now();
 
-  // Semantic Validation
   const validation = validateScene(scene);
   if (!validation.isValid) {
     const errMessages = validation.errors.map((e) => `[Rule ${e.rule}] ${e.message}`).join("; ");
@@ -112,14 +112,7 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
       if (!tr || !tr.keyframes || tr.keyframes.length === 0) {
         return new Array(totalFrames).fill(defaultVal);
       }
-      const splineKnots = tr.keyframes.map((k) => ({
-        t: totalFrames > 1 ? k.frame / (totalFrames - 1) : 0,
-        val: k.value,
-      }));
-      if (splineKnots[0].t > 0) splineKnots.unshift({ t: 0, val: splineKnots[0].val });
-      if (splineKnots[splineKnots.length - 1].t < 1) {
-        splineKnots.push({ t: 1, val: splineKnots[splineKnots.length - 1].val });
-      }
+      const splineKnots = paddedKnots(tr.keyframes, totalFrames, (k) => k.value);
       const res = new Array<number>(totalFrames);
       for (let f = 0; f < totalFrames; f++) {
         const normT = totalFrames > 1 ? f / (totalFrames - 1) : 0;
@@ -167,18 +160,18 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
   for (let f = 0; f < totalFrames; f++) {
     const entitiesAtFrame: CompiledEntity[] = [];
 
-    // Background
-    if (scene.background) {
-      const ac = assetCurves.get(scene.background.assetId)!;
+    // The background, then the props (the stable layer sort keeps this order on ties).
+    for (const asset of allAssets) {
+      const ac = assetCurves.get(asset.assetId)!;
       const posY = ac.y[f];
-      const hasExplicit = scene.background.layer !== undefined;
-      const resolvedLayer = hasExplicit ? scene.background.layer! : Math.round(posY);
+      const hasExplicit = asset.layer !== undefined;
+      const resolvedLayer = hasExplicit ? asset.layer! : Math.round(posY);
 
       entitiesAtFrame.push({
-        entityId: scene.background.assetId,
-        kind: "background",
-        svgSource: scene.background.svgSource,
-        ...(scene.background.raster ? { raster: scene.background.raster } : {}),
+        entityId: asset.assetId,
+        kind: asset === scene.background ? "background" : "prop",
+        svgSource: asset.svgSource,
+        ...(asset.raster ? { raster: asset.raster } : {}),
         resolvedLayer,
         layerSource: hasExplicit ? "explicit" : "derived",
         transform: {
@@ -188,35 +181,8 @@ export function compileScene(scene: Scene, options: CompileOptions = {}): Compil
           rotation: ac.rotation[f],
           opacity: ac.opacity[f],
         },
-        elementStates: assetElementStates.get(scene.background.assetId)?.[f],
+        elementStates: assetElementStates.get(asset.assetId)?.[f],
       });
-    }
-
-    // Props
-    if (scene.props) {
-      for (const prop of scene.props) {
-        const ac = assetCurves.get(prop.assetId)!;
-        const posY = ac.y[f];
-        const hasExplicit = prop.layer !== undefined;
-        const resolvedLayer = hasExplicit ? prop.layer! : Math.round(posY);
-
-        entitiesAtFrame.push({
-          entityId: prop.assetId,
-          kind: "prop",
-          svgSource: prop.svgSource,
-          ...(prop.raster ? { raster: prop.raster } : {}),
-          resolvedLayer,
-          layerSource: hasExplicit ? "explicit" : "derived",
-          transform: {
-            x: ac.x[f],
-            y: posY,
-            scale: ac.scale[f],
-            rotation: ac.rotation[f],
-            opacity: ac.opacity[f],
-          },
-          elementStates: assetElementStates.get(prop.assetId)?.[f],
-        });
-      }
     }
 
     // Sort ascending by resolvedLayer (stable tie-breaking)

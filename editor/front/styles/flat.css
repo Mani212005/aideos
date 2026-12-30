@@ -5,7 +5,7 @@
 */
 
 .flat {
-  background: #101a4a;
+  background: var(--brand-ink);
 }
 .flat body {
   background: url('../assets/house.jpg') center/cover fixed;
@@ -20,7 +20,8 @@
 .flat .src,
 .flat .swimmer,
 .flat .reader,
-.flat #fly {
+.flat #fly,
+.flat .skip {
   display: none;
 }
 .flat .duo {
@@ -28,7 +29,7 @@
 }
 .flat #night {
   background:
-    linear-gradient(#0d1c52, transparent 30%),
+    linear-gradient(var(--brand-ink), transparent 30%),
     url('../assets/house.jpg') center/cover;
 }
 .flat .opening {
@@ -39,9 +40,6 @@
   height: auto;
   overflow: visible;
   transform: none;
-}
-.flat .skip {
-  display: none;
 }
 .flat header {
   position: absolute;
@@ -55,7 +53,6 @@
   max-width: 60vw;
   min-height: 100vh;
   padding: clamp(100px, 14vh, 140px) 0 0 clamp(32px, 4.6vw, 76px);
-  margin: 0;
   text-align: left;
 }
 .flat .t h2 i {
@@ -66,14 +63,14 @@
   max-width: 22em;
 }
 .flat .dawn h2 {
-  color: #fff4dc;
+  color: var(--porcelain);
   text-shadow: none;
 }
 .flat .dawn h2 i {
-  color: #a9bdf2;
+  color: var(--terracotta-light);
 }
 .flat .dawn p {
-  color: #dfe6ff;
+  color: var(--soft-paper);
   text-shadow: none;
 }
 @media (max-aspect-ratio: 1/1) {

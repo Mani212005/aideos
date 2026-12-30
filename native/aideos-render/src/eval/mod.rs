@@ -13,7 +13,7 @@ use aideos_render_ir::types::{
     NodeTrack, RenderIr, SvgNode, Visible,
 };
 
-use crate::svg::color::{parse_color, Rgba};
+use crate::svg::color::{ir_color, Rgba, OPAQUE_BLACK};
 
 use self::track::{ease_expo_out, quantize, sample_at};
 
@@ -129,6 +129,21 @@ pub struct NodeTransform {
     pub opacity: f64,
 }
 
+impl NodeTransform {
+    /// A node placed at `(x, y)` with a uniform scale and a rotation: no per-axis factor, fully opaque.
+    pub fn placed(x: f64, y: f64, scale: f64, rotation: f64) -> Self {
+        Self {
+            x,
+            y,
+            scale,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation,
+            opacity: 1.0,
+        }
+    }
+}
+
 /// The value of the node track driving `property`, if one does.
 fn node_track_value(
     tracks: &[NodeTrack],
@@ -171,15 +186,7 @@ pub fn boxed_transform_at(
     frame: f64,
     dur: u32,
 ) -> NodeTransform {
-    let identity = NodeTransform {
-        x: 0.0,
-        y: 0.0,
-        scale: 1.0,
-        scale_x: 1.0,
-        scale_y: 1.0,
-        rotation: 0.0,
-        opacity: 1.0,
-    };
+    let identity = NodeTransform::placed(0.0, 0.0, 1.0, 0.0);
     placed_transform_at(identity, static_opacity, tracks, frame, dur)
 }
 
@@ -259,38 +266,16 @@ pub fn element_states_at(node: &SvgNode, frame: f64, dur: u32) -> BTreeMap<Strin
 /// last keyframe; between two, held or each straight-alpha channel moved linearly (Remotion's `interpolateColors` mix,
 /// unrounded).
 pub fn sample_color(keyframes: &[ColorKeyframe], frame: f64) -> Rgba {
-    let colour = |k: &ColorKeyframe| {
-        parse_color(&k.color).unwrap_or(Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        })
+    let colour = |k: &ColorKeyframe| ir_color(&k.color);
+    let (k0, k1, t) = match track::segment_at(keyframes, frame, |k| k.frame.0) {
+        None => return OPAQUE_BLACK,
+        Some(track::Segment::Held(k)) => return colour(k),
+        Some(track::Segment::Between(k0, k1, t)) => (k0, k1, t as f32),
     };
-    let (Some(first), Some(last)) = (keyframes.first(), keyframes.last()) else {
-        return Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        };
-    };
-    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
-        return colour(first);
-    }
-    if frame >= f64::from(last.frame.0) {
-        return colour(last);
-    }
-    let next = keyframes
-        .iter()
-        .position(|k| f64::from(k.frame.0) > frame)
-        .unwrap_or(keyframes.len() - 1);
-    let (k0, k1) = (&keyframes[next - 1], &keyframes[next]);
     let (c0, c1) = (colour(k0), colour(k1));
     if k0.ease != Some(ColorEase::Linear) {
         return c0;
     }
-    let t = ((frame - f64::from(k0.frame.0)) / f64::from(k1.frame.0 - k0.frame.0)) as f32;
     let mix = |a: f32, b: f32| a + (b - a) * t;
     Rgba {
         r: mix(c0.r, c1.r),
@@ -324,23 +309,14 @@ pub fn projection_at(
             matrix,
         }
     };
-    let (first, last) = (keyframes.first()?, keyframes.last()?);
-    if keyframes.len() == 1 || frame <= f64::from(first.frame.0) {
-        return Some(pose(first));
-    }
-    if frame >= f64::from(last.frame.0) {
-        return Some(pose(last));
-    }
-    let next = keyframes
-        .iter()
-        .position(|k| f64::from(k.frame.0) > frame)
-        .unwrap_or(keyframes.len() - 1);
-    let (k0, k1) = (pose(&keyframes[next - 1]), pose(&keyframes[next]));
-    if keyframes[next - 1].ease != Some(ColorEase::Linear) {
+    let (first, second, t) = match track::segment_at(keyframes, frame, |k| k.frame.0)? {
+        track::Segment::Held(k) => return Some(pose(k)),
+        track::Segment::Between(k0, k1, t) => (k0, k1, t),
+    };
+    let (k0, k1) = (pose(first), pose(second));
+    if first.ease != Some(ColorEase::Linear) {
         return Some(k0);
     }
-    let t = (frame - f64::from(keyframes[next - 1].frame.0))
-        / f64::from(keyframes[next].frame.0 - keyframes[next - 1].frame.0);
     let mut matrix = [0.0; 16];
     for (i, m) in matrix.iter_mut().enumerate() {
         *m = k0.matrix[i] + (k1.matrix[i] - k0.matrix[i]) * t;

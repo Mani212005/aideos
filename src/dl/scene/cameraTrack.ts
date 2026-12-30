@@ -9,15 +9,10 @@
  */
 
 import type { CameraTrack } from "./types";
+import type { StageCameraPose } from "./projection";
 import { applySvgEasing } from "./svgAnimation";
-import { evaluateMonotoneSpline, type KnotPoint } from "../motion/spline";
+import { evaluateMonotoneSpline, paddedKnots, type KnotPoint } from "../motion/spline";
 import { HOLD_PUSH_HANDBACK_SECONDS, holdPushAt, holdPushPeak, type HoldRun } from "../holdPush";
-
-export interface CompiledCameraState {
-  center: { x: number; y: number };
-  zoom: number;
-  rotation: number;
-}
 
 export interface CameraMotionStats {
   /** Fastest translation in scene px per second. */
@@ -26,10 +21,6 @@ export interface CameraMotionStats {
   peakZoomStep: number;
   /** Largest change of pan speed in scene px per second squared. */
   peakPanAccel: number;
-  /** Seconds the camera is effectively at rest (not translating, zooming or rotating). */
-  restSeconds: number;
-  /** Seconds the camera is moving. */
-  moveSeconds: number;
   /** Fraction of the film spent at rest, between zero and one. */
   holdShare: number;
   /** Longest uninterrupted run of camera motion, in seconds. */
@@ -41,6 +32,10 @@ const HOLD_EPSILON = 1e-6;
 export const MIN_CAMERA_HOLD_SHARE = 0.3;
 /** Largest zoom change allowed in a single frame, as a fraction of the zoom (0.8% a frame is about 24% a second at 30 fps). */
 export const CAMERA_ZOOM_STEP_CEILING = 0.008;
+/** Largest camera pan speed allowed, as a fraction of the scene width per second. */
+export const CAMERA_PAN_CEILING = 0.2;
+/** Largest pan acceleration allowed, as a fraction of the scene width per second squared (a stop-and-burst move is several times this). */
+export const CAMERA_PAN_ACCEL_CEILING = 0.3;
 /** Maximum gap between a camera arrival and its planned narration cue. */
 export const CAMERA_CUE_LANDING_TOLERANCE_SECONDS = 1.5;
 
@@ -53,7 +48,7 @@ export function compileCameraTrack(
   totalFrames: number,
   sceneSize: { w: number; h: number },
   fps = 30,
-): CompiledCameraState[] {
+): StageCameraPose[] {
   const curves = compileKeyframes(camera, totalFrames, sceneSize);
   return camera?.holdPush ? applyHoldPush(curves, camera.holdPush, fps) : curves;
 }
@@ -63,11 +58,11 @@ function compileKeyframes(
   camera: CameraTrack | undefined,
   totalFrames: number,
   sceneSize: { w: number; h: number },
-): CompiledCameraState[] {
-  const curves: CompiledCameraState[] = new Array(totalFrames);
+): StageCameraPose[] {
+  const curves: StageCameraPose[] = new Array(totalFrames);
   const kfs = camera?.keyframes;
   if (!kfs || kfs.length === 0) {
-    const rest: CompiledCameraState = { center: { x: sceneSize.w / 2, y: sceneSize.h / 2 }, zoom: 1.0, rotation: 0 };
+    const rest: StageCameraPose = { center: { x: sceneSize.w / 2, y: sceneSize.h / 2 }, zoom: 1.0, rotation: 0 };
     for (let f = 0; f < totalFrames; f++) curves[f] = rest;
     return curves;
   }
@@ -75,15 +70,7 @@ function compileKeyframes(
   const sortedKfs = [...kfs].sort((a, b) => a.frame - b.frame);
 
   // Builds spline knots from keyframes using a given property extractor, padded flat to both ends of the film.
-  const buildSpline = (extractor: (k: (typeof sortedKfs)[0]) => number): KnotPoint[] => {
-    const knots = sortedKfs.map((k) => ({
-      t: totalFrames > 1 ? k.frame / (totalFrames - 1) : 0,
-      val: extractor(k),
-    }));
-    if (knots[0].t > 0) knots.unshift({ t: 0, val: knots[0].val });
-    if (knots[knots.length - 1].t < 1) knots.push({ t: 1, val: knots[knots.length - 1].val });
-    return knots;
-  };
+  const buildSpline = (extractor: (k: (typeof sortedKfs)[0]) => number): KnotPoint[] => paddedKnots(sortedKfs, totalFrames, extractor);
   const splineX = buildSpline((k) => k.center.x);
   const splineY = buildSpline((k) => k.center.y);
   const splineZoom = buildSpline((k) => k.zoom);
@@ -134,13 +121,13 @@ function compileKeyframes(
 }
 
 // Whether two compiled camera states are the same pose (a hold keeps the exact coordinates, so this is exact up to rounding).
-function samePose(a: CompiledCameraState, b: CompiledCameraState): boolean {
+function samePose(a: StageCameraPose, b: StageCameraPose): boolean {
   return Math.abs(a.center.x - b.center.x) < HOLD_EPSILON && Math.abs(a.center.y - b.center.y) < HOLD_EPSILON
     && Math.abs(a.zoom - b.zoom) < HOLD_EPSILON && Math.abs(a.rotation - b.rotation) < HOLD_EPSILON;
 }
 
 // Finds every hold (two or more frames in the same pose) and the frames of travel that follow it before the next one.
-function findHoldRuns(curves: CompiledCameraState[], fps: number): HoldRun[] {
+function findHoldRuns(curves: StageCameraPose[], fps: number): HoldRun[] {
   const runs: HoldRun[] = [];
   for (let i = 0; i < curves.length; ) {
     let j = i;
@@ -157,7 +144,7 @@ function findHoldRuns(curves: CompiledCameraState[], fps: number): HoldRun[] {
 }
 
 // Largest single-frame relative zoom change over a frame range of a track.
-function peakZoomStepIn(track: CompiledCameraState[], from: number, to: number): number {
+function peakZoomStepIn(track: StageCameraPose[], from: number, to: number): number {
   let peak = 0;
   for (let f = Math.max(1, from); f <= Math.min(track.length - 1, to); f++) peak = Math.max(peak, Math.abs(track[f].zoom - track[f - 1].zoom) / track[f - 1].zoom);
   return peak;
@@ -168,7 +155,7 @@ function peakZoomStepIn(track: CompiledCameraState[], from: number, to: number):
  * and handed back across the move that follows. The push never makes the track break the zoom-step ceiling: a hold
  * whose hand-back would, pushes less (down to nothing).
  */
-export function applyHoldPush(curves: CompiledCameraState[], amount: number, fps: number): CompiledCameraState[] {
+export function applyHoldPush(curves: StageCameraPose[], amount: number, fps: number): StageCameraPose[] {
   const out = curves.slice();
   for (const run of findHoldRuns(curves, fps)) {
     let peak = holdPushPeak(run, amount, fps);
@@ -186,12 +173,11 @@ export function applyHoldPush(curves: CompiledCameraState[], amount: number, fps
 }
 
 /** Measures peak pan speed, zoom step per frame, pan acceleration and rest time of a compiled camera track. */
-export function measureCameraMotion(curves: CompiledCameraState[], fps: number): CameraMotionStats {
+export function measureCameraMotion(curves: StageCameraPose[], fps: number): CameraMotionStats {
   let peakPanSpeed = 0;
   let peakZoomStep = 0;
   let peakPanAccel = 0;
   let rest = 0;
-  let moving = 0;
   let longestMovingRun = 0;
   let movingRun = 0;
   let prevSpeed = 0;
@@ -209,7 +195,6 @@ export function measureCameraMotion(curves: CompiledCameraState[], fps: number):
       longestMovingRun = Math.max(longestMovingRun, movingRun);
       movingRun = 0;
     } else {
-      moving++;
       movingRun++;
     }
     prevSpeed = speed;
@@ -220,8 +205,6 @@ export function measureCameraMotion(curves: CompiledCameraState[], fps: number):
     peakPanSpeed,
     peakZoomStep,
     peakPanAccel,
-    restSeconds: rest / fps,
-    moveSeconds: moving / fps,
     holdShare: intervals ? rest / intervals : 1,
     maxContinuousMoveSeconds: longestMovingRun / fps,
   };

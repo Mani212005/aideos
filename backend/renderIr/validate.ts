@@ -4,7 +4,7 @@
  * Used by: backend/renderIr/emit.ts (checks every emitted document), backend/renderIr/renderIr.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
-import { RENDER_IR_VERSION_5, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, renderIrSchemaV10, renderIrSchemaV11, renderIrSchemaV12, renderIrSchemaV13, renderIrSchemaEffects, renderIrSchemaV7, renderIrSchemaV8, renderIrSchemaV9, IMAGE_ELEMENT_PROPERTIES, RENDER_IR_VERSION, RENDER_IR_VERSION_2, RENDER_IR_VERSION_3, RENDER_IR_VERSION_4, RENDER_IR_VERSIONS, renderIrSchema, renderIrSchemaV2, renderIrSchemaV3, renderIrSchemaV4, renderIrSchemaV5, type Asset, type FormatName, type Node, type RenderIr, type Stage3dNode } from "./schema";
+import { IMAGE_ELEMENT_PROPERTIES, RENDER_IR_SCHEMAS, RENDER_IR_VERSIONS, RENDER_IR_VERSION_8, RENDER_IR_VERSION_11, type Asset, type FormatName, type Node, type RenderIr, type Stage3dNode } from "./schema";
 
 /** The versions this build reads, as the `supported` text of an unsupported_version failure. */
 export const SUPPORTED_VERSIONS_TEXT = RENDER_IR_VERSIONS.join(", ");
@@ -55,13 +55,14 @@ export function validateRenderIr(value: unknown): LoadResult {
     return invalid([{ code: "schema", path: "", message: "a Render IR is an object with a string `schema` field" }]);
   }
   const found = (value as Record<string, unknown>).schema as string;
-  if (!(RENDER_IR_VERSIONS as readonly string[]).includes(found)) {
+  const document = RENDER_IR_SCHEMAS.find((candidate) => candidate.shape.schema.value === found);
+  if (!document) {
     return { ok: false, error: { kind: "unsupported_version", found, supported: SUPPORTED_VERSIONS_TEXT } };
   }
   const removed = findRemovedCharacterIssues(value as Record<string, unknown>);
   if (removed.length) return invalid(removed);
   // Each version is checked against its own shape, so an older document cannot carry a later version's addition.
-  const parsed = (found === RENDER_IR_VERSION ? renderIrSchema : found === RENDER_IR_VERSION_2 ? renderIrSchemaV2 : found === RENDER_IR_VERSION_3 ? renderIrSchemaV3 : found === RENDER_IR_VERSION_4 ? renderIrSchemaV4 : found === RENDER_IR_VERSION_5 ? renderIrSchemaV5 : found === RENDER_IR_VERSION_7 ? renderIrSchemaV7 : found === RENDER_IR_VERSION_8 ? renderIrSchemaV8 : found === RENDER_IR_VERSION_9 ? renderIrSchemaV9 : found === RENDER_IR_VERSION_10 ? renderIrSchemaV10 : found === RENDER_IR_VERSION_11 ? renderIrSchemaV11 : found === RENDER_IR_VERSION_12 ? renderIrSchemaV12 : found === RENDER_IR_VERSION_13 ? renderIrSchemaV13 : renderIrSchemaEffects).safeParse(value);
+  const parsed = document.safeParse(value);
   if (!parsed.success) {
     return invalid(parsed.error.issues.map((i) => ({
       code: "schema",
@@ -82,6 +83,8 @@ function invalid(issues: Issue[]): LoadResult {
 // Detects removed character fields on any stage3d node before structural validation so old character IR files fail with a clear message.
 function findRemovedCharacterIssues(doc: Record<string, unknown>): Issue[] {
   const issues: Issue[] = [];
+  const refuse = (path: string, what: string) =>
+    issues.push({ code: "characters_removed", path, message: `characters were removed from aideos; stage3d ${what} are no longer supported` });
   const visitList = (nodes: unknown, path: string) => {
     if (!Array.isArray(nodes)) return;
     nodes.forEach((raw, i) => {
@@ -96,36 +99,17 @@ function findRemovedCharacterIssues(doc: Record<string, unknown>): Issue[] {
             const dp = at(p, "drawables", j);
             const mat = d.material as Record<string, unknown> | undefined;
             if (mat && typeof mat === "object" && mat.kind === "face") {
-              issues.push({
-                code: "characters_removed",
-                path: at(dp, "material", "kind"),
-                message: "characters were removed from aideos; stage3d face materials are no longer supported",
-              });
+              refuse(at(dp, "material", "kind"), "face materials");
             }
             const dots = d.dots as Record<string, unknown> | undefined;
             const dotsMat = dots && typeof dots === "object" ? (dots.material as Record<string, unknown> | undefined) : undefined;
             if (dotsMat && typeof dotsMat === "object" && dotsMat.kind === "faceLuma") {
-              issues.push({
-                code: "characters_removed",
-                path: at(dp, "dots", "material", "kind"),
-                message: "characters were removed from aideos; stage3d faceLuma materials are no longer supported",
-              });
+              refuse(at(dp, "dots", "material", "kind"), "faceLuma materials");
             }
           });
         }
-        if ("faceTextures" in node) {
-          issues.push({
-            code: "characters_removed",
-            path: at(p, "faceTextures"),
-            message: "characters were removed from aideos; stage3d faceTextures are no longer supported",
-          });
-        }
-        if ("facePrograms" in node) {
-          issues.push({
-            code: "characters_removed",
-            path: at(p, "facePrograms"),
-            message: "characters were removed from aideos; stage3d facePrograms are no longer supported",
-          });
+        for (const field of ["faceTextures", "facePrograms"]) {
+          if (field in node) refuse(at(p, field), field);
         }
       }
       if ("children" in node) visitList(node.children, at(p, "children"));
@@ -238,8 +222,9 @@ export function checkSemantics(ir: RenderIr): Issue[] {
       // The underlay holds what the stage holds except the Three stage: svg, image and group nodes, drawn in frame space.
       // The overlay holds the 2D overlay kinds, from `/8` svg nodes too and from `/11` image nodes too. A video node (`/9`) is
       // drawn in frame space only: the overlay or the underlay, never the stage.
-      const overlaySvg = (ir.schema === RENDER_IR_VERSION_8 || ir.schema === RENDER_IR_VERSION_9 || ir.schema === RENDER_IR_VERSION_10 || ir.schema === RENDER_IR_VERSION_11 || ir.schema === RENDER_IR_VERSION_12 || ir.schema === RENDER_IR_VERSION_13) && node.kind === "svg";
-      const overlayImage = (ir.schema === RENDER_IR_VERSION_11 || ir.schema === RENDER_IR_VERSION_12 || ir.schema === RENDER_IR_VERSION_13) && node.kind === "image";
+      const version = RENDER_IR_VERSIONS.indexOf(ir.schema);
+      const overlaySvg = version >= RENDER_IR_VERSIONS.indexOf(RENDER_IR_VERSION_8) && node.kind === "svg";
+      const overlayImage = version >= RENDER_IR_VERSIONS.indexOf(RENDER_IR_VERSION_11) && node.kind === "image";
       const allowed = node.kind === "stage3d" ? space === "stage" && top
         : node.kind === "video" ? space !== "stage"
         : space !== "overlay" ? node.kind === "svg" || node.kind === "image" || node.kind === "group"

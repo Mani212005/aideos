@@ -50,7 +50,7 @@ export function Input({ className, ...rest }: InputProps) {
   return <input className={cn(CONTROL_BASE, className)} {...rest} />;
 }
 
-export type TextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement>;
+export type TextareaProps = React.ComponentProps<"textarea">;
 
 /** Multi-line text control used by script, prompt and note surfaces. */
 export function Textarea({ className, ...rest }: TextareaProps) {

@@ -13,7 +13,7 @@ import type { ResolvedCinemaTimeline } from "../cinema/cues";
 import { probeVideo } from "../media/probe";
 import type { TimedWord } from "../pcm";
 import { discoverCinemaEvidencePath } from "../review/cinemaEvidence";
-import { hashFile } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { renderFilmHash } from "../renderFilmHash";
 import { FILM_ID, readPackageFilm, readFilm } from "../pipeline/filmStore";
 import { savedProductionControls } from "../pipeline/runState";
@@ -94,7 +94,7 @@ async function sceneExport(mp4: string, format: DeliveryFormat): Promise<{ film:
   if (typeof slug !== "string" || !FILM_ID.test(slug) || record.output?.format !== format || record.frames !== undefined)
     throw new Error("The scene render record does not match a complete video in this format.");
   const videoVerified = record.outputHash !== undefined && record.outputHash !== null;
-  if (videoVerified && record.outputHash !== await hashFile(mp4))
+  if (videoVerified && record.outputHash !== await sha256FileStreamed(mp4))
     throw new Error("The video does not match its render record.");
   const source = readPackageFilm(slug);
   if (!source) throw new Error(`No film package for "${slug}". Give --film with the exported film data.`);

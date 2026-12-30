@@ -4,16 +4,16 @@
  * Used by: measured review, criteria evaluation and Gemini deterministic OCR facts.
  */
 import type { Film } from "../../src/dl/schema";
+import { filmCaptionsOff } from "../../src/dl/productionControls";
 import { captionWordsForFilm } from "../../src/dl/captionsParser";
-import { buildCaptionPhrases, captionPhraseAtFrame } from "../../src/dl/captionPhrases";
+import { captionPhraseAtFrame } from "../../src/dl/captionPhrases";
 import { buildTimeline, shotAt } from "../../src/dl/camera";
 import {
   captionCardRect,
   resolveCaptionPlacement,
-  resolveCaptionCardWidth,
 } from "../../src/dl/captionPlacement";
 import type { CaptionRect } from "../../src/dl/fullScreenHeroLayout";
-import { measureCaptionWords } from "./captionMeasurements";
+import { measureCaptionWords, measuredCaptionPhrases } from "./captionMeasurements";
 import { THRESHOLDS } from "./thresholds";
 
 /** Platform HUD obstruction zone names on 9:16 vertical reels/shorts. */
@@ -69,13 +69,7 @@ export type CaptionReviewRegion =
   | undefined;
 // Checks whether any caption placement exists when review cannot select an output format.
 export function hasCaptionPlacement(film: Film): boolean {
-  return Boolean(
-    film.captionPlacement?.long ||
-      film.captionPlacement?.reel ||
-      film.shots.some(
-        (shot) => shot.captionPlacement?.long || shot.captionPlacement?.reel,
-      ),
-  );
+  return hasCaptionPlacementForFormat(film, "long") || hasCaptionPlacementForFormat(film, "reel");
 }
 // Checks whether a film or one of its shots declares placement for the rendered format.
 export function hasCaptionPlacementForFormat(
@@ -94,7 +88,7 @@ export function prepareCaptionReview(
   height: number | undefined,
   measureWords = measureCaptionWords,
 ): CaptionReviewRegion {
-  if (film.captions === "off" || film.subtitles === false) return null;
+  if (filmCaptionsOff(film)) return null;
   if (!width || !height)
     return hasCaptionPlacement(film)
       ? { unavailable: "Output dimensions are required to review placed captions." }
@@ -102,35 +96,14 @@ export function prepareCaptionReview(
   const format = width < height ? "reel" : "long";
   if (!hasCaptionPlacementForFormat(film, format)) return undefined;
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const fontSize = Math.round(Math.min(width, height) * 0.042);
-  const words = captionWordsForFilm(film);
-  const variableWidth = timeline.some(
-    (timed) =>
-      resolveCaptionCardWidth(resolveCaptionPlacement(film, format, timed.shot.id), width, format).fixed,
-  );
-  let widths: Record<string, number>;
+  let phrases;
   try {
-    widths = variableWidth
-      ? measureWords(
-        words.map((word) => word.text),
-        fontSize,
-      )
-      : {};
+    phrases = measuredCaptionPhrases({ film, timeline, words: captionWordsForFilm(film), fps: film.fps, format, width, height, measureWords });
   } catch (error) {
     return {
       unavailable: error instanceof Error ? error.message : String(error),
     };
   }
-  const phrases = buildCaptionPhrases({
-    words,
-    fps: film.fps,
-    width,
-    format,
-    fontSize,
-    placementAt: (frame) =>
-      resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
-    measure: (text) => widths[text],
-  });
   // Returns the declared region for a sampled time; gaps use the shot's ghost card.
   return (t: number) => {
     const frame = Math.round(t * film.fps);
@@ -140,6 +113,6 @@ export function prepareCaptionReview(
       resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id);
     return placement.source === "default"
       ? undefined
-      : captionCardRect(format, width, height, placement);
+      : captionCardRect(format, width, height, placement, 2, film.captionSize);
   };
 }

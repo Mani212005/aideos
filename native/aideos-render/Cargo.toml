@@ -26,5 +26,5 @@ skia-safe = { version = "=0.159.0", features = ["gl", "textlayout", "embed-freet
 roxmltree = "0.21"
 khronos-egl = { version = "6", features = ["dynamic", "1_5"], optional = true }
 bytemuck = { version = "=1.25.2", features = ["derive"], optional = true }
-pollster = { version = "=0.4.0", optional = true }
+pollster = { version = "=1.0.3", optional = true }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"], optional = true }

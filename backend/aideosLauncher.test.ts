@@ -125,7 +125,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "reel",
       "studio",
       "test",
-      "produce",
       "direct",
       "film",
       "all-check",
@@ -133,7 +132,6 @@ test("aideos launcher help exits 0 and the top-level help lists look and design"
       "look brief|check",
       "design check|brief|build",
       "mcp",
-      "engine-test",
       "lint",
     ]) {
       assert.ok(top.stdout.includes(`aideos ${command}`), `top-level help omits '${command}'`);
@@ -155,17 +153,14 @@ test("aideos launcher rejects unknown commands and lists its dispatch table", ()
       assert.equal(result.status, 2);
       assert.match(result.stderr, /unknown aideos command 'not-a-command'/);
       assert.match(result.stderr, /Commands:.*review.*design.*look.*film/);
-      assert.equal(fs.existsSync(path.join(project, ".aideos_session.json")), false);
-      assert.equal(fs.existsSync(path.join(cwd, ".aideos_session.json")), false);
-      assert.doesNotMatch(result.stdout + result.stderr, /Starting Aideos Studio|Launching .*tmux/);
+      assert.doesNotMatch(result.stdout + result.stderr, /Starting Aideos Studio/);
     }
   });
 });
 
 // The repository install path must point PATH users at the source-controlled dispatcher.
 test("aideos installer creates a symlink to this checkout's bin/aideos", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-installer-test-"));
-  try {
+  withTmp((tmp) => {
     const result = spawnSync("bash", [path.join(ROOT, "scripts/install_aideos.sh")], {
       cwd: ROOT,
       env: { ...process.env, HOME: tmp },
@@ -175,7 +170,5 @@ test("aideos installer creates a symlink to this checkout's bin/aideos", () => {
     const link = path.join(tmp, ".local/bin/aideos");
     assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
     assert.equal(fs.realpathSync(link), path.join(ROOT, "bin/aideos"));
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  });
 });

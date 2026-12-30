@@ -1,26 +1,22 @@
 /**
  * File Description: Keeps a film's chat in its own package (videos/<film>/chat/): the messages, the pictures sent with them, and a copy of the film and its design files as they were before each message, which Undo puts back. The owner's comments on the film lie beside it (videos/<film>/comments/), because a new conversation does not forget them.
  * Inputs and outputs: a film id and messages, pictures or snapshots -> files under the film's chat folder and what they hold.
- * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, backend/mcp/chatTools.ts.
+ * Used by: backend/studioChat/chat.ts, backend/studioChat/comments.ts, backend/studioChat/changes.ts, backend/studioChat/routes.ts, backend/mcp/chatTools.ts, backend/team/studioTeam.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { filmRevision } from "../filmRevision";
-import { isHandEdited, packageDir, readStoredFilm } from "../pipeline/filmStore";
-import { resolvePackageDir } from "../videoPackageLoader";
+import type { Film } from "../../src/dl/schema";
+import { copyFilm, filmFolder, mirrorFile, readCopy, type Snapshot } from "../filmWatch/filmCopy";
 import { writeJsonAtomic } from "../fsAtomic";
 import type { RunAgent } from "../agentRun/agents";
 import { z } from "zod";
 import { ChatRefusal, UnreadableComments } from "./refusal";
-import { dropLegacyFilmBlocks, type Film } from "../../src/dl/schema";
 import type { ChatMessage, FilmComment } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** How many messages keep the copy of the film that Undo needs. */
 const SNAPSHOTS_KEPT = 20;
-/** The files a change can touch besides film.json: the design and its drawings. */
-const DESIGN_FILES = ["design.json", "look.json", "base-film.json"];
 
 /** The largest still of a comment. */
 const MAX_STILL_BYTES = 10 * 1024 * 1024;
@@ -29,20 +25,18 @@ const MAX_STILL_BYTES = 10 * 1024 * 1024;
 export interface Conversation {
   version: 1;
   messages: ChatMessage[];
-  /** The agent's own session, so a follow-up continues where the last answer ended. */
-  session?: { agent: RunAgent; id: string };
-}
-
-// The package folder of a film the owner can change; example films have none.
-function filmFolder(filmId: string): string {
-  const dir = packageDir(filmId);
-  if (resolvePackageDir(filmId) !== dir) throw new Error("This is an example film. Start a film of your own to change it.");
-  return dir;
+  /** The agent's own session, so a follow-up continues where the last answer ended; rulesHash tracks which rules it already received. */
+  session?: { agent: RunAgent; id: string; rulesHash?: string };
 }
 
 // A path inside the film's chat folder.
 function chatPath(filmId: string, ...rest: string[]): string {
   return path.join(filmFolder(filmId), "chat", ...rest);
+}
+
+/** The note of what the running message has written and no build has used yet. */
+export function unbuiltOfChat(filmId: string): string {
+  return chatPath(filmId, "unbuilt.json");
 }
 
 /** Reads a film's conversation; a film nobody talked about yet has an empty one. */
@@ -79,9 +73,9 @@ function commentPath(filmId: string, ...rest: string[]): string {
 const storedComments = z.object({
   version: z.literal(1),
   comments: z.array(z.looseObject({
-    id: z.string(), number: z.number(), at: z.string(), text: z.string(), atSec: z.number(), timing: z.string(),
+    id: z.string(), number: z.number(), at: z.string(), text: z.string(), atSec: z.number(), toSec: z.number().optional(), timing: z.string(),
     format: z.enum(["long", "reel"]), state: z.enum(["open", "sent", "done"]),
-    spot: z.looseObject({ kind: z.literal("point"), x: z.number(), y: z.number() }),
+    spot: z.discriminatedUnion("kind", [z.looseObject({ kind: z.literal("point"), x: z.number(), y: z.number() }), z.looseObject({ kind: z.literal("whole") })]),
     scene: z.looseObject({ id: z.string(), number: z.number(), atSec: z.number() }).optional(),
     picture: z.string().optional(), messageId: z.string().optional(),
   })),
@@ -135,7 +129,7 @@ function writePicture(folder: string, dataUrl: string, maxBytes = Infinity): str
   const bytes = Buffer.from(match?.[2] ?? "", "base64");
   if (!match || pictureKind(bytes) !== match[1]) throw new ChatRefusal(400, "That file is not a picture Claude can open. Use a PNG, JPEG or WebP picture.");
   if (bytes.length > maxBytes) throw new ChatRefusal(413, `The picture is larger than ${maxBytes / 1024 / 1024} MB.`);
-  const file = `${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 24)}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
+  const file = `${sha256Hex(bytes).slice(0, 24)}.${match[1] === "jpeg" ? "jpg" : match[1]}`;
   const target = path.join(folder, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, bytes);
@@ -153,78 +147,32 @@ export function pictureType(file: string): "image/png" | "image/jpeg" | "image/w
   return file.endsWith(".png") ? "image/png" : file.endsWith(".webp") ? "image/webp" : "image/jpeg";
 }
 
-// The files of a folder with one ending, or none when it does not exist.
-function filesIn(dir: string, ending: string): string[] {
-  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(ending)) : [];
-}
-
-// Replaces one file by a copy, atomically, or removes it when the copy has none.
-function mirrorFile(from: string, to: string): void {
-  if (!fs.existsSync(from)) return fs.rmSync(to, { force: true });
-  if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) return;
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  const temp = `${to}.${process.pid}.tmp`;
-  fs.copyFileSync(from, temp);
-  fs.renameSync(temp, to);
-}
-
-// Makes the design files and drawings of one folder equal to those of another.
-function mirrorDesign(from: string, to: string): void {
-  for (const name of DESIGN_FILES) mirrorFile(path.join(from, "design", name), path.join(to, "design", name));
-  const drawings = new Set([...filesIn(path.join(from, "visuals"), ".svg"), ...filesIn(path.join(to, "visuals"), ".svg")]);
-  for (const name of drawings) mirrorFile(path.join(from, "visuals", name), path.join(to, "visuals", name));
-}
-
-/** The film and the drawings as they were before a message. */
-export interface Snapshot {
-  film: Film;
-  rev: string;
-  /** film.json byte for byte. */
-  text: string;
-  handEdited: boolean;
-  dir: string;
+// The folder with the copy of the film from before a message.
+function copyFolder(filmId: string, messageId: string): string {
+  return chatPath(filmId, "before", messageId);
 }
 
 /** Copies the film and its design files as they are now, before a message is carried out. */
 export function takeSnapshot(filmId: string, messageId: string): void {
-  const stored = readStoredFilm(filmId);
-  if (!stored?.text) throw new Error(`There is no film "${filmId}".`);
-  const dir = chatPath(filmId, "before", messageId);
-  fs.rmSync(dir, { recursive: true, force: true });
-  mirrorDesign(filmFolder(filmId), dir);
-  writeJsonAtomic(path.join(dir, "before.json"), { text: stored.text, handEdited: isHandEdited(filmId) });
+  copyFilm(filmId, copyFolder(filmId, messageId));
   const kept = readConversation(filmId).messages.slice(-SNAPSHOTS_KEPT).map((message) => message.id);
   for (const name of fs.readdirSync(chatPath(filmId, "before"))) {
-    if (name !== messageId && !kept.includes(name)) fs.rmSync(chatPath(filmId, "before", name), { recursive: true, force: true });
+    if (name !== messageId && !kept.includes(name)) fs.rmSync(copyFolder(filmId, name), { recursive: true, force: true });
   }
+}
+
+/** Keeps film.json as a message left it, beside the copy from before it. The Studio may save the same film in other bytes later, and only the content tells them apart. */
+export function noteAfter(filmId: string, messageId: string, text: string): void {
+  if (fs.existsSync(copyFolder(filmId, messageId))) writeJsonAtomic(path.join(copyFolder(filmId, messageId), "after.json"), { text });
+}
+
+/** The film as a message left it, or null when it was not kept. */
+export function readAfter(filmId: string, messageId: string): Film | null {
+  const file = path.join(copyFolder(filmId, messageId), "after.json");
+  return fs.existsSync(file) ? (JSON.parse((JSON.parse(fs.readFileSync(file, "utf8")) as { text: string }).text) as Film) : null;
 }
 
 /** The copy taken before a message, or null when it is gone. */
 export function readSnapshot(filmId: string, messageId: string): Snapshot | null {
-  const dir = chatPath(filmId, "before", messageId);
-  try {
-    const { text, handEdited } = JSON.parse(fs.readFileSync(path.join(dir, "before.json"), "utf8")) as { text: string; handEdited: boolean };
-    return { film: dropLegacyFilmBlocks(JSON.parse(text) as Film), rev: filmRevision(text), text, handEdited, dir };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-/** Puts the design files and drawings of a snapshot back; the film itself goes through the guarded film write. */
-export function restoreDesign(filmId: string, snapshot: Snapshot): void {
-  mirrorDesign(snapshot.dir, filmFolder(filmId));
-}
-
-/** The drawings of a film as they are now, by name. */
-export function readDrawings(filmId: string): Map<string, string> {
-  const dir = path.join(filmFolder(filmId), "visuals");
-  return new Map(filesIn(dir, ".svg").map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
-}
-
-/** The names of the drawings that differ between a snapshot and the film's package now. */
-export function changedDrawings(filmId: string, snapshot: Snapshot): string[] {
-  const [before, now] = [path.join(snapshot.dir, "visuals"), path.join(filmFolder(filmId), "visuals")];
-  const read = (dir: string, name: string) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), "utf8") : null);
-  return [...new Set([...filesIn(before, ".svg"), ...filesIn(now, ".svg")])].filter((name) => read(before, name) !== read(now, name));
+  return readCopy(copyFolder(filmId, messageId));
 }

@@ -6,10 +6,11 @@
 
 import { buildTimeline, MIN_SHOT_FRAMES } from "../src/dl/camera";
 import { captionWordsToVtt, parseVtt } from "../src/dl/captionsParser";
-import type { Film } from "../src/dl/schema";
+import { isVoiceoverClip, type Film } from "../src/dl/schema";
 import { placeClips } from "./beatTiming/apply";
 import { withoutBeatTiming } from "./beatTiming/record";
 import type { TimedWord } from "./pcm";
+import { oneLine } from "./storyScript";
 
 /** A narration's words and its length. */
 export interface SpokenTrack {
@@ -35,8 +36,6 @@ const SAME_SEC = 0.003;
 
 const textOf = (word: TimedWord): string => word.punctuated_word ?? word.word;
 const round3 = (sec: number): number => Math.round(sec * 1000) / 1000;
-/** Text with single spaces, to compare a line with a scene's words. */
-const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** Where the narration changed, and where each of its moments is now. */
 interface Change {
@@ -114,7 +113,7 @@ interface Stretch {
 
 // The pieces of the narration a film plays, in playing order: the whole file, or the clips the owner cut it into.
 function stretchesOf(film: Film, change: Change, before: SpokenTrack, after: SpokenTrack): Stretch[] {
-  const cut = (film.audioClips ?? []).filter((clip) => (clip.channel ?? "voiceover") === "voiceover");
+  const cut = (film.audioClips ?? []).filter(isVoiceoverClip);
   if (cut.length === 0) {
     if ((film.voiceover?.speed ?? 1) !== 1) throw new RespeakError("The voice of this film plays at another speed. Set it back to normal speed first, then change the line.");
     return [{ speed: 1, before: { at: 0, from: 0, to: before.totalSec }, now: { at: 0, from: 0, to: after.totalSec } }];
@@ -206,7 +205,7 @@ function followCaptions(vtt: string, film: Film, respoken: Respoken, change: Cha
 }
 
 // Moves the artwork: every movement stays on the word it was on, and the camera with it.
-function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number) => number, fps: number, totalSec: number): NonNullable<Film["scene"]> {
+function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number) => number, fps: number): NonNullable<Film["scene"]> {
   const next = structuredClone(scene);
   // Moves a list of key frames without letting two of them meet.
   const inOrder = <T extends { frame: number }>(keys: T[]): T[] => {
@@ -231,7 +230,8 @@ function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number)
   if (next.camera) next.camera.keyframes = inOrder(next.camera.keyframes);
   for (const span of next.treatments ?? []) Object.assign(span, { startFrame: frameAt(span.startFrame), endFrame: frameAt(span.endFrame) });
   next.durationFrames = frameAt(next.durationFrames);
-  next.audioDurationMs = Math.round(totalSec * 1000);
+  // A pause the owner made plays on without the voice, so this is the length of the film and not of the narration.
+  next.audioDurationMs = Math.round((next.durationFrames / fps) * 1000);
   return next;
 }
 
@@ -239,7 +239,7 @@ function followScene(scene: NonNullable<Film["scene"]>, frameAt: (frame: number)
 function followShots(film: Film, follow: (sec: number) => number, lines: Respoken["lines"], totalSec: number): Film["shots"] {
   // Scenes move from the frames they play on: a film and its record without edits write the same cut a hair apart, and must still agree on it afterwards.
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const says = (text: string | undefined) => lines.reduce((now, { before, after }) => (now && plain(now).includes(plain(before)) ? plain(now).replace(plain(before), () => plain(after)) : now), text);
+  const says = (text: string | undefined) => lines.reduce((now, { before, after }) => (now && oneLine(now).includes(oneLine(before)) ? oneLine(now).replace(oneLine(before), () => oneLine(after)) : now), text);
   return film.shots.map((shot, i) => {
     const [from, to] = [timeline[i].from / film.fps, timeline[i].to / film.fps];
     // Unplaced scenes are laid end to end, so their sum has to stay exact to the last one.
@@ -254,7 +254,7 @@ function followShots(film: Film, follow: (sec: number) => number, lines: Respoke
       ...(shot.startSec === undefined ? {} : { startSec: start }),
       ...(shot.start !== undefined && shot.end !== undefined && shot.end > shot.start ? { end: round3(shot.start + length) } : {}),
       ...(shot.scriptText === undefined ? {} : { scriptText: says(shot.scriptText) }),
-      blocks: shot.blocks.map((block) => ("text" in block && typeof block.text === "string" && lines.some(({ before }) => plain(before) === plain(block.text as string)) ? { ...block, text: says(block.text) } as typeof block : block)),
+      blocks: shot.blocks.map((block) => ("text" in block && typeof block.text === "string" && lines.some(({ before }) => oneLine(before) === oneLine(block.text as string)) ? { ...block, text: says(block.text) } as typeof block : block)),
     };
   });
 }
@@ -279,7 +279,7 @@ export function respeakFilm(current: Film, respoken: Respoken): Film {
     ...film,
     shots: followShots(film, follow, respoken.lines, after.totalSec),
     voiceover: { ...voiceover, version, durationSec: round3(after.totalSec) },
-    ...(film.scene ? { scene: followScene(film.scene, frameAt, fps, after.totalSec) } : {}),
+    ...(film.scene ? { scene: followScene(film.scene, frameAt, fps) } : {}),
     ...(film.captions?.includes("-->") ? { captions: followCaptions(film.captions, film, respoken, change, { before: heldBefore, now: stretches }, follow) } : {}),
     ...(soundtrack ? {
       soundtrack: {
@@ -315,6 +315,6 @@ export function respeakFilm(current: Film, respoken: Respoken): Film {
 /** Where the changed words are in a film that already follows them, in seconds. */
 export function respokenSpan(film: Film, lines: Respoken["lines"]): { scene: number; fromSec: number; toSec: number } | null {
   const timeline = buildTimeline(film, film.voiceover?.durationSec);
-  const index = film.shots.findIndex((shot) => lines.some(({ after }) => plain(shot.scriptText ?? "").includes(plain(after))));
+  const index = film.shots.findIndex((shot) => lines.some(({ after }) => oneLine(shot.scriptText ?? "").includes(oneLine(after))));
   return index < 0 ? null : { scene: index + 1, fromSec: timeline[index].from / film.fps, toSec: timeline[index].to / film.fps };
 }

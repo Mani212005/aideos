@@ -3,9 +3,9 @@
 // Used by: every script in editor/front/src.
 import * as T from 'three';
 export { T };
-// Keep a number between a and b.
+// A point in the scene.
+export const V = (x, y, z = 0) => new T.Vector3(x, y, z);
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-// The point t of the way from a to b.
 export const lerp = (a, b, t) => a + (b - a) * t;
 // 0 before a, 1 after b, a soft slope between them.
 export const ramp = (x, a, b) => {
@@ -29,9 +29,9 @@ addEventListener(
   { passive: true },
 );
 // Start the canvas and keep it as large as the window; onfit runs now and after every resize.
-export function stage({ dpr }) {
+export function stage() {
   const r = new T.WebGLRenderer({ canvas: $('#gl'), alpha: true, antialias: true, powerPreference: 'high-performance' });
-  r.setPixelRatio(Math.min(devicePixelRatio, dpr));
+  r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   r.setClearColor(0, 0);
   const s = { r, W: 1, H: 1, p: 0, t: 0, fit: [] };
   const size = () => {
@@ -225,8 +225,6 @@ export function ask({ key, send, to }) {
   $$('form.ask').forEach((f) => {
     const i = $('input', f);
     i.addEventListener('input', (e) => key(i.value, e.data));
-    i.addEventListener('focus', () => document.body.classList.add('typing'));
-    i.addEventListener('blur', () => document.body.classList.remove('typing'));
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const v = i.value.trim();
@@ -241,7 +239,7 @@ export function ask({ key, send, to }) {
   });
 }
 // Scroll slowly to a height; the visitor's own wheel or finger stops it.
-function glide(y, ms = 2600) {
+function glide(y) {
   if (calm) {
     scrollTo(0, y);
     return;
@@ -256,7 +254,7 @@ function glide(y, ms = 2600) {
     if (stop) {
       return;
     }
-    const k = clamp((n - t0) / ms);
+    const k = clamp((n - t0) / 2600);
     const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
     scrollTo(0, a + (y - a) * e);
     if (k < 1) {

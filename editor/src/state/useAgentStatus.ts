@@ -1,32 +1,16 @@
 /**
  * File Description: Who does the agent work in this Studio: which coding agents are installed, which one is chosen, and what it is running now, read from the Studio server and kept fresh.
  * Inputs and outputs: how often to look -> the status (null while the server is out of reach), a refresh, and a request that changes it.
- * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/components/chat/FilmChat.tsx.
+ * Used by: editor/src/App.tsx, editor/src/components/shell/AgentSheet.tsx, editor/src/state/useMakerAndWish.ts.
  */
 
-import { CONNECTION_LABEL } from "../../../backend/agentRun/connectionTypes";
-import type { Seat } from "../components/team/SeatPicker";
+import { CONNECTION_LABEL, type RunnerStatus } from "../../../backend/agentRun/connectionTypes";
+import type { Seat } from "../../../backend/team/types";
 import { useCallback, useEffect, useState } from "react";
+import { NotRunningError, jsonInit, send } from "./ask";
 
-type Agent = "claude" | "codex" | "agy" | "opencode";
-
-/** What /api/agent reports. */
-export interface AgentStatus {
-  local: boolean;
-  installed: Agent[];
-  agent?: Agent;
-  agentLabel?: string;
-  model?: string;
-  /** The chosen thinking level. */
-  effort?: string;
-  /** Who answers in the film chat; also set when nobody was chosen and Claude Code is installed. */
-  chatAgent?: Agent;
-  chatAgentLabel?: string;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
-  queued: number;
-  lastResult?: { taskId: string; ok: boolean; exitCode: number | null; summary: string; hint?: string; cancelled?: boolean; endedAt: string };
-  activity: Array<{ seq: number; at: string; text: string }>;
-}
+/** What /api/agent reports: the runner's status and whether this Studio runs on the owner's own computer. */
+export type AgentStatus = RunnerStatus & { local: boolean };
 
 /** Reads the status from /api/agent, or throws the server's error. */
 async function readStatus(): Promise<AgentStatus> {
@@ -68,16 +52,19 @@ export function useAgentStatus(watching: boolean, onLocalChange: (local: boolean
 
   const choose = useCallback(async (seat: Seat): Promise<string | null> => {
     try {
-      const res = await fetch("/api/agent", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(seat) });
-      const answer = await res.json().catch(() => null);
-      if (!res.ok || !answer) return answer?.error ?? `The Studio did not answer (${res.status}).`;
-      setStatus(answer as AgentStatus);
+      setStatus(await send<AgentStatus>("/api/agent", jsonInit("PUT", seat)));
       return null;
-    } catch {
-      return "The Studio is not running, so nothing was changed.";
+    } catch (error) {
+      return error instanceof NotRunningError ? "The Studio is not running, so nothing was changed." : error instanceof Error ? error.message : String(error);
     }
   }, []);
   return { status, refresh, choose };
+}
+
+/** Who answers in the chat, with the model and the thinking level; those belong to the maker they were chosen for. */
+export function chatSeat(status: AgentStatus | null): Seat | null {
+  if (!status?.chatAgent) return null;
+  return { agent: status.chatAgent, ...(status.agent === status.chatAgent ? { model: status.model, effort: status.effort } : {}) };
 }
 
 /** The name of who answers in the chat, as the owner knows it: "Claude" rather than "Claude Code". */

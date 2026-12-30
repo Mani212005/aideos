@@ -8,7 +8,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { produceAudioPipeline, buildFilmFromAudioResult } from "../audio";
+import { produceAudioPipeline } from "../audio";
+import { buildFilmFromAudioResult } from "../testSupport/filmFromAudio";
 import { decodeWav, longestSilenceSec } from "../pcm";
 import { buildTimeline } from "../../src/dl/camera";
 

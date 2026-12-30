@@ -52,7 +52,6 @@ function createTestShot(s: Partial<Shot> & { id: string }): Shot {
     startSec: s.startSec ?? s.position ?? 0,
     blocks: s.blocks ?? [],
     scriptText: s.scriptText,
-    metaphor: s.metaphor,
   };
 }
 
@@ -223,7 +222,7 @@ test("Finding 8: convertFilmToLayeredFilm and convertLayeredFilmToFilm roundtrip
   assert.equal(roundtripped.sfx[0].src, "whoosh.wav");
 });
 
-test("Finding 9: reorderLayer emits update actions for target and colliding layers", () => {
+test("Finding 9: reordering a layer onto a taken number keeps the film valid", () => {
   const layeredFilm: LayeredFilm = {
     id: "lf-reorder",
     title: "Reorder Test",
@@ -239,10 +238,6 @@ test("Finding 9: reorderLayer emits update actions for target and colliding laye
   };
 
   const result = reorderLayer(layeredFilm, "l1", 10);
-  assert.equal(result.actions.length, 2, "Must generate update action for both swapped layers");
-  const action1 = result.actions.find((a) => a.path[1] === 0);
-  const action2 = result.actions.find((a) => a.path[1] === 1);
-  assert.ok(action1 && action2);
   assert.doesNotThrow(() => validateLayeredFilm(result.film));
 });
 

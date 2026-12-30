@@ -2,7 +2,7 @@
  * File Description: `aideos design build` - turns videos/<id>/design/design.json into the film.
  * Reads the spec and the measured narration, resolves each declared picture to its pinned file in the picture
  * cache (never generating one), compiles the scene, runs the design check, and only
- * writes film.json (through filmStore, so its shadow module lands with it) when the check passes,
+ * writes film.json through filmStore when the check passes,
  * so a broken design never replaces a working film. The first build saves the undesigned film as
  * design/base-film.json and every build starts from it. Edits made to the film since the last build are put back into
  * the new one; a build that changes the same thing as such an edit is refused and says so. Every outcome is recorded in
@@ -13,36 +13,39 @@
 
 import { carryCaptionPlacement } from "../../src/dl/captionPlacement";
 import fs from "node:fs";
+import { getAudioItemCachePath, loadAudioLibrary } from "../audioLibrary/library";
 import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
-import { boundTheme } from "../../src/projectTheme";
+import { withFootage } from "../../src/dl/footageWiring";
+import { activeClipPins } from "../clips/clips";
+import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
 import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
-import { asStored, BEFORE_REBUILD, copyFilmFile, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
-import { clashAdvice, describeClashes } from "../filmEdits";
-import { buildTimeline } from "../../src/dl/camera";
+import { asStored, BEFORE_REBUILD, copyFilmFile, filmDisplayPath, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
+import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildSvgSources } from "../scene/buildSvgSources";
 import { checkFilmDesign, narratorContext, type DesignFinding, type DesignCheckContext } from "../designCheck/designCheck";
 import { compileDesign, type DesignSource } from "./compile";
 import type { TimedWord } from "../pcm";
 import { DEFAULT_BACKGROUND_FILE, designSpecSchema, removedCharacterDesignError, type DesignSpec } from "./spec";
 import { checkLookPlan } from "../lookPlan/check";
+import { startingFilm } from "./startingFilm";
 import { parseLookPlan, type LookPlan } from "../lookPlan/schema";
 import { fieldIssues } from "../../src/dl/schemaIssues";
-import { createCues, narrationTimingForFilm } from "../sceneKit";
+import { cuesOfFilm } from "../sceneKit";
 import { readVisualChoices } from "../pipeline/visualChoices";
 import { resolveCue } from "./cues";
 import { resolvePackageDir } from "../videoPackageLoader";
-import { resolveSoundtrack } from "./soundtrack";
+import { fillDefaultSoundtrack, resolveReelSpecSoundtrack } from "../defaultSoundtrack";
 import { setBeatCuts, wantsBeatCuts, withoutBeatTiming } from "../beatTiming/record";
 import { filmDifferences } from "../filmAcceptance/machine";
 import { filmEditState } from "../filmAcceptance/store";
 import { readReelFilm, readUneditedReel, withShortEdits, writeReelFilm } from "../reelCut/store";
-import { bindLookContract, contractErrors, matchCameraPose, realizeLookContract, type PlanItem } from "../lookPlan/contract";
-import { CAMERA_CUE_LANDING_TOLERANCE_SECONDS } from "../../src/dl/scene/cameraTrack";
-import { designInputHash, readOpenBuildRequest } from "./buildRecord";
+import { bindLookContract, contractErrors, cameraTargetsFor, realizeLookContract, type PlanItem } from "../lookPlan/contract";
+import { designDir, designInputHash, readOpenBuildRequest } from "./buildRecord";
 import { writeJsonAtomic } from "../fsAtomic";
 import { resolvePinnedPictures } from "../pictures/cache";
 import { prepareExhibitDesign } from "./exhibits";
+import { readTimedWords } from "../timedWords";
 
 
 /** The outcome of one build, as written to design/status.json. */
@@ -60,23 +63,30 @@ export interface DesignBuildStatus {
   /** Edits made to the film since the last build that this one kept, by name. */
   kept?: string[];
   /** What this build and an edit to the film both changed; the build was refused and the film stays as it is. */
-  clashes?: string[];
+  clashes?: Array<Pick<EditClash, "part" | "replaceable">>;
   /** What the person who asked for the build should know although it passed. */
   notes?: string[];
 }
 
+/** Everything that stopped a build, in one list. */
+export function buildFaults({ errors, findings }: DesignBuildStatus): string[] {
+  return [...errors, ...findings.filter(({ severity }) => severity === "error").map(({ where, message }) => `${where}: ${message}`)];
+}
+
 /** Who a build is attributed to: the film's open request ("open-request", for a build run on an agent's behalf) or nobody. */
-export interface BuildDesignOptions { requestId?: string }
+export interface BuildDesignOptions {
+  requestId?: string;
+  /** Only says whether the design passes: the film and the record of its last build stay as they are. */
+  checkOnly?: boolean;
+  /** The parts, as the clashes of an earlier build name them, whose new version the owner chose over their edit. */
+  replace?: readonly string[];
+}
 
 /** The plain canvas-colour backdrop used when a spec names none. */
 export const DEFAULT_BACKGROUND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
   <rect id="canvas" x="-300" y="-200" width="600" height="400" fill="#0A0A0B"/>
 </svg>
 `;
-
-export function designDir(filmId: string): string {
-  return path.join(resolvePackageDir(filmId), "design");
-}
 
 // Reads a film's last build status, or null when it has never been built.
 export function readDesignStatus(filmId: string): DesignBuildStatus | null {
@@ -97,8 +107,8 @@ export function readCheckedLookPlan(film: Film): { plan?: LookPlan; errors: stri
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(path.join(designDir(film.id), "look.json"), "utf8"));
     const wordsFile = path.join(resolvePackageDir(film.id), "voiceover_words.json");
-    const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
-    const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+    const words = readTimedWords(wordsFile);
+    const cues = cuesOfFilm(film, words);
     const report = checkLookPlan(raw, film.id, { ...(words.length ? { cues } : {}) });
     const warnings = report.findings.filter((f) => f.severity === "warning" && f.rule === "timing")
       .map((f) => `look.json ${f.where}: ${f.message}`);
@@ -135,13 +145,8 @@ export function bindDesignLook(film: Film, spec: DesignSpec, words: TimedWord[],
   const idsByAsset = new Map<string, string[]>(spec.assets.map((a): [string, string[]] => [a.id,
     "file" in a ? collectSvgElementIds(parseSvgDocument(fs.readFileSync(path.join(pkg, a.file), "utf8"))) : [],
   ]));
-  const cues = createCues(narrationTimingForFilm(film, words), film.fps, options);
+  const cues = cuesOfFilm(film, words, options);
   return bindLookContract(film, spec, plan, { idsByAsset, cues, choices: readVisualChoices(film.id)?.shots ?? {}, collapsed: options.collapsed });
-}
-
-// Preserves the existing validation interface while deriving its errors from the contract ledger.
-export function checkDesignAgainstLook(film: Film, spec: DesignSpec, words: TimedWord[], pkg: string, plan: LookPlan, options: { collapsed?: ReadonlyMap<string, number> } = {}): string[] {
-  return bindDesignLook(film, spec, words, pkg, plan, options).errors;
 }
 
 function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
@@ -152,24 +157,26 @@ function record(filmId: string, status: DesignBuildStatus): DesignBuildStatus {
   return status;
 }
 
-// Moves the film a design starts from onto a narration that was recorded again in the Studio, so the design is timed to the voice the film has now.
-function onCurrentNarration(base: Film, current: Film): Film {
-  const recordedAgain = current.voiceover !== undefined && (current.voiceover.src !== base.voiceover?.src || current.voiceover.version !== base.voiceover?.version);
-  const sameScenes = base.shots.length === current.shots.length && base.shots.every((shot, i) => shot.id === current.shots[i].id);
-  const whole = !current.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover");
-  if (!recordedAgain || !sameScenes || !whole) return base;
-  const playing = buildTimeline(current, current.voiceover?.durationSec);
-  return {
-    ...base,
-    voiceover: current.voiceover,
-    shots: base.shots.map((shot, i) => ({ ...shot, dur: (playing[i].to - playing[i].from) / current.fps, scriptText: current.shots[i].scriptText })),
-  };
-}
-
 // Says what a build without a record of the last one replaced, because the old version may have been an edit.
 function unsureNotes(filmId: string, { replaced }: RemadeFilm): string[] {
   if (replaced.length === 0) return [];
   return [`This film was last built before AIDeos kept a record of edits, so it cannot tell whether these were the old design or an edit: ${replaced.join(", ")}. The new design replaced them. The film as it was is in videos/${filmId}/${BEFORE_REBUILD}.`];
+}
+
+// The theme of the film on disk, with the accents its design was made with noted once the owner picked another. A film with a chosen accent that was changed before films kept this note gets it now.
+function notedTheme(film: Film, base: Film, pkg: string): Film["theme"] {
+  const chosen = boundTheme(film)?.accent, first = boundTheme(base)?.accent;
+  if (!film.theme) return undefined;
+  const theme = !film.theme.drawnWith && chosen && first && !sameColour(chosen, first) ? { ...film.theme, drawnWith: [first] } : film.theme;
+  const drawings = theme.drawnWith && fs.existsSync(path.join(pkg, "visuals")) ? fs.readdirSync(path.join(pkg, "visuals")).filter((name) => name.endsWith(".svg")).map((name) => path.join("visuals", name)) : [];
+  return withDrawingsNoted(theme, filmAccent(film), ["design/design.json", ...drawings].map((file) => fs.readFileSync(path.join(pkg, file), "utf8")));
+}
+
+// Names the music and sounds of a design that the library knows and this computer does not have. The design is right, but until they are here nobody can watch or export the film.
+function missingSounds({ soundtrack }: DesignSpec): string[] {
+  const named = new Set([...soundtrack?.sections ?? [], ...soundtrack?.sfx ?? []].map(({ item }) => item));
+  return loadAudioLibrary().items.filter((item) => named.has(item.id) && !fs.existsSync(getAudioItemCachePath(item)))
+    .map((item) => `the sound "${item.id}" is not on this computer (${getAudioItemCachePath(item)}), so the film cannot be shown yet. aideos audio fetch gets it.`);
 }
 
 // Builds a film's design from its spec and writes the film only when the design check passes.
@@ -185,8 +192,10 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   const requestId = options.requestId === undefined
     ? carried
     : options.requestId === openRequestId ? options.requestId : null;
+  // A check alone leaves the record of the last build as it is.
+  const note = (status: DesignBuildStatus) => options.checkOnly ? status : record(filmId, status);
   const fail = (errors: string[], findings: DesignFinding[] = []) =>
-    record(filmId, { state: "failed", source, at, errors, findings, ...(ledger ? { ledger } : {}), inputHash, requestId });
+    note({ state: "failed", source, at, errors, findings, ...(ledger ? { ledger } : {}), inputHash, requestId });
 
   const specFile = path.join(pkg, "design", "design.json");
   if (!fs.existsSync(specFile)) return fail([`no design spec at videos/${filmId}/design/design.json`]);
@@ -219,28 +228,34 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Every build starts from the film as it was before its first design, so rebuilding is
   // repeatable and removing an override from design.json really restores the original shot.
   const baseFile = path.join(pkg, "design", "base-film.json");
-  if (!fs.existsSync(baseFile)) copyFilmFile(filmId, baseFile);
+  if (!fs.existsSync(baseFile) && !options.checkOnly) copyFilmFile(filmId, baseFile);
   let film: Film;
   let buildFilm: Film;
+  let baseFilm: Film;
+  let keptScore: Film["soundtrack"];
   try {
     const activeFilm = withoutBeatTiming(parseFilm(stored.film));
-    const baseFilm = onCurrentNarration(parseFilm(JSON.parse(fs.readFileSync(baseFile, "utf8"))), activeFilm);
+    baseFilm = startingFilm(filmId, activeFilm);
     film = carryCaptionPlacement(activeFilm, baseFilm, { owner: false });
     const chosen = boundTheme(activeFilm);
+    if (!spec.soundtrack && activeFilm.soundtrack?.defaultScore) keptScore = activeFilm.soundtrack;
     buildFilm = {
       // The switch in the Studio lives on the open film, which the saved base may predate.
       ...setBeatCuts(baseFilm, wantsBeatCuts(activeFilm)),
-      theme: activeFilm.theme,
+      theme: notedTheme(activeFilm, baseFilm, pkg),
       ...(chosen ? { accent: chosen.accent } : {}),
       soundtrack: baseFilm.soundtrack?.defaultScore ? undefined : baseFilm.soundtrack,
       ...(!spec.soundtrack && activeFilm.soundtrack && !activeFilm.soundtrack.defaultScore ? { soundtrack: activeFilm.soundtrack } : {}),
       ...(!spec.soundtrack && activeFilm.music ? { music: activeFilm.music } : {}),
+      captionSize: film.captionSize ?? baseFilm.captionSize,
       captionPlacement: film.captionPlacement,
       shots: baseFilm.shots.map((shot) => ({
         ...shot,
         captionPlacement: film.shots.find((current) => current.id === shot.id)?.captionPlacement ?? shot.captionPlacement,
       })),
     };
+    // The design names the colour it was drawn with; a film with a chosen colour shows that one in the accent it has now. In every other film the design's colour stays the design's, and the owner's comes back with their other edits.
+    if (chosen && spec.accent && wasAccent(spec.accent, buildFilm)) spec = { ...spec, accent: chosen.accent };
     const background = buildFilm.production?.background;
     if (typeof background === "object") {
       if (spec.background && (!("plain" in spec.background) || spec.background.plain !== background.plain)) {
@@ -252,8 +267,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     }
   } catch (error) { return fail([error instanceof Error ? error.message : String(error)]); }
   const wordsFile = path.join(pkg, "voiceover_words.json");
-  const words: TimedWord[] = buildFilm.production?.voice !== "off" && fs.existsSync(wordsFile)
-    ? (JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? []) : [];
+  const words = buildFilm.production?.voice !== "off" ? readTimedWords(wordsFile) : [];
 
   // Legacy packages without a plan still build; new production runs always require one first.
   let lookPlan: LookPlan | undefined;
@@ -268,7 +282,7 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   // Pictures come from the cache by fingerprint and must be the pinned, approved files; nothing is generated here.
   const pictures = "pictures" in spec && spec.pictures ? resolvePinnedPictures(pkg, spec.pictures, `videos/${filmId}`) : { sources: {}, errors: [] };
   if (pictures.errors.length) return fail(pictures.errors);
-  const cues = createCues(narrationTimingForFilm(buildFilm, words), buildFilm.fps);
+  const cues = cuesOfFilm(buildFilm, words);
   let prepared: ReturnType<typeof prepareExhibitDesign>;
   try {
     prepared = prepareExhibitDesign(pkg, filmId, spec, cues, buildFilm.fps);
@@ -288,24 +302,50 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
       return fail([`look/design check: ${err instanceof Error ? err.message : String(err)}`]);
     }
   }
-  // Scenes that were split in the Studio come back with the other edits (withEdits below).
-  const builtFilm = compiled.film;
+  // Re-apply active clip pins (`clips/<shot>/pin.json`) on shots whose blocks design.json does not override,
+  // so `aideos design build` preserves takes pinned via `aideos clips pin` / `aideos_pin_take`.
+  const clipPins = activeClipPins(pkg, filmId);
+  const pinNotes: string[] = [];
+  let builtFilm = compiled.film;
+  for (const pin of clipPins.active) {
+    if (!builtFilm.shots.some((s) => s.id === pin.shot)) continue;
+    if (spec.shots?.[pin.shot]?.blocks !== undefined) continue;
+    builtFilm = withFootage(builtFilm, pin.shot, pin.master, "");
+  }
+  for (const skipped of clipPins.skipped) {
+    if (!builtFilm.shots.some((s) => s.id === skipped.shot)) continue;
+    if (spec.shots?.[skipped.shot]?.blocks !== undefined) continue;
+    pinNotes.push(`skipped pinned take ${skipped.take} on shot "${skipped.shot}": ${skipped.reason}`);
+  }
+  try {
+    builtFilm = parseFilm(builtFilm);
+  } catch (error) {
+    return fail([`pinned clip take: ${error instanceof Error ? error.message : String(error)}`]);
+  }
 
   let cameraTargets: DesignCheckContext["cameraTargets"] = [];
   try {
     const authoredPoses = (spec.camera ?? []).map((pose) => ({ frame: resolveCue(pose.at, cues), focus: pose.focus }));
-    cameraTargets = (lookPlan?.film.camera ?? []).map((pose) => {
-      const frame = resolveCue(pose.at, cues);
-      const authoredPose = matchCameraPose({ frame, focus: pose.focus }, authoredPoses, CAMERA_CUE_LANDING_TOLERANCE_SECONDS * buildFilm.fps);
-      return { frame, focus: pose.focus, authoredFocus: authoredPose?.focus };
-    });
+    cameraTargets = cameraTargetsFor(lookPlan?.film.camera ?? [], authoredPoses, cues, buildFilm.fps);
   } catch (err) {
     return fail([`camera cue resolution: ${err instanceof Error ? err.message : String(err)}`]);
   }
+  const captionPlacementSourceFor = (target: Film) => (scope: string, format: "long" | "reel"): string => {
+    const baseEntry = scope === "film"
+      ? baseFilm.captionPlacement?.[format]
+      : baseFilm.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    const targetEntry = scope === "film"
+      ? target.captionPlacement?.[format]
+      : target.shots.find((s) => `shot ${s.id}` === scope)?.captionPlacement?.[format];
+    return baseEntry && targetEntry && JSON.stringify(baseEntry) === JSON.stringify(targetEntry)
+      ? `videos/${filmId}/design/base-film.json`
+      : filmDisplayPath(filmId);
+  };
   const checkContext: DesignCheckContext = {
     ...(builtFilm.production?.voice === "off" ? {} : narratorContext(pkg)),
     ...(cameraTargets.length ? { cameraTargets } : {}),
     ...(lookPlan ? { lookPlan } : {}),
+    captionPlacementSource: captionPlacementSourceFor(builtFilm),
   };
   const report = checkFilmDesign(builtFilm, checkContext);
   if (!report.ok) return fail([], report.findings);
@@ -347,28 +387,30 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   }
 
   // The rebuild made the film from its script and design alone. Whatever anybody changed in it since the last build goes back in.
-  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash });
+  const remade = withEdits(filmId, stored.film, finalFilm, { sameInputs: previous?.state === "passed" && previous.inputHash === inputHash, replace: new Set(options.replace) });
   if (remade.clashes.length > 0) {
-    const clashes = describeClashes(remade.clashes);
     const status = fail([
-      `the film was edited since the last design build, and this build changes the same thing: ${clashes.join("; ")}. ` +
+      `the film was edited since the last design build, and this build changes the same thing: ${describeClashes(remade.clashes).join("; ")}. ` +
         `Nothing was written, so the edit is safe. ${clashAdvice(remade.clashes, "Put the film's version into design/design.json, or put that part of the design back as it was, and build again.")}`,
     ], report.findings);
-    return record(filmId, { ...status, clashes });
+    return note({ ...status, clashes: remade.clashes.map(({ part, replaceable }) => ({ part, ...(replaceable ? { replaceable } : {}) })) });
   }
-  const notes = unsureNotes(filmId, remade);
+  const notes = [...unsureNotes(filmId, remade), ...pinNotes, ...missingSounds(spec)];
   if (remade.kept.length > 0) {
     // An edit may break a rule on its own, and that is its maker's choice. Only a fault that the edits and this design make together stops the build.
-    const faults = (film: Film) => checkFilmDesign(film, checkContext).findings.filter((finding) => finding.severity === "error");
+    const faults = (film: Film) => checkFilmDesign(film, { ...checkContext, captionPlacementSource: captionPlacementSourceFor(film) }).findings.filter((finding) => finding.severity === "error");
     const known = new Set(faults(stored.film).map((finding) => `${finding.rule}|${finding.where}`));
     const together = faults(remade.film).filter((finding) => !known.has(`${finding.rule}|${finding.where}`));
     if (together.length > 0) {
       return fail([`the design passes its check, but not together with what was edited in the film since the last build (${remade.kept.join(", ")}). Nothing was written.`], together);
     }
   }
-  if (notes.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
+  if (options.checkOnly) return { state: "passed", source, at, errors: [], findings: report.findings, inputHash, requestId };
+  // The music and effects AIDeos chose itself stay in the film, with the levels somebody set, until they are scored again for the new timing (prepareDefaultSoundtrack).
+  const outFilm = keptScore && !remade.film.soundtrack?.sections.length ? { ...remade.film, soundtrack: keptScore } : remade.film;
+  if (remade.replaced.length > 0) copyFilmFile(filmId, path.join(pkg, BEFORE_REBUILD));
   try {
-    writeFilm(filmId, remade.film, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });
+    writeFilm(filmId, outFilm, { owner: false, protectHandEdits: true, baseRev: stored.rev, uneditedFilm: finalFilm });
   } catch (error) {
     if (error instanceof StaleFilmError) return fail([error.message]);
     throw error;
@@ -383,23 +425,18 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
   fs.mkdirSync(rendersDir, { recursive: true });
   fs.writeFileSync(path.join(rendersDir, "description-credits.txt"), creditsText ? `${creditsText}\n` : "");
 
-  // If a derived reel film exists, resolve the soundtrack separately for reel format
+  // If a derived reel film exists, resolve and complete its soundtrack through the same path as buildReel.
   if (spec.soundtrack) {
     try {
       const reelFilm = readReelFilm(filmId);
-      if (reelFilm) {
-        const isCut = reelFilm.voiceover?.src === `videos/${filmId}/reel/voiceover.wav`;
-        const reelWordsFile = path.join(pkg, isCut ? "reel/voiceover_words.json" : "voiceover_words.json");
-        const reelWords: TimedWord[] = fs.existsSync(reelWordsFile) ? (JSON.parse(fs.readFileSync(reelWordsFile, "utf8")).words ?? []) : [];
-        const reelCues = createCues(narrationTimingForFilm(reelFilm, reelWords), reelFilm.fps);
-        const reelSoundtrack = resolveSoundtrack(spec.soundtrack, reelCues, reelFilm, "reel");
-        // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
-        if (!reelFilm.beatTiming) {
-          const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
-          // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
-          const { film, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
-          writeReelFilm(filmId, film, known ? { baseRev: rev, unedited: made } : {});
-        }
+      // Cuts on the beat fit the music they were moved to, so such a reel is left alone; a changed design makes it stale and the reel stage builds it again.
+      if (reelFilm && !reelFilm.beatTiming) {
+        const reelSoundtrack = resolveReelSpecSoundtrack(pkg, reelFilm, spec.soundtrack);
+        const known = readUneditedReel(filmId), made = { ...(known ?? reelFilm), soundtrack: reelSoundtrack };
+        // Music somebody chose for the Short alone stays; when the design changes it too, the Short is left as it is and its own build says so.
+        const { film: edited, rev } = known ? withShortEdits(filmId, made) : { film: made, rev: undefined };
+        const scored = fillDefaultSoundtrack(withoutBeatTiming(edited), "reel");
+        writeReelFilm(filmId, scored, known ? { baseRev: rev, unedited: made } : {});
       }
     } catch {
       // Don't fail the long design build if reel is mid-edit

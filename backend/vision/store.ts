@@ -3,7 +3,7 @@
  * holds a run to the voice the owner chose.
  * Inputs and outputs: film slug and answers -> saved record; film slug -> the record, or an error with the questions to ask.
  * Used by: backend/vision/cli.ts, backend/mcp/visionTools.ts, backend/filmContext.ts, backend/pipeline/{run,director}.ts,
- * backend/cli.ts (produce), backend/filmApproval/record.ts, editor/vite.config.ts.
+ * backend/cli.ts (produce), backend/filmApproval/record.ts, backend/server/routes/projects.ts.
  */
 
 import fs from "node:fs";
@@ -63,7 +63,6 @@ export function saveVision(slug: string, answers: Partial<Record<keyof VisionAns
   const record: FilmVision = {
     schema: "aideos.vision/1", film: slug, answers: checkVision({ ...readVision(slug)?.answers, ...answers }), writtenBy, at: new Date().toISOString(),
   };
-  fs.mkdirSync(packageDir(slug), { recursive: true });
   writeJsonAtomic(visionPath(slug), record);
   return record;
 }

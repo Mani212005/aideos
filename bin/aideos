@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# File Description: Aideos command dispatcher and interactive Studio launcher.
+# File Description: Aideos command dispatcher and Studio launcher.
 # Inputs and outputs: command-line arguments -> runs the studio, a render, a review or a CLI command.
 # Used by: the `bin` field of package.json (entry point on the user's PATH).
 
@@ -96,11 +96,11 @@ esac
 # Reject unknown commands before resolving a checkout or touching Studio state.
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|produce|engine-test|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|end-card|help|--help|-h)
+    version|--version|which|exit|stop|down|kill|validate|review|gate|study|compare|verdict|all-check|cinema|channel|youtube|approval|vision|toolbox|design|look|pictures|blocking|assets|clips|render|render:reel|reel|studio|test|lint|film|direct|mcp|audio|voice-clean|voice-polish|voice-setup|beat|help|--help|-h)
       ;;
     *)
       echo "Error: unknown aideos command '$1'." >&2
-      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, produce, engine-test, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
+      echo "Commands: exit (stop/down/kill), validate, review, gate, study, compare, verdict, all-check, cinema, channel, youtube, approval, vision, toolbox, design, look, pictures, blocking, assets, clips, render, reel, studio, test, lint, film, direct, mcp, audio, voice-clean, voice-polish, voice-setup, beat, help" >&2
       echo "Run 'aideos help' for usage." >&2
       exit 2
       ;;
@@ -126,14 +126,6 @@ audio_usage() {
   echo "       aideos audio verify [--item <id>] [--json]"
   echo "       aideos audio import <id> <file>"
 }
-
-CONFIG_DIR="${HOME}/.config/aideos"
-CONFIG_FILE="${CONFIG_DIR}/agent"
-SESSION_FILE="${AIDEOS_DIR}/.aideos_session.json"
-TMUX_SESSION="aideos-$AIDEOS_PORT"
-
-# Set by `aideos studio`, the one command that continues into the Studio launch below.
-STUDIO_ONLY=0
 
 # Subcommand dispatch for non-interactive commands
 if [ "$#" -gt 0 ]; then
@@ -198,11 +190,8 @@ if [ "$#" -gt 0 ]; then
     voice-clean|voice-polish)
       export AIDEOS_CALLER_CWD="$PWD"; run_backend "$CMD" "$@"
       ;;
-    voice-setup)
-      run_backend voice-setup "$@"
-      ;;
-    beat)
-      run_backend beat "$@"
+    voice-setup|beat)
+      run_backend "$CMD" "$@"
       ;;
     cinema)
       # aideos cinema render|shot|verify-determinism|hud-sheet <manifest> ...
@@ -352,6 +341,14 @@ if [ "$#" -gt 0 ]; then
       esac
       ;;
     render)
+      case "${1:-}" in
+        --help|-h|help)
+          echo "Usage: aideos render [film] [--film <slug>] [--channel <slug>] [--props <json|file>]"
+          echo "       Renders Long (16:9) into videos/<film>/renders/long.mp4 (active film if omitted)."
+          exit 0
+          ;;
+      esac
+      export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"
       cd "$AIDEOS_DIR" && npm run render -- "$@"
       exit 0
       ;;
@@ -362,22 +359,30 @@ if [ "$#" -gt 0 ]; then
           exec "$AIDEOS_DIR/node_modules/.bin/tsx" "$AIDEOS_DIR/backend/cli.ts" reel "$@"
           ;;
         *)
-          ( cd "$AIDEOS_DIR" && npm run render:reel -- "$@" )
+          export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"
+          cd "$AIDEOS_DIR" && npm run render:reel -- "$@"
           ;;
       esac
       exit 0
       ;;
     "render:reel")
-      cd "$AIDEOS_DIR" && npm run render:reel "$@"
+      case "${1:-}" in
+        --help|-h|help)
+          echo "Usage: aideos render:reel [film] [--film <slug>] [--channel <slug>] [--props <json|file>]"
+          echo "       Renders vertical Reel (9:16) into videos/<film>/renders/reel.mp4 (active film if omitted)."
+          exit 0
+          ;;
+      esac
+      export AIDEOS_CALLER_CWD="${AIDEOS_CALLER_CWD:-$PWD}"
+      cd "$AIDEOS_DIR" && npm run render:reel -- "$@"
       exit 0
       ;;
     studio)
-      # Opens this checkout's Studio with no terminal agent: the launch below, with the agent menu skipped.
+      # The same as plain `aideos`: the launch below.
       if [ "$#" -gt 0 ]; then
         echo "Error: aideos studio takes no arguments." >&2
         exit 2
       fi
-      STUDIO_ONLY=1
       ;;
     test)
       cd "$AIDEOS_DIR" && npm test "$@"
@@ -387,7 +392,7 @@ if [ "$#" -gt 0 ]; then
       cd "$AIDEOS_DIR" && npm run lint "$@"
       exit 0
       ;;
-    produce|engine-test|film|direct|mcp|end-card)
+    film|direct|mcp)
       cd "$AIDEOS_DIR" && npm run backend -- "$CMD" "$@"
       exit 0
       ;;
@@ -395,14 +400,13 @@ if [ "$#" -gt 0 ]; then
       echo "Aideos: Autonomous Explainer Video Director"
       echo ""
       echo "Usage:"
-      echo "  aideos               Pick a coding agent, then launch Studio (localhost:3001) and connect it"
+      echo "  aideos               Open Studio (localhost:3001)"
       echo "  aideos version / which  Show channel, release, commit and checkout"
       echo "  aideos validate      Validate active film schema and print runsheet"
-      echo "  aideos render        Render long-form video (videos/<slug>/renders/long.mp4)"
-      echo "  aideos reel          Render vertical reel (videos/<slug>/renders/reel.mp4)"
-      echo "  aideos studio        Open Studio (localhost:3001) without a terminal agent"
+      echo "  aideos render [film] Render long-form video (videos/<slug>/renders/long.mp4; active film if omitted)"
+      echo "  aideos reel [film]   Render vertical reel (videos/<slug>/renders/reel.mp4; active film if omitted)"
+      echo "  aideos studio        The same as aideos"
       echo "  aideos test          Run full test suite"
-      echo "  aideos produce       Audio-first timing spine generation"
       echo "  aideos direct <prompt>  Auto-prompt: LLM director plans and produces a draft film (--final-export renders mp4s)"
       echo "  aideos film          One call from a screenplay to a draft film (--final-export renders verified mp4s)"
       echo "  aideos gate <slug|mp4>      Is this film finished? Call to action, first 3 seconds, pace, sound effects"
@@ -433,7 +437,6 @@ if [ "$#" -gt 0 ]; then
       echo "  aideos clips add|list|pin <film>   Hand over a clip your agent made with its own video tool as a take of a shot, list the takes, pin the one the film plays"
       echo "  aideos assets add|rights|list|retire <film>  Put your own videos and images into a film (originals kept byte for byte; one marked blocked never renders)"
       echo "  aideos mcp                  Serve the production tools over MCP (stdio)"
-      echo "  aideos engine-test          Run the backend engine self-test"
       echo "  aideos lint                 Run the lint gate"
       echo "  aideos exit                 Stop this channel editor dev server (also: stop, down, kill)"
       echo ""
@@ -442,9 +445,8 @@ if [ "$#" -gt 0 ]; then
   esac
 fi
 
-# Launch order (the one place it is documented): channel banner, then the agent menu, and only after the
-# choice is resolved the Studio server, then the browser, then the chosen agent. Asking first keeps the
-# user in the terminal: opening the browser before the menu pulls them to Chrome and back.
+# Launch order (the one place it is documented): channel banner, then the Studio server unless it runs already, then the browser.
+# Who works on a film is chosen in the Studio.
 PORT="$AIDEOS_PORT"
 
 # Prints the checkout root that the server answering on the channel port reports (empty when unknown).
@@ -470,15 +472,7 @@ start_studio() {
   fi
 }
 
-# Ends the launch cleanly when the menu is cancelled (Ctrl-C or Ctrl-D): nothing has been started yet.
-cancel_launch() {
-  echo ""
-  echo "No agent selected. Nothing was started."
-  exit 130
-}
-
-# Preflight, with no side effects: refuse another checkout's server before asking anything, instead of
-# letting the user pick an agent and then quietly attaching the wrong channel.
+# Refuse another checkout's server instead of quietly showing the wrong channel.
 STUDIO_RUNNING=0
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   if [ "$(studio_server_root)" != "$AIDEOS_DIR" ]; then
@@ -488,164 +482,6 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   STUDIO_RUNNING=1
 fi
 
-# Interactive agent selection menu (always prompts, before the server or browser starts)
-SAVED_AGENT=""
-if [ -f "$CONFIG_FILE" ]; then
-  SAVED_AGENT="$(tr -d '[:space:]' < "$CONFIG_FILE")"
-fi
-
-DEFAULT_LABEL="Claude Code [1]"
-DEFAULT_VAL="claude"
-if [ "$SAVED_AGENT" = "agy" ] || [ "$SAVED_AGENT" = "antigravity" ]; then
-  DEFAULT_LABEL="Antigravity CLI [2] (Locked Default)"
-  DEFAULT_VAL="agy"
-elif [ "$SAVED_AGENT" = "pi" ]; then
-  DEFAULT_LABEL="Pi Coding Agent [3] (Locked Default)"
-  DEFAULT_VAL="pi"
-elif [ "$SAVED_AGENT" = "codex" ]; then
-  DEFAULT_LABEL="Codex CLI [4] (Locked Default)"
-  DEFAULT_VAL="codex"
-elif [ "$SAVED_AGENT" = "none" ]; then
-  DEFAULT_LABEL="Web Studio Only [5] (Locked Default)"
-  DEFAULT_VAL="none"
-elif [ "$SAVED_AGENT" = "claude" ]; then
-  DEFAULT_LABEL="Claude Code [1] (Locked Default)"
-fi
-
-TARGET_AGENT=""
-
-# `aideos studio` opens the Studio with no terminal agent, so it never shows the menu.
-if [ "$STUDIO_ONLY" -eq 1 ]; then
-  TARGET_AGENT="none"
-elif [ -t 0 ]; then
-  trap cancel_launch INT
-  while true; do
-    echo ""
-    echo "========================================================"
-    echo "  🎬 Aideos Video Director - Connected Coding Agent"
-    echo "========================================================"
-    echo "  1) Claude Code (claude)"
-    echo "  2) Antigravity CLI (agy)"
-    echo "  3) Pi Coding Agent (pi)"
-    echo "  4) Codex CLI (codex)"
-    echo "  5) Web Studio only (no terminal agent)"
-    echo "--------------------------------------------------------"
-    echo "  [p] Hard-lock / set a permanent default"
-    if [ -n "$SAVED_AGENT" ]; then
-      echo "  [c] Clear locked default"
-    fi
-    echo "========================================================"
-    read -rp "Select agent [1-5, p] (Enter for $DEFAULT_LABEL): " CHOICE < /dev/tty || cancel_launch
-
-    case "$CHOICE" in
-      1|claude)
-        TARGET_AGENT="claude"
-        break
-        ;;
-      2|agy|antigravity)
-        TARGET_AGENT="agy"
-        break
-        ;;
-      3|pi)
-        TARGET_AGENT="pi"
-        break
-        ;;
-      4|codex)
-        TARGET_AGENT="codex"
-        break
-        ;;
-      5|none|studio)
-        TARGET_AGENT="none"
-        break
-        ;;
-      p|P)
-        echo ""
-        echo "Select the agent to hard-lock as your permanent default:"
-        echo "  1) Claude Code (claude)"
-        echo "  2) Antigravity CLI (agy)"
-        echo "  3) Pi Coding Agent (pi)"
-        echo "  4) Codex CLI (codex)"
-        echo "  5) Web Studio only"
-        read -rp "Hard-lock choice [1-5]: " PCHOICE < /dev/tty || cancel_launch
-        case "$PCHOICE" in
-          2) PAGENT="agy" ;;
-          3) PAGENT="pi" ;;
-          4) PAGENT="codex" ;;
-          5) PAGENT="none" ;;
-          *) PAGENT="claude" ;;
-        esac
-        mkdir -p "$CONFIG_DIR"
-        echo "$PAGENT" > "$CONFIG_FILE"
-        echo "✓ Hard-locked $PAGENT as default! (You will still see this prompt every launch with it pre-selected)"
-        TARGET_AGENT="$PAGENT"
-        break
-        ;;
-      c|C)
-        rm -f "$CONFIG_FILE"
-        echo "✓ Cleared locked default."
-        SAVED_AGENT=""
-        DEFAULT_LABEL="Claude Code [1]"
-        DEFAULT_VAL="claude"
-        ;;
-      "")
-        TARGET_AGENT="$DEFAULT_VAL"
-        break
-        ;;
-      *)
-        echo "Invalid choice. Please enter 1-5 or p."
-        ;;
-    esac
-  done
-  trap - INT
-fi
-
-# Fallback for non-interactive pipes
-if [ -z "$TARGET_AGENT" ]; then
-  TARGET_AGENT="claude"
-fi
-
-# Pair the Studio server with the chosen agent before the server is reachable. The dispatcher reads
-# SESSION_FILE on every task, so recording it first means a click in the freshly opened browser can never be
-# pasted into a stale pane left by an earlier launch. Web Studio only drops any stale pairing instead.
-cd "$AIDEOS_DIR"
-LAUNCH_MODE="standalone"
-if [ "$TARGET_AGENT" = "none" ]; then
-  if [ "$STUDIO_ONLY" -ne 1 ] || [ "$STUDIO_RUNNING" -ne 1 ]; then
-    rm -f "$SESSION_FILE"
-  fi
-elif [ -n "${TMUX:-}" ]; then
-  LAUNCH_MODE="tmux-current"
-  CURRENT_PANE="$(tmux display-message -p '#{pane_id}' 2>/dev/null || echo '')"
-  cat <<EOF > "$SESSION_FILE"
-{
-  "agent": "$TARGET_AGENT",
-  "sessionType": "tmux",
-  "tmuxSession": "$TMUX_SESSION",
-  "tmuxPane": "$CURRENT_PANE",
-  "updatedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-}
-EOF
-elif command -v tmux >/dev/null 2>&1; then
-  LAUNCH_MODE="tmux-new"
-  cat <<EOF > "$SESSION_FILE"
-{
-  "agent": "$TARGET_AGENT",
-  "sessionType": "tmux",
-  "tmuxSession": "$TMUX_SESSION",
-  "updatedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-}
-EOF
-else
-  cat <<EOF > "$SESSION_FILE"
-{
-  "agent": "$TARGET_AGENT",
-  "sessionType": "standalone",
-  "updatedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-}
-EOF
-fi
-
-# Only now that the choice is resolved and recorded: start Studio if it is not already running, then open the browser.
 if [ "$STUDIO_RUNNING" -ne 1 ]; then
   start_studio
 fi
@@ -657,29 +493,3 @@ if [ "$(uname -s)" = "Darwin" ] && command -v open >/dev/null 2>&1; then
 elif command -v xdg-open >/dev/null 2>&1; then
   xdg-open "http://localhost:$PORT/" >/dev/null 2>&1 || true
 fi
-
-# Last, hand the terminal to the chosen agent (Web Studio only has none).
-if [ "$TARGET_AGENT" = "none" ]; then
-  echo "🎬 Aideos Studio is active on http://localhost:$PORT/. Happy editing!"
-  exit 0
-fi
-
-case "$LAUNCH_MODE" in
-  tmux-current)
-    echo "✨ Connected to active tmux session ($TMUX_SESSION, pane $CURRENT_PANE). Auto-prompter is active!"
-    exec "$TARGET_AGENT"
-    ;;
-  tmux-new)
-    echo "⚡ Launching $TARGET_AGENT in tmux session [$TMUX_SESSION] with Aideos Auto-Prompter..."
-    if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
-      echo "Attaching to existing tmux session [$TMUX_SESSION]..."
-      exec tmux attach-session -t "$TMUX_SESSION"
-    else
-      exec tmux new-session -s "$TMUX_SESSION" -c "$AIDEOS_DIR" "$TARGET_AGENT"
-    fi
-    ;;
-  *)
-    echo "✨ Launching $TARGET_AGENT in $AIDEOS_DIR..."
-    exec "$TARGET_AGENT"
-    ;;
-esac

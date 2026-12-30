@@ -81,9 +81,9 @@ export function ClipBody({
   const eventMarker = clip.kind === "audio" && "channel" in clip.payload &&
     clip.payload.channel === "sfx" && Boolean(clip.payload.event);
 
-  const { peaks, durationSec: sourceDuration, status } = useAudioPeaks(waveformSrc);
+  const { peaks, durationSec: sourceDuration } = useAudioPeaks(waveformSrc);
   const waveformPeaks =
-    waveformSrc && status === "ready"
+    waveformSrc
       ? slicePeaks(peaks, sourceDuration, clip.start, clip.end, Math.max(8, Math.floor(width / 2)))
       : [];
 

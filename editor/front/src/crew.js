@@ -1,9 +1,7 @@
 // File Description: what is inside the cafe: six rooms with somebody at work in each, the goldfish who carries the idea, and the slip of paper it is written on.
 // Inputs and outputs: the painter and helpers of the cafe -> meshes in the scene and one update per frame
 // Used by: editor/front/src/opening.js.
-import { T, lerp, clamp, rnd, calm } from './kit.js';
-// A point in the scene.
-const V = (x, y, z = 0) => new T.Vector3(x, y, z);
+import { T, V, lerp, clamp, rnd, calm } from './kit.js';
 // Left, right, floor, ceiling of each room, in the order the work is handed on.
 const ROOMS = [
   [0.92, 2.35, 0.46, 1.72],
@@ -84,12 +82,11 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
     lamps.push({ g, m });
   });
   // One of the crew: round, plain, busy.
-  const who = (i, x, z, s = 1, turn = 0, y = ROOMS[i][2], into = sc) => {
+  const who = (i, x, z, turn = 0) => {
     const g = new T.Group();
-    g.position.set(x, y, z);
-    g.scale.setScalar(s);
+    g.position.set(x, ROOMS[i][2], z);
     g.rotation.y = turn;
-    into.add(g);
+    sc.add(g);
     const coat = paint(COAT[i], COAT[i]);
     const skin = paint(SKIN[i], SKIN[i]);
     add(cap(0.145, 0.2), coat, 0, 0.27, 0, g);
@@ -121,7 +118,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   let desk3;
   // Words: a typewriter and a sheet that grows.
   {
-    const w = who(0, 1.52, -0.62, 1, 0.25);
+    const w = who(0, 1.52, -0.62, 0.25);
     add(box(0.62, 0.05, 0.36), wood, 1.86, 0.86, -0.42);
     for (const x of [1.6, 2.12]) {
       add(box(0.05, 0.38, 0.3), wood, x, 0.66, -0.42);
@@ -147,7 +144,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   }
   // Voice: somebody speaks into a round microphone; rings leave it.
   {
-    const w = who(1, 2.86, -0.55, 1, 0.55);
+    const w = who(1, 2.86, -0.55, 0.55);
     add(cyl(0.013, 0.013, 0.62, 6), iron, 3.24, 0.77, -0.42);
     add(cyl(0.12, 0.13, 0.03), iron, 3.24, 0.475, -0.42);
     add(ball(0.085), paint('#d8d4dc', '#8d889a', { body: 'c*=.6+.6*step(.4,fract(O.y*40.))*step(.4,fract(O.x*40.));' }), 3.24, 1.13, -0.42);
@@ -174,7 +171,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   }
   // Pictures: a real scene of the example film on the easel, brush in hand.
   {
-    const w = who(2, 4.1, -0.5, 1, 0.75);
+    const w = who(2, 4.1, -0.5, 0.75);
     for (const a of [-1, 1]) {
       add(box(0.035, 0.86, 0.035), wood, 4.72 + a * 0.2, 0.86, -0.62).rotation.z = a * -0.14;
     }
@@ -191,7 +188,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   }
   // Movement: the Studio itself, big, with somebody at the desk beside it.
   {
-    const w = (desk3 = who(3, 3.52, -0.6, 1, 0.5));
+    const w = (desk3 = who(3, 3.52, -0.6, 0.5));
     add(box(1.42, 0.06, 0.42), wood, screen.x, screen.y - screen.w * 0.3125 - 0.1, screen.z + 0.05);
     for (const a of [-0.6, 0.6]) {
       add(box(0.05, 0.42, 0.3), wood, screen.x + a, 1.98, screen.z + 0.02);
@@ -204,7 +201,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   }
   // Sound: a drum, a cymbal, a beat you can see.
   {
-    const w = who(4, 1.98, -0.92, 1);
+    const w = who(4, 1.98, -0.92);
     const d = add(cyl(0.23, 0.23, 0.24, 22), paint('#e5432f', '#b52d24'), 1.8, 2.13, -0.5);
     add(cyl(0.215, 0.215, 0.02, 22), paper, 1.8, 2.26, -0.5);
     for (const y of [2.02, 2.24]) {
@@ -241,7 +238,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
   }
   // Check: a strip of the film under a big glass.
   {
-    const w = who(5, 2.72, -0.52, 1, 0.5);
+    const w = who(5, 2.72, -0.52, 0.5);
     for (let i = 0; i < 3; i++) {
       pic(pics[i], 0.33, 0.25, 3.08 + i * 0.36, 3.7, -0.72);
     }
@@ -250,7 +247,7 @@ export function crew({ sc, top, paint, add, box, pics, screen }) {
     w.R.add(gl);
     gl.position.set(0, -0.27, 0.02);
     add(cyl(0.016, 0.016, 0.18, 6), wood, 0, -0.05, 0, gl);
-    add(new T.TorusGeometry(0.12, 0.02, 8, 26), paint('#f6bd2f', '#d99a24'), 0, -0.24, 0, gl).rotation.y = 0;
+    add(new T.TorusGeometry(0.12, 0.02, 8, 26), paint('#f6bd2f', '#d99a24'), 0, -0.24, 0, gl);
     W.push((t) => {
       w.R.rotation.set(-1.35, 0, 0.75 + 0.22 * Math.sin(t * 1.2));
       w.L.rotation.set(-0.25, 0, -0.2);
@@ -472,7 +469,6 @@ o1=vec4(0.);
   st.colorSpace = T.SRGBColorSpace;
   st.anisotropy = 8;
   const slip = pic(st, 1, 0.5625, 0, 0, 0, top);
-  slip.material.side = T.DoubleSide;
   let drawn = '';
   const write = (text, n) => {
     const k = text + n;
@@ -582,7 +578,6 @@ o1=vec4(0.);
     write,
     way,
     W,
-    who,
     lamps,
     away(k) {
       lamps[3].g.position.y = k * 0.75;

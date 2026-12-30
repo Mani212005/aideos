@@ -1,7 +1,7 @@
 /**
  * File Description: Request hygiene for the Studio HTTP API: the one id pattern that may become a folder or file name, and JSON request bodies that are read with a byte cap so a huge or endless upload cannot exhaust the server's memory.
  * Inputs and outputs: ids, URL path pieces, request headers and request body streams -> an id check, a decoded and folder-contained path, a declared-size check, and a parsed JSON body or a rejection.
- * Used by: editor/vite.config.ts, backend/server/http.ts, backend/server/routes/media.ts, backend/studioRequest.test.ts, backend/studioRequestLive.test.ts.
+ * Used by: backend/server/studioServer.ts, backend/server/http.ts, backend/server/routes/media.ts, backend/server/routes/export.ts, backend/server/routes/scripts.ts, backend/server/routes/voiceover.ts, backend/server/routes/projects.ts, backend/studioRequest.test.ts, backend/studioRequestLive.test.ts.
  */
 
 import path from "node:path";

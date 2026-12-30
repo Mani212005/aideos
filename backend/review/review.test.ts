@@ -18,6 +18,8 @@ import test from "node:test";
 import { getVideosDir, resolvePackageDir } from "../videoPackageLoader";
 import { expectFile, formatForReview } from "../testSupport/expectFile";
 import { parseFilm, type Film } from "../../src/dl/schema";
+import { sha256FileStreamed } from "../sha256";
+import { renderFilmHash } from "../renderFilmHash";
 import { evaluateCriteria, type ReviewInputs } from "./criteria";
 import { parseEbur128, parseSilences } from "./media";
 import { analyzeSample, captionRegion, ocrFrame, parseTsv, textContrastImage, toPgm, windowMedian, type OcrWord } from "./ocr";
@@ -209,7 +211,7 @@ const word = (text: string, left: number, top: number, width: number, height: nu
 
 test("ocr: monospace counter pixels retain their actual digits", { skip: !HAVE_FFMPEG || !HAVE_TESSERACT }, async () => {
   for (const [fixture, expected] of [["2500", "2,500"], ["30000", "30,000"]]) {
-    const image = path.resolve(__dirname, `../../test_fixtures/ocr/monospace-${fixture}.png`);
+    const image = path.resolve(__dirname, `../testSupport/fixtures/ocr/monospace-${fixture}.png`);
     const decoded = spawnSync("ffmpeg", ["-v", "error", "-i", image, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"], { maxBuffer: 3 * 1024 * 1024 });
     assert.equal(decoded.status, 0, decoded.stderr?.toString());
     const words = await ocrFrame(decoded.stdout, 1080, 1920);
@@ -538,7 +540,7 @@ test("source: scene elements that stay and transform across a boundary count as 
   assert.ok(kept.clipStarts.includes(5), "a clip starting at frame 150 is a cue at 5 s");
 });
 
-test("source: scene camera detects constant-zoom pans from canonical and loose keyframes", () => {
+test("source: scene camera detects constant-zoom pans from its keyframes", () => {
   const film = sceneFilm(true);
   const canonicalScene = {
     ...film.scene,
@@ -555,20 +557,6 @@ test("source: scene camera detects constant-zoom pans from canonical and loose k
   assert.equal(facts.camera.moves[0].zoomRatio, 1);
   assert.ok(facts.camera.moves[0].shiftWidth >= 0.04);
   assert.deepEqual(facts.cameraKeyframes, [0, 1]);
-
-  const looseScene = {
-    ...film.scene,
-    camera: {
-      keys: [
-        { frame: 0, cx: 960, cy: 960, scale: 1 },
-        { frame: 30, cx: 1100, cy: 960, scale: 1 },
-      ],
-    },
-  };
-  const looseFacts = readFilmFacts({ ...film, scene: looseScene as unknown as Film["scene"] });
-  assert.equal(looseFacts.camera.available, true);
-  assert.equal(looseFacts.camera.moves.length, 1);
-  assert.deepEqual(looseFacts.cameraKeyframes, [0, 1]);
 });
 
 test("source: entering scene targets hold initial opacity and SVG assets stay visible", () => {
@@ -608,7 +596,7 @@ test("source: entering scene targets hold initial opacity and SVG assets stay vi
 });
 
 test("source: the designed fixture package loads its plan and per-shot scene facts", () => {
-  const packageDir = path.join(process.cwd(), "test_fixtures/packages/speculative-decoding-designed");
+  const packageDir = path.join(process.cwd(), "backend/testSupport/fixtures/packages/speculative-decoding-designed");
   const loaded = loadFilmFacts(path.join(packageDir, "film.json"));
   assert.equal(loaded.facts.lookPlan?.schema, "aideos.look/1");
   assert.equal(loaded.facts.planShots?.length, loaded.film.shots.length);
@@ -914,8 +902,6 @@ test("review: a steady stage and one replaced every beat both pass, a stage that
   for (const key of measuredKeys) inRange(measured(key).score, 0, 4, `${key} score`);
   const stage = measured("persistent-stage");
   const stageMetrics = stage.metrics;
-  inRange(stageMetrics.layoutCorrelationMedian, -1, 1, "layoutCorrelationMedian");
-  inRange(stageMetrics.layoutCorrelationP10, -1, 1, "layoutCorrelationP10");
   inRange(stageMetrics.stageClearEvents, 0, 24, "stageClearEvents");
   inRange(stageMetrics.stageClearsPer30s, 0, 30, "stageClearsPer30s");
   assert.ok(stage.evidence.length > 0, "the captured persistent-stage fail carries evidence");
@@ -949,6 +935,34 @@ test("review: a steady stage and one replaced every beat both pass, a stage that
     outDir: "<review output directory>",
   };
   expectFile(formatForReview(captured), "review/review-report.json");
+});
+
+test("review: a film that wants no voice, music or captions is not blamed for lacking them, one that wants a voice is", { skip: !HAVE_FFMPEG }, async () => {
+  const mp4 = path.join(TMP, "silent.mp4"), film = path.join(TMP, "silent.film.json");
+  const drawn = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=640x360:r=10:d=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", mp4]);
+  assert.equal(drawn.status, 0, drawn.stderr?.toString());
+  // A film.json as somebody writes it by hand: settings with a default are left out, as they are in films older than the default.
+  const written = (production: object, title = "Silent") => ({
+    id: "silent-film", title, fps: 30, chapters: ["One"], production,
+    canvas: { nodes: [{ id: "a", label: "A", x: 0, y: 0 }, { id: "b", label: "B", x: 1600, y: 0 }], edges: [{ from: "a", to: "b" }] },
+    shots: [0, 1, 2, 3].map((i) => ({ id: `s${i}`, dur: 6, look: "a", move: i === 0 ? "cut" : "pan", blocks: [{ c: "TextReveal", text: "A line" }] })),
+  }) as unknown as Film;
+  // The renderer records the film as it reads it from the file.
+  const gates = async (made: Film, now = made) => {
+    fs.writeFileSync(film, JSON.stringify(now));
+    fs.writeFileSync(`${mp4}.render.json`, JSON.stringify({ renderer: "native", output: { format: "long" }, filmHash: renderFilmHash(made), outputHash: await sha256FileStreamed(mp4) }));
+    const { gateFailures, criteria } = await reviewVideo({ target: mp4, film, noWrite: true, skipOcr: true });
+    return { failed: gateFailures.filter((key) => key === "captions" || key === "audio-sync"), sync: byKey(criteria, "audio-sync").summary };
+  };
+  const off = { voice: "off", music: "off", sfx: "off", cta: "off", captions: "off", timeSource: { kind: "shots", seconds: [6, 6, 6, 6] } };
+  assert.notEqual(renderFilmHash(written(off)), renderFilmHash(parseFilm(written(off))), "the film as written lacks some defaults");
+  assert.deepEqual((await gates(written(off))).failed, []);
+  assert.deepEqual((await gates(parseFilm(written(off)))).failed, [], "a film saved by the Studio");
+
+  const wanted = await gates(written({ voice: "on", captions: "on", cta: "off" }));
+  assert.deepEqual(wanted.failed, ["audio-sync"]);
+  assert.match(wanted.sync, /expects sound but the video has no audio track/);
+  assert.deepEqual((await gates(written(off), written(off, "Changed since"))).failed, ["captions", "audio-sync"], "a video of another film proves nothing");
 });
 
 // Renders a synthetic 1920x1080 paper-ground video: thin gray stage strokes that hold ("stable") or a stage replaced

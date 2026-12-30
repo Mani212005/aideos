@@ -11,6 +11,8 @@ import { useCallback, useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
 import type { Clip, Layer, LayeredFilm } from "../../../src/dl/layeredSchema";
 import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../../src/dl/convertFilm";
+import { clipName } from "../components/chat/filmWords";
+import { formatTimecode } from "../utils/time";
 import {
   importMediaAssetToLayeredFilm,
   moveLayerClip,
@@ -51,7 +53,7 @@ export interface LayeredTimelineApi {
   moveClips: (clipIds: string[], deltaSec: number) => boolean;
   trimClip: (clipId: string, edge: "left" | "right", deltaSec: number, ripple?: boolean) => boolean;
   splitClip: (clipId: string, atSec: number) => boolean;
-  removeClip: (clipId: string, deleteLinked?: boolean, ripple?: boolean) => boolean;
+  removeClip: (clipId: string, ripple?: boolean) => boolean;
   removeClips: (clipIds: string[], ripple?: boolean) => boolean;
   unlinkClip: (clipId: string) => boolean;
   setClipVolume: (clipId: string, volume: number) => boolean;
@@ -59,7 +61,7 @@ export interface LayeredTimelineApi {
   addLane: (label: string) => boolean;
   removeLane: (layerId: string) => boolean;
   renameLane: (layerId: string, label: string) => boolean;
-  setLaneFlag: (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted" | "height">>) => boolean;
+  setLaneFlag: (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted">>) => boolean;
   shiftLane: (layerId: string, direction: "up" | "down") => boolean;
 }
 
@@ -68,6 +70,9 @@ export interface UseLayeredTimelineOptions {
   commit: (next: Film, label: string) => void;
   onReject: (message: string) => void;
 }
+
+/** What a changed switch of a lane is called, turned on and turned off. */
+const LANE_STEPS = { hidden: ["Hide", "Show"], muted: ["Mute", "Unmute"], locked: ["Lock", "Unlock"] } as const;
 
 /** Derive the layer model for a film and expose every timeline edit as one undoable operation. */
 export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelineOptions): LayeredTimelineApi {
@@ -95,29 +100,18 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     () => new Set(layered.layers.filter((l) => l.hidden).map((l) => l.id)),
     [layered.layers],
   );
-  const mutedLayerIds = useMemo(
-    () => new Set(layered.layers.filter((l) => l.muted).map((l) => l.id)),
-    [layered.layers],
-  );
 
   const hasVisibleVisuals = useMemo(
     () =>
       layered.clips.some(
-        (c) => (c.kind === "animation" || c.kind === "video" || c.kind === "image") && !hiddenLayerIds.has(c.layerId),
+        (c) => (c.kind === "animation" || c.kind === "video" || c.kind === "image" || c.kind === "text" || c.kind === "subtitle") && !hiddenLayerIds.has(c.layerId),
       ),
     [hiddenLayerIds, layered.clips],
   );
 
-  const renderFilm = useMemo(() => {
-    if (hiddenLayerIds.size === 0 && mutedLayerIds.size === 0) return film;
-    const visible = layered.clips
-      .filter((c) => !hiddenLayerIds.has(c.layerId))
-      .map((c) => (mutedLayerIds.has(c.layerId) ? { ...c, volume: 0 } : c));
-    // A film with no shots at all cannot be built into a timeline, so the original shot list is
-    // kept and the caller shows an explicit "everything is hidden" state instead.
-    if (!visible.some((c) => c.kind === "animation")) return film;
-    return convertLayeredFilmToFilm({ ...layered, clips: visible }, film);
-  }, [film, hiddenLayerIds, layered, mutedLayerIds]);
+  // The Render IR emitter honours film.layers[].hidden and .muted directly for both preview and
+  // export, so the saved film is already the exact film to preview and export.
+  const renderFilm = film;
 
   /**
    * Run one layer-engine operation, fold the result back into the Film and commit it.
@@ -137,69 +131,69 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
     [commit, film, onReject],
   );
 
+  // Names a clip and a lane the way the owner sees them, for the name of a step.
+  const nameOf = useCallback((clipId: string) => clipName(film, layered.clips.find(({ id }) => id === clipId)), [film, layered]);
+  const laneOf = useCallback((layerId: string) => `the lane "${layered.layers.find(({ id }) => id === layerId)?.label ?? ""}"`, [layered]);
+
   const moveClip = useCallback(
     (clipId: string, positionSec: number, targetLayerId?: string) =>
-      apply(`Move ${clipId}`, () => moveLayerClip(layered, clipId, positionSec, targetLayerId)),
-    [apply, layered],
+      apply(`Move ${nameOf(clipId)}`, () => moveLayerClip(layered, clipId, positionSec, targetLayerId)),
+    [apply, layered, nameOf],
   );
 
   const moveClips = useCallback(
     (clipIds: string[], deltaSec: number) =>
       apply(
-        clipIds.length > 1 ? `Move ${clipIds.length} clips` : `Move ${clipIds[0] ?? "clip"}`,
+        clipIds.length > 1 ? `Move ${clipIds.length} clips` : `Move ${nameOf(clipIds[0])}`,
         () => moveMultipleLayerClips(layered, clipIds, deltaSec),
       ),
-    [apply, layered],
+    [apply, layered, nameOf],
   );
 
   const trimClip = useCallback(
     (clipId: string, edge: "left" | "right", deltaSec: number, ripple = false) =>
       apply(
-        `${ripple ? "Ripple trim" : "Trim"} ${clipId} ${edge === "left" ? "in" : "out"}`,
+        `Change the ${edge === "left" ? "start" : "end"} of ${nameOf(clipId)}`,
         () =>
           ripple
             ? rippleTrimLayerClipEdge(layered, clipId, edge, deltaSec)
             : trimLayerClipEdge(layered, clipId, edge, deltaSec),
       ),
-    [apply, layered],
+    [apply, layered, nameOf],
   );
 
   const splitClip = useCallback(
     (clipId: string, atSec: number) =>
-      apply(`Split ${clipId}`, () => splitLayerClipAtTime(layered, clipId, atSec)),
+      apply(`Split at ${formatTimecode(atSec)}`, () => splitLayerClipAtTime(layered, clipId, atSec)),
     [apply, layered],
   );
 
   const removeClip = useCallback(
-    (clipId: string, deleteLinked = true, ripple = false) =>
+    (clipId: string, ripple = false) =>
       apply(
-        `${ripple ? "Ripple delete" : "Delete"} ${clipId}`,
+        `Take out ${nameOf(clipId)}`,
         () =>
           ripple
-            ? rippleDeleteLayerClip(layered, clipId, { deleteLinked })
-            : deleteLayerClip(layered, clipId, { deleteLinked }),
+            ? rippleDeleteLayerClip(layered, clipId)
+            : deleteLayerClip(layered, clipId),
       ),
-    [apply, layered],
+    [apply, layered, nameOf],
   );
 
   const removeClips = useCallback(
     (clipIds: string[], ripple = false) => {
       if (clipIds.length === 0) return false;
       if (clipIds.length === 1) {
-        return removeClip(clipIds[0], true, ripple);
+        return removeClip(clipIds[0], ripple);
       }
       // Every removal is applied to the same working copy so the whole selection is one undo step.
       return apply(
-        `${ripple ? "Ripple delete" : "Delete"} ${clipIds.length} clips`,
+        `Take out ${clipIds.length} clips`,
         () => {
           let working = layered;
           for (const id of clipIds) {
             if (!working.clips.some((c) => c.id === id)) continue;
-            working = (ripple ? rippleDeleteLayerClip : deleteLayerClip)(
-              working,
-              id,
-              { deleteLinked: true },
-            ).film;
+            working = (ripple ? rippleDeleteLayerClip : deleteLayerClip)(working, id).film;
           }
           return { film: working };
         },
@@ -209,13 +203,13 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
   );
 
   const unlinkClip = useCallback(
-    (clipId: string) => apply(`Unlink ${clipId}`, () => unlinkClips(layered, clipId)),
-    [apply, layered],
+    (clipId: string) => apply(`Separate ${nameOf(clipId)} from its pair`, () => unlinkClips(layered, clipId)),
+    [apply, layered, nameOf],
   );
 
   const setClipVolume = useCallback(
     (clipId: string, volume: number) =>
-      apply(`Set ${clipId} volume`, () => ({
+      apply(`Change the volume of ${nameOf(clipId)}`, () => ({
         film: {
           ...layered,
           clips: layered.clips.map((c) =>
@@ -223,7 +217,7 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
           ),
         },
       })),
-    [apply, layered],
+    [apply, layered, nameOf],
   );
 
   const importAsset = useCallback(
@@ -235,32 +229,32 @@ export function useLayeredTimeline({ film, commit, onReject }: UseLayeredTimelin
   );
 
   const addLane = useCallback(
-    (label: string) => apply(`Add lane "${label}"`, () => addLayer(layered, label)),
+    (label: string) => apply(`Add the lane "${label}"`, () => addLayer(layered, label)),
     [apply, layered],
   );
 
   const removeLane = useCallback(
-    (layerId: string) => apply("Delete lane", () => deleteLayer(layered, layerId)),
-    [apply, layered],
+    (layerId: string) => apply(`Take out ${laneOf(layerId)}`, () => deleteLayer(layered, layerId)),
+    [apply, layered, laneOf],
   );
 
   const renameLane = useCallback(
-    (layerId: string, label: string) => apply(`Rename lane to "${label}"`, () => renameLayer(layered, layerId, label)),
+    (layerId: string, label: string) => apply(`Rename a lane to "${label}"`, () => renameLayer(layered, layerId, label)),
     [apply, layered],
   );
 
   const setLaneFlag = useCallback(
-    (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted" | "height">>) => {
-      const key = Object.keys(patch)[0] ?? "property";
-      return apply(`Set lane ${key}`, () => setLayerProperty(layered, layerId, patch));
+    (layerId: string, patch: Partial<Pick<Layer, "locked" | "hidden" | "muted">>) => {
+      const key = Object.keys(patch)[0] as keyof typeof LANE_STEPS;
+      return apply(`${LANE_STEPS[key][patch[key] ? 0 : 1]} ${laneOf(layerId)}`, () => setLayerProperty(layered, layerId, patch));
     },
-    [apply, layered],
+    [apply, layered, laneOf],
   );
 
   const shiftLane = useCallback(
     (layerId: string, direction: "up" | "down") =>
-      apply(`Move lane ${direction}`, () => shiftLayerOrder(layered, layerId, direction)),
-    [apply, layered],
+      apply(`Move ${laneOf(layerId)} ${direction}`, () => shiftLayerOrder(layered, layerId, direction)),
+    [apply, layered, laneOf],
   );
 
   return {

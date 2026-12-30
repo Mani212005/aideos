@@ -1,21 +1,23 @@
 /**
- * File Description: The editor's imported video clips and footage sound in the Render IR emitter (native Phase 2 step P2.7b).
- * Imported video clips (`film.videoClips`, Film.tsx `ImportedVideoLayer`: the base plate behind the canvas, each clip an
- * `<OffthreadVideo>` in its own Sequence, trimmed and played at its speed) never show in a 2D scene
- * film, whose SceneView paints its opaque canvas over the whole frame, nor under a Three stage, whose ground plane does the same; under a node-graph canvas they do show, and a card's
- * `backdrop-filter` blurs them, which the canvas emitter cannot draw, so those films are refused. The sound Remotion mixed
- * from footage becomes IR audio clips: each unmuted imported clip's own sound track (its `<OffthreadVideo>` at its volume and
- * playback rate) and each full-screen footage hero's (its `<OffthreadVideo>` at full volume). Pure functions; each clip's probe
- * comes from the caller.
- * Inputs and outputs: a film, its timeline, the delivery numbers and a footage prober -> the footage sound clips, and the
- * reasons a film's imported video clips are not drawn natively yet.
- * Used by: backend/renderIr/emit.ts (nativeSupport and resolveAudio).
+ * File Description: Imported video clips (`film.videoClips`) and footage sound in the Render IR emitter.
+ * On both scene and node-graph films, each visible video clip is drawn in frame space above the stage and under shot cards,
+ * titles, overlays and chrome, clipped to its destination box with aspect-preserving cover/contain framing and optional
+ * source crop, stepping through source frames by its trim and playback speed and following the film's frame scale and
+ * camera roll (so 2D motion blur and shot cuts compose cleanly across the clip and the stage). Its unmuted sound track and
+ * each full-screen footage hero's sound become IR audio clips in lockstep with the picture. Pure functions; each clip's
+ * probe comes from the caller.
+ * Inputs and outputs: a film, its timeline, the delivery numbers, camera scale/roll callbacks and a footage prober -> the
+ * `video-clips` overlay group, its video assets and package files, and the footage sound clips.
+ * Used by: backend/renderIr/emit.ts (build), backend/renderIr/emitAudio.ts (resolveAudio).
  */
 
-import type { Film } from "../../src/dl/schema";
+import type { Film, VideoClip } from "../../src/dl/schema";
+import { CONVERTED_LAYER_IDS, filmLaneState } from "../../src/dl/convertFilm";
 import type { TimedShot } from "../../src/dl/camera";
 import { getRetimedAudioRelPath } from "../../src/dl/audio/retime";
-import { heroBlockOf, isFootageHeroShot, type FootageProber } from "./emitFootage";
+import { footageAsset, footagePackagePath, heroBlockOf, isFootageHeroShot, sourceFrameAtSeconds, type FootageProber } from "./emitFootage";
+import { linearKeyframes } from "./irValues";
+import type { Asset, Node } from "./schema";
 
 /** A span of film frames, `to` exclusive. */
 export interface MountedSpan {
@@ -23,7 +25,15 @@ export interface MountedSpan {
   to: number;
 }
 
-/** The delivery numbers footage sound reads: the frame rate, the story's length (the end card, if any, starts there) and the whole video's. */
+/** A pixel rectangle in render space. */
+interface PixelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The delivery numbers footage sound and picture read: the frame rate, the story's length (the end card, if any, starts there) and the whole video's. */
 export interface ClipLaneTiming {
   fps: number;
   storyFrames: number;
@@ -31,28 +41,161 @@ export interface ClipLaneTiming {
 }
 
 /**
- * The frames an imported clip's sound plays on: from its position for its trimmed length (Film.tsx `ImportedVideoLayer`, at
- * least one frame), cut at the end of the story. Under the end card Film.tsx freezes the story at its last frame (`<Freeze>`),
- * so every `<OffthreadVideo>` there registers its sound for that frozen frame, never the frame being rendered, and Remotion's
- * renderer drops it: footage sound stops where the end card starts (measured, both formats). Null when nothing plays.
+ * The frames an imported clip's picture shows on: from its timeline position for its trimmed length, holding its last story
+ * frame under the end card when the clip reaches the end of the story. Null when it starts past the story.
  */
-export function videoClipSoundSpan(clip: NonNullable<Film["videoClips"]>[number], timing: ClipLaneTiming): MountedSpan | null {
+function videoClipSpan(clip: VideoClip, timing: ClipLaneTiming): MountedSpan | null {
+  const from = Math.round(clip.position * timing.fps);
+  const end = from + Math.max(1, Math.round((clip.end - clip.start) * timing.fps));
+  const storyLast = Math.max(0, timing.storyFrames - 1);
+  if (from > storyLast || from >= timing.totalFrames) return null;
+  return { from, to: end > storyLast ? timing.totalFrames : Math.min(end, timing.totalFrames) };
+}
+
+/**
+ * The frames an imported clip's sound plays on: from its position for its trimmed length (at least one frame), cut at the
+ * end of the story so footage sound stops cleanly where the end card freezes the picture. Null when nothing plays.
+ */
+export function videoClipSoundSpan(clip: VideoClip, timing: ClipLaneTiming): MountedSpan | null {
   const from = Math.round(clip.position * timing.fps);
   const to = Math.min(from + Math.max(1, Math.round((clip.end - clip.start) * timing.fps)), timing.storyFrames, timing.totalFrames);
   return to > from ? { from, to } : null;
 }
 
 /**
- * Why the film's imported video clips are not drawn natively, or none. A 2D scene film hides them under its canvas; so does a
- * Three stage (P2.7c): `SceneStage` draws its ground plane, the scene SVG with its opaque canvas fill covering the whole frame,
- * under the Three canvas, so the clips never show there either, in either renderer, and only their sound is mixed.
+ * Computes the destination clip box and the full-source video placement box for one imported clip in render pixels.
+ * Preserves aspect ratio under `fit` (`cover` by default, `contain` optional), applies any normalized source `crop` and
+ * optional normalized `frame` destination box, and returns `clipBox` whenever the video must be clipped to its box.
  */
-export function videoClipReasons(film: Film): string[] {
-  if (!film.videoClips?.length) return [];
-  // A node-graph card blurs what lies behind it (`backdrop-filter`), which the canvas emitter draws as its opaque canvas colour
-  // and edges; over footage that backdrop is the footage itself, which the canvas cannot see.
-  if (!film.scene) return ["imported video clips under a node-graph canvas are not drawn natively yet: the footage shows through the canvas and each card's backdrop-filter blurs it, which needs native backdrop blur (the node-graph blur slice)"];
-  return [];
+function videoClipRects(
+  clip: VideoClip,
+  width: number,
+  height: number,
+  probeWidth: number,
+  probeHeight: number,
+): { placement: PixelBox; clipBox?: PixelBox } {
+  const box: PixelBox = clip.frame
+    ? { x: clip.frame.x * width, y: clip.frame.y * height, w: clip.frame.w * width, h: clip.frame.h * height }
+    : { x: 0, y: 0, w: width, h: height };
+  const crop = clip.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+  const srcW = probeWidth * crop.w;
+  const srcH = probeHeight * crop.h;
+  const fit = clip.fit ?? "cover";
+  const scale = fit === "contain" ? Math.min(box.w / srcW, box.h / srcH) : Math.max(box.w / srcW, box.h / srcH);
+  const fw = srcW * scale;
+  const fh = srcH * scale;
+  const fx = box.x + (box.w - fw) / 2;
+  const fy = box.y + (box.h - fh) / 2;
+  const fullW = fw / crop.w;
+  const fullH = fh / crop.h;
+  const placement: PixelBox = { x: fx - crop.x * fullW, y: fy - crop.y * fullH, w: fullW, h: fullH };
+  const overflows =
+    placement.x < box.x - 1e-6 ||
+    placement.y < box.y - 1e-6 ||
+    placement.x + placement.w > box.x + box.w + 1e-6 ||
+    placement.y + placement.h > box.y + box.h + 1e-6;
+  const needsClip = Boolean(clip.frame || clip.crop || overflows);
+  return needsClip ? { placement, clipBox: box } : { placement };
+}
+
+/**
+ * Emits the `video-clips` overlay group for a scene film's `film.videoClips`: each visible clip in order, clipped to its
+ * destination box, stepping through source frames by trim and speed, at its opacity, under the film's frame scale and camera
+ * roll about the frame centre. Returns null when no clip is visible.
+ */
+export function videoClipLayer(input: {
+  film: Film;
+  format: "long" | "reel";
+  width: number;
+  height: number;
+  fps: number;
+  storyFrames: number;
+  totalFrames: number;
+  frameScale: (frame: number) => number;
+  rotationAt: (frame: number) => number;
+  probe: FootageProber;
+  resolvePath: (repoRelative: string) => string;
+}): { node: Node; assets: Asset[]; files: Array<{ path: string; from: string }> } | null {
+  const { film, format, width, height, fps, storyFrames, totalFrames } = input;
+  const clips = film.videoClips ?? [];
+  if (!clips.length) return null;
+  const assets: Asset[] = [];
+  const files: Array<{ path: string; from: string }> = [];
+  const children: Node[] = [];
+  const storyLast = Math.max(0, storyFrames - 1);
+  const timing: ClipLaneTiming = { fps, storyFrames, totalFrames };
+  const lanes = filmLaneState(film);
+
+  clips.forEach((clip, i) => {
+    if (lanes.isHidden(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
+    const opacity = clip.opacity ?? 1;
+    if (opacity <= 0) return;
+    const span = videoClipSpan(clip, timing);
+    if (!span) return;
+    const probe = input.probe(clip.src);
+    const assetId = `video-${probe.sha256.slice(0, 16)}`;
+    if (!assets.some((a) => a.id === assetId)) {
+      assets.push(footageAsset(assetId, probe, clip.src));
+      files.push({ path: footagePackagePath(probe.sha256, clip.src), from: input.resolvePath(clip.src) });
+    }
+    const rate = clip.speed ?? 1;
+    const trimSec = Math.round(clip.start * fps) / fps;
+    const frames = linearKeyframes(
+      (f) => sourceFrameAtSeconds(probe, trimSec + ((Math.min(f, storyLast) - span.from) / fps) * rate),
+      span.from,
+      span.to - 1,
+    );
+    const { placement, clipBox } = videoClipRects(clip, width, height, probe.width, probe.height);
+    children.push({
+      kind: "group",
+      id: `video-clip-${i}`,
+      visible: { fromFrame: span.from, toFrame: span.to },
+      ...(opacity < 1 ? { opacity } : {}),
+      x: 0,
+      y: 0,
+      scale: 1,
+      rotation: 0,
+      tracks: [],
+      ...(clipBox ? { clip: { [format]: clipBox } } : {}),
+      children: [{
+        kind: "video",
+        id: `video-clip-${i}-video`,
+        asset: assetId,
+        frames,
+        tracks: [],
+        placement: { [format]: placement },
+      }],
+    });
+  });
+
+  if (!children.length) return null;
+  const last = totalFrames - 1;
+  const cx = width / 2;
+  const cy = height / 2;
+  const s = input.frameScale;
+  const rot = input.rotationAt;
+  const hasRoll = Array.from({ length: totalFrames }, (_, f) => rot(f)).some((deg) => Math.abs(deg) > 1e-6);
+  const tx = (f: number) => {
+    const rad = (rot(f) * Math.PI) / 180;
+    const sc = s(f);
+    return cx - sc * (cx * Math.cos(rad) - cy * Math.sin(rad));
+  };
+  const ty = (f: number) => {
+    const rad = (rot(f) * Math.PI) / 180;
+    const sc = s(f);
+    return cy - sc * (cx * Math.sin(rad) + cy * Math.cos(rad));
+  };
+  const tracks: Extract<Node, { kind: "group" }>["tracks"] = [
+    { property: "scale", keyframes: linearKeyframes(s, 0, last) },
+    { property: "x", keyframes: linearKeyframes(tx, 0, last) },
+    { property: "y", keyframes: linearKeyframes(ty, 0, last) },
+    ...(hasRoll ? [{ property: "rotation" as const, keyframes: linearKeyframes(rot, 0, last) }] : []),
+  ];
+  return {
+    node: { kind: "group", id: "video-clips", x: 0, y: 0, scale: 1, rotation: 0, tracks, children },
+    assets,
+    files,
+  };
 }
 
 /** One footage sound clip for the IR audio list: its id, source file and placement, with a constant gain. */
@@ -66,16 +209,16 @@ export interface FootageSound {
 }
 
 /**
- * The sound Remotion mixes from footage pictures. An `<OffthreadVideo>` registers its sound track on every frame it is mounted,
- * unless it is muted or silent, whether or not its picture shows; the renderer plays it from its first media time for that many
- * frames at its constant volume, through `atempo` at its playback rate, and stops at the end of the source. Nothing plays under
- * the end card (`videoClipSoundSpan`). So: each imported clip that is not muted, at its volume, from its trim (a sped up or
- * slowed clip plays the pitch-kept retimed copy `ensureRetimedAudio` writes, from the trim's place in it), and each full-screen
- * footage hero at full volume from the start of its shot to its end or the story's. A file with no sound track adds nothing.
+ * The sound mixed from footage pictures: each unmuted imported video clip at its volume, from its trim (a sped up or slowed
+ * clip plays the pitch-kept retimed copy `ensureRetimedAudio` writes, from the trim's place in it), and each full-screen
+ * footage hero at full volume from the start of its shot to its end or the story's. Nothing plays under the end card
+ * (`videoClipSoundSpan`), and a file with no sound track adds nothing.
  */
 export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLaneTiming, probe: FootageProber): FootageSound[] {
   const out: FootageSound[] = [];
+  const lanes = filmLaneState(film);
   (film.videoClips ?? []).forEach((clip, i) => {
+    if (lanes.isMuted(clip.layerId ?? CONVERTED_LAYER_IDS.video)) return;
     const volume = clip.muted ? 0 : clip.volume ?? 1;
     const span = videoClipSoundSpan(clip, timing);
     if (!span || volume <= 0 || !probe(clip.src).sound) return;
@@ -93,6 +236,7 @@ export function footageSounds(film: Film, timeline: TimedShot[], timing: ClipLan
   });
   for (const t of timeline) {
     if (!isFootageHeroShot(t.shot)) continue;
+    if (lanes.isMuted(t.shot.layerId ?? CONVERTED_LAYER_IDS.animation)) continue;
     const src = heroBlockOf(t.shot)!.src!;
     const to = Math.min(t.to, timing.storyFrames, timing.totalFrames);
     if (to <= t.from || !probe(src).sound) continue;

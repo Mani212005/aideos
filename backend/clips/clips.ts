@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
-import { assetFiles, assetIdSchema, singleLine, type AssetRecord } from "../assets/schema";
-import { acceptedExtension, hashFile, readAsset, addAsset } from "../assets/store";
+import { assetFiles, assetIdSchema, sha256Schema, singleLine, type AssetRecord } from "../assets/schema";
+import { acceptedExtension, readAsset, addAsset } from "../assets/store";
+import { sha256FileStreamed } from "../sha256";
 import { headEntry, readRightsLog } from "../assets/rights";
 import { readFilm, wireFootageIntoFilm } from "../pipeline/filmStore";
+import { writeJsonAtomic } from "../fsAtomic";
 
 /** The schema tag of a take record. */
 export const CLIP_SCHEMA = "aideos.clip/1";
@@ -53,7 +55,6 @@ export class ClipRefusal extends Error {
 /** A shot id as a folder name: letters, digits, dashes and underscores only, so it can never leave `clips/`. */
 const SHOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "a sha256 is 64 lowercase hex digits");
 
 /** The record written for each take. */
 export const clipTakeSchema = z.strictObject({
@@ -141,6 +142,22 @@ export interface ShotTakes {
   takes: ListedTake[];
 }
 
+/** One active pinned clip take ready to wire into a film during a design build. */
+interface ActiveClipPin {
+  shot: string;
+  take: number;
+  assetId: string;
+  sha256: string;
+  /** Repo-relative path to the pinned take's master video (`videos/<film>/assets/<id>/master.mp4`). */
+  master: string;
+}
+
+/** Active pinned clip takes of a package and any pins skipped because their take or asset is no longer usable. */
+interface PackageClipPins {
+  active: ActiveClipPin[];
+  skipped: Array<{ shot: string; take: number; reason: string }>;
+}
+
 // The take-record path of a shot and take, relative to the package.
 function takeFile(shot: string, take: number): string {
   return `${CLIPS_DIR}/${shot}/take-${take}.json`;
@@ -149,15 +166,6 @@ function takeFile(shot: string, take: number): string {
 // The pin path of a shot, relative to the package.
 function pinFile(shot: string): string {
   return `${CLIPS_DIR}/${shot}/pin.json`;
-}
-
-// Writes a file inside a package atomically (a temporary file, then one rename), creating its folder.
-function writeAtomic(pkg: string, rel: string, text: string): void {
-  const target = path.join(pkg, rel);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, text);
-  fs.renameSync(temp, target);
 }
 
 /** How long a hand-over waits for another hand-over or pin of the same shot to finish, in milliseconds. */
@@ -266,6 +274,39 @@ export function listClipTakes(pkg: string, onlyShot?: string): ShotTakes[] {
   return lists;
 }
 
+/** Reads every active `clips/<shot>/pin.json` whose take record and asset are still usable, plus any skipped pins with why. */
+export function activeClipPins(pkg: string, film: string): PackageClipPins {
+  const root = path.join(pkg, CLIPS_DIR);
+  if (!fs.existsSync(root)) return { active: [], skipped: [] };
+  const shots = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && SHOT_ID.test(e.name)).map((e) => e.name).sort();
+  const active: ActiveClipPin[] = [];
+  const skipped: PackageClipPins["skipped"] = [];
+  for (const shot of shots) {
+    const pin = readPin(pkg, shot);
+    if (!pin) continue;
+    let record: ClipTake | null;
+    try {
+      record = readTake(pkg, shot, pin.take);
+    } catch {
+      skipped.push({ shot, take: pin.take, reason: "take record is invalid" });
+      continue;
+    }
+    if (!record || record.sha256 !== pin.sha256) {
+      skipped.push({ shot, take: pin.take, reason: "pinned take no longer matches its record" });
+      continue;
+    }
+    const state = assetState(pkg, record);
+    if (state !== "ok") {
+      skipped.push({ shot, take: pin.take, reason: state });
+      continue;
+    }
+    const asset = readAsset(pkg, record.assetId) as AssetRecord;
+    const master = `videos/${film}/${assetFiles(asset.id, asset.extension, asset.kind).master}`;
+    active.push({ shot, take: pin.take, assetId: record.assetId, sha256: record.sha256, master });
+  }
+  return { active, skipped };
+}
+
 // The rights class an asset has now: the head of the rights log when it was declared for these bytes, else unknown.
 function rightsClassOf(pkg: string, asset: AssetRecord): string {
   const head = headEntry(readRightsLog(pkg).entries, asset.id);
@@ -301,7 +342,7 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
   if (!fs.existsSync(input.file) || !fs.statSync(input.file).isFile()) throw new ClipRefusal("bad-input", `there is no file at ${input.file}`);
   if (acceptedExtension(input.file).kind !== "video") throw new ClipRefusal("not-a-video", `${path.basename(input.file)} is an image; a clip is a video file (mp4, mov, m4v, webm or mkv)`);
 
-  const sha256 = await hashFile(input.file);
+  const sha256 = await sha256FileStreamed(input.file);
   if (input.sha256 !== undefined && input.sha256 !== sha256) {
     throw new ClipRefusal("sha-mismatch", `the file has sha256 ${sha256}, not the ${input.sha256} the hand-over expected; it was not stored (the file changed or is not the one the agent made)`);
   }
@@ -345,7 +386,7 @@ export async function addClip(pkg: string, film: string, input: ClipHandover): P
         createdAt: new Date().toISOString(),
         addedBy,
       });
-      writeAtomic(pkg, takeFile(input.shot, number), `${JSON.stringify(take, null, 2)}\n`);
+      writeJsonAtomic(path.join(pkg, takeFile(input.shot, number)), take);
     }
     let pinError: string | null = null;
     if (input.pin === true) {
@@ -386,7 +427,7 @@ function pinHeld(pkg: string, film: string, shot: string, take: number): ClipPin
   const master = `videos/${film}/${assetFiles(asset.id, asset.extension, asset.kind).master}`;
   wireFootageIntoFilm(film, shot, master, "");
   const pin: ClipPin = clipPinSchema.parse({ schema: CLIP_PIN_SCHEMA, shot, take, assetId: record.assetId, sha256: record.sha256, pinnedAt: new Date().toISOString() });
-  writeAtomic(pkg, pinFile(shot), `${JSON.stringify(pin, null, 2)}\n`);
+  writeJsonAtomic(path.join(pkg, pinFile(shot)), pin);
   return pin;
 }
 

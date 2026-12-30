@@ -11,9 +11,14 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { z } from "zod";
 import { headlessChromeArgs } from "../scene/chromeBinary";
-import { findChromeBinary } from "../scene/renderStill";
+import { findChromeBinary } from "../scene/chromeBinary";
 import { binaryMeasurer, binaryMeasurerAsync, nativeBinaryProblem, resolveRepoPath } from "../nativeRenderer";
 import { NATIVE_FONT_FILES, type MeasureReport, type MeasureRequest } from "../renderIr/emit";
+import type { Film } from "../../src/dl/schema";
+import { buildTimeline, shotAt } from "../../src/dl/camera";
+import { buildCaptionPhrases, type CaptionPhrase, type CaptionWord } from "../../src/dl/captionPhrases";
+import { resolveCaptionPlacement } from "../../src/dl/captionPlacement";
+import { subtitleFontSize } from "../../src/dl/fullScreenHeroLayout";
 const FONT_DIR = path.resolve(__dirname, "fonts");
 const widthsSchema = z.record(z.string(), z.number().finite().nonnegative());
 /** The vendored Geist 700 files of the Chrome fallback (one per Google Fonts subset) and the unicode range each serves. */
@@ -144,19 +149,22 @@ function captionChromeEnvironment(): NodeJS.ProcessEnv {
     : environment;
 }
 
+// The headless Chrome arguments that lay out a caption measurement page and print its DOM.
+function captionChromeArgs(file: string): string[] {
+  return headlessChromeArgs([
+    "--disable-gpu",
+    ...(environment.CI === "true" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
+    "--virtual-time-budget=15000",
+    "--dump-dom",
+    `file://${file}`,
+  ]);
+}
+
 // Executes Chrome synchronously for blocking review and design-check callers.
 function runChromeSync(chrome: string, file: string) {
   return spawnSync(
     chrome,
-    headlessChromeArgs([
-      "--disable-gpu",
-      ...(environment.CI === "true"
-        ? ["--no-sandbox", "--disable-dev-shm-usage"]
-        : []),
-      "--virtual-time-budget=15000",
-      "--dump-dom",
-      `file://${file}`,
-    ]),
+    captionChromeArgs(file),
     { encoding: "utf8", timeout: 25000, maxBuffer: 16 * 1024 * 1024, env: captionChromeEnvironment() },
   );
 }
@@ -164,15 +172,7 @@ function runChromeSync(chrome: string, file: string) {
 // Executes Chrome asynchronously for editor requests that must not block.
 function runChromeAsync(chrome: string, file: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(chrome, headlessChromeArgs([
-      "--disable-gpu",
-      ...(environment.CI === "true"
-        ? ["--no-sandbox", "--disable-dev-shm-usage"]
-        : []),
-      "--virtual-time-budget=15000",
-      "--dump-dom",
-      `file://${file}`,
-    ]), { env: captionChromeEnvironment() });
+    const child = spawn(chrome, captionChromeArgs(file), { env: captionChromeEnvironment() });
     let stdout = "";
     let stderr = "";
     const timeout = setTimeout(() => child.kill("SIGKILL"), 25000);
@@ -229,4 +229,40 @@ export async function measureCaptionWordsAsync(
   } finally {
     fs.rmSync(plan.directory, { recursive: true, force: true });
   }
+}
+
+/** A fixed width or a changed font can move a phrase boundary across a shot cut. */
+export function needsCaptionWidths(film: Film, format: "long" | "reel", timeline: ReturnType<typeof buildTimeline>): boolean {
+  return timeline.some(({ shot }) => {
+    const placement = resolveCaptionPlacement(film, format, shot.id);
+    return placement.w !== undefined || (placement.source !== "default" && (film.captionSize ?? "usual") !== "usual");
+  });
+}
+
+/**
+ * The caption phrases a film's placed cards give: sizes the captions, measures the words when needed,
+ * and places each phrase by the shot that starts it. Throws what the measuring throws; `timeline` and `words` may come from another
+ * film than the one that holds the placement.
+ */
+export function measuredCaptionPhrases(options: {
+  film: Film;
+  timeline: ReturnType<typeof buildTimeline>;
+  words: CaptionWord[];
+  fps: number;
+  format: "long" | "reel";
+  width: number;
+  height: number;
+  measureWords?: typeof measureCaptionWords;
+}): CaptionPhrase[] {
+  const { film, timeline, words, fps, format, width, height, measureWords = measureCaptionWords } = options;
+  const widths = needsCaptionWidths(film, format, timeline) ? measureWords(words.map((word) => word.text), subtitleFontSize(width, height, film.captionSize)) : {};
+  return buildCaptionPhrases({
+    words,
+    fps,
+    width,
+    format,
+    size: film.captionSize,
+    placementAt: (frame) => resolveCaptionPlacement(film, format, shotAt(timeline, frame)?.shot.id),
+    measure: (text) => widths[text],
+  });
 }

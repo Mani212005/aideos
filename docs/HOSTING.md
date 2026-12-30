@@ -19,11 +19,11 @@ The free plan sleeps after 15 minutes without a visitor and needs about 50 secon
 
 ## 2. The front page and the Studio on Cloudflare
 
-`wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
-front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `cloudflare/worker.ts`, which
+`deploy/wrangler.jsonc` describes one Worker named `aideos`. Cloudflare serves the files of `editor/front/dist` itself: the
+front page build puts itself and the built Studio (`editor/dist`) there. Any other path runs `deploy/cloudflare/worker.ts`, which
 passes backend paths to Render and answers page addresses with the Studio page (under `/studio`) or the front page.
 The Worker decides nothing about access: the backend does (see [Studio API access](#studio-api-access)). Set your Render
-address in `BACKEND_ORIGIN` in `cloudflare/worker.ts`.
+address in `BACKEND_ORIGIN` in `deploy/cloudflare/worker.ts`.
 
 ### By hand
 
@@ -33,7 +33,7 @@ Needs dependencies installed and Node 22. `whoami` shows the account that will b
 npx wrangler@4.172.1 whoami
 npm --prefix editor run build
 npm --prefix editor run build:front
-npx wrangler@4.172.1 deploy
+npx wrangler@4.172.1 deploy --config deploy/wrangler.jsonc
 ```
 
 ### From GitHub
@@ -50,7 +50,7 @@ It is not part of `all-green`, so it never blocks a merge.
 
 ### Roll back a release
 
-`npx wrangler@4.172.1 rollback` puts the previous version back within seconds.
+`npx wrangler@4.172.1 rollback --config deploy/wrangler.jsonc` puts the previous version back within seconds.
 
 ## Environment variables
 
@@ -64,9 +64,6 @@ It is not part of `all-green`, so it never blocks a merge.
 | `AIDEOS_ALLOWED_HOSTS` | No | `.onrender.com` | Comma-separated extra hostnames allowed by Vite in hosted deployments |
 | `AIDEOS_ALLOWED_ORIGINS` | No | - | Comma-separated explicit origins (for example `https://aideos.example.workers.dev`; not needed for a site that passes `/api` through, as the Worker does) granted CORS by the Studio API; see [Studio API access](#studio-api-access) |
 | `NODE_ENV` | No | `production` | Node environment |
-| `WAN_GPU_HOST` | No | - | Remote GPU host for Wan2.1 video diffusion B-roll |
-| `WAN_GPU_USER` | No | - | Remote GPU SSH user |
-| `WAN_GPU_PASSWORD` | No | - | Remote GPU SSH password |
 
 ## Studio API access
 
@@ -77,4 +74,4 @@ It is not part of `all-green`, so it never blocks a merge.
 - Every non-GET API route except OPTIONS is refused with 403 `local_studio_required` unless the request is a same-origin loopback Studio page. This covers writes, voice synthesis and exports. GET and HEAD stay open.
 - The acceptance check stays reachable on hosted deployments (foreign browser origins are refused). `/api/mcp` answers only an agent process on the studio's own machine, so a hosted deployment refuses it, and choosing the agent the studio runs (`/api/agent`) is a local write.
 - The native preview POST routes (`/api/preview/session`, `/api/preview/caption-widths`) stay reachable on hosted deployments for an allowed browser origin; a request with no `Origin` header is refused with 403 `origin_not_allowed`. The hosted Studio requires the backend and the native renderer (`aideos-render`, built into the Docker image) because the Studio preview is drawn by it.
-- Non-local write, export, upload, voice synthesis and edit requests are refused with 403 `local_studio_required`. This includes the routes that dispatch tasks to the agent (`/api/prompt-agent`, `/api/chat`, project design and shot motion routes).
+- Non-local write, export, upload, voice synthesis and edit requests are refused with 403 `local_studio_required`. This includes the routes that dispatch tasks to the agent (`/api/chat`, project design and shot motion routes).

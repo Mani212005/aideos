@@ -41,9 +41,10 @@ export const JOURNEY_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "footage_hero.journey.ts": 43,
   "code_cards.journey.ts": 41,
   "user_asset_masters.journey.ts": 34,
-  "chat_spoken_words.journey.ts": 42, // run 51956435206, before both journeys ran to the end.
+  "chat_spoken_words.journey.ts": 50,
   "j3_studio_edit.journey.ts": 33,
-  "film_comments.journey.ts": 25, // 20 s on a laptop; no GitHub run yet.
+  "undo_asks.journey.ts": 25,
+  "film_comments.journey.ts": 25,
   "connect_makers.journey.ts": 60, // two journeys, about this long on a laptop; no GitHub run yet.
   "distribution_bars.journey.ts": 30,
   "matrix_grids.journey.ts": 30,
@@ -105,7 +106,7 @@ export const UNIT_WEIGHTS_SECONDS: Readonly<Record<string, number>> = {
   "backend/reelCut/build.test.ts": 13,
   "backend/voiceOfChoice.test.ts": 12,
   "backend/renderIr/dots.test.ts": 12,
-  "backend/aideosLauncherMenuFirst.test.ts": 10,
+  "backend/aideosLauncherStudio.test.ts": 3,
   "scripts/release_channel.test.ts": 9,
   "backend/reelCut/reelCut.test.ts": 9,
   "backend/renderIr/stage3d.test.ts": 9,
@@ -204,12 +205,6 @@ export function listJourneyFiles(root: string): string[] {
   return found.sort();
 }
 
-/** The weight of a work item: its table entry, else the default for an unlisted journey file. */
-export function weightOf(id: string, weights: Readonly<Record<string, number>> = JOURNEY_WEIGHTS_SECONDS): number {
-  const listed = weights[id];
-  return typeof listed === "number" && Number.isFinite(listed) && listed > 0 ? listed : DEFAULT_WEIGHT_SECONDS;
-}
-
 /**
  * Partitions items into `total` groups, longest first: each item goes to the group that is then the shortest
  * (ties go to the lowest group, items tie-break by id). Every item lands in exactly one group.
@@ -241,7 +236,7 @@ export function planShard(shard: ShardSpec, files: string[], steps: string[], se
 
 /** Plans one shard of the journeys that are on disk under `root`, and the studio smoke step. */
 export function planJourneyShard(shard: ShardSpec, root: string, files: string[] = listJourneyFiles(root)): ShardPlan {
-  return planShard(shard, files, [SMOKE_ITEM], (id) => weightOf(id.replace(`${JOURNEY_DIR}/`, "")));
+  return planShard(shard, files, [SMOKE_ITEM], (id) => JOURNEY_WEIGHTS_SECONDS[id.replace(`${JOURNEY_DIR}/`, "")] ?? DEFAULT_WEIGHT_SECONDS);
 }
 
 /** Lists every unit test file, as paths relative to the repo root, sorted: the files the globs of the unit step select. */

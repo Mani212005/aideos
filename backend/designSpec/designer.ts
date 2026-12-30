@@ -3,7 +3,7 @@
  * or templates policies. Inline stops for the invoking agent when nobody listens; server uses the
  * film's own agent session (else the explicit generation override). Every authored design passes the shared build before reaching film.json.
  * Inputs and outputs: Film, briefs and delivery policy -> validated look plan or scene design outcome.
- * Used by: backend/pipeline/run.ts, backend/designSpec/motionRequests.ts.
+ * Used by: backend/pipeline/run.ts, backend/designSpec/motionRequests.ts, backend/server/routes/design.ts.
  */
 
 import { environment } from "../env";
@@ -14,7 +14,8 @@ import path from "node:path";
 import { parseFilm, type Film } from "../../src/dl/schema";
 import { changeFilm, readFilm } from "../pipeline/filmStore";
 import { dispatchTask, reachedAgent } from "../agentBridge/dispatcher";
-import { buildDesign, designDir, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
+import { designDir } from "./buildRecord";
+import { buildDesign, formatBuildStatus, readDesignStatus, readCheckedLookPlan, type DesignBuildStatus } from "./build";
 import { closeBuildRequest, fileDigest, openBuildRequest } from "./buildRecord";
 import { renderDesignBrief, writeDesignBrief } from "./brief";
 import type { DesignLlmCaller } from "../pipeline/deliveryTypes";
@@ -23,15 +24,15 @@ import { renderLookBrief, writeLookBrief } from "../lookPlan/brief";
 import { writeLookMd } from "../lookPlan/render";
 import type { LookPlan } from "../lookPlan/schema";
 import type { DesignMode } from "../pipeline/types";
-import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { prepareDefaultSoundtrack, primaryFormatFor } from "../defaultSoundtrack";
 import { resolveSoundtrack } from "./soundtrack";
 import { designSpecSchema } from "./spec";
-import type { TimedWord } from "../pcm";
-import { createCues, narrationTimingForFilm } from "../sceneKit/timing";
+import { cuesOfFilm } from "../sceneKit/timing";
 import { checkSoundtrack } from "../designCheck/soundtrack";
-import { designAcceptance, judgeBuiltDesign, type DesignJudgeResult, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
+import { designAcceptance, judgeBuiltDesign, type DesignJudgeRunner, type JudgeState } from "../lookPlan/contract";
 import { parseModelJson } from "../modelReply";
 import { withFilmContext } from "../filmContext";
+import { readTimedWords } from "../timedWords";
 
 
 /** How a film's design was finally made. */
@@ -41,7 +42,6 @@ export interface DesignOutcome {
   status?: DesignBuildStatus;
   /** The visual judge's ruling on the finished design, or "skipped" when none ran. */
   judge?: JudgeState;
-  judgeDetails?: DesignJudgeResult;
 }
 
 /** Options for designing one film. */
@@ -90,7 +90,7 @@ async function tryAgent<T>(
     ? `Plan the look before making any picture. Read ${path.join(designDir(filmId), "LOOK_BRIEF.md")}, write design/look.json, and run aideos look check ${filmId}. Do not build the design yet.`
     : `Build the picture from design/look.json and design/BRIEF.md. This task answers request ${request!.requestId}: build with \`aideos design build ${filmId} --source agent --request ${request!.requestId}\` (over MCP, aideos_design_build with requestId "${request!.requestId}").`;
   const dispatch = await (opts.dispatch ?? dispatchTask)({
-    eventType: "design_film", filmId, filmTitle: film?.title, enableFallback: false,
+    eventType: "design_film", filmId, filmTitle: film?.title,
     customInstruction: `${task}${instruction ? `\n${instruction}` : ""}`,
     ...(request ? { metadata: { requestId: request.requestId } } : {}),
   });
@@ -265,38 +265,33 @@ async function templateFilm(filmId: string, film: Film, note: string): Promise<F
     const spec = designSpecSchema.parse(JSON.parse(fs.readFileSync(specFile, "utf8")));
     if (spec.soundtrack) {
       const wordsFile = path.join(resolvePackageDir(filmId), "voiceover_words.json");
-      const words: TimedWord[] = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")).words ?? [] : [];
-      const cues = createCues(narrationTimingForFilm(film, words), film.fps);
+      const words = readTimedWords(wordsFile);
+      const cues = cuesOfFilm(film, words);
       scored = { ...film, soundtrack: resolveSoundtrack(spec.soundtrack, cues, film) };
       const findings: Parameters<typeof checkSoundtrack>[1] = [];
-      checkSoundtrack(scored, findings, { formats: ["long"] });
+      checkSoundtrack(scored, findings, { formats: [primaryFormatFor(film)] });
       if (findings.length) throw new Error(findings.map((finding) => finding.message).join("\n"));
     }
   }
-  scored = await prepareDefaultSoundtrack(scored, "long");
+  scored = await prepareDefaultSoundtrack(scored, primaryFormatFor(scored));
   return { ...scored, design: { source: "templates", note } };
 }
 
 // Runs an injected visual judge on a finished design, or explicitly records "skipped" (not judged).
 async function judgeDesign(filmId: string, outcome: DesignOutcome, opts: DesignFilmOptions): Promise<DesignOutcome> {
   if (!opts.judgeRunner) {
-    const reason = "not judged";
-    return {
-      ...outcome,
-      judge: judgeBuiltDesign({ state: "built" }, { passed: null, skipped: reason }).judge,
-      note: `${outcome.note}; visual judgment unavailable: ${reason}`,
-    };
+    return { ...outcome, judge: "skipped", note: `${outcome.note}; visual judgment unavailable: not judged` };
   }
   const judge = await opts.judgeRunner(filmId);
-  const judgment = judgeBuiltDesign({ state: "built" }, judge);
+  const judgment = judgeBuiltDesign(judge);
   if (judgment.judge === "skipped") {
     const note = `${outcome.note}; visual judgment unavailable: ${judgment.reason}`;
     opts.onProgress?.(note);
-    return { ...outcome, note, judge: judgment.judge, judgeDetails: judge };
+    return { ...outcome, note, judge: judgment.judge };
   }
   const note = `${outcome.note}; visual judge: ${judgment.judge}`;
   opts.onProgress?.(note);
-  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge, judgeDetails: judge };
+  return { ...outcome, source: designAcceptance(judgment.judge) === "needs_design" ? "needs_design" : outcome.source, note, judge: judgment.judge };
 }
 
 // Builds existing authoring data, or requests it through the explicit mode without silent templates.

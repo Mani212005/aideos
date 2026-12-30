@@ -1,28 +1,21 @@
 /**
  * File Description: Pure geometry for the fixed end card: where the card sits in each format (centred
  * in the stage safe area, clear of the caption card and the reel's action-button strip), the sizes of
- * every part of it, which ink reads on the accent fill, and when and how deep the SUBSCRIBE pill presses. A plain module like
+ * every part of it, which ink reads on the accent fill, and when the SUBSCRIBE pill presses. A plain module like
  * fullScreenHeroLayout.ts, with no Remotion imports, so it is unit testable.
  * Inputs and outputs: format, frame size, rectangles to avoid and the card copy -> EndCardLayout (card rect, slot and part sizes).
- * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts.
+ * Used by: backend/renderIr/emit.ts, backend/endCardLayout.test.ts, backend/designCheck/pictures.ts and pictureComposition.ts (the WCAG luminance and contrast).
  */
 
-import type { CardWord, EndCardSpan } from "./delivery";
+import type { EndCardSpan } from "./delivery";
+import type { CaptionWord } from "./captionPhrases";
 import {
+  captionRectsOverlap,
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT,
   REEL_ACTION_ZONE,
 } from "./captionPlacement";
-import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format } from "./fullScreenHeroLayout";
-import { easeExpo, frames } from "./motion";
-
-/** A rectangle in render pixels. */
-export type CardRect = { x: number; y: number; w: number; h: number };
-
-/**
- * The Shorts/Reels/TikTok action-button strip (like, comment, share), shared with `captionPlacement.ts`.
- */
-export const END_CARD_REEL_ACTION_ZONE = REEL_ACTION_ZONE;
+import { getFrameMargins, getStageSafeRegion, subtitleCardBottom, type Format, type InsetRect } from "./fullScreenHeroLayout";
 
 /** Authored sizes at each format's reference width (1920 long, 1080 reel), in pixels. */
 const PARTS: Record<Format, {
@@ -44,7 +37,7 @@ const MIN_SCALE = 0.6;
 
 /** Everything the card needs to draw itself, in render pixels. */
 export interface EndCardLayout {
-  card: CardRect;
+  card: InsetRect;
   /** Where the card ended up: centred in the stage, or moved above or below the captions. */
   slot: "centre" | "upper" | "lower";
   /** How much the card shrank to fit its slot (1 when it did not). */
@@ -62,7 +55,7 @@ export interface EndCardLayoutInput {
   width: number;
   height: number;
   /** Rectangles the card must not touch. Defaults to the bottom caption card the last shot shows. */
-  avoid?: CardRect[];
+  avoid?: InsetRect[];
   /** Whether a handle line is drawn under the chips. */
   hasHandle: boolean;
   /** The headline copy, so a longer headline is set smaller rather than overflowing. */
@@ -70,7 +63,7 @@ export interface EndCardLayoutInput {
 }
 
 // The caption card a shot shows by default: format-specific safe band, as wide as the subtitles may run.
-export function defaultCaptionRect(width: number, height: number): CardRect {
+export function defaultCaptionRect(width: number, height: number): InsetRect {
   const format: Format = width < height ? "reel" : "long";
   const placement = DEFAULT_CAPTION_PLACEMENT_BY_FORMAT[format];
   const cardWidth = width * DEFAULT_CAPTION_PLACEMENT_WIDTH_BY_FORMAT[format];
@@ -81,11 +74,6 @@ export function defaultCaptionRect(width: number, height: number): CardRect {
     w: cardWidth,
     h: subtitleCardBottom(width, height, format) - top,
   };
-}
-
-// Whether two rectangles share any area.
-export function rectsIntersect(a: CardRect, b: CardRect): boolean {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 // The card's natural height at a given scale, from the stacked parts.
@@ -112,7 +100,7 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
 
   // Half the width the card may take either side of its centre.
   let half = Math.min(cx - Math.max(region.x0, margin.left), Math.min(region.x1, width - margin.right) - cx);
-  if (format === "reel") half = Math.min(half, width * END_CARD_REEL_ACTION_ZONE.x - gutter - cx);
+  if (format === "reel") half = Math.min(half, width * REEL_ACTION_ZONE.x - gutter - cx);
   const fullWidth = Math.min(p.maxWidth * k, half * 2);
 
   // A headline longer than the default is set smaller so it never overflows the card.
@@ -138,7 +126,7 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
 
   const natural = build(1, 0, "centre");
   const centred = build(1, (region.y0 + region.y1) / 2 - natural.card.h / 2, "centre");
-  const blockers = avoid.filter((r) => rectsIntersect(centred.card, { x: r.x - gutter, y: r.y - gutter, w: r.w + gutter * 2, h: r.h + gutter * 2 }));
+  const blockers = avoid.filter((r) => captionRectsOverlap(centred.card, { x: r.x - gutter, y: r.y - gutter, w: r.w + gutter * 2, h: r.h + gutter * 2 }));
   if (blockers.length === 0) return centred;
 
   // Fit the card into the band above the highest blocker, else the band below the lowest one.
@@ -156,16 +144,29 @@ export function getEndCardLayout(input: EndCardLayoutInput): EndCardLayout {
   return build(scale, band.y0 + Math.max(0, (room - sized.card.h) / 2), useAbove ? "upper" : "lower");
 }
 
+// Linearises one sRGB channel (0 to 255), as the WCAG luminance needs.
+function linearChannel(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+/** Relative luminance (WCAG) of an sRGB colour with 0 to 255 channels. */
+export function relativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
+}
+
+/** The WCAG contrast ratio of two relative luminances. */
+export function luminanceContrast(l1: number, l2: number): number {
+  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 // Relative luminance of a #RRGGBB colour (WCAG 2), or null when it is not one.
 function luminance(hex: string): number | null {
   const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return null;
   const n = parseInt(m[1], 16);
-  const channel = (v: number) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255);
+  return relativeLuminance((n >> 16) & 255, (n >> 8) & 255, n & 255);
 }
 
 // WCAG contrast ratio between two #RRGGBB colours (1 when either cannot be read).
@@ -173,7 +174,7 @@ export function contrastRatio(a: string, b: string): number {
   const la = luminance(a);
   const lb = luminance(b);
   if (la === null || lb === null) return 1;
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  return luminanceContrast(la, lb);
 }
 
 // The candidate ink that reads best on a fill, so a light accent gets dark type and a dark one light type.
@@ -188,17 +189,7 @@ const SILENT_PRESS_MS = 1400;
 const bare = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 // The frame the SUBSCRIBE pill presses: its spoken word when the line says it, else a fixed beat.
-export function subscribePressFrame(card: EndCardSpan, cardWords: CardWord[], subscribe: string, fps: number): number {
+export function subscribePressFrame(card: EndCardSpan, cardWords: CaptionWord[], subscribe: string, fps: number): number {
   const spoken = cardWords.find((w) => bare(w.text) === bare(subscribe));
   return spoken ? spoken.startFrame : card.from + Math.round((SILENT_PRESS_MS / 1000) * fps);
-}
-
-/** One press of the SUBSCRIBE pill: down fast, back on the curve. */
-const PRESS_MS = 360;
-
-// Depth 0..1 of the press at a frame: a quick dip then a release on the expo curve.
-export function pressDepth(frame: number, pressFrame: number, fps: number): number {
-  const t = (frame - pressFrame) / frames(PRESS_MS, fps);
-  if (t < 0 || t > 1) return 0;
-  return t < 0.25 ? easeExpo(t / 0.25) : 1 - easeExpo((t - 0.25) / 0.75);
 }

@@ -39,7 +39,7 @@ export default {
         /* The one border colour */
         line: "var(--nb-line)",
         /* The one accent, and the role colours */
-        primary: "var(--nb-primary)",
+        primary: "var(--nb-select)",
         "primary-ink": "var(--nb-primary-ink)",
         select: "var(--nb-select)",
         "select-ink": "var(--nb-select-ink)",
@@ -50,6 +50,14 @@ export default {
         danger: "var(--nb-danger)",
         warn: "var(--nb-warn)",
         info: "var(--nb-info)",
+        /* The moment on screen, and a part being marked */
+        now: "var(--nb-now)",
+        marking: "var(--nb-marking)",
+        /* A numbered comment on a picture */
+        pin: "var(--nb-pin)",
+        "pin-done": "var(--nb-pin-done)",
+        "pin-ink": "var(--nb-pin-ink)",
+        music: "var(--nb-music)",
         /* Timeline clip bodies */
         "clip-anim": "var(--nb-clip-anim)",
         "clip-video": "var(--nb-clip-video)",
@@ -58,9 +66,12 @@ export default {
         "clip-subtitle": "var(--nb-clip-subtitle)",
         "clip-image": "var(--nb-clip-image)",
       },
+      // Solid primary controls keep terracotta even when their thin edges need the lighter accent.
+      backgroundColor: { primary: "var(--nb-primary)" },
       fontFamily: {
         sans: "var(--nb-font-sans)",
         title: "var(--nb-font-title)",
+        brand: "var(--nb-font-brand)",
         mono: "var(--nb-font-mono)",
       },
       borderRadius: {
@@ -68,9 +79,10 @@ export default {
         DEFAULT: "var(--nb-radius)",
         lg: "var(--nb-radius)",
       },
-      /* The only shadow: one 1 px shadow under the picture. */
+      /* One 1 px shadow under the picture, and one for what floats over the page. */
       boxShadow: {
         frame: "var(--nb-shadow-frame)",
+        float: "var(--nb-shadow-float)",
         none: "none",
       },
       transitionTimingFunction: {

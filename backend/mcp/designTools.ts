@@ -11,41 +11,36 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "../fsAtomic";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
-import { FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { changeFilm, FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
+import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
-import { buildDesign, formatBuildStatus } from "../designSpec/build";
+import { buildDesign, formatBuildStatus, type DesignBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
 import { checkFilmDesignById, formatDesignReport } from "../designCheck/designCheck";
 import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
+import { reply } from "./reply";
 
 /** Files an agent may read inside a film package. */
 export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
 /** Files an agent may write inside a film package. */
 export const WRITABLE = /^((?:reel\/)?cinema\/manifest\.json|design\/(design|look)\.json|visuals\/[a-z0-9-]+\.svg)$/;
 /** Largest file an agent may write. */
-const MAX_WRITE_BYTES = 300_000;
-
-/** The one sentence for a wish that only a new build of the film can carry out. */
-export const NEEDS_REBUILD = "This needs the film to be built again, and your own changes could be lost; that is being fixed.";
-/** A drawing already in the film. Its new content shows without a build. */
-const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
+export const MAX_WRITE_BYTES = 300_000;
 
 /** How an agent may change a film's design. */
 export interface DesignToolOptions {
-  /** Only the drawings already in the film can change: a build makes the whole film anew and can lose what the owner changed by hand. */
-  drawingsOnly?: boolean;
   /** Cap aideos_read_file output (bytes) so agents like Antigravity never spill long replies to a file and try to grep them. */
   maxReadBytes?: number;
-}
-
-// Wraps text in the content shape MCP tool results use.
-function text(body: string, isError = false) {
-  return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError: true } : {}) };
+  /** Told how each build ended. */
+  onBuild?: (status: DesignBuildStatus) => void;
+  /** The parts that clashed when the owner was last asked which version they want. Only with this can a build put the new version in the place of an edit. */
+  askedAbout?: () => readonly string[];
 }
 
 // Resolves a package-relative path after checking the film id and the path against a rule.
@@ -58,41 +53,55 @@ export function resolveFilmFile(filmId: string, rel: string, rule: RegExp): stri
   return path.join(pkg, clean);
 }
 
+/** A drawing of a film's design. */
+const DRAWING = /^visuals\/[a-z0-9-]+\.svg$/;
+
+/** True when `rel` is an SVG drawing referenced by the film's current scene on disk. */
+export function isDrawingInFilm(film: Film | null, filmId: string, rel: string): boolean {
+  const clean = rel.replace(/^\.?\//, "");
+  if (!DRAWING.test(clean) || !film?.scene) return false;
+  return [film.scene.background, ...(film.scene.props ?? [])].some(
+    (asset) => asset && "svgSource" in asset && asset.svgSource?.endsWith(`/${filmId}/${clean}`),
+  );
+}
+
 // What is wrong with a film's scene as its files are now.
 function sceneProblems(film: Film | null): string[] {
   return film?.scene ? validateSceneWithNodeAssets(film.scene).errors.map((error) => error.message) : [];
 }
 
-/** Writes one design file whole. With `drawingsOnly`, anything but a drawing in the film is refused, and so is a drawing the film's own scene no longer works with. */
-export function writeDesignFile(filmId: string, rel: string, contents: string, { drawingsOnly = false }: DesignToolOptions = {}): void {
+/** Writes one design file whole. For any drawing used by the film on disk, refuses edits that break the film's scene. */
+export function writeDesignFile(filmId: string, rel: string, contents: string): void {
   const file = resolveFilmFile(filmId, rel, WRITABLE);
   const name = path.relative(path.join(VIDEOS_DIR, filmId), file);
-  const film = drawingsOnly ? readFilm(filmId) : null;
-  if (drawingsOnly) {
-    const drawn = [film?.scene?.background, ...(film?.scene?.props ?? [])].some((asset) => asset && "svgSource" in asset && asset.svgSource?.endsWith(`/${filmId}/${name}`));
-    if (!DRAWING.test(name) || !drawn) throw new Error(`Nothing was changed. Only drawings that are in the film can change now. Tell the owner: "${NEEDS_REBUILD}"`);
-  }
   if (name.endsWith(".json")) JSON.parse(contents);
-  const known = new Set(sceneProblems(film));
-  const before = drawingsOnly ? fs.readFileSync(file) : null;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  replaceFile(file, contents);
-  if (!before) return;
+  const film = name.endsWith(".svg") ? readFilm(filmId) : null;
+  const used = Boolean(film && isDrawingInFilm(film, filmId, name));
+  const known = used ? new Set(sceneProblems(film)) : null;
+  const before = used && fs.existsSync(file) ? fs.readFileSync(file) : null;
+  writeFileAtomic(file, contents);
+  if (!before || !known) return;
   const problems = sceneProblems(film).filter((problem) => !known.has(problem));
   if (problems.length === 0) return;
-  replaceFile(file, before);
+  writeFileAtomic(file, before);
   throw new Error(`Nothing was changed. The film does not work with this drawing: ${problems.join("; ")}`);
-}
-
-// Swaps a file in one step, so the preview never reads half of it.
-function replaceFile(file: string, contents: string | Buffer): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, contents);
-  fs.renameSync(temp, file);
 }
 
 /** Registers the design tools on a server. */
 export function registerDesignTools(server: McpServer, options: DesignToolOptions = {}): void {
+  // Cuts a reply that is too long for the agent and says how to read on in the film's file `rel`.
+  const capped = (rel: string, contents: string): string => {
+    const totalBytes = Buffer.byteLength(contents, "utf8");
+    if (!options.maxReadBytes || totalBytes <= options.maxReadBytes) return contents;
+    const cut = contents.slice(0, options.maxReadBytes);
+    const breakAt = cut.lastIndexOf("\n");
+    const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
+    const next = breakAt > 0
+      ? `Call aideos_find_in_file on ${rel} with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
+      : `Call aideos_find_in_file on ${rel} with "find" to search inside it.`;
+    return `${chunk}\n(file continues past ${Buffer.byteLength(chunk, "utf8")} of ${totalBytes} bytes. ${next})`;
+  };
+
   server.registerTool(
     "aideos_look_brief",
     {
@@ -101,12 +110,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeLookBrief(filmId);
-        return text(fs.readFileSync(file, "utf8"));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeLookBrief(filmId);
+      return reply(capped("design/LOOK_BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -118,16 +123,16 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
+      if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
       const report = checkLookPlanById(filmId);
       if (report.ok) {
         try {
           writeLookMd(filmId);
         } catch (err) {
-          return text(`${formatLookReport(report)}\nCould not write LOOK.md: ${err instanceof Error ? err.message : String(err)}`, true);
+          return reply(`${formatLookReport(report)}\nCould not write LOOK.md: ${err instanceof Error ? err.message : String(err)}`, true);
         }
       }
-      return text(formatLookReport(report), !report.ok);
+      return reply(formatLookReport(report), !report.ok);
     },
   );
 
@@ -140,12 +145,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string().describe("Film id, e.g. speculative-decoding") },
     },
     async ({ filmId }) => {
-      try {
-        const file = writeDesignBrief(filmId);
-        return text(fs.readFileSync(file, "utf8"));
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = writeDesignBrief(filmId);
+      return reply(capped("design/BRIEF.md", fs.readFileSync(file, "utf8")));
     },
   );
 
@@ -157,25 +158,10 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string().describe("Path inside the film package, e.g. design/design.json") },
     },
     async ({ filmId, path: rel }) => {
-      try {
-        const file = resolveFilmFile(filmId, rel, READABLE);
-        if (!fs.existsSync(file)) return text(`${rel} does not exist yet`, true);
-        const contents = fs.readFileSync(file, "utf8");
-        if (options.maxReadBytes && Buffer.byteLength(contents, "utf8") > options.maxReadBytes) {
-          const cut = contents.slice(0, options.maxReadBytes);
-          const breakAt = cut.lastIndexOf("\n");
-          const chunk = breakAt > 0 ? cut.slice(0, breakAt) : cut;
-          const totalBytes = Buffer.byteLength(contents, "utf8");
-          const shownBytes = Buffer.byteLength(chunk, "utf8");
-          const next = breakAt > 0
-            ? `Call aideos_find_in_file with "find" or fromLine: ${chunk.split("\n").length + 1} to read more.`
-            : `Call aideos_find_in_file with "find" to search inside it.`;
-          return text(`${chunk}\n(file continues past ${shownBytes} of ${totalBytes} bytes. ${next})`);
-        }
-        return text(contents);
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      const file = resolveFilmFile(filmId, rel, READABLE);
+      if (!fs.existsSync(file)) return reply(`${rel} does not exist yet`, true);
+      const contents = fs.readFileSync(file, "utf8");
+      return reply(capped(rel, contents));
     },
   );
 
@@ -188,12 +174,8 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string(), path: z.string(), content: z.string().max(MAX_WRITE_BYTES) },
     },
     async ({ filmId, path: rel, content }) => {
-      try {
-        writeDesignFile(filmId, rel, content, options);
-        return text(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
-      } catch (err) {
-        return text(err instanceof Error ? err.message : String(err), true);
-      }
+      writeDesignFile(filmId, rel, content);
+      return reply(`wrote videos/${filmId}/${rel.replace(/^\.?\//, "")} (${Buffer.byteLength(content)} bytes)`);
     },
   );
 
@@ -203,13 +185,29 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       title: "Build a film's design",
       description:
         "Compile design/design.json onto the film, run the design check, and write the film only when it passes. Returns PASS or every error to fix. The studio reloads the film on a pass.",
-      inputSchema: { filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers") },
+      inputSchema: {
+        filmId: z.string(), requestId: z.string().optional().describe("Open request id this build answers"),
+        ...(options.askedAbout ? { ownerChoseNew: z.boolean().optional().describe("True only when an earlier build clashed with an edit, you asked the owner, and they now chose the new version") } : {}),
+      },
     },
-    async ({ filmId, requestId }) => {
-      if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
-      if (options.drawingsOnly) return text(`The film was not built. Tell the owner: "${NEEDS_REBUILD}"`, true);
-      const status = buildDesign(filmId, "agent", requestId ? { requestId } : {});
-      return text(formatBuildStatus(filmId, status), status.state !== "passed");
+    async ({ filmId, requestId, ownerChoseNew }) => {
+      if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
+      const replace = ownerChoseNew ? options.askedAbout?.() ?? [] : [];
+      if (ownerChoseNew && replace.length === 0) return reply("Not built: nobody asked the owner about a clash yet. Build without ownerChoseNew.", true);
+      const status = buildDesign(filmId, "agent", { ...(requestId ? { requestId } : {}), replace });
+      options.onBuild?.(status);
+      const body = formatBuildStatus(filmId, status);
+      if (status.state !== "passed") return reply(body, true);
+      const format = readFilm(filmId)?.soundtrack?.defaultScore?.format;
+      if (!format) return reply(body);
+      // The music and effects AIDeos chose itself follow the new timing.
+      const notes: string[] = [];
+      try {
+        await changeFilm(filmId, (film) => prepareDefaultSoundtrack(film, format, (message) => notes.push(message)), { owner: false, generated: true });
+      } catch (err) {
+        notes.push(`The film is built, but its music and effects could not be fitted to it again and may play at the old times: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return reply([body, ...notes.map((note) => `  note  ${note}`)].join("\n"));
     },
   );
 
@@ -221,9 +219,9 @@ export function registerDesignTools(server: McpServer, options: DesignToolOption
       inputSchema: { filmId: z.string() },
     },
     async ({ filmId }) => {
-      if (!FILM_ID.test(filmId)) return text(`"${filmId}" is not a film id`, true);
+      if (!FILM_ID.test(filmId)) return reply(`"${filmId}" is not a film id`, true);
       const report = checkFilmDesignById(filmId);
-      return text(formatDesignReport(report), !report.ok);
+      return reply(formatDesignReport(report), !report.ok);
     },
   );
 }

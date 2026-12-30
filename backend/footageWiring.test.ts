@@ -14,7 +14,7 @@ import { FOOTAGE_CAPTION_MAX, withFootage, withShotFootage } from "../src/dl/foo
 import { parseFilm, type Film } from "../src/dl/schema";
 import { wireFootageIntoFilm } from "./pipeline/filmStore";
 
-const FIXTURE_FILM = path.resolve(__dirname, "../test_fixtures/packages/sample-explainer/film.json");
+const FIXTURE_FILM = path.resolve(__dirname, "testSupport/fixtures/packages/sample-explainer/film.json");
 
 // Loads the sample-explainer fixture film with its AnalogyInsets removed, so each test starts without one.
 function loadFilmWithoutInsets(): Film {
@@ -81,4 +81,12 @@ test("withFootage throws for a shot id the film does not have", () => {
 
 test("wireFootageIntoFilm throws for a film slug that has no package", () => {
   assert.throws(() => wireFootageIntoFilm("no-such-package-footage-wiring", "s1", "videos/x/footage/a.mp4", "caption"), /no film found/);
+});
+
+test("wiring footage onto a stage:none shot upgrades its stage to frame so the hero renders", () => {
+  const film = loadFilmWithoutInsets();
+  const noneShot = { ...film.shots[0], stage: "none" as const, blocks: [] };
+  const wired = withShotFootage(noneShot, "videos/x/footage/a.mp4", "caption");
+  assert.equal(wired.stage, "frame");
+  assert.equal(insetsOf(wired)[0].fullScreenHero, true);
 });

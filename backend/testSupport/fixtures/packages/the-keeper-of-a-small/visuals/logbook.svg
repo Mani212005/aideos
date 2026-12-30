@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -200 600 400" preserveAspectRatio="xMidYMid meet">
+  <g id="logAll">
+    <rect x="-85" y="-115" width="170" height="230" rx="4" fill="#101013" stroke="#8A8A8E" stroke-width="1.5"/>
+    <text x="-70" y="-91" font-family="Geist" font-size="16" fill="#F5F5F5">log</text>
+    <text x="34" y="-91" font-family="Geist" font-size="13" fill="#8A8A8E">fog</text>
+    <path d="M -70 -80 H 70" stroke="#8A8A8E" stroke-width="0.8" opacity="0.5" fill="none"/>
+    <g stroke="#8A8A8E" stroke-width="0.6" opacity="0.25" fill="none">
+      <path d="M -70 -52 H 70 M -70 -27 H 70 M -70 -2 H 70 M -70 23 H 70 M -70 48 H 70 M -70 73 H 70 M -70 98 H 70"/>
+    </g>
+    <g stroke="#8A8A8E" stroke-width="2" stroke-linecap="round" fill="none">
+      <path id="r1" d="M -66 -72 V -56 M -58 -72 V -56 M -50 -72 V -56"/>
+      <path id="r2" d="M -66 -47 V -31 M -58 -47 V -31"/>
+      <path id="r3" d="M -66 -22 V -6 M -58 -22 V -6 M -50 -22 V -6 M -42 -22 V -6"/>
+      <path id="r4" d="M -66 3 V 19 M -58 3 V 19 M -50 3 V 19"/>
+      <path id="r5" d="M -66 28 V 44 M -58 28 V 44"/>
+      <path id="r6" d="M -66 53 V 69 M -58 53 V 69 M -50 53 V 69 M -42 53 V 69"/>
+      <path id="r7" d="M -66 78 V 94 M -58 78 V 94 M -50 78 V 94"/>
+    </g>
+    <g stroke="#FF6B00" stroke-width="2.6" stroke-linecap="round" fill="none">
+      <path id="p4" d="M -66 3 V 19 M -58 3 V 19 M -50 3 V 19"/>
+      <path id="p6" d="M -66 53 V 69 M -58 53 V 69 M -50 53 V 69 M -42 53 V 69"/>
+      <path id="p7" d="M -66 78 V 94 M -58 78 V 94 M -50 78 V 94"/>
+    </g>
+    <g stroke="#8A8A8E" stroke-width="1" fill="none">
+      <circle cx="46" cy="-64" r="4.5"/>
+      <circle cx="46" cy="-39" r="4.5"/>
+      <circle cx="46" cy="-14" r="4.5"/>
+      <circle cx="46" cy="11" r="4.5"/>
+      <circle cx="46" cy="36" r="4.5"/>
+      <circle cx="46" cy="61" r="4.5"/>
+      <circle cx="46" cy="86" r="4.5"/>
+    </g>
+    <g fill="#F5F5F5">
+      <circle id="f4" cx="46" cy="11" r="4.5" opacity="0"/>
+      <circle id="f6" cx="46" cy="61" r="4.5" opacity="0"/>
+      <circle id="f7" cx="46" cy="86" r="4.5" opacity="0"/>
+    </g>
+    <path id="logRule" d="M -70 107 H 70" stroke="#FF6B00" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  </g>
+</svg>

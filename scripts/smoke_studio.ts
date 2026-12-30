@@ -1,6 +1,6 @@
 /**
  * File Description: Browser smoke check and scrub-save-reload journey (J3) for the Aideos Studio.
- * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome, enters through the Signal start page to a fully loaded Films home, and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, undo and redo a second split one step per key press, wait for the autosave, reload the page and require the edit to have survived.
+ * Starts the editor dev server on a throwaway videos folder holding a film made by the real pipeline, loads the studio in headless Chrome, enters through the Signal start page to a fully loaded Films home, and fails when the page does not render or throws. Then does what a user does in the Cut lens: jump to the end, step and scrub backwards and forwards with the keyboard (the frame readout must move by exactly the frames pressed), return to a frame and require the identical preview picture and that picture to match the native export of the same frame (the preview is drawn by the native renderer), split a clip, take back a second split, wait for the autosave, reload the page and require the edit to have survived.
  * Unit tests run in Node and cannot see a crash that only happens in the browser bundle (for example a Node-only import leaking into client code, which blanked the studio after #43), so this loads the real page the way a user does.
  * Inputs and outputs: none -> launches dev server and headless Chrome, returns exit code 0 on success.
  * Used by: npm run smoke:studio, npm run ci (journeys job).
@@ -13,10 +13,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSyncBounded } from "../backend/proc";
-import { findChromeBinary } from "../backend/scene/renderStill";
+import { findChromeBinary } from "../backend/scene/chromeBinary";
 import { startEditor, StudioPage } from "../backend/testSupport/studioDriver";
 import { installVoiceOfChoiceForTests } from "../backend/testSupport/fakeVcd";
 import { captureStudioCanvas, openNativeExport, previewSsim, PREVIEW_SSIM_MIN } from "../backend/journeys/playerFrames";
+import { LOAD_BALANCER_SCREENPLAY } from "../backend/testSupport/loadBalancerScreenplay";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -24,15 +25,8 @@ installVoiceOfChoiceForTests();
 const ROOT = repositoryRoot;
 const SLUG = "smoke-studio";
 // An element that only exists once the React app has rendered its shell.
-const RENDERED_SELECTOR = 'nav[aria-label="Production stages"]';
-const SCRIPT = [
-  "## 0:00 - Idea",
-  "[NARRATION] A load balancer shares incoming requests across several servers so that no single machine is overwhelmed by traffic.",
-  "[VISUAL] A row of servers",
-  "## 0:10 - Check",
-  "[NARRATION] Every few seconds it asks each server whether it is healthy, and it stops sending work to any server that stays silent.",
-  "[VISUAL] A heartbeat line",
-].join("\n");
+// Owner decision 2026-12-27: the bar with the production stages is gone; the header is on every page.
+const RENDERED_SELECTOR = 'header [aria-label="Front page"]';
 
 /** Reads the timeline's `m:ss:ff` readouts (playhead, then total) and returns them as frame numbers. */
 async function readFrames(page: StudioPage, fps: number): Promise<{ at: number; total: number }> {
@@ -68,12 +62,12 @@ async function waitForClipCount(page: StudioPage, accept: (count: number) => boo
 }
 
 /**
- * Sends one Ctrl+Z (or Ctrl+Shift+Z) to the window as a single event. A real key press lets React re-render
+ * Sends one Ctrl+Z to the window as a single event. A real key press lets React re-render
  * between two window listeners, which can hide a second undo handler on the same key; one dispatched event
  * reaches every listener first, so a duplicate handler undoes twice here every time.
  */
-async function pressShortcut(page: StudioPage, key: string, shift: boolean): Promise<void> {
-  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, ctrlKey: true, shiftKey: ${shift}, bubbles: true, cancelable: true }))`);
+async function pressUndo(page: StudioPage): Promise<void> {
+  await page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`);
 }
 
 /**
@@ -137,6 +131,9 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.reload();
   await page.waitFor(`document.querySelector('[data-film-preview]')`, "the preview player");
   await page.waitFor(`document.querySelector('header [title=${JSON.stringify(SLUG)}]')`, "the opened film in the header");
+  // Owner decision 2026-12-27: the calm timeline comes first; cutting by hand is one press away.
+  await page.clickButton("Edit by hand", { exact: true });
+  await page.waitFor(`document.querySelector('[data-testid="cut-footer"]')`, "the timeline to edit by hand");
   const { total } = await readFrames(page, fps);
   if (total < fps * 5) problems.push(`the opened film is only ${total} frames; the narrated fixture should be longer`);
   await expectFrame(page, fps, 0, "a freshly opened film starts at frame 0");
@@ -181,18 +178,14 @@ async function scrubSaveReload(page: StudioPage, url: string, filmFile: string):
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave to finish", 15000);
   if (fs.statSync(filmFile).mtimeMs <= savedBefore) problems.push("the autosave reported success but film.json on disk did not change");
 
-  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo and redo, one step each.
+  // One Cmd/Ctrl+Z takes back exactly one edit: a second split, then undo.
   for (let i = 0; i < 15; i++) await page.key("ArrowRight");
   await page.key("s");
   const afterSecond = await waitForClipCount(page, (n) => n > after, "the second split to add clips");
-  await pressShortcut(page, "z", false);
+  await pressUndo(page);
+  await page.confirmUndo();
   const undone = await waitForClipCount(page, (n) => n < afterSecond, "Ctrl+Z to take back the second split");
   if (undone !== after) problems.push(`one Ctrl+Z left ${undone} clips, expected ${after}: it must undo only the second split`);
-  await pressShortcut(page, "z", true);
-  const redone = await waitForClipCount(page, (n) => n > undone, "Ctrl+Shift+Z to redo the second split");
-  if (redone !== afterSecond) problems.push(`one Ctrl+Shift+Z left ${redone} clips, expected ${afterSecond}`);
-  await pressShortcut(page, "z", false);
-  await waitForClipCount(page, (n) => n === after, "Ctrl+Z to return to the first split");
   await page.waitFor(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('title') || '').startsWith('Save the project') && /saved/i.test(b.textContent))`, "the autosave after undo", 15000);
 
   await page.reload();
@@ -219,15 +212,11 @@ async function main(): Promise<void> {
   // folder, so the journey never touches anyone's own videos and needs no model or key.
   const videosDir = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-smoke-videos-"));
   environment.AIDEOS_VIDEOS_DIR = videosDir;
-  const shadow = path.join(ROOT, "src/dl/films", `${SLUG}.ts`);
-  // The studio server rewrites the generated active-film module when a project is opened; put it back afterwards.
-  const activeFile = path.join(ROOT, "src/dl/activeFilm.ts");
-  const activeBefore = fs.existsSync(activeFile) ? fs.readFileSync(activeFile, "utf8") : null;
   let server: Awaited<ReturnType<typeof startEditor>> | undefined;
   let page: StudioPage | undefined;
   try {
     const { runProduction } = await import("../backend/pipeline/run");
-    const produced = await runProduction({ script: SCRIPT, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", broll: false, skipAgent: true, stopAfter: "design", deviceCaller: null, exemptFromOwnerApproval: true });
+    const produced = await runProduction({ script: LOAD_BALANCER_SCREENPLAY, title: "Smoke studio", slug: SLUG, ttsBackend: "vcd", design: "templates", skipAgent: true, stopAfter: "design", deviceCaller: null, exemptFromOwnerApproval: true });
     if (produced.status !== "stopped") throw new Error(`could not prepare the smoke film: ${produced.status} ${produced.warnings.join("; ")}`);
 
     server = await startEditor(videosDir);
@@ -235,8 +224,9 @@ async function main(): Promise<void> {
     const problems: string[] = [];
 
     await page.goto(server.url, 8000);
-    // The selected Signal entrance must lead to Films before the production stages are available.
-    await page.clickButton("Explore more", { exact: true });
+    // The bare address is the front page, and its link must lead to Films before the production stages are available.
+    await page.waitFor(`location.pathname === "/front/" && document.querySelector('a.open')?.textContent === "Explore more"`, "the front page");
+    await page.eval(`document.querySelector('a.open').click()`);
     await page.waitFor(`location.hash === "#films" && document.querySelector('[data-testid="films-home"]')`, "Films after Explore more");
     // Films reads each film's Check state on open; leaving mid-read logs "Failed to fetch", which the server-error gate flags.
     await page.waitFor(
@@ -255,8 +245,6 @@ async function main(): Promise<void> {
   } finally {
     await page?.close();
     server?.stop();
-    fs.rmSync(shadow, { force: true });
-    if (activeBefore !== null && fs.readFileSync(activeFile, "utf8") !== activeBefore) fs.writeFileSync(activeFile, activeBefore);
     fs.rmSync(videosDir, { recursive: true, force: true });
   }
 }

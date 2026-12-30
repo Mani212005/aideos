@@ -4,11 +4,10 @@
  * Used by: editor/src/components/shell/StartBox.tsx.
  */
 
+import { wholeTitle } from "../../../backend/scriptIntake";
+import { jsonInit, noAnswerSentence, refusalSentence, reply } from "./ask";
 import type { Film } from "../../../src/dl/schema";
 import type { VisionAnswers } from "../../../src/vision";
-
-/** The most words the name of a film takes from the story. */
-const TITLE_WORDS = 6;
 
 /** The most ids tried when the server says an id is taken. */
 const MAX_ATTEMPTS = 20;
@@ -16,22 +15,14 @@ const MAX_ATTEMPTS = 20;
 /** The most characters in a name: the film schema limits a canvas node label to 28. */
 const TITLE_CHARS = 28;
 
-/** The first words of the story (up to 6 words and 28 characters), with section markers and punctuation at the ends removed. */
+/** The opening of the story, up to 28 characters and not cut in the middle of a thought, with section markers and punctuation at the ends removed. */
 export function storyTitle(story: string): string {
   const line = story
     .split("\n")
     .map((l) => l.trim())
     .find((l) => l && !/^#+\s*\w*\s*$/.test(l) && !/^\[[A-Z ]+\]$/.test(l) && !/^##\s*\d+:\d+/.test(l));
-  const words = (line ?? "").replace(/^#+\s*/, "").replace(/^\[[A-Z ]+\]\s*/, "").split(/\s+/).filter(Boolean);
-  let title = "";
-  for (const word of words.slice(0, TITLE_WORDS)) {
-    const next = title ? `${title} ${word}` : word;
-    if (next.length > TITLE_CHARS) {
-      if (!title) title = word.slice(0, TITLE_CHARS);
-      break;
-    }
-    title = next;
-  }
+  const opening = (line ?? "").replace(/^#+\s*/, "").replace(/^\[[A-Z ]+\]\s*/, "").split(/(?<=[.?!])\s+/)[0];
+  const title = wholeTitle(opening, TITLE_CHARS, "");
   return title.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
@@ -58,27 +49,14 @@ export async function startFilm(story: string, vision: VisionAnswers, taken: rea
   const used = [...taken];
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const id = uniqueFilmId(title, used);
-    let res: Response;
-    try {
-      res = await fetch("/api/projects/new", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, id, script: text, autoCompile: true, vision }),
-      });
-    } catch {
-      throw new Error("No answer from the server.");
-    }
+    const res = await reply<{ film?: Film }>("/api/projects/new", jsonInit("POST", { title, id, script: text, autoCompile: true, vision }));
     if (res.status === 409) {
       used.push(id);
       continue;
     }
-    let data: { film?: Film; error?: string } | null;
-    try {
-      data = await res.json();
-    } catch {
-      throw new Error(`Start failed (${res.status}): the server returned an invalid response.`);
-    }
-    if (!res.ok || !data?.film) throw new Error(data?.error ?? `Start failed (${res.status}).`);
+    const data = res.data;
+    if (res.ok && data === null) throw new Error(noAnswerSentence(res.status, null));
+    if (!res.ok || !data?.film) throw new Error(refusalSentence(res, (status) => `Start failed (${status}).`));
     return data.film;
   }
   throw new Error("Start failed: every film name is taken.");

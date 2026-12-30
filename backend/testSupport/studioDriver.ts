@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { freePort } from "../freePort";
-import { headlessChromeArgs } from "../scene/chromeBinary";
+import { findChromeBinary, headlessChromeArgs } from "../scene/chromeBinary";
 
 const ROOT = repositoryRoot;
 const EDITOR_DIR = path.join(ROOT, "editor");
@@ -162,6 +162,16 @@ export interface InterceptedRequest {
 export interface FakeResponse {
   status?: number;
   json: unknown;
+}
+
+/**
+ * The Chrome a Studio journey drives. Without one the journey is skipped (null), except where AIDEOS_SMOKE_REQUIRED=1 (CI):
+ * there a missing Chrome is a failure that names what needed it.
+ */
+export function chromeForJourney(what: string): string | null {
+  const chrome = findChromeBinary();
+  if (!chrome && process.env.AIDEOS_SMOKE_REQUIRED === "1") throw new Error(`Chrome required for ${what}`);
+  return chrome;
 }
 
 /** One page of headless Chrome, driven like a user: keys, clicks, screenshots, waits. */
@@ -328,10 +338,12 @@ export class StudioPage {
 
   /** Presses and releases one key the way a user's keyboard would (it reaches the window listeners). */
   async key(key: string, options: { shift?: boolean } = {}): Promise<void> {
-    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
-    const vk: Record<string, number> = { ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35 };
+    const code = key === " " ? "Space" : key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const vk: Record<string, number> = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, Escape: 27, Tab: 9, Enter: 13 };
     const base = { key, code, modifiers: options.shift ? 8 : 0, windowsVirtualKeyCode: vk[key] ?? key.toUpperCase().charCodeAt(0) };
-    await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, ...(key.length === 1 ? { text: key } : {}) });
+    // Enter types a carriage return, as a real keyboard does; a one-character key types itself.
+    const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+    await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, ...(text !== undefined ? { text } : {}) });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   }
 
@@ -444,6 +456,14 @@ export class StudioPage {
     await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", buttons: 1, clickCount: 1 });
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x + dx, y: box.y + dy, buttons: 1 });
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x + dx, y: box.y + dy, button: "left", buttons: 0, clickCount: 1 });
+  }
+
+  /** Answers the window that every Undo opens with yes, and waits until it is gone. */
+  async confirmUndo(): Promise<void> {
+    const inWindow = `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === "Undo")`;
+    await this.waitFor(inWindow, "the window that asks before an Undo");
+    await this.eval(`${inWindow}.click()`);
+    await this.waitFor(`!document.querySelector('[role="dialog"]')`, "the Undo to be done");
   }
 
   /** Types text into the focused field the way a user's keyboard would (a real input event per insertion, so controlled React fields update). */

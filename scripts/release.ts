@@ -181,7 +181,7 @@ async function acceptance(source: string, evidence: string, context: AcceptanceC
         requireThat(fs.existsSync(path.join(pkg, "voiceover.wav")), "Acceptance needs a real narrated package, including voiceover.wav.");
         const result = await runProduction({
           slug: film.id, title: film.title, script, formats: ["long", "reel"],
-          resume: true, keepRecordedNarration: true, force: ["render", "verify"], broll: false, skipAgent: true,
+          resume: true, keepRecordedNarration: true, force: ["render", "verify"], skipAgent: true,
           design: "inline", deviceCaller: null,
           ttsBackend: "vcd",
           // The acceptance film is a prepared release package re-rendered by this gate, not a film the owner authors.
@@ -302,14 +302,14 @@ async function copyFilm(slug: string, options: { overwrite?: boolean; dryRun?: b
   if (!options.dryRun) fs.cpSync(source, target, { recursive: true, force: Boolean(options.overwrite), errorOnExist: !options.overwrite });
 }
 
-/** Regenerates CHANGELOG.md from v0.5.0 onward using the pinned git-cliff tool. */
+/** Regenerates docs/CHANGELOG.md from v0.5.0 onward using the pinned git-cliff tool. */
 function changelog(options: { tag?: string }): void {
   const tag = options.tag ? (options.tag.startsWith("v") ? options.tag : `v${options.tag}`) : undefined;
   const output = generateChangelog({ root: ROOT, tag });
   console.log(`Generated ${output}${tag ? ` for ${tag}` : ""}.`);
 }
 
-/** Updates package.json, package-lock.json and CHANGELOG.md for the next release commit. */
+/** Updates package.json, package-lock.json and docs/CHANGELOG.md for the next release commit. */
 function prepare(version: string): void {
   const tag = validateVersion(version);
   setPackageVersion(version, ROOT);
@@ -319,8 +319,8 @@ function prepare(version: string): void {
 }
 
 const program = new Command().description("Local stable release tools");
-program.command("prepare <version>").description("update package.json version and generate CHANGELOG.md for a release PR").action(prepare);
-program.command("changelog").description("regenerate CHANGELOG.md from v0.5.0 onward using git-cliff")
+program.command("prepare <version>").description("update package.json version and generate docs/CHANGELOG.md for a release PR").action(prepare);
+program.command("changelog").description("regenerate docs/CHANGELOG.md from v0.5.0 onward using git-cliff")
   .option("--tag <tag>", "label unreleased commits under this tag (for example v0.6.0)").action(changelog);
 program.command("release <version>").requiredOption("--acceptance <package-dir>", "prepared full narrated and scored film package")
   .option("--stable-path <path>", "existing stable clone override").option("--dry-run", "run all acceptance gates without promotion")

@@ -4,13 +4,9 @@
  * Used by: backend/blocking/render.ts, backend/mcp/blockingTools.ts, backend/blocking/commands.ts, backend/blocking/blocking.test.ts.
  */
 
-import crypto from "node:crypto";
-import { canonicalJson, type BlockingScene } from "./schema";
-
-/** sha256 of some bytes or text, as lowercase hex. */
-export function sha256Hex(data: Uint8Array | string): string {
-  return crypto.createHash("sha256").update(data).digest("hex");
-}
+import { sha256Hex } from "../sha256";
+import { canonicalJson } from "../canonicalJson";
+import type { BlockingScene } from "./schema";
 
 /** The content hash of a scene: sha256 of its canonical JSON, so key order and spelled-out defaults never change it. */
 export function sceneHash(scene: BlockingScene): string {

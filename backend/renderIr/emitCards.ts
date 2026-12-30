@@ -1,27 +1,24 @@
 /**
- * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a one pixel box with no content, which a centred column shrinks to nothing, so it draws nothing and only takes its height and margins; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (Remotion paints the code in the ink colour alone, so there are no token colours to draw); a Card is a bordered surface with a mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
+ * File Description: Lowers the simple structure primitives of src/dl/primitives.tsx (Kicker, Divider, IconLabel, ProgressBar, CodeBlock and Card, native Phase 2 P2.2) for the Render IR overlay: each block's size in the stage's centred column as Chrome lays it out (a block-level flex item shrinks to its content and is centred) and its entering group of rect, text and svg nodes. A Kicker and an IconLabel are a flex row of a small box and a mono label; a Divider is a horizontal rule centred in the column that draws itself from left to right; a ProgressBar is a label row, a 4 px track whose accent fill grows over 900 ms (clipped to the track's pill, its percentage counting up) and optional chapter ticks; a CodeBlock is a bordered surface of mono lines (tabs expanded to two spaces and trailing newlines trimmed); a Card is a bordered surface with an optional mono tag chip, a title, an optional body and its CSS box shadows as an svg of the P2.1 shadow filters. Pure: no I/O, no Node imports.
  * Inputs and outputs: a block, the frame context and the room the column gives it -> the block's size (or the reason it does not fit) and its entering group.
- * Used by: backend/renderIr/emit.ts (nativeSupport refusals, columnTops, textCards).
+ * Used by: backend/renderIr/emitSupport.ts (nativeSupport refusals), backend/renderIr/emitTextCards.ts (the block column and the text cards); its `line` text node also by emitDistribution.ts, emitMath.ts and emitMatrixGrid.ts, and its `entering` group by emitDistribution.ts and emitMatrixGrid.ts; `chromeMonoAdvanceSize` also by emitCard.ts (wrapCaption) and emitLayerStack.ts.
  */
 
 import { EXPO, MS, frames } from "../../src/dl/motion";
-import { cssColor, hexAlpha, linearKeyframes } from "./irValues";
+import { accentAt } from "../../src/dl/tokens";
+import { cssColor, hexAlpha, motionTrack, snapBox, type Box } from "./irValues";
 import { blinkNormalLineHeight, type FlowCtx } from "./emitSerifFlow";
 import { outerShadowFilter } from "./emitNodeGraph";
 import type { Asset, Node } from "./schema";
+import type { Block } from "../../src/dl/schema";
 
-/** A Kicker block as the film schema holds it. */
-export interface KickerBlock { c: "Kicker"; text: string }
-/** A Divider block. */
-export interface DividerBlock { c: "Divider" }
-/** An IconLabel block. */
-export interface IconLabelBlock { c: "IconLabel"; text: string }
-/** A ProgressBar block. */
-export interface ProgressBarBlock { c: "ProgressBar"; value: number; label?: string; chapters?: number }
-/** A CodeBlock block. */
-export interface CodeBlockBlock { c: "CodeBlock"; code: string; language?: string; caption?: string }
-/** A Card block. */
-export interface CardBlock { c: "Card"; title: string; body?: string; tag?: string; state: "idle" | "active" }
+/** The film schema's blocks this module lowers. */
+export type KickerBlock = Extract<Block, { c: "Kicker" }>;
+export type DividerBlock = Extract<Block, { c: "Divider" }>;
+export type IconLabelBlock = Extract<Block, { c: "IconLabel" }>;
+export type ProgressBarBlock = Extract<Block, { c: "ProgressBar" }>;
+export type CodeBlockBlock = Extract<Block, { c: "CodeBlock" }>;
+export type CardBlock = Extract<Block, { c: "Card" }>;
 
 /** Any block this module lowers. */
 export type SimpleBlock = KickerBlock | DividerBlock | IconLabelBlock | ProgressBarBlock | CodeBlockBlock | CardBlock;
@@ -71,57 +68,31 @@ function isAscii(text: string): boolean {
   return /^[\x20-\x7e]*$/.test(text);
 }
 
+/** Normalizes CodeBlock text for rendering: converts CRLF/CR to LF, expands tabs to two spaces, and trims trailing newlines. */
+function normalizeCodeBlockText(code: string): string {
+  return code.replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(/\n+$/, "");
+}
+
 /**
- * Why a block cannot be drawn natively, or undefined when it can: text outside printable ASCII (Chrome would fall back to another
- * face for it), a Card with no tag (its default tag opens with a symbol glyph, not in the vendored fonts) and a CodeBlock with a
- * tab or a trailing newline (neither measured against Chrome).
+ * Why a block cannot be drawn natively, or undefined when it can: text outside printable ASCII, whitespace-only labels,
+ * blank code, or a ProgressBar with more than 12 chapters.
  */
 export function simpleBlockProblem(block: SimpleBlock): string | undefined {
-  if (block.c === "CodeBlock" && /[\t\r]/.test(block.code)) return "a CodeBlock with a tab or a carriage return in its code is not measured against Chrome";
+  const normalizedCode = block.c === "CodeBlock" ? normalizeCodeBlockText(block.code) : undefined;
   const texts: Array<[string, string | undefined]> = [];
   if (block.c === "Kicker" || block.c === "IconLabel") texts.push([`${block.c} text`, block.text]);
   if (block.c === "ProgressBar") texts.push(["ProgressBar label", block.label]);
-  if (block.c === "CodeBlock") texts.push(["CodeBlock code", block.code], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
+  if (block.c === "CodeBlock") texts.push(["CodeBlock code", normalizedCode], ["CodeBlock caption", block.caption], ["CodeBlock language", block.language]);
   if (block.c === "Card") texts.push(["Card title", block.title], ["Card body", block.body], ["Card tag", block.tag]);
   for (const [what, text] of texts) {
-    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not measured against Chrome (the vendored fonts are the latin subsets and font fallback is off)`;
+    if (text !== undefined && !(block.c === "CodeBlock" && what === "CodeBlock code" ? /^[\x20-\x7e\n]*$/.test(text) : isAscii(text))) return `${what} holds a character outside printable ASCII, which is not supported (the vendored fonts are latin subsets without font fallback)`;
   }
   for (const [what, text] of texts) {
-    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which Chrome lays out as an empty box that is not measured against it`;
+    if (what !== "CodeBlock code" && text !== undefined && text !== "" && text.trim() === "") return `${what} is only white space, which is not supported`;
   }
-  if (block.c === "Card" && !block.tag) return "a Card with no tag shows the default tag, which opens with a symbol glyph that Chrome takes from a fallback font the native renderer does not carry";
-  if (block.c === "CodeBlock") {
-    if (block.code.endsWith("\n")) return "a CodeBlock whose code ends with a newline is not measured against Chrome";
-    if (block.code.trim() === "") return "a CodeBlock with blank code is not measured against Chrome";
-  }
-  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not measured against Chrome";
+  if (block.c === "CodeBlock" && normalizedCode!.trim() === "") return "a CodeBlock with blank code is not supported";
+  if (block.c === "ProgressBar" && block.chapters !== undefined && block.chapters > 12) return "a ProgressBar with more than 12 chapters is not supported";
   return undefined;
-}
-
-/** A `#RRGGBB` colour at an alpha as the CSS `rgba()` string `accentAt` of tokens.ts writes. */
-function accentRgba(hex: string, alpha: number): string {
-  const channel = (i: number) => parseInt(hex.slice(i, i + 2), 16);
-  return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`;
-}
-
-/** A box in render pixels. */
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** Rounds a box's edges to whole pixels as Blink paints a background and a border. */
-function snap(x: number, y: number, w: number, h: number): Box {
-  const sx = Math.round(x);
-  const sy = Math.round(y);
-  return { x: sx, y: sy, w: Math.round(x + w) - sx, h: Math.round(y + h) - sy };
-}
-
-/** A node-level motion track over `[from, to]` of a value per frame. */
-function track(property: "opacity" | "y", value: (f: number) => number, from: number, to: number) {
-  return { property, keyframes: linearKeyframes(value, Math.max(0, Math.floor(from)), Math.max(0, Math.ceil(to))) };
 }
 
 /** A group that shows only over `[from, to)`. */
@@ -129,20 +100,24 @@ function shown(id: string, from: number, to: number, children: Node[]): Node {
   return { kind: "group", id, visible: { fromFrame: from, toFrame: to }, x: 0, y: 0, scale: 1, rotation: 0, tracks: [], children };
 }
 
-/** A block's entering group (a rise of 12 px and a fade in, ease-out-expo, staggered by its index), as `useEntrance` makes it. */
-function entering(ctx: CardsCtx, id: string, timing: SimpleTiming, children: Node[]): Node {
-  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
+/** A group that enters from `from`: a rise of 12 px and a fade in, ease-out-expo over the enter time, as `useEntrance` makes it. */
+export function enteringGroup(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, from: number, children: Node[]): Node {
   const enterFrames = frames(MS.enter, ctx.fps);
   const enter = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
   return {
     kind: "group", id, x: 0, y: 0, scale: 1, rotation: 0,
-    tracks: [track("opacity", enter, from, from + enterFrames), track("y", (f) => (1 - enter(f)) * ctx.layout.px(12), from, from + enterFrames)],
+    tracks: [motionTrack("opacity", enter, from, from + enterFrames), motionTrack("y", (f) => (1 - enter(f)) * ctx.layout.px(12), from, from + enterFrames)],
     children,
   };
 }
 
-/** One text node on a line box `h` tall whose top left is (`x`, `y`). */
-function line(ctx: CardsCtx, id: string, text: string, font: string, size: number, color: string, x: number, y: number, h: number, width: number, letterSpacing = 0): Node {
+/** A block's entering group (a rise of 12 px and a fade in, ease-out-expo, staggered by its index), as `useEntrance` makes it. */
+export function entering(ctx: Pick<FlowCtx, "fps" | "layout">, id: string, timing: Pick<SimpleTiming, "start" | "index">, children: Node[]): Node {
+  return enteringGroup(ctx, id, timing.start + frames(MS.stagger * timing.index, ctx.fps), children);
+}
+
+/** One left-aligned text node on a line box `h` tall whose top left is (`x`, `y`), as wide as its text run plus one size. */
+export function line(ctx: Pick<FlowCtx, "format">, id: string, text: string, font: string, size: number, color: string, x: number, y: number, h: number, width: number, letterSpacing = 0): Node {
   return {
     kind: "text", id, text, font, color, align: "left", lineHeight: h / size, letterSpacing, tracks: [],
     placement: { [ctx.format]: { x, y, w: width + size, h, fontSize: size } },
@@ -151,7 +126,7 @@ function line(ctx: CardsCtx, id: string, text: string, font: string, size: numbe
 
 /** The mono label style's size (`layout.label()`), its normal line height and the width of an uppercase run in Chrome's advances. */
 function labelStyle(ctx: CardsCtx) {
-  const size = Number(ctx.layout.label().fontSize);
+  const size = ctx.layout.label();
   const lineH = blinkNormalLineHeight(ctx.metrics(MONO, size));
   const width = (text: string) => (text ? ctx.width_({ text, font: MONO, size: chromeMonoAdvanceSize(size), letterSpacing: 0.14 * size }) : 0);
   return { size, lineH, width };
@@ -203,7 +178,7 @@ function codeLayout(ctx: CardsCtx, block: CodeBlockBlock) {
   const g = ctx.layout.grid;
   const size = ctx.layout.type("caption").fontSize;
   const lineN = blinkNormalLineHeight(ctx.metrics(MONO, size));
-  const lines = block.code.split("\n");
+  const lines = normalizeCodeBlockText(block.code).split("\n");
   const codeW = Math.max(...lines.map((l) => (l ? ctx.width_({ text: l, font: MONO, size, letterSpacing: 0 }) : 0)));
   const captionText = block.caption ? collapse(block.caption) : "";
   const caption = captionText ? { text: captionText, width: ctx.width_({ text: captionText, font: MONO, size, letterSpacing: 0 }), lineN } : undefined;
@@ -220,15 +195,16 @@ function codeLayout(ctx: CardsCtx, block: CodeBlockBlock) {
   return { g, size, lineN, lines, caption, language, headerH, padX, padY, contentW, width, height };
 }
 
-/** A Card's metrics: the tag chip, the title, the optional body and the box around them. */
+/** A Card's metrics: the optional tag chip, the title, the optional body and the box around them. */
 function cardLayout(ctx: CardsCtx, block: CardBlock) {
   const g = ctx.layout.grid;
   const tagSize = 9;
-  const tagN = blinkNormalLineHeight(ctx.metrics(MONO_BOLD, tagSize));
   const tag = collapse(block.tag ?? "").toUpperCase();
-  const tagW = ctx.width_({ text: tag, font: MONO_BOLD, size: tagSize, letterSpacing: 0.12 * tagSize });
-  const chipW = tagW + 2 * 8 + 2;
-  const chipH = tagN + 2 * 2 + 2;
+  const hasTag = tag.length > 0;
+  const tagN = hasTag ? blinkNormalLineHeight(ctx.metrics(MONO_BOLD, tagSize)) : 0;
+  const tagW = hasTag ? ctx.width_({ text: tag, font: MONO_BOLD, size: tagSize, letterSpacing: 0.12 * tagSize }) : 0;
+  const chipW = hasTag ? tagW + 2 * 8 + 2 : 0;
+  const chipH = hasTag ? tagN + 2 * 2 + 2 : 0;
   const type = ctx.layout.type("body");
   const title = collapse(block.title);
   const titleFont = "geist-600";
@@ -243,9 +219,12 @@ function cardLayout(ctx: CardsCtx, block: CardBlock) {
   const gap = g * 1.2;
   const contentW = Math.max(chipW, titleW, bodyW);
   const width = contentW + 2 * padX + 2;
-  const height = 2 + 2 * padY + chipH + gap + titleLineH + (body ? gap + bodyLineH : 0);
-  return { g, tag, tagSize, tagN, tagW, chipW, chipH, type, title, titleFont, titleLineH, titleW, cap, body, bodyLineH, bodyW, padX, padY, gap, contentW, width, height };
+  const height = 2 + 2 * padY + (hasTag ? chipH + gap : 0) + titleLineH + (body ? gap + bodyLineH : 0);
+  return { g, tag, hasTag, tagSize, tagN, tagW, chipW, chipH, type, title, titleFont, titleLineH, titleW, cap, body, bodyLineH, bodyW, padX, padY, gap, contentW, width, height };
 }
+
+/** Widest horizontal rule a Divider draws inside its column, in reference pixels. */
+const DIVIDER_MAX_WIDTH = 560;
 
 /**
  * A block's size in the stage's centred column. A block-level flex item shrinks to its max-content width (centred in the column)
@@ -257,14 +236,16 @@ export function simpleBlockLayout(ctx: CardsCtx, block: SimpleBlock, availableW:
   let width = 0;
   let height = 0;
   if (block.c === "Kicker" || block.c === "IconLabel") ({ width, height } = rowLayout(ctx, block));
-  else if (block.c === "Divider") height = 1 + 2 * g;
-  else if (block.c === "ProgressBar") {
+  else if (block.c === "Divider") {
+    width = Math.min(availableW, ctx.layout.px(DIVIDER_MAX_WIDTH));
+    height = 1 + 2 * g;
+  } else if (block.c === "ProgressBar") {
     const L = progressLayout(ctx, block);
     width = L.widthAt(100);
     height = L.height;
   } else if (block.c === "CodeBlock") ({ width, height } = codeLayout(ctx, block));
   else ({ width, height } = cardLayout(ctx, block));
-  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column, so Chrome wraps or clips its text, which is not measured against Chrome` } : { width, height };
+  return width > availableW ? { width, height, tooWide: `a ${block.c} ${Math.round(width)} px wide does not fit its ${Math.round(availableW)} px column` } : { width, height };
 }
 
 /** The SVG of a Card's CSS box shadows (the list's last first, as CSS paints it) around its border box, in its own units with the box at (`m`, `m`). */
@@ -284,9 +265,9 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
   const active = block.state === "active";
   const accent = ctx.accent;
   const radius = ctx.layout.radius.inner + 4;
-  const box = snap(x0, top, L.width, L.height);
+  const box = snapBox(x0, top, L.width, L.height);
   const shadows = active
-    ? [{ dy: 16, blur: 36, color: "rgba(0, 0, 0, 0.25)" }, { dy: 0, blur: 24, color: accentRgba(accent, 0.25) }]
+    ? [{ dy: 16, blur: 36, color: "rgba(0, 0, 0, 0.25)" }, { dy: 0, blur: 24, color: accentAt(accent, 0.25) }]
     : [{ dy: 8, blur: 24, color: "rgba(0, 0, 0, 0.15)" }];
   const shadow = cardShadowSvg(box, radius, shadows);
   const assetId = `svg-${id}-shadow`;
@@ -300,14 +281,16 @@ function cardNodes(ctx: CardsCtx, id: string, block: CardBlock, x0: number, top:
     { kind: "rect", id: `${id}-border`, radius: radius - 0.5, tracks: [], stroke: { color: active ? accent : cssColor(ctx.tokens.rule(1.5)), width: 1 }, placement: { [fmt]: { x: box.x + 0.5, y: box.y + 0.5, w: box.w - 1, h: box.h - 1 } } },
   ];
   const innerX = x0 + 1 + L.padX;
-  const chipY = top + 1 + L.padY;
-  const chip = snap(innerX, chipY, L.chipW, L.chipH);
-  nodes.push(
-    { kind: "rect", id: `${id}-chip-fill`, fill: active ? hexAlpha(accent, 0.16) : cssColor(ctx.tokens.sunken), radius: 6, tracks: [], placement: { [fmt]: chip } },
-    { kind: "rect", id: `${id}-chip-border`, radius: 5.5, tracks: [], stroke: { color: active ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [fmt]: { x: chip.x + 0.5, y: chip.y + 0.5, w: chip.w - 1, h: chip.h - 1 } } },
-    line(ctx, `${id}-chip-text`, L.tag, MONO_BOLD, L.tagSize, active ? accent : ctx.tokens.muted, innerX + 1 + 8, chipY + 1 + 2, L.tagN, L.tagW, 0.12),
-  );
-  const titleY = chipY + L.chipH + L.gap;
+  let titleY = top + 1 + L.padY;
+  if (L.hasTag) {
+    const chip = snapBox(innerX, titleY, L.chipW, L.chipH);
+    nodes.push(
+      { kind: "rect", id: `${id}-chip-fill`, fill: active ? hexAlpha(accent, 0.16) : cssColor(ctx.tokens.sunken), radius: 6, tracks: [], placement: { [fmt]: chip } },
+      { kind: "rect", id: `${id}-chip-border`, radius: 5.5, tracks: [], stroke: { color: active ? hexAlpha(accent, 0.3) : cssColor(ctx.tokens.rule()), width: 1 }, placement: { [fmt]: { x: chip.x + 0.5, y: chip.y + 0.5, w: chip.w - 1, h: chip.h - 1 } } },
+      line(ctx, `${id}-chip-text`, L.tag, MONO_BOLD, L.tagSize, active ? accent : ctx.tokens.muted, innerX + 1 + 8, titleY + 1 + 2, L.tagN, L.tagW, 0.12),
+    );
+    titleY += L.chipH + L.gap;
+  }
   nodes.push(line(ctx, `${id}-title`, L.title, L.titleFont, L.type.fontSize, ctx.tokens.ink, innerX, titleY, L.titleLineH, L.titleW));
   if (L.body) nodes.push(line(ctx, `${id}-body`, L.body, "geist-400", L.cap.fontSize, ctx.tokens.muted, innerX, titleY + L.titleLineH + L.gap, L.bodyLineH, L.bodyW));
   return nodes;
@@ -318,7 +301,7 @@ function codeNodes(ctx: CardsCtx, id: string, block: CodeBlockBlock, x0: number,
   const L = codeLayout(ctx, block);
   const fmt = ctx.format;
   const radius = ctx.layout.radius.inner + 4;
-  const box = snap(x0, top, L.width, L.height);
+  const box = snapBox(x0, top, L.width, L.height);
   const nodes: Node[] = [
     { kind: "rect", id: `${id}-fill`, fill: cssColor(ctx.tokens.surface), radius, tracks: [], placement: { [fmt]: box } },
     { kind: "rect", id: `${id}-border`, radius: radius - 0.5, tracks: [], stroke: { color: cssColor("rgba(245, 245, 245, 0.10)"), width: 1 }, placement: { [fmt]: { x: box.x + 0.5, y: box.y + 0.5, w: box.w - 1, h: box.h - 1 } } },
@@ -352,12 +335,12 @@ function rowNodes(ctx: CardsCtx, id: string, block: KickerBlock | IconLabelBlock
   const textY = top + (L.height - L.lineH) / 2;
   if (block.c === "Kicker") {
     return [
-      { kind: "rect", id: `${id}-mark`, fill: accent, radius: px(2), tracks: [], placement: { [fmt]: snap(x0, markY, L.markW, L.markH) } },
+      { kind: "rect", id: `${id}-mark`, fill: accent, radius: px(2), tracks: [], placement: { [fmt]: snapBox(x0, markY, L.markW, L.markH) } },
       line(ctx, `${id}-text`, L.text, MONO, L.size, accent, textX, textY, L.lineH, L.textW, 0.14),
     ];
   }
-  const outer = snap(x0, markY, L.markW, L.markH);
-  const inner = snap(x0 + 1 + (L.markW - 2 - px(8)) / 2, markY + 1 + (L.markH - 2 - px(8)) / 2, px(8), px(8));
+  const outer = snapBox(x0, markY, L.markW, L.markH);
+  const inner = snapBox(x0 + 1 + (L.markW - 2 - px(8)) / 2, markY + 1 + (L.markH - 2 - px(8)) / 2, px(8), px(8));
   return [
     { kind: "rect", id: `${id}-icon-border`, radius: ctx.layout.radius.chip * 0.7 - 0.5, tracks: [], stroke: { color: cssColor(ctx.tokens.rule(2)), width: 1 }, placement: { [fmt]: { x: outer.x + 0.5, y: outer.y + 0.5, w: outer.w - 1, h: outer.h - 1 } } },
     { kind: "rect", id: `${id}-icon-dot`, fill: accent, radius: px(1), tracks: [], placement: { [fmt]: inner } },
@@ -387,7 +370,7 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
     const pct = pctAt(f);
     const width = L.widthAt(pct);
     const x0 = rect.x + (rect.w - width) / 2;
-    const track = snap(x0, trackTop, width, L.trackH);
+    const track = snapBox(x0, trackTop, width, L.trackH);
     const right = Math.min(track.x + track.w, Math.round(x0 + width * progress(f)));
     return { pct, width, x0, track, fillW: Math.max(0, right - track.x) };
   };
@@ -421,7 +404,7 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
         const n = block.chapters;
         const w = (s.width - L.g * (n - 1)) / n;
         for (let i = 0; i < n; i++) {
-          children.push({ kind: "rect", id: `${key}-tick${i}`, fill: i / n < block.value ? accent : cssColor(ctx.tokens.rule()), radius: 0, tracks: [], placement: { [fmt]: snap(s.x0 + i * (w + L.g), tickTop, w, L.tickH) } });
+          children.push({ kind: "rect", id: `${key}-tick${i}`, fill: i / n < block.value ? accent : cssColor(ctx.tokens.rule()), radius: 0, tracks: [], placement: { [fmt]: snapBox(s.x0 + i * (w + L.g), tickTop, w, L.tickH) } });
         }
       }
     }
@@ -431,12 +414,35 @@ function progressNodes(ctx: CardsCtx, id: string, block: ProgressBarBlock, timin
   return groups;
 }
 
+/** A Divider's rule: a horizontal line centred in the column, drawn from left to right as it enters. */
+function dividerNode(ctx: CardsCtx, id: string, timing: Pick<SimpleTiming, "start" | "index">, rect: { x: number; w: number }, top: number): Node | undefined {
+  const w = Math.min(rect.w, ctx.layout.px(DIVIDER_MAX_WIDTH));
+  const h = Math.max(2, ctx.layout.px(ctx.format === "reel" ? 3 : 2.5));
+  const x0 = rect.x + (rect.w - w) / 2;
+  const box = snapBox(x0, top + ctx.layout.grid - (h - 1) / 2, w, h);
+  if (box.w <= 0) return undefined;
+  const from = timing.start + frames(MS.stagger * timing.index, ctx.fps);
+  const enterFrames = frames(MS.enter, ctx.fps);
+  const draw = (f: number) => EXPO(Math.max(0, Math.min(1, (f - from) / enterFrames)));
+  return {
+    kind: "rect",
+    id: `${id}-rule`,
+    fill: cssColor(ctx.tokens.inkAt(0.65)),
+    radius: h / 2,
+    tracks: [
+      motionTrack("opacity", draw, from, from + enterFrames),
+      motionTrack("scaleX", draw, from, from + enterFrames),
+      motionTrack("x", (f) => ((draw(f) - 1) * box.w) / 2, from, from + enterFrames),
+    ],
+    placement: { [ctx.format]: box },
+  };
+}
+
 /**
  * A block's entering group with its top at `top` in a column whose content box is `rect` (it is centred in it by its own width).
- * A Divider has no width in a centred column and draws nothing: the result is undefined.
  */
 export function simpleBlockNode(ctx: CardsCtx, id: string, block: SimpleBlock, timing: SimpleTiming, rect: { x: number; w: number }, top: number): Node | undefined {
-  if (block.c === "Divider") return undefined;
+  if (block.c === "Divider") return dividerNode(ctx, id, timing, rect, top);
   if (block.c === "ProgressBar") return entering(ctx, id, timing, progressNodes(ctx, id, block, timing, rect, top));
   const { width } = simpleBlockLayout(ctx, block, Number.POSITIVE_INFINITY);
   const x0 = rect.x + (rect.w - width) / 2;

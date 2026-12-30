@@ -115,18 +115,27 @@ export function speechDuckEnvelope(activity: SpeechActivity, totalSamples: numbe
   return smoothSteps(step, sampleRate);
 }
 
-// A centered moving average (prefix sums) of a per-sample step, turning each step into a linear ramp of DUCK_RAMP_SEC.
-function smoothSteps(step: Float32Array, sampleRate: number): Float32Array {
-  const half = Math.max(1, Math.round((DUCK_RAMP_SEC * sampleRate) / 2));
-  const prefix = new Float64Array(step.length + 1);
-  for (let i = 0; i < step.length; i++) prefix[i + 1] = prefix[i] + step[i];
-  const out = new Float32Array(step.length);
-  for (let i = 0; i < step.length; i++) {
+// O(N) centered sliding mean filter matching scipy.ndimage.uniform_filter1d (prefix sums; the window is cut short at both ends).
+export function slidingMean(input: Float32Array, windowSize: number): Float32Array {
+  const n = input.length;
+  const out = new Float32Array(n);
+  if (n === 0) return out;
+  const w = Math.max(1, windowSize);
+  const half = Math.floor(w / 2);
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + input[i];
+  for (let i = 0; i < n; i++) {
     const lo = Math.max(0, i - half);
-    const hi = Math.min(step.length, i + half + 1);
+    const hi = Math.min(n, i + half + 1);
     out[i] = (prefix[hi] - prefix[lo]) / (hi - lo);
   }
   return out;
+}
+
+// Turns each step of a per-sample step signal into a linear ramp of DUCK_RAMP_SEC.
+function smoothSteps(step: Float32Array, sampleRate: number): Float32Array {
+  const half = Math.max(1, Math.round((DUCK_RAMP_SEC * sampleRate) / 2));
+  return slidingMean(step, 2 * half);
 }
 
 // The RMS of per-window RMS values over the active windows only (0 when none is active).

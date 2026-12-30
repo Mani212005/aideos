@@ -4,14 +4,15 @@
  * files, and answers "is film.json something a tool wrote or a hand edit" and "is this film the reviewed one".
  * Inputs and outputs: a package directory, a format and events -> the saved acceptance file and the Check view.
  * Used by: backend/allCheck/round.ts, backend/allCheck/finish.ts, backend/pipeline/filmStore.ts,
- * backend/designSpec/build.ts, editor/vite.config.ts.
+ * backend/designSpec/build.ts, backend/server/routes/export.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../fsAtomic";
 import { narrationCheckStatus } from "../narrationCheckStatus";
 import { checkView, type CheckView } from "./checkView";
+import { sha256Hex } from "../sha256";
 import {
   classifyFilmEdit,
   drawsDisagree,
@@ -32,15 +33,10 @@ export interface AcceptanceFile {
   formats: Partial<Record<AcceptanceFormat, AcceptanceRecord>>;
 }
 
-// SHA-256 of some bytes or text, as hex.
-export function hashBytes(content: string | Uint8Array): string {
-  return crypto.createHash("sha256").update(content).digest("hex");
-}
-
 // SHA-256 of a file, or null when it is missing or unreadable.
 export function hashFileOrNull(file: string): string | null {
   try {
-    return hashBytes(fs.readFileSync(file));
+    return sha256Hex(fs.readFileSync(file));
   } catch {
     return null;
   }
@@ -71,15 +67,6 @@ export function readAcceptance(pkgDir: string): AcceptanceFile {
   return { schema: "aideos.acceptance/1", toolWrites: [], formats: {} };
 }
 
-// Saves a package's acceptance file atomically.
-function writeAcceptance(pkgDir: string, file: AcceptanceFile): void {
-  fs.mkdirSync(pkgDir, { recursive: true });
-  const target = acceptancePath(pkgDir);
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(file, null, 2) + "\n");
-  fs.renameSync(temp, target);
-}
-
 // The record of one format, or an empty one when nothing was recorded.
 export function readRecord(pkgDir: string, format: AcceptanceFormat): AcceptanceRecord {
   return readAcceptance(pkgDir).formats[format] ?? initialRecord(format);
@@ -90,16 +77,16 @@ export function applyEvents(pkgDir: string, format: AcceptanceFormat, events: Ac
   const file = readAcceptance(pkgDir);
   let record = file.formats[format] ?? initialRecord(format);
   for (const event of events) record = transition(record, event);
-  writeAcceptance(pkgDir, { ...file, formats: { ...file.formats, [format]: record } });
+  writeJsonAtomic(acceptancePath(pkgDir), { ...file, formats: { ...file.formats, [format]: record } });
   return record;
 }
 
 // Remembers the exact text a tool just wrote to film.json, so a later edit by hand can be told apart from it.
 export function noteFilmWrite(pkgDir: string, contents: string): void {
   const file = readAcceptance(pkgDir);
-  const hash = hashBytes(contents);
+  const hash = sha256Hex(contents);
   if (file.toolWrites[file.toolWrites.length - 1] === hash) return;
-  writeAcceptance(pkgDir, { ...file, toolWrites: withToolWrite(file.toolWrites, hash) });
+  writeJsonAtomic(acceptancePath(pkgDir), { ...file, toolWrites: withToolWrite(file.toolWrites, hash) });
 }
 
 // How a package's film.json stands against the films the tools wrote: clean, hand-edited, or untracked (no ledger yet).
@@ -116,5 +103,5 @@ export function acceptanceCheck(pkgDir: string, format: AcceptanceFormat, curren
 
 // The Check lens view of the exact serialized film supplied by the Check lens, independent of film.json on disk.
 export function acceptanceCheckForFilm(pkgDir: string, format: AcceptanceFormat, film: unknown): CheckView {
-  return acceptanceCheck(pkgDir, format, hashBytes(JSON.stringify(film, null, 2)));
+  return acceptanceCheck(pkgDir, format, sha256Hex(JSON.stringify(film, null, 2)));
 }

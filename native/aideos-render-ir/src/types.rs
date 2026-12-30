@@ -702,6 +702,9 @@ pub struct RailNode {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CaptionsNode {
     pub id: String,
+    /// Keep whole words in two rows. Older documents keep their original wrapping.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fit_words: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<Visible>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

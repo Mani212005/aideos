@@ -13,12 +13,12 @@ import type { Loudness, Silence } from "./media";
 import type { RenderFacts } from "./renderFacts";
 import type { FilmFacts } from "./source";
 import { matchesScheduledCaption } from "./ocr";
+import { phraseStarts, phraseWords } from "../sceneKit/text";
 import { evaluateCaptionHudCollision, type CaptionHudZone } from "./captionRegion";
 import {
   captionMatch,
   chanceNearWordStarts,
   cutsThroughWords,
-  normalizeWord,
   pauses,
   shareNearWordStarts,
   spokenNumbers,
@@ -220,14 +220,9 @@ function cueStartSec(
   range?: { startSec?: number; endSec?: number },
 ): number | null {
   if (!narration?.timed) return null;
-  const cueWords = cue.split(/\s+/).map(normalizeWord).filter(Boolean);
+  const cueWords = phraseWords(cue);
   if (!cueWords.length) return null;
-  const matches: number[] = [];
-  for (let i = 0; i <= narration.words.length - cueWords.length; i++) {
-    if (cueWords.every((word, offset) => normalizeWord(narration.words[i + offset].word) === word)) {
-      matches.push(narration.words[i].start);
-    }
-  }
+  const matches = phraseStarts(narration.words, cueWords).map((i) => narration.words[i].start);
   if (!matches.length) return null;
   if (!range || (range.startSec === undefined && range.endSec === undefined)) {
     return matches[0];
@@ -376,7 +371,7 @@ function planAdherence(i: ReviewInputs): CriterionResult {
       expectedShots: planShots.length,
       ...(selection?.lookHash ? { lookHash: selection.lookHash.slice(0, 12) } : {}),
       ...(selection?.cutHash ? { cutHash: selection.cutHash.slice(0, 12) } : {}),
-      plannedShots: planShots.length, sceneMotionShots: motionShots, carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
+      sceneMotionShots: motionShots, carriedObjects, visibleCarriedObjects, cameraPoses, cameraPosesPlanned: poses.length, deviceShots, stageClears: failures.filter((failure) => failure.includes("clears the scene")).length, adherence: round(adherence), durationSec: round(video.durationSec),
     },
     threshold: { cueToleranceSec: T.planAdherence.cueToleranceSec, visibleOpacityMin: T.planAdherence.visibleOpacityMin, gate: "non-gate until calibrated on proof and two or three more films" },
     evidence: evidence.slice(0, 6),

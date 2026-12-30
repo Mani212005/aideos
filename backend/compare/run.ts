@@ -11,7 +11,7 @@ import { callerWorkingDirectory } from "../paths";
 import fs from "node:fs";
 import path from "node:path";
 import { deliverMessageToOrigin, type FeedbackDeps, type FeedbackOutcome } from "../allCheck/feedback";
-import { slugify, sidecarWords } from "../study/run";
+import { slugify, sidecarWords, writeJson } from "../study/run";
 import { isRemoteReference, studyReference, type StudyDeps } from "../study/study";
 import type { StudyBible } from "../study/types";
 import { renderContactSheet } from "./board";
@@ -56,11 +56,6 @@ function resolveInput(label: string, input: string, cwd: string): string {
   const file = path.resolve(cwd, input);
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`no video file at ${file}`);
   return file;
-}
-
-// Writes JSON with two-space indentation and a trailing newline.
-function writeJson(file: string, data: unknown): void {
-  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 // The short message handed to the originating session: the summary bullets and where the files are. It states numbers only and asks for nothing.

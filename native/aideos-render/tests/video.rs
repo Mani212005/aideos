@@ -1,4 +1,4 @@
-//! File Description: Behavioural tests of whole-film rendering (`aideos-render video` and `render_video`): the mp4 has exactly the requested frames at the format's size with the delivery tags, a decoded frame matches the CPU reference still, a frame range starts at its first frame, the IR's audio clip is mixed in for the clip's span, a broken audio clip is refused before encoding, and the RGBA to I420 conversion lands on limited-range BT.709 values.
+//! File Description: Behavioural tests of whole-film rendering (`aideos-render video` and `render_video_with_stage_backend`): the mp4 has exactly the requested frames at the format's size with the delivery tags, a decoded frame matches the CPU reference still, a frame range starts at its first frame, the IR's audio clip is mixed in for the clip's span, a broken audio clip is refused before encoding, and the RGBA to I420 conversion lands on limited-range BT.709 values.
 //! Inputs and outputs: the fixture package copied to scratch directories, ffmpeg and ffprobe on PATH -> asserted mp4 facts, pixels and errors.
 //! Used by: `cargo test --manifest-path native/Cargo.toml`.
 
@@ -10,8 +10,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use aideos_encode::{Backend, BackendChoice, Profile};
-use aideos_render::video::{render_video, rgba_to_i420, VideoOptions};
-use aideos_render::Format;
+use aideos_render::video::{render_video_with_stage_backend, rgba_to_i420, VideoOptions};
+use aideos_render::{Format, StageBackend};
 use aideos_render_ir::types::{Asset, AudioAsset, AudioClip, Ease, Keyframe, Whole};
 
 /// Options for a deterministic software encode of some frames.
@@ -103,6 +103,37 @@ fn probe(file: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// Renders film frame `film_frame` of `ir` as a still with the CLI and checks that frame `mp4_frame` of the video is more than
+/// 38 dB from it.
+fn assert_frame_matches_still(
+    dir: &Path,
+    ir: &Path,
+    mp4: &Path,
+    mp4_frame: u32,
+    film_frame: u32,
+    format: &str,
+) {
+    let still = dir.join(format!("still-{film_frame}.png"));
+    let status = Command::new(env!("CARGO_BIN_EXE_aideos-render"))
+        .arg(ir)
+        .args([
+            "--frame",
+            &film_frame.to_string(),
+            "--format",
+            format,
+            "--out",
+        ])
+        .arg(&still)
+        .status()
+        .expect("render the still");
+    assert!(status.success());
+    let db = psnr(mp4, mp4_frame, &still);
+    assert!(
+        db > 38.0,
+        "frame {mp4_frame} of the video is {db} dB from film frame {film_frame}"
+    );
+}
+
 /// The PSNR in dB between frame `n` of an mp4 and a PNG, compared in RGB.
 fn psnr(mp4: &Path, n: u32, png: &Path) -> f64 {
     let out = Command::new("ffmpeg")
@@ -137,8 +168,14 @@ fn a_rendered_reel_has_every_frame_and_matches_the_reference_still() {
     let dir = scratch_package("video-reel");
     let ir = write_ir(&dir, None);
     let out = dir.join("reel.mp4");
-    let report =
-        render_video(&ir, None, &out, options(Format::Reel, None)).expect("render the reel");
+    let report = render_video_with_stage_backend(
+        &ir,
+        None,
+        &out,
+        options(Format::Reel, None),
+        StageBackend::Cpu,
+    )
+    .expect("render the reel");
     assert_eq!(
         (report.frames, report.width, report.height),
         (90, 1080, 1920)
@@ -158,19 +195,7 @@ fn a_rendered_reel_has_every_frame_and_matches_the_reference_still() {
     ] {
         assert!(facts.contains(expected), "{expected} missing from {facts}");
     }
-    let still = dir.join("still-45.png");
-    let status = Command::new(env!("CARGO_BIN_EXE_aideos-render"))
-        .arg(&ir)
-        .args(["--frame", "45", "--format", "reel", "--out"])
-        .arg(&still)
-        .status()
-        .expect("render the still");
-    assert!(status.success());
-    let db = psnr(&out, 45, &still);
-    assert!(
-        db > 38.0,
-        "frame 45 of the video is {db} dB from the reference still"
-    );
+    assert_frame_matches_still(&dir, &ir, &out, 45, 45, "reel");
 }
 
 /// A frame range renders only those frames, starting at the range's first frame.
@@ -179,8 +204,14 @@ fn a_frame_range_starts_at_its_first_frame() {
     let dir = scratch_package("video-range");
     let ir = write_ir(&dir, None);
     let out = dir.join("range.mp4");
-    let report = render_video(&ir, None, &out, options(Format::Long, Some((60, 74))))
-        .expect("render the range");
+    let report = render_video_with_stage_backend(
+        &ir,
+        None,
+        &out,
+        options(Format::Long, Some((60, 74))),
+        StageBackend::Cpu,
+    )
+    .expect("render the range");
     assert_eq!(
         (report.first_frame, report.last_frame, report.frames),
         (60, 74, 15)
@@ -199,19 +230,7 @@ fn a_frame_range_starts_at_its_first_frame() {
         facts.contains("nb_read_frames=15") && facts.contains("width=1920"),
         "{facts}"
     );
-    let still = dir.join("still-60.png");
-    let status = Command::new(env!("CARGO_BIN_EXE_aideos-render"))
-        .arg(&ir)
-        .args(["--frame", "60", "--format", "long", "--out"])
-        .arg(&still)
-        .status()
-        .expect("render the still");
-    assert!(status.success());
-    let db = psnr(&out, 0, &still);
-    assert!(
-        db > 38.0,
-        "the range's first frame is {db} dB from frame 60"
-    );
+    assert_frame_matches_still(&dir, &ir, &out, 0, 60, "long");
 }
 
 /// The IR's audio clip is mixed in: the file has an AAC stereo track as long as the picture.
@@ -238,8 +257,14 @@ fn the_ir_audio_clip_is_mixed_into_the_video() {
         }),
     );
     let out = dir.join("with-audio.mp4");
-    let report =
-        render_video(&ir, None, &out, options(Format::Long, None)).expect("render with audio");
+    let report = render_video_with_stage_backend(
+        &ir,
+        None,
+        &out,
+        options(Format::Long, None),
+        StageBackend::Cpu,
+    )
+    .expect("render with audio");
     assert_eq!(report.audio_clips, 1);
     let facts = probe(
         &out,
@@ -304,8 +329,14 @@ fn a_missing_audio_file_is_refused_before_encoding() {
         }),
     );
     let out = dir.join("never.mp4");
-    let err = render_video(&ir, None, &out, options(Format::Long, None))
-        .expect_err("a missing audio file is refused");
+    let err = render_video_with_stage_backend(
+        &ir,
+        None,
+        &out,
+        options(Format::Long, None),
+        StageBackend::Cpu,
+    )
+    .expect_err("a missing audio file is refused");
     assert!(err.contains("audio asset \"tone\""), "{err}");
     assert!(!out.exists(), "no output is left behind");
 }

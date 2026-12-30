@@ -15,7 +15,7 @@ import os from "os";
 import path from "path";
 import { buildDirectorSystemInstruction, draftScreenplay, type GenerateScreenplayFn } from "./director";
 import { runFixtureDirector as runDirector } from "../testSupport/fixtureProduction";
-import { readFilm, ROOT, slugify, VIDEOS_DIR, FILMS_DIR } from "./filmStore";
+import { readFilm, ROOT, slugify, VIDEOS_DIR } from "./filmStore";
 import { cinemaBrief } from "./cinema";
 import { saveRunState } from "./runState";
 import { renderDesignBrief } from "../designSpec/brief";
@@ -24,6 +24,7 @@ import { renderLookBrief } from "../lookPlan/brief";
 import { parseFilm } from "../../src/dl/schema";
 import { screenplayCaller } from "../aideosConfig";
 import { installVoiceOfChoiceForTests } from "../testSupport/fakeVcd";
+import { removeFilmPackage } from "../testSupport/writeFixtureFilm";
 
 // Narrate in the voice of choice (the owner voice) through the deterministic fake voice service, even when this file runs alone.
 installVoiceOfChoiceForTests();
@@ -155,7 +156,6 @@ test("runDirector: a prompt is drafted and produced through the real pipeline en
         slug,
         generateScreenplay: fakeGenerator(),
         ttsBackend: "vcd",
-        broll: false,
         stopAfter: "design",
         resume: false,
       },
@@ -178,8 +178,7 @@ test("runDirector: a prompt is drafted and produced through the real pipeline en
     assert.ok(film.chapters.length >= 1 && film.chapters.length <= 12);
     assert.equal(film.shots[0].move, "cut");
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -195,7 +194,6 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
         title: "The Overridden Title",
         generateScreenplay: fakeGenerator(),
         ttsBackend: "vcd",
-        broll: false,
         stopAfter: "design",
         resume: false,
       },
@@ -204,8 +202,7 @@ test("runDirector: an explicit title overrides the one the screenplay drafts for
 
     assert.equal(result.title, "The Overridden Title");
   } finally {
-    fs.rmSync(path.join(VIDEOS_DIR, slug), { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });
 
@@ -243,7 +240,7 @@ test("the guide is never silently left out: a missing or empty file stops the ru
 
 test("a resumed film whose ask is switched off is not told to ask for anything", async () => {
   const slug = `director-resume-${Date.now().toString(36)}`;
-  const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], brollClips: [], outputs: [], production: { cta: "off" as const } };
+  const state = { slug, title: "Resumed", updatedAt: new Date().toISOString(), stages: [], outputs: [], production: { cta: "off" as const } };
   // The writer's instructions, as they leave for the model.
   const instructionsFor = async (request: { resume?: boolean; production?: { cta: "on" } }): Promise<string> => {
     let sent = "";

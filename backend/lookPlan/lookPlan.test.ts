@@ -22,10 +22,17 @@ import {
 } from "./check";
 import {
   renderLookMd,
+  writeLookMd,
 } from "./render";
 import {
   renderLookBrief,
+  writeLookBrief,
 } from "./brief";
+import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl/convertFilm";
+import { parseFilm } from "../../src/dl/schema";
+import { writeDesignBrief } from "../designSpec/brief";
+import { applyEditProgram } from "../editPlanner/interpreter";
+import { filmFrom } from "../testSupport/fixtureFilms";
 
 const VALID_LOOK_PLAN: LookPlan = {
   schema: "aideos.look/1",
@@ -321,7 +328,7 @@ test("brief: renderLookBrief produces complete briefing markdown", () => {
     title: "Fake Film",
     fps: 30,
     accent: "#635BFF",
-    theme: { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF" },
+    theme: { background: "smooth-dark", accent: "#635BFF" },
     chapters: ["Intro"],
     canvas: { nodes: [{ id: "n1", label: "node 1", sub: "", x: 0, y: 0, w: 100, h: 50 }, { id: "n2", label: "node 2", sub: "", x: 100, y: 0, w: 100, h: 50 }], edges: [] },
     shots: [
@@ -360,6 +367,31 @@ test("integration: fixture package speculative-decoding-designed passes look che
 
   const formatted = formatLookReport(report);
   assert.ok(formatted.startsWith("PASS speculative-decoding-designed"));
+});
+
+// The owner cut a scene in two; the build puts such a cut back afterwards, but the check refused the plan it had passed before.
+test("a scene the owner split keeps its plan: the check and the briefs speak of the scenes a build starts from", (t) => {
+  const { id, pkg } = filmFrom(t, "speculative-decoding-designed", "split-look");
+  const file = path.join(pkg, "film.json"), film = parseFilm(JSON.parse(fs.readFileSync(file, "utf8")));
+  const beats = (brief: string) => fs.readFileSync(brief, "utf8").match(/^- `[^`]+` \(.*$/gm);
+  const [lookMd, ...briefs] = [fs.readFileSync(writeLookMd(id), "utf8"), beats(writeLookBrief(id)), beats(writeDesignBrief(id))];
+  const { film: cut, rejected } = applyEditProgram(convertFilmToLayeredFilm(film), [{ op: "split_at", atSec: 4 }]);
+  assert.deepEqual(rejected, []);
+  const split = parseFilm(convertLayeredFilmToFilm(cut, film));
+  assert.equal(split.shots.length, film.shots.length + 1);
+  fs.writeFileSync(file, JSON.stringify(split));
+  assert.deepEqual(checkLookPlanById(id).findings, []);
+  assert.equal(fs.readFileSync(writeLookMd(id), "utf8"), lookMd);
+  assert.deepEqual([beats(writeLookBrief(id)), beats(writeDesignBrief(id))], briefs);
+});
+
+test("writeLookMd: a film.json that cannot be read is an error, not a LOOK.md with made-up titles and times", () => {
+  const pkg = path.join(TEST_VIDEOS_DIR, "unreadable-film-pkg");
+  fs.mkdirSync(path.join(pkg, "design"), { recursive: true });
+  fs.writeFileSync(path.join(pkg, "design", "look.json"), JSON.stringify(VALID_LOOK_PLAN, null, 2));
+  fs.writeFileSync(path.join(pkg, "film.json"), "{ broken json");
+  assert.throws(() => writeLookMd("unreadable-film-pkg"));
+  assert.equal(fs.existsSync(path.join(pkg, "design", "LOOK.md")), false);
 });
 
 test("spoken cue matching: normalizes typographic and straight apostrophes", () => {
@@ -419,7 +451,7 @@ test("checkLookPlanById: reports auxiliary film, design, and SVG parse errors ag
     title: "Aux Test",
     fps: 30,
     accent: "#635BFF",
-    theme: { background: "smooth-dark", fontFamily: "geist", accent: "#635BFF" },
+    theme: { background: "smooth-dark", accent: "#635BFF" },
     chapters: ["Intro"],
     canvas: { nodes: [], edges: [] },
     shots: [

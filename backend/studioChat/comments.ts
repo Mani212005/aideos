@@ -4,13 +4,13 @@
  * Used by: backend/studioChat/chat.ts, backend/studioChat/routes.ts.
  */
 
-import crypto from "node:crypto";
 import { buildTimeline } from "../../src/dl/camera";
 import type { Film } from "../../src/dl/schema";
 import { readFilm } from "../pipeline/filmStore";
 import { ChatRefusal, UnreadableComments } from "./refusal";
 import { readComments, saveCommentPicture, writeComments, type StoredComment } from "./store";
 import type { ChatMessage, ChatView, CommentSpot, FilmComment, SentComment } from "./types";
+import { sha256Hex } from "../sha256";
 
 /** The most comments one film keeps. */
 const MAX_COMMENTS = 200;
@@ -21,6 +21,8 @@ export interface NewComment {
   id: string;
   text: string;
   atSec: number;
+  /** Where the marked part ends, for a comment on a part of the film. */
+  toSec?: number;
   format: "long" | "reel";
   spot: CommentSpot;
   /** The picture the owner saw with the pin on it, as a data URL. */
@@ -39,7 +41,7 @@ function sceneAt(film: Film, atSec: number): FilmComment["scene"] {
 function timingUpTo(film: Film, atSec: number): string {
   const frame = Math.round(atSec * film.fps);
   const scenes = buildTimeline(film, film.voiceover?.durationSec).filter(({ from }) => from <= frame).map(({ shot, from, to }) => [shot.id, from, to]);
-  return crypto.createHash("sha256").update(JSON.stringify(scenes)).digest("hex").slice(0, 16);
+  return sha256Hex(JSON.stringify(scenes)).slice(0, 16);
 }
 
 // What became of a comment that was sent.
@@ -51,9 +53,9 @@ function stateOf(comment: StoredComment, messages: readonly ChatMessage[]): Film
   // New spoken words wait for the owner's own decision.
   if (message.spoken && message.spoken.state !== "left" && message.spoken.state !== "said") return "sent";
   if (!message.change || message.change.undone) return "open";
-  // Only a comment the agent names and whose own moment changed is done, also when it was sent alone; an unclear one stays open.
+  // Only a comment the agent names and whose own moment, or some of its marked part, changed is done, also when it was sent alone; an unclear one stays open.
   const sent = message.comments?.find((one) => one.id === comment.id);
-  return sent && !sent.filmChanged && message.carriedOut?.includes(sent.number) && message.change.stretches?.some(({ fromSec, toSec }) => sent.atSec >= fromSec && sent.atSec < toSec) ? "done" : "open";
+  return sent && !sent.filmChanged && message.carriedOut?.includes(sent.number) && message.change.stretches?.some(({ fromSec, toSec }) => (sent.toSec === undefined ? sent.atSec >= fromSec : sent.toSec > fromSec) && sent.atSec < toSec) ? "done" : "open";
 }
 
 // A film's comments as the page shows them, beside the conversation they were sent in.
@@ -66,7 +68,7 @@ function viewComments(filmId: string, messages: readonly ChatMessage[]): FilmCom
     return {
       ...shown, state,
       ...(state !== "open" && messageId ? { messageId } : {}),
-      ...(state !== "done" && film && timingUpTo(film, comment.atSec) !== timing ? { filmChanged: true as const } : {}),
+      ...(state !== "done" && film && timingUpTo(film, comment.toSec ?? comment.atSec) !== timing ? { filmChanged: true as const } : {}),
     };
   });
 }
@@ -82,7 +84,7 @@ export function showComments(filmId: string, messages: readonly ChatMessage[]): 
 }
 
 /** Places a comment. One that came before is not placed twice. */
-export function addComment(filmId: string, { id, text, atSec, format, spot, picture }: NewComment): void {
+export function addComment(filmId: string, { id, text, atSec, toSec, format, spot, picture }: NewComment): void {
   const film = readFilm(filmId);
   if (!film) throw new ChatRefusal(404, `There is no film "${filmId}".`);
   const comments = readComments(filmId);
@@ -91,7 +93,7 @@ export function addComment(filmId: string, { id, text, atSec, format, spot, pict
   const scene = sceneAt(film, atSec);
   writeComments(filmId, [...comments, {
     id, number: Math.max(0, ...comments.map((one) => one.number)) + 1, at: new Date().toISOString(),
-    text, atSec, format, spot, state: "open", timing: timingUpTo(film, atSec),
+    text, atSec, ...(toSec === undefined ? {} : { toSec }), format, spot, state: "open", timing: timingUpTo(film, toSec ?? atSec),
     ...(scene ? { scene } : {}),
     ...(picture !== undefined ? { picture: saveCommentPicture(filmId, picture) } : {}),
   }]);
@@ -132,7 +134,7 @@ export function commentsToSend(filmId: string, ids: readonly string[], messages:
   if (open.length !== new Set(ids).size) throw new ChatRefusal(404, "One of these comments is gone.");
   if (open.some((comment) => comment.state !== "open")) throw new ChatRefusal(409, "One of these comments is not open. Open it again first.");
   return open.sort((a, b) => a.atSec - b.atSec || a.number - b.number)
-    .map(({ id, number, text, atSec, format, spot, scene, picture, filmChanged }) => ({ id, number, text, atSec, format, spot, scene, picture, filmChanged }));
+    .map(({ id, number, text, atSec, toSec, format, spot, scene, picture, filmChanged }) => ({ id, number, text, atSec, ...(toSec === undefined ? {} : { toSec }), format, spot, scene, picture, filmChanged }));
 }
 
 /** Notes which message carries comments. */

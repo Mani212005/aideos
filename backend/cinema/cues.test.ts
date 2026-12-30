@@ -5,24 +5,24 @@
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT } from "../paths";
 import type { TimedWord } from "../pcm";
 import { resolveCinemaTimeline, resolveFrameContext, shiftWordTimings, shotAtFrame } from "./cues";
 import { quantizeNarrationPauses } from "./rhythm";
-import { parseCinemaManifest } from "./schema";
+import { loadCinemaManifest, loadTimedWords } from "./runner";
+import { cinemaManifestSchema, parseCinemaManifest } from "./schema";
+import { schemaText } from "../schemaText";
 
-const FIXTURE_DIR = path.join(REPO_ROOT, "test_fixtures/cinema/cartridge-swap");
+const FIXTURE_DIR = path.join(REPO_ROOT, "backend/testSupport/fixtures/cinema/cartridge-swap");
 
 // Loads the committed cartridge-swap fixture manifest and word timings.
 function loadCartridgeFixture() {
-  const manifest = parseCinemaManifest(
-    JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "manifest.json"), "utf8")),
-  );
-  const words = (JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "words.json"), "utf8")) as { words: TimedWord[] }).words;
-  return { manifest, words };
+  return {
+    manifest: loadCinemaManifest(path.join(FIXTURE_DIR, "manifest.json")),
+    words: loadTimedWords(path.join(FIXTURE_DIR, "words.json")),
+  };
 }
 
 test("resolves half-open shot intervals cleanly with zero gaps or cross-cut bleed", () => {
@@ -123,11 +123,35 @@ test("rejects duplicate shot IDs and unknown word cues cleanly", () => {
       {
         id: "missing-word-cue",
         cue: { kind: "word", word: "nonexistenttoken", occurrence: 1, anchor: "start", offsetSec: 0 },
-        kind: "clack",
+        kind: "foley",
+        role: "click",
         gain: 1,
         pan: 0,
       },
     ],
   });
   assert.throws(() => resolveCinemaTimeline(badManifest, words), /not found in word timings/);
+});
+
+test("legacy unread Cinema fields (autoCutSwish, cameraIntent, subject) are stripped on parse and absent from active schema while claims stays checked", () => {
+  const { manifest, words } = loadCartridgeFixture();
+  const briefSchema = schemaText(cinemaManifestSchema);
+  for (const field of ["autoCutSwish", "cameraIntent", "subject"]) {
+    assert.doesNotMatch(briefSchema, new RegExp(`\\b${field}\\b`), `${field} must not be advertised in active Cinema schema`);
+  }
+  assert.match(briefSchema, /\bclaims\b/, "claims remains in active schema for long/reel fact verification");
+
+  const legacyRaw = {
+    ...manifest,
+    shots: manifest.shots.map((shot) => ({ ...shot, cameraIntent: "macro", subject: "legacy-prop" })),
+    score: { ...manifest.score, autoCutSwish: false },
+  };
+  const parsed = parseCinemaManifest(legacyRaw);
+  assert.equal("autoCutSwish" in parsed.score, false);
+  for (const shot of parsed.shots) {
+    assert.equal("cameraIntent" in shot, false);
+    assert.equal("subject" in shot, false);
+  }
+  assert.deepEqual(parsed.claims, manifest.claims);
+  assert.deepEqual(resolveCinemaTimeline(parsed, words), resolveCinemaTimeline(manifest, words));
 });

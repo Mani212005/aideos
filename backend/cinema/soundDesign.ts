@@ -5,13 +5,11 @@
  */
 
 import { createHash } from "node:crypto";
-import type { AudioItem } from "../audioLibrary/schema";
+import { automaticFoley, type AudioItem } from "../audioLibrary/schema";
 import { pickMusic, rankMusic, type MusicCandidate } from "../musicSelector";
 import type { ResolvedCinemaTimeline } from "./cues";
 import type { CinemaManifest, CinemaMusic } from "./schema";
 
-/** Longest library effect the planner lays (matches the canvas default scorer), in source seconds. */
-export const CINEMA_EFFECT_MAX_SOURCE_SEC = 4;
 /** Longest stretch of a library effect that plays; longer sweeps are trimmed with a short fade. */
 export const CINEMA_EFFECT_PLAY_MAX_SEC = 1.4;
 /** Furthest a peak-aligned effect may start before its visual event. */
@@ -60,12 +58,17 @@ const KIND_PRIORITY: readonly CinemaEffectKind[] = ["cut", "push", "pull", "pan"
 export type CinemaEffectKind = "cut" | "push" | "pull" | "pan" | "contact" | "authored" | "hook";
 
 /**
- * One sound layer inside an effect event: a recorded library effect (automatic, or the authored foley cue `cueId`) or a
- * synthesized authored cue; gainDb is relative to the event's other layers.
+ * One sound layer inside an effect event: a recorded library effect (automatic, or the authored foley cue `cueId`);
+ * gainDb is relative to the event's other layers.
  */
-export type CinemaEffectLayer =
-  | { source: "library"; item: string; align: "peak" | "onset"; gainDb: number; pan: number; cueId?: string }
-  | { source: "authored"; cueId: string; gainDb: number };
+export type CinemaEffectLayer = {
+  source: "library";
+  item: string;
+  align: "peak" | "onset";
+  gainDb: number;
+  pan: number;
+  cueId?: string;
+};
 
 /** One layered effect event tied to a visual event, normalized as a whole to its target level; no layers means the cache had no sound for it. */
 export interface CinemaEffectEvent {
@@ -81,10 +84,10 @@ export interface CinemaEffectEvent {
   layers: CinemaEffectLayer[];
 }
 
-/** The film's resolved music: a library track with its identity, or the synth score fallback and why. */
+/** The film's resolved music: a library track with its identity, or none (silent) when no cached track fits. */
 export type CinemaMusicDecision =
   | { source: "library"; choice: CinemaMusic; item: AudioItem }
-  | { source: "synth"; reason: string };
+  | { source: "none"; reason: string };
 
 /** The film's effect events plus one warning for every planned sound the audio cache could not supply. */
 export interface CinemaSoundPlan {
@@ -107,7 +110,7 @@ function creditFree(item: AudioItem): boolean {
   return item.licence.attribution === null;
 }
 
-// Resolves the film's music: the manifest's own choice when present, else the default scorer's cached library pick, else the synth score fallback.
+// Resolves the film's music: the manifest's own choice when present, else the default scorer's cached library pick, else silent with a clear notice.
 export function resolveCinemaMusic(params: {
   manifest: CinemaManifest;
   durationSec: number;
@@ -142,8 +145,8 @@ export function resolveCinemaMusic(params: {
     .map((item) => ({ item, window: { startSec: 0, endSec: durationSec } }));
   if (pool.length === 0) {
     return {
-      source: "synth",
-      reason: `no cached, credit-free "${role}" library track covers ${durationSec.toFixed(2)}s; run "aideos audio fetch" to use library music`,
+      source: "none",
+      reason: `no cached, credit-free "${role}" library track covers ${durationSec.toFixed(2)}s; run "aideos audio fetch" to download library music`,
     };
   }
   const ranked = rankMusic({ role, meanShotSec: params.meanShotSec }, pool);
@@ -216,9 +219,7 @@ function missingSound(what: string, timeSec: number, roles: readonly (readonly s
 
 // Plans every layered effect event: recorded layers on cuts, camera moves and contacts, authored cues as layers on the event they land on, and the hook on the first event; events the cache cannot voice stay in the plan with no layers.
 export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffects: readonly AudioItem[]): CinemaSoundPlan {
-  const effects = libraryEffects
-    .filter((item) => item.kind === "sfx" && item.foley === true && creditFree(item) && item.durationSec <= CINEMA_EFFECT_MAX_SOURCE_SEC)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const effects = automaticFoley(libraryEffects);
   const events: CinemaEffectEvent[] = [];
   const warnings: string[] = [];
 
@@ -247,19 +248,17 @@ export function planCinemaEffects(timeline: ResolvedCinemaTimeline, libraryEffec
     });
   }
 
-  // Authored cues ride on the event they land on, keeping their gain as a relative layer weight; a foley cue plays a recorded library item for its role.
+  // Authored foley cues ride on the event they land on, playing a recorded library item for their role.
   for (const cue of timeline.audioCues) {
     if (cue.gain <= 0) continue;
     const gainDb = 20 * Math.log10(cue.gain);
     const host = events.find((event) => Math.abs(event.timeSec - cue.timeSec) <= CINEMA_EFFECT_MERGE_SEC);
-    let layer: CinemaEffectLayer | null = { source: "authored", cueId: cue.id, gainDb: host ? gainDb : 0 };
-    if (cue.kind === "foley") {
-      const roles = [[cue.role ?? ""]];
-      const [item] = pickEffects(roles, effects, seedOf([timeline.manifest.id, cue.id]), 1);
-      if (!item) warnings.push(missingSound(`foley cue ${cue.id}`, cue.timeSec, roles));
-      const taken = host?.layers.some((other) => other.source === "library" && other.item === item?.id) ?? false;
-      layer = item && !taken ? { source: "library", item: item.id, align: "onset", gainDb: host ? gainDb : 0, pan: cue.pan, cueId: cue.id } : null;
-    }
+    const roles = [[cue.role]];
+    const [item] = pickEffects(roles, effects, seedOf([timeline.manifest.id, cue.id]), 1);
+    if (!item) warnings.push(missingSound(`foley cue ${cue.id}`, cue.timeSec, roles));
+    const taken = host?.layers.some((other) => other.item === item?.id) ?? false;
+    const layer: CinemaEffectLayer | null =
+      item && !taken ? { source: "library", item: item.id, align: "onset", gainDb: host ? gainDb : 0, pan: cue.pan, cueId: cue.id } : null;
     if (host) {
       if (layer) host.layers.push(layer);
       host.visualIds.push(cue.id);

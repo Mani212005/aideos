@@ -21,6 +21,7 @@ import { convertFilmToLayeredFilm, convertLayeredFilmToFilm } from "../../src/dl
 import { validateLayeredFilm } from "../../src/dl/validateLayeredFilm";
 import { parseFilm } from "../../src/dl/schema";
 import { applyEditProgram } from "./interpreter";
+import { validateEditProgram } from "./validator";
 import { buildEditContext } from "../editContext/buildEditContext";
 import { appendEditProvenanceRecord, readEditProvenanceLog } from "./provenanceLog";
 import type { EditOp } from "./schema";
@@ -174,9 +175,10 @@ test("Phase 3 - set_clip_speed with 'base' target: retime all base footage clips
   }
 });
 
-test("Phase 3 - All Phase 3 EditOps produce strictly valid LayeredFilms", () => {
+test("Phase 3 - All Phase 3 EditOps produce strictly valid LayeredFilms and reject retired add_slide", () => {
   const phase3Ops: EditOp[] = [
-    { op: "add_slide", visualDirection: "Technology overview diagram", startSec: 5, endSec: 9 },
+    { op: "add_lower_third", title: "Alice", subtitle: "Lead Engineer", startSec: 1, endSec: 4 },
+    { op: "set_clip_speed", clipId: "base", factor: 1.25 },
   ];
 
   for (const op of phase3Ops) {
@@ -189,6 +191,10 @@ test("Phase 3 - All Phase 3 EditOps produce strictly valid LayeredFilms", () => 
       `Op ${op.op} must leave a valid LayeredFilm (Rules 1-7)`,
     );
   }
+
+  const context = buildEditContext(convertFilmToLayeredFilm(createFootageFilmFixture()), [], [], [], { fps: 30, durationSec: 10 });
+  const rejectedSlide = validateEditProgram([{ op: "add_slide", visualDirection: "Diagram", startSec: 5, endSec: 9 }], context);
+  assert.equal(rejectedSlide.valid, false, "Retired add_slide op must be rejected at validation");
 });
 
 test("Phase 4 - Provenance log: append-then-read round-trip preserves all record fields", () => {

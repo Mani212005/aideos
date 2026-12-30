@@ -14,7 +14,8 @@ import path from "node:path";
 import { buildTimeline, lookBox, nodeBox, solveCam } from "../../src/dl/camera";
 import { stageSegments, stageTimeline, type StageSpan } from "../stageTimeline";
 import { MS } from "../../src/dl/motion";
-import { parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
+import { formatForSize } from "../../src/dl/delivery";
+import { dropLegacyFilmBlocks, parseFilm, type DeclaredEdit, type Film } from "../../src/dl/schema";
 import { filmDirection, type FilmDirection } from "../../src/dl/productionControls";
 import type { Scene } from "../../src/dl/scene/types";
 import { compileCameraTrack } from "../../src/dl/scene/cameraTrack";
@@ -23,6 +24,7 @@ import type { LookPlan } from "../lookPlan/schema";
 import { resolvePackageLookPlan, type FormatPlanSelection } from "../reelCut/keptLook";
 import { THRESHOLDS } from "./thresholds";
 import type { TimedWord } from "../pcm";
+import { sceneAssets } from "../../src/dl/scene/sceneAssets";
 
 /** One camera move found in the film data. */
 export interface CameraMove {
@@ -113,11 +115,6 @@ export interface FilmFacts {
 
 const FRAME = { width: 1920, height: 1080 };
 
-// Names the format a viewport is: taller than wide is the reel.
-export function formatOfViewport(viewport: ReviewViewport): "long" | "reel" {
-  return viewport.height > viewport.width ? "reel" : "long";
-}
-
 // Lists the camera moves of a Three stage as they appear in one output: the compiled track (without the hold push-in, which is not a move) projected into that viewport.
 function projectedCameraMoves(scene: Scene, fps: number, viewport: ReviewViewport): CameraFacts {
   const authored = scene.camera && { ...scene.camera, holdPush: undefined };
@@ -153,13 +150,10 @@ function projectedCameraMoves(scene: Scene, fps: number, viewport: ReviewViewpor
   return { available: true, kind: "scene-track", moves, driftOnly, maxSpeed: Math.max(0, ...moves.map((m) => m.speed)) };
 }
 
-// Reads a loosely shaped camera track from a scene (step 5 defines the real one): keyed frames with centre and zoom.
+// Reads a scene's camera track (keyed frames with centre and zoom) as moves.
 function sceneCameraMoves(scene: Scene, fps: number): CameraFacts {
-  const raw = (scene as unknown as { camera?: unknown }).camera;
-  const keys = (Array.isArray(raw) ? raw : (raw as { keys?: unknown; keyframes?: unknown } | undefined)?.keys ?? (raw as { keyframes?: unknown } | undefined)?.keyframes) as
-    | Array<{ frame: number; center?: { x?: number; y?: number }; x?: number; y?: number; cx?: number; cy?: number; zoom?: number; scale?: number }>
-    | undefined;
-  if (!Array.isArray(keys) || keys.length < 2) return { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 };
+  const keys = scene.camera?.keyframes;
+  if (!keys || keys.length < 2) return { available: false, kind: "none", moves: [], driftOnly: 0, maxSpeed: 0 };
   const sceneWidth = (scene as { sceneSize?: { w?: unknown } }).sceneSize?.w;
   const windowWidth = typeof sceneWidth === "number" && sceneWidth > 0 ? sceneWidth : FRAME.width;
   const moves: CameraMove[] = [];
@@ -167,16 +161,10 @@ function sceneCameraMoves(scene: Scene, fps: number): CameraFacts {
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1];
     const b = keys[i];
-    const ax = a.center?.x ?? a.x ?? a.cx ?? 0;
-    const ay = a.center?.y ?? a.y ?? a.cy ?? 0;
-    const bx = b.center?.x ?? b.x ?? b.cx ?? 0;
-    const by = b.center?.y ?? b.y ?? b.cy ?? 0;
-    const dx = bx - ax;
-    const dy = by - ay;
+    const dx = b.center.x - a.center.x;
+    const dy = b.center.y - a.center.y;
     const shiftWidth = Math.hypot(dx, dy) / windowWidth;
-    const za = a.zoom ?? a.scale ?? 1;
-    const zb = b.zoom ?? b.scale ?? 1;
-    const zoomRatio = Math.max(za / zb, zb / za);
+    const zoomRatio = Math.max(a.zoom / b.zoom, b.zoom / a.zoom);
     const dur = Math.max(1 / fps, (b.frame - a.frame) / fps);
     if (shiftWidth >= THRESHOLDS.camera.minShiftWidth || zoomRatio >= THRESHOLDS.camera.minZoomRatio) {
       moves.push({ t: a.frame / fps, shiftWidth, zoomRatio, speed: Math.max(shiftWidth, Math.log(zoomRatio)) / dur, note: "scene camera track" });
@@ -229,7 +217,7 @@ function nodeGraphCamera(film: Film, voiceSec: number | null): { camera: CameraF
 
 // Per boundary, which opacity-driven scene elements stay on stage and which of those are being transformed.
 function sceneBoundaries(scene: Scene, boundaryFrames: number[], fps: number, visibleAt: (frame: number) => string[]): { carry: BoundaryCarry[]; clipStarts: number[] } {
-  const assets = [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])];
+  const assets = sceneAssets(scene);
   const opacity = new Set<string>();
   const transforms = new Map<string, Array<{ start: number; end: number }>>();
   const clipStarts = new Set<number>();
@@ -302,7 +290,7 @@ export function readFilmFacts(film: Film, viewport: ReviewViewport = FRAME): Fil
     ...story,
     direction,
     ...(declaredEdits ? { declaredEdits } : {}),
-    endCard: endCardFacts(film, formatOfViewport(viewport)),
+    endCard: endCardFacts(film, formatForSize(viewport.width, viewport.height)),
   };
 }
 
@@ -332,11 +320,11 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
     shotBoundaries.push(acc);
   });
   if (scene) {
-    const stageTime = stageTimeline(film, formatOfViewport(viewport));
+    const stageTime = stageTimeline(film, formatForSize(viewport.width, viewport.height));
     const boundaryFrames = shotBoundaries.map((t) => Math.round(t * fps));
     const { carry, clipStarts } = sceneBoundaries(scene, boundaryFrames, fps, stageTime.visibleAt);
     const three = scene.renderer === "three";
-    const assets = [...(scene.background ? [scene.background] : []), ...(scene.props ?? [])];
+    const assets = sceneAssets(scene);
     let shotStart = 0;
     const planShots = film.shots.map((shot, index) => {
       const startSec = shotStart;
@@ -361,14 +349,12 @@ function readStoryFacts(film: Film, viewport: ReviewViewport): FilmFacts {
       });
       return { id: shot.id, startSec, endSec, stage: shot.stage, visibleAtStart, visibleAtEnd, motions };
     });
-    const rawCam = scene.camera as { keys?: unknown; keyframes?: unknown } | unknown[] | undefined;
-    const keyList = (Array.isArray(rawCam) ? rawCam : rawCam?.keyframes ?? rawCam?.keys) as Array<{ frame: number }> | undefined;
-    const cameraKeyframes = Array.isArray(keyList) ? keyList.map((keyframe) => keyframe.frame / fps) : [];
+    const cameraKeyframes = (scene.camera?.keyframes ?? []).map((keyframe) => keyframe.frame / fps);
     return {
       filmId: film.id, kind: "scene", stageSpans: stageTime.spans, durationSec: total, fps, shotBoundaries, shotDurations: durations,
       camera: three ? projectedCameraMoves(scene, fps, viewport) : sceneCameraMoves(scene, fps), boundaries: carry,
       clipStarts, nodeOverlaps: [], voiceoverSec, planShots, cameraKeyframes,
-      ...(three ? { format: formatOfViewport(viewport), viewport } : {}),
+      ...(three ? { format: formatForSize(viewport.width, viewport.height), viewport } : {}),
     };
   }
   const { camera, starts, durations: timedDurations } = nodeGraphCamera(film, voiceoverSec);
@@ -390,8 +376,8 @@ export interface LoadFilmFactsOptions {
 }
 
 // Loads and parses a film.json, returning the facts (measured in the given output) and the parsed film.
-export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, options?: LoadFilmFactsOptions): { film: Film; facts: FilmFacts } {
-  const film = parseFilm(JSON.parse(fs.readFileSync(filmJson, "utf8")));
+export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, options?: LoadFilmFactsOptions): { film: Film; stored: Film; facts: FilmFacts } {
+  const stored = dropLegacyFilmBlocks(JSON.parse(fs.readFileSync(filmJson, "utf8")) as Film), film = parseFilm(stored);
   const facts = readFilmFacts(film, viewport);
   const filmDir = path.dirname(filmJson);
   const isReelSubdir = path.basename(filmDir) === "reel";
@@ -403,5 +389,5 @@ export function loadFilmFacts(filmJson: string, viewport?: ReviewViewport, optio
   });
   facts.lookPlanSelection = planSelection;
   facts.lookPlan = planSelection.plan;
-  return { film, facts };
+  return { film, stored, facts };
 }

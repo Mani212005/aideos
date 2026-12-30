@@ -249,12 +249,8 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
         }
         for (const name of names) {
           if (!isDigest(name)) continue;
-          try {
-            const stat = fs.statSync(path.join(objectsDir, shard, name));
-            out.push({ digest: name, size: stat.size, mtimeMs: stat.mtimeMs });
-          } catch {
-            // Removed while listing.
-          }
+          const found = this.stat(name);
+          if (found) out.push(found);
         }
       }
       return out;
@@ -262,14 +258,10 @@ export function createContentStore(root: string, options: ContentStoreOptions = 
 
     /** Removes one object and returns the bytes it held (0 when it was not stored). */
     remove(digest: Digest): number {
-      let size: number;
-      try {
-        size = fs.statSync(pathOf(digest)).size;
-      } catch {
-        return 0;
-      }
+      const found = this.stat(digest);
+      if (!found) return 0;
       fs.rmSync(pathOf(digest), { force: true });
-      return size;
+      return found.size;
     },
 
     /** Removes unfinished puts older than `olderThanMs` (a killed worker leaves them behind). */

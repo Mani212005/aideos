@@ -5,7 +5,7 @@
  */
 
 import { deliveryTimeline, DELIVERY_CONFIG, type DeliveryConfig, type DeliveryFormat } from "../src/dl/delivery";
-import { normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
+import { isVoiceoverClip, normalizeFilmSoundtrack, type Film } from "../src/dl/schema";
 import { productionCaptionsOff } from "../src/dl/productionControls";
 
 /** The things no video ships without: music, sound effects, the end card (this file) and its own textured ground (backend/deliveryGround.ts). */
@@ -75,10 +75,10 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
     gaps.push({ requirement: "format", format, message: `${label} was not selected in the film's production formats (${controls.formats.join(", ")}).` });
   }
   if (controls?.voice === "off" && (film.voiceover || film.endCardVoice || (film.scene && film.scene.audioSource !== "none") ||
-      film.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover"))) {
+      film.audioClips?.some(isVoiceoverClip))) {
     gaps.push({ requirement: "voice", format, message: `${label} declares voice off but still has a narration source.` });
   }
-  if (controls?.voice === "on" && !film.voiceover?.src && !film.audioClips?.some((clip) => (clip.channel ?? "voiceover") === "voiceover")) {
+  if (controls?.voice === "on" && !film.voiceover?.src && !film.audioClips?.some(isVoiceoverClip)) {
     gaps.push({ requirement: "voice", format, message: `${label} declares voice on and requires a narration source.` });
   }
   const captionsOff = film.subtitles === false || film.captions === "off";
@@ -94,6 +94,42 @@ export function deliveryGaps(film: Film, format: DeliveryFormat, config: Deliver
     }
   }
   return gaps;
+}
+
+/** One Studio Check-lens fix item derived from the delivery gate gaps. */
+export interface DeliveryFixItem {
+  id: string;
+  text: string;
+  blocks: true;
+  go?: { target: "cut"; label: string };
+}
+
+/** Formats delivery gate gaps for the Studio Check lens: missing music/sfx grouped, missing end card plain, and every other gap (voice, captions, format, timing) shown as its own blocking item with its own message. */
+export function deliveryFixItems(film: Film, format: DeliveryFormat, config: DeliveryConfig = DELIVERY_CONFIG): DeliveryFixItem[] {
+  let gaps: DeliveryGap[] = [];
+  try {
+    gaps = deliveryGaps(film, format, config);
+  } catch {
+    // A film the timeline cannot measure has no delivery answer here; the validation item says why.
+    return [];
+  }
+  const items: DeliveryFixItem[] = [];
+  const missingMusic = gaps.find((g) => g.requirement === "music" && film.production?.music !== "off");
+  const missingSfx = gaps.find((g) => g.requirement === "sound-effects" && film.production?.sfx !== "off");
+  const missingEndCard = gaps.find((g) => g.requirement === "end-card" && film.production?.cta !== "off");
+  if (missingMusic || missingSfx) {
+    const text = missingMusic && missingSfx ? "No music or sound effects." : missingMusic ? "No music." : "No sound effects.";
+    items.push({ id: "sound", text, blocks: true, go: { target: "cut", label: "Film" } });
+  }
+  if (missingEndCard) {
+    items.push({ id: "end-card", text: "No end card. Every film ends with one, and it is switched off in the settings of this aideos.", blocks: true });
+  }
+  const handled = new Set([missingMusic, missingSfx, missingEndCard].filter(Boolean));
+  for (const gap of gaps) {
+    if (handled.has(gap)) continue;
+    items.push({ id: `delivery-${gap.requirement}-${gap.format}`, text: gap.message, blocks: true });
+  }
+  return items;
 }
 
 // Throws a DeliveryRefusedError when any of the given film cuts is missing music, sound effects or the end card (the browser-safe half; deliveries call assertVideoDeliverable in backend/deliveryGround.ts).

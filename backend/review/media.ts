@@ -1,11 +1,10 @@
 /**
- * File Description: ffmpeg access for `aideos review` (the probe itself lives in backend/media/probe.ts).
- * Streams decoded gray frames (small ones for layout analysis, full
- * resolution ones for OCR and contrast), measures loudness and silence, and extracts evidence
+ * File Description: ffmpeg access for `aideos review` and `aideos study` (the probe itself lives in backend/media/probe.ts).
+ * Streams gray frames for motion, layout and OCR, and YUV frames for tone, measures loudness and silence, and extracts evidence
  * stills. Frames are streamed and reduced one at a time, so a long film never sits in memory.
  * The parsers for ffmpeg's text output are pure and exported for tests.
  * Inputs and outputs: video file path -> ffmpeg frame decodes, audio loudness stats, and extracted stills.
- * Used by: backend/review/renderFacts.ts, backend/review/review.ts.
+ * Used by: backend/review/renderFacts.ts, backend/review/review.ts, backend/study/study.ts, backend/study/tone.ts.
  */
 
 import { spawn } from "node:child_process";
@@ -21,18 +20,25 @@ function run(bin: string, args: string[]): { stdout: string; stderr: string; sta
   return { stdout: r.stdout, stderr: r.stderr, status: r.status ?? 1 };
 }
 
-// Streams fixed-size raw gray frames out of an ffmpeg process, calling onFrame for each in order.
-function streamFrames(file: string, filter: string, size: { width: number; height: number }, onFrame: (frame: Uint8Array, index: number) => Promise<void> | void): Promise<number> {
+// Streams fixed-size raw frames from ffmpeg and waits for each callback in order.
+export function streamFrames(
+  file: string,
+  filter: string,
+  pixFmt: string,
+  frameBytes: number,
+  onFrame: (frame: Uint8Array, index: number) => Promise<void> | void,
+  command: "review" | "study" = "review",
+): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", filter, "-pix_fmt", "gray", "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
-    const frameBytes = size.width * size.height;
+    const child = spawn("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", filter, "-pix_fmt", pixFmt, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "pipe"] });
     let pending: Buffer[] = [];
     let pendingBytes = 0;
     let index = 0;
     let chain: Promise<void> = Promise.resolve();
+    let stopped = false;
     let stderr = "";
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (e) => reject(new Error(`could not run ffmpeg: ${e.message}. Install ffmpeg to use aideos review.`)));
+    child.on("error", (e) => reject(new Error(`could not run ffmpeg: ${e.message}. Install ffmpeg to use aideos ${command}.`)));
     child.stdout.on("data", (chunk: Buffer) => {
       pending.push(chunk);
       pendingBytes += chunk.length;
@@ -45,11 +51,21 @@ function streamFrames(file: string, filter: string, size: { width: number; heigh
         const i = index++;
         // Frames are handed over strictly in order; a slow consumer pauses the pipe instead of buffering.
         child.stdout.pause();
-        chain = chain.then(() => onFrame(frame, i)).then(() => { child.stdout.resume(); }, (e) => { child.kill(); reject(e); });
+        chain = chain.then(() => {
+          if (!stopped) return onFrame(frame, i);
+        }).then(() => {
+          if (!stopped) child.stdout.resume();
+        }, (error) => {
+          // Study stops immediately. Review still delivers frames already queued in this chunk.
+          stopped = command === "study";
+          child.kill();
+          reject(error);
+        });
       }
     });
     child.on("close", (code) => {
       chain.then(() => {
+        if (stopped) return;
         if (code !== 0 && index === 0) reject(new Error(`ffmpeg failed on ${file}: ${stderr.trim().slice(0, 300)}`));
         else resolve(index);
       }, reject);
@@ -59,14 +75,17 @@ function streamFrames(file: string, filter: string, size: { width: number; heigh
 
 // Decodes the whole video at a low frame rate and size for layout analysis, one callback per frame.
 export function streamSmallFrames(file: string, spec: { fps: number; width: number; height: number }, onFrame: (frame: Uint8Array, index: number) => void): Promise<number> {
-  return streamFrames(file, `fps=${spec.fps},scale=${spec.width}:${spec.height}:flags=area`, spec, onFrame);
+  return streamFrames(file, `fps=${spec.fps},scale=${spec.width}:${spec.height}:flags=area`, "gray", spec.width * spec.height, onFrame);
 }
 
 // Decodes one full-resolution gray frame every `everySec` seconds, centred in its interval.
 export function streamSampleFrames(file: string, video: VideoFacts, everySec: number, onFrame: (frame: Uint8Array, index: number, t: number) => Promise<void>): Promise<number> {
-  // tpad is not needed: fps=1/n takes the first frame of each interval, so shift by half an interval.
-  const filter = `fps=1/${everySec}:start_time=${everySec / 2}`;
-  return streamFrames(file, filter, { width: video.width, height: video.height }, (frame, i) => onFrame(frame, i, i * everySec + everySec / 2));
+  // Shifting every timestamp half an interval earlier puts tick k of fps on the label everySec / 2 + k * everySec, and
+  // round=up emits the last frame that starts at or before the tick: the frame on screen at the label, at any frame rate.
+  // (fps=1/n:start_time=n/2 decoded the frame one half interval after its label, so every caption check looked at the
+  // wrong moment.)
+  const filter = `setpts=PTS-${everySec / 2}/TB,fps=1/${everySec}:round=up`;
+  return streamFrames(file, filter, "gray", video.width * video.height, (frame, i) => onFrame(frame, i, i * everySec + everySec / 2));
 }
 
 /** Integrated loudness and true peak of the audio track. */

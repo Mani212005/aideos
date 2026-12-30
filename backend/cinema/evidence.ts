@@ -1,10 +1,9 @@
 /**
  * File Description: Verifiable sidecar evidence writer and hash validator (aideos.cinema-evidence/1) stored alongside every rendered Cinema MP4.
- * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing).
+ * Inputs and outputs: Rendered MP4 path, ResolvedCinemaTimeline, caption rects, HUD check summary, and audio/render telemetry -> cinema-evidence.json (edits, captions, cues, camera moves, music identity, mix levels, effect events and visual pacing, and the film's cadence and narration pauses).
  * Used by: backend/cinema/runner.ts, backend/cinema/cli.ts, backend/cinema/cinema.test.ts.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedCinemaTimeline } from "./cues";
@@ -12,7 +11,9 @@ import type { AudioMasterMetrics, CinemaEffectRecord, CinemaMixLevels, CinemaMus
 import type { HudCheckSummary } from "./craft/hudOverlay";
 import type { ScreenRect } from "./craft/math3d";
 import type { RenderStageMetrics } from "./craft/metalStage";
+import type { DarkroomPresetId } from "./darkroom/presets";
 import type { CinemaClaim, CueRef } from "./schema";
+import { sha256File } from "../sha256";
 
 /** Schema identifier for Cinema verifiable render sidecar evidence. */
 export const CINEMA_EVIDENCE_SCHEMA = "aideos.cinema-evidence/1" as const;
@@ -102,6 +103,12 @@ export interface CinemaEvidence {
   camera: EvidenceCameraMoveRecord[];
   pacing: EvidencePacing;
   claims: CinemaClaim[];
+  /** The film's cadence (frame rate and picture hold), from a channel rule or the run; absent when it has none. */
+  cadence?: { id: string; fps: number; holdFrames: number };
+  /** The film's narration pauses (as-spoken, tight or long), from a channel rule or the run; absent when it has none. */
+  pauses?: string;
+  /** The Darkroom finishing preset applied to the rendered video; absent when none was applied. */
+  darkroom?: DarkroomPresetId;
   hudCheck: HudCheckSummary;
   audio: {
     sampleRate: number;
@@ -111,7 +118,7 @@ export interface CinemaEvidence {
     music: CinemaMusicRecord;
     mix: CinemaMixLevels;
     effects: CinemaEffectRecord[];
-    /** Every planned sound (music or effect) the audio cache could not supply. */
+    /** Every planned sound (music or effect) the audio cache could not supply, and every effect the peak cap keeps from being heard. */
     warnings: string[];
   };
   performance: {
@@ -124,13 +131,6 @@ export interface CinemaEvidence {
     warmSeekP50Ms: number;
     warmSeekP95Ms: number;
   };
-}
-
-// Computes the SHA-256 hex digest of a file on disk.
-export function computeFileSha256(filePath: string): string {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
 }
 
 // Rounds seconds to 4 decimals for stable evidence output.
@@ -199,9 +199,12 @@ export function writeCinemaEvidence(params: {
   audioMetrics: AudioMasterMetrics;
   renderMetrics: RenderStageMetrics;
   atlasBackend?: "pillow" | "software";
+  cadence?: CinemaEvidence["cadence"];
+  pauses?: string;
+  darkroom?: DarkroomPresetId;
 }): CinemaEvidence {
-  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend } = params;
-  const mp4Sha256 = computeFileSha256(mp4Path);
+  const { mp4Path, width, height, evidencePath, timeline, captionRects, hudCheck, audioMetrics, renderMetrics, atlasBackend, cadence, pauses, darkroom } = params;
+  const mp4Sha256 = sha256File(mp4Path);
 
   const sx = width / timeline.manifest.width;
   const sy = height / timeline.manifest.height;
@@ -295,6 +298,9 @@ export function writeCinemaEvidence(params: {
     captions,
     cues,
     camera,
+    ...(cadence ? { cadence: { id: cadence.id, fps: cadence.fps, holdFrames: cadence.holdFrames } } : {}),
+    ...(pauses ? { pauses } : {}),
+    ...(darkroom ? { darkroom } : {}),
     pacing: measureVisualPacing(timeline),
     claims: timeline.manifest.claims,
     hudCheck,

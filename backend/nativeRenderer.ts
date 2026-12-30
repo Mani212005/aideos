@@ -21,10 +21,12 @@ import type { ImageProbe } from "./renderIr/emitOverlayClips";
 import { imageFacts } from "./renderIr/imageFacts";
 import { probeFrameTimes, type FrameTimes } from "./media/probe";
 import { runRenderCommand, RENDER_RESERVE_BYTES, type RenderProcessDeps } from "./renderProcess";
+import { inFilmAccent } from "../src/projectTheme";
 import type { Renderer, RenderProfileSetting, RenderRequest } from "./renderJob";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { execFileSyncBounded, spawnSyncBounded } from "./proc";
+import { sha256Hex } from "./sha256";
 
 const execFileAsync = promisify(execFile);
 
@@ -102,11 +104,15 @@ export function binaryMeasurerAsync(binary = nativeRendererBinary()) {
   };
 }
 
-/** Resolves a repo-relative path: `videos/<slug>/...` through the package loader, anything else against the repo root. */
+/** Resolves a repo-relative path: `videos/<slug>/...` through the package loader, then against the repo root and `public/` (where Studio uploads `media/...`). */
 export function resolveRepoPath(repoRelative: string): string {
   if (path.isAbsolute(repoRelative)) return repoRelative;
   if (repoRelative.startsWith("videos/")) return resolveRepoAssetPath(repoRelative);
-  return path.join(REPO_ROOT, repoRelative);
+  const direct = path.join(REPO_ROOT, repoRelative);
+  if (fs.existsSync(direct)) return direct;
+  const inPublic = path.join(REPO_ROOT, "public", repoRelative);
+  if (fs.existsSync(inPublic)) return inPublic;
+  return direct;
 }
 
 /** The SHA-256 of a file as lowercase hex, read in chunks so a long clip is never held in memory whole. */
@@ -172,12 +178,13 @@ export function probeImage(repoRelative: string): ImageProbe {
   } catch (error) {
     throw new NativeLoadRefusal(`the image ${repoRelative} cannot be read: ${(error as Error).message}`);
   }
-  return { sha256: crypto.createHash("sha256").update(bytes).digest("hex"), facts: imageFacts(bytes) };
+  return { sha256: sha256Hex(bytes), facts: imageFacts(bytes) };
 }
 
 /** Emits the Render IR of one format of a film, reading its scene artwork and any footage from disk; `showRail` false leaves the chapter rail out. */
 export function emitFilmIr(film: Film, format: NativeFormat, binary = nativeRendererBinary(), options: { showRail?: boolean } = {}): EmitResult {
-  const svgSources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
+  const sources = film.scene ? loadSceneAssets(film.scene).svgSources : {};
+  const svgSources = Object.fromEntries(Object.entries(sources).map(([file, svg]) => [file, inFilmAccent(svg, film)]));
   return emitRenderIr({ film, format, svgSources, measure: binaryMeasurer(binary), resolvePath: resolveRepoPath, showRail: options.showRail, endCardHandle: endCardHandle(film.id), probeFootage, probeImage });
 }
 
@@ -230,7 +237,7 @@ export interface NativeRendererOptions {
 }
 
 /** Creates the native renderer adapter; one instance serves one render job. */
-export function createNativeRenderer(options: NativeRendererOptions = {}, deps: RenderProcessDeps & { statfs?: (p: string) => { bavail: number | bigint; bsize: number | bigint } } = {}): Renderer {
+export function createNativeRenderer(options: NativeRendererOptions = {}, deps: RenderProcessDeps = {}): Renderer {
   if (options.emit && options.showRail !== undefined) throw new Error("createNativeRenderer: showRail applies when the renderer emits the IR; a supplied emit must apply it itself");
   const binary = options.binary ?? nativeRendererBinary();
   let stageDir: string | undefined;

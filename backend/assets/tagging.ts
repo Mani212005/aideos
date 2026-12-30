@@ -4,7 +4,6 @@
  * Used by: backend/assets/cli.ts (`aideos assets tag`), the studio asset routes in editor/vite.config.ts, the tagging tests.
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import lockfile from "proper-lockfile";
@@ -12,10 +11,11 @@ import { getVideosDir } from "../videoPackageLoader";
 import { buildSegmentPosters, CUT_METHOD, findCuts, frameSeconds, segmentsFromCuts } from "./cuts";
 import { AssetRefusal } from "./limits";
 import { readPreviewSetting, type PreviewSetting } from "./previewSetting";
-import { buildImageTagSheet, buildTagSheet, checkTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
+import { buildImageTagSheet, buildTagSheet, chooseTagTiles, type TagSheetFacts, type TagTile } from "./previews";
 import { assetFiles, assetIdSchema, parseAssetRecord, type AssetRecord, type AssetVision } from "./schema";
 import { readAsset, updateAssetRecord } from "./store";
 import { currentVision, parseVisionReply, VISION_PROMPT_VERSION, visionPrompt, type VisionClient } from "./vision";
+import { sha256Hex } from "../sha256";
 
 /** What the description step did. */
 export type VisionOutcome = "sent" | "kept" | "reused" | "off" | "failed" | "held";
@@ -131,15 +131,15 @@ async function prepareSheet(pkg: string, record: AssetRecord): Promise<{ jpeg: B
   const tiles = record.kind === "image" ? [{ frame: 0, seconds: 0, segment: 0 }] : chooseTagTiles(record.segments, frameSeconds(master));
   const out = path.join(pkg, files.tagSheet);
   const temp = `${out}.${process.pid}.tmp.jpg`;
+  let facts: TagSheetFacts;
   try {
-    if (record.kind === "image") await buildImageTagSheet(master, temp);
-    else await buildTagSheet(master, temp, tiles);
+    // The builders check the sheet they wrote; the rename below moves those same bytes.
+    facts = record.kind === "image" ? await buildImageTagSheet(master, temp) : await buildTagSheet(master, temp, tiles);
     fs.renameSync(temp, out);
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  const jpeg = fs.readFileSync(out);
-  return { jpeg, facts: checkTagSheet(jpeg, tiles.length), tiles };
+  return { jpeg: fs.readFileSync(out), facts, tiles };
 }
 
 // Runs the tagging pass once (callers go through tagAsset, which holds the file's claim).
@@ -188,7 +188,7 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
   if (!previewsAllowed(options.previews)) return { record, cuts, vision: "off", sent: null };
   const client = await resolveClient(options.client);
   const sentAt = now().toISOString();
-  const sheetFacts = { sha256: hashBytes(sheet.jpeg), bytes: sheet.facts.bytes, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles };
+  const sheetFacts = { sha256: sha256Hex(sheet.jpeg), bytes: sheet.facts.bytes, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles };
   let result: ReturnType<typeof parseVisionReply>;
   try {
     const reply = await client.describeSheet({ jpeg: sheet.jpeg, width: sheet.facts.width, height: sheet.facts.height, tiles: sheet.facts.tiles }, visionPrompt(sheet.facts.tiles, record.kind));
@@ -224,11 +224,6 @@ async function tagOnce(pkg: string, id: string, options: TagOptions): Promise<Ta
     visionAttempt: undefined,
   }));
   return { record, cuts, vision: "sent", sent: sheet.facts };
-}
-
-// The sha256 hex of some bytes.
-function hashBytes(bytes: Buffer): string {
-  return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
 /** The lock folder that claims the tagging of one file (by its sha256) for every process using this videos folder. */

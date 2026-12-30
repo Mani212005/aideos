@@ -13,8 +13,7 @@ import { setupEnhancer } from "./setupEnhancer";
 import { scriptSplit } from "./scriptSplit";
 import path from "node:path";
 import { Option, type Command } from "commander";
-import { environment } from "../../env";
-import { callerWorkingDirectory } from "../../paths";
+import { callerDirectory } from "../../paths";
 import type { RoomAnalysis } from "./analyzeRoom";
 import { studioPolish, type PolishMode } from "./studioPolish";
 
@@ -42,7 +41,7 @@ export function registerVoicePolish(program: Command): void {
     .addOption(new Option("--booth-edits <file>", "Reading deck and reversible edits for a Booth take").hideHelp())
     .action((input: string, options: { out: string; boothEdits?: string; script?: string; words?: string; whisper?: boolean;
       polish?: boolean; mode: PolishMode; engine: VoiceEngine; report?: boolean; keepTiming?: boolean; boothRoom?: "quiet" | "busy" }) => {
-      const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+      const cwd = callerDirectory();
       const output = path.resolve(cwd, options.out);
       if (options.boothRoom) {
         const file = options.boothEdits && path.resolve(cwd, options.boothEdits);
@@ -54,6 +53,8 @@ export function registerVoicePolish(program: Command): void {
           onTranscript: (transcript) => {
             if (file && edits && !edits.transcript) fs.writeFileSync(file, JSON.stringify({ ...edits, transcript }));
           },
+          // Plain lines before the one JSON report.
+          onStep: (step) => console.log(`step ${step}`),
           room: options.boothRoom, whisper: options.whisper, keepTiming: options.keepTiming,
         });
         console.log(JSON.stringify(booth));
@@ -99,9 +100,9 @@ export function registerVoicePolish(program: Command): void {
     .addOption(new Option("--mode <mode>", "cleanup strength").choices(["adaptive", "quiet", "max-dry"]).default("adaptive"))
     .option("--report", "show before and after measurements")
     .action((input: string, options: { out: string; mode: PolishMode; engine: VoiceEngine; report?: boolean }) => {
-      const cwd = environment.AIDEOS_CALLER_CWD || callerWorkingDirectory();
+      const cwd = callerDirectory();
       const output = path.resolve(cwd, options.out);
-      const { before, after, strength, backend } = studioPolish(path.resolve(cwd, input), output, options.mode, undefined, options.engine);
+      const { before, after, strength, backend } = studioPolish(path.resolve(cwd, input), output, options.mode, options.engine);
       const label = backend === "ffmpeg" ? `ffmpeg, ${options.mode}, ${strength}` : `neural, ${backend}`;
       console.log(`Voice Booth (${label}) -> ${output}`);
       if (options.report) console.log(`Before  ${metrics(before)}\nAfter   ${metrics(after)}`);

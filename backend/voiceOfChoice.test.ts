@@ -23,8 +23,7 @@ import { resolveVcdVoiceId, synthesizeWithVcd, VcdUnavailableError } from "./vcd
 import { isVoiceOfChoiceNarrator, narratorKind, OTHER_VOICE_OVERRIDE_ENV, voiceOfChoiceFinding } from "./voiceOfChoice";
 import type { ProduceAudioResult } from "./audio";
 import { ensureEndCardVoice, readNarrationVoice, type LineSynthesizer } from "./endCard/voice";
-import { writeFixtureFilm as writeFilm } from "./testSupport/writeFixtureFilm";
-import { FILMS_DIR } from "./pipeline/generatedFiles";
+import { writeFixtureFilm as writeFilm, removeFilmPackage } from "./testSupport/writeFixtureFilm";
 import { loadFixtureFilm } from "./testSupport/fixtureFilms";
 import { getVideosDir } from "./videoPackageLoader";
 
@@ -257,7 +256,7 @@ test("Studio re-recording a pipeline-narrated package in a Kokoro voice keeps it
     const response = await fetch(new URL("/api/generate-voiceover", server.url), {
       method: "POST",
       headers: { "content-type": "application/json", origin: new URL(server.url).origin },
-      body: JSON.stringify({ projectId: slug, voice: "kokoro-af_heart", spokenTextOverride: "First line of the story.\n\nSecond line of the story." }),
+      body: JSON.stringify({ projectId: slug, voice: "kokoro-af_heart", spokenTextOverride: "The first line of the story is long enough for a scene of its own, as every film needs a few seconds.\n\nThe second line of the story is just as long, so the whole film lasts more than eight seconds." }),
     });
     assert.equal(response.status, 200, await response.clone().text());
     const body = (await response.json()) as { lines: { recorded: number }; otherVoices: unknown[] };
@@ -283,7 +282,6 @@ test("Studio re-recording a pipeline-narrated package in a Kokoro voice keeps it
     if (previousKokoro === undefined) delete process.env.AIDEOS_KOKORO;
     else process.env.AIDEOS_KOKORO = previousKokoro;
     server?.stop();
-    fs.rmSync(pkgDir, { recursive: true, force: true });
-    fs.rmSync(path.join(FILMS_DIR, `${slug}.ts`), { force: true });
+    removeFilmPackage(slug);
   }
 });

@@ -1,10 +1,11 @@
 /**
  * File Description: The one definition of a shot's stage panel (the box a shot's blocks are drawn in, first defined by the Remotion `Film.tsx` `Stage`), which the native Render IR emitter reads: the panel's box at a film frame (the frame inside its margins on a `frame` or `anchor` stage, the format's inset region on an `inset` stage, the whole frame under a full-screen hero, and on an `anchor` stage off a cut a box that grows out of its seed and shrinks back into it), its opacity, when its content starts and how it fades in, and its chrome (border, corner, shadow, padding and the gap between its blocks).
  * Inputs and outputs: a film, its shot timeline, one timed shot, a film frame and the frame's size, format and margins -> the panel's state at that frame; a stage and a grid -> the panel's padding.
- * Used by: backend/renderIr/emit.ts (the text cards of the native renderer).
+ * Used by: backend/renderIr/emitPanelLayout.ts and backend/renderIr/emitTextCards.ts (the text cards of the native renderer).
  */
 
 import type { Block, Film, Shot } from "./schema";
+import { filmCaptionsOff } from "./productionControls";
 import { camAt, lookBox, projectBox, type TimedShot } from "./camera";
 import { easeExpo, frames, MS } from "./motion";
 import { getInsetRegion, getStageCardRect, type Format } from "./fullScreenHeroLayout";
@@ -59,9 +60,8 @@ export function panelIsCut(t: TimedShot): boolean {
   return t.shot.move === "cut" || t.index === 0 || t.shot.stage === "frame";
 }
 
-/** The panel's content padding in pixels: none on a `frame` stage or under a hero, 3 grid on an inset, 5 grid otherwise. */
-export function panelPadding(stage: Shot["stage"], hasHero: boolean, grid: number): number {
-  if (stage === "frame" || hasHero) return 0;
+/** The content padding in pixels of a panel that is not a `frame` stage: 3 grid on an inset, 5 grid otherwise. */
+export function panelPadding(stage: Shot["stage"], grid: number): number {
   return grid * (stage === "inset" ? 3 : 5);
 }
 
@@ -90,7 +90,7 @@ export function stagePanelAt(film: Film, timeline: TimedShot[], t: TimedShot, fr
 
   // A shot containing a full-screen hero plate has no panel to speak of: the plate is the station, so it runs to the frame edge.
   const hasHero = shotHasHero(shot);
-  const captions = film.subtitles !== false && film.captions !== "off";
+  const captions = !filmCaptionsOff(film);
   const target = hasHero ? { x: 0, y: 0, w: width, h: height } : getStageCardRect(size.format, width, height, size.margin, captions);
   // An inset device lives in the format's fixed region and shares the stage: the scene around it is neither dimmed nor covered.
   let rect: PanelRect = shot.stage === "inset" ? getInsetRegion(size.format, width, height) : target;

@@ -22,20 +22,21 @@ import type { LookPlan, LookShot } from "../lookPlan/schema";
 import type { BackgroundPreset, Block, CanvasEdge, CanvasNode, Film, Shot } from "../../src/dl/schema";
 import { blockSchema, DEVICE_BLOCKS, parseFilm } from "../../src/dl/schema";
 import { DEFAULT_PROJECT_ACCENT } from "../../src/projectTheme";
-import { parseClaudeScript, buildBlocksForPrimitive, type ScriptSegment } from "../scriptIntake";
+import { parseClaudeScript, chaptersBySection, MAX_CHAPTERS, type ScriptSegment } from "../scriptIntake";
+import { buildBlocksForPrimitive } from "../scriptToFilm";
 import { generateRelationshipAwareCanvas, type ConceptEntity } from "../ideation/graphLayout";
-import type { SegmentAudioInfo } from "../audio";
-import { stripSpokenMarkup } from "../narrationPronunciation";
+import type { SegmentAudioInfo } from "../pcm";
+import { stripSpokenMarkup } from "../../src/dl/spokenMarkup";
 import { shotDurationsOnMillisecondGrid } from "../pcm";
 import { productionCaptionsOff, type ProductionControls } from "../../src/dl/productionControls";
 import { slugify } from "./filmStore";
 import {
   heuristicShotVisualSelection,
   SHOT_COMPLEX_VISUALS,
-  type ShotVisual,
   type ShotVisualResult,
   type ShotVisualState,
 } from "../shotVisualHeuristic";
+import type { ShotVisual } from "../shotVisualTypes";
 import { narrationSupportsVisual, readQuantity } from "../shotVisualCues";
 import { authorDeviceData, AUTHORED_DEVICES, type AuthoredDevices, type DeviceLlmCaller, type DeviceReport } from "./deviceData";
 import { DEFAULT_BACKGROUND_FILE } from "../designSpec/spec";
@@ -49,21 +50,7 @@ export interface NarrationBeat {
   narration: string;
   visual?: string;
   onscreen: string[];
-  /** True when the section's directions ask for generated footage. */
-  wantsFootage: boolean;
 }
-
-/**
- * Slack between a shot and the clip that covers it.
- *
- * Generators quantise clip length - Wan2.1 snaps to 4k+1 frames at 16fps - so asking for exactly
- * the shot's duration reliably returns something a fraction of a second shorter, and the tail of
- * the shot renders black. Asking for a second more absorbs the quantisation with room to spare.
- */
-export const FOOTAGE_HEADROOM_SEC = 1;
-
-/** Marker a screenplay uses to request GPU B-roll for a beat. */
-const FOOTAGE_MARKER = /\b(b-?roll|footage|live action|generated video|cinematic plate)\b/i;
 
 /**
  * Flattens a screenplay into narration beats in document order.
@@ -84,21 +71,15 @@ export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): 
         narration: "",
         visual: segment.beats.filter((beat) => beat.type === "visual").map((beat) => beat.text).join("\n"),
         onscreen: segment.beats.filter((beat) => beat.type === "onscreen").map((beat) => beat.text),
-        wantsFootage: false,
       });
       return;
     }
     let pendingVisual: string | undefined;
-    // A visual direction applies to the beat it introduces, not to every beat after it.
-    // Without this the footage marker leaks down the section and flags shots the writer
-    // never asked to cover, which is how B-roll ends up on the wrong words.
-    let visualIsFresh = false;
     let pendingOnscreen: string[] = [];
 
     for (const beat of segment.beats) {
       if (beat.type === "visual") {
         pendingVisual = beat.text;
-        visualIsFresh = true;
       } else if (beat.type === "onscreen") {
         pendingOnscreen.push(beat.text);
       } else {
@@ -110,10 +91,8 @@ export function flattenScreenplay(segments: ScriptSegment[], voiceOff = false): 
           narration: stripSpokenMarkup(beat.text),
           visual: pendingVisual,
           onscreen: pendingOnscreen,
-          wantsFootage: visualIsFresh && Boolean(pendingVisual && FOOTAGE_MARKER.test(pendingVisual)),
         });
         pendingOnscreen = [];
-        visualIsFresh = false;
       }
     }
   });
@@ -173,10 +152,6 @@ export interface DesignOptions {
   title: string;
   slug?: string;
   fps?: 24 | 30 | 60;
-  /** Longest a generated B-roll clip may run, which bounds which beats can carry footage. */
-  maxFootageSec?: number;
-  /** Upper bound on how many beats get flagged for footage. */
-  maxFootageShots?: number;
   music?: { src: string; volume?: number; duckUnderVoiceover?: boolean };
   production?: ProductionControls;
   /** Writes chart contents from the narration. Without one, only a StatCounter can be drawn. */
@@ -189,60 +164,12 @@ export interface DesignOptions {
   textOnly?: boolean;
 }
 
-/** Beats flagged for footage, in the order the B-roll stage should render them. */
-export interface FootageRequest {
-  shotId: string;
-  prompt: string;
-  seconds: number;
-}
-
-/** What the design compile produces: the film, its footage jobs, and each visual choice. */
+/** What the design compile produces: the film and each visual choice. */
 export interface DesignResult {
   film: Film;
-  footage: FootageRequest[];
   shotVisuals: Map<string, ShotVisualResult>;
   /** For every beat given a chart, whether its data was authored or why it was refused. */
   deviceReports: Map<string, DeviceReport>;
-}
-
-/**
- * Chooses which beats carry generated footage.
- *
- * A beat qualifies only if its narration fits inside one clip - a clip shorter than its shot
- * leaves the frame black for the remainder, which is worse than no B-roll at all. Beats the
- * screenplay explicitly asked for come first; the rest of the budget goes to the longest
- * remaining beats that still fit, spread across the film rather than bunched together.
- */
-function chooseFootageBeats(
-  beats: NarrationBeat[],
-  durations: number[],
-  maxFootageSec: number,
-  maxFootageShots: number,
-): number[] {
-  const eligible = beats
-    .map((beat, i) => ({ beat, i, dur: durations[i] }))
-    .filter(({ dur }) => dur > 2 && dur + FOOTAGE_HEADROOM_SEC <= maxFootageSec);
-
-  const requested = eligible.filter(({ beat }) => beat.wantsFootage).map(({ i }) => i);
-  const filteredRequested: number[] = [];
-  for (const i of requested) {
-    if (filteredRequested.length === 0 || i - filteredRequested[filteredRequested.length - 1] > 1) {
-      filteredRequested.push(i);
-    }
-  }
-
-  if (filteredRequested.length >= maxFootageShots) return filteredRequested.slice(0, maxFootageShots).sort((a, b) => a - b);
-
-  const chosen = new Set(filteredRequested);
-  const spacing = Math.max(2, Math.floor(beats.length / Math.max(1, maxFootageShots)));
-  for (const { i } of eligible) {
-    if (chosen.size >= maxFootageShots) break;
-    if (chosen.has(i)) continue;
-    // Keep footage beats apart so the film does not turn into back-to-back video clips or back-to-back AnalogyInsets.
-    if ([...chosen].some((other) => Math.abs(other - i) < spacing)) continue;
-    chosen.add(i);
-  }
-  return [...chosen].sort((a, b) => a - b);
 }
 
 /**
@@ -387,33 +314,19 @@ export async function compileFilmFromScreenplayAsync(
 
   const slug = options.slug ?? slugify(options.title);
   const fps = options.fps ?? DEFAULT_FPS;
-  const maxFootageSec = options.maxFootageSec ?? 8;
-  const maxFootageShots = options.maxFootageShots ?? 4;
 
-  const MAX_CHAPTERS = 12;
   const MAX_NODES = 24;
 
   const usedSections = [...new Set(beats.map((b) => b.sectionIndex))].sort((a, b) => a - b);
 
-  // Chapter clustering to guarantee chapters <= 12
-  let chapterNames: string[];
-  const chapterIndexBySection = new Map<number, number>();
-
-  if (usedSections.length <= MAX_CHAPTERS) {
-    chapterNames = usedSections.map((sIdx, i) => fitText(sections[sIdx]?.title || `Chapter ${i + 1}`, 30));
-    usedSections.forEach((sIdx, i) => chapterIndexBySection.set(sIdx, i));
-  } else {
-    chapterNames = [];
-    for (let c = 0; c < MAX_CHAPTERS; c++) {
-      const startIdx = Math.floor((c * usedSections.length) / MAX_CHAPTERS);
-      const sIdx = usedSections[startIdx];
-      chapterNames.push(fitText(sections[sIdx]?.title || `Part ${c + 1}`, 30));
-    }
-    usedSections.forEach((sIdx, i) => {
-      const cIdx = Math.min(MAX_CHAPTERS - 1, Math.floor((i * MAX_CHAPTERS) / usedSections.length));
-      chapterIndexBySection.set(sIdx, cIdx);
-    });
+  // Chapter clustering to guarantee chapters <= 12: one chapter per section up to 12, else sections grouped evenly.
+  const chapterCount = Math.min(MAX_CHAPTERS, usedSections.length);
+  const chapterNames: string[] = [];
+  for (let c = 0; c < chapterCount; c++) {
+    const sIdx = usedSections[Math.floor((c * usedSections.length) / chapterCount)];
+    chapterNames.push(fitText(sections[sIdx]?.title || `Chapter ${c + 1}`, 30));
   }
+  const chapterIndexBySection = chaptersBySection(usedSections);
 
   // Ensure unique chapter strings
   const uniqueChapters: string[] = [];
@@ -425,55 +338,40 @@ export async function compileFilmFromScreenplayAsync(
     uniqueChapters.push(clean.slice(0, 30));
   });
 
-  // Canvas nodes clustering to guarantee 2 <= nodes <= 24
-  let concepts: ConceptEntity[];
-  const nodeIdBySection = new Map<number, string>();
-
-  if (usedSections.length <= MAX_NODES) {
-    concepts = usedSections.map((sectionIndex, i) => {
-      const section = sections[sectionIndex];
-      const firstBeat = beats.find((b) => b.sectionIndex === sectionIndex);
-      return {
-        id: section.id || `section-${i + 1}`,
-        label: fitText(section.title || `Part ${i + 1}`, 28),
-        sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-      };
-    });
-    if (concepts.length === 1) {
-      concepts.push({
-        id: "summary-node",
-        label: "Summary",
-        sub: "Key Takeaways",
-      });
-    }
-    usedSections.forEach((sIdx, i) => nodeIdBySection.set(sIdx, concepts[i].id));
-  } else {
-    concepts = [];
-    for (let n = 0; n < MAX_NODES; n++) {
-      const startIdx = Math.floor((n * usedSections.length) / MAX_NODES);
-      const sIdx = usedSections[startIdx];
-      const section = sections[sIdx];
-      const firstBeat = beats.find((b) => b.sectionIndex === sIdx);
-      concepts.push({
-        id: `node-${n + 1}`,
-        label: fitText(section?.title || `Node ${n + 1}`, 28),
-        sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
-      });
-    }
-    usedSections.forEach((sIdx, i) => {
-      const nIdx = Math.min(MAX_NODES - 1, Math.floor((i * MAX_NODES) / usedSections.length));
-      nodeIdBySection.set(sIdx, concepts[nIdx].id);
+  // Canvas nodes clustering to guarantee 2 <= nodes <= 24: one node per section (its own id) up to 24, else sections grouped
+  // evenly into numbered nodes. The fallback words for an untitled section stay "Part" and "Node" as before.
+  const grouped = usedSections.length > MAX_NODES;
+  const nodeCount = Math.min(MAX_NODES, usedSections.length);
+  const concepts: ConceptEntity[] = [];
+  for (let n = 0; n < nodeCount; n++) {
+    const sIdx = usedSections[Math.floor((n * usedSections.length) / nodeCount)];
+    const section = sections[sIdx];
+    const firstBeat = beats.find((b) => b.sectionIndex === sIdx);
+    concepts.push({
+      id: grouped ? `node-${n + 1}` : section.id || `section-${n + 1}`,
+      label: fitText(section?.title || `${grouped ? "Node" : "Part"} ${n + 1}`, 28),
+      sub: firstBeat?.onscreen[0] ? fitText(firstBeat.onscreen[0], 34) : undefined,
     });
   }
+  // One section still makes a graph of two nodes.
+  if (concepts.length === 1) {
+    concepts.push({
+      id: "summary-node",
+      label: "Summary",
+      sub: "Key Takeaways",
+    });
+  }
+  const nodeIdBySection = new Map<number, string>();
+  usedSections.forEach((sIdx, i) => {
+    nodeIdBySection.set(sIdx, concepts[Math.min(nodeCount - 1, Math.floor((i * nodeCount) / usedSections.length))].id);
+  });
 
   const { nodes, edges } = layoutCanvas(concepts);
   const nodeIds = nodes.map((n) => n.id);
 
-  const footageIndices = new Set(options.lookPlan || options.textOnly ? [] : chooseFootageBeats(beats, shotDurations, maxFootageSec, maxFootageShots));
   const plannedShots = new Map<string, LookShot>(options.lookPlan?.shots.map((s): [string, LookShot] => [s.id, s]));
 
   const shots: Shot[] = [];
-  const footage: FootageRequest[] = [];
   const shotVisuals = new Map<string, ShotVisualResult>();
   let sinceTextBeat = 0;
   let sinceCanvas = 0;
@@ -485,7 +383,7 @@ export async function compileFilmFromScreenplayAsync(
   const activeVisuals: string[] = [];
 
   // Identify every beat that could hold a device so chart contents can be authored in one batch.
-  const candidateStates = new Map<number, ShotVisualState>();
+  const candidates = new Set<number>();
   beats.forEach((beat, i) => {
     const dur = shotDurations[i];
     if (options.textOnly) return;
@@ -493,17 +391,10 @@ export async function compileFilmFromScreenplayAsync(
       const planned = plannedShots.get(`beat-${String(i + 1).padStart(2, "0")}`);
       if (planned?.treatment !== "device") return;
     }
-    if (!options.lookPlan && (footageIndices.has(i) || buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
-    candidateStates.set(i, {
-      visual: beat.visual,
-      narration: beat.narration,
-      onscreen: beat.onscreen,
-      sceneTitle: beat.sectionTitle,
-      durationSec: dur,
-      wantsFootage: false,
-    });
+    if (!options.lookPlan && (buildTextBlocks(beat.onscreen).length === 0 || dur < 4 || dur > 25)) return;
+    candidates.add(i);
   });
-  const candidateOrder = [...candidateStates.keys()];
+  const candidateOrder = [...candidates];
 
   // Chart contents for the same candidates, also in one request: every chart kind the beat's
   // narration could support, since the final pick depends on the running rotation below.
@@ -534,7 +425,6 @@ export async function compileFilmFromScreenplayAsync(
     const nodeIndex = Math.max(0, nodeIds.indexOf(nodeId));
 
     const textBlocks = buildTextBlocks(beat.onscreen);
-    const wantsFootage = footageIndices.has(i);
     const shotId = beatShotId(i);
 
     // Runsheet timing boundaries: 70s threshold leaves room before the 90s schema limit.
@@ -543,20 +433,12 @@ export async function compileFilmFromScreenplayAsync(
 
     const planned = plannedShots.get(shotId);
     if (options.lookPlan && !planned) throw new Error(`look plan has no treatment for ${shotId}`);
-    const deviceEligible = !options.textOnly && (options.lookPlan ? planned?.treatment === "device" :
-      !wantsFootage && textBlocks.length > 0 && dur >= 4 && dur <= 25 && devicesUsed < maxDevices && !canvasDue);
+    // A beat that could hold a device (the candidates above) holds one only while the film is under its device and timing limits; a look plan names the devices itself.
+    const deviceEligible = candidates.has(i) && (Boolean(options.lookPlan) || (devicesUsed < maxDevices && !canvasDue));
 
     let deviceBlocks: Block[] | null = null;
     if (deviceEligible) {
-      const state: ShotVisualState = {
-        visual: beat.visual,
-        narration: beat.narration,
-        onscreen: beat.onscreen,
-        activeVisuals: [...activeVisuals],
-        sceneTitle: beat.sectionTitle,
-        durationSec: dur,
-        wantsFootage,
-      };
+      const state: ShotVisualState = { narration: beat.narration, activeVisuals: [...activeVisuals] };
       const namedVisual = planned?.device;
       const decision: ShotVisualResult = options.lookPlan
         ? { rawChoice: namedVisual, visual: choiceKindForReport(namedVisual), source: "look-plan", fallbackReason: "device named by look plan" }
@@ -602,15 +484,6 @@ export async function compileFilmFromScreenplayAsync(
         }
       }
       if (!blocks.length) stage = "none";
-    } else if (wantsFootage) {
-      stage = "frame";
-      blocks = [
-        {
-          c: "AnalogyInset",
-          caption: fitText(beat.onscreen[0] || beat.sectionTitle, 80) || "B-roll",
-          fullScreenHero: true,
-        },
-      ];
     } else if (deviceBlocks) {
       stage = "anchor";
       blocks = deviceBlocks;
@@ -648,17 +521,8 @@ export async function compileFilmFromScreenplayAsync(
       zoom,
       scriptText: beat.narration,
       ...(beat.visual ? { visualDirection: beat.visual } : {}),
-      ...(wantsFootage ? { needsFootage: true } : {}),
       blocks,
     });
-
-    if (wantsFootage) {
-      footage.push({
-        shotId,
-        prompt: beat.visual || beat.narration,
-        seconds: Math.min(maxFootageSec, Math.max(3, dur + FOOTAGE_HEADROOM_SEC)),
-      });
-    }
 
     sinceTextBeat = stage === "frame" ? 0 : sinceTextBeat + dur;
     sinceCanvas = stage === "none" ? 0 : sinceCanvas + dur;
@@ -682,7 +546,7 @@ export async function compileFilmFromScreenplayAsync(
     title: options.title,
     fps,
     accent,
-    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, fontFamily: "geist", accent, ...(options.theme ? { accentChosen: true } : {}) },
+    theme: { background: (options.theme?.background ?? "smooth-dark") as BackgroundPreset, accent, ...(options.theme ? { accentChosen: true } : {}) },
     chapters: uniqueChapters,
     canvas: { nodes, edges },
     ...(scene ? { scene } : {}),
@@ -694,5 +558,5 @@ export async function compileFilmFromScreenplayAsync(
     ...(options.music ? { music: options.music } : {}),
   });
 
-  return { film, footage, shotVisuals, deviceReports };
+  return { film, shotVisuals, deviceReports };
 }

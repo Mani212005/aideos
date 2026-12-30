@@ -10,10 +10,13 @@ import path from "node:path";
 import lockfile from "proper-lockfile";
 import { frameTiming, probeFrameTimes, probeMedia, type MediaFacts } from "../media/probe";
 import { buildImageMaster, buildVideoMaster, hostFilters, planVideoMaster, verifyVideoMaster, type HostFilters } from "./master";
-import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, freeDiskBytes, type AssetLimits } from "./limits";
+import { AssetRefusal, ASSET_LIMITS, checkFileBytes, formatBytes, type AssetLimits } from "./limits";
+import { freeDiskBytes } from "../farm/resources";
 import { buildContactSheet, buildPoster, buildProxy } from "./previews";
 import { ASSETS_DIR, assetFiles, assetIdFor, assetIdSchema, assetRecordSchema, IMAGE_EXTENSIONS, parseAssetRecord, VIDEO_EXTENSIONS, type AssetRecord } from "./schema";
 import { buildSound, measureLoudness } from "./sound";
+import { sleepSync } from "../proc";
+import { sha256FileStreamed } from "../sha256";
 
 /** What the caller may set when adding an asset. Every field has a default for real use; tests and the studio pass their own. */
 export interface AddAssetOptions {
@@ -24,8 +27,6 @@ export interface AddAssetOptions {
   originalName?: string;
   /** Move the source into the store instead of copying it (the studio's own temporary upload file). */
   consume?: boolean;
-  /** The clock, for a deterministic record in tests. */
-  now?: () => Date;
   /** Free bytes of the disk holding a directory (injected by tests). */
   freeBytes?: (dir: string) => number;
   /** The host's ffmpeg filters (injected by tests). */
@@ -68,13 +69,6 @@ function folderBytes(dir: string): number {
 /** The bytes all the files under a package's `assets/` folder hold, retired assets included (a retired asset's files stay). */
 export function packageAssetBytes(pkg: string): number {
   return folderBytes(assetsDir(pkg));
-}
-
-/** The sha256 of a file, read as a stream so a 2 GB original never sits in memory and the event loop stays free. */
-export async function hashFile(file: string): Promise<string> {
-  const hash = crypto.createHash("sha256");
-  for await (const chunk of fs.createReadStream(file, { highWaterMark: 4 * 1024 * 1024 })) hash.update(chunk as Buffer);
-  return hash.digest("hex");
 }
 
 // Cleans a file name for the record: no control characters, at most 255 characters, never empty.
@@ -156,7 +150,6 @@ function moveFile(from: string, to: string): void {
 export async function addAsset(pkg: string, source: string, options: AddAssetOptions = {}): Promise<AddAssetResult> {
   const limits = options.limits ?? ASSET_LIMITS;
   const freeBytes = options.freeBytes ?? freeDiskBytes;
-  const now = options.now ?? (() => new Date());
   if (!fs.existsSync(pkg) || !fs.statSync(pkg).isDirectory()) throw new AssetRefusal("bad-package", `the film package ${pkg} does not exist`);
   let stats: fs.Stats;
   try {
@@ -170,7 +163,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
   checkFileBytes(stats.size, limits);
   const { extension, kind } = acceptedExtension(name);
 
-  const sha256 = await hashFile(source);
+  const sha256 = await sha256FileStreamed(source);
   const id = assetIdFor(sha256);
   const finalDir = path.join(pkg, assetFiles(id, extension, kind).folder);
   const stored = readAsset(pkg, id);
@@ -210,7 +203,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       await buildVideoMaster(at(names.original), at(names.master), video, plan);
       const verified = verifyVideoMaster(at(names.master), plan, limits.maxMasterEdge);
       variableFrameRate = frameTiming(probeFrameTimes(at(names.original))).variableFrameRate;
-      master = { sha256: await hashFile(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: verified.width, height: verified.height, frames: verified.frames, fps: verified.fps, durationSec: verified.durationSec };
+      master = { sha256: await sha256FileStreamed(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: verified.width, height: verified.height, frames: verified.frames, fps: verified.fps, durationSec: verified.durationSec };
       const track = facts.audio[0];
       if (track) {
         await buildSound(at(names.original), at(names.sound), track, video.startSec);
@@ -221,7 +214,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       await buildProxy(at(names.master), at(names.proxy));
     } else {
       const made = await buildImageMaster(at(names.original), at(names.master), video.hasAlpha, video.width, video.height, limits);
-      master = { sha256: await hashFile(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: made.width, height: made.height, frames: 1, fps: 0, durationSec: 0 };
+      master = { sha256: await sha256FileStreamed(at(names.master)), bytes: fs.statSync(at(names.master)).size, width: made.width, height: made.height, frames: 1, fps: 0, durationSec: 0 };
       await buildPoster(at(names.master), at(names.poster), 0, false);
       await buildContactSheet(at(names.master), at(names.sheet), 0, false);
     }
@@ -234,7 +227,7 @@ export async function addAsset(pkg: string, source: string, options: AddAssetOpt
       extension,
       bytes: stats.size,
       kind,
-      addedAt: now().toISOString(),
+      addedAt: new Date().toISOString(),
       addedBy: options.addedBy ?? "cli",
       retired: false,
       source: {
@@ -295,11 +288,6 @@ export function listAssets(pkg: string, options: { includeRetired?: boolean } = 
   return { assets, problems };
 }
 
-// Sleeps this thread for a few milliseconds (a short wait for a record lock another writer holds).
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /**
  * Changes one asset's record under its own lock: reads the record fresh, hands it to `change`, and writes the result by a
  * temporary file and one rename, so a reader never sees half a record and two writers (tagging, rights, retire) never drop each
@@ -316,7 +304,7 @@ export function updateAssetRecord(pkg: string, id: string, change: (record: Asse
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
       if (attempt >= 100) throw new AssetRefusal("busy", `another command is changing asset ${id} right now; try again in a moment`);
-      pause(20);
+      sleepSync(20);
     }
   }
   try {

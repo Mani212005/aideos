@@ -1,8 +1,9 @@
 /**
  * File Description: Runs knip across the root and editor workspaces and compares findings against the committed baseline
  * in scripts/knip-baseline.json. Fails CI only when NEW unused files, exports or dependencies appear; resolved baseline
- * items pass so open cleanup PRs can delete unused code without breaking CI.
- * Inputs and outputs: knip.json, scripts/knip-baseline.json, optional --update-baseline or --dump-json flag -> exit code 0 when no new findings exist, 1 otherwise.
+ * items pass so open cleanup PRs can delete unused code without breaking CI. The baseline stores only the entries; totals
+ * are counted from them on each run, so two clean-up PRs never conflict over a stored number.
+ * Inputs and outputs: config/knip.json, scripts/knip-baseline.json, optional --update-baseline or --dump-json flag -> exit code 0 when no new findings exist, 1 otherwise.
  * Used by: scripts/ci.ts (static job), scripts/check_knip.test.ts.
  */
 
@@ -49,11 +50,10 @@ const FINDING_PREFIX: Record<string, string> = {
   subpaths: "subpath",
 };
 
-/** Shape stored in scripts/knip-baseline.json. */
+/** Shape stored in scripts/knip-baseline.json: the entries only, no totals. */
 export interface KnipBaseline {
   schema: "aideos.knip-baseline/1";
   note: string;
-  counts: Record<string, number>;
   findings: string[];
 }
 
@@ -122,7 +122,6 @@ export function readBaseline(filePath: string = BASELINE_PATH): KnipBaseline {
   return {
     schema: "aideos.knip-baseline/1",
     note: typeof raw.note === "string" ? raw.note : "",
-    counts: raw.counts && typeof raw.counts === "object" ? raw.counts : countByCategory(raw.findings),
     findings: [...new Set(raw.findings)].sort(),
   };
 }
@@ -133,7 +132,6 @@ export function buildBaseline(findings: readonly string[]): KnipBaseline {
   return {
     schema: "aideos.knip-baseline/1",
     note: "Recorded existing knip findings so CI fails only on NEW unused files, exports or dependencies. Shrink with: bun scripts/check_knip.ts --update-baseline",
-    counts: countByCategory(sorted),
     findings: sorted,
   };
 }
@@ -144,7 +142,7 @@ export function runKnip(root: string = REPO_ROOT): KnipJsonReport {
   if (!fs.existsSync(bin)) {
     throw new Error(`knip binary not found at ${bin}; install dependencies first (bun install or npm ci)`);
   }
-  const result = spawnSyncBounded(bin, ["--reporter", "json", "--no-progress"], {
+  const result = spawnSyncBounded(bin, ["--config", "config/knip.json", "--reporter", "json", "--no-progress"], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -182,7 +180,7 @@ export function formatKnipReport(current: readonly string[], diff: KnipDiff): st
   if (diff.added.length > 0) {
     lines.push(`[knip] FAIL: ${diff.added.length} new unused finding(s) not in scripts/knip-baseline.json:`);
     for (const item of diff.added) lines.push(`  + ${item}`);
-    lines.push("[knip] Remove the unused code/dependency, or add a real entry point to knip.json if it is loaded dynamically.");
+    lines.push("[knip] Remove the unused code/dependency, or add a real entry point to config/knip.json if it is loaded dynamically.");
   } else if (diff.resolved.length > 0) {
     lines.push(`[knip] PASS (${diff.resolved.length} baseline item(s) resolved; run \`bun scripts/check_knip.ts --update-baseline\` to shrink the baseline).`);
   } else {
@@ -207,7 +205,7 @@ function main(): void {
   if (update) {
     const baseline = buildBaseline(current);
     fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`, "utf8");
-    const counts = Object.entries(baseline.counts)
+    const counts = Object.entries(countByCategory(baseline.findings))
       .map(([k, v]) => `${k}=${v}`)
       .join(", ");
     console.log(`[knip] Updated scripts/knip-baseline.json: ${baseline.findings.length} finding(s) (${counts || "none"}).`);

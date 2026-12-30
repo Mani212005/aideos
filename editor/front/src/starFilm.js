@@ -2,7 +2,7 @@
 // Inputs and outputs: group, mesh helper, video texture, shape, dots across and down, crop -> a film that can be placed and shown.
 // Used by: editor/front/src/opening.js.
 import { T, LIN, ramp, rnd } from './kit.js';
-import { L, NOISE, OUT, VS } from './paint.js';
+import { NOISE, OUT, VS } from './paint.js';
 // Build one star film inside the group FG.
 export function starFilm(FG, add, v, FA, NX, NY, CROP) {
   const FF = new T.Group();
@@ -24,7 +24,6 @@ export function starFilm(FG, add, v, FA, NX, NY, CROP) {
     span: { value: new T.Vector2(1, 1) },
     off: { value: new T.Vector2() },
     cell: { value: 8 },
-    time: L.time,
   };
   const dots = new T.Points(
     sg0,
@@ -33,11 +32,11 @@ export function starFilm(FG, add, v, FA, NX, NY, CROP) {
       transparent: true,
       depthWrite: false,
       uniforms: FU,
-      vertexShader: `uniform float k,cell,time;
+      vertexShader: `uniform float k,cell;
 uniform vec2 hf,span,off;
 uniform sampler2D v;
 out vec3 c;
-out float a;${LIN}${NOISE}void main(){
+out float a;${LIN}void main(){
 vec2 x=uv;
 float t=clamp(k*1.55-position.z*.55,0.,1.);
 t=t*t*(3.-2.*t);
@@ -86,11 +85,7 @@ o1=vec4(0.);
   return {
     FF,
     FU,
-    FA,
     NY,
-    v,
-    dots,
-    full,
     // Place it: centre and half height, in units of the film plane.
     put(x, y, hy, sx, sy, cell) {
       FF.position.set(x, y, 0);

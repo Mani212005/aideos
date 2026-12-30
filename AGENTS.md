@@ -10,7 +10,7 @@ Checks and types enforce most rules, and their messages explain them. This file 
 
 ## Before you write
 - One door for each kind of file. Read and write a film only through `backend/pipeline/filmStore.ts`, and find its folder with `backend/videoPackageLoader.ts`. Never build a path under `videos/` yourself.
-- `videos/` holds the owner's private films. Never commit them, copy them into tests or let a test touch them. Tests use `test_fixtures/`.
+- `videos/` holds the owner's private films. Never commit them, copy them into tests or let a test touch them. Tests use `backend/testSupport/fixtures/`.
 - Extend the one that exists: `backend/scriptIntake.ts` parses screenplays, `runProduction` in `backend/pipeline/run.ts` makes films, `backend/exportGate/` decides whether a film is finished, `src/dl/captionPlacement.ts` places captions, `src/dl/fullScreenHeroLayout.ts` owns the safe areas.
 - A command, a Studio route and an MCP tool only translate. The rule lives in one function that all of them call.
 - Check the shape of data where it comes in, then trust it.
@@ -29,13 +29,13 @@ Checks and types enforce most rules, and their messages explain them. This file 
 | Calling another program | `backend/proc.ts` |
 | A renderer feature | `native/aideos-render/src/eval/mod.rs` |
 
-Do not copy `editor/vite.config.ts` or `backend/cli.ts`. They are too long, and they write films past the store.
+Do not copy `backend/cli.ts`. It is too long, and it writes films past the store.
 
 ## Traps
 - Code in `src/dl/`, `backend/scriptIntake.ts`, `backend/editContext/`, `backend/editPlanner/interpreter.ts` and `backend/timeline/voiceover_engine.ts` also runs in the browser. Import no Node modules there.
 - The editor build compiles backend code with stricter rules. It refuses enums, namespaces, constructor parameter properties and dynamic imports without a file extension. The root type check does not notice.
 - `backend/` files that the dev server loads run as ES modules. A bare `require.main === module` breaks them.
-- `src/dl/films/`, `src/dl/activeFilm.ts` and `svgSources.generated.ts` are generated. Run `bun run ensure:generated` instead of editing them.
+- `svgSources.generated.ts` is generated. Run `bun run ensure:generated` instead of editing it.
 - `src/dl/camera.ts` rounds the running total of the timeline, not each shot. Rounding each shot lets picture and voice drift apart.
 - Join narration as samples (`backend/pcm.ts`), never as encoded files.
 - After you edit an engine file listed in `src/dl/scene/rigs/registry.ts`, run `bunx tsx scripts/freeze_stage_resources.ts`.

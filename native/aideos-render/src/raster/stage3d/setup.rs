@@ -5,7 +5,7 @@
 //! Used by: crate::raster::stage3d (`render_layer`) and the tile rasterizer in tiles.rs.
 
 use super::dots::{line_rect, push_sprites, window_depth, DotsCamera, SampleField, Sprite};
-use super::pose::{determinant3, normal_matrix, world_vertex, Matrix};
+use super::pose::{determinant3, normal_matrix, transform_normal, world_vertex, Matrix};
 use super::{Shading, Stage3dScene, SUBPIXEL};
 use aideos_render_ir::types::{Side, Treatment};
 
@@ -217,11 +217,7 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
         }
     }
     draws.sort_by_key(|x| (x.key, x.drawable, x.look == Look::Edge));
-    let camera = DotsCamera {
-        camera_z: scene.camera_z,
-        near: scene.near,
-        far: scene.far,
-    };
+    let camera = scene.camera;
     for draw in &draws {
         let d = &scene.drawables[draw.drawable];
         let m = &world[d.node];
@@ -273,17 +269,11 @@ pub(crate) fn prepare(scene: &Stage3dScene, world: &[Matrix], view: &View, frame
             if let Some(nm) = normal_matrix(m) {
                 world_normals.reserve(count * 3);
                 for i in 0..count {
-                    let n = [
-                        f64::from(part.normals[i * 3]),
-                        f64::from(part.normals[i * 3 + 1]),
-                        f64::from(part.normals[i * 3 + 2]),
-                    ];
-                    let v = [
-                        nm[0][0] * n[0] + nm[0][1] * n[1] + nm[0][2] * n[2],
-                        nm[1][0] * n[0] + nm[1][1] * n[1] + nm[1][2] * n[2],
-                        nm[2][0] * n[0] + nm[2][1] * n[1] + nm[2][2] * n[2],
-                    ];
-                    world_normals.extend_from_slice(&normalize(v));
+                    world_normals.extend_from_slice(&normalize(transform_normal(
+                        &nm,
+                        &part.normals,
+                        i,
+                    )));
                 }
             } else {
                 // A singular transform collapses the part; its triangles have no area and are culled below.

@@ -1,10 +1,8 @@
 // File Description: the paint of the house: where its openings and lamps are, how light falls, and one painted material for every part.
 // Inputs and outputs: two pigments and optional shader lines -> three.js materials that read the shared light values L.
 // Used by: editor/front/src/opening.js, starFilm.js and picture.js.
-import { T, lerp, rnd } from './kit.js';
+import { T, V, lerp, rnd } from './kit.js';
 import { LAMPS } from './crew.js';
-// A point in the scene.
-export const V = (x, y, z = 0) => new T.Vector3(x, y, z);
 // Where the openings and lamps of the house are; walls stand at z=0 and face the viewer.
 export const DOOR = [2.02, 1.6, 0.47, 1.0];
 export const WIN = [4.12, 2.02, 0.74, 0.6];
@@ -80,8 +78,7 @@ vec3 S=vec3(${WIN[0].toFixed(2)},2.75,-1.1),D=P-S;
 vec2 q=S.xy+D.xy*(-S.z/D.z);
 float so=.02+.05*P.z;
 float m=bars(q,vec2(${WIN[0]},${WIN[1]}),vec2(${WIN[2]},${WIN[3]}),so);
-float mu=1.;
-c+=vec3(1.,.60,.20)*win*m*mu*max(dot(N,-normalize(D)),0.)*13./(1.+dot(D,D)*.62);
+c+=vec3(1.,.60,.20)*win*m*max(dot(N,-normalize(D)),0.)*13./(1.+dot(D,D)*.62);
 S=vec3(${DOOR[0]},2.15,-1.3);
 D=P-S;
 q=S.xy+D.xy*(-S.z/D.z);
@@ -122,7 +119,7 @@ layout(location=1)out vec4 o1;
 uniform float id;`;
 let ids = 0;
 // One painted material: a wash of two pigments that pool and thin out, then lit.
-export const paint = (a, b = a, { body = '', glow = '', side = T.FrontSide, un = {}, seed = ids + 1 } = {}) =>
+export const paint = (a, b = a, { body = '', glow = '', side = T.FrontSide, un = {} } = {}) =>
   new T.ShaderMaterial({
     glslVersion: T.GLSL3,
     side,
@@ -131,7 +128,7 @@ export const paint = (a, b = a, { body = '', glow = '', side = T.FrontSide, un =
       ca: { value: new T.Color(a) },
       cb: { value: new T.Color(b) },
       id: { value: (++ids * 0.37) % 1 },
-      sd: { value: seed * 7.3 },
+      sd: { value: ids * 7.3 },
       ...un,
     },
     vertexShader: VS,

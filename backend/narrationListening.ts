@@ -13,6 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { rng } from "./sceneKit/svg";
+import { sha256Hex } from "./sha256";
 
 /** Schema tag of the listener manifest. */
 export const LISTENING_MANIFEST_SCHEMA = "aideos.listening-manifest/1";
@@ -199,7 +200,7 @@ export function buildListeningSet(input: ListeningSetInput): { manifest: Listeni
     });
   });
 
-  const setId = createHash("sha256").update(JSON.stringify([input.seed, keyItems])).digest("hex").slice(0, 16);
+  const setId = sha256Hex(JSON.stringify([input.seed, keyItems])).slice(0, 16);
   return {
     manifest: { schema: LISTENING_MANIFEST_SCHEMA, setId, items: manifestItems },
     key: { schema: LISTENING_KEY_SCHEMA, setId, systems: [baseline, candidate], items: keyItems },

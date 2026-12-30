@@ -14,6 +14,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { getVideosDir } from "../videoPackageLoader";
+import { dropPackage, makePackage } from "../testSupport/allCheckPackage";
 import type { ReviewReport } from "../review/types";
 import { agentPrompt, buildAgentCommand, resolveAgent } from "./agent";
 import { forbiddenGenerationMatch, loadAideosConfig, type AideosConfig } from "../aideosConfig";
@@ -30,34 +31,6 @@ import { parseAllCheckOptions } from "./options";
 import { formatPreflight, packageProblems, runPreflight, type PreflightDeps } from "./preflight";
 import { evaluateRecord, readRecords, recordFrameCheck, runRound, type RoundDeps } from "./round";
 import { allCheckDir, AllCheckError, recordPath, type AllCheckConfig, type FormatRoundRecord } from "./types";
-
-// Makes a throwaway video package (film.json plus a voiceover) in the test videos folder.
-function makePackage(slug: string, opts: { voiceover?: boolean } = {}): string {
-  const dir = path.join(getVideosDir(), slug);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "film.json"), JSON.stringify({
-    id: slug,
-    title: slug,
-    fps: 30,
-    chapters: ["Chapter"],
-    canvas: {
-      nodes: [
-        { id: "a", label: "A", x: 0, y: 0 },
-        { id: "b", label: "B", x: 200, y: 0 },
-      ],
-      edges: [{ from: "a", to: "b" }],
-    },
-    shots: [{ id: "a", dur: 10, stage: "none", look: "a", move: "cut" }],
-    voiceover: { src: `videos/${slug}/voiceover.wav` },
-  }));
-  if (opts.voiceover !== false) fs.writeFileSync(path.join(dir, "voiceover.wav"), "RIFF");
-  return dir;
-}
-
-// Removes a throwaway package.
-function dropPackage(slug: string): void {
-  fs.rmSync(path.join(getVideosDir(), slug), { recursive: true, force: true });
-}
 
 // Preflight dependencies where every tool is installed, with overrides.
 function fakePreflight(over: { missing?: string[] } = {}): PreflightDeps {
@@ -104,6 +77,7 @@ const POLICY: AideosConfig = {
     forbiddenGenerationModels: ["gemini-3.1-pro"],
   },
   delivery: parseDeliveryConfig({}),
+  assetVision: { model: "test-vision-model" },
 };
 
 test("config: the committed aideos.config.json holds the video model policy", () => {
@@ -121,8 +95,10 @@ test("config: a missing, malformed or incomplete file is an error, not a default
   assert.throws(() => loadAideosConfig(file), /cannot read/);
   fs.writeFileSync(file, "{ nope");
   assert.throws(() => loadAideosConfig(file), /cannot read/);
-  fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent: "codex", model: "x" } } }));
-  assert.throws(() => loadAideosConfig(file), /generation must be/);
+  for (const agent of ["codex", "agy"]) {
+    fs.writeFileSync(file, JSON.stringify({ videoModels: { generation: { agent, model: "x" } } }));
+    assert.throws(() => loadAideosConfig(file), /generation must be/);
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -186,7 +162,7 @@ test("preflight: missing package and missing voiceover", () => {
   try {
     const problems = runPreflight({ slug, agent: "agy" }, fakePreflight());
     assert.deepEqual(problems.map((p) => p.check), ["voiceover"]);
-    assert.match(problems[0].fix, /aideos produce/);
+    assert.match(problems[0].fix, /aideos film/);
   } finally {
     dropPackage(slug);
   }

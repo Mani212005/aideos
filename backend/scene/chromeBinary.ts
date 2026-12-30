@@ -3,7 +3,7 @@
  * arguments every launch starts from. Kept free of
  * React and rendering imports so cheap callers (the CI step list) can ask whether Chrome exists.
  * Inputs and outputs: AIDEOS_CHROME_PATH and the well-known install paths -> the binary path, or null when none is present; a caller's own flags -> the full argument list.
- * Used by: backend/scene/renderStill.ts (re-exported as findChromeBinary), scripts/ci.ts, scripts/warmChrome.ts and, for the arguments, every file that launches Chrome.
+ * Used by: every headless-Chrome caller for the lookup, scripts/ci.ts, scripts/warmChrome.ts and, for the arguments, every file that launches Chrome.
  */
 
 import { environment } from "../env";
@@ -28,7 +28,8 @@ export function findChromeBinary(): string | null {
 /**
  * The arguments of a headless Chrome launch. On macOS Chrome asks the login keychain for its cookie key, and a launch that
  * cannot find one (another HOME) puts a "Keychain Not Found" dialog on the user's screen, so every launch uses a mock keychain.
+ * Always passes --mute-audio so test Studios and automated browsers never play sound on the host speaker.
  */
 export function headlessChromeArgs(args: string[]): string[] {
-  return ["--headless=new", "--use-mock-keychain", "--password-store=basic", ...args];
+  return ["--headless=new", "--mute-audio", "--use-mock-keychain", "--password-store=basic", ...args];
 }

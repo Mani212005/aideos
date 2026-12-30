@@ -28,16 +28,23 @@ export const svgEasingSchema = z.enum(SVG_EASINGS);
  * rendering a film with one prop silently missing.
  */
 export const svgAnimationClipSchema = z.object({
+  /** Unique within its timeline. Stable across patches so the editor can address a clip. */
   clipId: z.string().min(1),
+  /** Ids of elements inside the asset's SVG document that this clip drives. Several targets in one clip is how a staged, staggered entry is authored. */
   targets: z.array(z.string().min(1)).min(1),
   /** Every property the compiler animates, including the line endpoints x1, y1, x2 and y2. */
   property: z.enum(SVG_ANIMATABLE_PROPERTIES),
   from: z.number(),
   to: z.number(),
+  /** First frame of the clip, relative to the scene. */
   startFrame: z.number().int().min(0),
+  /** Length of the clip in frames. */
   durationFrames: z.number().int().min(1),
+  /** Omit for the project standard ease-out-expo. */
   easing: svgEasingSchema.optional(),
+  /** Frames of delay added per target index, so ordered targets land one after another. */
   staggerFrames: z.number().int().min(0).optional(),
+  /** Transform origin in the asset's own coordinate space. Omit to transform about the origin of that space. Only meaningful for scale and rotate. */
   origin: vec2Schema.optional(),
 });
 

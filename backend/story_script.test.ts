@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  checkScriptIntake,
   estimateNarrationSeconds,
   extractSpokenBlocks,
   hasScreenplayTags,
@@ -22,6 +23,7 @@ import {
   plainTextToSegments,
   plainTextToTaggedScript,
 } from "./scriptIntake";
+import { buildFilmPartsFromScript } from "./scriptToFilm";
 import { diffNarration, narrationLines, scriptToStory, storyToScript } from "./storyScript";
 import { readNarrationLog, syncNarrationLog } from "./narrationLog";
 import { flattenScreenplay } from "./pipeline/design";
@@ -72,6 +74,15 @@ test("plain text: a paragraph that follows a #Tag stays in that section as its o
     conclusion.beats.filter((b) => b.type === "narration").map((b) => b.text),
     ["So remember what is kept, and why."],
   );
+});
+
+test("a title taken from a paragraph never stops in the middle of a sentence, and is not read as a heading the narrator would say (first film, 27 December 2026)", () => {
+  const story = ["At the harbour, an old keeper was paid for a light he never lit.", "Mostly the boat's own number, something like twelve.", "The light is written into the log, one letter at a time.", "Now switch the lamp off."];
+  const script = plainTextToTaggedScript(story.join("\n\n"));
+  assert.deepEqual(plainTextToSegments(story.join("\n\n")).map(({ title }) => title), ["At the harbour, an old keeper...", "Mostly the boat's own number", "The light is written into the log", "Now switch the lamp off."]);
+  assert.deepEqual(checkScriptIntake(script), []);
+  assert.deepEqual(checkScriptIntake(script.replace("an old keeper...", "an old keeper was")), [], "a script from before keeps its title");
+  for (const { label } of buildFilmPartsFromScript(script).nodes) assert.doesNotMatch(label, /\b(was|is|the|an?)\.*$/, label);
 });
 
 test("plain text with no tags: every blank-line paragraph group becomes its own section", () => {
@@ -292,6 +303,19 @@ test("a line the film already says needs no recording, whichever voice said it",
     assert.deepEqual(heardLines(pkg, lines), [false, false], "the words without the sound");
     fs.writeFileSync(path.join(pkg, "voiceover.wav"), "");
     assert.deepEqual(heardLines(pkg, lines), [true, false]);
+  } finally {
+    fs.rmSync(pkg, { recursive: true, force: true });
+  }
+});
+
+test("a film with a voice and word timings but no narration record does not ask for every line again", () => {
+  const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "aideos-heard-"));
+  const timed = (text: string) => ({ words: text.split(" ").map((word, index) => ({ word: word.toLowerCase(), punctuated_word: word, start: index * 0.3, end: index * 0.3 + 0.3 })) });
+  try {
+    fs.writeFileSync(path.join(pkg, "voiceover.wav"), "");
+    fs.writeFileSync(path.join(pkg, "voiceover_words.json"), JSON.stringify(timed("Number 43,453. ChatGPT couldn't in 2023. Why does it say no?")));
+    const lines = ["Number 43,453.", "{ChatGPT|Chat G P T} couldn't in 2023.", "Why does it say no?", "Why?", "ChatGPT couldn't.", "A new line."];
+    assert.deepEqual(heardLines(pkg, lines), [true, true, true, false, false, false]);
   } finally {
     fs.rmSync(pkg, { recursive: true, force: true });
   }

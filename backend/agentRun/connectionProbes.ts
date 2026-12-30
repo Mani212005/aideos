@@ -11,8 +11,10 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AUTHENTICATE_WITHOUT_BROWSER, flattenSelectOptions, isSignInError, withoutBrowserEnv } from "./acpSignIn";
 import { agentEnvironment, installedAgents } from "./agents";
-import { CONNECTION_LABEL, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import { CONNECTION_LABEL, MAKERS_OWN, withNewMakerNote, type AgentId, type ClaudeAuthMode, type ConnectionAllowance, type ConnectionModel, type ConnectionState } from "./connectionTypes";
+import { writeLaunchConfig } from "./launchConfig";
 import { acpLaunchFor, isOlderThan } from "./launchTable";
 import { signalTree, tail } from "./processGroup";
 
@@ -20,10 +22,8 @@ import { signalTree, tail } from "./processGroup";
 export const PROBE_TIMEOUT_MS = 20_000;
 const STDERR_KEEP = 2048;
 const KILL_GRACE_MS = 1000;
-const AUTH_REQUIRED_CODE = -32000;
-const NO_BROWSER_PATTERN = /no browser is available/i;
-const BROWSER_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"];
-const AUTHENTICATE_WITHOUT_BROWSER = process.platform === "linux";
+/** How long OpenCode may take to tell the thinking levels of its models; the rest of a very long list goes without. */
+const LEVELS_WAIT_MS = 3000;
 
 /** Outcome of probing one maker (before caching and sign-in flag merge). */
 export interface ProbeResult {
@@ -53,11 +53,6 @@ export function redactProbeText(text: string): string {
   return text
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
     .replace(/\b(?:sk|pk|rk|key|tok|ghp|gho|xox[a-z])[-_][A-Za-z0-9_-]{12,}\b/gi, "[secret]");
-}
-
-// Removes browser discovery variables so a passive probe can never open a login page.
-function withoutBrowserEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !BROWSER_ENV.includes(name.toUpperCase())));
 }
 
 // Formats a Unix-second reset timestamp as an ISO string when valid.
@@ -205,32 +200,38 @@ async function withScratchDir<T>(prefix: string, body: (dir: string) => Promise<
   }
 }
 
-// True when an ACP JSON-RPC error means the agent is signed out.
-function isAcpSignInError(msg: Record<string, unknown>): boolean {
-  const err = msg.error as { code?: unknown; message?: unknown } | undefined;
-  if (!err) return false;
-  if (err.code === AUTH_REQUIRED_CODE) return true;
-  return typeof err.message === "string" && NO_BROWSER_PATTERN.test(err.message);
+// How much thinking a level means, from little to much.
+const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+// The levels of a model out of a list with one entry per model and level, such as "gemini-4-neon-high", "Gemini Neon (High)". A bracket that belongs to the name, such as "Orchestrator (Neon)", is no level.
+function effortsInList(model: { value: string; name: string }, availableModels: unknown[]): string[] {
+  const levels = availableModels.flatMap((entry) => {
+    const { modelId, name } = entry as { modelId?: unknown; name?: unknown };
+    if (typeof modelId !== "string" || typeof name !== "string" || !modelId.startsWith(`${model.value}-`)) return [];
+    const level = modelId.slice(model.value.length + 1);
+    return name.toLowerCase() === `${model.name} (${level})`.toLowerCase() ? [level] : [];
+  });
+  return levels.sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
 }
 
-// Flattens ACP select options (which may be grouped).
-function flattenSelectOptions(options: unknown): Array<{ value: string; name: string }> {
-  const out: Array<{ value: string; name: string }> = [];
-  for (const entry of Array.isArray(options) ? options : []) {
-    const item = entry as { value?: unknown; name?: unknown; options?: unknown };
-    if (typeof item.value === "string") out.push({ value: item.value, name: typeof item.name === "string" ? item.name : item.value });
-    else out.push(...flattenSelectOptions(item.options));
-  }
-  return out;
-}
-
-/** Extracts separate models and thinking levels from an ACP `session/new` `configOptions` array. */
-export function parseAcpConfigOptions(configOptions: unknown): { models: ConnectionModel[]; efforts: string[] } {
+/**
+ * Extracts separate models and thinking levels from the `configOptions` of an ACP session. The levels there are those of the session's
+ * current model only; those of the others come from the agent's `availableModels`, or stay empty when it sends none.
+ */
+export function parseAcpConfigOptions(configOptions: unknown, availableModels?: unknown): { models: ConnectionModel[]; efforts: string[] } {
   const entries = Array.isArray(configOptions) ? configOptions : [];
-  const modelOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "model" && (entry as { type?: unknown })?.type === "select") as { options?: unknown } | undefined;
+  const modelOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "model" && (entry as { type?: unknown })?.type === "select") as { options?: unknown; currentValue?: unknown } | undefined;
   const effortOpt = entries.find((entry) => (entry as { category?: unknown; type?: unknown })?.category === "thought_level" && (entry as { type?: unknown })?.type === "select") as { options?: unknown } | undefined;
-  const efforts = effortOpt ? flattenSelectOptions(effortOpt.options).map((o) => o.value) : [];
-  const models = modelOpt ? flattenSelectOptions(modelOpt.options).map((o) => ({ id: o.value, name: o.name, efforts: [...efforts] })) : [];
+  const efforts = effortOpt ? flattenSelectOptions(effortOpt.options).map((o) => o.value).filter((level) => level !== MAKERS_OWN) : [];
+  const current = modelOpt?.currentValue;
+  const models = modelOpt
+    ? flattenSelectOptions(modelOpt.options).map((o) => ({
+        id: o.value,
+        name: o.name,
+        efforts: Array.isArray(availableModels) ? effortsInList(o, availableModels) : current === undefined || current === o.value ? [...efforts] : [],
+        ...(current === o.value ? { usual: true as const } : {}),
+      }))
+    : [];
   return { models, efforts };
 }
 
@@ -238,12 +239,12 @@ export function parseAcpConfigOptions(configOptions: unknown): { models: Connect
 export function parseClaudeAuthStatus(
   stdout: string,
   authMode: ClaudeAuthMode,
-): { loggedIn: boolean; state: ConnectionState; message: string; reportsKey: boolean } {
+): { loggedIn: boolean; state: ConnectionState; message: string } {
   let parsed: { loggedIn?: unknown; authMethod?: unknown; subscriptionType?: unknown; planTier?: unknown; apiProvider?: unknown };
   try {
     parsed = JSON.parse(stdout) as typeof parsed;
   } catch {
-    return { loggedIn: false, state: "problem", message: "Could not read Claude Code's sign-in status.", reportsKey: false };
+    return { loggedIn: false, state: "problem", message: "Could not read Claude Code's sign-in status." };
   }
   const authMethod = typeof parsed.authMethod === "string" ? parsed.authMethod : "";
   const reportsKey = authMethod === "api_key" || authMethod === "console";
@@ -252,19 +253,26 @@ export function parseClaudeAuthStatus(
       loggedIn: false,
       state: "sign_in_needed",
       message: authMode === "key" ? "API key mode is selected, but Claude reports no key sign-in." : "Sign in to Claude to continue.",
-      reportsKey: false,
     };
   }
   if (authMode === "key") {
     return reportsKey
-      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey }
-      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude reports a plan sign-in.", reportsKey };
+      ? { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use)." }
+      : { loggedIn: true, state: "problem", message: "API key mode is selected, but Claude reports a plan sign-in." };
   }
   if (reportsKey) {
-    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use).", reportsKey };
+    return { loggedIn: true, state: "connected", message: "Signed in with API key (paid per use)." };
   }
   const plan = typeof parsed.subscriptionType === "string" && parsed.subscriptionType ? ` (${parsed.subscriptionType})` : "";
-  return { loggedIn: true, state: "connected", message: `Signed in${plan}.`, reportsKey };
+  return { loggedIn: true, state: "connected", message: `Signed in${plan}.` };
+}
+
+// The model's name with the version it stands for: Claude Code says "Opus 5.6" in one place and only "Opus" in another, and always names the full model beside it.
+function claudeModelName(name: string, resolvedModel: unknown): string {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(typeof resolvedModel === "string" ? resolvedModel : "") ?? [];
+  const version = minor ? `${major}.${minor}` : major;
+  if (!version || name.includes(version)) return name;
+  return name.replace(new RegExp(`\\b${family}\\b`, "i"), (word) => `${word} ${version}`);
 }
 
 /** Parses the `models` array from Claude Code's streaming-input `initialize` control response. */
@@ -272,10 +280,11 @@ export function parseClaudeInitModels(models: unknown): ConnectionModel[] {
   if (!Array.isArray(models)) return [];
   const out: ConnectionModel[] = [];
   for (const entry of models) {
-    const item = entry as { value?: unknown; displayName?: unknown; supportedEffortLevels?: unknown };
+    const item = entry as { value?: unknown; displayName?: unknown; resolvedModel?: unknown; supportedEffortLevels?: unknown; overflow?: unknown };
     if (typeof item.value !== "string" || !item.value) continue;
     const efforts = Array.isArray(item.supportedEffortLevels) ? item.supportedEffortLevels.filter((e): e is string => typeof e === "string") : [];
-    out.push({ id: item.value, name: typeof item.displayName === "string" && item.displayName ? item.displayName : item.value, efforts });
+    const name = typeof item.displayName === "string" && item.displayName ? item.displayName : item.value;
+    out.push({ id: item.value, name: claudeModelName(name, item.resolvedModel), efforts, ...(item.overflow === true ? { older: true } : {}) });
   }
   return out;
 }
@@ -294,7 +303,7 @@ export function parseCodexProbe(
   const rawModels = (modelsReply?.result as { data?: unknown } | undefined)?.data;
   const models: ConnectionModel[] = [];
   for (const entry of Array.isArray(rawModels) ? rawModels : []) {
-    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown };
+    const m = entry as { id?: unknown; model?: unknown; displayName?: unknown; supportedReasoningEfforts?: unknown; isDefault?: unknown };
     const id = typeof m.id === "string" ? m.id : typeof m.model === "string" ? m.model : "";
     if (!id) continue;
     const efforts = Array.isArray(m.supportedReasoningEfforts)
@@ -302,7 +311,7 @@ export function parseCodexProbe(
           .map((e) => (e as { reasoningEffort?: unknown })?.reasoningEffort)
           .filter((e): e is string => typeof e === "string")
       : [];
-    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts });
+    models.push({ id, name: typeof m.displayName === "string" && m.displayName ? m.displayName : id, efforts, ...(m.isDefault === true ? { usual: true } : {}) });
   }
   const rlErr = rateLimitsReply?.error as { code?: unknown } | undefined;
   if (rlErr?.code === -32600) {
@@ -474,13 +483,13 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
       if (AUTHENTICATE_WITHOUT_BROWSER && methods.includes("oauth-personal")) {
         send({ jsonrpc: "2.0", id: 2, method: "authenticate", params: { methodId: "oauth-personal" } });
         const authReply = await waitFor((m) => m.id === 2);
-        if (isAcpSignInError(authReply)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
+        if (isSignInError((authReply as { error?: unknown }).error)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
       }
       send({ jsonrpc: "2.0", id: 3, method: "session/new", params: { cwd, mcpServers: [] } });
       const sess = await waitFor((m) => m.id === 3);
-      if (isAcpSignInError(sess)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
-      const result = sess.result as { configOptions?: unknown } | undefined;
-      const { models } = parseAcpConfigOptions(result?.configOptions);
+      if (isSignInError((sess as { error?: unknown }).error)) return { state: "sign_in_needed" as const, message: "Sign in to Gemini to continue.", models: [] };
+      const result = sess.result as { configOptions?: unknown; models?: { availableModels?: unknown } } | undefined;
+      const { models } = parseAcpConfigOptions(result?.configOptions, result?.models?.availableModels);
       return { state: "connected" as const, message: "Signed in (Google OAuth).", models };
     }),
   ).catch((err): ProbeResult => ({
@@ -496,29 +505,33 @@ async function probeAgy(options: ProbeOptions): Promise<ProbeResult> {
   return { ...acpResult, ...(version ? { version } : {}) };
 }
 
-// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new`, filtering out opencode/*-free models.
+// Probes OpenCode via `opencode auth list` and `opencode acp` `session/new` under the permission file a run gets, filtering out the models that work only inside its own app.
 async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const env = withoutBrowserEnv(agentEnvironment("opencode", options.env));
-  const authRes = await execCommand("opencode", ["auth", "list"], env, Math.min(timeoutMs, 4000));
+  const launch = acpLaunchFor("opencode");
+  const authRes = await execCommand("opencode", ["auth", "list"], env, timeoutMs);
   if (authRes.timedOut) {
     return { state: "problem", message: "OpenCode did not answer in time.", models: [] };
   }
   const storedLabels = authRes.code === 0 ? parseOpencodeAuthList(authRes.stdout) : [];
   try {
     return await withScratchDir("aideos-opencode-probe-", (cwd) => {
-      const configFile = path.join(cwd, "opencode.json");
-      fs.writeFileSync(configFile, JSON.stringify({ permission: { edit: "deny", bash: "deny", webfetch: "deny" } }), { mode: 0o600 });
-      return runJsonRpcProbe(CONNECTION_LABEL.opencode, "opencode", ["acp"], { ...env, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: cwd }, cwd, timeoutMs, async (send, waitFor) => {
+      const ruled = { ...env, ...(launch ? writeLaunchConfig(launch, cwd) : {}) };
+      return runJsonRpcProbe(CONNECTION_LABEL.opencode, "opencode", ["acp"], ruled, cwd, timeoutMs, async (send, waitFor) => {
         send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "aideos", version: "0.1.0" } } });
-        await waitFor((m) => m.id === 1);
+        const init = await waitFor((m) => m.id === 1);
+        const version = (init.result as { agentInfo?: { version?: unknown } } | undefined)?.agentInfo?.version;
+        if (launch && typeof version === "string" && isOlderThan(version, launch.minVersion)) {
+          return { state: "problem" as const, message: `OpenCode is too old (${version}); update it to ${launch.minVersion} or newer.`, models: [], version };
+        }
         send({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd, mcpServers: [] } });
         const sess = await waitFor((m) => m.id === 2);
-        if (isAcpSignInError(sess)) {
+        if (isSignInError((sess as { error?: unknown }).error)) {
           return { state: "sign_in_needed" as const, message: "Sign in to OpenCode to continue.", models: [] };
         }
-        const result = sess.result as { configOptions?: unknown } | undefined;
-        const { models: allModels } = parseAcpConfigOptions(result?.configOptions);
+        const result = sess.result as { sessionId?: unknown; configOptions?: unknown } | undefined;
+        const { models: allModels, efforts } = parseAcpConfigOptions(result?.configOptions);
         const usable = allModels.filter((m) => !isOpencodeFreeModel(m.id));
         if (usable.length === 0) {
           return {
@@ -527,8 +540,21 @@ async function probeOpencode(options: ProbeOptions): Promise<ProbeResult> {
             models: [],
           };
         }
-        const label = storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.";
-        return { state: "connected" as const, message: label, models: usable };
+        if (efforts.length > 0) {
+          // The session tells the levels of its current model only, so one model after the other is made the current one. No prompt is sent.
+          // A model whose answer is missing stands there without levels; the maker is connected all the same.
+          const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), LEVELS_WAIT_MS).unref(); });
+          for (const [at, model] of usable.entries()) {
+            const id = 10 + at;
+            send({ jsonrpc: "2.0", id, method: "session/set_config_option", params: { sessionId: result?.sessionId, configId: "model", value: model.id } });
+            const answer = await Promise.race([waitFor((m) => m.id === id).catch(() => null), late]);
+            if (!answer) break;
+            const { configOptions } = (answer.result ?? {}) as { configOptions?: unknown };
+            model.efforts = parseAcpConfigOptions(configOptions).models.find((one) => one.id === model.id)?.efforts ?? [];
+          }
+        }
+        const label = withNewMakerNote("opencode", storedLabels.length > 0 ? `Connected: ${storedLabels.join(", ")}.` : "Connected.");
+        return { state: "connected" as const, message: label, models: usable, ...(typeof version === "string" ? { version } : {}) };
       });
     });
   } catch (err) {

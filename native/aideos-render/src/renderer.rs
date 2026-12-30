@@ -19,7 +19,7 @@ use crate::eval::captions::build_phrases;
 use crate::eval::Format;
 use crate::footage::Footage;
 use crate::raster::stage3d::Stage3dScene;
-use crate::raster::text::{Fonts, TextSpec};
+use crate::raster::text::Fonts;
 use crate::raster::{self, Loaded};
 use crate::sha256::sha256_hex;
 use crate::svg::{self, SvgDocument};
@@ -206,8 +206,33 @@ pub struct Renderer {
     package_dir: PathBuf,
 }
 
+/// The package folder of an IR file: the one given, else the folder of the IR file itself.
+pub(crate) fn package_dir_of(ir_path: &Path, package: Option<&Path>) -> PathBuf {
+    match package {
+        Some(p) => p.to_path_buf(),
+        None => ir_path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+    }
+}
+
+/// The asset a node names, or an error naming the node when the IR declares none of that id.
+fn asset_named<'a>(
+    ir: &'a RenderIr,
+    asset_id: &str,
+    node_kind: &str,
+    node_id: &str,
+) -> Result<&'a Asset, RenderError> {
+    ir.assets
+        .iter()
+        .find(|a| a.id() == asset_id)
+        .ok_or_else(|| {
+            RenderError::Unsupported(format!("{node_kind} node {node_id:?} names no asset"))
+        })
+}
+
 /// Resolves a package-relative asset path, refusing one that leaves the package (including through a symlink).
-fn resolve_asset(package: &Path, asset: &Asset) -> Result<PathBuf, RenderError> {
+pub(crate) fn resolve_asset(package: &Path, asset: &Asset) -> Result<PathBuf, RenderError> {
     let fail = |reason: String| RenderError::Asset {
         id: asset.id().to_string(),
         path: asset.path().to_string(),
@@ -350,15 +375,7 @@ impl Renderer {
         ir_path: impl AsRef<Path>,
         package_dir: Option<&Path>,
     ) -> Result<Renderer, RenderError> {
-        let ir_path = ir_path.as_ref();
-        let ir = load_from_path(ir_path).map_err(RenderError::Ir)?;
-        let package = match package_dir {
-            Some(p) => p.to_path_buf(),
-            None => ir_path
-                .parent()
-                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-        };
-        Renderer::new(ir, &package)
+        Renderer::open_shared(ir_path, package_dir, SharedAssets::default())
     }
 
     /// Loads a validated IR's assets from the package directory and prepares every frame-independent input.
@@ -374,12 +391,7 @@ impl Renderer {
     ) -> Result<Renderer, RenderError> {
         let ir_path = ir_path.as_ref();
         let ir = load_from_path(ir_path).map_err(RenderError::Ir)?;
-        let package = match package_dir {
-            Some(p) => p.to_path_buf(),
-            None => ir_path
-                .parent()
-                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
-        };
+        let package = package_dir_of(ir_path, package_dir);
         Renderer::new_sharing(ir, &package, shared)
     }
 
@@ -442,16 +454,7 @@ impl Renderer {
                     if images.contains_key(&n.asset) {
                         continue;
                     }
-                    let asset = ir
-                        .assets
-                        .iter()
-                        .find(|a| a.id() == n.asset)
-                        .ok_or_else(|| {
-                            RenderError::Unsupported(format!(
-                                "image node {:?} names no asset",
-                                n.id
-                            ))
-                        })?;
+                    let asset = asset_named(&ir, &n.asset, "image", &n.id)?;
                     images.insert(n.asset.clone(), load_image(package_dir, asset)?);
                 }
                 Arc::new(images)
@@ -472,16 +475,7 @@ impl Renderer {
                     if videos.contains_key(&n.asset) {
                         continue;
                     }
-                    let asset = ir
-                        .assets
-                        .iter()
-                        .find(|a| a.id() == n.asset)
-                        .ok_or_else(|| {
-                            RenderError::Unsupported(format!(
-                                "video node {:?} names no asset",
-                                n.id
-                            ))
-                        })?;
+                    let asset = asset_named(&ir, &n.asset, "video", &n.id)?;
                     let Asset::Video(video) = asset else {
                         return Err(RenderError::Unsupported(format!(
                             "asset {:?} is not a video",
@@ -500,7 +494,7 @@ impl Renderer {
                 Arc::new(videos)
             }
         };
-        let fonts = Fonts::load(font_files).map_err(|e| RenderError::Font(e.0))?;
+        let fonts = Fonts::load(font_files).map_err(RenderError::Font)?;
         for (id, doc) in &svgs {
             for (family, weight) in raster::svg::text_fonts(doc) {
                 if fonts.resolve_family(&family, weight).is_none() {
@@ -623,11 +617,9 @@ impl Renderer {
     /// Renders a frame on Skia's CPU rasterizer, the deterministic reference.
     pub fn render_frame(&self, format: Format, frame: u32) -> Result<RenderedFrame, RenderError> {
         let (w, h) = self.check(format, frame)?;
-        let info = ImageInfo::new_n32_premul((w as i32, h as i32), None);
-        let mut surface = surfaces::raster(&info, None, Some(&frame_surface_props()))
-            .ok_or_else(|| RenderError::Skia(format!("cannot create a {w}x{h} raster surface")))?;
-        raster::draw_frame(surface.canvas(), &self.loaded, format, frame, w, h)?;
-        read_rgba(&mut surface, w, h)
+        let mut scratch = None;
+        let surface = self.draw_reused(format, frame, &mut scratch)?;
+        read_rgba(surface, w, h)
     }
 
     /// Draws a frame on the CPU rasterizer into a reused raster surface: `scratch` is made (or remade) at the format's size and
@@ -800,21 +792,12 @@ fn caption_phrases(
                 continue;
             };
             let measure = |text: &str| {
-                fonts.measure(&TextSpec {
+                fonts.measure(&crate::measure::spec(
                     text,
-                    font: &c.font,
-                    size: placement.font_size,
-                    color: crate::svg::color::Rgba {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: 1.0,
-                    },
-                    letter_spacing: 0.0,
-                    line_height: None,
-                    align: skia_safe::textlayout::TextAlign::Left,
-                    shadows: Vec::new(),
-                })
+                    &c.font,
+                    placement.font_size,
+                    0.0,
+                ))
             };
             let phrases = build_phrases(
                 &c.words,
@@ -822,6 +805,7 @@ fn caption_phrases(
                 ir.film.fps.0,
                 f64::from(size.width.0),
                 format,
+                c.fit_words,
                 &measure,
             );
             out.insert((c.id.clone(), format), phrases);

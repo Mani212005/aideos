@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ChatMoment, ChatPicture, ChatView, FilmComment } from "../../../backend/studioChat/types";
+import { NotRunningError, send as sendRequest } from "./ask";
 
 /** How often the conversation is read while the agent works, and otherwise (ms). */
 const WORKING_POLL_MS = 700;
@@ -25,6 +26,8 @@ export interface FilmChat {
   messages: ChatMessage[];
   /** The message the agent works on now. */
   working: ChatMessage | undefined;
+  /** Includes queued messages and spoken edits while the chat polls for progress. */
+  busy: boolean;
   /** Why the conversation cannot be read, when it cannot. */
   unreadable: string | null;
   send: (draft: DraftMessage) => Promise<string | null>;
@@ -40,18 +43,18 @@ export interface FilmChat {
   comments: FilmComment[];
   /** Why the comments cannot be read, when they cannot. */
   commentsUnreadable: string | null;
-  addComment: (comment: Pick<FilmComment, "text" | "atSec" | "format" | "spot"> & { picture?: string }) => Promise<string | null>;
+  addComment: (comment: Pick<FilmComment, "id" | "text" | "atSec" | "toSec" | "format" | "spot"> & { picture?: string }) => Promise<string | null>;
   editComment: (id: string, text: string) => Promise<string | null>;
   deleteComment: (id: string) => Promise<string | null>;
   setCommentDone: (id: string, done: boolean) => Promise<string | null>;
-  /** Sends open comments as one message. */
-  sendComments: (ids: string[]) => Promise<string | null>;
+  /** Sends open comments as one message, with what the owner wrote and showed beside them. */
+  sendComments: (ids: string[], beside?: { text?: string; references?: string[] }) => Promise<string | null>;
   /** Reads the conversation now, when something outside this panel may have moved it on. */
   refresh: () => void;
 }
 
-// A new id, so a repeated request is taken once.
-const newId = (kind: "m" | "c") => `${kind}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+/** A new id, so a repeated request is taken once. */
+export const newId = (kind: "m" | "c") => `${kind}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 // A request with a JSON body.
 const json = (method: "POST" | "PUT", body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -67,13 +70,11 @@ export function useFilmChat(filmId: string | null): FilmChat {
     if (!filmId) return "Open a film first.";
     const turn = ++asked.current;
     try {
-      const res = await fetch(`/api/chat/${filmId}${path}`, init);
-      const body = (await res.json().catch(() => null)) as (ChatView & { error?: string }) | null;
-      if (!res.ok || !body) return body?.error ?? `The Studio did not answer (${res.status}).`;
+      const body = await sendRequest<ChatView>(`/api/chat/${filmId}${path}`, init);
       if (turn === asked.current) setView(body);
       return null;
-    } catch {
-      return "The Studio is not running. Your text is still here; send it when the Studio is back.";
+    } catch (error) {
+      return error instanceof NotRunningError ? "The Studio is not running. Your text is still here; send it when the Studio is back." : error instanceof Error ? error.message : String(error);
     }
   }, [filmId]);
 
@@ -82,7 +83,7 @@ export function useFilmChat(filmId: string | null): FilmChat {
   const comments = useMemo(() => (view && view.filmId === filmId ? view.comments : []), [view, filmId]);
   const commentsUnreadable = (view?.filmId === filmId && view?.commentsUnreadable) || null;
   const working = messages.find((message) => message.state === "working");
-  const open = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
+  const busy = messages.some((message) => message.state === "working" || message.state === "waiting" || message.spoken?.state === "speaking");
 
   useEffect(() => {
     if (!filmId) return;
@@ -92,31 +93,27 @@ export function useFilmChat(filmId: string | null): FilmChat {
       if (live) setUnreadable(problem);
     };
     void read();
-    const timer = window.setInterval(() => void read(), open ? WORKING_POLL_MS : IDLE_POLL_MS);
+    const timer = window.setInterval(() => void read(), busy ? WORKING_POLL_MS : IDLE_POLL_MS);
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, [filmId, open, request]);
+  }, [filmId, busy, request]);
 
-  const send = useCallback(
-    (draft: DraftMessage) =>
-      request("", json("POST", { ...draft, id: newId("m") })),
-    [request],
-  );
-  const stop = useCallback((messageId: string) => request(`/${messageId}/stop`, { method: "POST" }), [request]);
+  const send = (draft: DraftMessage) => request("", json("POST", { ...draft, id: newId("m") }));
+  const stop = (messageId: string) => request(`/${messageId}/stop`, { method: "POST" });
   const undo = useCallback((messageId: string) => request(`/${messageId}/undo`, { method: "POST" }), [request]);
-  const again = useCallback((messageId: string) => request(`/${messageId}/again`, { method: "POST" }), [request]);
-  const sayLine = useCallback((messageId: string) => request(`/${messageId}/say`, { method: "POST" }), [request]);
-  const leaveLine = useCallback((messageId: string) => request(`/${messageId}/leave`, { method: "POST" }), [request]);
+  const again = (messageId: string) => request(`/${messageId}/again`, { method: "POST" });
+  const sayLine = (messageId: string) => request(`/${messageId}/say`, { method: "POST" });
+  const leaveLine = (messageId: string) => request(`/${messageId}/leave`, { method: "POST" });
   const refresh = useCallback(() => void request(""), [request]);
-  const clear = useCallback(() => request("", { method: "DELETE" }), [request]);
+  const clear = () => request("", { method: "DELETE" });
 
-  const addComment = useCallback<FilmChat["addComment"]>((comment) => request("/comments", json("POST", { ...comment, id: newId("c") })), [request]);
-  const editComment = useCallback((id: string, text: string) => request(`/comments/${id}`, json("PUT", { text })), [request]);
-  const deleteComment = useCallback((id: string) => request(`/comments/${id}`, { method: "DELETE" }), [request]);
-  const setCommentDone = useCallback((id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" }), [request]);
-  const sendComments = useCallback((ids: string[]) => request("/comments/send", json("POST", { id: newId("m"), comments: ids })), [request]);
+  const addComment: FilmChat["addComment"] = (comment) => request("/comments", json("POST", comment));
+  const editComment = (id: string, text: string) => request(`/comments/${id}`, json("PUT", { text }));
+  const deleteComment = (id: string) => request(`/comments/${id}`, { method: "DELETE" });
+  const setCommentDone = (id: string, done: boolean) => request(`/comments/${id}/${done ? "done" : "reopen"}`, { method: "POST" });
+  const sendComments = (ids: string[], beside: { text?: string; references?: string[] } = {}) => request("/comments/send", json("POST", { id: newId("m"), comments: ids, ...beside }));
 
-  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
+  return { filmId, answers, messages, comments, commentsUnreadable, addComment, editComment, deleteComment, setCommentDone, sendComments, working, busy, unreadable, send, stop, undo, again, sayLine, leaveLine, clear, refresh };
 }

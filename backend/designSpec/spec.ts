@@ -17,6 +17,7 @@
  */
 
 import { z } from "zod";
+import { filmEffectsSchema } from "../../src/dl/filmEffects";
 import { blockSchema } from "../../src/dl/schema";
 import { filmDirectionSchema } from "../../src/dl/productionControls";
 import { MAX_HOLD_PUSH, MIN_HOLD_PUSH } from "../../src/dl/holdPush";
@@ -106,6 +107,8 @@ export const specPictureAssetSchema = z.strictObject({
   id: specAssetSchema.shape.id,
   /** The id of an entry in `pictures.items`. */
   picture: pictureId,
+  /** The one beat this picture belongs to: the build shows it from the first frame of that beat to its last. */
+  shot: z.string().min(1).optional(),
   ...specAssetSchema.pick({ position: true, scale: true, layer: true, rotation: true, opacity: true }).shape,
 });
 
@@ -164,13 +167,15 @@ export const specCameraSchema = z.object({
   /** Where the camera looks, in the 1920 x 1920 scene. */
   center: vec2.refine(([x, y]) => x >= 0 && x <= SCENE_SIZE.w && y >= 0 && y <= SCENE_SIZE.h, "the camera looks at a point inside the scene"),
   zoom: z.number().min(0.5).max(4),
+  /** Clockwise roll in degrees. */
+  rotation: z.number().optional(),
   /** The named look-plan cast object this pose is meant to keep in focus. */
   focus: z.string().regex(/^[a-z0-9-]+$/).optional(),
   easing: z.enum(["linear", "expoOut", "expoIn", "expoInOut", "hold"]).optional(),
 });
 
 /** One story act section of background music, timed with cues. */
-export const specSoundtrackSectionSchema = z.object({
+const specSoundtrackSectionSchema = z.object({
   role: z.enum(["hook", "explain", "tension", "payoff", "outro"]).default("explain"),
   item: z.string().min(1),
   start: cue,
@@ -196,8 +201,8 @@ export const specSoundtrackSchema = z.object({
   quiet: z.array(z.strictObject({ at: cue, why: z.string().trim().min(3).max(200) })).optional(),
 });
 
-/** The whole design of one film. */
-const legacyDesignSchema = z.object({
+/** The design of a film drawn in SVG and pictures. */
+export const designSpecSchema = z.object({
   brief: z.object({
     concept: z.string().min(1).max(600),
     throughLine: z.string().max(300).optional(),
@@ -205,10 +210,9 @@ const legacyDesignSchema = z.object({
   }),
   /** The film's one accent colour; everything else uses the locked palette. */
   accent: hex.optional(),
-  /** Kept to read designs of before 2026-12-25; the review no longer judges how much of the stage stays. */
-  stageProfile: z.enum(["kinetic-launch"]).optional().meta({ deprecated: true }),
   /** Opts the film into `cinema` shot-directed mode instead of the default `canvas` continuous-stage mode. */
   direction: filmDirectionSchema.optional(),
+  effects: filmEffectsSchema.optional(),
   /**
    * Full-bleed backdrop, the film's own textured ground: SVG artwork, or the illustrated stage's generated plate (a declared
    * picture, with either an authored scale or `fit: "cover"` for both formats), or `{ "plain": "<one-line reason>" }`
@@ -247,16 +251,12 @@ const legacyDesignSchema = z.object({
     .optional(),
   /** Optional soundtrack block choosing music sections and visual sound effects. */
   soundtrack: specSoundtrackSchema.optional(),
-});
-
-/** The design of a film drawn in SVG and pictures. */
-export const designSpecSchema = legacyDesignSchema.extend({
+  /** Written by earlier versions; still read so that old design.json files open. */
   schema: z.literal("aideos.design/1").optional(),
   renderer: z.literal("svg").optional(),
 });
 
 export type DesignSpec = z.infer<typeof designSpecSchema>;
-export type LegacyDesignSpec = z.infer<typeof legacyDesignSchema>;
 export type SpecClip = z.infer<typeof specClipSchema>;
 export type SpecCamera = z.infer<typeof specCameraSchema>;
 export type SpecSoundtrackSection = z.infer<typeof specSoundtrackSectionSchema>;

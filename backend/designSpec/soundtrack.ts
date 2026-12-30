@@ -4,13 +4,14 @@
  * Used by: backend/designSpec/compile.ts, backend/designSpec/build.ts, backend/reelCut/build.ts.
  */
 
-import { computeFileSha256, getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
+import { getDefaultLibraryPath, loadAudioLibrary } from "../audioLibrary/library";
 import { buildTimeline } from "../../src/dl/camera";
 import { deliveryTimeline } from "../../src/dl/delivery";
 import { FPS, type Cues } from "../sceneKit";
 import { resolveCue } from "./cues";
 import type { SpecSoundtrack } from "./spec";
 import { keepEffectRules, soundtrackMixDefault, type Film, type Soundtrack, type SoundtrackSection, type SoundtrackSfx } from "../../src/dl/schema";
+import { sha256File } from "../sha256";
 
 export interface VisualEvent {
   frame: number;
@@ -104,7 +105,7 @@ export function resolveSoundtrack(
   const defaultCrossfadeSec = format === "reel" ? 1.5 : 3;
 
   const library = loadAudioLibrary();
-  const libraryHash = computeFileSha256(getDefaultLibraryPath());
+  const libraryHash = sha256File(getDefaultLibraryPath());
 
   const sections: SoundtrackSection[] = specSoundtrack.sections.map((section, index) => {
     const item = library.items.find((candidate) => candidate.id === section.item);

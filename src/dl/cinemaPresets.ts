@@ -1,8 +1,10 @@
 /**
  * File Description: Reusable 3-Way Look Test (5-second Style Scout) visual direction presets for Cinema films.
- * Inputs and outputs: Preset definitions -> palette RGB maps, per-shot ground rhythm, and hex preview swatches.
- * Used by: backend/preview/cinemaPreview.ts, editor/src/components/cinema/CinemaLookScout.tsx.
+ * Inputs and outputs: Preset definitions -> palette RGB maps, per-shot ground rhythm, and hex preview swatches; a film and an edited manifest -> the film's next cinema record.
+ * Used by: backend/preview/cinemaPreview.ts, editor/src/components/cinema/CinemaLookScout.tsx and CinemaShotInspector.tsx.
  */
+
+import type { Film } from "./schema";
 
 /** Normalized RGB color triplet in [0, 1]. */
 export type CinemaRgb = [number, number, number];
@@ -83,6 +85,18 @@ export const CINEMA_LOOK_PRESETS: readonly CinemaLookPreset[] = [
   },
 ];
 
+/** A copy of a manifest with the preset's palette and its ground sequence cycled across the shots, the input untouched. */
+export function applyLookPreset<M extends { shots: ReadonlyArray<{ ground?: string }> }>(manifest: M, preset: CinemaLookPreset): M {
+  return {
+    ...manifest,
+    palette: { ...preset.palette },
+    shots: manifest.shots.map((shot, idx) => ({
+      ...shot,
+      ground: preset.groundSequence[idx % preset.groundSequence.length] ?? shot.ground,
+    })),
+  };
+}
+
 // Converts a normalized [r, g, b] triplet in [0, 1] into a CSS rgb(...) string for data-driven palette previews.
 export function rgbTupleToCss(rgb: readonly [number, number, number]): string {
   return `rgb(${Math.round(rgb[0] * 255)} ${Math.round(rgb[1] * 255)} ${Math.round(rgb[2] * 255)})`;
@@ -92,4 +106,10 @@ export function rgbTupleToCss(rgb: readonly [number, number, number]): string {
 export function rgbTupleToHex(rgb: readonly [number, number, number]): string {
   const part = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
   return `#${part(rgb[0])}${part(rgb[1])}${part(rgb[2])}`;
+}
+
+/** The film's next cinema record with this manifest written to the format's slot (reelManifest for the reel). */
+export function withCinemaManifest(film: Film, format: "long" | "reel", manifest: Record<string, unknown>): NonNullable<Film["cinema"]> {
+  const prevCinema = film.cinema ?? {};
+  return format === "reel" ? { ...prevCinema, reelManifest: manifest } : { ...prevCinema, manifest };
 }

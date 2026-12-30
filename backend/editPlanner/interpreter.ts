@@ -12,11 +12,13 @@ import { DEFAULT_FPS } from "../../src/dl/defaults";
 
 import type { LayeredFilm, Clip, Layer } from "../../src/dl/layeredSchema";
 import type { EditContext } from "../editContext/buildEditContext";
+import { isVoiceClip, pauseNear, spokenWords, wordAt } from "../editContext/spokenWords";
 import type { EditOp } from "./schema";
 import {
   DEFAULT_CAPTION_PLACEMENT_BY_FORMAT,
   setCaptionPlacement,
 } from "../../src/dl/captionPlacement";
+import { withAccent } from "../../src/projectTheme";
 import { REEL_CAPTION_SAFE_ZONE } from "../../src/dl/fullScreenHeroLayout";
 import { animationPayloadSchema } from "../../src/dl/layeredSchema";
 import { convertLayeredFilmToFilm, CONVERTED_LAYER_IDS } from "../../src/dl/convertFilm";
@@ -24,7 +26,9 @@ import {
   clipDuration,
   moveLayerClip,
   resolveLayerCollisions,
+  round3,
   splitLayerClipAtTime,
+  TimelineEditError,
 } from "../timeline/layer_engine";
 import {
   setLayerProperty,
@@ -48,11 +52,6 @@ export interface EditProgramResult {
   applied: EditOp[];
   rejected: Array<{ op: EditOp; reason: string }>;
   warnings: string[];
-}
-
-/** Round to millisecond precision to prevent floating point inaccuracies. */
-function round3(val: number): number {
-  return Number(val.toFixed(3));
 }
 
 /** Generates a short random ID suffix. */
@@ -91,8 +90,9 @@ function ensureLayerExists(
 
 /**
  * Splits any clip crossing a timestamp into two parts at that timestamp.
+ * Pass `skipScenes: true` when `closeAudioGapWithDependencies` will cut scenes in one pass.
  */
-function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFilm {
+function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number, options?: { skipScenes?: boolean }): LayeredFilm {
   let current = film;
   const eps = 0.005;
   // Repeat check until no clips cross the cut boundary
@@ -100,6 +100,7 @@ function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFil
   while (foundCrosser) {
     foundCrosser = false;
     for (const clip of current.clips) {
+      if (options?.skipScenes && clip.kind === "animation") continue;
       const dur = clipDuration(clip);
       const end = clip.position + dur;
       if (atSec > clip.position + eps && atSec < end - eps) {
@@ -108,9 +109,10 @@ function splitAllClipsCrossingTime(film: LayeredFilm, atSec: number): LayeredFil
           current = splitResult.film;
           foundCrosser = true;
           break; // Break and restart scan with new clips list
-        } catch {
-          // If split is rejected (e.g. min duration), continue with next clip
-          continue;
+        } catch (err) {
+          // A piece under the minimum duration is skipped; any other refusal (a locked lane) ends the program.
+          if (err instanceof TimelineEditError && err.code === "min-duration") continue;
+          throw err;
         }
       }
     }
@@ -125,11 +127,11 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   const gap = round3(cutEnd - cutStart);
   if (gap <= 0.005) return film;
 
-  // 1. Split clips crossing start and end boundaries
-  let working = splitAllClipsCrossingTime(film, cutStart);
-  working = splitAllClipsCrossingTime(working, cutEnd);
+  // 1. Split non-scene clips crossing start and end boundaries (scenes are cut in one place by closeAudioGapWithDependencies).
+  let working = splitAllClipsCrossingTime(film, cutStart, { skipScenes: true });
+  working = splitAllClipsCrossingTime(working, cutEnd, { skipScenes: true });
 
-  // 2. Remove clips that are entirely within the cut window [cutStart, cutEnd]
+  // 2. Remove non-scene clips that are entirely within the cut window [cutStart, cutEnd]
   const eps = 0.005;
   const filteredClips: Clip[] = [];
   const removedIds = new Set<string>();
@@ -137,7 +139,7 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
   for (const clip of working.clips) {
     const dur = clipDuration(clip);
     const end = clip.position + dur;
-    const isInsideCut = clip.position >= cutStart - eps && end <= cutEnd + eps;
+    const isInsideCut = clip.kind !== "animation" && clip.position >= cutStart - eps && end <= cutEnd + eps;
     if (isInsideCut) {
       removedIds.add(clip.id);
     } else {
@@ -154,9 +156,36 @@ function cutAndRippleSpan(film: LayeredFilm, cutStart: number, cutEnd: number): 
 
   working = { ...working, clips: filteredClips };
 
-  // 3. Close the gap and shift all subsequent clips left across all lanes
+  // 3. Close the gap across every lane (cutting scenes and shifting all downstream clips in one place)
   const closed = closeAudioGapWithDependencies(working, cutStart, gap);
   return closed.film;
+}
+
+/** How far a cut may move to reach a pause of the voice, and how far from the held picture the voice may pause (s). */
+const CUT_REACH_SEC = 0.5, HOLD_REACH_SEC = 1.5;
+
+// Moves a cut that would fall into a word to the nearest pause, and says so.
+function outOfWords(film: LayeredFilm, context: EditContext | undefined, sec: number, warnings: string[]): number {
+  const words = spokenWords(film, context?.recording ?? []), hit = wordAt(words, sec);
+  if (!hit) return sec;
+  const quiet = pauseNear(words, sec, CUT_REACH_SEC);
+  warnings.push(`The cut at ${sec.toFixed(2)} s would have fallen into the word "${hit.word}", so it is in the pause at ${quiet.toFixed(2)} s.`);
+  return quiet;
+}
+
+// Lets the scene at a moment stand longer. The scenes after it, the voice from its nearest pause on, and every sound and title from there start later by as much; music goes on.
+function holdPicture(film: LayeredFilm, recording: EditContext["recording"], atSec: number, seconds: number): LayeredFilm {
+  const endOf = (clip: Clip) => clip.position + clipDuration(clip), crosses = (clip: Clip, sec: number) => clip.position < sec - 0.005 && endOf(clip) > sec + 0.005;
+  const scene = film.clips.find((clip) => clip.layerId === CONVERTED_LAYER_IDS.animation && atSec > clip.position - 0.005 && atSec <= endOf(clip) + 0.005);
+  if (!scene) throw new Error(`There is no scene at ${atSec.toFixed(2)} s whose picture could stand longer.`);
+  const words = spokenWords(film, recording ?? []);
+  const quiet = words.length > 0 ? pauseNear(words, atSec, HOLD_REACH_SEC) : atSec, from = Math.min(quiet, endOf(scene));
+  if (film.clips.some((clip) => clip.kind === "video" && crosses(clip, from))) throw new Error("A video runs there, and a video cannot stand still.");
+  const cut = film.clips.filter((clip) => isVoiceClip(clip) && crosses(clip, quiet)).reduce((now, clip) => splitLayerClipAtTime(now, clip.id, quiet).film, film);
+  return { ...cut, clips: cut.clips.map((clip) => {
+    if (clip.id === scene.id || (clip.layerId === CONVERTED_LAYER_IDS.music && crosses(clip, from))) return { ...clip, end: round3(clip.end + seconds) };
+    return clip.position >= (isVoiceClip(clip) ? quiet : from) - 0.005 ? { ...clip, position: round3(clip.position + seconds) } : clip;
+  }) };
 }
 
 /** Heights of the named places of a title. The bottom is where a title without a spot goes. */
@@ -167,6 +196,19 @@ function titleSpot({ x, y, position }: Extract<EditOp, { op: "add_text_overlay" 
   const height = y ?? (position && TITLE_HEIGHT[position]);
   if (x === undefined && height === undefined) return {};
   return { x: Math.min(0.7, Math.max(0.15, x ?? 0.5)), y: Math.min(0.9, Math.max(0.1, height ?? 0.5)) };
+}
+
+/** Adjusts the clip's source range and records playback speed for video/audio clips. */
+function retimeClip(clip: Clip, factor: number): Clip {
+  const end = round3(clip.start + (clip.end - clip.start) / factor);
+  if (clip.kind === "video" || clip.kind === "audio") {
+    return {
+      ...clip,
+      end,
+      payload: { ...(clip.payload as Record<string, unknown>), speed: factor } as any,
+    };
+  }
+  return { ...clip, end };
 }
 
 /**
@@ -234,42 +276,6 @@ function applySingleOp(
           lowerThird: true,
           accentWord: op.accentWord,
         },
-        opacity: 1,
-        volume: 1,
-      };
-
-      working = {
-        ...working,
-        clips: [...working.clips, newClip],
-      };
-      break;
-    }
-
-    case "add_slide": {
-      const dur = round3(op.endSec - op.startSec);
-      if (dur <= 0) throw new Error(`Invalid slide duration: start=${op.startSec}, end=${op.endSec}`);
-      const layerId = "layer-slide-overlay";
-      working = ensureLayerExists(working, layerId, "Slide Overlays", 12);
-
-      const clipId = `clip-slide-${Date.now().toString(36)}-${shortId()}`;
-      const newClip: Clip = {
-        id: clipId,
-        layerId,
-        position: round3(op.startSec),
-        start: 0,
-        end: dur,
-        kind: "animation",
-        payload: {
-          shotId: `shot-slide-${shortId()}`,
-          stage: "anchor",
-          look: "n1",
-          move: "cut",
-          drift: false,
-          zoom: 1,
-          visualDirection: op.visualDirection || "Slide graphic",
-          blocks: [],
-          ...(op.sceneSpec ? { sceneSpec: op.sceneSpec } : {}),
-        } as any,
         opacity: 1,
         volume: 1,
       };
@@ -412,19 +418,21 @@ function applySingleOp(
     }
 
     case "trim_range": {
-      if (op.toSec <= op.fromSec) {
-        throw new Error(`Invalid trim_range: fromSec=${op.fromSec} >= toSec=${op.toSec}`);
-      }
-      working = cutAndRippleSpan(working, op.fromSec, op.toSec);
+      const [from, to] = [op.fromSec, op.toSec].map((sec) => outOfWords(working, context, sec, warnings));
+      if (to <= from) throw new Error(`There is nothing between the words from ${op.fromSec} s to ${op.toSec} s that could be cut.`);
+      working = cutAndRippleSpan(working, from, to);
       break;
     }
 
     case "split_at": {
-      if (op.clipId) {
-        working = splitLayerClipAtTime(working, op.clipId, op.atSec).film;
-      } else {
-        working = splitAllClipsCrossingTime(working, op.atSec);
-      }
+      const target = working.clips.find((clip) => clip.id === op.clipId);
+      const at = !target || isVoiceClip(target) ? outOfWords(working, context, op.atSec, warnings) : op.atSec;
+      working = op.clipId ? splitLayerClipAtTime(working, op.clipId, at).film : splitAllClipsCrossingTime(working, at);
+      break;
+    }
+
+    case "hold_picture": {
+      working = holdPicture(working, context?.recording, op.atSec, op.seconds);
       break;
     }
 
@@ -442,17 +450,7 @@ function applySingleOp(
         ]);
         const updatedClips: Clip[] = working.clips.map((c) => {
           if (baseLayerIds.has(c.layerId)) {
-            const currentDur = c.end - c.start;
-            const newEnd = round3(c.start + currentDur / op.factor);
-            return {
-              ...c,
-              position: round3(c.position / op.factor),
-              end: newEnd,
-              payload: {
-                ...(c.payload as Record<string, unknown>),
-                speed: op.factor,
-              } as any,
-            };
+            return { ...retimeClip(c, op.factor), position: round3(c.position / op.factor) };
           }
           return c;
         });
@@ -464,32 +462,13 @@ function applySingleOp(
         const clipIdx = working.clips.findIndex((c) => c.id === op.clipId);
         if (clipIdx === -1) throw new Error(`Clip "${op.clipId}" not found for set_clip_speed`);
         const target = working.clips[clipIdx];
-        const currentDur = target.end - target.start;
-        const newEnd = round3(target.start + currentDur / op.factor);
         const updatedClips: Clip[] = [...working.clips];
-        updatedClips[clipIdx] = {
-          ...target,
-          end: newEnd,
-          payload: {
-            ...(target.payload as Record<string, unknown>),
-            speed: op.factor,
-          } as any,
-        };
+        updatedClips[clipIdx] = retimeClip(target, op.factor);
         const anchors: number[] = [clipIdx];
         if (target.linkedClipId) {
           const partnerIdx = working.clips.findIndex((c) => c.id === target.linkedClipId);
           if (partnerIdx !== -1) {
-            const partner = working.clips[partnerIdx];
-            const partnerDur = partner.end - partner.start;
-            const partnerNewEnd = round3(partner.start + partnerDur / op.factor);
-            updatedClips[partnerIdx] = {
-              ...partner,
-              end: partnerNewEnd,
-              payload: {
-                ...(partner.payload as Record<string, unknown>),
-                speed: op.factor,
-              } as any,
-            };
+            updatedClips[partnerIdx] = retimeClip(working.clips[partnerIdx], op.factor);
             anchors.push(partnerIdx);
           }
         }
@@ -545,8 +524,18 @@ function applySingleOp(
       break;
     }
 
+    case "set_caption_size": {
+      working = { ...working, captionSize: op.size };
+      break;
+    }
+
+    case "set_title": {
+      working = { ...working, title: op.title };
+      break;
+    }
+
     case "set_accent": {
-      working = { ...working, accent: op.hex };
+      working = withAccent(working, op.hex);
       break;
     }
 
@@ -634,7 +623,7 @@ export function applyEditProgram(
       applied.push(op);
       warnings.push(...result.warnings);
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = errorMessage(err);
       rejected.push({ op, reason: errorMsg });
 
       recordTraceStep({

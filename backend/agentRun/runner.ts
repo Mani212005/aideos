@@ -7,7 +7,7 @@
  * tool calls and refused requests) goes to the trace bus and the activity the Agent sheet shows.
  * Inputs and outputs: the agent choice (kept in .aideos/agent.json) and tasks from the dispatcher -> agent runs, task queue
  * transitions (which the task queue reports on the trace bus), trace steps, and the status the Agent sheet shows.
- * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, editor/vite.config.ts,
+ * Used by: backend/agentBridge/dispatcher.ts, backend/agentRun/mcpRoute.ts, backend/studioChat/chat.ts, backend/server/studioServer.ts, backend/server/routes/agent.ts,
  * backend/agentRun/agentRun.test.ts.
  */
 
@@ -19,15 +19,13 @@ import os from "node:os";
 import path from "node:path";
 import { taskQueue } from "../agentBridge/taskQueue";
 import { traceBus, type TraceStatus } from "../agentBridge/traceBus";
-import { acpDriver } from "./acpDriver";
-import { claudeChatDriver } from "./claudeChatDriver";
 import { connectionManager } from "./connections";
 import type { AgentAlternative, AgentDecision, SeatedMaker } from "./connectionTypes";
-import { removeStaleAgyServerOnce } from "./agyMigration";
-import { installedAgents, isRunAgent, runFailureHint, RUN_AGENT_LABEL, type RunAgent } from "./agents";
-import type { AgentDriver, RunEvent, RunStop } from "./driver";
-import { acpLaunchFor } from "./launchTable";
-import { oneShotDriver } from "./oneShotDriver";
+import { installedAgents, isRunAgent, RUN_AGENT_LABEL, type RunAgent } from "./agents";
+import type { RunEvent } from "./driver";
+import type { RunActivity, RunResult, RunnerStatus, RunStop } from "./connectionTypes";
+import { takeProgramSlot, WAITING_FOR_PLACE } from "./programSlots";
+import { runSeat } from "./seatRun";
 
 /** Longest a single task may run before it is stopped. */
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
@@ -36,6 +34,8 @@ const CANCEL_WAIT_MS = 10 * 1000;
 /** Longest an ACP agent may stay silent before it is treated as dead. */
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const KILL_GRACE_MS = 5000;
+/** The limits every agent of the Studio has, whoever starts it. */
+export const RUN_LIMITS = { timeoutMs: RUN_TIMEOUT_MS, killGraceMs: KILL_GRACE_MS, cancelWaitMs: CANCEL_WAIT_MS, idleTimeoutMs: IDLE_TIMEOUT_MS };
 const ACTIVITY_KEEP = 60;
 const CONFINED_EVENT_TYPES: ReadonlySet<string> = new Set(["design_film", "studio_chat", "reel_cut"]);
 /** How many characters of the agent's own words one trace step keeps. */
@@ -60,47 +60,6 @@ export interface RunConversation {
   onEvent(event: RunEvent): void;
   /** Called once with how it ended, also when it never started; `answer` is everything the agent said last. */
   end(result: RunResult, answer: string): void;
-}
-
-/** How a run ended. */
-export interface RunResult {
-  taskId: string;
-  ok: boolean;
-  /** The process exit code; null when it never started or was stopped by a signal. */
-  exitCode: number | null;
-  /** The last lines the agent said or printed. */
-  summary: string;
-  /** Why the run ended, when the driver knows. */
-  stop?: RunStop;
-  /** What to do about a model or login failure, when the output shows one. */
-  hint?: string;
-  /** Ticked and connected makers that could take this task when the chosen/pinned one cannot. */
-  alternatives?: AgentAlternative[];
-  cancelled?: boolean;
-  endedAt: string;
-}
-
-/** One line of what the agent did, from its real tool calls and its start and end. */
-export interface RunActivity {
-  seq: number;
-  at: string;
-  text: string;
-}
-
-/** What the Agent sheet shows. */
-export interface RunnerStatus {
-  installed: RunAgent[];
-  agent?: RunAgent;
-  agentLabel?: string;
-  model?: string;
-  effort?: string;
-  /** Who answers in the film chat; also set when nobody was chosen and the chat's default is installed. */
-  chatAgent?: RunAgent;
-  chatAgentLabel?: string;
-  running?: { taskId: string; eventType: string; filmId: string; startedAt: string };
-  queued: number;
-  lastResult?: RunResult;
-  activity: RunActivity[];
 }
 
 /** The persisted choice. */
@@ -142,6 +101,7 @@ function studioHost(address: string): string {
 // The task being run, the signal that stops its agent and whether the owner cancelled it.
 interface Running {
   task: RunTask;
+  agent: RunAgent;
   startedAt: string;
   abort: AbortController;
   cancelled: boolean;
@@ -288,9 +248,9 @@ export class AgentRunner {
     return {
       installed: this.installed(),
       ...(c ? { agent: c.agent, agentLabel: RUN_AGENT_LABEL[c.agent], ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } : {}),
-      ...(chat ? { chatAgent: chat.agent, chatAgentLabel: RUN_AGENT_LABEL[chat.agent] } : {}),
+      ...(chat ? { chatAgent: chat.agent } : {}),
       ...(this.current
-        ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt } }
+        ? { running: { taskId: this.current.task.id, eventType: this.current.task.eventType, filmId: this.current.task.filmId, startedAt: this.current.startedAt, agentLabel: RUN_AGENT_LABEL[this.current.agent] } }
         : {}),
       // A task still waits while it is decided who takes it.
       queued: this.queue.length + (this.decidingTask ? 1 : 0),
@@ -408,10 +368,9 @@ export class AgentRunner {
       return this.pump();
     }
     const startedAt = new Date().toISOString();
-    const current: Running = { task, startedAt, abort: new AbortController(), cancelled: false };
+    const current: Running = { task, agent: choice.agent, startedAt, abort: new AbortController(), cancelled: false };
     this.current = current;
     const chat = task.conversation;
-    const driver: AgentDriver = acpLaunchFor(choice.agent) ? acpDriver : chat && choice.agent === "claude" ? claudeChatDriver : oneShotDriver;
     const trace = this.traceFor(task);
     let scratch: string | undefined;
     let result: RunResult;
@@ -425,43 +384,33 @@ export class AgentRunner {
       current.workDir = begun?.folder ?? scratch;
       // A chat may touch only the film it is about; the endpoint holds the agent to it.
       const mcpUrl = begun ? `${this.mcpUrl()!}?film=${encodeURIComponent(task.filmId)}` : this.mcpUrl()!;
-      if (choice.agent === "agy") {
-        const note = await removeStaleAgyServerOnce(this.env, path.join(path.dirname(this.file), "agy-global-mcp-cleaned"));
-        if (note) this.record(note);
-      }
-      const claudeAuthMode = choice.agent === "claude" ? connectionManager().claudeAuthMode() : undefined;
-      const ran = current.cancelled
-        ? { ok: false, stop: "cancelled" as const, exitCode: null, output: "", hint: undefined }
-        : await driver.run(
-            { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(claudeAuthMode ? { claudeAuthMode } : {}), ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs },
-            chat
-              ? (event) => {
-                  trace.onEvent(event);
-                  chat.onEvent(event);
-                }
-              : trace.onEvent,
-            current.abort.signal,
-          );
+      // Tells the trace, and the chat when the task is one of its messages.
+      const hear = (event: RunEvent): void => {
+        trace.onEvent(event);
+        chat?.onEvent(event);
+      };
+      // With the team at work the task may have to wait here for one of its agents to end; what the owner writes themselves goes first.
+      const freeSlot = await takeProgramSlot(current.abort.signal, { first: Boolean(chat), onWait: () => hear({ type: "note", text: WAITING_FOR_PLACE }) });
+      const ran = await runSeat(
+        { agent: choice.agent, prompt: begun?.prompt ?? task.prompt, mcpUrl, scratch: begun?.folder ?? scratch!, onWorkDir: (dir) => { if (this.current === current) current.workDir = dir; }, model: choice.model, effort: choice.effort, ...(begun ? { conversation: { session: begun.session } } : {}), env: this.env, timeoutMs: this.timeoutMs, killGraceMs: this.killGraceMs, cancelWaitMs: this.cancelWaitMs, idleTimeoutMs: this.idleTimeoutMs, agyMarkerFile: path.join(path.dirname(this.file), "agy-global-mcp-cleaned") },
+        hear,
+        (note) => this.record(note),
+        current.abort.signal,
+      ).finally(freeSlot);
       trace.finish(ran.stop);
-      const cancelled = current.cancelled;
-      const ok = ran.ok && !cancelled;
-      if (!cancelled) {
-        if (ok) connectionManager().recordRunSuccess(choice.agent);
-        else connectionManager().recordRunFailure(choice.agent, ran.stop, ran.errorText ?? "");
-      }
-      const blocked = ok || cancelled ? undefined : connectionManager().blockedNow(choice.agent);
-      const hint = ok || cancelled ? null : (ran.hint ?? (blocked?.state === "allowance_empty" ? blocked.message : runFailureHint(choice.agent, ran.output, choice.model)));
+      const { ok, cancelled } = ran;
       answer = ran.output.trim();
       const lines = ran.output.trim().split("\n").slice(-8).join("\n");
       result = {
         taskId: task.id,
         ok,
         exitCode: ran.exitCode,
-        stop: cancelled ? "cancelled" : ran.stop,
+        stop: ran.stop,
         summary: cancelled ? "cancelled in the studio" : lines || (ok ? "done" : ran.exitCode === null ? `stopped (${ran.stop})` : `exited with code ${ran.exitCode}`),
-        ...(hint ? { hint } : {}),
+        ...(ran.hint ? { hint: ran.hint } : {}),
+        ...(ran.sessionLost ? { sessionLost: true } : {}),
         ...(cancelled ? { cancelled: true } : {}),
-        ...(blocked ? { alternatives: blocked.alternatives } : {}),
+        ...(ran.alternatives ? { alternatives: ran.alternatives } : {}),
         endedAt: new Date().toISOString(),
       };
     } catch (err) {
@@ -492,7 +441,7 @@ export class AgentRunner {
       const text = said.trim();
       said = "";
       if (!text) return;
-      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done", metadata: { taskId: task.id } });
+      traceBus.recordStep({ ...base, id: `agent-${task.id}-say-${++sayCount}`, title: "Agent message", description: text.slice(0, TRACE_TEXT_KEEP), status: "done" });
     };
     return {
       onEvent: (event) => {
@@ -500,12 +449,12 @@ export class AgentRunner {
           said += event.text;
         } else if (event.type === "tool") {
           flush();
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status), metadata: { taskId: task.id, toolCallId: event.id } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-tool-${event.id}`, title: event.title.slice(0, 160), status: traceStatusOf(event.status) });
         } else if (event.type === "blocked") {
           flush();
           const title = event.title.slice(0, 160);
           this.record(`refused: ${title}`);
-          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed", metadata: { taskId: task.id, refused: true } });
+          traceBus.recordStep({ ...base, id: `agent-${task.id}-refused-${++sayCount}`, title: `Refused: ${title}`, description: "The studio lets this agent use only its own aideos tools.", status: "failed" });
         } else if (event.type === "note") {
           this.record(event.text);
         }

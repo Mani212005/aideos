@@ -14,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 import { getVideosDir } from "../videoPackageLoader";
 import type { ReviewReport } from "../review/types";
-import { recordFrameCheck, runRound, type RoundDeps } from "../allCheck/round";
+import { recordFrameCheck, recordRoundAcceptance, runRound, type RoundDeps } from "../allCheck/round";
 import { allCheckDir, type AllCheckConfig } from "../allCheck/types";
 import { encodeWav } from "../pcm";
 import { buildDesign } from "../designSpec/build";
@@ -223,12 +223,12 @@ test("store: film.json written by the tools is clean, an edit by hand is flagged
 });
 
 // Stub round dependencies: renders fixed bytes, returns the given measured result.
-function stubRound(over: { measuredOk?: boolean; video?: string } = {}): RoundDeps {
+function stubRound(over: { measuredOk?: boolean } = {}): RoundDeps {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acceptance-render-"));
   return {
     render: async (slug, format) => {
       const file = path.join(tmp, `${slug}-${format}.mp4`);
-      fs.writeFileSync(file, over.video ?? `video-${format}`);
+      fs.writeFileSync(file, `video-${format}`);
       return file;
     },
     measure: async (req) => {
@@ -262,7 +262,7 @@ function makeRunPackage(slug: string): string {
   return dir;
 }
 
-test("all-check: a passing round is accepted only after the frame check, even when not judged, and a film edit afterwards makes it stale", async () => {
+test("all-check: a passing round is accepted only after the frame check, even when not judged, and replaying the round withdraws the approval but keeps the measured evidence", async () => {
   const slug = "acc-round";
   const dir = makeRunPackage(slug);
   try {
@@ -277,10 +277,13 @@ test("all-check: a passing round is accepted only after the frame check, even wh
     assert.equal(accepted.filmHash, filmHash, "the approval is keyed to the exact film bytes");
     assert.equal(accepted.mp4Hash, hashFileOrNull(long.videoPath));
 
-    // Replaying the same round record leaves the acceptance record idempotent.
-    const { recordRoundAcceptance } = await import("../allCheck/round");
+    // Replaying the round records a new measurement, which asks for a new look: the approval is withdrawn and the measured evidence stays.
     recordRoundAcceptance(slug, long);
-    assert.equal(readRecord(dir, "long").mp4Hash, hashFileOrNull(long.videoPath));
+    const replayed = readRecord(dir, "long");
+    assert.deepEqual({ state: replayed.state, approved: replayed.approved }, { state: "measured-passed", approved: false });
+    assert.equal(replayed.measured?.passed, true);
+    assert.equal(replayed.mp4Hash, hashFileOrNull(long.videoPath));
+    assert.equal(replayed.filmHash, filmHash);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(allCheckDir(slug), { recursive: true, force: true });

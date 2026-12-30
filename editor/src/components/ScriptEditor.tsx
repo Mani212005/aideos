@@ -3,12 +3,12 @@
  * paragraph, with the agent's visual and on-screen notes as collapsible notes beside each paragraph (the
  * [VISUAL]/[NARRATION]/[ON SCREEN] tags stay internal). It also lists every narration change made by the user or
  * the agent, shows which lines still need recording, triggers per-line voiceover synthesis via
- * /api/generate-voiceover, builds scenes via /api/parse-script-scenes, and prompts the agent via /api/prompt-agent.
- * Inputs and outputs: film manifest and update/navigation callbacks -> story editor UI, saved tagged script via /api/scripts/:id, voiceover playback, and agent prompts.
+ * /api/generate-voiceover and builds scenes via /api/parse-script-scenes.
+ * Inputs and outputs: film manifest and update/navigation callbacks -> story editor UI, saved tagged script via /api/scripts/:id, and voiceover playback.
  * Used by: editor/src/screens/ScriptStage.tsx.
  */
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState } from "react";
 import {
   FileEdit,
   Mic,
@@ -23,25 +23,19 @@ import {
   Pause,
   Plus,
   Trash2,
-  Bot,
-  Copy,
-  Check,
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   History,
   StickyNote,
 } from "lucide-react";
 import type { Film } from "../../../src/dl/schema";
-import { Badge, Button, Skeleton, SkeletonRows } from "./ui";
-import { usePaneDelivery, type PaneDeliveryView } from "../state/paneDelivery";
-import { autoPromptBadge, createSingleFlight } from "../state/autoPromptState";
-import { generateAgentPrompt } from "../../../backend/scriptIntake";
+import { Button, Skeleton, SkeletonRows } from "./ui";
 import { useStudioReadOnly } from "../state/studioAccess";
-import { useFilmSave } from "../state/FilmSaveContext";
-import { readStory } from "../state/readStory";
-import { readResponseJson } from "../state/readResponseJson";
-import { narrationLines, scriptToStory, storyToScript } from "../../../backend/storyScript";
+import { useScriptLoading } from "../state/useScriptLoading";
+import { useScriptPlayback } from "../state/useScriptPlayback";
+import { useScriptSaving } from "../state/useScriptSaving";
+import { useScriptVoice } from "../state/useScriptVoice";
+import { REBUILD_QUESTION } from "../../../backend/scriptToFilm";
 import type { StoryParagraph, StorySection } from "../../../backend/storyScript";
 import { formatTimecode } from "../utils/time";
 import { editWritten, spokenPairs, stripSpokenMarkup } from "../../../src/dl/spokenMarkup";
@@ -50,152 +44,10 @@ interface ScriptEditorProps {
   film: Film;
   onUpdateFilm: (film: Film) => void;
   onNavigateToVideo?: () => void;
-}
-
-const DEFAULT_VOICE_ID = "vcd-my-voice";
-
-const VOICES = [
-  // OWNER CLONED VOICE (LOCAL VCD SERVICE)
-  {
-    id: "vcd-my-voice",
-    name: "My voice",
-    provider: "My Cloned Voice",
-  },
-  {
-    id: "vcd-my-voice-hi",
-    name: "My voice (Hindi / Hinglish)",
-    provider: "My Cloned Voice",
-  },
-
-  // KOKORO LOCAL NEURAL VOICES (ONNX)
-  {
-    id: "kokoro-am_adam",
-    name: "Kokoro: Adam (Crisp Explainer - Male)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-af_heart",
-    name: "Kokoro: Heart (Default Narrative - Female)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-af_bella",
-    name: "Kokoro: Bella (Warm Narrative - Female)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-af_sarah",
-    name: "Kokoro: Sarah (Clear Professional - Female)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-am_michael",
-    name: "Kokoro: Michael (Deep Narrative - Male)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-af_nicole",
-    name: "Kokoro: Nicole (Dynamic Tech - Female)",
-    provider: "Kokoro Neural",
-  },
-  {
-    id: "kokoro-am_echo",
-    name: "Kokoro: Echo (Cinematic - Male)",
-    provider: "Kokoro Neural",
-  },
-
-  // DEEPGRAM AURA NEURAL VOICES
-  {
-    id: "aura-helios-en",
-    name: "Deepgram: Helios (Tech Lead - Male)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-asteria-en",
-    name: "Deepgram: Asteria (Clear Narrative - Female)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-luna-en",
-    name: "Deepgram: Luna (Warm Explainer - Female)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-orion-en",
-    name: "Deepgram: Orion (Deep Narrative - Male)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-arcas-en",
-    name: "Deepgram: Arcas (Calm Technical - Male)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-angus-en",
-    name: "Deepgram: Angus (Dynamic Fast - Male)",
-    provider: "Deepgram Aura",
-  },
-  {
-    id: "aura-athena-en",
-    name: "Deepgram: Athena (Polished Corporate - Female)",
-    provider: "Deepgram Aura",
-  },
-
-  // MACOS SYSTEM VOICES
-  {
-    id: "macos-daniel",
-    name: "macOS: Daniel (UK English Male)",
-    provider: "macOS System",
-  },
-  {
-    id: "macos-samantha",
-    name: "macOS: Samantha (US English Female)",
-    provider: "macOS System",
-  },
-  {
-    id: "macos-alex",
-    name: "macOS: Alex (US Classic Male)",
-    provider: "macOS System",
-  },
-  {
-    id: "macos-eddy",
-    name: "macOS: Eddy (UK English Male)",
-    provider: "macOS System",
-  },
-  {
-    id: "macos-flo",
-    name: "macOS: Flo (UK English Female)",
-    provider: "macOS System",
-  },
-];
-
-/** One entry of the narration change list, as the server returns it. */
-interface NarrationEntry {
-  id: number;
-  at: string;
-  source: "user" | "agent";
-  kind: "added" | "edited" | "removed";
-  before?: string;
-  after?: string;
-}
-
-/** Availability summary for the local vcd cloned-voice service. */
-interface VoiceServiceStatus {
-  available: boolean;
-  url: string;
-  voiceId: string | null;
-  voiceName: string | null;
-  message: string | null;
-}
-
-/** The server's view of the narration: the change list plus which lines already have a recording. */
-interface NarrationState {
-  revision: string;
-  entries: NarrationEntry[];
-  /** `recorded`: the chosen voice has this line stored. `heard`: the film says it now, in whichever voice. */
-  lines: Array<{ text: string; recorded: boolean; heard: boolean }>;
-  projectVoice?: string | null;
-  voiceService?: VoiceServiceStatus | null;
+  /** Who would design the scenes; null when nobody is connected. */
+  designer: string | null;
+  /** Opens the chat with the request ready to send. */
+  onAskForDesign: () => void;
 }
 
 /** True when a section's title is just the opening words of its first paragraph, so it need not be shown twice. */
@@ -300,587 +152,30 @@ function StoryParagraphRow({
   );
 }
 
-/**
- * Story-first Script & Narration Editor component with scene building, agent prompting, and server-backed voiceover synthesis.
- */
 export function ScriptEditor({
   film,
   onUpdateFilm,
   onNavigateToVideo,
+  designer,
+  onAskForDesign,
 }: ScriptEditorProps) {
   const readOnly = useStudioReadOnly();
-  const saveFilm = useFilmSave();
-  // The story is the editable model; the tagged script is derived from it only when saving or recording,
-  // so typing never round-trips through the parser (which would trim a trailing space as it is typed).
-  const [story, setStory] = useState<StorySection[]>([]);
-  const [dirty, setDirty] = useState<boolean>(false);
-  const [narration, setNarration] = useState<NarrationState | null>(null);
-  const [diskChanged, setDiskChanged] = useState<boolean>(false);
-  const [pasteText, setPasteText] = useState<string>("");
-  const script = useMemo(() => storyToScript(story), [story]);
-  const [loadError, setLoadError] = useState("");
-  const [loading, setLoading] = useState<boolean>(true);
-  const [saving, setSaving] = useState<boolean>(false);
-  const [generating, setGenerating] = useState<boolean>(false);
-  const [buildingScenes, setBuildingScenes] = useState<boolean>(false);
-  const [selectedVoice, setSelectedVoice] = useState<string>(film.voiceover?.voice || DEFAULT_VOICE_ID);
-  const userPickedVoiceRef = useRef<boolean>(false);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<{
-    type: "success" | "error" | "info";
-    text: string;
-  } | null>(null);
-  /** Why the server asks first: the film is spoken by the owner's own recording. */
-  const [askToReplace, setAskToReplace] = useState<string | null>(null);
-
-  // Agent Directing Directive & Prompt state
-  const [agentDirective, setAgentDirective] = useState<{
-    prompt: string;
-    taskFile?: string;
-    shotCount?: number;
-    durationSec?: number;
-  } | null>(null);
-  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
-  const [promptingAgent, setPromptingAgent] = useState<boolean>(false);
-  const [lastDispatchResult, setLastDispatchResult] = useState<{
-    channel: string;
-    message: string;
-    session?: string;
-    pane?: PaneDeliveryView;
-    /** True when the server reused a task that was already queued instead of creating another. */
-    duplicate?: boolean;
-  } | null>(null);
-  const paneDelivery = usePaneDelivery(lastDispatchResult?.pane);
-  // Held outside render state: a second click in the same tick still sees the first request in flight.
-  const [autoPromptFlight] = useState(createSingleFlight);
-  const autoPromptBadgeView = lastDispatchResult ? autoPromptBadge(lastDispatchResult.duplicate, paneDelivery) : null;
-
-  const copyToClipboard = (text: string) => {
-    if (typeof navigator !== "undefined" && navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text);
-      setCopiedPrompt(true);
-      setTimeout(() => setCopiedPrompt(false), 3000);
-    }
-  };
-
-  const handlePromptAgentDirectly = (customInstruction?: string) =>
-    autoPromptFlight.run(() => promptAgentOnce(customInstruction));
-
-  const promptAgentOnce = async (customInstruction?: string) => {
-    setPromptingAgent(true);
-    setStatusMsg({
-      type: "info",
-      text: "⚡ Auto-prompter is transmitting directing instructions to your terminal coding agent...",
-    });
-
-    try {
-      const res = await fetch("/api/prompt-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filmId: film.id,
-          filmTitle: film.title,
-          event: customInstruction ? "custom_directive" : "auto_build_scenes",
-          customInstruction,
-          script,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to prompt agent");
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-        setStatusMsg({
-          type: "success",
-          text: data.dispatch.duplicate
-            ? "⚡ Auto-prompter already has this task: it was not queued twice, see the AUTO-PROMPTER bar above"
-            : data.dispatch.pane
-              ? "⚡ Auto-prompter has the task: its progress shows in the AUTO-PROMPTER bar above"
-              : `⚡ ${data.dispatch.message || "Auto-prompted active coding agent in terminal!"}`,
-        });
-      }
-    } catch (err: any) {
-      setStatusMsg({
-        type: "error",
-        text: `Auto-prompter error: ${err.message}`,
-      });
-    } finally {
-      setPromptingAgent(false);
-    }
-  };
-
-  // Audio player state
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
-  const voiceSec = duration || film.voiceover?.durationSec || 0;
-  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
-
-  // Keep the latest film available to the film-switch effect without forcing it to re-run on every edit
-  const filmRef = useRef(film);
-  useEffect(() => {
-    filmRef.current = film;
-  }, [film]);
-
-  // Load existing script and audio on mount or when active film changes
-  useEffect(() => {
-    let isMounted = true;
-    setLoading(true);
-    setLoadError("");
-    setStory([]);
-    const currentFilm = filmRef.current;
-    userPickedVoiceRef.current = false;
-    setSelectedVoice(currentFilm.voiceover?.voice || DEFAULT_VOICE_ID);
-    setDiskChanged(false);
-    fetch(`/api/scripts/${film.id}`)
-      .then(readStory)
-      .then((sections) => {
-        if (!isMounted) return;
-        setStory(sections);
-        setDirty(false);
-        setLoading(false);
-      })
-      .catch((error) => {
-        if (!isMounted) return;
-        setLoadError(error instanceof Error ? error.message : String(error));
-        setLoading(false);
-      });
-
-    // Check if voiceover audio already exists on disk
-    const existingAudio =
-      currentFilm.voiceover?.src || `videos/${film.id}/voiceover.wav`;
-    fetch(existingAudio, { method: "HEAD" })
-      .then((res) => {
-        // The dev server answers an unknown path with the app page, so only an audio response counts as a recording.
-        if (isMounted && res.ok && (res.headers.get("content-type") ?? "").startsWith("audio")) {
-          setAudioUrl(`${existingAudio}?t=${Date.now()}`);
-        }
-      })
-      .catch((error) => {
-        if (isMounted) console.warn("[Studio] Could not check the existing voiceover", error);
-      });
-
-    const audio = audioRef.current;
-    return () => {
-      isMounted = false;
-      if (audio) {
-        audio.pause();
-        audio.currentTime = 0;
-      }
-    };
-  }, [film.id]);
-
-  // Narration lines, in order: exactly what the voiceover will speak.
-  const spokenBlocks = narrationLines(script);
-  const spokenWords = stripSpokenMarkup(spokenBlocks.join(" ")).split(/\s+/).filter(Boolean);
-  const paragraphCount = story.reduce((sum, section) => sum + section.paragraphs.length, 0);
-  const unrecordedCount = narration ? narration.lines.filter((line) => !line.recorded).length : 0;
-  // What the voiceover would actually say for each paragraph (quotes and markup removed), to tell whether it is recorded.
-  const spokenByParagraph = useMemo(
-    () =>
-      new Map(
-        story.flatMap((section) =>
-          section.paragraphs.map((p): [string, string] => [
-            p.id,
-            narrationLines(storyToScript([{ id: "p", title: "p", paragraphs: [{ ...p, visual: [], onScreen: [] }] }]))[0] ?? "",
-          ]),
-        ),
-      ),
-    [story],
-  );
-  const silentCount = narration ? narration.lines.filter((line) => !line.recorded && !line.heard).length : 0;
-  const recordedLines = new Set(narration ? narration.lines.filter((line) => line.recorded || line.heard).map((line) => line.text) : []);
-
-  const revisionRef = useRef<string>("");
-  const dirtyRef = useRef<boolean>(false);
-  useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
-
-  const refreshErrorRef = useRef<NonNullable<typeof statusMsg> | null>(null);
-  const statusMsgRef = useRef(statusMsg);
-  useEffect(() => {
-    statusMsgRef.current = statusMsg;
-  }, [statusMsg]);
-
-  /**
-   * Fetches the narration change list and recording status. A script that changed on disk behind the
-   * editor's back (the agent wrote it) reloads into the story when nothing here is unsaved, and is
-   * flagged otherwise.
-   */
-  const syncNarration = async (adopt: boolean) => {
-    const res = await fetch(`/api/narration/${film.id}?voice=${encodeURIComponent(selectedVoice)}`);
-    if (res.status === 404) return;
-    const data = (await readResponseJson(res)) as (NarrationState & { ok?: boolean; error?: string }) | null;
-    if (!res.ok || !data) throw new Error(data?.error || `Narration request failed (${res.status})`);
-    setNarration(data);
-    if (
-      !userPickedVoiceRef.current &&
-      !filmRef.current.voiceover?.voice &&
-      data.projectVoice &&
-      data.projectVoice !== selectedVoice
-    ) {
-      setSelectedVoice(data.projectVoice);
-    }
-    if (adopt || !revisionRef.current) {
-      revisionRef.current = data.revision;
-      return;
-    }
-    if (data.revision !== revisionRef.current) {
-      if (dirtyRef.current) {
-        setDiskChanged(true);
-      } else {
-        const scriptRes = await fetch(`/api/scripts/${film.id}`);
-        const sections = await readStory(scriptRes);
-        if (filmRef.current.id !== film.id) return;
-        if (dirtyRef.current) {
-          setDiskChanged(true);
-          return;
-        }
-        setStory(sections);
-        setLoadError("");
-        revisionRef.current = data.revision;
-        setDiskChanged(false);
-      }
-    }
-  };
-
-  /** Runs one narration sync, reporting a failing streak once and clearing that report when a sync succeeds. */
-  const refreshNarration = async (adopt = false) => {
-    try {
-      await syncNarration(adopt);
-    } catch (error) {
-      if (refreshErrorRef.current || statusMsgRef.current) return;
-      const message = { type: "error" as const, text: `Could not refresh narration. ${error instanceof Error ? error.message : String(error)}` };
-      refreshErrorRef.current = message;
-      setStatusMsg((current) => current ?? message);
-      return;
-    }
-    const shown = refreshErrorRef.current;
-    if (!shown) return;
-    refreshErrorRef.current = null;
-    setStatusMsg((current) => (current === shown ? null : current));
-  };
-
-  // Load the change list when the project or voice changes, and keep it fresh while the stage is open.
-  useEffect(() => {
-    revisionRef.current = "";
-    void refreshNarration();
-    const timer = setInterval(() => void refreshNarration(), 4000);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [film.id, selectedVoice]);
-
-  /** Replaces the story's edited paragraph and marks the script as having unsaved edits. */
-  const updateParagraph = (sectionIdx: number, paraIdx: number, patch: Partial<StoryParagraph>) => {
-    setStory((current) =>
-      current.map((section, si) =>
-        si !== sectionIdx ? section : { ...section, paragraphs: section.paragraphs.map((p, pi) => (pi === paraIdx ? { ...p, ...patch } : p)) },
-      ),
-    );
-    setDirty(true);
-  };
-
-  /** Adds an empty paragraph below the given one (or a first section when the story is empty). */
-  const addParagraphBelow = (sectionIdx: number, paraIdx: number) => {
-    setStory((current) => {
-      if (current.length === 0) {
-        return [{ id: "part-1", title: "Part 1", paragraphs: [{ id: "part-1-1", narration: "", visual: [], onScreen: [] }] }];
-      }
-      return current.map((section, si) => {
-        if (si !== sectionIdx) return section;
-        const next = [...section.paragraphs];
-        next.splice(paraIdx + 1, 0, { id: `${section.id}-new-${Date.now()}`, narration: "", visual: [], onScreen: [] });
-        return { ...section, paragraphs: next };
-      });
-    });
-    setDirty(true);
-  };
-
-  /** Removes a paragraph, and its section when it was the last one in it. */
-  const removeParagraph = (sectionIdx: number, paraIdx: number) => {
-    setStory((current) =>
-      current
-        .map((section, si) => (si !== sectionIdx ? section : { ...section, paragraphs: section.paragraphs.filter((_, pi) => pi !== paraIdx) }))
-        .filter((section) => section.paragraphs.length > 0),
-    );
-    setDirty(true);
-  };
-
-  /** Turns pasted text (a plain story or an already tagged script) into story paragraphs. */
-  const addPastedStory = () => {
-    const pasted = scriptToStory(pasteText);
-    if (pasted.length === 0) return;
-    setStory((current) => [...current, ...pasted]);
-    setPasteText("");
-    setDirty(true);
-  };
-
-  /** Reloads the story from disk, discarding unsaved edits. */
-  const reloadFromDisk = async () => {
-    if (loadError) setLoading(true);
-    try {
-      const sections = await readStory(await fetch(`/api/scripts/${film.id}`));
-      if (filmRef.current.id !== film.id) return;
-      setStory(sections);
-      setLoadError("");
-      setDirty(false);
-      setDiskChanged(false);
-      await refreshNarration(true);
-    } catch (error) {
-      if (filmRef.current.id !== film.id) return;
-      const text = error instanceof Error ? error.message : String(error);
-      if (loadError) setLoadError(text);
-      else setStatusMsg({ type: "error", text });
-    } finally {
-      if (loadError && filmRef.current.id === film.id) setLoading(false);
-    }
-  };
-
-  /**
-   * Saves the current script text to disk as videos/<projectId>/script.md.
-   */
-  const handleSaveScript = async () => {
-    setSaving(true);
-    setStatusMsg({ type: "info", text: "Saving screenplay script to disk..." });
-    try {
-      const res = await fetch(`/api/scripts/${film.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ script }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save script");
-      setDirty(false);
-      setDiskChanged(false);
-      await refreshNarration(true);
-      setStatusMsg({ type: "success", text: `Script saved to ${data.file}` });
-      setTimeout(() => setStatusMsg(null), 3500);
-    } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Error: ${err.message}` });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /**
-   * Parses director timestamps, on-screen text, and visual directions into film shots.
-   */
-  const handleAutoBuildScenes = async () => {
-    if (!script.trim()) {
-      setStatusMsg({
-        type: "error",
-        text: "Please enter a script before building scenes.",
-      });
-      return;
-    }
-    setBuildingScenes(true);
-    setStatusMsg({
-      type: "info",
-      text: "Parsing screenplay into video scenes, visual metaphors, and canvas nodes...",
-    });
-    try {
-      const res = await fetch("/api/parse-script-scenes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script,
-          filmTitle: film.title,
-          targetDurationSec: film.voiceover?.durationSec,
-          projectId: film.id,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to parse scenes");
-
-      if (!data.shots || data.shots.length === 0) {
-        setStatusMsg({
-          type: "error",
-          text: "No video scenes were generated from the script. Please check your script content.",
-        });
-        return;
-      }
-
-      const updatedFilm: Film = {
-        ...film,
-        canvas: {
-          nodes: data.nodes.length > 0 ? data.nodes : film.canvas.nodes,
-          edges: data.edges.length > 0 ? data.edges : film.canvas.edges,
-        },
-        shots: data.shots,
-      };
-
-      onUpdateFilm(updatedFilm);
-
-      const saved = await saveFilm(updatedFilm, "Update script");
-      if (!saved.ok) throw new Error(saved.reason);
-
-      const prompt = data.agentPrompt || generateAgentPrompt({
-        projectId: film.id,
-        filmTitle: film.title,
-        shotCount: data.shots.length,
-        durationSec: data.durationSec || film.voiceover?.durationSec,
-      });
-
-      setAgentDirective({
-        prompt,
-        taskFile: data.taskFile || `videos/${film.id}/director_task.md`,
-        shotCount: data.shots.length,
-        durationSec: data.durationSec || film.voiceover?.durationSec,
-      });
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-      }
-
-      setStatusMsg({
-        type: "success",
-        text: data.dispatch?.ok
-          ? `⚡ Built ${data.shots.length} scenes & ${data.dispatch.message}`
-          : `Successfully built ${data.shots.length} video scenes and graph nodes from screenplay!`,
-      });
-      setTimeout(() => setStatusMsg(null), 6000);
-    } catch (err: any) {
-      setStatusMsg({
-        type: "error",
-        text: `Scene parsing error: ${err.message}`,
-      });
-    } finally {
-      setBuildingScenes(false);
-    }
-  };
-
-  const selectedVoiceLabel = VOICES.find((v) => v.id === selectedVoice)?.name ?? selectedVoice;
-
-  /**
-   * Synthesizes ONLY the spoken dialogue lines from the screenplay into a studio-grade .wav audio file.
-   */
-  const handleGenerateVoiceover = async (replaceOwnRecording = false) => {
-    setAskToReplace(null);
-    if (!script.trim()) {
-      setStatusMsg({
-        type: "error",
-        text: "Please enter some script text before generating voiceover.",
-      });
-      return;
-    }
-    setGenerating(true);
-    setStatusMsg({
-      type: "info",
-      text: `Recording ${unrecordedCount > 0 ? `${unrecordedCount} new or changed line${unrecordedCount === 1 ? "" : "s"}` : "the narration"} (${spokenWords.length} spoken words) using ${selectedVoiceLabel}...`,
-    });
-    try {
-      const res = await fetch("/api/generate-voiceover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script,
-          voice: selectedVoice,
-          projectId: film.id,
-          ...(replaceOwnRecording ? { replaceOwnRecording } : {}),
-        }),
-      });
-      const data = await res.json();
-      if (res.status === 409 && data.code === "own_recording") {
-        setStatusMsg(null);
-        setAskToReplace(data.error);
-        return;
-      }
-      if (!res.ok) throw new Error([data.error || "Voice synthesis failed", data.detail].filter(Boolean).join(" "));
-
-      setAudioUrl(data.audioSrc);
-      if (data.actualDurationSec) {
-        setDuration(data.actualDurationSec);
-      }
-
-      // The server writes the film with the new voiceover and returns it with its revision; without one, the studio
-      // builds that voiceover itself (its path is repo-relative under the film's package, as the server writes it).
-      const serverWrote = Boolean(data.film && typeof data.rev === "string");
-      const updatedFilm: Film = data.film || {
-        ...film,
-        shots: data.shots || film.shots,
-        voiceover: {
-          src: `videos/${film.id}/${data.filename}`,
-          volume: 1.0,
-          version: Date.now().toString(),
-          speed: film.voiceover?.speed ?? 1.0,
-          durationSec: data.actualDurationSec || data.estimatedDurationSec,
-          voice: selectedVoice,
-        },
-        audioClips: undefined, // Clear stale clip overrides so fresh voiceover spine takes effect across the player
-      };
-      const prompt = data.agentPrompt || generateAgentPrompt({
-        projectId: film.id,
-        filmTitle: film.title,
-        shotCount: data.shots?.length || updatedFilm.shots.length,
-        durationSec: data.actualDurationSec || data.estimatedDurationSec,
-      });
-
-      setAgentDirective({
-        prompt,
-        taskFile: data.taskFile || `videos/${film.id}/director_task.md`,
-        shotCount: data.shots?.length || updatedFilm.shots.length,
-        durationSec: data.actualDurationSec || data.estimatedDurationSec,
-      });
-
-      if (data.dispatch) {
-        setLastDispatchResult(data.dispatch);
-      }
-
-      // Lines another voice spoke because the selected one failed are said plainly, never passed off as the selected voice.
-      const otherVoices: { voice: string; lines: number }[] = Array.isArray(data.otherVoices) ? data.otherVoices : [];
-      const otherVoiceNote = otherVoices.length
-        ? ` ${selectedVoiceLabel} was unavailable for ${otherVoices
-            .map((v) => `${v.lines} line${v.lines === 1 ? "" : "s"} (spoken by ${VOICES.find((known) => known.id === v.voice)?.name ?? v.voice})`)
-            .join(" and ")}.`
-        : "";
-      setStatusMsg({
-        type: otherVoices.length ? "info" : "success",
-        text: (data.dispatch?.ok
-          ? `⚡ Synthesized voiceover (${data.actualDurationSec ? data.actualDurationSec.toFixed(1) : data.estimatedDurationSec}s) & ${data.dispatch.message}`
-          : `Voiceover ready (${data.spokenWordCount} spoken words, ${data.actualDurationSec ? data.actualDurationSec.toFixed(1) : data.estimatedDurationSec}s)${
-              data.lines ? `: ${data.lines.recorded} line${data.lines.recorded === 1 ? "" : "s"} recorded, ${data.lines.reused} kept as they were` : ""
-            }.`) + otherVoiceNote,
-      });
-      setDirty(false);
-      void refreshNarration(true);
-
-      // One undo step. A film the server already wrote is adopted at its revision; saving it again would be based on
-      // the revision before that write and come back as a conflict.
-      const saved = await saveFilm(
-        updatedFilm,
-        "Record voiceover",
-        serverWrote ? { savedAs: { rev: data.rev, order: typeof data.order === "number" ? data.order : 0 } } : {},
-      );
-      if (!saved.ok) setStatusMsg({ type: "error", text: `The voiceover was recorded but the film was not saved: ${saved.reason}` });
-
-      if (audioRef.current) {
-        audioRef.current.load();
-        audioRef.current.play().catch((error) => {
-          if (error?.name !== "AbortError") console.warn("[Studio] Could not autoplay the recording", error);
-        });
-      }
-    } catch (err: any) {
-      setStatusMsg({ type: "error", text: `Synthesis error: ${err.message}` });
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  /**
-   * Toggles audio playback for the generated voiceover track.
-   */
-  const togglePlayAudio = () => {
-    if (!audioRef.current) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-    } else {
-      audioRef.current.play().catch((error) => {
-        if (error?.name !== "AbortError") setStatusMsg({ type: "error", text: "Could not play the voiceover." });
-      });
-    }
-  };
+  const player = useScriptPlayback(film);
+  const { audioUrl, voiceSec, duration, isPlaying, currentTime, playbackRate } = player;
+  const loaded = useScriptLoading(film, player);
+  const draft = useScriptSaving(film, onUpdateFilm, loaded);
+  const {
+    story, dirty, narration, diskChanged, loadError, loading, statusMsg, setStatusMsg, reloadFromDisk,
+  } = loaded;
+  const {
+    script, spokenWords, paragraphCount, silentCount, spokenByParagraph, recordedLines,
+    pasteText, setPasteText, addPastedStory, updateParagraph, addParagraphBelow, removeParagraph,
+    saving, handleSaveScript, designed, buildingScenes, askToRebuild, setAskToRebuild, handleAutoBuildScenes,
+  } = draft;
+  const {
+    voiceList, voiceGroups, savedVoiceOnly, selectedVoice, selectedVoiceLabel, pickVoice, chooseVoice,
+    voiceProblem, voiceReady, tryingVoice, tryVoiceAgain, generating, askToReplace, setAskToReplace, handleGenerateVoiceover,
+  } = useScriptVoice(film, loaded, draft, player);
 
   if (loadError) {
     return (
@@ -927,10 +222,10 @@ export function ScriptEditor({
           </Button>
 
           <Button
-            onClick={handleAutoBuildScenes}
+            onClick={() => void handleAutoBuildScenes()}
             disabled={readOnly || buildingScenes || loading || !script.trim()}
-            tone="select"
-            title="Automatically parse timestamped scenes into video shots and dispatch to terminal AI agent"
+            tone={designed ? "default" : "select"}
+            title="Turn the script into the scenes of the film"
           >
             {buildingScenes ? (
               <Loader2 size={13} className="animate-spin" />
@@ -939,23 +234,9 @@ export function ScriptEditor({
             )}
             <span>
               {buildingScenes
-                ? "Parsing & Prompting..."
+                ? "Building..."
                 : "Auto-Build Scenes from Script"}
             </span>
-          </Button>
-
-          <Button
-            onClick={() => handlePromptAgentDirectly()}
-            disabled={readOnly || promptingAgent || loading}
-            className="bg-info/10 hover:bg-info/20"
-            title="Automatically dispatch current directing prompt into active terminal coding agent in tmux session"
-          >
-            {promptingAgent ? (
-              <Loader2 size={13} className="animate-spin text-ink" />
-            ) : (
-              <Bot size={13} className="text-ink" />
-            )}
-            <span>{promptingAgent ? "Prompting..." : "⚡ Auto-Prompt Agent"}</span>
           </Button>
 
           <Button
@@ -973,107 +254,6 @@ export function ScriptEditor({
         </div>
       </div>
 
-      {/* Live Auto-Prompter Dispatch Status */}
-      {lastDispatchResult && (
-        <div className="mt-3 px-3.5 py-2.5 bg-success/20 border border-line flex items-center justify-between font-mono text-xs">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-success animate-ping" />
-            <span className="font-semibold text-ink">AUTO-PROMPTER:</span>
-            <span className="text-ink">
-              {paneDelivery?.state === "sent" && !paneDelivery.duplicate
-                ? `Prompt sent to your ${paneDelivery.agent} agent`
-                : lastDispatchResult.message}
-            </span>
-            {autoPromptBadgeView && (
-              <Badge tone={autoPromptBadgeView.tone} title={autoPromptBadgeView.title}>
-                {autoPromptBadgeView.label}
-              </Badge>
-            )}
-            {paneDelivery?.state === "failed" && <span className="text-ink-soft">{paneDelivery.error}</span>}
-          </div>
-          <button
-            onClick={() => setLastDispatchResult(null)}
-            className="text-ink-soft hover:text-ink text-xs ml-2 p-0.5"
-            title="Dismiss status"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
-      {/* Agent Directing Bridge Banner */}
-      {agentDirective && (
-        <div className="mt-4 bg-paper-2 border border-line p-4 flex flex-col gap-3 font-sans">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-primary border border-line text-primary-ink">
-                <Bot size={18} />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-ink tracking-tight flex items-center gap-2">
-                  <span>🎬 Agent Directing Prompt Ready</span>
-                  <span className="text-xs font-mono bg-success/25 border border-line text-ink px-1.5 py-0.5 font-semibold">
-                    ACTIVE DIRECTIVE
-                  </span>
-                </h3>
-                <p className="text-xs text-ink-soft mt-0.5">
-                  Narration audio spine and base scene timing are compiled. Pass this directive to the coding agent in your terminal to design the visual metaphors, custom SVGs, and B-roll.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setAgentDirective(null)}
-              className="text-ink-soft hover:text-ink p-1"
-              title="Dismiss directive banner"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="relative bg-sunken border border-line p-3 rounded-none">
-            <pre className="text-xs font-mono text-ink whitespace-pre-wrap select-all leading-relaxed overflow-x-auto max-h-36">
-              {agentDirective.prompt}
-            </pre>
-          </div>
-
-          <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
-            <div className="flex items-center gap-2.5">
-              <button
-                onClick={() => copyToClipboard(agentDirective.prompt)}
-                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-primary text-primary-ink"
-              >
-                {copiedPrompt ? (
-                  <>
-                    <Check size={13} />
-                    <span>Copied to Clipboard!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={13} />
-                    <span>Copy Agent Prompt</span>
-                  </>
-                )}
-              </button>
-              {agentDirective.taskFile && (
-                <span className="text-xs font-mono text-ink-soft">
-                  Saved: <span className="font-semibold text-ink">{agentDirective.taskFile}</span> & <span className="font-semibold text-ink">.aideos_task.md</span>
-                </span>
-              )}
-            </div>
-
-            {onNavigateToVideo && (
-              <button
-                onClick={onNavigateToVideo}
-                className="inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 font-sans text-xs font-semibold transition-colors duration-nb ease-nb bg-paper-3 text-ink"
-              >
-                <span>Open Studio Timeline</span>
-                <ArrowRight size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Status banner */}
       {askToReplace && (
         <div role="alert" data-testid="ask-replace-recording" className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-info/25 p-3 text-xs font-medium text-ink">
@@ -1083,6 +263,18 @@ export function ScriptEditor({
           </Button>
           <Button size="sm" tone="ghost" onClick={() => void handleGenerateVoiceover(true)}>
             Replace it with {selectedVoiceLabel}
+          </Button>
+        </div>
+      )}
+
+      {askToRebuild === film.id && designed && (
+        <div role="alert" data-testid="ask-rebuild-scenes" className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-info/25 p-3 text-xs font-medium text-ink">
+          <span className="min-w-0 flex-1 basis-64">{REBUILD_QUESTION}</span>
+          <Button size="sm" tone="primary" onClick={() => setAskToRebuild(null)}>
+            Keep
+          </Button>
+          <Button size="sm" tone="ghost" onClick={() => void handleAutoBuildScenes(true)}>
+            Build again
           </Button>
         </div>
       )}
@@ -1097,7 +289,10 @@ export function ScriptEditor({
                 : "bg-info/25 border border-line text-ink"
           }`}
         >
-          <span>{statusMsg.text}</span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {statusMsg.text}
+            {statusMsg.design ? <Button size="sm" onClick={onAskForDesign}>{designer ? `Ask ${designer} to design them` : "Ask for a design"}</Button> : null}
+          </span>
           <button
             onClick={() => setStatusMsg(null)}
             className="text-ink-soft hover:text-ink px-2"
@@ -1227,10 +422,10 @@ export function ScriptEditor({
                   </div>
                   <div>
                     <h4 className="text-sm font-semibold text-ink">
-                      Generated Voiceover Audio
+                      Voiceover
                     </h4>
-                    <p className="text-xs text-ink-soft font-mono break-all">
-                      videos/{film.id}/voiceover.wav ({formatTimecode(duration)}) ·{" "}
+                    <p className="text-xs text-ink-soft">
+                      {formatTimecode(duration)} ·{" "}
                       {spokenWords.length} spoken words
                     </p>
                   </div>
@@ -1246,13 +441,7 @@ export function ScriptEditor({
                   </a>
                   {onNavigateToVideo && (
                     <button
-                      onClick={() => {
-                        if (audioRef.current) {
-                          audioRef.current.pause();
-                          setIsPlaying(false);
-                        }
-                        onNavigateToVideo();
-                      }}
+                      onClick={() => player.openVideo(onNavigateToVideo)}
                       className="text-xs px-3 py-1.5 bg-success hover:bg-success text-select-ink font-semibold flex items-center gap-1.5"
                     >
                       <FilmIcon size={13} /> View in Video Player
@@ -1262,28 +451,12 @@ export function ScriptEditor({
               </div>
 
               {/* Hidden Native Audio Element */}
-              <audio
-                ref={audioRef}
-                src={audioUrl}
-                onTimeUpdate={() => {
-                  if (audioRef.current)
-                    setCurrentTime(audioRef.current.currentTime);
-                }}
-                onLoadedMetadata={() => {
-                  if (audioRef.current) setDuration(audioRef.current.duration);
-                }}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => {
-                  setIsPlaying(false);
-                  setCurrentTime(0);
-                }}
-              />
+              <audio ref={player.audioRef} src={audioUrl} {...player.audioEvents} />
 
               {/* Custom High-Fidelity Audio Controls */}
               <div className="flex items-center gap-4 bg-paper border border-line p-3">
                 <button
-                  onClick={togglePlayAudio}
+                  onClick={() => player.togglePlayAudio(setStatusMsg)}
                   className="w-10 h-10 bg-select hover:bg-select text-select-ink flex items-center justify-center font-semibold text-sm nb-interactive shrink-0"
                   title={isPlaying ? "Pause audio" : "Play voiceover"}
                 >
@@ -1304,12 +477,7 @@ export function ScriptEditor({
                   max={duration || 100}
                   step={0.1}
                   value={currentTime}
-                  onChange={(e) => {
-                    const newTime = parseFloat(e.target.value);
-                    setCurrentTime(newTime);
-                    if (audioRef.current)
-                      audioRef.current.currentTime = newTime;
-                  }}
+                  onChange={(e) => player.seek(parseFloat(e.target.value))}
                   aria-label="Voiceover playback position"
                   className="flex-1 accent-select cursor-pointer h-1.5 bg-sunken"
                 />
@@ -1322,11 +490,7 @@ export function ScriptEditor({
                   {[1.0, 1.25, 1.5].map((speed) => (
                     <button
                       key={speed}
-                      onClick={() => {
-                        setPlaybackRate(speed);
-                        if (audioRef.current)
-                          audioRef.current.playbackRate = speed;
-                      }}
+                      onClick={() => player.changeSpeed(speed)}
                       className={`text-xs px-2 py-0.5 font-mono ${
                         playbackRate === speed
                           ? "bg-select text-select-ink font-semibold"
@@ -1347,86 +511,51 @@ export function ScriptEditor({
           {/* Voice Model Selector Card */}
           <div className="bg-paper-3 border border-line p-4 flex flex-col gap-3">
             <h3 className="text-sm font-semibold text-ink flex items-center gap-1.5">
-              <Mic size={15} className="text-select-text" /> AI Voice Synthesis
-              Engine
+              <Mic size={15} className="text-select-text" /> Voice
             </h3>
             <p className="text-xs text-ink-soft">
-              Defaults to your local cloned voice (My voice), or pick Kokoro ONNX, Deepgram Aura, or macOS voices:
+              Who speaks the film: your own voice, or one of the others in the list.
             </p>
 
             <select
+              ref={voiceList}
               disabled={readOnly}
               value={selectedVoice}
-              onChange={(e) => {
-                userPickedVoiceRef.current = true;
-                setSelectedVoice(e.target.value);
-              }}
+              onChange={(e) => pickVoice(e.target.value)}
               aria-label="Narration voice"
               data-testid="voice-selector"
               className="w-full bg-paper-3 border border-line p-2.5 text-xs text-ink outline-hidden focus:border-select font-medium"
             >
-              <optgroup label="My Cloned Voice (Local vcd)">
-                {VOICES.filter((v) => v.provider === "My Cloned Voice").map(
-                  (v) => (
+              {voiceGroups.map(({ label, provider, voices }) => (
+                <optgroup key={provider} label={label}>
+                  {voices.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
                     </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="Kokoro Local Neural (ONNX)">
-                {VOICES.filter((v) => v.provider === "Kokoro Neural").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="Deepgram Aura Neural">
-                {VOICES.filter((v) => v.provider === "Deepgram Aura").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
-              <optgroup label="macOS System High-Definition">
-                {VOICES.filter((v) => v.provider === "macOS System").map(
-                  (v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ),
-                )}
-              </optgroup>
-              {!VOICES.some((v) => v.id === selectedVoice) && (
+                  ))}
+                </optgroup>
+              ))}
+              {savedVoiceOnly && (
                 <optgroup label="Saved Project Voice">
                   <option value={selectedVoice}>{selectedVoice}</option>
                 </optgroup>
               )}
             </select>
 
-            {selectedVoice.startsWith("vcd-") && narration?.voiceService && !narration.voiceService.available && (
-              <div
-                className="p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink space-y-1"
-                role="status"
-                data-testid="vcd-unavailable-notice"
-              >
-                <div className="font-semibold">Local voice service not reachable</div>
-                <p className="text-ink-soft leading-relaxed">
-                  {narration.voiceService.message || `Start the local vcd service at ${narration.voiceService.url} with \`vcd serve\`, or choose another voice above.`}
-                </p>
+            {voiceProblem && (
+              <div className="flex flex-col gap-2 p-2.5 bg-warn/10 border border-warn/40 text-xs text-ink" role="status" data-testid="vcd-unavailable-notice">
+                <div className="font-semibold">My voice cannot speak now</div>
+                <p className="text-ink-soft leading-relaxed">{voiceProblem}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button size="xs" onClick={() => void tryVoiceAgain()} disabled={tryingVoice}>{tryingVoice ? "Trying..." : "Try again"}</Button>
+                  <Button size="xs" disabled={readOnly} onClick={chooseVoice}>Another voice</Button>
+                </div>
               </div>
             )}
 
-            {selectedVoice.startsWith("vcd-") && narration?.voiceService?.available && (
-              <div
-                className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink"
-                data-testid="vcd-ready-notice"
-              >
-                My voice ready via local service ({narration.voiceService.url})
+            {voiceReady && (
+              <div className="px-2.5 py-1.5 bg-success/20 border border-line text-xs text-ink" data-testid="vcd-ready-notice">
+                My voice is ready.
               </div>
             )}
 
@@ -1435,12 +564,6 @@ export function ScriptEditor({
                 {loading ? <Skeleton className="w-2/3" /> : (
                   <>• <strong>Spoken Narration:</strong> {spokenWords.length} spoken dialogue words</>
                 )}
-              </div>
-              <div>
-                • <strong>Location:</strong>{" "}
-                <code className="text-ink break-all">
-                  videos/{film.id}/voiceover.wav
-                </code>
               </div>
             </div>
           </div>

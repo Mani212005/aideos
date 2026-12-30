@@ -11,47 +11,31 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { copyDesignedDemo, demoFolder, removeDemo } from "../testSupport/designedDemo";
 import { TEST_VIDEOS_DIR } from "../testSupport/fixtureVideosDir";
 import { parseFilm } from "../../src/dl/schema";
 import { listMotionRequests, requestMotion, revertMotion } from "./motionRequests";
 import { buildDesign, readDesignStatus } from "./build";
 import { designInputHash, readOpenBuildRequest } from "./buildRecord";
-import { buildSvgSources } from "../scene/buildSvgSources";
 import { buildDirectingPrompt } from "../agentBridge/contextBuilder";
 import { runTaskPrompt } from "../agentRun/prompt";
 import type { DispatchOptions } from "../agentBridge/types";
 
-const ROOT = path.resolve(__dirname, "../..");
-const SRC = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
 const ID = "zz-motion-requests-test";
-const PKG = path.join(TEST_VIDEOS_DIR, ID);
-const SHADOW = path.join(ROOT, "src/dl/films", `${ID}.ts`);
+const SRC = path.join(TEST_VIDEOS_DIR, "speculative-decoding-designed");
+const PKG = demoFolder(ID);
 
-// Copies the legacy designed demo without the separate look-checker example plan.
+// Copies the designed demo under a throwaway id and returns its film.
 function setup() {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.cpSync(SRC, PKG, { recursive: true, filter: (f) => !f.endsWith(".wav") && !f.includes(`${path.sep}history`) && !f.endsWith("motion-requests.json") && !f.endsWith("status.json") && !f.endsWith("look.json") });
-  const film = JSON.parse(fs.readFileSync(path.join(PKG, "film.json"), "utf8"));
-  film.id = ID;
-  const base = JSON.parse(fs.readFileSync(path.join(PKG, "design/base-film.json"), "utf8"));
-  base.id = ID;
-  // The copied scene points at the demo's artwork; point it at the copy.
-  const text = JSON.stringify(film).split("videos/speculative-decoding-designed/").join(`videos/${ID}/`);
-  fs.writeFileSync(path.join(PKG, "film.json"), text);
-  fs.writeFileSync(path.join(PKG, "design/base-film.json"), JSON.stringify(base).split("videos/speculative-decoding-designed/").join(`videos/${ID}/`));
-  return parseFilm(JSON.parse(text));
+  copyDesignedDemo(ID);
+  return parseFilm(JSON.parse(fs.readFileSync(path.join(PKG, "film.json"), "utf8")));
 }
 
-// Removes the throwaway package and its generated shadow module.
-function teardown() {
-  fs.rmSync(PKG, { recursive: true, force: true });
-  fs.rmSync(SHADOW, { force: true });
-  // A build regenerates the committed artwork index; regenerate it without the throwaway film.
-  buildSvgSources();
-}
+// Removes the throwaway package.
+const teardown = () => removeDemo(ID);
 
 const agentDispatch = async () => ({ taskId: "task-1", channels: ["mcp_queue", "agent_run"] });
-const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue", "file_inbox"] });
+const nobody = async () => ({ taskId: "task-2", channels: ["mcp_queue"] });
 
 test("MotionRequests: an agent request is settled by the next design build", async () => {
   const film = setup();
@@ -85,12 +69,30 @@ test("MotionRequests: an agent request is settled by the next design build", asy
   }
 });
 
+test("MotionRequests: a damaged request log stops a new request and is never written over", async () => {
+  const film = setup();
+  try {
+    await requestMotion(film, "beat-02", "first", { dispatch: agentDispatch });
+    const log = path.join(PKG, "design/motion-requests.json");
+    fs.writeFileSync(log, "{ not json");
+    let sent = 0;
+    await assert.rejects(
+      requestMotion(film, "beat-03", "second", { dispatch: async () => { sent += 1; return { taskId: "t", channels: ["agent_run"] }; } }),
+      /motion request log .* is damaged/,
+    );
+    assert.equal(sent, 0, "nothing was sent to the agent");
+    assert.equal(fs.readFileSync(log, "utf8"), "{ not json", "the log is left as it was");
+  } finally {
+    teardown();
+  }
+});
+
 test("MotionRequests: with no agent it uses the server model, or says it was not sent", async () => {
   const film = setup();
   try {
     const none = await requestMotion(film, "beat-02", "pulse it", { dispatch: nobody, llmCaller: null });
     assert.equal(none.state, "undelivered");
-    assert.match(none.message ?? "", /Agent button in the header/);
+    assert.match(none.message ?? "", /Connect a subscription in the Studio/);
 
     let told = "";
     let finishModel!: (result: { state: string; errors: string[] }) => void;

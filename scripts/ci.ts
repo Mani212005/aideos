@@ -109,7 +109,7 @@ function defaultProbe(cmd: string[]): boolean {
 function ruffStep(name: string, args: string[]): CiStep {
   return {
     name,
-    cmd: ["ruff", ...args],
+    cmd: ["ruff", ...args, "--config", "config/ruff.toml"],
     resolve: (cmd) => {
       const prefix = resolveRuff();
       return prefix ? [...prefix, ...cmd.slice(1)] : cmd;
@@ -119,22 +119,12 @@ function ruffStep(name: string, args: string[]): CiStep {
   };
 }
 
-/** Finds shellcheck on PATH, or returns null when absent. */
-export function resolveShellcheck(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
-  return probe(["shellcheck", "--version"]) ? ["shellcheck"] : null;
-}
-
-/** Finds actionlint on PATH, or returns null when absent. */
-export function resolveActionlint(probe: (cmd: string[]) => boolean = defaultProbe): string[] | null {
-  return probe(["actionlint", "-version"]) ? ["actionlint"] : null;
-}
-
 /** ShellCheck on the tracked shell entry points; skipped on a laptop when absent, never in CI. */
 function shellcheckStep(): CiStep {
   return {
     name: "shellcheck (bin/aideos, scripts/install_aideos.sh)",
     cmd: ["shellcheck", "bin/aideos", "scripts/install_aideos.sh"],
-    skip: () => (resolveShellcheck() || inCi() ? null : `shellcheck ${SHELLCHECK_VERSION} is not installed (brew install shellcheck); CI always runs it`),
+    skip: () => (defaultProbe(["shellcheck", "--version"]) || inCi() ? null : `shellcheck ${SHELLCHECK_VERSION} is not installed (brew install shellcheck); CI always runs it`),
     parallelGroup: "static-checks",
   };
 }
@@ -144,7 +134,7 @@ function actionlintStep(): CiStep {
   return {
     name: "actionlint (.github/workflows)",
     cmd: ["actionlint"],
-    skip: () => (resolveActionlint() || inCi() ? null : `actionlint ${ACTIONLINT_VERSION} is not installed (brew install actionlint); CI always runs it`),
+    skip: () => (defaultProbe(["actionlint", "-version"]) || inCi() ? null : `actionlint ${ACTIONLINT_VERSION} is not installed (brew install actionlint); CI always runs it`),
     parallelGroup: "static-checks",
   };
 }
@@ -232,7 +222,7 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
     {
       name: "design:check fixtures",
       cmd: cmd(["npm", "run", "design:check", "--silent", "--", "--all"], ["bun", "backend/cli.ts", "design-check", "--all"]),
-      env: { AIDEOS_VIDEOS_DIR: "test_fixtures/packages" },
+      env: { AIDEOS_VIDEOS_DIR: "backend/testSupport/fixtures/packages" },
     },
     {
       name: "eval:look (every committed look plan parses)",
@@ -251,10 +241,11 @@ export function jobsFor(toolchain: Toolchain): CiJob[] {
         { name: "no import circles", cmd: cmd(["npx", "tsx", "scripts/check_import_circles.ts"], ["bun", "scripts/check_import_circles.ts"]), parallelGroup: "static-checks" },
         { name: "every test file is wired", cmd: cmd(["npx", "tsx", "scripts/check_tests_wired.ts"], ["bun", "scripts/check_tests_wired.ts"]), parallelGroup: "static-checks" },
         {
-          name: "eslint (src, backend, scripts, editor, test_fixtures/stillTalking)",
+          name: "eslint (src, backend, scripts, editor)",
           cmd: [
             ...cmd(["npx", "eslint"], ["bun", "x", "--bun", "--no-install", "eslint"]),
-            "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts", "test_fixtures/stillTalking",
+            "--config", "config/eslint.config.mjs",
+            "src", "backend", "scripts", "editor/src", "editor/front", "editor/vite.config.ts", "editor/vite.front.config.ts",
           ],
           parallelGroup: "static-checks",
         },
@@ -415,10 +406,9 @@ export function runStep(
 /** Formats results as a markdown table (the GitHub step summary and the terminal summary). */
 export function summaryTable(results: StepResult[]): string {
   const rows = results.map((r) => {
-    const gaps = r.job === "journeys" && r.step === "journey tests" ? `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}` : "";
-    const j1Scope = r.job === "journeys" && r.step === "journey tests" ? "J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and captain watch are separate." : "";
+    const gaps = knownGapNotices([r]).join("; ");
     const skips = r.skippedNames?.length ? `NOT COVERED (skipped): ${r.skippedNames.length}: ${r.skippedNames.join(", ")}` : "";
-    return `| ${r.job} | ${r.step} | ${r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, j1Scope, skips].filter(Boolean).join("; ")} |`;
+    return `| ${r.job} | ${r.step} | ${r.status} | ${r.seconds.toFixed(1)}s | ${[r.note, gaps, skips].filter(Boolean).join("; ")} |`;
   });
   return ["| job | step | status | time | note |", "| --- | --- | --- | --- | --- |", ...rows].join("\n");
 }
@@ -433,7 +423,7 @@ export function notCoveredNotices(results: StepResult[]): string[] {
 /** Formats todo journey cases for the console, GitHub warning annotation and job summary. */
 export function knownGapNotices(results: StepResult[]): string[] {
   return results.flatMap((r) => r.job === "journeys" && r.step === "journey tests" ? [
-    `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}; J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and captain watch are separate.`,
+    `KNOWN GAPS (todo): ${r.todoNames?.length ?? 0}: ${r.todoNames?.join(", ") || "none"}; J1-END-TO-END-REVIEW: PR rendering is a contact-frame excerpt; full-film budgets run nightly; measured review and the owner's watch are separate.`,
   ] : []);
 }
 
@@ -471,18 +461,7 @@ export async function runParallelBatch(job: CiJob, steps: CiStep[], maxConcurren
       }
     }),
   );
-  return results.map((entry) => {
-    const rest: StepResult = {
-      job: entry.job,
-      step: entry.step,
-      status: entry.status,
-      seconds: entry.seconds,
-      ...(entry.note !== undefined ? { note: entry.note } : {}),
-      ...(entry.todoNames ? { todoNames: entry.todoNames } : {}),
-      ...(entry.skippedNames ? { skippedNames: entry.skippedNames } : {}),
-    };
-    return rest;
-  });
+  return results;
 }
 
 /** Runs the named jobs in order and returns every step result. `bail` stops at the first failure; `shard` runs one shard of a job that can be split. */

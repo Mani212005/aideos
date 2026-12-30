@@ -116,9 +116,8 @@ pub(crate) struct Drawable {
 
 /// The loaded Three stage: everything frame-independent, shareable between threads.
 pub struct Stage3dScene {
-    pub(crate) camera_z: f64,
-    pub(crate) near: f64,
-    pub(crate) far: f64,
+    /// The depth constants of the orthographic camera.
+    pub(crate) camera: dots::DotsCamera,
     /// Unit direction toward the directional light.
     pub(crate) light_dir: [f32; 3],
     pub(crate) samples: &'static [(i64, i64)],
@@ -344,12 +343,6 @@ impl Stage3dScene {
                     dr.id, dr.node
                 )
             })?;
-            let part = part_ids.iter().position(|p| *p == dr.part).ok_or_else(|| {
-                format!(
-                    "stage3d {id}: drawable {} names the unknown mesh part {}",
-                    dr.id, dr.part
-                )
-            })?;
             let (shading, side, offset, ink_width) = match &dr.material {
                 StageMaterial::Toon(m) => {
                     let diffuse = rgb32(m.color);
@@ -389,12 +382,11 @@ impl Stage3dScene {
                     Some(m.width as f32),
                 ),
             };
-            let part_checked = part_index(
+            let part = part_index(
                 &format!("drawable {}", dr.id),
                 &dr.part,
                 MeshPartKind::Triangles,
             )?;
-            debug_assert_eq!(part_checked, part);
             let group = match &dr.group {
                 None => None,
                 Some(g) => Some(*group_index.get(g.as_str()).ok_or_else(|| {
@@ -466,6 +458,11 @@ impl Stage3dScene {
                 dots,
             });
         }
+        let camera = dots::DotsCamera {
+            camera_z: node.projection.camera_z,
+            near: node.projection.near,
+            far: node.projection.far,
+        };
         let lit = match &node.lit {
             None => None,
             Some(look) => {
@@ -474,14 +471,7 @@ impl Stage3dScene {
                         "stage3d {id}: the lit look draws only cel-v1 stages, and this one carries dots-v1"
                     ));
                 }
-                let catcher = dots::window_depth(
-                    &dots::DotsCamera {
-                        camera_z: node.projection.camera_z,
-                        near: node.projection.near,
-                        far: node.projection.far,
-                    },
-                    look.shadow.catcher_z,
-                );
+                let catcher = dots::window_depth(&camera, look.shadow.catcher_z);
                 if !(catcher > 0.0 && catcher < 1.0) {
                     return Err(format!(
                         "stage3d {id}: the lit look's backdrop at z {} lies outside the camera's depth range",
@@ -503,9 +493,7 @@ impl Stage3dScene {
             }
         };
         Ok(Stage3dScene {
-            camera_z: node.projection.camera_z,
-            near: node.projection.near,
-            far: node.projection.far,
+            camera,
             light_dir,
             samples,
             sample_frames: node.sample_frames.0,
