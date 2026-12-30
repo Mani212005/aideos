@@ -55,13 +55,25 @@ export function describeTestSwim(snapshot: TestSwimSnapshot | null): TestSwimVer
     agentFailed,
   };
 
-  if (!snapshot || snapshot.phase === "idle" || snapshot.phase === "stopped" || snapshot.phase === "slept" || snapshot.phase === "failed") {
+  if (snapshot?.phase === "failed") {
+    return {
+      ...base,
+      fullyClean: false,
+      headerLabel: "Check failed",
+      headerTone: "danger",
+      pill: "Could not check",
+      heading: "Could not run test swim",
+      exportHeading: "Export without checking",
+    };
+  }
+
+  if (!snapshot || snapshot.phase === "idle" || snapshot.phase === "stopped" || snapshot.phase === "slept") {
     return {
       ...base,
       fullyClean: false,
       headerLabel: "Test swim",
       headerTone: "default",
-      pill: snapshot?.phase === "failed" ? "Could not check" : "Not checked yet",
+      pill: "Not checked yet",
       heading: "Ready for a test swim?",
       exportHeading: "Export without checking",
     };
@@ -79,7 +91,19 @@ export function describeTestSwim(snapshot: TestSwimSnapshot | null): TestSwimVer
     };
   }
 
-  if (snapshot.phase === "running" || snapshot.phase === "agent") {
+  if (snapshot.phase === "agent") {
+    return {
+      ...base,
+      fullyClean: false,
+      headerLabel: "Looking at the pictures",
+      headerTone: "active",
+      pill: "Looking at the pictures",
+      heading: "Looking at the pictures",
+      exportHeading: "Export without checking",
+    };
+  }
+
+  if (snapshot.phase === "running") {
     const about = formatAboutTime(snapshot.estimate.seconds);
     return {
       ...base,

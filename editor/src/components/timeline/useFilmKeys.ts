@@ -13,6 +13,8 @@ const STEP_SEC = 0.2;
 interface FilmKeys {
   /** Null where no comments can be made. */
   comments: FilmComments | null;
+  /** True while a full-workspace overlay (Test Swim or Settings) covers the film. */
+  disabled?: boolean;
   atSec: number;
   totalSec: number;
   onSeek: (sec: number) => void;
@@ -36,7 +38,8 @@ export function useFilmKeys(keys: FilmKeys): void {
   useEffect(() => {
     /** Does what a key asks for; true when it was used, "typed" when it goes on into a field. */
     const answer = (event: KeyboardEvent): boolean | "typed" => {
-      const { comments, atSec, totalSec, onSeek, onTogglePlay, onPause } = latest.current;
+      const { comments, disabled, atSec, totalSec, onSeek, onTogglePlay, onPause } = latest.current;
+      if (disabled) return false;
       if (comments?.marking && (event.key === " " || event.key === "Enter")) return comments.stopMarking(), true;
       if (event.defaultPrevented || isTaken(event)) return false;
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {

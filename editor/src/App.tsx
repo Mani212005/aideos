@@ -22,6 +22,7 @@ import { FilmsHome } from "./components/shell/FilmsHome";
 import { AgentSheet } from "./components/shell/AgentSheet";
 import { FishTank } from "./components/team/FishTank";
 import { FilmChat } from "./components/chat/FilmChat";
+import { sceneAt } from "./components/chat/filmWords";
 import { formatTimecode } from "./utils/time";
 import { ScriptStage } from "./screens/ScriptStage";
 import type { PaperScriptUndo } from "./components/paper/usePaperScripts";
@@ -130,7 +131,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const {
     shortOnly, format, selectFormat, selectedClipIds, setSelectedClipIds,
     currentFrame, isPlaying, preview, deliveredFrames,
-    seekFrame, lookAt, watchFrom, scene, selection, atSec,
+    seekFrame, lookAt, watchFrom, scene, selection,
   } = useStudioPlayback({
     film,
     reelFilm: hasOwnShort ? project.reelFilm : null,
@@ -182,18 +183,55 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   const bothShapes = !shortOnly && film.production?.formats?.length !== 1;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [swimOpenReq, setSwimOpenReq] = useState<{ exportFirst: boolean; seq: number }>({ exportFirst: false, seq: 0 });
+  const [savedFrameBeforeSwim, setSavedFrameBeforeSwim] = useState<{ filmId: string; frame: number } | null>(null);
+  const swimJumpedRef = useRef(false);
+  const wasSwimOpenRef = useRef(false);
+  const latestFrameRef = useRef(currentFrame);
+  useEffect(() => {
+    latestFrameRef.current = currentFrame;
+  }, [currentFrame]);
   const teamStamp = team.wishes.map(({ lead, jobs }) => [lead, ...jobs].map((w) => `${w.id}:${w.state}`).join(",")).join("|");
   const chatStamp = chat.messages.map((m) => `${m.id}:${m.state}`).join("|");
   const swimChangeStamp = `${project.lastSavedAt ?? 0}:${pictureVersion}:${teamStamp}:${chatStamp}`;
   const testSwim = useTestSwim(film === PLACEHOLDER_FILM ? "" : film.id, format, readOnly, swimChangeStamp);
+  const swimOverlayOpen = stage === "cut" && !waitingScript && testSwim.open && !testSwim.minimized;
+  const workspaceCovered = settingsOpen || swimOverlayOpen;
+
+  // Opening Settings or Test Swim closes every floating workspace popup (timeline comments, marks, captions, scouts).
+  const dismissComments = comments.dismiss;
+  useEffect(() => {
+    if (workspaceCovered) dismissComments();
+  }, [workspaceCovered, dismissComments]);
+
+  // Keep the chat moment frozen while Test Swim moves the preview, and restore the playhead on close unless "Go to m:ss" was used.
+  useEffect(() => {
+    const wasOpen = wasSwimOpenRef.current;
+    wasSwimOpenRef.current = swimOverlayOpen;
+    if (swimOverlayOpen && !wasOpen) {
+      swimJumpedRef.current = false;
+      setSavedFrameBeforeSwim((prev) => (prev && prev.filmId === film.id ? prev : { filmId: film.id, frame: latestFrameRef.current }));
+    } else if (!swimOverlayOpen && wasOpen) {
+      const toRestore = savedFrameBeforeSwim;
+      setSavedFrameBeforeSwim(null);
+      if (!swimJumpedRef.current && toRestore && toRestore.filmId === film.id) {
+        seekFrame(toRestore.frame);
+      }
+      swimJumpedRef.current = false;
+    }
+  }, [swimOverlayOpen, savedFrameBeforeSwim, film.id, seekFrame]);
 
   const openTestSwim = useCallback((exportFirst = false) => {
     setSettingsOpen(false);
+    dismissComments();
+    if (!swimOverlayOpen && film !== PLACEHOLDER_FILM) {
+      swimJumpedRef.current = false;
+      setSavedFrameBeforeSwim({ filmId: film.id, frame: latestFrameRef.current });
+    }
     setSwimOpenReq((prev) => ({ exportFirst, seq: prev.seq + 1 }));
     if (stage !== "cut") setStage("cut");
     testSwim.setMinimized(false);
     testSwim.setOpen(true);
-  }, [stage, setStage, testSwim]);
+  }, [stage, setStage, testSwim, dismissComments, swimOverlayOpen, film]);
 
   /** Opens a film from the Films home: the film itself when it has timing, otherwise its script. */
   const openFilm = useCallback(
@@ -207,6 +245,9 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
   );
   const inFilm = stage !== "films";
   const chatShown = Boolean(chatFilmId) && !chatHidden && inFilm;
+  const chatFrame = swimOverlayOpen && savedFrameBeforeSwim?.filmId === film.id ? savedFrameBeforeSwim.frame : currentFrame;
+  const chatAtSec = chatFrame / film.fps;
+  const chatScene = swimOverlayOpen && savedFrameBeforeSwim?.filmId === film.id ? sceneAt(film, chatFrame) : scene;
 
   return (
     <StudioReadOnly.Provider value={readOnly}>
@@ -239,7 +280,10 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
             swimOpen={testSwim.open && !testSwim.minimized}
             onTestSwim={() => openTestSwim(false)}
             settingsOpen={settingsOpen}
-            onSettings={() => setSettingsOpen((prev) => !prev)}
+            onSettings={() => setSettingsOpen((prev) => {
+              if (!prev) dismissComments();
+              return !prev;
+            })}
             exportJob={exportJob.job}
             exporting={exportJob.active}
             exportDisabledReason={!made ? "Record the film's voice before exporting" : waitingScript ? "Approve the script before exporting" : null}
@@ -265,34 +309,36 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
 
           <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
             {chatShown ? (
-              <FilmChat
-                chat={chat}
-                comments={comments}
-                maker={maker}
-                connections={makers.connections ?? []}
-                onSeat={agent.choose}
-                film={{
-                  id: film.id,
-                  label: `At ${formatTimecode(atSec)}${scene ? `, scene ${scene}` : ""}`,
-                  moment: { atSec, format, ...(selection.length ? { selected: selection } : {}) },
-                  picture: preview.getContainerNode,
-                  onWrite: preview.pause,
-                  readyWords,
-                  onReadyWordsTaken: () => setReadyWords(null),
-                }}
-                onSee={lookAt}
-                onWatch={watchFrom}
-                onUndo={undo.askMessage}
-                team={team}
-                onOpenTank={openTank}
-                onUndoWork={undo.askWork}
-                onWords={() => setStage("cut")}
-                onExport={() => openTestSwim(true)}
-                onRecord={openRecord}
-                onClose={() => showChat(false)}
-              />
+              <div inert={settingsOpen} aria-hidden={settingsOpen || undefined} className="contents">
+                <FilmChat
+                  chat={chat}
+                  comments={comments}
+                  maker={maker}
+                  connections={makers.connections ?? []}
+                  onSeat={agent.choose}
+                  film={{
+                    id: film.id,
+                    label: `At ${formatTimecode(chatAtSec)}${chatScene ? `, scene ${chatScene}` : ""}`,
+                    moment: { atSec: chatAtSec, format, ...(selection.length ? { selected: selection } : {}) },
+                    picture: preview.getContainerNode,
+                    onWrite: preview.pause,
+                    readyWords,
+                    onReadyWordsTaken: () => setReadyWords(null),
+                  }}
+                  onSee={lookAt}
+                  onWatch={watchFrom}
+                  onUndo={undo.askMessage}
+                  team={team}
+                  onOpenTank={openTank}
+                  onUndoWork={undo.askWork}
+                  onWords={() => setStage("cut")}
+                  onExport={() => openTestSwim(true)}
+                  onRecord={openRecord}
+                  onClose={() => showChat(false)}
+                />
+              </div>
             ) : null}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div inert={settingsOpen} aria-hidden={settingsOpen || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
               {project.conflict ? (
                 <div
                   role="alert"
@@ -312,7 +358,7 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                 </div>
               ) : null}
 
-              <main key={stage} className="nb-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+              <main key={stage} className="nb-enter relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
                 {project.isLoading ? (
                   <Panel className="m-workspace flex-1 p-panel">
                     <SkeletonRows rows={6} />
@@ -367,7 +413,8 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         atWork={atWork}
                         teamMakes={wish !== null}
                         pictureVersion={pictureVersion}
-                        comments={chatFilmId ? comments : null}
+                        comments={chatFilmId && !workspaceCovered ? comments : null}
+                        covered={workspaceCovered}
                       />
                     )}
                     {stage === "films" && (
@@ -408,7 +455,11 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         testSwim={testSwim}
                         exportFirst={swimOpenReq.exportFirst}
                         exportRequestSeq={swimOpenReq.seq}
-                        onSeekToSec={(sec) => lookAt(sec)}
+                        onSeekToSec={(sec) => {
+                          swimJumpedRef.current = true;
+                          setSavedFrameBeforeSwim(null);
+                          lookAt(sec);
+                        }}
                         onSendFixToTeam={(problem, prompt) => {
                           showChat(true);
                           void team.start(prompt, film.id, problem.fixJob).then((refused) => {

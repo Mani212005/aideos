@@ -54,6 +54,8 @@ export interface CalmTimelineProps {
   onPause: () => void;
   onByHand: () => void;
   onFold: () => void;
+  /** True while Test Swim or Settings covers the film workspace. */
+  disabled?: boolean;
 }
 
 // The voice as it sounds, in the width it has.
@@ -65,7 +67,7 @@ function Voice({ clip, width, pxPerSec }: { clip: Clip; width: number; pxPerSec:
 }
 
 /** The four rows with their playhead. */
-export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, playing, comments, pictureVersion, changed, atWork, actions, nameOf, onSeek, onTogglePlay, onPause, onByHand, onFold }: CalmTimelineProps) {
+export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, playing, comments, pictureVersion, changed, atWork, actions, nameOf, onSeek, onTogglePlay, onPause, onByHand, onFold, disabled = false }: CalmTimelineProps) {
   const readOnly = useStudioReadOnly();
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -79,7 +81,7 @@ export function CalmTimeline({ film, clips, scenes, words, totalSec, atSec, play
   const pxPerSec = width / total;
   const apart = pxPerSec >= WORDS_APART_PX;
   const edges = useMemo(() => edgesOf(scenes, words), [scenes, words]);
-  useFilmKeys({ comments, atSec, totalSec: total, onSeek, onTogglePlay, onPause });
+  useFilmKeys({ comments, disabled, atSec, totalSec: total, onSeek, onTogglePlay, onPause });
 
   useLayoutEffect(() => {
     const node = scroller.current;

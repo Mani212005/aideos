@@ -98,6 +98,12 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** True when the grey detail line only repeats the problem heading word for word. */
+function detailRepeatsTitle(title: string, detail: string): boolean {
+  const norm = (text: string) => text.trim().replace(/[.!?]+$/, "").toLowerCase();
+  return !detail.trim() || norm(detail) === norm(title);
+}
+
 /** Shots that still need a clip wired before export/check can render. */
 function shotsNeedingFootage(film: Film): number[] {
   const waiting: number[] = [];
@@ -253,7 +259,7 @@ export function TestSwimOverlay({
   // 1. Missing footage / blocking delivery gaps before start or export
   if (firstBlocker && !testSwim.active && phase !== "problems") {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim" data-testid="test-swim-overlay">
+      <div className="ts-veil" role="dialog" aria-label="Test swim" data-testid="test-swim-overlay" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={closeOverlay}><X className="h-4 w-4" /></Button>
         <div className="ts-halo" data-tone="danger">
           <Goldfish job="pictures" paused className="h-24 w-24" />
@@ -272,7 +278,7 @@ export function TestSwimOverlay({
   // 2. Direct Export panel (opens even while a test swim is running so owner export always goes first)
   if (showExportPanel) {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Export film" data-testid="test-swim-export">
+      <div className="ts-veil" role="dialog" aria-label="Export film" data-testid="test-swim-export" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={closeOverlay}><X className="h-4 w-4" /></Button>
         <div className="ts-halo" data-tone={verdict.fullyClean ? "ok" : undefined}>
           <Goldfish job={verdict.fullyClean ? "flow" : "review"} celebrating={verdict.fullyClean} className="h-24 w-24" />
@@ -321,11 +327,13 @@ export function TestSwimOverlay({
     const pendingSteps = steps.filter((s) => s.state === "pending");
 
     return (
-      <div className="ts-veil" role="dialog" aria-label="Checks running" data-testid="test-swim-inside">
+      <div className="ts-veil" role="dialog" aria-label="Checks running" data-testid="test-swim-inside" onPointerDown={(e) => e.stopPropagation()}>
         <div className="ts-shell">
           <div className="ts-top">
             <Goldfish job="review" working look={{ x: -0.65, y: 0.1 }} className="h-11 w-11" />
-            <div className="font-brand text-2xl tabular-nums text-ink">{estLeft}</div>
+            <div className="font-brand text-2xl tabular-nums text-ink" data-testid="test-swim-inside-heading">
+              {isAgent ? "Looking at the pictures" : estLeft}
+            </div>
             <div className="ml-auto flex items-center gap-2">
               {!isAgent ? <Button tone="ghost" size="sm" onClick={() => setInsideOpen(false)}>Hide</Button> : <Button tone="ghost" size="sm" onClick={() => setMinimized(true)}>Keep editing</Button>}
               <Button size="sm" onClick={() => void testSwim.stop()}>Stop</Button>
@@ -432,7 +440,7 @@ export function TestSwimOverlay({
   // 4. Waiting behind an active Export or another film's swim
   if (phase === "waiting") {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim waiting" data-testid="test-swim-overlay">
+      <div className="ts-veil" role="dialog" aria-label="Test swim waiting" data-testid="test-swim-overlay" onPointerDown={(e) => e.stopPropagation()}>
         <div className="ts-halo" data-tone="warn">
           <Goldfish job="review" paused className="h-24 w-24" />
           <span className="rounded-full bg-warn/15 px-3 py-1 text-xs font-semibold text-warn">Waiting</span>
@@ -450,7 +458,7 @@ export function TestSwimOverlay({
   // 5. Running (Fish stays centered, sharp live film beside it without ever clipping, click fish -> "See the checks")
   if (phase === "running") {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim running" data-testid="test-swim-running">
+      <div className="ts-veil" role="dialog" aria-label="Test swim running" data-testid="test-swim-running" onPointerDown={(e) => e.stopPropagation()}>
         <div className="ts-running-scene">
           <div className="ts-live-wing" aria-label="Film being checked">
             {renderLiveFilm(true)}
@@ -517,7 +525,7 @@ export function TestSwimOverlay({
     };
 
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim findings" data-testid="test-swim-problems">
+      <div className="ts-veil" role="dialog" aria-label="Test swim findings" data-testid="test-swim-problems" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={() => setOpen(false)}><X className="h-4 w-4" /></Button>
         <div className="ts-shell">
           <div className="ts-hero-grid">
@@ -537,7 +545,7 @@ export function TestSwimOverlay({
                 </span>
               </div>
               <h1 className="ts-title" style={{ fontSize: "clamp(24px, 2.4vw, 34px)" }}>{problem.title}</h1>
-              <p className="ts-sub">{problem.detail}</p>
+              {detailRepeatsTitle(problem.title, problem.detail) ? null : <p className="ts-sub">{problem.detail}</p>}
               <div className="mt-1 flex flex-wrap items-center gap-2.5">
                 {!readOnly ? <Button tone="primary" size="md" onClick={handleFix}>{problem.fixLabel}</Button> : null}
                 {problem.momentSec !== null ? <Button size="md" onClick={handleJump}>Go to {formatTimecode(problem.momentSec)}</Button> : null}
@@ -565,7 +573,7 @@ export function TestSwimOverlay({
   // 7. Passed (uses the same single verdict as header and export panel; never says "Ready" beside skipped/failed checks)
   if (phase === "passed") {
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim passed" data-testid="test-swim-passed">
+      <div className="ts-veil" role="dialog" aria-label="Test swim passed" data-testid="test-swim-passed" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={() => setOpen(false)}><X className="h-4 w-4" /></Button>
         <div className="ts-halo" data-tone={verdict.headerTone === "warn" ? "warn" : "ok"}>
           <Goldfish job={verdict.fullyClean ? "flow" : "review"} celebrating={verdict.fullyClean} className="h-28 w-28" />
@@ -605,7 +613,7 @@ export function TestSwimOverlay({
       ? "Stopped cleanly. Nothing in your film changed."
       : snapshot?.error || "Temporary files were cleaned up. Start again whenever you are ready.";
     return (
-      <div className="ts-veil" role="dialog" aria-label="Test swim status" data-testid="test-swim-overlay">
+      <div className="ts-veil" role="dialog" aria-label="Test swim status" data-testid="test-swim-overlay" onPointerDown={(e) => e.stopPropagation()}>
         <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={() => setOpen(false)}><X className="h-4 w-4" /></Button>
         <div className="ts-halo" data-tone={phase === "failed" ? "danger" : "warn"}>
           <Goldfish job="review" paused className="h-24 w-24" />
@@ -624,7 +632,7 @@ export function TestSwimOverlay({
   const stale = phase === "stale";
   const staleNote = stale ? (snapshot?.error || "Changed since the check. Take a fresh test swim before exporting.") : null;
   return (
-    <div className="ts-veil" role="dialog" aria-label="Test swim" data-testid="test-swim-overlay">
+    <div className="ts-veil" role="dialog" aria-label="Test swim" data-testid="test-swim-overlay" onPointerDown={(e) => e.stopPropagation()}>
       <Button tone="ghost" iconOnly className="absolute right-4 top-4" aria-label="Close" onClick={() => setOpen(false)}><X className="h-4 w-4" /></Button>
       <div className="ts-halo" data-tone={stale ? "warn" : undefined}>
         <Goldfish job="review" className="h-28 w-28" />

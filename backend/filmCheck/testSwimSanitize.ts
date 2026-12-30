@@ -17,9 +17,6 @@ import type {
 /** Wall-clock jump (ms) treated as laptop sleep during a running swim. */
 const SLEEP_GAP_MS = 15_000;
 
-/** Fallback seconds of check wall-time per second of film before this Mac has completed a run (measured on this Mac: 60s Short = 37.9s [0.631s/s], 120s Long = 83.7s [0.697s/s], ~7 min for 10 min Long). */
-const DEFAULT_SEC_PER_FILM_SEC = 0.67;
-
 /** Stored timing calibration on this Mac. */
 export interface SwimTimingRecord {
   schema: "aideos.test-swim-timing/1";
@@ -97,7 +94,7 @@ export function nextTimingRecord(
   };
 }
 
-/** Computes an honest remaining-time estimate from real film length, saved Mac timing, and current run progress. */
+/** Computes an honest remaining-time estimate from real film length, saved Mac timing, and current run progress. Never invents a guess when no saved timing or measured pace exists yet. */
 export function estimateRemainingSec(input: {
   durationSec: number;
   percent: number;
@@ -105,16 +102,24 @@ export function estimateRemainingSec(input: {
   timing: SwimTimingRecord | null;
 }): TestSwimEstimate {
   const safeDur = Math.max(10, input.durationSec || 60);
-  const rate = input.timing?.secPerFilmSec ?? DEFAULT_SEC_PER_FILM_SEC;
-  const baselineTotal = Math.max(12, Math.round(safeDur * rate));
-  const approximate = !input.timing || input.timing.samples < 1;
   const pct = Math.max(0, Math.min(100, input.percent));
-
-  if (pct <= 0 || input.elapsedSec < 3) {
-    return { seconds: baselineTotal, approximate };
-  }
   if (pct >= 100) {
     return { seconds: 0, approximate: false };
+  }
+
+  const hasSavedTiming = Boolean(input.timing && input.timing.samples >= 1);
+  if (!hasSavedTiming) {
+    if (pct < 12 || input.elapsedSec < 4) {
+      return { seconds: null, approximate: true };
+    }
+    const frac = pct / 100;
+    const liveRemaining = Math.max(1, Math.round(input.elapsedSec * ((1 - frac) / frac)));
+    return { seconds: liveRemaining, approximate: frac < 0.35 };
+  }
+
+  const baselineTotal = Math.max(12, Math.round(safeDur * input.timing!.secPerFilmSec));
+  if (pct <= 0 || input.elapsedSec < 3) {
+    return { seconds: baselineTotal, approximate: false };
   }
   const frac = pct / 100;
   const liveRemaining = input.elapsedSec * ((1 - frac) / frac);
@@ -122,7 +127,7 @@ export function estimateRemainingSec(input: {
   // Early in the run, lean more on prior rate; as real progress accumulates, trust live rate.
   const liveWeight = Math.min(0.85, Math.max(0, (frac - 0.06) / 0.35));
   const seconds = Math.max(1, Math.round(liveRemaining * liveWeight + priorRemaining * (1 - liveWeight)));
-  return { seconds, approximate: approximate && frac < 0.25 };
+  return { seconds, approximate: false };
 }
 
 /** Plain-English step labels for the compact "See the checks" rail. */

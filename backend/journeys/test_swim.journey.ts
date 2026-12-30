@@ -1,6 +1,6 @@
 /**
- * File Description: End-to-end Studio journey for Test Swim: confirms Film | Script tabs and no Check page, tests clean stop, starts an Export while a swim is running, runs with a local fake reviewer agent through "See the checks" and agent stills chat to a real visual problem, jumps via "Go to 0:05", sends the fix directly to Pictures without losing typed chat text, verifies "Changed" staleness, re-runs to "All clear", confirms reload persistence without touching acceptance.json, and opens Settings.
- * Inputs and outputs: isolated copy of scene-blueprint (10s, 300 frames) with synthetic voiceover/soundtrack and fake local Claude CLI -> verified Studio UI, SSE progress, export pre-emption, agent review, team fix, stale detection, and Settings with zero browser errors.
+ * File Description: End-to-end Studio journey for Test Swim: confirms Film | Script tabs and no Check page, verifies workspace comment popups close when Test Swim or Settings open, keeps chat moment frozen and restores playhead on close (except after "Go to"), tests clean stop and Export starting while a swim runs, verifies "Looking at the pictures" with no fake countdown during agent review, tests "Go to 0:05", direct team fix without losing typed chat text, "Changed" staleness, re-run, reload persistence without touching acceptance.json, and Settings theme toggle.
+ * Inputs and outputs: isolated copy of scene-blueprint (10s, 300 frames, named blueprint-ground.svg) with synthetic voiceover/soundtrack and fake local Claude CLI -> verified Studio UI, SSE progress, export pre-emption, agent review, team fix, stale detection, and Settings with zero browser errors.
  * Used by: The test:journeys suite and CI journey shards.
  */
 
@@ -19,6 +19,11 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
   const pkgDir = path.join(workDir, slug);
   fs.cpSync(FIXTURE_PKG, pkgDir, { recursive: true });
   fs.rmSync(path.join(pkgDir, "design"), { recursive: true, force: true });
+
+  // Rename placeholder visuals/canvas.svg -> visuals/blueprint-ground.svg so deliveryGround accepts it as an authored ground.
+  const oldBg = path.join(pkgDir, "visuals", "canvas.svg");
+  const newBg = path.join(pkgDir, "visuals", "blueprint-ground.svg");
+  if (fs.existsSync(oldBg)) fs.renameSync(oldBg, newBg);
 
   // Point soundtrack at the synthetic test library items prepared by fixtureVideosDir so CI needs no cached mp3s.
   const libPath = process.env.AIDEOS_AUDIO_LIBRARY;
@@ -41,6 +46,7 @@ function seedDeliverableFilm(workDir: string, slug: string): void {
 
   const rawFilm = fs
     .readFileSync(path.join(pkgDir, "film.json"), "utf8")
+    .replaceAll("videos/scene-blueprint/visuals/canvas.svg", `videos/${slug}/visuals/blueprint-ground.svg`)
     .replaceAll("videos/scene-blueprint/", `videos/${slug}/`);
   const film = JSON.parse(rawFilm) as Record<string, unknown>;
   const dur = 10;
@@ -157,13 +163,14 @@ const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
 function emit(obj) {
   process.stdout.write(JSON.stringify(obj) + "\\n");
 }
-async function say(lines) {
+async function say(lines, stepMs = 120) {
   emit({ type: "system", subtype: "init", session_id: "journey-session-1" });
   emit({ type: "stream_event", event: { type: "message_start" } });
   for (const line of lines) {
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, stepMs));
     emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: line + "\\n" } } });
   }
+  await new Promise((r) => setTimeout(r, stepMs));
   emit({ type: "result", is_error: false, result: lines.join("\\n") });
 }
 
@@ -173,12 +180,12 @@ async function say(lines) {
       await say([
         "OK 0:02 Blueprint grid and rack read cleanly",
         "PROBLEM 0:05 The server rack indicator looks too dim against the blueprint",
-      ]);
+      ], 600);
     } else {
       await say([
         "OK 0:02 Blueprint grid and rack read cleanly",
         "OK 0:05 The server rack indicator now shines clearly against the blueprint",
-      ]);
+      ], 250);
     }
   } else if (/Fix this from the test swim/i.test(prompt)) {
     const isPicturesJob = /the look and the drawings in visuals/i.test(prompt);
@@ -192,9 +199,9 @@ async function say(lines) {
     fs.writeFileSync(stateFile, JSON.stringify(state));
     await say([
       "I brightened the server rack indicator at 0:05 so it stands out clearly.",
-    ]);
+    ], 120);
   } else {
-    await say(["Ready."]);
+    await say(["Ready."], 50);
   }
 })();
 `;
@@ -202,7 +209,7 @@ async function say(lines) {
   return stateFile;
 }
 
-journey("Test Swim: stop, export while running, agent problem, Go to, team fix, stale, All clear, reload, Settings", async ({ workDir }) => {
+journey("Test Swim: popups hidden, chat moment & playhead preserved, export while running, agent look without countdown, Go to, team fix, stale, All clear, reload, Settings", async ({ workDir }) => {
   const chrome = chromeForJourney("the Test Swim journey");
   if (!chrome) return;
   const slug = "swim-demo";
@@ -249,15 +256,28 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     const tabLabels = await page.eval<string[]>(`[...document.querySelectorAll('[aria-label="Pages of this film"] [role="tab"]')].map(el => el.textContent.trim())`);
     assert.deepEqual(tabLabels, ["Film", "Script"]);
 
-    // 2. Open Test Swim -> Start -> verify running -> Stop cleanly.
+    // 2. Open a timeline comment popup -> opening Test Swim must immediately dismiss it, and the start screen on a fresh Mac omits made-up time.
+    await page.eval(`document.querySelector('[data-testid="timeline-pane"] button[data-from]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="comment-card"]')`, "timeline comment popup opened", 5000);
+    // Record the chat moment before Test Swim opens (scene 1 at 0:00 -> jump to scene 2 at 0:03 so restore is unmistakably verified).
+    await page.eval(`document.querySelectorAll('[data-testid="timeline-pane"] button[data-from]')[1]?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("At 0:03")`, "chat at 0:03 before swim", 5000);
     await page.clickButton("Test swim");
     await page.waitFor(`document.querySelector('[data-testid="start-test-swim"]')`, "Start test swim button");
+    const commentCardDuringSwim = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="comment-card"]'))`);
+    assert.equal(commentCardDuringSwim, false, "opening Test Swim must dismiss any open timeline comment popup");
+    const startText = await page.eval<string>(`document.querySelector('[data-testid="test-swim-overlay"]').innerText`);
+    assert.doesNotMatch(startText, /\babout\s+\d+/i, "start screen without saved Mac timing must not invent a time");
+
+    // 3. Start -> verify running -> chat moment stays frozen at 0:03 -> Stop cleanly -> Close restores playhead to 0:03.
     await page.clickButton("Start test swim");
     await page.waitFor(`document.querySelector('[data-testid="test-swim-running"]')`, "running Test Swim view", 15000);
+    const chatDuringSwim = await page.eval<string>(`document.querySelector('[data-testid="film-chat"]')?.innerText ?? ""`);
+    assert.match(chatDuringSwim, /At 0:03/, "Test Swim must not change the chat moment");
     await page.clickButton("Stop", { exact: true });
     await page.waitFor(`document.body.innerText.includes("Test swim stopped")`, "clean stopped message", 15000);
 
-    // 3. Export while a Test Swim is running: header Export opens the Export panel and starts an export immediately.
+    // 4. Export while a Test Swim is running: header Export opens the Export panel and starts an export immediately, then cancels cleanly.
     await page.clickButton("Run test swim");
     await page.waitFor(`document.querySelector('[data-testid="test-swim-running"]')`, "running Test Swim before export", 15000);
     await page.eval(`[...document.querySelectorAll('header button')].find(b => b.textContent?.trim() === "Export")?.click()`);
@@ -270,7 +290,7 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Back to test swim")`, "Back to test swim button", 10000);
     await page.clickButton("Back to test swim");
 
-    // 4. Open "See the checks" via the fish, watch agent stills chat, and land on the Problems screen (0:05 rack indicator).
+    // 5. Open "See the checks" via the fish, observe agent look ("Looking at the pictures", no countdown), and land on Problems.
     await page.waitFor(`Boolean(document.querySelector('[data-testid="test-swim-running"], [data-testid="test-swim-agent-chat"], [data-testid="test-swim-problems"]'))`, "active swim after export cancel", 15000);
     const stillRunning = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="test-swim-running"]'))`);
     if (stillRunning) {
@@ -279,7 +299,13 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
       await page.clickButton("See the checks");
       await page.waitFor(`document.querySelector('[data-testid="test-swim-inside"]')`, "See the checks view", 5000);
     }
-    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen with agent visual finding", 120000);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-agent-chat"]')`, "agent stills chat phase", 90000);
+    const agentHeading = await page.eval<string>(`document.querySelector('[data-testid="test-swim-inside-heading"]')?.textContent?.trim() ?? ""`);
+    const agentHeaderPill = await page.eval<string>(`document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() ?? ""`);
+    assert.equal(agentHeading, "Looking at the pictures", "agent look must show 'Looking at the pictures' without a fake countdown");
+    assert.equal(agentHeaderPill, "Looking at the pictures", "header pill must show 'Looking at the pictures' during agent look");
+
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen with agent visual finding", 30000);
     const selectAgentProblem = async (): Promise<string> => {
       for (let tries = 0; tries < 6; tries += 1) {
         const text = await page!.eval<string>(`document.querySelector('[data-testid="test-swim-problems"]').innerText`);
@@ -293,13 +319,24 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     };
     const problemText = await selectAgentProblem();
     assert.match(problemText, /server rack indicator/i);
+    // Problem card must NOT repeat the title word for word in a grey detail line.
+    const repeatedSubCount = await page.eval<number>(`document.querySelectorAll('[data-testid="test-swim-problems"] .ts-sub').length`);
+    assert.equal(repeatedSubCount, 0, "problem card must omit grey detail line when it repeats the title");
 
-    // 5. "Go to 0:05" closes the overlay and jumps the film preview to ~5 seconds.
+    // Closing the overlay without clicking "Go to" restores the owner's playhead back to 0:03!
+    await page.eval(`document.querySelector('[data-testid="test-swim-problems"] [aria-label="Close"]')?.click()`);
+    await page.waitFor(`!document.querySelector('[data-testid="test-swim-problems"]')`, "overlay closed via Close", 5000);
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("At 0:03")`, "playhead restored to 0:03 on Close", 5000);
+
+    // 6. Re-open Problems -> "Go to 0:05" moves playhead AND chat to 0:05!
+    await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
+    await page.waitFor(`document.querySelector('[data-testid="test-swim-problems"]')`, "Problems screen re-opened for Go to", 5000);
+    await selectAgentProblem();
     await page.clickButton("Go to 0:05");
     await page.waitFor(`!document.querySelector('[data-testid="test-swim-problems"]')`, "overlay closed after Go to", 5000);
-    await page.waitFor(`document.body.innerText.includes("0:05")`, "preview sought to 0:05", 5000);
+    await page.waitFor(`document.querySelector('[data-testid="film-chat"]')?.innerText?.includes("At 0:05")`, "preview and chat sought to 0:05", 5000);
 
-    // 6. Type draft words in chat composer, re-open Test Swim, click "Let Pictures fix it" -> sends directly to Pictures without losing typed text.
+    // 7. Type draft words in chat composer, re-open Test Swim, click "Let Pictures fix it" -> sends directly to Pictures without losing typed text.
     const chatOpen = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="chat-field"]'))`);
     if (!chatOpen) {
       await page.eval(`[...document.querySelectorAll('header button')].find(b => b.getAttribute('title')?.startsWith('Talk to'))?.click()`);
@@ -326,7 +363,7 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     assert.equal(claudeState.fixed, true);
     assert.equal(claudeState.fixedByPictures, true, "fix request must go directly to the Pictures seat");
 
-    // 7. Because Pictures changed visuals/rack.svg, header Test Swim says "Changed" and overlay shows "Changed since the check".
+    // 8. Because Pictures changed visuals/rack.svg, header Test Swim says "Changed" and overlay shows "Changed since the check".
     await page.waitFor(
       `document.querySelector('[data-testid="header-test-swim"]')?.textContent?.trim() === "Changed"`,
       "Changed header pill after film edit",
@@ -335,12 +372,12 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="test-swim-stale-badge"]')`, "Changed since the check badge", 5000);
 
-    // 8. Re-run Test Swim -> fixed agent issue is gone -> acceptance.json untouched -> survives reload.
+    // 9. Re-run Test Swim -> fixed agent issue is gone -> acceptance.json untouched -> survives reload.
     await page.clickButton("Run test swim again");
     await page.waitFor(
       `Boolean(document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]'))`,
       "finished view after re-run",
-      120000,
+      90000,
     );
     const afterTestId = await page.eval<string>(
       `document.querySelector('[data-testid="test-swim-passed"], [data-testid="test-swim-problems"]').getAttribute('data-testid')`,
@@ -365,14 +402,21 @@ journey("Test Swim: stop, export while running, agent problem, Go to, team fix, 
     await page.eval(`document.querySelector('[data-testid="header-test-swim"]').click()`);
     await page.waitFor(`document.querySelector('[data-testid="${afterTestId}"]')`, "restored state after reload", 10000);
 
-    // 9. Open Settings from the header gear and confirm YouTube, Team, and Appearance sections render.
-    await page.clickButton("Close");
+    // 10. Close overlay, open a timeline comment popup, then open Settings -> popup must disappear and theme tabs stay uncovered!
+    await page.eval(`document.querySelector('[data-testid="${afterTestId}"] [aria-label="Close"]')?.click()`);
+    await page.waitFor(`!document.querySelector('[data-testid="${afterTestId}"]')`, "overlay closed before Settings", 5000);
+    await page.eval(`document.querySelector('[data-testid="timeline-pane"] button[data-from]')?.click()`);
+    await page.waitFor(`document.querySelector('[data-testid="comment-card"]')`, "timeline comment popup before Settings", 5000);
     await page.clickButton("Settings");
     await page.waitFor(`document.querySelector('[data-testid="studio-settings"]')`, "Settings page");
+    const commentCardOverSettings = await page.eval<boolean>(`Boolean(document.querySelector('[data-testid="comment-card"]'))`);
+    assert.equal(commentCardOverSettings, false, "opening Settings must dismiss every timeline comment popup");
     const settingsText = await page.eval<string>(`document.querySelector('[data-testid="studio-settings"]').innerText`);
     assert.match(settingsText, /YouTube channel/);
     assert.match(settingsText, /Team & subscriptions/);
     assert.match(settingsText, /Appearance/);
+    await page.eval(`[...document.querySelectorAll('[data-testid="studio-settings"] [role="tab"]')].find(el => el.textContent.trim() === "Porcelain")?.click()`);
+    await page.waitFor(`document.documentElement.dataset.theme === "light" || !document.documentElement.classList.contains("dark")`, "Porcelain theme applied", 5000);
     assert.deepEqual(page.errors, [], "zero browser errors");
   } finally {
     await page?.close();

@@ -153,7 +153,7 @@ test("false green guards: measured.error, missing report, and faults-only findin
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => { order.onStart(); return outcome; },
+      checkFilm: async (order): Promise<CheckOutcome> => { order.onStart(); return outcome; },
     });
 
     // Case 1: measured.error set -> failed, never passed.
@@ -254,7 +254,7 @@ test("acceptance.json stays byte-for-byte untouched after passed and failed swim
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         if (mode === "pass") {
           return {
@@ -447,7 +447,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         // Owner clicks "Keep editing" and saves a new version while the renderer draws the old one.
         drawMark = "mark-edited-mid-draw";
@@ -488,7 +488,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
         };
       },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         return {
           faults: [],
@@ -518,7 +518,7 @@ test("swim MCP endpoint exposes ONLY read-only tools while reviewing and runner 
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => true,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onWait("Waiting until the export is ready");
         // Owner edits the film while waiting behind the export, before drawing starts.
         waitMark = "mark-after-wait-edit";
@@ -547,7 +547,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
     let aborted = false;
     let fakeNow = Date.parse("2026-12-30T10:00:00Z");
 
-    const runner = new TestSwimRunner({
+    const runner: TestSwimRunner = new TestSwimRunner({
       now: () => fakeNow,
       timingFile: () => path.join(root, "timing.json"),
       filmInfo: () => ({ pkgDir, filmMark: "mark-wait", durationSec: 60 }),
@@ -555,7 +555,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => false,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onWait("Waiting until the export is ready");
         await new Promise<void>((resolve) => {
           releaseCheck = resolve;
@@ -586,7 +586,7 @@ test("export pre-emption, busy lock, clean stop, sleep wording, ETA calibration,
       readyReviewer: async () => null,
       runStillsAgent: async () => { throw new Error("unexpected"); },
       stillExists: () => false,
-      checkFilm: async (order) => {
+      checkFilm: async (order): Promise<CheckOutcome> => {
         order.onStart();
         await new Promise<void>((resolve) => {
           order.signal.addEventListener("abort", () => resolve(), { once: true });
@@ -685,6 +685,26 @@ test("describeTestSwim and formatAboutTime: single honest verdict for all 8 stat
   );
   assert.equal(runningUnknown.headerLabel, "Swimming");
   assert.equal(runningUnknown.heading, "Working out the time");
+
+  // Agent looking shows "Looking at the pictures" in both header and overlay with no countdown.
+  const agentLooking = describeTestSwim(
+    makeVerdictSnapshot({ phase: "agent", estimate: { seconds: 1, approximate: false } }),
+  );
+  assert.equal(agentLooking.headerLabel, "Looking at the pictures");
+  assert.equal(agentLooking.heading, "Looking at the pictures");
+  assert.equal(agentLooking.headerTone, "active");
+
+  // Failed swim never silently reverts to plain "Test swim".
+  const failedSwim = describeTestSwim(
+    makeVerdictSnapshot({ phase: "failed", error: "Delivery refused" }),
+  );
+  assert.equal(failedSwim.headerLabel, "Check failed");
+  assert.equal(failedSwim.headerTone, "danger");
+
+  // Fresh Mac with no saved timing never invents a first guess; uses pure measured pace once >= 12% and >= 4s.
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 0, elapsedSec: 0, timing: null }).seconds, null);
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 5, elapsedSec: 2, timing: null }).seconds, null);
+  assert.equal(estimateRemainingSec({ durationSec: 25, percent: 25, elapsedSec: 10, timing: null }).seconds, 30);
 
   // 1. Clean: every measured step and stills agent passed cleanly.
   const clean = describeTestSwim(makeVerdictSnapshot());
@@ -817,4 +837,64 @@ test("appendFallbackAgentOutput: sanitizes fallback output and never duplicates 
   const streamedAlready = [collected[0]];
   const afterStream = appendFallbackAgentOutput(streamedAlready, rawFinal, 24);
   assert.equal(afterStream.length, 1, "must not duplicate already-streamed output");
+});
+
+test("TestSwimRunner: resets timer and resumes cleanly after export pre-emption (even if export failed) and clears estimate during agent look", async () => {
+  const { root, pkgDir } = makeTempPkg("aideos-swim-resume-");
+  const timingFile = path.join(root, "timing.json");
+  let clock = 1_000_000;
+  let agentEstimateSeen: number | null | undefined = 999;
+  try {
+    const runner: TestSwimRunner = new TestSwimRunner({
+      now: () => clock,
+      timingFile: () => timingFile,
+      filmInfo: () => ({ pkgDir, filmMark: "mark-ok", filmHash: "hash-a", durationSec: 20 }),
+      readSavedSwim: () => null,
+      writeSavedSwim: () => {},
+      readyReviewer: async () => ({ seat: { agent: "claude" }, name: "Claude", model: "Opus" }),
+      stillExists: () => true,
+      runStillsAgent: async () => {
+        agentEstimateSeen = runner.getSnapshot("demo-film", "long").estimate.seconds;
+        return {
+          status: "done",
+          name: "Claude",
+          model: "Opus",
+          note: "Looked at 24 stills.",
+          messages: [{ id: "a1", momentSec: 5, text: "Looks good.", kind: "ok" }],
+          problems: [],
+        };
+      },
+      checkFilm: async (order): Promise<CheckOutcome> => {
+        // First start, then pre-empted by an export that fails 30s later, then restarted cleanly.
+        order.onStart();
+        order.onPercent(25);
+        clock += 5_000;
+        order.onWait("Waiting until the export is ready");
+        clock += 30_000; // Export runs for 30s and fails; checkFilm restarts fresh.
+        order.onStart();
+        assert.equal(runner.getSnapshot("demo-film", "long").percent, 0, "restart after export must reset percent to 0");
+        clock += 10_000;
+        return {
+          faults: [],
+          sheet: { file: path.join(pkgDir, "all-check", "studio", "long", "stills.jpg"), seconds: [2, 5] },
+          details: {
+            record: makeRoundRecord(),
+            durationSec: 20,
+            mp4Hash: "m1",
+            report: makePassReport(6),
+            evidenceFiles: {},
+          },
+        };
+      },
+    });
+
+    runner.start("demo-film", "long");
+    await waitForPhase(runner, "demo-film", "long", ["passed"]);
+    assert.equal(agentEstimateSeen, null, "agent phase must clear measured countdown estimate");
+    // Timing calibration must reflect the 10s actual restarted check, NOT the 45s including the failed export wait.
+    const savedTiming = JSON.parse(fs.readFileSync(timingFile, "utf8")) as { secPerFilmSec: number };
+    assert.equal(savedTiming.secPerFilmSec, 0.5, "timing calibration must exclude time spent waiting behind an export");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

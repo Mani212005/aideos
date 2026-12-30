@@ -35,7 +35,7 @@ export function StudioSettings({ open, filmTitle, onClose, onOpenTeam, onOpenCon
   if (!open) return null;
 
   return (
-    <div className="st-settings" role="dialog" aria-label="Studio settings" data-testid="studio-settings">
+    <div className="st-settings" role="dialog" aria-label="Studio settings" data-testid="studio-settings" onPointerDown={(e) => e.stopPropagation()}>
       <div className="st-settings-inner">
         <div className="flex flex-col items-start gap-2 border-b border-line pb-5">
           <Button tone="ghost" size="sm" className="-ml-2.5" onClick={onClose}>
