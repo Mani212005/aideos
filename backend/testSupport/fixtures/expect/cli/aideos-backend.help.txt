@@ -54,6 +54,9 @@ Commands:
   channel                                             Manage local private multi-channel brand profiles (~/.aideos/channels/)
   youtube                                             Link films to their YouTube videos and show views, retention and click rate
   approval                                            Choose and confirm a film's channel, style and music before it is authored
+  delete <film>                                       Owner only: move a film to videos/.deleted (or hide a built-in example) from your own interactive terminal
+  restore [options] <film>                            Restore a deleted film from videos/.deleted (or unhide a built-in example)
+  deleted [options]                                   List deleted films kept in videos/.deleted and hidden built-in examples
   toolbox [options] [what...]                         Show every creative tool a film can use: looks, light, sound, voices and more
   vision [options] <film>                             What the owner wants from a film: asked before anything is planned, and saved with the film
   help [command]                                      display help for command

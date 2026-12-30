@@ -39,8 +39,8 @@ journey("Your films cross deletes safely with Undo, hides built-in examples, syn
     page1 = await StudioPage.open(chrome);
     await page1.goto(`${server.url}#films`);
     await page1.waitFor(
-      `document.querySelector('[data-delete-film="alpha-demo"]') && document.querySelector('[data-delete-film="hello-scene"]')`,
-      "films and delete cross buttons on Your films",
+      `document.querySelector('[data-delete-film="alpha-demo"]')?.getAttribute('aria-label') === 'Delete Alpha Demo' && document.querySelector('[data-delete-film="hello-scene"]')`,
+      "films and delete cross buttons with loaded titles on Your films",
     );
 
     // Accessibility: cross is its own sibling button with "Delete <title>", never nested inside the film card button.
