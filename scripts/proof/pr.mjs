@@ -63,7 +63,7 @@ async function upload(bytes, head) {
   url.search = new URLSearchParams({ name: "proof-" + head + ".mp4", content_type: "video/mp4", repository_id: id });
   const asset = await transfer(url, {
     method: "POST", body: bytes,
-    headers: { Authorization: "Bearer " + gh("auth", "token"), Accept: "application/json" },
+    headers: { "Content-Type": "video/mp4", Authorization: "Bearer " + gh("auth", "token"), Accept: "application/json" },
   }, response => response.json());
   const block = "\n\n## Video proof\n\n" + asset.url + "\n\nSHA256 " + digest(bytes) + "\n";
   console.log(block);
