@@ -242,8 +242,20 @@ impl Footage {
     /// Opens a video asset whose file is at `path`: checks the pin, probes the one video stream, and refuses a file that differs
     /// from its declaration or has a form this renderer does not draw exactly as Remotion does (the reason names it).
     pub fn open(path: &Path, asset: &VideoAsset) -> Result<Footage, String> {
-        let actual =
-            crate::sha256::sha256_file_hex(path).map_err(|e| format!("cannot read it: {e}"))?;
+        Self::open_with_cache(path, asset, None)
+    }
+
+    /// Like `open`, optionally reusing a bounded in-process file-hash cache so long-lived preview workers do not re-hash unchanged footage on every edit.
+    pub(crate) fn open_with_cache(
+        path: &Path,
+        asset: &VideoAsset,
+        cache: Option<&crate::sha256::FileHashCache>,
+    ) -> Result<Footage, String> {
+        let actual = match cache {
+            Some(c) => c.sha256_file_hex(path),
+            None => crate::sha256::sha256_file_hex(path),
+        }
+        .map_err(|e| format!("cannot read it: {e}"))?;
         if actual != asset.sha256 {
             return Err(format!(
                 "the file's sha256 is {actual}, not the pinned {}",

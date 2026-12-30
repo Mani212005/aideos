@@ -887,6 +887,18 @@ impl Asset {
             Asset::Video(_) => "video",
         }
     }
+
+    /// The asset's pinned sha256 when declared (always present on video assets, optional on older engine files).
+    pub fn sha256(&self) -> Option<&str> {
+        match self {
+            Asset::Svg(a) => a.sha256.as_deref(),
+            Asset::Font(a) => a.sha256.as_deref(),
+            Asset::Image(a) => a.sha256.as_deref(),
+            Asset::Audio(a) => a.sha256.as_deref(),
+            Asset::Mesh(a) => a.sha256.as_deref(),
+            Asset::Video(a) => Some(&a.sha256),
+        }
+    }
 }
 
 /// An SVG document and the element ids it declares.

@@ -1,6 +1,13 @@
-//! File Description: SHA-256 (FIPS 180-4) as lowercase hex, of a byte slice or of a file read in chunks, so the renderer can refuse a picture or a video whose bytes are not the ones its Render IR asset pins. Self-contained: the workspace vendors no hashing crate and the checks need only these two functions.
+//! File Description: SHA-256 (FIPS 180-4) as lowercase hex, of a byte slice or of a file read in chunks, plus an optional bounded in-process file-hash cache keyed by file identity (device/inode or path, size and mtime) so long-lived preview workers do not re-hash unchanged large audio or video files on every edit. Self-contained: the workspace vendors no hashing crate and the checks need only these functions.
 //! Inputs and outputs: bytes or a file path -> 64 lowercase hex digits.
-//! Used by: crate::renderer (image asset load), crate::footage (video asset load).
+//! Used by: crate::renderer (asset load), crate::footage (video asset load), crate::video (audio plan), crate::preview (worker hash cache).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+#[cfg(not(unix))]
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// The first 32 bits of the fractional parts of the cube roots of the first 64 primes.
 const K: [u32; 64] = [
@@ -108,4 +115,72 @@ pub fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
         pending.drain(..whole);
     }
     Ok(finish(h, &pending, total))
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct FileIdentity {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+#[cfg(not(unix))]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct FileIdentity {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    let meta = std::fs::metadata(path)?;
+    let modified = meta.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(FileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            modified,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(FileIdentity {
+            path: path.to_path_buf(),
+            len: meta.len(),
+            modified,
+        })
+    }
+}
+
+const MAX_FILE_HASH_CACHE: usize = 256;
+
+/// Bounded cache of file SHA-256 digests keyed by file identity (dev/inode on Unix, path elsewhere, plus length and mtime).
+#[derive(Default)]
+pub struct FileHashCache {
+    entries: Mutex<BTreeMap<FileIdentity, String>>,
+}
+
+impl FileHashCache {
+    /// Returns the SHA-256 of `path`, reusing a cached digest when the underlying file's identity, size and mtime are unchanged.
+    pub fn sha256_file_hex(&self, path: &Path) -> std::io::Result<String> {
+        let key = file_identity(path)?;
+        if let Ok(guard) = self.entries.lock() {
+            if let Some(hit) = guard.get(&key) {
+                return Ok(hit.clone());
+            }
+        }
+        let digest = sha256_file_hex(path)?;
+        if let Ok(mut guard) = self.entries.lock() {
+            if guard.len() >= MAX_FILE_HASH_CACHE {
+                guard.clear();
+            }
+            guard.insert(key, digest.clone());
+        }
+        Ok(digest)
+    }
 }

@@ -68,11 +68,10 @@ export async function renderReviewStills(
   try {
     const packages = new Map<NativeFormat, { ir: string; dir: string; frames: number }>();
     for (const format of formats) {
-      const emitted = emitFilmIr(film, format, binary);
+      // A still draws no sound, so the narration and music files (absent from a fixture or a draft package) are omitted.
+      const emitted = emitFilmIr(film, format, binary, { includeAudio: false });
       const dir = path.join(work, format);
-      // A still draws no sound, so the narration and music files (absent from a fixture or a draft package) are not staged.
-      const silent = { ir: { ...emitted.ir, assets: emitted.ir.assets.filter((asset) => asset.kind !== "audio"), audio: [] }, files: emitted.files.filter((file) => !file.path.startsWith("audio/")) };
-      const ir = stageRenderPackage(silent, dir);
+      const ir = stageRenderPackage(emitted, dir);
       const refusal = checkRenderPackage(ir, dir, binary);
       if (refusal) throw new NativeLoadRefusal(`${format}: ${refusal}`);
       packages.set(format, { ir, dir, frames: emitted.ir.film.durationFrames });

@@ -1,12 +1,24 @@
 {
-  "schema": "aideos.render/1",
+  "schema": "aideos.render/15",
   "film": {"id":"native-probe","fps":30,"durationFrames":555},
   "scene": {"width":1920,"height":1920},
   "formats": {"long":{"width":1920,"height":1080}},
   "background": "#0A0A0B",
   "assets": [
-    {"kind":"svg","id":"svg-probe-bg","path":"visuals/probe-bg.svg","elementIds":["grp","arm","bar","dot","ray"]},
-    {"kind":"svg","id":"svg-probe","path":"visuals/probe.svg","elementIds":["grp","arm","bar","dot","ray"]},
+    {
+      "kind": "svg",
+      "id": "svg-probe-bg",
+      "path": "visuals/probe-bg.svg",
+      "sha256": "003b95c61cd1c2cafe083c10438060e0229992cb71c7d80cae2100f1c67be10c",
+      "elementIds": ["grp","arm","bar","dot","ray"]
+    },
+    {
+      "kind": "svg",
+      "id": "svg-probe",
+      "path": "visuals/probe.svg",
+      "sha256": "003b95c61cd1c2cafe083c10438060e0229992cb71c7d80cae2100f1c67be10c",
+      "elementIds": ["grp","arm","bar","dot","ray"]
+    },
     {"kind":"font","id":"geist-400","path":"fonts/Geist-latin.ttf","family":"Geist","weight":400},
     {"kind":"font","id":"geist-500","path":"fonts/Geist-latin.ttf","family":"Geist","weight":500},
     {"kind":"font","id":"geist-600","path":"fonts/Geist-latin.ttf","family":"Geist","weight":600},
@@ -21,6 +33,7 @@
     "zoom": [{"frame":0,"value":1,"ease":"linear"},{"frame":375,"value":1,"ease":"linear"},{"frame":554,"value":1.0099444444444445}],
     "rotation": [{"frame":0,"value":0,"ease":"linear"},{"frame":554,"value":0}]
   },
+  "underlay": [],
   "stage": [
     {
       "kind": "svg",
