@@ -5,7 +5,8 @@
  */
 
 import { z } from "zod";
-import { color, frame, keyframeSchema, glyphTrackSchema, filmEffectsSchema, MAX_FRAME } from "../../src/dl/filmEffects";
+import { cutsSchema } from "../../src/dl/cameraCuts";
+import { stageEffectsSchema, color, frame, keyframeSchema, glyphTrackSchema, filmEffectsSchema, MAX_FRAME } from "../../src/dl/filmEffects";
 export { glyphTrackSchema, keyframeSchema, MAX_FRAME } from "../../src/dl/filmEffects";
 
 /** The first version: SVG scene films (Phase 1). */
@@ -34,6 +35,8 @@ export const RENDER_IR_VERSION_11 = "aideos.render/11";
 export const RENDER_IR_VERSION_12 = "aideos.render/12";
 /** The thirteenth version, a strict superset of `/12`: adds the optional `lit` look of the Three stage (soft cast shadows of its directional light on the cast and on a backdrop plane, and a tone map), drawn only by the native Vulkan stage. */
 export const RENDER_IR_VERSION_13 = "aideos.render/13";
+/** Cut windows and stage transitions over titles. */
+export const RENDER_IR_VERSION_14 = "aideos.render/14";
 /** Largest pixel dimension of a scene or a format. */
 export const MAX_DIMENSION = 16_384;
 
@@ -299,7 +302,7 @@ const renderIrSchema = z.strictObject({
 });
 
 /** A loaded document of any version, typed as the `/9` superset (an older document never holds a later version's additions). */
-export type RenderIr = Omit<z.infer<typeof renderIrSchemaV10>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV10>["underlay"] };
+export type RenderIr = Omit<z.infer<typeof renderIrSchemaV14>, "schema" | "underlay"> & { schema: RenderIrVersion; underlay?: z.infer<typeof renderIrSchemaV10>["underlay"] };
 export type Asset = z.infer<typeof assetSchemaV9>;
 export type Keyframe = z.infer<typeof keyframeSchema>;
 export type FormatName = "long" | "reel";
@@ -629,7 +632,7 @@ const renderIrSchemaV5 = renderIrSchemaV4.extend({
 /** Optional native-only effects. A transition reveals or covers the scene with a solid colour. */
 export const renderIrSchemaEffects = renderIrSchemaV5.extend({
   schema: z.literal(RENDER_IR_VERSION_EFFECTS),
-  transition: filmEffectsSchema.shape.transition,
+  transition: stageEffectsSchema.shape.transition,
   particles: filmEffectsSchema.shape.particles,
 });
 
@@ -898,6 +901,12 @@ const renderIrSchemaV13 = renderIrSchemaV12.extend({
   overlay: z.array(nodeSchemaV13),
 });
 
+const renderIrSchemaV14 = renderIrSchemaV13.extend({
+  schema: z.literal(RENDER_IR_VERSION_14),
+  cuts: cutsSchema.optional(),
+  transition: filmEffectsSchema.shape.transition,
+});
+
 /** In release order. Each document declares its own exact version in its schema field. */
 export const RENDER_IR_SCHEMAS = [
   renderIrSchema,
@@ -913,6 +922,7 @@ export const RENDER_IR_SCHEMAS = [
   renderIrSchemaV11,
   renderIrSchemaV12,
   renderIrSchemaV13,
+  renderIrSchemaV14,
 ] as const;
 
 export const RENDER_IR_VERSIONS = RENDER_IR_SCHEMAS.map((document) => document.shape.schema.value);

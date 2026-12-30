@@ -4,6 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
+import { filmHasTiming } from "../../../src/dl/productionControls";
 import { useStudioReadOnly } from "../state/studioAccess";
 import { useMemo } from "react";
 import type { Film } from "../../../src/dl/schema";
@@ -124,7 +125,7 @@ export function CheckStage({ film, renderFilm, format, durationInFrames, validat
         go: { target: "cut", label: "Film" },
       });
     list.push(...deliveryFixItems(renderFilm, format));
-    if (!film.voiceover?.src)
+    if (!filmHasTiming(film))
       list.push({
         id: "voice",
         text: "No voice.",

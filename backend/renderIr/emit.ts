@@ -11,7 +11,7 @@ import { deliveryTimeline, DELIVERY_CONFIG } from "../../src/dl/delivery";
 import { getEndCardLayout, subscribePressFrame } from "../../src/dl/endCardLayout";
 import { BACKGROUND_THEMES, PALETTE, SERIF, layoutFor, tokensFor } from "../../src/dl/tokens";
 import { DRIFT } from "../../src/dl/motion";
-import { RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, type Node, type RenderIr, type Asset } from "./schema";
+import { RENDER_IR_VERSION_EFFECTS, RENDER_IR_VERSION_7, RENDER_IR_VERSION_8, RENDER_IR_VERSION_9, RENDER_IR_VERSION_10, RENDER_IR_VERSION_11, RENDER_IR_VERSION_12, RENDER_IR_VERSION_13, RENDER_IR_VERSION_14, type Node, type RenderIr, type Asset } from "./schema";
 import { validateRenderIr } from "./validate";
 import { cssColor, hexAlpha, linearKeyframes, rgbHex } from "./irValues";
 import { SERIF_FONT_ID } from "./emitSerifFlow";
@@ -140,7 +140,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
 
   // When video clips sit over the stage, lift a stage fade or wipe right above them so it covers both stage and footage while
   // keeping cards, titles and chrome on top. Without video clips, emit the stage transition directly as before.
-  const liftedTransition = videoClips && transition ? overlayTransitionNode(transition, format, width, height, total) : null;
+  const liftedTransition = videoClips && transition && !transition.coverTitles ? overlayTransitionNode(transition, format, width, height, total) : null;
   if (liftedTransition) overlay.push(liftedTransition);
 
   const cards = textCards(ctx, timeline, storyFrames, total);
@@ -240,7 +240,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
 
   // The hairline at the very edge of the frame (Film.tsx's inset 1px box shadow).
   // Shutter samples must end before the first sharp overlay. Keep the historical paint order otherwise.
-  overlay.splice(shutter ? chromeStart : overlay.length, 0, {
+  overlay.splice(shutter || film.cuts || transition?.coverTitles ? chromeStart : overlay.length, 0, {
     kind: "rect", id: "edge-hairline", radius: 0, tracks: [],
     stroke: { color: cssColor(theme.hairline), width: 1 },
     placement: { [format]: { x: 0.5, y: 0.5, w: width - 1, h: height - 1 } },
@@ -268,7 +268,7 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
   const clipped = hasGroupClip(overlay);
   // A lit Three stage carries the stage3d node's `lit` look, which `/13` adds (a strict superset of `/12`).
   const lit = stageNodes.some((n) => n.kind === "stage3d" && n.lit !== undefined);
-  const schema = lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : film.effects ? RENDER_IR_VERSION_EFFECTS : stagePart.schema;
+  const schema = film.cuts || transition?.coverTitles !== undefined ? RENDER_IR_VERSION_14 : lit ? RENDER_IR_VERSION_13 : clipped ? RENDER_IR_VERSION_12 : overlayImage ? RENDER_IR_VERSION_11 : stagePart.schema === RENDER_IR_VERSION_10 ? RENDER_IR_VERSION_10 : footage ? RENDER_IR_VERSION_9 : overlaySvg ? RENDER_IR_VERSION_8 : texture ? RENDER_IR_VERSION_7 : film.effects ? RENDER_IR_VERSION_EFFECTS : stagePart.schema;
   const ir: RenderIr = {
     schema,
     film: { id: film.id, fps, durationFrames: total },
@@ -278,8 +278,9 @@ function build(input: EmitInput, width_: LayoutCtx["width_"], metrics: LayoutCtx
     assets: [...stagePart.assets, ...(texture ? [texture.asset] : []), ...ctx.extras.assets, ...audio.assets],
     camera: stagePart.camera,
     ...(shutter ? { shutter } : {}),
+    ...(film.cuts ? { cuts: film.cuts } : {}),
     ...(particles ? { particles } : {}),
-    ...(transition && !videoClips ? { transition } : {}),
+    ...(transition && (!videoClips || transition.coverTitles) ? { transition } : {}),
     // Every document from `/7` on carries the underlay list (empty when there is no texture).
     ...(Number(schema.split("/")[1]) >= 7 ? { underlay: texture ? [texture.node] : [] } : {}),
     stage: stageNodes,

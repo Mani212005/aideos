@@ -34,6 +34,7 @@ import { loadCinemaScene, type CinemaSceneProgram } from "../cinema/sceneProgram
 import { parseCinemaManifest, type CinemaManifest } from "../cinema/schema";
 import type { TimedWord } from "../pcm";
 import { cinemaInputs } from "../reelCut/store";
+import { readFilm } from "../pipeline/filmStore";
 import { readFilmApproval } from "../filmApproval/record";
 import { savedProductionControls } from "../pipeline/runState";
 import { encodeRawPng, encodeRawPngAsync } from "../pictures/png";
@@ -186,10 +187,12 @@ interface CinemaSession {
   info: Extract<PreviewSessionInfo, { supported: true }>;
 }
 
-// Frames each drawn picture of a film is held: its cadence's hold (saved with its run), or 1 without a cadence.
-function filmHoldFrames(slug: string): number {
-  const cadence = savedProductionControls(slug)?.cadence;
-  return cadence ? CADENCE_SPECS[cadence].holdFrames : 1;
+// Frames each drawn picture of a film is held: its cadence's hold (saved with its run or film) when its frame rate matches the manifest, else 1.
+function filmHoldFrames(slug: string, manifestFps: number, film?: Pick<Film, "production">): number {
+  const cadence = savedProductionControls(slug)?.cadence ?? film?.production?.cadence ?? readFilm(slug)?.production?.cadence;
+  if (!cadence) return 1;
+  const spec = CADENCE_SPECS[cadence];
+  return spec.fps === manifestFps ? spec.holdFrames : 1;
 }
 
 // Resolves a film's channel Darkroom default captured when the film was proposed; older films lack approval.darkroom and stay unchanged.
@@ -474,7 +477,7 @@ async function openCinemaSession(
   const { scene, sceneHash, timeline, atlas, atlasKey } = await loadCinemaSceneAtlas(state, manifestPath, manifest, words);
   const { width: previewWidth, height: previewHeight } = previewDimensions(manifest);
 
-  const holdFrames = filmHoldFrames(film.id);
+  const holdFrames = filmHoldFrames(film.id, manifest.fps, film);
   const darkroom = resolveDarkroomFinish(manifest.darkroom, channelDarkroomDefault(film.id)).preset ?? undefined;
   const sessionId = keyOf({
     v: "cinema-preview-1",
@@ -772,7 +775,7 @@ async function renderCinemaShotPreview(
     resolved.manifestPath,
     resolved.manifest.scene,
   );
-  const holdFrames = filmHoldFrames(slug);
+  const holdFrames = filmHoldFrames(slug, resolved.manifest.fps);
   const pauses = savedProductionControls(slug)?.pauses;
   const darkroom = resolveDarkroomFinish(resolved.manifest.darkroom, channelDarkroomDefault(slug)).preset ?? undefined;
   const key = keyOf({

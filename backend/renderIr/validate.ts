@@ -4,6 +4,7 @@
  * Used by: backend/renderIr/emit.ts (checks every emitted document), backend/renderIr/renderIr.test.ts, backend/renderIr/stage3d.test.ts.
  */
 
+import { cutProblem } from "../../src/dl/cameraCuts";
 import { IMAGE_ELEMENT_PROPERTIES, RENDER_IR_SCHEMAS, RENDER_IR_VERSIONS, RENDER_IR_VERSION_8, RENDER_IR_VERSION_11, type Asset, type FormatName, type Node, type RenderIr, type Stage3dNode } from "./schema";
 
 /** The versions this build reads, as the `supported` text of an unsupported_version failure. */
@@ -126,6 +127,9 @@ export function checkSemantics(ir: RenderIr): Issue[] {
   const issues: Issue[] = [];
   const add = (code: string, path: string, message: string) => issues.push({ code, path, message });
   const duration = ir.film.durationFrames;
+  const sampling = !!(ir.shutter || ir.cuts);
+  const cutError = ir.cuts && cutProblem(ir.cuts, duration);
+  if (cutError) add("cut_window", "/cuts", cutError);
   const declared = FORMATS.filter((f) => ir.formats[f] !== undefined);
   if (declared.length === 0) add("no_formats", "/formats", "declare at least one of long or reel");
 
@@ -230,8 +234,8 @@ export function checkSemantics(ir: RenderIr): Issue[] {
         : space !== "overlay" ? node.kind === "svg" || node.kind === "image" || node.kind === "group"
         : overlaySvg || overlayImage || (node.kind !== "svg" && node.kind !== "image");
       if (!allowed) add("node_not_allowed", at(p, "kind"), node.kind === "stage3d" ? "a stage3d node is drawn only at the top of the stage" : `a ${node.kind} node cannot be drawn in the ${space}`);
-      if (ir.shutter && node.kind === "stage3d") add("shutter_not_supported", at(p, "kind"), "the 2D shutter does not sample stage3d");
-      if (ir.shutter && !top && (node.kind === "captions" || node.kind === "rail" || node.kind === "endCard")) add("shutter_not_supported", at(p, "kind"), "chrome must be top-level when the 2D shutter is enabled");
+      if (sampling && node.kind === "stage3d") add("shutter_not_supported", at(p, "kind"), "the 2D shutter does not sample stage3d");
+      if (sampling && !top && (node.kind === "captions" || node.kind === "rail" || node.kind === "endCard")) add("shutter_not_supported", at(p, "kind"), "chrome must be top-level when the 2D shutter is enabled");
       if (node.visible) checkSpan(at(p, "visible"), node.visible.fromFrame, node.visible.toFrame);
       switch (node.kind) {
         case "stage3d": {
@@ -381,7 +385,7 @@ export function checkSemantics(ir: RenderIr): Issue[] {
       }
     });
   };
-  if (ir.shutter) {
+  if (sampling || ir.transition?.coverTitles) {
     let chromeSeen = false;
     ir.overlay.forEach((node, i) => {
       const chrome = node.kind === "rail" || node.kind === "captions" || node.kind === "endCard";

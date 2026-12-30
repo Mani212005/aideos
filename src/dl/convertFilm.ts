@@ -3,7 +3,7 @@
  * Forward conversion lays a Film out onto z-ordered layers; reverse conversion folds a LayeredFilm
  * back into the canonical Film manifest. The reverse direction accepts the originating Film as a
  * base so every field the layer model does not represent (captions, voiceover metadata, per-shot
- * transition and footage flags, schema version) survives a round trip untouched. Audio clips that
+ * footage flags, schema version) survives a round trip untouched. Audio clips that
  * the legacy `voiceover`, `music` and `sfx` summary fields cannot fully describe (because they were
  * moved, trimmed, split or imported) are written out to `audioClips`, and imported video clips or
  * standalone overlays are written out to `videoClips` and `overlayClips`, which forward conversion
@@ -515,12 +515,15 @@ function isDefaultLayerSet(layers: Layer[]): boolean {
   return defaultCount === defaults.length;
 }
 
+// An unparsed editor snapshot can still carry retired metadata until it reaches the film reader.
+type FoldedFilm = Omit<Film, "shots"> & { shots: Array<Shot & { transition?: unknown }> };
+
 /**
  * Converts a LayeredFilm back into a canonical Film manifest.
  * Pass the Film the layered copy was derived from as `base` so fields outside the layer model
- * (captions, voiceover metadata, per-shot transition and footage flags) round trip unchanged.
+ * (captions, voiceover metadata, per-shot footage flags) round trip unchanged.
  */
-export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film): Film {
+export function convertLayeredFilmToFilm(layeredFilm: LayeredFilm, base?: Film): FoldedFilm {
   const baseShots = new Map<string, Shot>((base?.shots ?? []).map((s) => [s.id, s]));
 
   const animClips = layeredFilm.clips
