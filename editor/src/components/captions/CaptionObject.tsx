@@ -176,7 +176,7 @@ export function CaptionObject({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch("/api/caption-placement/check", {
+        const response = await fetch(`/api/caption-placement/check?filmId=${encodeURIComponent(shownFilm.id)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ film: shownFilm, previewFilm, format, shotId: editingShot.id, frame }),

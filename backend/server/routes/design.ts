@@ -19,7 +19,8 @@ import path from "node:path";
 import { applyCaptionPlacementDraft } from "../../designCheck/captionPlacement";
 import { checkCaptionPlacementDraftAsync } from "../../designCheck/captionPlacementDraft";
 import { dropLegacyFilmBlocks, type Film, filmSchema } from "../../../src/dl/schema";
-import { readActiveFilmId, readFilm, reelFilmFilePath } from "../../pipeline/filmStore";
+import { readFilm, reelFilmFilePath } from "../../pipeline/filmStore";
+import { SAFE_ID as FILM_ID } from "../../studioRequest";
 import { getVideosDir } from "../../videoPackageLoader";
 import { readBody, sendJson } from "../http";
 
@@ -29,6 +30,11 @@ const captionCheckRequest = z.object({ film: filmSchema, previewFilm: filmSchema
 export function handleCaptionCheckRoute(req: IncomingMessage, res: ServerResponse, url: string): boolean {
   // Measures the draft card against the same compiled art geometry as the design gate.
   if (url === '/api/caption-placement/check' && req.method === 'POST') {
+    const queryFilmId = new URL(req.url ?? url, 'http://localhost').searchParams.get('filmId');
+    if (queryFilmId !== null && !FILM_ID.test(queryFilmId)) {
+      sendJson(res, 400, { error: 'Expected a valid filmId.' });
+      return true;
+    }
     void readBody(req).then((body) => {
       const parsed = captionCheckRequest.safeParse(body);
       if (!parsed.success) {
@@ -36,20 +42,25 @@ export function handleCaptionCheckRoute(req: IncomingMessage, res: ServerRespons
         return;
       }
       const { film: requestedFilm, previewFilm, format, shotId, frame } = parsed.data;
-      // This local studio route trusts the server's active-film pointer, never a request's package body.
-      const activeFilmId = readActiveFilmId();
-      const activeFilm = activeFilmId ? readFilm(activeFilmId) : null;
-      if (!activeFilm) {
-        sendJson(res, 409, { error: 'The studio has no active film to check.' });
+      const targetFilmId = queryFilmId ?? requestedFilm.id;
+      if (!FILM_ID.test(targetFilmId)) {
+        sendJson(res, 400, { error: 'Expected a valid filmId.' });
         return;
       }
-      if (previewFilm.id !== activeFilm.id) {
-        sendJson(res, 409, { error: 'Caption placement preview must match the studio active film.' });
+      if (requestedFilm.id !== targetFilmId || previewFilm.id !== targetFilmId) {
+        sendJson(res, 409, { error: 'Caption placement preview must match the requested film.' });
+        return;
+      }
+      // Load the film package from disk by explicit filmId so request-owned scene data is never trusted
+      // and multiple open Studio tabs can each check their own film independently.
+      const storedFilm = readFilm(targetFilmId);
+      if (!storedFilm) {
+        sendJson(res, 404, { error: `No film found for ${targetFilmId}.` });
         return;
       }
       let film: Film;
       try {
-        film = applyCaptionPlacementDraft(requestedFilm, activeFilm);
+        film = applyCaptionPlacementDraft(requestedFilm, storedFilm);
       } catch (error) {
         sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
         return;

@@ -24,45 +24,56 @@ const POLL_MS = 700;
 /** What the Check lens gets from the export hook. */
 export type ExportJobApi = ReturnType<typeof useExportJob>;
 
-/** Owns the armed flag and the one export job the Check lens shows. */
-export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
+/** Owns the armed flag and the export job for the open film (`filmId`). */
+export function useExportJob(filmId: string | null, onFinished: (job: ExportJobSnapshot) => void) {
   const [armed, setArmed] = useState(false);
   const [job, setJob] = useState<ExportJobSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const finishedRef = useRef(onFinished);
   finishedRef.current = onFinished;
+  const filmIdRef = useRef(filmId);
+  filmIdRef.current = filmId;
   const reported = useRef<string | null>(null);
 
-  const active = isExportActive(job);
-  const jobId = job?.id;
+  const ownJob = job && filmId && job.filmId === filmId ? job : null;
+  const active = isExportActive(ownJob);
+  const jobId = ownJob?.id;
 
-  /** Picks up an export that was already running when the page loaded, so the chip comes back after a reload. */
+  /** Picks up an export already running for this film when the page loads or switches films. */
   useEffect(() => {
+    setJob((prev) => (prev && filmId && prev.filmId === filmId ? prev : null));
+    setError(null);
+    setArmed(false);
+    if (!filmId) return;
     let alive = true;
-    fetch("/api/export/current")
+    fetch(`/api/export/current?filmId=${encodeURIComponent(filmId)}`)
       .then((r) => {
         if (!r.ok) throw new Error(`Export status check failed (${r.status})`);
         return r.json();
       })
       .then((data) => {
-        if (alive && data?.job) setJob(data.job as ExportJobSnapshot);
+        const current = data?.job as ExportJobSnapshot | null | undefined;
+        if (alive && current && current.filmId === filmId) setJob(current);
       })
-      .catch((error) => {
-        if (alive) console.warn("[Studio] Could not restore the current export", error);
+      .catch((err) => {
+        if (alive) console.warn("[Studio] Could not restore the current export", err);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [filmId]);
 
   /** Follows the running job with the renderer's own numbers until it settles. */
   useEffect(() => {
-    if (!jobId || !active) return;
+    if (!jobId || !active || !filmId) return;
     const id = jobId;
+    const watchedFilm = filmId;
+    let alive = true;
     const timer = setInterval(() => {
       fetch(`/api/export/${id}`)
         .then(async (r) => {
+          if (!alive || filmIdRef.current !== watchedFilm) return;
           if (r.status === 404) {
             setJob(null);
             setError(LOST_JOB);
@@ -70,20 +81,28 @@ export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
           }
           if (!r.ok) throw new Error(`Export status check failed (${r.status})`);
           const data = await r.json();
-          setJob(data.job as ExportJobSnapshot);
+          const next = data?.job as ExportJobSnapshot | undefined;
+          if (alive && next && next.filmId === watchedFilm) setJob(next);
         })
-        .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+        .catch((err) => {
+          if (alive && filmIdRef.current === watchedFilm) {
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        });
     }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [jobId, active]);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [jobId, active, filmId]);
 
-  /** Tells the app once when a job reaches a final state, even while another lens is open. */
+  /** Tells the app once when this film's job reaches a final state, even while another lens is open. */
   useEffect(() => {
-    if (job && !active && reported.current !== job.id) {
-      reported.current = job.id;
-      finishedRef.current(job);
+    if (ownJob && !active && reported.current !== ownJob.id) {
+      reported.current = ownJob.id;
+      finishedRef.current(ownJob);
     }
-  }, [job, active]);
+  }, [ownJob, active]);
 
   /** Arms Export: the Check lens shows Start. An export already running is shown again rather than a second one offered. */
   const arm = useCallback(() => setArmed(true), []);
@@ -99,10 +118,17 @@ export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
         body: JSON.stringify({ film, format }),
       });
       const data = await res.json();
-      if (data.job) setJob(data.job as ExportJobSnapshot);
-      if (!res.ok && !data.job) throw new Error(data.error || "Export failed");
+      const returned = data?.job as ExportJobSnapshot | null | undefined;
+      if (returned && returned.filmId === film.id && filmIdRef.current === film.id) {
+        setJob(returned);
+      }
+      if (!res.ok && (!returned || returned.filmId !== film.id)) {
+        throw new Error(data.error || "Export failed");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (filmIdRef.current === film.id) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setStarting(false);
     }
@@ -110,27 +136,32 @@ export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
 
   /** Stops the render for good; the server deletes the partial video. */
   const cancel = useCallback(async () => {
-    if (!job) return;
+    if (!ownJob) return;
+    const targetFilm = ownJob.filmId;
     try {
-      const res = await fetch(`/api/export/${job.id}/cancel`, { method: "POST" });
+      const res = await fetch(`/api/export/${ownJob.id}/cancel`, { method: "POST" });
+      if (filmIdRef.current !== targetFilm) return;
       if (res.status === 404) {
         setJob(null);
         setError(LOST_JOB);
         return;
       }
       const data = await res.json();
-      if (data.job) setJob(data.job as ExportJobSnapshot);
+      const next = data?.job as ExportJobSnapshot | undefined;
+      if (next && next.filmId === targetFilm) setJob(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (filmIdRef.current === targetFilm) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     }
-  }, [job]);
+  }, [ownJob]);
 
   /** Disarms Export: a render continues, a finished video stays for Download, and a failed or cancelled job is cleared. */
   const disarm = useCallback(() => {
     setArmed(false);
     setError(null);
-    if (job?.status === "failed" || job?.status === "cancelled") setJob(null);
-  }, [job]);
+    if (ownJob?.status === "failed" || ownJob?.status === "cancelled") setJob(null);
+  }, [ownJob]);
 
   /** Back to the Export button after a finished, failed or cancelled export. */
   const reset = useCallback(() => {
@@ -138,5 +169,5 @@ export function useExportJob(onFinished: (job: ExportJobSnapshot) => void) {
     setError(null);
   }, []);
 
-  return { armed, job, error, starting, active, arm, start, cancel, disarm, reset };
+  return { armed, job: ownJob, error, starting, active, arm, start, cancel, disarm, reset };
 }

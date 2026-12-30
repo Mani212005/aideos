@@ -154,7 +154,7 @@ test("caption check applies draft placements to active disk film without body sc
   assert.deepEqual(draft.captionPlacement, request.captionPlacement);
   assert.deepEqual(draft.shots[0].captionPlacement, request.shots[0].captionPlacement);
   assert.deepEqual(draft.shots[1].captionPlacement, active.shots[1].captionPlacement);
-  assert.throws(() => applyCaptionPlacementDraft({ ...request, id: "other-film" }, active), /active film/);
+  assert.throws(() => applyCaptionPlacementDraft({ ...request, id: "other-film" }, active), /stored film/);
 });
 // Keeps the legacy default and each format independent while resolving shot exceptions first.
 test("caption resolver: defaults, format independence, shot precedence and lock", () => {

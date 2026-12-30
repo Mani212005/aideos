@@ -162,6 +162,29 @@ journey("12 Studio tabs plus /front/ open and work in one Chrome context without
       TAB_LOAD_TIMEOUT_MS,
     );
 
+    // 4b. Verify per-film routes use the tab's explicit filmId instead of the global active film:
+    // set global active film to film-12, then run POST /api/caption-placement/check from tab 1 (film-1)
+    // and confirm it answers 200 (never 409) and GET /api/export/current?filmId=film-1 returns 200.
+    await lastTab.eval(`fetch("/api/active-film", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "film-12" }) })`);
+    const tab1PerFilm = await tabs[0].eval<{ captionStatus: number; exportStatus: number }>(`(async () => {
+      const loaded = await (await fetch("/api/films/film-1")).json();
+      const capRes = await fetch("/api/caption-placement/check?filmId=film-1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          film: loaded.film,
+          previewFilm: loaded.film,
+          format: "long",
+          shotId: loaded.film.shots[0].id,
+          frame: 0,
+        }),
+      });
+      const expRes = await fetch("/api/export/current?filmId=film-1");
+      return { captionStatus: capRes.status, exportStatus: expRes.status };
+    })()`);
+    assert.equal(tab1PerFilm.captionStatus, 200, "tab 1 caption placement check must succeed for film-1 even when film-12 is the active film");
+    assert.equal(tab1PerFilm.exportStatus, 200, "tab 1 scoped export current check must succeed");
+
     // 5. Verify SharedWorker reconnects after a real Studio server restart on the same port and delivers live updates again.
     const port = server.port;
     server.stop();
