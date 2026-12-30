@@ -11,7 +11,8 @@ VITE_LOG="${RUNNER_TEMP:-/tmp}/front-proof-vite.log"
 
 cleanup() {
   kill "${CHROME_PID:-}" "${VITE_PID:-}" 2>/dev/null || true
-  rm -rf "$PROFILE"
+  wait "${CHROME_PID:-}" "${VITE_PID:-}" 2>/dev/null || true
+  rm -rf "$PROFILE" 2>/dev/null || true
 }
 trap cleanup EXIT
 
