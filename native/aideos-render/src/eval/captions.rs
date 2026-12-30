@@ -11,10 +11,67 @@ use super::Format;
 pub const DEFAULT_CARD_WIDTH: f64 = 0.86;
 /// Width of a 9:16 reel caption card inside the platform safe zone (`REEL_CAPTION_SAFE_ZONE.width` in fullScreenHeroLayout.ts).
 pub const REEL_SAFE_CARD_WIDTH: f64 = 0.78;
-/// Horizontal margin of one word span (6 px each side), added to its measured width for row fitting.
+/// Horizontal margin of one word span (6 px each side), the minimum gap kept between adjacent words.
 pub const WORD_MARGIN_X: f64 = 12.0;
+/// Horizontal padding inside the caption card on each side (`CAPTION_PAD_X`).
+pub const CARD_PAD_X: f64 = 28.0;
 /// The card's horizontal padding and border, subtracted from its width to get the text width.
-pub const CARD_INNER_INSET: f64 = 58.0;
+pub const CARD_INNER_INSET: f64 = 2.0 * CARD_PAD_X + 2.0;
+/// Peak scale of the active spoken word when its spring starts (frame 0 of the word).
+pub const ACTIVE_WORD_SCALE: f64 = 1.12;
+
+/// Half the extra width a word gains on each side when scaled to `ACTIVE_WORD_SCALE` about its centre.
+pub fn active_word_expand(word_width: f64) -> f64 {
+    word_width * (ACTIVE_WORD_SCALE - 1.0) / 2.0
+}
+
+/// Horizontal margin reserved outside the first or last word of a row: half the normal word gap,
+/// plus any peak active expansion beyond the card's horizontal padding (`CARD_PAD_X`).
+pub fn row_edge_margin(word_width: f64) -> f64 {
+    WORD_MARGIN_X / 2.0 + (active_word_expand(word_width) - CARD_PAD_X).max(0.0)
+}
+
+/// Static gap between two adjacent words on the same row so whichever word is active at peak scale
+/// (at most one word in a phrase is active at any frame), the painted gap stays at least `WORD_MARGIN_X`.
+pub fn word_gap(left_width: f64, right_width: f64) -> f64 {
+    WORD_MARGIN_X + active_word_expand(left_width).max(active_word_expand(right_width))
+}
+
+/// The widest unscaled single word that still fits inside `inner_width` with its outer margins
+/// (including any peak active expansion beyond `CARD_PAD_X`).
+pub fn max_word_width(inner_width: f64) -> f64 {
+    let base = inner_width - WORD_MARGIN_X;
+    let scaled = (inner_width + 2.0 * CARD_PAD_X - WORD_MARGIN_X) / ACTIVE_WORD_SCALE;
+    base.min(scaled).max(0.0)
+}
+
+/// Total content width of one caption row of unscaled word widths, reserving active-word expansion.
+pub fn row_width(widths: &[f64]) -> f64 {
+    let Some((&first, rest)) = widths.split_first() else {
+        return 0.0;
+    };
+    let mut total = row_edge_margin(first) + first;
+    let mut prev = first;
+    for &w in rest {
+        total += word_gap(prev, w) + w;
+        prev = w;
+    }
+    total + row_edge_margin(prev)
+}
+
+/// Indices that start a new row when words of unscaled widths `widths` are laid greedily into `inner` pixels:
+/// a row breaks before the word that would overflow `inner`, unless the row is still empty.
+pub fn greedy_row_breaks(widths: &[f64], inner: f64) -> Vec<usize> {
+    let mut breaks = Vec::new();
+    let mut row_start = 0;
+    for i in 1..widths.len() {
+        if row_width(&widths[row_start..=i]) > inner {
+            breaks.push(i);
+            row_start = i;
+        }
+    }
+    breaks
+}
 
 /// The card a placement span asks for: its width in pixels, whether that width is fixed, and the width text may use.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,24 +104,24 @@ pub fn span_at(spans: &[CaptionSpan], frame: u32) -> usize {
         .unwrap_or(0)
 }
 
-/// How one word fits a row: its row width, and a maximum width when it has to wrap inside the row.
+/// How one word fits a row: its clamped unscaled width, and a maximum width when it has to wrap inside the row.
 fn fit_word(text: &str, inner: f64, measure: &dyn Fn(&str) -> f64) -> (f64, Option<f64>) {
-    let measured = measure(text) + WORD_MARGIN_X;
-    if measured <= inner {
+    let max_w = max_word_width(inner);
+    let measured = measure(text);
+    if measured <= max_w {
         (measured, None)
     } else {
-        (inner, Some((inner - WORD_MARGIN_X).max(0.0)))
+        (max_w, Some(max_w))
     }
 }
 
 /// Word indices (within `words`) that start a new row when the words are laid greedily into `inner` pixels.
 pub fn word_rows(words: &[CaptionWord], inner: f64, measure: &dyn Fn(&str) -> f64) -> Vec<usize> {
-    greedy_breaks(
-        words
-            .iter()
-            .map(|word| fit_word(&word.text, inner, measure).0),
-        inner,
-    )
+    let widths: Vec<f64> = words
+        .iter()
+        .map(|word| fit_word(&word.text, inner, measure).0)
+        .collect();
+    greedy_row_breaks(&widths, inner)
 }
 
 /// Indices that start a new row when items of these sizes are laid greedily into `inner` pixels: a row breaks before the
@@ -238,7 +295,7 @@ pub fn caption_frame(
                     14.0,
                     260.0,
                 );
-                1.12 + (1.0 - 1.12) * s
+                ACTIVE_WORD_SCALE + (1.0 - ACTIVE_WORD_SCALE) * s
             } else {
                 1.0
             };

@@ -753,10 +753,11 @@ test("two-row caption tokens isolate neighboring words in both formats", () => {
     const placement = { ...top, w: MIN_CAPTION_WIDTH[format], source: "film" as const };
     const innerWidth = resolveCaptionCardWidth(placement, width).innerWidth;
     const measure = (text: string) => text === longToken ? innerWidth + 80 : 60;
+    const expectedMaxWidth = Math.min(innerWidth - 12, (innerWidth + 44) / 1.12);
     assert.deepEqual(fitCaptionWordToRow(longToken, innerWidth, measure), {
       kind: "fits",
       rowWidth: innerWidth,
-      maxWidth: innerWidth - 12,
+      maxWidth: expectedMaxWidth,
     });
     assert.deepEqual(captionWordRows([
       { text: longToken, startFrame: 0, endFrame: 10 },
