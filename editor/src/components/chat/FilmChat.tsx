@@ -291,6 +291,16 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
   // While the team works only it can take words, so the field says so.
   const who: Who = comments.waiting.length > 0 ? "alone" : teamWorks ? "team" : chosen ?? (open ? "team" : "alone");
 
+  // Whether the team has read a message changes with its work, so the conversation is read again as soon as that moves.
+  const { refresh } = chat;
+  const teamAt = wishes.map(({ lead }) => `${lead.id}:${lead.state}`).join();
+  const unread = chat.messages.some(({ atTeam }) => atTeam !== undefined);
+  useEffect(() => {
+    if (unread) void refresh();
+  }, [teamAt, unread, refresh]);
+  // What was written to a wish of the team stands with that wish, above what came of it.
+  const toldTo = (id: string) => chat.messages.filter(({ toTeam }) => toTeam === id);
+
   const latest = chat.messages[chat.messages.length - 1];
   const { log, content } = useFollowDown(`${latest?.id} ${wishes[wishes.length - 1]?.lead.id} ${asking?.id}`);
 
@@ -398,9 +408,11 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
           </div>
         ) : null}
         <ul className="flex flex-col gap-6">
-          {inOrder(chat.messages, wishes).map((entry) => "wish" in entry ? (
+          {inOrder(chat.messages.filter(({ toTeam }) => !wishes.some(({ lead }) => lead.id === toTeam)), wishes).map((entry) => "wish" in entry ? (
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
-              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
+              {/* A wish made of a message alone is shown as that message. */}
+              {[...(toldTo(entry.wish.lead.id).some(({ text }) => entry.wish.lead.what.startsWith(text)) ? [] : [entry.wish.lead.what]), ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
+              {toldTo(entry.wish.lead.id).length > 0 ? <ul className="flex flex-col gap-3">{toldTo(entry.wish.lead.id).map((message) => messageRow(message, chat.messages.indexOf(message)))}</ul> : null}
               <TeamCard
                 filmId={film.id}
                 wish={entry.wish}

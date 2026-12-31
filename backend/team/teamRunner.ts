@@ -989,12 +989,12 @@ export class TeamRunner {
     delete task.asked;
     delete task.mayStay;
     delete task.workDir;
+    // What the owner wrote up to here is in this turn's prompt; whoever hears of this change learns that it is read.
+    const read = task.next;
+    task.unread?.clear();
     Object.assign(work, { state: "working", now: "Thinking", startedAt: work.startedAt ?? new Date().toISOString() } satisfies Partial<Work>);
     this.changed(film);
 
-    // What the owner writes from here on comes after this turn's prompt and waits for the next one.
-    const read = task.next;
-    task.unread?.clear();
     const order = this.deps.prompt(film, work);
     const ended = this.jobsOf(work.id).filter((job) => !job.told && !isUnfinished(job.work));
     const news = [...ended.map(({ work: job }) => `The job "${job.job}" you gave has ended (${job.state}). Asked for: ${job.what}\nIts note:\n${noteOf(job) || "(none)"}`), ...(task.next ? [task.next] : [])];
