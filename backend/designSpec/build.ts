@@ -19,7 +19,7 @@ import { parseFilm, type Film } from "../../src/dl/schema";
 import { withFootage } from "../../src/dl/footageWiring";
 import { activeClipPins } from "../clips/clips";
 import { boundTheme, filmAccent, sameColour, wasAccent, withDrawingsNoted } from "../../src/projectTheme";
-import { collectSvgElementIds, parseSvgDocument } from "../../src/dl/scene/svgDocument";
+import { collectSvgElementIds, parseSvgDocument, repeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { asStored, BEFORE_REBUILD, copyFilmFile, filmDisplayPath, readStoredFilm, StaleFilmError, withEdits, writeFilm, type RemadeFilm } from "../pipeline/filmStore";
 import { clashAdvice, describeClashes, type EditClash } from "../filmEdits";
 import { buildSvgSources } from "../scene/buildSvgSources";
@@ -220,6 +220,16 @@ export function buildDesign(filmId: string, source: DesignSource = "agent", opti
     (f) => !fs.existsSync(path.join(pkg, f)),
   );
   if (missing.length) return fail(missing.map((f) => `artwork ${f} is named in design.json but does not exist`));
+  const drawn = [...spec.assets.flatMap((a) => "file" in a && a.file !== undefined ? [a.file] : []), ...(spec.background && "file" in spec.background ? [spec.background.file] : [])];
+  const clashes = [...new Set(drawn)].flatMap((file) => {
+    try {
+      const ids = repeatedSvgIds(parseSvgDocument(fs.readFileSync(path.join(pkg, file), "utf8")));
+      return ids.length ? [`${file} gives more than one part the same id: ${ids.join(", ")}. Give every part of a drawing its own id.`] : [];
+    } catch {
+      return []; // A drawing that cannot be parsed at all is reported by the compile step below.
+    }
+  });
+  if (clashes.length) return fail(clashes);
   if ((!spec.background || "plain" in spec.background) && !fs.existsSync(path.join(pkg, DEFAULT_BACKGROUND_FILE))) {
     fs.mkdirSync(path.join(pkg, "visuals"), { recursive: true });
     fs.writeFileSync(path.join(pkg, DEFAULT_BACKGROUND_FILE), DEFAULT_BACKGROUND_SVG);

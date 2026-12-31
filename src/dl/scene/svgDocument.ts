@@ -205,6 +205,32 @@ export function collectSvgElementIds(doc: SvgDocument): string[] {
   return ids;
 }
 
+/** The ids a document gives to more than one of its elements, each named once. */
+export function repeatedSvgIds(doc: SvgDocument): string[] {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const id of collectSvgElementIds(doc).map((raw) => raw.trim())) (seen.has(id) ? repeated : seen).add(id);
+  return [...repeated];
+}
+
+/**
+ * The same drawing with every id on one element only: the first element keeps it, as it does in a browser, and later ones
+ * lose it. It looks the same, and a renderer that names parts by id can read it. Comments and CDATA are left as they are.
+ */
+export function dropRepeatedSvgIds(source: string): string {
+  const seen = new Set<string>();
+  const attribute = /(\s+)([A-Za-z_:][-.\w:]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  return source.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[A-Za-z_:](?:"[^"]*"|'[^']*'|[^>"'])*>/g, (tag) =>
+    tag.startsWith("<!") ? tag : tag.replace(attribute, (whole, _space, name: string, double?: string, single?: string) => {
+      if (name !== "id") return whole;
+      const id = decodeEntities(double ?? single ?? "").trim();
+      if (!id) return whole;
+      if (seen.has(id)) return "";
+      seen.add(id);
+      return whole;
+    }));
+}
+
 /** The typefaces a document names in `font-family`, first name of each list, as they are written. */
 export function svgTypefaces(doc: SvgDocument): Set<string> {
   const names = new Set<string>();

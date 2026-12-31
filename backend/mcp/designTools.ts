@@ -17,6 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Film } from "../../src/dl/schema";
 import { changeFilm, FILM_ID, readFilm, VIDEOS_DIR } from "../pipeline/filmStore";
 import { prepareDefaultSoundtrack } from "../defaultSoundtrack";
+import { parseSvgDocument, repeatedSvgIds } from "../../src/dl/scene/svgDocument";
 import { validateSceneWithNodeAssets } from "../scene/validateSceneNode";
 import { buildDesign, formatBuildStatus, type DesignBuildStatus } from "../designSpec/build";
 import { writeDesignBrief } from "../designSpec/brief";
@@ -25,6 +26,15 @@ import { writeLookBrief } from "../lookPlan/brief";
 import { checkLookPlanById, formatLookReport } from "../lookPlan/check";
 import { writeLookMd } from "../lookPlan/render";
 import { reply } from "./reply";
+
+// The ids a drawing uses more than once. A drawing that cannot be read is left to the checks that already judge it.
+function repeatedIdsOf(svg: string): string[] {
+  try {
+    return repeatedSvgIds(parseSvgDocument(svg));
+  } catch {
+    return [];
+  }
+}
 
 /** Files an agent may read inside a film package. */
 export const READABLE = /^(cinema\/BRIEF\.md|(?:reel\/)?cinema\/manifest\.json|reel\/(REEL_BRIEF\.md|cut\.json|script\.md|film\.json|voiceover_words\.json)|script\.md|voiceover_words\.json|design\/(design|look|status|visual-choices|base-film)\.json|design\/(BRIEF|LOOK_BRIEF|LOOK)\.md|visuals\/[a-z0-9-]+\.svg|film\.json)$/;
@@ -75,6 +85,8 @@ export function writeDesignFile(filmId: string, rel: string, contents: string): 
   const file = resolveFilmFile(filmId, rel, WRITABLE);
   const name = path.relative(path.join(VIDEOS_DIR, filmId), file);
   if (name.endsWith(".json")) JSON.parse(contents);
+  const repeated = name.endsWith(".svg") ? repeatedIdsOf(contents) : [];
+  if (repeated.length > 0) throw new Error(`Nothing was changed. ${name} gives more than one part the same id: ${repeated.join(", ")}. Give every part of a drawing its own id.`);
   const film = name.endsWith(".svg") ? readFilm(filmId) : null;
   const used = Boolean(film && isDrawingInFilm(film, filmId, name));
   const known = used ? new Set(sceneProblems(film)) : null;

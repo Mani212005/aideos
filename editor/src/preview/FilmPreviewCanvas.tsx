@@ -15,6 +15,7 @@ import {
   fetchExactFrame,
   fetchPlaybackFrames,
   openPreviewSession,
+  PreviewFault,
   PreviewSessionGoneError,
   previewAudioUrl,
   type PreviewBitmap,
@@ -90,6 +91,24 @@ function sameCards(a: PreviewCaptionCard[], b: PreviewCaptionCard[]): boolean {
   );
 }
 
+/** A failure as the preview shows it: one sentence, and what to copy for whoever looks into it. */
+function faultOf(reason: unknown): { message: string; details: string } {
+  if (reason instanceof PreviewFault) return { message: reason.message, details: reason.details };
+  return { message: "This film cannot be shown right now.", details: reason instanceof Error ? reason.message : String(reason) };
+}
+
+/** Copies the technical words of a failure. They are shown only where the clipboard refuses, to be copied by hand. */
+function CopyDetails({ details }: { details: string }) {
+  const [state, setState] = useState<"ready" | "copied" | "failed">("ready");
+  const copy = () => navigator.clipboard?.writeText(details).then(() => setState("copied"), () => setState("failed")) ?? setState("failed");
+  return (
+    <>
+      <button type="button" className="shrink-0 underline" onClick={() => void copy()}>{state === "copied" ? "Copied" : "Copy details"}</button>
+      {state === "failed" ? <span className="block max-h-24 w-full select-text overflow-auto break-words text-left">{details}</span> : null}
+    </>
+  );
+}
+
 /** The native preview of a film in one format, driven by a PreviewController. */
 export function FilmPreviewCanvas({
   controller,
@@ -113,7 +132,7 @@ export function FilmPreviewCanvas({
   const audioRef = useRef<HTMLAudioElement>(null);
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [staging, setStaging] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; details: string } | null>(null);
   const [reopen, setReopen] = useState(0);
   // The format of the last picture on the canvas; null until the first one is drawn.
   const [paintedFormat, setPaintedFormat] = useState<PreviewFormat | null>(null);
@@ -174,7 +193,7 @@ export function FilmPreviewCanvas({
           })
           .catch((reason: unknown) => {
             if (abort.signal.aborted) return;
-            setError(reason instanceof Error ? reason.message : String(reason));
+            setError(faultOf(reason));
             setStaging(false);
           });
       },
@@ -267,7 +286,7 @@ export function FilmPreviewCanvas({
     const fail = (reason: unknown) => {
       if (abort.signal.aborted) return;
       if (reason instanceof PreviewSessionGoneError) setReopen((n) => n + 1);
-      else setError(reason instanceof Error ? reason.message : String(reason));
+      else setError(faultOf(reason));
     };
     // Draws the exact frame the playhead is on, coalescing seeks: one request in flight, and only the latest wanted frame is fetched next.
     const requestExact = (target: number) => {
@@ -373,6 +392,8 @@ export function FilmPreviewCanvas({
   }, [clickToPlay, controller, live]);
 
   const status = session && !session.supported ? session : null;
+  // One sentence about a picture that is not the film as it is now, with the technical words kept for copying.
+  const fault = error ?? (live?.held ? { message: "The last change cannot be shown yet, so this is the picture from before it.", details: live.held } : null);
   const durationFrames = live?.durationFrames ?? 0;
   // What the preview is doing, for anything that must wait until the picture matches the film (journeys, the caption object).
   const previewState = status ? "unsupported" : error ? "error" : staging || !live ? "staging" : exactShown?.session === live.session && exactShown.frame === controller.getCurrentFrame() ? "ready" : "drawing";
@@ -421,17 +442,22 @@ export function FilmPreviewCanvas({
           <div className="flex max-w-md flex-col items-center gap-2 text-center text-matte-text">
             <AlertTriangle className="h-5 w-5" />
             <p className="font-sans text-xs font-semibold">{status.kind === "unsupported" ? "This film cannot be shown yet" : "The film cannot be shown here"}</p>
-            <ul className="space-y-1 font-sans text-xs leading-relaxed opacity-80">
-              {status.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
-            </ul>
+            {status.kind === "unsupported" ? (
+              <CopyDetails details={status.reasons.join("\n")} />
+            ) : (
+              <ul className="space-y-1 font-sans text-xs leading-relaxed opacity-80">
+                {status.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
+              </ul>
+            )}
           </div>
         </div>
       ) : null}
 
-      {error && !status ? (
-        <div role="alert" className="absolute left-2 right-2 top-2 flex items-start gap-2 border border-danger bg-matte p-2 font-sans text-xs text-matte-text">
+      {fault && !status ? (
+        <div role="alert" className="absolute left-2 right-2 top-2 flex flex-wrap items-start gap-2 border border-danger bg-matte p-2 font-sans text-xs text-matte-text">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1">The film cannot be shown. {error}</span>
+          <span className="min-w-0 flex-1">{fault.message}</span>
+          {fault.details ? <CopyDetails key={fault.details} details={fault.details} /> : null}
           {staging ? (
             <Skeleton label="Updating the preview" className="nb-skeleton-matte mt-1 h-2 w-12" />
           ) : (

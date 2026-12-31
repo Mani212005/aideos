@@ -54,6 +54,8 @@ export type PreviewSessionInfo =
       durationFrames: number;
       /** The key of the session's mixed soundtrack (the same for every session with the same audio), or null when the film is silent. */
       audio: string | null;
+      /** Set when the film as it is now cannot be drawn: why. The session is then the last one that could, so its picture stays up. */
+      held?: string;
     }
   | {
       supported: false;
@@ -248,6 +250,8 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
   const activeAudioSessions = new Map<string, number>();
   const emittedFilms = new Map<string, { emitted: EmitResult; sources: string[]; stamp: string }>();
   const latest = new Map<string, string>();
+  /** The newest session that opened for each film and format, shown while the film as it is now cannot be drawn. */
+  const lastGood = new Map<string, string>();
   let closed = false;
 
   // Marks a session most recently used and drops the oldest idle sessions beyond the cap, from the workers and the disk.
@@ -382,6 +386,27 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
     return session.info;
   };
 
+  // The film as it is now, or, when it cannot be drawn, the last session of it that could, saying why.
+  const openOrHold = async (key: string, opening: () => Promise<PreviewSessionInfo>): Promise<PreviewSessionInfo> => {
+    const held = (why: string): PreviewSessionInfo | null => {
+      const good = sessions.get(lastGood.get(key) ?? "");
+      return good?.info?.supported ? { ...good.info, held: why } : null;
+    };
+    try {
+      const info = await opening();
+      if (info.supported) {
+        lastGood.set(key, info.session);
+        return info;
+      }
+      return (info.kind === "unsupported" && held(info.reasons.join("\n"))) || info;
+    } catch (error) {
+      const good = held(error instanceof Error ? error.message : String(error));
+      if (!good) throw error;
+      console.warn(`[Preview] Showing the last picture that could be drawn of ${key}`, error);
+      return good;
+    }
+  };
+
   return {
     /** Opens (or reuses) the session of a film in one format; `refresh` stages it again even when nothing changed, and a changed file or external input (such as a channel handle) opens a new session. */
     openSession(film: Film, format: NativeFormat, opts: { refresh?: string } = {}): Promise<PreviewSessionInfo> {
@@ -390,13 +415,15 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       const baseId = keyOf({ v: SESSION_VERSION, film, format, refresh: opts.refresh ?? null, external });
       const knownId = latest.get(baseId);
       const staged = knownId ? sessions.get(knownId) : undefined;
+      const goodKey = `${film.id}:${format}`;
       if (staged?.info && stampOf(staged.sources) === staged.stamp) {
         remember(staged);
+        lastGood.set(goodKey, staged.id);
         return Promise.resolve(staged.info);
       }
       let running = opening.get(baseId);
       if (!running) {
-        running = open(baseId, film, format, opts.refresh ?? null, external).finally(() => opening.delete(baseId));
+        running = openOrHold(goodKey, () => open(baseId, film, format, opts.refresh ?? null, external)).finally(() => opening.delete(baseId));
         opening.set(baseId, running);
       }
       return running;
@@ -489,6 +516,7 @@ export function createPreviewEngine(options: PreviewEngineOptions = {}) {
       sessions.clear();
       emittedFilms.clear();
       latest.clear();
+      lastGood.clear();
       fs.rmSync(root, { recursive: true, force: true });
     },
   };
