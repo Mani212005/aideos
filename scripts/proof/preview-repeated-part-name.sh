@@ -63,6 +63,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const ready = 'document.querySelector("[data-film-preview]")?.dataset.previewState === "ready"';
 
   await send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  // Storage belongs to the Studio's own page, so wait until it is there before choosing the film.
+  await until('location.protocol === "http:" && document.readyState === "complete"', "the Studio");
   await js(`localStorage.setItem("aideos_active_film_id", ${JSON.stringify(filmId)}); location.reload()`);
   await wait(500);
   // 1. A drawing that names two parts twice plays.
