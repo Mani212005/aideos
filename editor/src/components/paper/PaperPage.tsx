@@ -552,7 +552,8 @@ export function PaperPage({
   useEffect(() => {
     if (!wanted) return;
     if (wanted.shape === "long" || bothShapes) switchShape(wanted.shape);
-    void scripts.refreshNarration(wanted.shape);
+    // Read the file itself: a tab that was never polled would otherwise keep what it showed. Unsaved typing stays, with the usual "changed on disk".
+    void (scripts.dirty[wanted.shape] ? scripts.refreshNarration(wanted.shape) : scripts.reloadShapeFromDisk(wanted.shape));
     onShown?.();
     // Only a new request moves the page; the other values are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
