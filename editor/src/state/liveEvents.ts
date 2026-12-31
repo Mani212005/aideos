@@ -23,7 +23,7 @@ export interface SubscribeLiveEventOptions {
 }
 
 interface WorkerMessage {
-  type: "ready" | "ping" | "alive" | "event";
+  type: "ready" | "ping" | "alive" | "event" | "dropped";
   id?: number;
   event?: LiveEventName;
   data?: string;
@@ -340,6 +340,10 @@ function ensureConnected(): void {
       if (!msg || typeof msg.type !== "string") return;
       if (msg.type === "ready") {
         workerReady = true;
+        return;
+      }
+      if (msg.type === "dropped") {
+        reconnectPort();
         return;
       }
       if (msg.type === "alive") {
