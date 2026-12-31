@@ -11,7 +11,7 @@ import { Button, Spinner } from "../ui";
 /** Asks before an Undo, and says so when it could not be done. */
 export function UndoWindow({ undo: { question, confirm, close } }: { undo: Undo }) {
   if (!question) return null;
-  const { target: { name }, working, refusal } = question;
+  const { target: { name, scriptOnly }, working, refusal } = question;
   if (refusal) return (
     <TeamFrame small title="Nothing was undone" about={refusal} onClose={close} next={<Button data-first size="md" onClick={close}>Close</Button>} />
   );
@@ -19,7 +19,7 @@ export function UndoWindow({ undo: { question, confirm, close } }: { undo: Undo 
     <TeamFrame
       small
       title={name === null ? "Undo the last change?" : `Undo "${name}"?`}
-      about={`${name === null ? "It was made outside this page, so it has no name here.\n" : ""}The film goes back to how it was before.\nThis can't be reverted.`}
+      about={`${name === null ? "It was made outside this page, so it has no name here.\n" : ""}The ${scriptOnly ? "script" : "film"} goes back to how it was before.\nThis can't be reverted.`}
       onClose={close}
       next={(
         <span className="flex gap-2">

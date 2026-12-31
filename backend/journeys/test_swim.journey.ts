@@ -280,7 +280,7 @@ journey("Test Swim: popups hidden, chat moment & playhead preserved, export whil
     // 4. Export while a Test Swim is running: header Export opens the Export panel and starts an export immediately, then cancels cleanly.
     await page.clickButton("Run test swim");
     await page.waitFor(`document.querySelector('[data-testid="test-swim-running"]')`, "running Test Swim before export", 15000);
-    await page.eval(`[...document.querySelectorAll('header button')].find(b => b.textContent?.trim() === "Export")?.click()`);
+    await page.eval(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === "Export")?.click()`);
     await page.waitFor(`document.querySelector('[data-testid="test-swim-export"]')`, "Export panel while Test Swim runs", 5000);
     await page.eval(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].find(b => b.textContent?.trim() === "Export")?.click()`);
     await page.waitFor(`[...document.querySelectorAll('[data-testid="test-swim-export"] button')].some(b => b.textContent?.trim() === "Start")`, "Export Start confirm button", 5000);

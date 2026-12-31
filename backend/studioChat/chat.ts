@@ -364,7 +364,7 @@ export function putOffered(filmId: string, messageId: string): void {
   const message = messages.find((one) => one.id === messageId), offered = message?.offered;
   if (!offered) throw new ChatRefusal(404, "There is no script to put in here.");
   if (offered.putBy && !messages.find((one) => one.id === offered.putBy)?.change?.undone) throw new ChatRefusal(409, "This script is in already.");
-  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Press it again when it is ready, or stop it first.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Your agent is changing the film right now. Press it again when it is ready, or stop it first.");
   leaveToTeam(filmId);
   const open = openWords(filmId, offered.part);
   if ("closed" in open) throw new ChatRefusal(409, "This script takes no new words any more. Ask in the chat what to change.");
@@ -391,7 +391,7 @@ export function offerTeamLine(filmId: string, workId: string, plan: SpokenLinePl
 function spokenOf(filmId: string, messageId: string): SpokenProposal {
   const message = readConversation(filmId).messages.find((one) => one.id === messageId);
   if (!message?.spoken) throw new ChatRefusal(404, "There is no new line here.");
-  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Decide when it is ready, or stop it first.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Your agent is changing the film right now. Decide when it is ready, or stop it first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Wait until it is ready.");
   leaveToTeam(filmId);
   return message.spoken;
@@ -597,7 +597,7 @@ export function undoMessage(filmId: string, messageId: string): void {
   const at = messages.findIndex((one) => one.id === messageId);
   const message = messages[at];
   if (!message?.change || message.change.undone) throw new ChatRefusal(409, "There is nothing to undo here.");
-  if (live?.filmId === filmId) throw new ChatRefusal(409, "Claude is changing the film right now. Undo when it is ready, or stop it first.");
+  if (live?.filmId === filmId) throw new ChatRefusal(409, "Your agent is changing the film right now. Undo when it is ready, or stop it first.");
   if (speaking.has(filmId)) throw new ChatRefusal(409, "A new line is being spoken right now. Undo when it is ready.");
   leaveToTeam(filmId);
   const before = readSnapshot(filmId, messageId);

@@ -13,7 +13,7 @@ import type { FilmProject } from "./useFilmProject";
 import type { FilmTeam } from "./useFilmTeam";
 
 /** What an Undo takes back, by its name; null when it was made outside this page and has none. */
-type UndoTarget = { name: string | null } & ({ messageId: string } | { at: number });
+type UndoTarget = { name: string | null; scriptOnly?: boolean } & ({ messageId: string } | { at: number });
 
 /** The question on screen. */
 interface UndoQuestion {
@@ -74,7 +74,7 @@ export function useUndo(project: FilmProject, chat: FilmChat, team: FilmTeam, re
     question,
     ask: () => open(next),
     askWork: (work) => open({ messageId: work.id, name: work.by ? JOB_LABEL[work.job] : messageName({ text: work.what }) }),
-    askMessage: (message) => open({ messageId: message.id, name: messageName(message) }),
+    askMessage: (message) => open({ messageId: message.id, name: messageName(message), scriptOnly: message.change?.script === "only" }),
     confirm,
     close: () => { if (!working.current) setQuestion(null); },
   };
