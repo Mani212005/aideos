@@ -4,7 +4,7 @@
  * Used by: editor/src/App.tsx.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PanelLeftClose, Play, Plus, Settings2, Square, Undo2 } from "lucide-react";
 import type { ChatMessage, SpokenProposal } from "../../../../backend/studioChat/types";
 import type { AgentId, Connection } from "../../../../backend/agentRun/connectionTypes";
@@ -19,10 +19,13 @@ import type { FilmComments } from "../../state/useFilmComments";
 import { formatTimecode } from "../../utils/time";
 import { AnswerText } from "./AnswerText";
 import { ApprovalCard } from "./ApprovalCard";
+import { CopyButton } from "./CopyButton";
+import { answerCopyText, errorCopyText, messageCopyText } from "./copyText";
 import { Composer, type FilmInView } from "./Composer";
 import { SentComments } from "./SentComments";
 import { useFollowDown } from "./useFollowDown";
 import { useElapsed } from "../../state/useElapsed";
+import { Problem } from "./Problem";
 import { isOpen, type FilmTeam, type Wish } from "../../state/useFilmTeam";
 import { needsReading, TeamCard } from "../team/TeamCard";
 import { TeamButton, type Who } from "../team/TeamButton";
@@ -40,6 +43,16 @@ function effectOf({ longerSec, voice, needsRecording }: SpokenProposal): string 
   return `${who} ${length}; captions and pictures after it move along.`;
 }
 
+// The owner's own words in a bubble, with room to their left for the copy button.
+function OwnWords({ copy, comments = false, children }: { copy: string; comments?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("group/copy relative max-w-full rounded-lg bg-select-tint font-sans text-sm text-ink", comments ? "ml-4 p-1" : "ml-8 self-end px-3 py-2")}>
+      {children}
+      <CopyButton text={copy} label="Copy your message" className="-left-7 top-1.5" />
+    </div>
+  );
+}
+
 // A new spoken line: what the film says now, what it would say, and the owner's decision.
 function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken: SpokenProposal; busy: boolean; onSay: () => void; onLeave: () => void; onRecord: () => void; onSee: (atSec: number) => void }) {
   if (spoken.state === "said") return null;
@@ -53,7 +66,7 @@ function SpokenLine({ spoken, busy, onSay, onLeave, onRecord, onSee }: { spoken:
         <div><dt className="text-xs text-ink-soft">New</dt><dd className="break-words text-ink">{spoken.after}</dd></div>
       </dl>
       <p className="text-xs text-ink-soft">{recording ? "This line waits for your recording. Until then the film says the old one." : effectOf(spoken)}{spoken.shortKeepsOld ? " The Short has its own cut and keeps the old words until you make it again." : ""}</p>
-      {spoken.problem ? <p role="alert" className="text-danger-text">{spoken.problem}</p> : null}
+      {spoken.problem ? <Problem>{spoken.problem}</Problem> : null}
       {spoken.state === "speaking" ? (
         <p role="status" className="flex items-center gap-2 text-ink-soft"><Spinner /> Speaking the new line</p>
       ) : (
@@ -109,7 +122,7 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
   return (
     <li className="flex flex-col gap-3" data-chat-state={message.state}>
       {newcomer ? <p data-testid="chat-takes-over" className="text-center font-sans text-xs text-ink-soft">{newcomer} answers from here</p> : null}
-      <div className={cn("rounded-lg bg-select-tint font-sans text-sm text-ink", message.comments ? "ml-4 p-1" : "ml-8 self-end px-3 py-2")}>
+      <OwnWords copy={messageCopyText(message)} comments={message.comments !== undefined}>
         {message.comments ? <SentComments message={message} comments={comments} /> : null}
         {message.comments && !message.words ? null : <p className={cn("whitespace-pre-wrap break-words", message.comments && "px-2 pb-1.5 pt-1")}>{message.words ?? message.text}</p>}
         {references.length > 0 ? (
@@ -122,9 +135,14 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
             At {formatTimecode(moment.atSec)}{moment.point ? ", the spot you pointed at" : ""}
           </button>
         ) : null}
-      </div>
+      </OwnWords>
 
-      {message.answer ? <AnswerText answer={message.answer} className={cn("mr-4", working ? "text-ink-soft" : "text-ink")} /> : null}
+      {message.answer ? (
+        <div className="group/copy relative pr-7">
+          <AnswerText answer={message.answer} className={working ? "text-ink-soft" : "text-ink"} />
+          <CopyButton text={answerCopyText(message.answer)} label="Copy the answer" className="right-0 top-0" />
+        </div>
+      ) : null}
 
       {message.state === "waiting" ? <p className="font-sans text-sm text-ink-soft">Waits until {name} is done with the message before.</p> : null}
       {working ? (
@@ -156,9 +174,10 @@ function Message({ takesOver: newcomer, message, comments, filmId, name, last, b
       {quiet ? <p className="font-sans text-xs text-ink-soft">The film did not change.</p> : null}
       {message.state === "stopped" ? <p className="font-sans text-sm text-ink-soft">You stopped this.{change ? "" : " The film did not change."}</p> : null}
       {message.state === "failed" ? (
-        <Note tone="danger">
+        <Note tone="danger" className="relative pr-9">
           <span className="flex flex-col items-start gap-2">
             <span>{message.error}</span>
+            <CopyButton text={errorCopyText(message)} label="Copy the error" always className="right-1.5 top-1.5" />
             <span className="flex flex-wrap gap-1.5">
               {change ? null : message.alternatives?.map((other) => (
                 <Button
@@ -336,7 +355,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
         <ul className="flex flex-col gap-6">
           {inOrder(chat.messages, wishes).map((entry) => "wish" in entry ? (
             <li key={entry.wish.lead.id} className="flex flex-col gap-3">
-              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <p key={at} className="ml-8 self-end whitespace-pre-wrap break-words rounded-lg bg-select-tint px-3 py-2 font-sans text-sm text-ink">{text}</p>)}
+              {[entry.wish.lead.what, ...answersIn(entry.wish)].map((text, at) => <OwnWords key={at} copy={text}><p className="whitespace-pre-wrap break-words">{text}</p></OwnWords>)}
               <TeamCard
                 filmId={film.id}
                 wish={entry.wish}
@@ -357,7 +376,7 @@ export function FilmChat({ chat, team, onOpenTank, onUndoWork, onWords, onExport
             </li>
           ) : messageRow(entry.message, entry.index))}
         </ul>
-        {problem ?? chat.unreadable ? <p role="alert" className="font-sans text-sm text-danger-text">{problem ?? chat.unreadable}</p> : null}
+        {problem ?? chat.unreadable ? <Problem className="text-sm">{(problem ?? chat.unreadable)!}</Problem> : null}
         </div>
       </div>
 

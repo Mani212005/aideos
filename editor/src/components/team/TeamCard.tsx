@@ -11,6 +11,8 @@ import { JOB_LABEL, JOBS, type Work } from "../../../../backend/team/types";
 import { useElapsed } from "../../state/useElapsed";
 import { isOpen, type Wish } from "../../state/useFilmTeam";
 import { AnswerText } from "../chat/AnswerText";
+import { CopyButton } from "../chat/CopyButton";
+import { answerCopyText } from "../chat/copyText";
 import { Goldfish, GoldfishMini } from "../Goldfish";
 import { Button, Note, cn } from "../ui";
 import { TakeRecording } from "./TakeRecording";
@@ -114,7 +116,7 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
         </section>
       )}
       {stuck.map((work) => (
-        <Ask key={work.id} job={work.job} warn title={`${JOB_LABEL[work.job]} has to wait`} text={work.now}>
+        <Ask key={work.id} job={work.job} warn title={`${JOB_LABEL[work.job]} has to wait`} text={work.now} copy="Copy the error">
           {work.alternatives!.map((other) => (
             <Button key={`${other.id}:${other.model ?? ""}`} size="sm" tone="primary" onClick={() => onInstead(work.job, other.id, other.model)}>
               {other.label ?? `Let ${other.name} do it`}
@@ -137,18 +139,28 @@ export function TeamCard({ filmId, wish, whole, busy, connections = [], onAnswer
         );
         // What the Lead last said or asked stands with the words.
         if (work.script) return needsReading(work) ? (
-          <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."}>
+          <Ask key={work.id} job="script" title="The words are written" text={work.result ?? "Read them. Nobody draws before you say yes."} copy={work.result ? "Copy the answer" : undefined}>
             <Button size="sm" tone="primary" onClick={onWords}>Read the words</Button>
             {work.choices?.map((choice) => <Button key={choice} size="sm" className="h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
-        ) : <Ask key={work.id} job="script" title="New words" text={work.question}><Button size="sm" tone="primary" onClick={() => onAgree(work)}>Go on</Button></Ask>;
+        ) : <Ask key={work.id} job="script" title="New words" text={work.question} copy="Copy the answer"><Button size="sm" tone="primary" onClick={() => onAgree(work)}>Go on</Button></Ask>;
         return (
-          <Ask key={work.id} job={work.job} title={`${JOB_LABEL[work.job]} asks`} text={work.question}>
+          <Ask key={work.id} job={work.job} title={`${JOB_LABEL[work.job]} asks`} text={work.question} copy="Copy the answer">
             {work.choices?.map((choice, index) => <Button key={choice} size="sm" tone={index === 0 ? "primary" : "default"} className="h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => onAnswer(work, choice)}>{choice}</Button>)}
           </Ask>
         );
       })}
-      {!open && lead.result ? lead.state === "failed" ? <Note tone="danger">{lead.result}</Note> : <AnswerText answer={lead.result} className="mr-4 text-ink" /> : null}
+      {!open && lead.result ? lead.state === "failed" ? (
+        <Note tone="danger" className="group/copy relative pr-9">
+          {lead.result}
+          <CopyButton text={lead.result} label="Copy the error" always className="right-1.5 top-1.5" />
+        </Note>
+      ) : (
+        <div className="group/copy relative pr-7">
+          <AnswerText answer={lead.result} className="text-ink" />
+          <CopyButton text={answerCopyText(lead.result)} label="Copy the answer" className="right-0 top-0" />
+        </div>
+      ) : null}
     </>
   );
 }
@@ -199,11 +211,16 @@ function Row({ job, works, work, busy, connections, onStop, onUndo, onWatch }: {
 }
 
 // What the team needs from the owner.
-function Ask({ job, title, text, warn = false, children }: { job: Job; title: string; text?: string; warn?: boolean; children?: ReactNode }) {
+function Ask({ job, title, text, copy, warn = false, children }: { job: Job; title: string; text?: string; /** The name of the button that copies the text, when it is somebody's own words. */ copy?: string; warn?: boolean; children?: ReactNode }) {
   return (
     <div data-testid="team-asks" className={cn("nb-row flex flex-col gap-2.5 rounded-lg border p-3.5 font-sans text-sm", warn ? "border-warn" : "border-select")}>
       <p className="flex items-center gap-2 font-semibold text-ink"><GoldfishMini job={job} className="h-7 w-7" />{title}</p>
-      {text ? <p className="whitespace-pre-line break-words text-ink">{text}</p> : null}
+      {text ? (
+        <div className={cn("group/copy relative", copy && "pr-7")}>
+          <p className="whitespace-pre-line break-words text-ink">{text}</p>
+          {copy ? <CopyButton text={text} label={copy} always={warn} className="-right-1 top-0" /> : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-1.5 empty:hidden">{children}</div>
     </div>
   );
