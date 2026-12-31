@@ -12,7 +12,7 @@ import { deliveryTimeline, endCardSeconds, parseDeliveryConfig } from "../src/dl
 import { dropLegacyFilmBlocks, parseFilm, soundtrackMixDefault, type Film } from "../src/dl/schema";
 import { loadAudioLibrary } from "./audioLibrary/library";
 import { defaultEffects, hasExplicitEffects, hasExplicitMusic } from "./defaultSoundtrack";
-import { assertDeliverable, deliveryFixItems, deliveryGaps, DeliveryRefusedError } from "./deliveryGate";
+import { assertDeliverable, deliveryFixItems, deliveryGaps, DeliveryRefusedError, studioRefusal, type DeliveryGap } from "./deliveryGate";
 import { checkSoundtrack } from "./designCheck/soundtrack";
 import { silentFilm } from "./testSupport/fixtureFilms";
 
@@ -123,4 +123,12 @@ test("Check lens delivery items show voice, captions, format and timing gaps as 
   // Missing music and sound effects still group into the sound fix item.
   const silentItems = deliveryFixItems(silentFilm(), "long");
   assert.deepEqual(silentItems.map((i) => [i.id, i.text, i.blocks]), [["sound", "No music or sound effects.", true]]);
+});
+
+test("the Studio says a refused export in the owner's words and offers only what the agent can mend", () => {
+  const gap = (requirement: DeliveryGap["requirement"]): DeliveryGap => ({ requirement, format: "reel", message: `run "aideos design build x"` });
+  const { message, ask } = studioRefusal([gap("music"), gap("sound-effects"), gap("ground")]);
+  assert.doesNotMatch(`${message} ${ask}`, /aideos|design\.json|"/);
+  assert.equal(ask, "Get this film ready to export: add music, add sound effects, choose a background look that shows texture.");
+  assert.equal(studioRefusal([gap("end-card")]).ask, undefined);
 });

@@ -20,6 +20,8 @@ export interface CheckExportProps {
   durationInFrames: number;
   /** Why Export is refused, or null when it may run. */
   blockedReason: string | null;
+  /** Sends a message to the chat, for a refusal the agent can mend. */
+  onAsk?: (text: string) => void;
 }
 
 /** The steps of a render, each lit from what the renderer has really reported. */
@@ -66,7 +68,7 @@ function ErrorNote({ message, summary }: { message: string; summary: string }) {
 }
 
 /** The Export controls inside Test Swim: lone centred Export pill when idle, or a full-row card for Start, progress, Download, and failures. */
-export function CheckExport({ exportJob, film, format, durationInFrames, blockedReason }: CheckExportProps) {
+export function CheckExport({ exportJob, film, format, durationInFrames, blockedReason, onAsk }: CheckExportProps) {
   const { job, armed, error, starting } = exportJob;
   const fps = job?.fps ?? (film.fps || DEFAULT_FPS);
   const frames = job?.durationInFrames ?? durationInFrames;
@@ -149,7 +151,12 @@ export function CheckExport({ exportJob, film, format, durationInFrames, blocked
     return (
       <div className={cardClass} data-testid="check-export">
         {problem}
-        {job.status === "failed" ? (
+        {job.status === "failed" && job.ask !== undefined ? (
+          <>
+            <Note tone="danger" role="alert">{job.error}</Note>
+            {onAsk ? <Button size="md" tone="primary" className="w-full justify-center" onClick={() => onAsk(job.ask!)}>Ask in the chat</Button> : null}
+          </>
+        ) : job.status === "failed" ? (
           <ErrorNote message={job.error ?? "Export failed."} summary="Export failed. Open the log." />
         ) : (
           <Note tone="warn">Export stopped. The partial file is deleted.</Note>

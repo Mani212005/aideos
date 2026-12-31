@@ -4,6 +4,7 @@
  * Used by: backend/server/routes/export.ts, backend/filmCheck/ and backend/exportJobs.test.ts.
  */
 
+import { DeliveryRefusedError, studioRefusal } from "./deliveryGate";
 import path from "node:path";
 import type { Film } from "../src/dl/schema";
 import type { ExportJobSnapshot } from "./exportJobTypes";
@@ -183,9 +184,11 @@ export function createExportJobs(deps: ExportJobDeps = {}) {
             }
           },
           (error) => {
-            if (machine.state === "failed")
-              snapshot.error =
-                error instanceof Error ? error.message : String(error);
+            if (machine.state !== "failed") return;
+            if (error instanceof DeliveryRefusedError) {
+              const { message, ask } = studioRefusal(error.gaps);
+              Object.assign(snapshot, { error: message, ...(ask ? { ask } : {}) });
+            } else snapshot.error = error instanceof Error ? error.message : String(error);
           },
         )
         .finally(() => {

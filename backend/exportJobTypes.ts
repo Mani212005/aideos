@@ -31,6 +31,8 @@ export interface ExportJobSnapshot {
   downloadUrl?: string;
   delivery?: DeliveryReceipt;
   error?: string;
+  /** What to ask the agent for when the export was refused for something it can mend. */
+  ask?: string;
   notice?: string;
   startedAt: number;
   finishedAt?: number;
