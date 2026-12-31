@@ -81,11 +81,12 @@ const MIN_CUT_SEC = 0.04;
 const CROSSFADE_SEC = 0.025;
 
 /** Plain short reason label shown on inline paper cut chips. */
-export function shortCutReason(cut: Pick<RawClipCut, "kind" | "flagged">): string {
+export function shortCutReason(cut: Pick<RawClipCut, "kind" | "flagged" | "start" | "end">): string {
   if (cut.flagged) return "Needs your ear";
   if (cut.kind === "retake") return "Repeated start";
   if (cut.kind === "filler") return "Filler";
-  return "Long pause";
+  const seconds = cut.end - cut.start;
+  return `${seconds.toFixed(seconds < 0.1 ? 2 : 1)} s pause`;
 }
 
 /** Merges active ("cut") spans and computes contiguous kept segments with output timestamps. */

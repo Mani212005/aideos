@@ -716,13 +716,13 @@ function Studio({ stage, setStage }: { stage: View; setStage: (view: View) => vo
                         trouble={trouble}
                         connections={makers.connections ?? []}
                         onOpenTeam={() => openTank({ step: "team", mode: startWho, onMode: setStartWho })}
-                        onStarted={async (newFilm, forTeam) => {
+                        onStarted={async (newFilm, forTeam, source) => {
                           if (!(await project.registerFilm(newFilm))) return false;
                           const refused = forTeam === null ? null : await team.start(`Make a film from this:\n\n${forTeam}`, newFilm.id);
                           if (refused) notify("danger", refused);
                           if (forTeam !== null) showChat(true);
                           setStage(forTeam === null || refused ? "script" : "cut");
-                          if (forTeam === null) notify("success", `Film started: ${newFilm.id}`);
+                          if (forTeam === null && source === "story") notify("success", `Film started: ${newFilm.id}`);
                           return true;
                         }}
                       />

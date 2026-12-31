@@ -12,6 +12,7 @@ import { formatClock } from "./paperModel";
 
 interface PaperCutViewProps {
   cutlist: RawClipCutlist;
+  error: string | null;
   selectedCutId: string | null;
   onSelectCut: (cutId: string) => void;
   onOpenFilm: () => void;
@@ -51,7 +52,7 @@ function buildPaperStream(cutlist: RawClipCutlist): StreamToken[] {
 }
 
 /** Inline porcelain Paper Cut sheet inside PaperPage. */
-export function PaperCutView({ cutlist, selectedCutId, onSelectCut, onOpenFilm }: PaperCutViewProps) {
+export function PaperCutView({ cutlist, error, selectedCutId, onSelectCut, onOpenFilm }: PaperCutViewProps) {
   const [earOnly, setEarOnly] = useState(false);
 
   const activeCutCount = cutlist.cuts.filter((c) => c.status === "cut").length;
@@ -61,29 +62,26 @@ export function PaperCutView({ cutlist, selectedCutId, onSelectCut, onOpenFilm }
 
   return (
     <div className="pp-rawcut" data-testid="paper-cut-view">
-      {/* Edge-case notices in the same calm banner style */}
-      {cutlist.noSpeech ? (
+      {error ? (
+        <div className="pp-rawcut-notice" role="alert">{error}</div>
+      ) : cutlist.noSpeech ? (
         <div className="pp-rawcut-notice" role="status" data-testid="pp-nospeech-notice">
           <span>No speech was heard in this clip, so nothing was cut and captions are off.</span>
           <Button size="xs" tone="primary" onClick={onOpenFilm}>Open film</Button>
         </div>
-      ) : null}
-
-      {cutlist.badSound ? (
+      ) : cutlist.badSound ? (
         <div className="pp-rawcut-notice" role="status" data-testid="pp-badsound-notice">
-          <span>Heavy background noise was heard in this clip. Listen to each cut before exporting.</span>
+          Heavy background noise was heard in this clip. Listen to each cut before exporting.
         </div>
-      ) : null}
-
-      {cutlist.veryLong ? (
+      ) : cutlist.veryLong ? (
         <div className="pp-rawcut-notice" role="status" data-testid="pp-verylong-notice">
-          <span>This clip is over 10 minutes long ({formatClock(cutlist.rawDurationSec)}). Review the flagged cuts below or trim on the Film page.</span>
+          This clip is over 10 minutes long ({formatClock(cutlist.rawDurationSec)}). Review the flagged cuts below or trim on the Film page.
         </div>
       ) : null}
 
       {/* Quiet summary + "Needs your ear" filter */}
       <div className="pp-rawcut-summary">
-        <span className="pp-rawcut-meta">
+        <span className="pp-rawcut-meta" aria-live="polite">
           <Scissors className="h-3.5 w-3.5" aria-hidden />
           {activeCutCount} {activeCutCount === 1 ? "cut" : "cuts"} removed ({formatClock(cutlist.rawDurationSec)} to {formatClock(cutlist.cleanedDurationSec)})
         </span>
@@ -144,10 +142,12 @@ export function PaperCutView({ cutlist, selectedCutId, onSelectCut, onOpenFilm }
                 className={`pp-cut-slip${isCut ? " pp-is-cut" : ""}${isEar ? " pp-is-ear" : ""}${!isCut && !isEar ? " pp-is-restored" : ""}${selected ? " pp-selected" : ""}`}
                 onClick={() => onSelectCut(cut.id)}
                 data-testid={isEar ? "pp-ear-chip" : "pp-cut-chip"}
-                title={cut.keptText ? `${cut.reason} Kept: "${cut.keptText}"` : cut.reason}
+                title={cut.kind === "pause" ? shortCutReason(cut) : cut.keptText ? `${cut.reason} Kept: "${cut.keptText}"` : cut.reason}
               >
-                <span className="pp-cut-text">{cut.text}</span>
-                <span className="pp-cut-tag">{isCut ? shortCutReason(cut) : isEar ? "Needs your ear" : "Kept"}</span>
+                <span className="pp-cut-text">{cut.kind === "pause" ? shortCutReason(cut) : cut.text}</span>
+                {(!isCut || cut.kind !== "pause") && (
+                  <span className="pp-cut-tag">{isCut ? shortCutReason(cut) : isEar ? "Needs your ear" : "Kept"}</span>
+                )}
               </button>
             );
           })}

@@ -21,6 +21,7 @@ import { sha256File } from "../sha256";
 import { handleRawClipRoute } from "../server/routes/rawClip";
 import { readStoredFilm, writeFilm } from "../pipeline/filmStore";
 import { jobPrompt } from "../team/jobPrompt";
+import { shortCutReason } from "./cutlist";
 import { RATE } from "../audio/voiceBooth/trimPlan";
 import { readRawClipCutlist, startFilmFromRawClip, toggleRawClipCut } from "./rawClip";
 
@@ -283,4 +284,8 @@ test("another Studio request answers during a running cleanup and Cancel leaves 
   await assert.rejects(second.upload, { name: "AbortError" });
   const filmId = await waitFor(second.status, "ready");
   assert.equal(readRawClipCutlist(filmId)?.filmId, filmId);
+});
+
+test("Paper Cut names the measured pause without implying a short gap is long", () => {
+  assert.equal(shortCutReason({ kind: "pause", flagged: false, start: 5.8, end: 6 }), "0.2 s pause");
 });

@@ -219,6 +219,7 @@ export function PaperPage({
   const [voicedByShape, setVoicedByShape] = useState<Record<ScriptShape, boolean>>({ long: false, reel: false });
   const [rawCutlist, setRawCutlist] = useState<RawClipCutlist | null>(null);
   const [selectedCutId, setSelectedCutId] = useState<string | null>(null);
+  const [cutError, setCutError] = useState<string | null>(null);
   const [togglingCut, setTogglingCut] = useState(false);
 
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -250,6 +251,7 @@ export function PaperPage({
     setLastAttachByShape({ long: null, reel: null });
     setTakeSerialByShape({ long: 0, reel: 0 });
     setRawCutlist(null);
+    setCutError(null);
     setSelectedCutId(null);
     void fetch(`/api/voice-booth/lines?filmId=${encodeURIComponent(film.id)}`)
       .then((r) => (r.ok ? (r.json() as Promise<{ linesToRecord?: LineToRecord[]; voiced?: boolean; shortVoiced?: boolean }>) : null))
@@ -283,19 +285,20 @@ export function PaperPage({
 
   const handleToggleRawCut = useCallback(async (cutId: string) => {
     if (!rawCutlist || togglingCut) return;
+    setCutError(null);
     setTogglingCut(true);
     try {
+      onBeforeAttach?.();
       const res = await toggleRawClipCutRequest(film.id, cutId, revisionOfFilm(film));
       setRawCutlist(res.cutlist);
       await onRefreshFilm();
-      const updated = res.cutlist.cuts.find((c) => c.id === cutId);
-      onNotify("success", updated?.status === "kept" ? "Cut kept back in your clip." : "Cut removed from your clip.");
     } catch (err) {
-      onNotify("danger", err instanceof Error ? err.message : String(err));
+      setCutError(err instanceof Error ? err.message : String(err));
+      scrollRef.current?.scrollTo({ top: 0 });
     } finally {
       setTogglingCut(false);
     }
-  }, [film, onNotify, onRefreshFilm, rawCutlist, togglingCut]);
+  }, [film, onBeforeAttach, onRefreshFilm, rawCutlist, togglingCut]);
 
   const selectedRawCut = useMemo(
     () => rawCutlist?.cuts.find((c) => c.id === selectedCutId) ?? null,
@@ -857,88 +860,92 @@ export function PaperPage({
 
         {/* Main scrolling manuscript + optional Notes side pane */}
         <div className="pp-work">
-          {/* Non-shifting floating notices */}
-          {scripts.diskChanged[activeShape] && (
-            <div className="pp-banner" role="status">
-              <span>Your script changed on disk while you had edits here.</span>
-              <Button size="xs" onClick={() => void scripts.reloadShapeFromDisk(activeShape)}>Reload</Button>
-            </div>
-          )}
-
-          {!scripts.diskChanged[activeShape] && takes.linesToRecord.length > 0 && !isRecording && (
-            <div className="pp-banner" data-testid="vb-lines-to-record" role="status">
-              <span>
-                {takes.linesToRecord.length === 1
-                  ? "One line still needs your voice."
-                  : `${takes.linesToRecord.length} lines still need your voice.`}
-              </span>
-              <Button size="xs" tone="primary" onClick={beginRecording}>Record</Button>
-            </div>
-          )}
-
-          {!scripts.diskChanged[activeShape] && (micError || followError) && (
-            <div className="pp-banner" role="alert" data-testid="pp-mic-error">
-              <span className="min-w-0 flex-1">{micError || followError}</span>
-              {micError && !readOnly && (
-                <Button size="xs" onClick={() => fileInputRef.current?.click()}>Upload audio</Button>
+          {!rawCutlist && (
+            <>
+              {/* Non-shifting floating notices */}
+              {scripts.diskChanged[activeShape] && (
+                <div className="pp-banner" role="status">
+                  <span>Your script changed on disk while you had edits here.</span>
+                  <Button size="xs" onClick={() => void scripts.reloadShapeFromDisk(activeShape)}>Reload</Button>
+                </div>
               )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss message"
-                onClick={() => setMicError(null)}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
-          )}
 
-          {!micError && !scripts.diskChanged[activeShape] && lastAttach && (
-            <div className="pp-banner" role="status" data-testid="vb-attached">
-              <span className="min-w-0 flex-1">
-                {lastAttach.keptPreviousPath ? "Earlier narration kept. " : ""}
-                {lastAttach.captions.message}
-              </span>
-              {lastAttach.needsScenes ? (
-                <>
-                  <Button size="xs" tone="primary" onClick={() => onAskForDesign(activeShape)}>
-                    {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
-                  </Button>
-                  {lastAttach.plainTemplateNotice && (
-                    <Button size="xs" tone="ghost" onClick={onGoToCut}>Watch in film</Button>
+              {!scripts.diskChanged[activeShape] && takes.linesToRecord.length > 0 && !isRecording && (
+                <div className="pp-banner" data-testid="vb-lines-to-record" role="status">
+                  <span>
+                    {takes.linesToRecord.length === 1
+                      ? "One line still needs your voice."
+                      : `${takes.linesToRecord.length} lines still need your voice.`}
+                  </span>
+                  <Button size="xs" tone="primary" onClick={beginRecording}>Record</Button>
+                </div>
+              )}
+
+              {!scripts.diskChanged[activeShape] && (micError || followError) && (
+                <div className="pp-banner" role="alert" data-testid="pp-mic-error">
+                  <span className="min-w-0 flex-1">{micError || followError}</span>
+                  {micError && !readOnly && (
+                    <Button size="xs" onClick={() => fileInputRef.current?.click()}>Upload audio</Button>
                   )}
-                </>
-              ) : (
-                <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss message"
+                    onClick={() => setMicError(null)}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss notice"
-                onClick={() => setLastAttachByShape((prev) => ({ ...prev, [activeShape]: null }))}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
-          )}
 
-          {!micError && !lastAttach && !scripts.diskChanged[activeShape] && scripts.statusBanner && (
-            <div className="pp-banner" role="status">
-              <span className="min-w-0 flex-1">{scripts.statusBanner.text}</span>
-              {scripts.statusBanner.design && (
-                <Button size="xs" tone="primary" onClick={() => onAskForDesign(scripts.statusBanner?.designShape ?? activeShape)}>
-                  {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
-                </Button>
+              {!micError && !scripts.diskChanged[activeShape] && lastAttach && (
+                <div className="pp-banner" role="status" data-testid="vb-attached">
+                  <span className="min-w-0 flex-1">
+                    {lastAttach.keptPreviousPath ? "Earlier narration kept. " : ""}
+                    {lastAttach.captions.message}
+                  </span>
+                  {lastAttach.needsScenes ? (
+                    <>
+                      <Button size="xs" tone="primary" onClick={() => onAskForDesign(activeShape)}>
+                        {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
+                      </Button>
+                      {lastAttach.plainTemplateNotice && (
+                        <Button size="xs" tone="ghost" onClick={onGoToCut}>Watch in film</Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button size="xs" tone="primary" onClick={onGoToCut}>Watch in film</Button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss notice"
+                    onClick={() => setLastAttachByShape((prev) => ({ ...prev, [activeShape]: null }))}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className="pp-btn pp-btn-icon"
-                aria-label="Dismiss status"
-                onClick={() => scripts.setStatusBanner(null)}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
+
+              {!micError && !lastAttach && !scripts.diskChanged[activeShape] && scripts.statusBanner && (
+                <div className="pp-banner" role="status">
+                  <span className="min-w-0 flex-1">{scripts.statusBanner.text}</span>
+                  {scripts.statusBanner.design && (
+                    <Button size="xs" tone="primary" onClick={() => onAskForDesign(scripts.statusBanner?.designShape ?? activeShape)}>
+                      {designer ? `Ask ${designer} for new scenes` : "Ask team for new scenes"}
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-btn pp-btn-icon"
+                    aria-label="Dismiss status"
+                    onClick={() => scripts.setStatusBanner(null)}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
           {/* Scrolling manuscript column (shows inline Paper Cut review when film started from a raw clip) */}
@@ -948,6 +955,7 @@ export function PaperPage({
                 cutlist={rawCutlist}
                 selectedCutId={selectedCutId}
                 onSelectCut={setSelectedCutId}
+                error={cutError}
                 onOpenFilm={onGoToCut}
               />
             ) : scripts.loading ? (

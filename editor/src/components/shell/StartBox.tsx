@@ -28,7 +28,7 @@ export interface StartBoxProps {
   trouble: string | null;
   connections: readonly Connection[];
   /** Called with the new film once the server has made it, and with the story when the team shall make it. */
-  onStarted: (film: Film, forTeam: string | null) => Promise<boolean>;
+  onStarted: (film: Film, forTeam: string | null, source: "clip" | "story") => Promise<boolean>;
   /** Opens the Fish Tank window. */
   onOpenTeam: () => void;
 }
@@ -90,7 +90,7 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         if (progress.error) throw new Error(progress.error);
         setStep(progress.step);
         if (progress.film) {
-          const opened = await started.current(progress.film, null);
+          const opened = await started.current(progress.film, null, "clip");
           finish();
           if (opened) {
             setStory("");
@@ -130,7 +130,7 @@ export function StartBox({ filmIds, agent, who, seat, trouble, connections, onSt
         return;
       }
       if (!vision) return;
-      if (await onStarted(await startFilm(story, vision, filmIds), agent && who === "team" ? story.trim() : null)) {
+      if (await onStarted(await startFilm(story, vision, filmIds), agent && who === "team" ? story.trim() : null, "story")) {
         setStory("");
         setDraft({});
       }
